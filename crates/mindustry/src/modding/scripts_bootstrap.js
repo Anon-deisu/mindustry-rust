@@ -116,6 +116,19 @@ var scriptName = "base.js";
                 [Symbol.iterator]: {value: function* () { for (let index = 0; index < size(); index++) yield at(index); }}
             });
         }
+        if (className === "mindustry.type.ItemSeq" && !constructible) {
+            Object.defineProperties(target, {
+                each: {value: consumer => {
+                    const length = proxy.__slotCount();
+                    for (let index = 0; index < length; index++) {
+                        const amount = proxy.__slotAmount(index);
+                        if (amount !== 0) callback(consumer, "accept", proxy.__slotItem(index), amount);
+                    }
+                }},
+                // ItemSeq.iterator() first creates a new sequence of new stacks.
+                [Symbol.iterator]: {value: function* () { yield* proxy.toSeq(); }}
+            });
+        }
         const nativeArray = className.endsWith("[]");
         if (nativeArray) Object.defineProperty(target, Symbol.iterator, {value: function* () {
             for (let index = 0; index < proxy.length; index++) yield global.__hostCall(native, "get", index);
@@ -284,6 +297,7 @@ var scriptName = "base.js";
         ["UnitTypes", "mindustry.content.UnitTypes"], ["Liquids", "mindustry.content.Liquids"],
         ["StatusEffects", "mindustry.content.StatusEffects"], ["Events", "arc.Events"],
         ["Trigger", "mindustry.game.EventType.Trigger"], ["EventType", "mindustry.game.EventType"],
+        ["ItemSeq", "mindustry.type.ItemSeq"],
         ["ItemStack", "mindustry.type.ItemStack"],
         ["AdminAction", "mindustry.net.Packets.AdminAction"],
         ["MenuResult", "mindustry.ui.builder.MenuResult"],

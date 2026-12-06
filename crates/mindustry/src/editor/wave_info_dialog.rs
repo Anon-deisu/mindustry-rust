@@ -665,10 +665,10 @@ impl WaveInfoDialog {
             .find(|(i, (_, enabled))| *enabled && self.choice_bounds(*i).contains(x, y))
             .map(|(i, _)| Hit::Choice(i))
     }
-    fn open_units(&mut self, choice: UnitChoice, registry: &ContentRegistry, units: &UnitWorld) {
+    fn open_units(&mut self, choice: UnitChoice, _registry: &ContentRegistry, units: &UnitWorld) {
         let references = units.unit_types.values()
             .filter(|unit| !unit.is_hidden())
-            .map(|unit| registry.unit_reference(unit.id))
+            .map(|unit| unit.reference())
             .collect();
         self.open(Popup::Units(choice, references));
     }

@@ -214,7 +214,7 @@ impl World {
         while index < self.launch_payload_ref(reference).stacks.len() {
             let stack = self.launch_payload_ref(reference).stacks.get(index).unwrap();
             index += 1;
-            cargo.add_stack(&stack, |item| self.items.resolve(item).id);
+            cargo.add_stack(&stack, |item| self.items.resolve(item).id());
             let source = frame.state.rules.borrow().sector.unwrap();
             frame.services.planets[source.planet as usize].sectors[source.id as usize].borrow_mut()
                 .info

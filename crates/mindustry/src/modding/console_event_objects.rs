@@ -75,6 +75,10 @@ fn config_value(value: &crate::io::type_io::Object) -> Result<HostValue, HostErr
         Object::Liquid(v) => object(HostObject::Content(ContentValue::Liquid(v.clone()))),
         Object::Status(v) => object(HostObject::Content(ContentValue::Status(v.clone()))),
         Object::Building(v) => object(HostObject::Building(v.clone())),
+        Object::Unit(v) => object(HostObject::Unit(v.clone())),
+        Object::UnitBox(v) => event_field(EventFieldObject::Configuration(
+            ConfigurationObject::UnitBox(v.clone()),
+        )),
         Object::TechNode(v) => object(HostObject::TechNode(v.clone())),
         Object::Team(v) => object(HostObject::Team(*v)),
         Object::StringUtf16(_) => {
@@ -82,7 +86,7 @@ fn config_value(value: &crate::io::type_io::Object) -> Result<HostValue, HostErr
                 "Unpaired UTF-16 configuration strings require the native UTF-16 value binding",
             ));
         }
-        Object::Content(_, _) | Object::Unit(_) | Object::LAccess(_) | Object::UnitCommand(_) => {
+        Object::Content(_, _) | Object::LAccess(_) | Object::UnitCommand(_) => {
             return Err(error(
                 "Configuration ID must be bound to its original native object before scripting",
             ));
@@ -142,6 +146,7 @@ fn config_arg(value: &HostValue) -> Result<crate::io::type_io::Object, HostError
             ContentValue::Other(_) => return Err(error("Expected a canonical content object")),
         },
         HostValue::Object(HostObject::Building(v)) => Object::Building(v.clone()),
+        HostValue::Object(HostObject::Unit(v)) => Object::Unit(v.clone()),
         HostValue::Object(HostObject::TechNode(v)) => Object::TechNode(v.clone()),
         HostValue::Object(HostObject::Team(v)) => Object::Team(*v),
         _ => return Err(error("Expected a native configuration value")),
@@ -469,7 +474,13 @@ impl EventFieldObject {
             Self::NetConnection(_) | Self::ConnectPacket(_) => &["equals"],
             Self::GamemodeClass => &["values", "valueOf"],
             Self::Gamemode(_) => &["name", "ordinal", "apply"],
-            Self::Sector(_) => &["hasSave", "isNear", "equals"],
+            Self::Sector(_) => &[
+                "hasSave", "isNear", "equals", "displayThreat", "unlocked",
+                "allowLaunchSchematics", "allowLaunchLoadout", "isShielded", "isAttacked",
+                "hasBase", "isFrozen", "hasEnemyBase", "isBeingPlayed", "name", "setName",
+                "isCaptured", "locked", "getSize", "saveInfo", "loadInfo", "clearInfo",
+                "items", "addItems", "removeItems", "removeItem",
+            ],
             Self::AssetSeq(_) => &[
                 "get", "set", "add", "remove", "clear", "contains", "isEmpty", "any", "first",
                 "peek", "reverse",
@@ -504,6 +515,7 @@ impl EventFieldObject {
             ],
             Self::Host(_) => &["equals"],
             Self::Schematic(_) => &[
+                "powerProduction", "powerConsumption", "requirements", "hasCore", "findCore",
                 "name",
                 "description",
                 "getSteamID",
@@ -1306,11 +1318,11 @@ impl EventFieldObject {
                 let value = value.borrow();
                 let planet = planets
                     .iter()
-                    .find(|planet| planet.id == value.key.planet)
+                    .find(|planet| planet.id() == value.key.planet)
                     .unwrap();
                 let preset = value
                     .preset
-                    .and_then(|id| presets.iter().find(|preset| preset.id == id));
+                    .and_then(|id| presets.iter().find(|preset| preset.id() == id));
                 format!(
                     "{}#{} ({})",
                     planet.name,
@@ -3018,6 +3030,8 @@ pub fn construct(class: &str, args: &[HostValue]) -> Result<ScriptEventObject, H
 }
 
 const RULES_FIELDS: &[&str] = &[
+    "bannedBlocks", "bannedUnits", "revealedBlocks", "researched",
+    "objectiveFlags", "blockLimits", "tags",
     "allowEditRules",
     "infiniteResources",
     "coreBuildAndConfig",
@@ -3116,6 +3130,9 @@ const RULES_FIELDS: &[&str] = &[
     "allowLogicData",
 ];
 fn rules_get(rules: &crate::game::Rules, name: &str) -> Result<HostValue, HostError> {
+    if let Some(value) = super::console_rule_children::from_rules_field(rules, name) {
+        return Ok(object(HostObject::RuleCollection(value)));
+    }
     Ok(match name {
         "allowEditRules" => HostValue::Bool(rules.allow_edit_rules),
         "infiniteResources" => HostValue::Bool(rules.infinite_resources),
@@ -3227,6 +3244,9 @@ fn rules_set(
     name: &str,
     value: &HostValue,
 ) -> Result<(), HostError> {
+    if super::console_rule_children::set_rules_field(rules, name, value)? {
+        return Ok(());
+    }
     match name {
         "allowEditRules" => rules.allow_edit_rules = bool_value(value)?,
         "infiniteResources" => rules.infinite_resources = bool_value(value)?,
@@ -3333,6 +3353,7 @@ fn rules_set(
 
 #[derive(Clone, Debug)]
 pub enum ConfigurationObject {
+    UnitBox(crate::io::type_io::ObjectValueRef<crate::EntityId>),
     IntSeq(crate::io::type_io::ObjectArrayRef<i32>),
     Ints(crate::io::type_io::ObjectArrayRef<i32>),
     Bytes(crate::io::type_io::ObjectArrayRef<u8>),
@@ -3354,6 +3375,7 @@ pub enum ConfigurationObject {
 impl ConfigurationObject {
     fn allocation_id(&self) -> usize {
         match self {
+            Self::UnitBox(v) => v.allocation_id(),
             Self::IntSeq(v) | Self::Ints(v) => v.allocation_id(),
             Self::Bytes(v) => v.allocation_id(),
             Self::Booleans(v) => v.allocation_id(),
@@ -3366,6 +3388,7 @@ impl ConfigurationObject {
     }
     fn class_name(&self) -> &'static str {
         match self {
+            Self::UnitBox(_) => "mindustry.io.TypeIO$UnitBox",
             Self::IntSeq(_) => "arc.struct.IntSeq",
             Self::Ints(_) => "int[]",
             Self::Bytes(_) => "byte[]",
@@ -3379,6 +3402,7 @@ impl ConfigurationObject {
     }
     fn fields(&self) -> &'static [&'static str] {
         match self {
+            Self::UnitBox(_) => &["id"],
             Self::Point2(_) | Self::Vec2(_) => &["x", "y"],
             Self::IntSeq(_) => &["size"],
             _ => &["length"],
@@ -3386,6 +3410,7 @@ impl ConfigurationObject {
     }
     fn methods(&self) -> &'static [&'static str] {
         match self {
+            Self::UnitBox(_) => &["unbox"],
             Self::Point2(_) => &["set", "add", "sub", "rotate", "pack", "cpy"],
             Self::Vec2(_) => &["set", "add", "sub", "scl", "len", "len2", "cpy"],
             Self::IntSeq(_) => &["get", "set", "add", "clear", "isEmpty"],
@@ -3395,6 +3420,7 @@ impl ConfigurationObject {
     fn to_object(&self) -> crate::io::type_io::Object {
         use crate::io::type_io::Object;
         match self {
+            Self::UnitBox(v) => Object::UnitBox(v.clone()),
             Self::IntSeq(v) => Object::IntSeq(v.clone()),
             Self::Ints(v) => Object::Ints(v.clone()),
             Self::Bytes(v) => Object::Bytes(v.clone()),
@@ -3419,6 +3445,7 @@ impl ConfigurationObject {
     }
     fn get(&self, name: &str) -> Result<HostValue, HostError> {
         match (self, name) {
+            (Self::UnitBox(v), "id") => Ok(number_value(*v.borrow())),
             (Self::Point2(v), "x") => Ok(number_value(v.borrow().x)),
             (Self::Point2(v), "y") => Ok(number_value(v.borrow().y)),
             (Self::Vec2(v), "x") => Ok(HostValue::Number(v.borrow().x as f64)),
@@ -3435,6 +3462,7 @@ impl ConfigurationObject {
     }
     fn set(&self, name: &str, value: &HostValue) -> Result<(), HostError> {
         match (self, name) {
+            (Self::UnitBox(v), "id") => *v.borrow_mut() = int_value(value)?,
             (Self::Point2(v), "x") => v.borrow_mut().x = int_value(value)?,
             (Self::Point2(v), "y") => v.borrow_mut().y = int_value(value)?,
             (Self::Vec2(v), "x") => v.borrow_mut().x = float_arg(value)?,
@@ -3574,7 +3602,7 @@ impl ConfigurationObject {
                         config_value(&Object::Point2(v.borrow()[index].clone()))?
                     }
                     Self::Vec2Array(v) => config_value(&Object::Vec2(v.borrow()[index].clone()))?,
-                    Self::Point2(_) | Self::Vec2(_) => unreachable!(),
+                    Self::UnitBox(_) | Self::Point2(_) | Self::Vec2(_) => unreachable!(),
                 })
             }
             "set" => {
@@ -3601,7 +3629,7 @@ impl ConfigurationObject {
                         };
                         v.borrow_mut()[index] = vector;
                     }
-                    Self::Point2(_) | Self::Vec2(_) => unreachable!(),
+                    Self::UnitBox(_) | Self::Point2(_) | Self::Vec2(_) => unreachable!(),
                 }
                 Ok(HostValue::Undefined)
             }
@@ -3614,6 +3642,7 @@ impl ConfigurationObject {
     fn display_string(&self) -> String {
         use crate::arc::util::floating_decimal::float_to_java_string;
         let array_class = match self {
+            Self::UnitBox(v) => return format!("UnitBox{{id={}}}", *v.borrow()),
             Self::Point2(v) => return v.borrow().to_string(),
             Self::Vec2(v) => {
                 let v = v.borrow();

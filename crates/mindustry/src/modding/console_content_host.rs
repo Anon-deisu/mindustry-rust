@@ -163,7 +163,13 @@ impl CanonicalRuntime<'_> {
             }
             Content(value) => {
                 if name == "id" {
-                    return Ok(HostValue::Number(if is_unlockable(value.key().content_type) { self.content_receiver(value)?.id } else { value.key().id } as f64));
+                    let id = match value {
+                        ContentValue::Other(key) if key.content_type == crate::ctype::ContentType::UnitCommand => self.logic.world.unit_commands[key.id as usize].id(),
+                        ContentValue::Other(key) if key.content_type == crate::ctype::ContentType::UnitStance => self.logic.world.unit_stances.all[key.id as usize].id(),
+                        _ if is_unlockable(value.key().content_type) => self.content_receiver(value)?.id(),
+                        _ => value.key().id,
+                    };
+                    return Ok(HostValue::Number(id as f64));
                 }
                 if name == "name" {
                     let name = match value {
@@ -253,6 +259,15 @@ impl CanonicalRuntime<'_> {
     pub(super) fn content_set(&mut self, receiver: &HostObject, name: &str, value: HostValue) -> Result<(), HostError> {
         match receiver {
             HostObject::Content(content) => {
+                if name == "id" {
+                    let id = number(&value)? as ContentId;
+                    match content {
+                        ContentValue::Other(key) if key.content_type == ContentType::UnitCommand => self.logic.world.unit_commands[key.id as usize].set_id(id),
+                        ContentValue::Other(key) if key.content_type == ContentType::UnitStance => self.logic.world.unit_stances.all[key.id as usize].set_id(id),
+                        _ => self.content_receiver(content)?.set_id(id),
+                    }
+                    return Ok(());
+                }
                 match (content, name) {
                     (ContentValue::Block(r), "health") => { self.logic.world.resolve_block_mut(r).health = number(&value)? as i32; return Ok(()); }
                     (ContentValue::Block(r), "itemCapacity") => { self.logic.world.resolve_block_mut(r).item_capacity = number(&value)? as i32; return Ok(()); }
@@ -489,7 +504,7 @@ impl CanonicalRuntime<'_> {
                 "compareTo" => {
                     let other = stack_reference(argument(args, 0)?)?.ok_or_else(|| error("NullPointerException: ItemStack"))?;
                     if reference.borrow().item.is_none() || other.borrow().item.is_none() { return Err(error("NullPointerException: Item")); }
-                    HostValue::Number(match reference.compare_to_with(&other, |a, b| self.logic.world.items.resolve(a).id.cmp(&self.logic.world.items.resolve(b).id)) { std::cmp::Ordering::Less => -1.0, std::cmp::Ordering::Equal => 0.0, std::cmp::Ordering::Greater => 1.0 })
+                    HostValue::Number(match reference.compare_to_with(&other, |a, b| self.logic.world.items.resolve(a).id().cmp(&self.logic.world.items.resolve(b).id())) { std::cmp::Ordering::Less => -1.0, std::cmp::Ordering::Equal => 0.0, std::cmp::Ordering::Greater => 1.0 })
                 }
                 "toString" => HostValue::String(reference.to_java_string(|item| self.logic.world.items.resolve(item).to_string())),
                 _ => return Err(missing(receiver, name)),

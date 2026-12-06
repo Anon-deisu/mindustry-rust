@@ -1,7 +1,8 @@
 // Source: core/src/mindustry/game/Schematics.java
 use super::{Schematic, Stile};
 use crate::{
-    ContentId, TilePosition,
+    ContentId, EntityId, TilePosition,
+    entities::UnitRef,
     arc::math::geom::Point2,
     content::{ContentRegistry, TechNodeRef},
     ctype::{ContentKey, ContentRef, ContentType},
@@ -66,11 +67,12 @@ impl Schematics {
         block_store: &BlockStore,
         kind: impl Fn(&ContentRef) -> SchematicBlockKind,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+        unit: &impl Fn(EntityId) -> Option<UnitRef>,
         team_entries: &TeamEntryStore,
         tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
     ) -> io::Result<Schematic> {
         let bytes = STANDARD.decode(text.trim()).map_err(invalid)?;
-        Self::read(bytes.as_slice(), registry, block_store, kind, building, team_entries, tech_node)
+        Self::read(bytes.as_slice(), registry, block_store, kind, building, unit, team_entries, tech_node)
     }
     pub fn write_base64(
         schematic: &mut Schematic,
@@ -88,10 +90,11 @@ impl Schematics {
         block_store: &BlockStore,
         kind: impl Fn(&ContentRef) -> SchematicBlockKind,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+        unit: &impl Fn(EntityId) -> Option<UnitRef>,
         team_entries: &TeamEntryStore,
         tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
     ) -> io::Result<Schematic> {
-        let mut schematic = Self::read(std::fs::File::open(path)?, registry, block_store, kind, building, team_entries, tech_node)?;
+        let mut schematic = Self::read(std::fs::File::open(path)?, registry, block_store, kind, building, unit, team_entries, tech_node)?;
         schematic
             .tags
             .entry("name".into())
@@ -105,6 +108,7 @@ impl Schematics {
         block_store: &BlockStore,
         kind: impl Fn(&ContentRef) -> SchematicBlockKind,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+        unit: &impl Fn(EntityId) -> Option<UnitRef>,
         team_entries: &TeamEntryStore,
         tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
     ) -> io::Result<Schematic> {
@@ -196,7 +200,7 @@ impl Schematics {
                     block,
                     (position >> 16) as i16 as i32,
                     position as i16 as i32,
-                    config.map_buildings(&mut |position| building(position)),
+                    type_io::resolve_object_entities(config, building, unit),
                     rotation,
                 ));
             }

@@ -348,7 +348,7 @@ impl Planets {
         planet.has_atmosphere = false;
         planet.update_lighting = false;
         planet.sectors.push(SectorRef::new(Sector::new(
-            planet.id,
+            planet.id(),
             planet.radius,
             Ptile::empty(),
             &PlanetGrid::create(0),

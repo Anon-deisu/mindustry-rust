@@ -132,7 +132,7 @@ impl Accelerator {
         block.item_capacity = 0;
         self.capacities = vec![0; items.len()];
         for stack in launch_requirements {
-            self.capacities[items.resolve(stack.borrow().item.as_ref().unwrap()).id as usize] = stack.amount();
+            self.capacities[items.resolve(stack.borrow().item.as_ref().unwrap()).id() as usize] = stack.amount();
             block.item_capacity += stack.amount();
         }
         block.add_consumer(Consumer::Items(ConsumeItems::new(
@@ -469,7 +469,7 @@ impl AcceleratorBuild {
         item: &ItemRef,
         item_defs: &ItemStore,
     ) -> i32 {
-        config.capacities[item_defs.resolve(item).id as usize]
+        config.capacities[item_defs.resolve(item).id() as usize]
             + if self.is_core_built() {
                 launch_block.item_capacity
             } else {

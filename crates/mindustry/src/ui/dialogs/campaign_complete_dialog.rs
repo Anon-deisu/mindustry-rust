@@ -38,7 +38,7 @@ impl CampaignCompleteDialog {
     pub const SHOULD_PAUSE: bool = true;
 
     pub fn show(&mut self, planet: &Planet, saves: &Saves) {
-        self.planet = Some(planet.id);
+        self.planet = Some(planet.id());
         self.colored_name = format!("[#{}]{}[]", planet.icon_color, planet.localized_name);
         // Preserve the source's sumf conversion and UI.formatTime input units.
         let playtime = planet

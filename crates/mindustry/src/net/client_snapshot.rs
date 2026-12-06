@@ -404,7 +404,7 @@ pub fn send_client_snapshot(
             output.write_bool(input.is_building)?;
             type_io::write_content_id(
                 output,
-                player.selected_block.as_ref().map(|block| logic.world.resolve_block(block).id),
+                player.selected_block.as_ref().map(|block| logic.world.resolve_block(block).id()),
             )?;
             output.write_i32(player.selected_rotation)?;
             type_io::write_plans_queue_net(

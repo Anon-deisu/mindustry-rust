@@ -824,7 +824,7 @@ impl PlacementFragment {
             state.is_campaign(),
             count,
         ) {
-            return Some(PlacementReason::Limit(state.rules.borrow().block_limits[&block.reference()]));
+            return Some(PlacementReason::Limit(state.rules.borrow().block_limits.borrow()[&block.reference()]));
         }
         None
     }

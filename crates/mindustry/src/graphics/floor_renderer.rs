@@ -284,7 +284,7 @@ impl FloorRenderer {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        if block.id == 0 {
+        if block.id() == 0 {
             return;
         }
         if block.subclass.as_deref() == Some("SpawnBlock") {
@@ -492,7 +492,7 @@ impl FloorRenderer {
     ) {
         let mut blenders: Vec<_> = blenders.into_values().collect();
         blenders.sort_by_key(|reference| {
-            world.resolve_block(reference).id as i32
+            world.resolve_block(reference).id() as i32
                 + if block.object_id() != tile.floor.object_id() && reference == &tile.floor { 99999 } else { 0 }
         });
         for reference in blenders {

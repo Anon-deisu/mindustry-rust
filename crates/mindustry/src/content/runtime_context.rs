@@ -225,7 +225,7 @@ impl UnitRequirementSource for RuntimeUnitRequirements<'_> {
         &self.world.resolve_block(block).requirements
     }
     fn item_reference(&self, item: ContentId) -> ContentRef { self.world.items.current_ref(item) }
-    fn item_id(&self, item: &ContentRef) -> ContentId { self.world.items.resolve(item).id }
+    fn item_id(&self, item: &ContentRef) -> ContentId { self.world.items.resolve(item).id() }
     fn item_count(&self) -> usize {
         self.world.items.len()
     }
@@ -248,7 +248,7 @@ impl UnitRequirementSource for RuntimeTechContext<'_> {
         &self.world.resolve_block(block).requirements
     }
     fn item_reference(&self, item: ContentId) -> ContentRef { self.world.items.current_ref(item) }
-    fn item_id(&self, item: &ContentRef) -> ContentId { self.world.items.resolve(item).id }
+    fn item_id(&self, item: &ContentRef) -> ContentId { self.world.items.resolve(item).id() }
     fn item_count(&self) -> usize {
         self.world.items.len()
     }
@@ -503,7 +503,7 @@ pub fn initialize_progression(
         for index in 0..context.planets.all.len() {
             let planet = &mut context.planets.all[index];
             planet.initialize_rules_and_stats(context.settings, registry)?;
-            let (id, assigned, auto) = (planet.id, planet.tech_tree, planet.auto_assign_planet);
+            let (id, assigned, auto) = (planet.id(), planet.tech_tree, planet.auto_assign_planet);
             let root = tree.initialize_planet(id, assigned, auto, &mut context);
             let planet = &mut context.planets.all[index];
             planet.tech_tree = root;

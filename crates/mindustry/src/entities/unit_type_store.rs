@@ -25,7 +25,7 @@ impl UnitTypeStore {
     pub fn declare(&mut self, unit: UnitType) -> ContentRef {
         let reference = unit.unlockable.content.reference();
         self.objects.insert(reference.object_id(), Box::new(unit));
-        self.active.insert(reference.id(), reference.clone());
+        self.active.insert(reference.key().id, reference.clone());
         reference
     }
 
@@ -151,8 +151,8 @@ impl FromIterator<UnitType> for UnitTypeStore {
         let mut store = Self::new();
         for unit in iter {
             let reference = store.declare(unit);
-            if crate::content::UnitTypes::has_static_field(reference.id()) {
-                store.builtins.insert(reference.id(), reference);
+            if crate::content::UnitTypes::has_static_field(reference.key().id) {
+                store.builtins.insert(reference.key().id, reference);
             }
         }
         store

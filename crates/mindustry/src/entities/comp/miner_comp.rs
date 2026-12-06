@@ -320,7 +320,7 @@ impl MiningRuntime {
                             frame.services.planets[sector.planet as usize].sectors
                                 [sector.id as usize].borrow_mut()
                                 .info
-                                .handle_production(world.items.resolve(&item).id, 1, world.item_count);
+                                .handle_production(world.items.resolve(&item).id(), 1, world.item_count);
                         }
                     }
                     let direct = core.as_ref().filter(|reference| {

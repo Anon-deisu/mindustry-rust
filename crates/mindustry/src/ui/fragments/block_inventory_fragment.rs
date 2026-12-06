@@ -313,7 +313,7 @@ impl BlockInventoryFragment {
             for item in &world.items {
                 let has = inventory.has(&item.reference());
                 let had = self.container.contains(&item.reference());
-                let time = &mut self.shrink_hold_times[item.id as usize];
+                let time = &mut self.shrink_hold_times[item.id() as usize];
                 if has {
                     *time = 0.0;
                     dirty |= !had;

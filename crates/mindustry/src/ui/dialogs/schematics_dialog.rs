@@ -1632,11 +1632,11 @@ impl SchematicsDialog {
                 Some(items)
                     if !context.menu
                         && !details.infinite_resources
-                        && !items.has_amount(item.id, stack.amount) =>
+                        && !items.has_amount(item.id(), stack.amount) =>
                 {
                     format!(
                         "[scarlet]{}[lightgray]/{}",
-                        items.get(item.id).min(stack.amount),
+                        items.get(item.id()).min(stack.amount),
                         stack.amount
                     )
                 }

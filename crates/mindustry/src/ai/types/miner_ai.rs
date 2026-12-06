@@ -91,7 +91,7 @@ impl MinerAI {
                             available(item)
                                 && stances
                                     .get_by_item(Some(item))
-                                    .is_some_and(|stance| bits.get(stance.stance.id))
+                                    .is_some_and(|stance| bits.get(stance.stance.id()))
                         }),
                         inventory,
                     )
@@ -108,7 +108,7 @@ impl MinerAI {
                 self.target_item_stance = command_stances.and_then(|(_, stances)| {
                     stances
                         .get_by_item(self.target_item.as_ref())
-                        .map(|stance| stance.stance.id)
+                        .map(|stance| stance.stance.id())
                 });
             }
             if self.target_item.as_ref().is_some_and(|item| {

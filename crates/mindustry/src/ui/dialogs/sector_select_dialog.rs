@@ -99,7 +99,7 @@ impl SectorSelectDialog {
                 .enumerate()
             {
                 if self.row(i).contains(x, y) {
-                    return Some(Hit::Sector(preset.id));
+                    return Some(Hit::Sector(preset.id()));
                 }
             }
         }
@@ -126,7 +126,7 @@ impl SectorSelectDialog {
             UiInput::KeyEnter => {
                 if let Some(preset) = presets.all.iter().find(|preset| self.matches(preset)) {
                     self.shown = false;
-                    return Some(preset.id);
+                    return Some(preset.id());
                 }
             }
             UiInput::Text(text) => {

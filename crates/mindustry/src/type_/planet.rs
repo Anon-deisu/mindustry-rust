@@ -289,7 +289,7 @@ impl Planet {
                 .tiles
                 .iter()
                 .cloned()
-                .map(|tile| SectorRef::new(Sector::new(self.id, self.radius, tile, &grid, item_count, core_shard.clone())))
+                .map(|tile| SectorRef::new(Sector::new(self.id(), self.radius, tile, &grid, item_count, core_shard.clone())))
                 .collect();
             let first = self.sectors[0].borrow();
             let first = &first.tile;
@@ -358,7 +358,7 @@ impl Planet {
         if self.tidal_lock {
             -self.get_orbit_angle(seconds) + 90.0
         } else {
-            (Mathf::random_seed_max(self.id as i64 + 1, 360.0)
+            (Mathf::random_seed_max(self.id() as i64 + 1, 360.0)
                 + seconds / (self.rotate_time / 360.0))
                 % 360.0
         }
@@ -379,7 +379,7 @@ impl Planet {
     }
     pub fn get_world_position(&self, planets: &[Planet], seconds: f32) -> Vec3 {
         let mut result = Vec3::ZERO;
-        let mut current = Some(self.id);
+        let mut current = Some(self.id());
         while let Some(id) = current {
             planets[id as usize].add_parent_offset(&mut result, seconds);
             current = planets[id as usize].parent;
@@ -419,7 +419,7 @@ impl Planet {
         rules.attributes.clear();
         rules.attributes.add(&self.default_attributes);
         rules.env = self.default_env;
-        rules.planet = self.id;
+        rules.planet = self.id();
     }
     pub fn apply_default_rules(&self, rules: &mut CampaignRules) {
         *rules = self.campaign_rule_defaults.clone();
@@ -507,7 +507,7 @@ impl Planet {
         registry: &ContentRegistry,
         blocks: &BlockStore,
     ) -> io::Result<()> {
-        if let Some(parent) = self.stat_parent.filter(|&id| id != self.id) {
+        if let Some(parent) = self.stat_parent.filter(|&id| id != self.id()) {
             planets[parent as usize].save_stats(planets, settings, registry, blocks)
         } else {
             let value = self

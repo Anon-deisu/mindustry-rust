@@ -155,7 +155,7 @@ impl crate::logic::Senseable for Item {
         match sensor {
             crate::logic::LAccess::Color => self.color.to_double_bits(),
             crate::logic::LAccess::Id => {
-                globals.lookup_logic_id(ContentType::Item as u8, self.id) as f64
+                globals.lookup_logic_id(ContentType::Item as u8, self.id()) as f64
             }
             _ => f32::NAN as f64,
         }

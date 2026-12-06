@@ -591,11 +591,11 @@ impl BlockIndexer {
         if let Some(present) = &mut self.blocks_present {
             let block = world.resolve_block(&tile.block);
             if !block.is_static() {
-                present[world.resolve_block(&tile.floor).id as usize] = true;
-                present[world.resolve_block(&tile.overlay).id as usize] = true;
+                present[world.resolve_block(&tile.floor).id() as usize] = true;
+                present[world.resolve_block(&tile.overlay).id() as usize] = true;
             }
-            if (block.id as usize) < present.len() {
-                present[block.id as usize] = true;
+            if (block.id() as usize) < present.len() {
+                present[block.id() as usize] = true;
             }
         }
     }

@@ -1,0 +1,24 @@
+{
+  "completed_utc": "2026-12-06T08:04:01.293876+00:00",
+  "snapshot": "diagnostic124a-src",
+  "manifest_sha256": "6406db8803bd297ce0d7011570615b746a68b95ffe734bbee81fb22d38d2812c",
+  "command": [
+    "C:/Users/yuyu/.cargo/bin/cargo.exe",
+    "build",
+    "-p",
+    "mindustry-server",
+    "--offline",
+    "--locked",
+    "--message-format=json",
+    "--manifest-path",
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic124a-src\\Cargo.toml"
+  ],
+  "exit_code": 0,
+  "errors": 0,
+  "source_hashes_unchanged_after_step": true,
+  "ran_tests": false,
+  "ran_native": false,
+  "ran_git": false,
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic124a-bin\\mindustry-server.exe",
+  "executable_sha256": "a4e7c72b259e9fb6e911148074ca402ba89df898b463ea06e724d05c3d6160ae"
+}

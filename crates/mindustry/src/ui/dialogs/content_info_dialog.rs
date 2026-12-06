@@ -2453,7 +2453,7 @@ impl ContentInfoDialog {
             } => {
                 cells.push(Cell::RowBreak);
                 let mut entries = entries.clone();
-                entries.sort_by_key(|(key, _)| Self::stat_content(logic, key).0.id);
+                entries.sort_by_key(|(key, _)| Self::stat_content(logic, key).0.id());
                 let mut table = InfoTable {
                     gap: 10.0,
                     margin: 5.0,
@@ -2902,7 +2902,7 @@ impl ContentInfoDialog {
                     .filter(|block| {
                         block.attributes.get(*attribute) != 0.0
                             && world.floor(&block.reference()).is_some_and(|floor| !floor.is_deep() || *floating)
-                            && world.block_indexer.is_block_present(block.id)
+                            && world.block_indexer.is_block_present(block.id())
                     })
                     .collect();
                 floors.sort_by(|a, b| {

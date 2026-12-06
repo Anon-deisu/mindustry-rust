@@ -137,7 +137,7 @@ impl PlanetGenerator {
         mut items: impl FnMut(&Sector) -> crate::type_::ItemSeq,
     ) -> Option<SectorId> {
         let selected = selected
-            .filter(|key| key.planet == planet.id)
+            .filter(|key| key.planet == planet.id())
             .map(|key| planet.sectors[key.id as usize].borrow());
         let valid =
             |sector: &Sector| sector.has_base(state) && !sector.is_attacked(state, network_client);

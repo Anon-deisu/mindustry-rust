@@ -29,7 +29,8 @@ pub enum LogicObject {
     Data(Rc<LogicData>),
 }
 /// Non-top-level values from TypeIO.readObjectBoxed retain their BuildingBox
-/// positions. Memory/processor afterRead unboxes the top-level value only.
+/// positions and shared UnitBox bodies. Memory/processor afterRead unboxes the
+/// top-level value only.
 #[derive(Clone, Debug)]
 pub struct LogicData(pub crate::io::type_io::Object<crate::ctype::ContentRef, crate::TilePosition>);
 impl PartialEq for LogicData {
@@ -62,6 +63,8 @@ impl PartialEq for LogicData {
                     && ((a.y.is_nan() && b.y.is_nan()) || a.y.to_bits() == b.y.to_bits())
             }
             (Object::TechNode(a), Object::TechNode(b)) => a == b,
+            (Object::Unit(a), Object::Unit(b)) => a == b,
+            (Object::UnitBox(a), Object::UnitBox(b)) => a.ptr_eq(b),
             (Object::UnitCommand(a), Object::UnitCommand(b)) => a == b,
             _ => false,
         }

@@ -92,7 +92,7 @@ impl Liquid {
     }
     pub fn animation_frame_scaled(&self, time: f32, gas_scale: f32, liquid_scale: f32) -> i32 {
         (time / if self.gas { gas_scale } else { liquid_scale } * Self::ANIMATION_FRAMES as f32
-            + self.id as f32 * 5.0) as i32
+            + self.id() as f32 * 5.0) as i32
             % Self::ANIMATION_FRAMES
     }
     pub fn will_boil(&self, environment_heat: f32) -> bool {
@@ -158,7 +158,7 @@ impl crate::logic::Senseable for Liquid {
         match sensor {
             crate::logic::LAccess::Color => self.color.to_double_bits(),
             crate::logic::LAccess::Id => {
-                globals.lookup_logic_id(ContentType::Liquid as u8, self.id) as f64
+                globals.lookup_logic_id(ContentType::Liquid as u8, self.id()) as f64
             }
             _ => f64::NAN,
         }

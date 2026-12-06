@@ -1456,6 +1456,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             .state
             .rules.borrow()
             .objective_flags
+            .borrow()
             .iter()
             .any(|flag| flag.encode_utf16().eq(name.iter().copied()))
     }
@@ -2027,7 +2028,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                         .filter(|consumer| consumer.power().buffered)
                         .map_or(0.0, |consumer| consumer.power().capacity as f64),
                     // getLogicId is an ordinal value query, not body resolution.
-                    LAccess::Id => self.globals.lookup_logic_id(ContentType::Block as u8, block.id) as f64,
+                    LAccess::Id => self.globals.lookup_logic_id(ContentType::Block as u8, block.id()) as f64,
                     _ => f64::NAN,
                 });
             }

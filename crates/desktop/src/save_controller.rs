@@ -859,7 +859,7 @@ impl super::Application {
             .all
             .iter()
             .filter(|planet| planet_name.is_none_or(|name| planet.name == name))
-            .map(|planet| planet.id)
+            .map(|planet| planet.id())
             .collect::<Vec<_>>();
         for planet_id in planets {
             Planet::clear_stats(

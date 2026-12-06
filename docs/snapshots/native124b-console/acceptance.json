@@ -1,0 +1,109 @@
+{
+  "status": "ACTUAL_NATIVE_CONSOLE_READ_AND_REVERSIBLE_OBJECT_MUTATIONS_ACCEPTED",
+  "created_utc": "2026-12-06T08:36:43.414504+00:00",
+  "candidate": "diagnostic124b",
+  "source_manifest_sha256": "98ffb2adc1ce4f35cd31d63df60287f3339daec72ed442e56e280abcf829efd7",
+  "desktop_sha256": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "input_path": "Actual native F8 key dispatch opens ConsoleFragment; Text input enters commands; Enter dispatches the same persistent Scripts runtime used by loaded mods. No external evaluator or host injection.",
+  "runs": {
+    "read": {
+      "pid": 39604,
+      "frames": 345,
+      "exit_code": 0,
+      "run": "target\\verification\\native124b-console\\read\\run.json",
+      "run_sha256": "dfa0da83009f55a39b75083d15914132da36f4da625e174de873ef7aaa1bc999",
+      "captures": {
+        "console-open.png": "e6af68badb32e8c31ceff9ead6208d1099e4dd93b9080ee7d56cf3cff2ccbdd0",
+        "read-result.png": "546ad82a7b3c6521eb81ebc4a2b9954b37a570fcf214b0ef8baa6451cd48cb92"
+      }
+    },
+    "mutations": {
+      "pid": 50164,
+      "frames": 720,
+      "exit_code": 0,
+      "run": "target\\verification\\native124b-console\\mutations\\run.json",
+      "run_sha256": "ee5dc3a2d61341fd8bd35c80c99d0332e0de79541c679541432df30dd34eeaea",
+      "captures": {
+        "child-result.png": "513506a8b91519f67d7a9d787510df6128bb26cd906fc98854473387750ab5f9",
+        "content-result.png": "c12757f449780ebf58908638c176c01f454386dbde2487a9ba7da2e9399543f5",
+        "scalar-result.png": "2195a70b6bcfdc639dfcae932a649a809df71099df4e018599f47afd335984bb",
+        "set-result.png": "7b06a7aa685a75e549be186cdc65b0fa488e238d6d8f586d82b95ccdc7726cc3",
+        "unit-result.png": "a2f74e9e352d3bf26ee607e00e2af1d4a693ffd51b83793037d50ef479b44000"
+      }
+    }
+  },
+  "commands": [
+    {
+      "command": "read",
+      "source": "target\\verification\\native124b-console\\read.js",
+      "source_sha256": "160d9a542b61184093c774d4d88e9f002195ab1839aa3631fbbda1bed7b7a1e9",
+      "actual_console_output": "READ wave=1 speed=1 player=0 unit=296 stack=0",
+      "framebuffer": "target\\verification\\native124b-console\\read\\read-result.png",
+      "framebuffer_sha256": "546ad82a7b3c6521eb81ebc4a2b9954b37a570fcf214b0ef8baa6451cd48cb92",
+      "verified_by": "Direct inspection of actual captured framebuffer, not source inference or exit-code-only acceptance"
+    },
+    {
+      "command": "scalar",
+      "source": "target\\verification\\native124b-console\\scalar.js",
+      "source_sha256": "8ad40e4c9fddd17ab17a07d7f88af3cdf4f069c76ca06e8927449229fb2dcfe8",
+      "actual_console_output": "SCALAR seen=1.25 restored=1",
+      "framebuffer": "target\\verification\\native124b-console\\mutations\\scalar-result.png",
+      "framebuffer_sha256": "2195a70b6bcfdc639dfcae932a649a809df71099df4e018599f47afd335984bb",
+      "verified_by": "Direct inspection of actual captured framebuffer, not source inference or exit-code-only acceptance"
+    },
+    {
+      "command": "set",
+      "source": "target\\verification\\native124b-console\\set.js",
+      "source_sha256": "e21b060c7634cb668a4f364ddd47da07098e939ae69e42112ace88651afe1bb2",
+      "actual_console_output": "SET seen=true restored=true",
+      "framebuffer": "target\\verification\\native124b-console\\mutations\\set-result.png",
+      "framebuffer_sha256": "7b06a7aa685a75e549be186cdc65b0fa488e238d6d8f586d82b95ccdc7726cc3",
+      "verified_by": "Direct inspection of actual captured framebuffer, not source inference or exit-code-only acceptance"
+    },
+    {
+      "command": "content",
+      "source": "target\\verification\\native124b-console\\content.js",
+      "source_sha256": "6f1b062b547cb6862dcf0133b210f1242521897880dd7b153b80b7e627f19b0c",
+      "actual_console_output": "CONTENT seen=1000 restored=0 name=copper",
+      "framebuffer": "target\\verification\\native124b-console\\mutations\\content-result.png",
+      "framebuffer_sha256": "c12757f449780ebf58908638c176c01f454386dbde2487a9ba7da2e9399543f5",
+      "verified_by": "Direct inspection of actual captured framebuffer, not source inference or exit-code-only acceptance"
+    },
+    {
+      "command": "unit",
+      "source": "target\\verification\\native124b-console\\unit.js",
+      "source_sha256": "7e914e48d2f4c6d590cc597b376191c52a29eba230d5c454c158af0683919ea2",
+      "actual_console_output": "UNIT id=296 seen=1234 restored=true",
+      "framebuffer": "target\\verification\\native124b-console\\mutations\\unit-result.png",
+      "framebuffer_sha256": "a2f74e9e352d3bf26ee607e00e2af1d4a693ffd51b83793037d50ef479b44000",
+      "verified_by": "Direct inspection of actual captured framebuffer, not source inference or exit-code-only acceptance"
+    },
+    {
+      "command": "child",
+      "source": "target\\verification\\native124b-console\\child.js",
+      "source_sha256": "8bff1462c3b3337fa6d17e6a95190b835d708d125858656f4de256adc35c7a60",
+      "actual_console_output": "CHILD copper=200 type=alpha stackItem=copper",
+      "framebuffer": "target\\verification\\native124b-console\\mutations\\child-result.png",
+      "framebuffer_sha256": "513506a8b91519f67d7a9d787510df6128bb26cd906fc98854473387750ab5f9",
+      "verified_by": "Direct inspection of actual captured framebuffer, not source inference or exit-code-only acceptance"
+    }
+  ],
+  "accepted_scope": [
+    "Live state/rules/player/unit/ItemStack read returned actual values.",
+    "Rules buildSpeedMultiplier changed to1.25,read via newly fetched Rules,and restored to1.",
+    "Mutating retained bannedBlocks set is visible via a newly fetched Rules.bannedBlocks handle; prior membership restored synchronously.",
+    "Items.copper publicid changed0->1000,read through fresh builtin receiver,and restored0 before simulation continued.",
+    "Constructed native ConfigEvent Object::Unit payload retains real playerUnit; modifying its flag is visible through Vars.player.unit and restores synchronously. The event was not fired.",
+    "Core item-module read,Unit.type andItemStack.item child paths returned copper200,alpha,copper."
+  ],
+  "limits": [
+    "Only named methods/fields were exercised; full Java child API,all Rules collections,all public Content categories andevent listeners are not accepted by this run.",
+    "Set.copy semantics were source-read only,not included in the executed set expression.",
+    "Publicid mutation used only getters while temporarily changed; transport/storage APIs were not called with temporaryid.",
+    "123f Console remains NOT_SENT historical evidence;124b actual successes do not rewrite that history."
+  ],
+  "no_runtime_errors_in_observed_outputs": true,
+  "settings_and_current_delivery_unchanged": true,
+  "production_source_changes": [],
+  "game_processes_released": true
+}

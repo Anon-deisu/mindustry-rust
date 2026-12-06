@@ -139,7 +139,7 @@ impl SectorInfo {
     }
     pub fn handle_stack_export(&mut self, stack: &ItemStackRef, items: &crate::type_::ItemStore) {
         let stack = stack.borrow();
-        self.handle_item_export(items.resolve(stack.item.as_ref().unwrap()).id, stack.amount);
+        self.handle_item_export(items.resolve(stack.item.as_ref().unwrap()).id(), stack.amount);
     }
     pub fn handle_item_import(&mut self, item: ContentId, amount: i32) {
         self.imports.entry(item).or_default().counter += amount as f32;

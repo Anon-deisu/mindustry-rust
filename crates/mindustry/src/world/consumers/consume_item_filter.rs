@@ -50,8 +50,8 @@ pub(crate) fn apply_filter(block: &mut Block, items: &crate::type_::ItemStore, f
     block.has_items = true;
     block.accepts_items = true;
     for item in items.iter().filter(|item| filter(item)) {
-        if (item.id as usize) < block.item_filter.len() {
-            block.item_filter[item.id as usize] = true;
+        if (item.id() as usize) < block.item_filter.len() {
+            block.item_filter[item.id() as usize] = true;
         }
     }
 }

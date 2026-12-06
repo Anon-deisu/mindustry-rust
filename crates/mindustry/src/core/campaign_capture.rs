@@ -284,7 +284,7 @@ pub fn captured(
             vec![None; frame.services.registry.count(ContentType::Block)];
         let mut any = false;
         for (from, to) in &planet.sector_capture_replacements {
-            let id = world.resolve_block(from).id;
+            let id = world.resolve_block(from).id();
             if world.block_indexer.is_block_present(id) {
                 replacements[id as usize] = Some(world.floor(to).map(|_| to.clone()).unwrap());
                 any = true;
@@ -293,7 +293,7 @@ pub fn captured(
         if any {
             for index in 0..world.tiles.array.len() {
                 let tile = world.tiles.geti(index);
-                let floor_id = world.resolve_block(&tile.floor).id;
+                let floor_id = world.resolve_block(&tile.floor).id();
                 if let Some(floor) = &replacements[floor_id as usize] {
                     let reference = tile.object_ref();
                     world.set_floor_on_tile(&reference, floor.clone(), units, combat, frame, None)?;

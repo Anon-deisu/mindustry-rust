@@ -163,7 +163,7 @@ pub fn take_items(
                     .resolve_building_ref_with_detached(units, building, &[], &[&*unit], &[])
                     .tile,
             )?;
-            output.write_i16(world.items.resolve(&item).id)?;
+            output.write_i16(world.items.resolve(&item).id())?;
             output.write_i32(amount)?;
             player_serialization::write_unit_reference_with_detached(
                 output,
@@ -217,7 +217,7 @@ pub fn transfer_item_to(
                 frame.services.player_units,
                 Some(&*unit),
             )?;
-            output.write_i16(world.items.resolve(&item).id)?;
+            output.write_i16(world.items.resolve(&item).id())?;
             output.write_i32(amount)?;
             output.write_f32(x)?;
             output.write_f32(y)?;

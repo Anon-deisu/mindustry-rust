@@ -43,3 +43,9 @@ pub mod script_host;
 mod console_build_classes;
 pub mod console_event_host;
 mod console_event_objects;
+
+mod console_item_seq_host;
+mod console_rule_children;
+mod console_schematic_host;
+mod console_sector_host;
+mod console_unit_items;

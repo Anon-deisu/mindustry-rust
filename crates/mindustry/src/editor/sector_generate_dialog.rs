@@ -282,7 +282,7 @@ impl SectorGenerateDialog {
                         Some(3) => self.choosing_planet = false,
                         Some(id) => {
                             let selected = Self::available(planets)[id - 4];
-                            self.planet = selected.id;
+                            self.planet = selected.id();
                             self.sector = self.sector.min(selected.sectors.len() as i32 - 1);
                             self.seed = 0;
                             self.choosing_planet = false;
@@ -353,7 +353,7 @@ impl SectorGenerateDialog {
             for (index, planet) in available.into_iter().enumerate() {
                 let bounds = self.planet_bounds(index, count);
                 let state = if self.frame.pressed == Some(index + 4) { "down" }
-                    else if planet.id == self.planet { "checked" }
+                    else if planet.id() == self.planet { "checked" }
                     else if hovered == Some(index + 4) { "over" }
                     else { "up" };
                 styles.get("flatTogglet").drawable(state).unwrap().draw(list, bounds, s, 1.0);

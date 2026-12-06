@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/game/Schematics.java
 //! The canonical user collection and launch-loadout index; rendering owns its preview buffers.
-use super::{SchematicBlockKind, SchematicHandle, Schematics};
+use super::{SchematicBlockKind, SchematicHandle, Schematics, rules_collections::RuleSet};
 use crate::{
     TilePosition,
     core::World,
@@ -14,7 +14,7 @@ use crate::{
 };
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
@@ -27,7 +27,7 @@ pub struct SchematicLibraryContext<'a> {
     pub units: &'a UnitWorld,
     pub tech_node: &'a dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
     pub network_client: bool,
-    pub researched: &'a HashSet<ContentValue>,
+    pub researched: &'a RuleSet<ContentValue>,
 }
 
 #[derive(Default, Debug)]
@@ -117,6 +117,7 @@ impl SchematicsLibrary {
             context.blocks,
             kind,
             &|position| context.world.build_at(position).map(Building::object_ref),
+            &|id| context.units.unit_ref(id),
             &context.world.team_entries,
             context.tech_node,
         )?));
@@ -253,6 +254,7 @@ impl SchematicsLibrary {
             context.blocks,
             kind,
             &|position| context.world.build_at(position).map(Building::object_ref),
+            &|id| context.units.unit_ref(id),
             &context.world.team_entries,
             context.tech_node,
         )?));
@@ -271,6 +273,7 @@ impl SchematicsLibrary {
             context.blocks,
             kind,
             &|position| context.world.build_at(position).map(Building::object_ref),
+            &|id| context.units.unit_ref(id),
             &context.world.team_entries,
             context.tech_node,
         )?));

@@ -322,8 +322,8 @@ impl PlanetGeneratorRuntime {
         for stack in &rules.loadout {
             let stack = stack.borrow();
             let item = world.items.resolve(stack.item.as_ref().unwrap());
-            if item.is_on_planet(Some(planet.id), sun_id) {
-                required.add(item.id, stack.amount);
+            if item.is_on_planet(Some(planet.id()), sun_id) {
+                required.add(item.id(), stack.amount);
             }
         }
         Ok(Some(required))

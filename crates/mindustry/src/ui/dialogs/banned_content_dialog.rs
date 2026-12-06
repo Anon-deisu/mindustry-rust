@@ -11,21 +11,21 @@ use crate::{
     type_::{Category, UnitType},
     world::BlockStore,
 };
-use std::collections::HashSet;
+use crate::game::rules_collections::RuleSet;
 
 #[derive(Clone, Copy)]
 pub enum BannedCatalog<'a> {
-    Blocks(&'a BlockStore, &'a HashSet<ContentRef>),
+    Blocks(&'a BlockStore, &'a RuleSet<ContentRef>),
     Units(
         &'a crate::entities::unit_type_store::UnitTypeStore,
-        &'a HashSet<ContentRef>,
+        &'a RuleSet<ContentRef>,
     ),
 }
 pub enum BannedCatalogMut<'a> {
-    Blocks(&'a BlockStore, &'a mut HashSet<ContentRef>),
+    Blocks(&'a BlockStore, &'a RuleSet<ContentRef>),
     Units(
         &'a crate::entities::unit_type_store::UnitTypeStore,
-        &'a mut HashSet<ContentRef>,
+        &'a RuleSet<ContentRef>,
     ),
 }
 impl BannedCatalogMut<'_> {
@@ -245,7 +245,7 @@ impl BannedContentDialog {
                         || self.selected_category == entry.category)
             })
             .collect();
-        entries.sort_by_key(|entry| entry.content.id);
+        entries.sort_by_key(|entry| entry.content.id());
         entries
     }
     fn hit(&self, catalog: BannedCatalog<'_>) -> Option<Hit> {

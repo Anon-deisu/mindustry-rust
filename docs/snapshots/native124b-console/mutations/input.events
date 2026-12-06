@@ -1,0 +1,46 @@
+5 move 100 650
+6 left down
+7 move 900 85
+8 left up
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+210 trace console-loaded
+215 move 100 500
+250 key f8 down
+251 key f8 up
+270 text (()=>{const r=Vars.state.rules,o=r.buildSpeedMultiplier;r.buildSpeedMultiplier=1.25;const v=Vars.state.rules.buildSpeedMultiplier;r.buildSpeedMultiplier=o;return "SCALAR seen="+v+" restored="+Vars.state.rules.buildSpeedMultiplier;})()
+280 key enter down
+281 key enter up
+305 capture D:/MDT/mindustryrust/target/verification/native124b-console/mutations/scalar-result.png
+345 key enter down
+346 key enter up
+360 text (()=>{const s=Vars.state.rules.bannedBlocks,b=Blocks.duo,o=s.contains(b);s.add(b);const v=Vars.state.rules.bannedBlocks.contains(b);if(!o)s.remove(b);return "SET seen="+v+" restored="+(Vars.state.rules.bannedBlocks.contains(b)===o);})()
+370 key enter down
+371 key enter up
+395 capture D:/MDT/mindustryrust/target/verification/native124b-console/mutations/set-result.png
+435 key enter down
+436 key enter up
+450 text (()=>{const c=Items.copper,o=c.id;c.id=o+1000;const v=Items.copper.id;c.id=o;return "CONTENT seen="+v+" restored="+Items.copper.id+" name="+Items.copper.name;})()
+460 key enter down
+461 key enter up
+485 capture D:/MDT/mindustryrust/target/verification/native124b-console/mutations/content-result.png
+525 key enter down
+526 key enter up
+540 text (()=>{const u=Vars.player.unit(),e=new EventType.ConfigEvent(Vars.player.core(),Vars.player,u),v=e.value,o=v.flag;v.flag=1234;const n=Vars.player.unit().flag;v.flag=o;return "UNIT id="+v.id+" seen="+n+" restored="+(Vars.player.unit().flag===o);})()
+550 key enter down
+551 key enter up
+575 capture D:/MDT/mindustryrust/target/verification/native124b-console/mutations/unit-result.png
+615 key enter down
+616 key enter up
+630 text "CHILD copper="+Vars.player.core().items.get(Items.copper)+" type="+Vars.player.unit().type.name+" stackItem="+Vars.player.unit().stack.item.name
+640 key enter down
+641 key enter up
+665 capture D:/MDT/mindustryrust/target/verification/native124b-console/mutations/child-result.png
+700 trace console-final

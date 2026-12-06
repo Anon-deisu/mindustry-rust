@@ -94,7 +94,7 @@ impl UnitStance {
     }
 
     pub fn is_compatible(&self, other: Option<&UnitCommand>) -> bool {
-        other.is_none_or(|command| !self.incompatible_command_bits.get(command.id))
+        other.is_none_or(|command| !self.incompatible_command_bits.get(command.id()))
     }
 
     pub fn localized<'a>(&self, bundle: &'a Bundle) -> &'a str {

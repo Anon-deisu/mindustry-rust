@@ -111,7 +111,7 @@ impl CampaignView<'_> {
             .planets
             .all
             .iter()
-            .filter(|planet| planet.tech_tree == Some(root) || node_planet == Some(planet.id))
+            .filter(|planet| planet.tech_tree == Some(root) || node_planet == Some(planet.id()))
             .collect();
         // ResearchDialog.rebuildItems uses Serpulo for a root with no associated planet.
         if roots.is_empty() {
@@ -130,7 +130,7 @@ impl CampaignView<'_> {
     pub fn research_items(&self, root: TechNodeId) -> ItemSeq {
         let mut result = ItemSeq::new(self.logic.world.items.len());
         for (_, inventory) in self.research_inventory(root) {
-            inventory.each(&self.logic.world.items, |item, amount| result.add(self.logic.world.items.resolve(&item).id, amount.max(0)));
+            inventory.each(&self.logic.world.items, |item, amount| result.add(self.logic.world.items.resolve(&item).id(), amount.max(0)));
         }
         result
     }
@@ -281,7 +281,7 @@ pub fn spend(
     let requirements = tree.get(node_id).requirements.clone();
     for (index, requirement) in requirements.iter().enumerate() {
         let item_reference = requirement.borrow().item.as_ref().unwrap().clone();
-        let item_id = logic.world.items.resolve(&item_reference).id;
+        let item_id = logic.world.items.resolve(&item_reference).id();
         let used = (requirement.amount() - tree.get(node_id).finished_requirements.get(index).unwrap().amount())
             .min(total.get(item_id))
             .max(0);
@@ -951,7 +951,7 @@ impl ResearchDialog {
                     let amount = required.amount() - finished.amount();
                     let item_ref = required.borrow().item.as_ref().unwrap().clone();
                     let item = view.logic.world.items.resolve(&item_ref);
-                    let available = items.get(item.id).min(amount);
+                    let available = items.get(item.id()).min(amount);
                     body_width = body_width.max(27.0 * scale + width(&format!("{} {} / {}",
                         item.localized_name,
                         crate::ui::format::format_amount(available as i64, view.bundle),
@@ -1223,10 +1223,10 @@ impl ResearchDialog {
                     list.color = rgba(0xbfbfbfff);
                     list.text(&item.localized_name, [text_x + 27.0 * scale, y], scale,
                         0.0, align::LEFT, FontKind::Default);
-                    list.color = if items.has(item.id) { rgba(0xbfbfbfff) } else { rgba(0xff341cff) };
+                    list.color = if items.has(item.id()) { rgba(0xbfbfbfff) } else { rgba(0xff341cff) };
                     list.text(
                         format!(" {} / {}",
-                            crate::ui::format::format_amount(items.get(item.id).min(amount) as i64, view.bundle),
+                            crate::ui::format::format_amount(items.get(item.id()).min(amount) as i64, view.bundle),
                             crate::ui::format::format_amount(amount as i64, view.bundle)),
                         [text_x + 27.0 * scale + metrics.width(&item.localized_name, FontKind::Default, scale), y],
                         scale, 0.0, align::LEFT, FontKind::Default,

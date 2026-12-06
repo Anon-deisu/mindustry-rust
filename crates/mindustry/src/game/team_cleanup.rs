@@ -148,7 +148,7 @@ pub fn time_destroy(
         if frame.services.planets[sector.planet as usize]
             .sector_capture_replacements
             .keys()
-            .any(|block| world.block_indexer.is_block_present(world.resolve_block(block).id))
+            .any(|block| world.block_indexer.is_block_present(world.resolve_block(block).id()))
         {
             let mut tiles = Vec::new();
             Geometry::circle_bounded(

@@ -67,6 +67,7 @@ impl Inspection {
                         "r" => KeyCode::KeyR,
                         "shift" => KeyCode::ShiftLeft,
                         "ctrl" => KeyCode::ControlLeft,
+                        "f8" => KeyCode::F8,
                         "escape" => KeyCode::Escape,
                         "enter" => KeyCode::Enter,
                         _ => return Err(format!("Unknown inspection key {}", words[2]).into()),
@@ -124,7 +125,7 @@ pub fn trace_block(
     let world_match_ids: Vec<_> = world
         .blocks
         .iter()
-        .filter_map(|block| (block.name == requested).then_some(block.id))
+        .filter_map(|block| (block.name == requested).then_some(block.id()))
         .collect();
     eprintln!(
         "[BlockDefinitionTrace] frame={frame} requested={requested:?} registry_block_count={} world_block_count={} registry_lookup={:?} registry_match_ids={registry_match_ids:?} world_match_ids={world_match_ids:?}",
@@ -152,16 +153,16 @@ pub fn trace_block(
                 let stack = stack.borrow();
                 let item = world.items.resolve(stack.item.as_ref().unwrap());
                 (
-                    item.id,
+                    item.id(),
                     item.name.as_str(),
-                    content.name(ContentType::Item, item.id),
+                    content.name(ContentType::Item, item.id()),
                     stack.amount,
                 )
             })
             .collect();
         eprintln!(
             "[BlockDefinitionTrace] frame={frame} requested={requested:?} id={} object={} name={:?} declared_subclass={:?} logistics={definition:?} requirements={requirements:?} health={} size={} category={:?} build_visibility={:?} always_unlocked={} has_items={} item_capacity={} has_liquids={} outputs_liquid={} liquid_capacity={} liquid_pressure={} timers={} flow_timer={flow_timer:?} display_flow={} building_cache_layer={:?} no_side_blend={} rotate={} update={} ambient_sound={:?} ambient_sound_volume={}",
-            block.id,
+            block.id(),
             block.reference().object_id(),
             block.name,
             block.subclass,

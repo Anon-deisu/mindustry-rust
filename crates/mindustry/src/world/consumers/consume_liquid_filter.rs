@@ -50,8 +50,8 @@ pub(crate) fn apply_filter(
 ) {
     block.has_liquids = true;
     for liquid in liquids.iter().filter(|l| filter(l)) {
-        if (liquid.id as usize) < block.liquid_filter.len() {
-            block.liquid_filter[liquid.id as usize] = true;
+        if (liquid.id() as usize) < block.liquid_filter.len() {
+            block.liquid_filter[liquid.id() as usize] = true;
         }
     }
 }

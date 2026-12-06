@@ -6,7 +6,8 @@ use crate::type_::{ItemStackRef, ItemStackSeqRef, SectorId, WeatherEntry};
 use crate::world::blocks::Attributes;
 use crate::{ContentId, TeamId};
 use crate::{audio::MusicContainer, ctype::{ContentKey, ContentRef, ContentValue}};
-use std::collections::{HashMap, HashSet};
+use super::rules_collections::{RuleMap, RuleSet};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 macro_rules! rules {
@@ -102,13 +103,13 @@ rules! {
     spawns: SpawnGroups = SpawnGroups::new(),
     loadout: ItemStackSeqRef = ItemStackSeqRef::from_stacks(vec![ItemStackRef::from_item(crate::content::Items::copper_reference(), 100)]),
     weather: Vec<WeatherEntry> = Vec::new(),
-    block_limits: HashMap<ContentRef, i32> = HashMap::new(),
-    banned_blocks: HashSet<ContentRef> = HashSet::new(),
-    banned_units: HashSet<crate::ctype::ContentRef> = HashSet::new(),
-    revealed_blocks: HashSet<ContentRef> = HashSet::new(),
-    researched: HashSet<ContentValue> = HashSet::new(),
+    block_limits: RuleMap<ContentRef, i32> = RuleMap::new(),
+    banned_blocks: RuleSet<ContentRef> = RuleSet::new(),
+    banned_units: RuleSet<crate::ctype::ContentRef> = RuleSet::new(),
+    revealed_blocks: RuleSet<ContentRef> = RuleSet::new(),
+    researched: RuleSet<ContentValue> = RuleSet::new(),
     objectives: MapObjectives = MapObjectives::default(),
-    objective_flags: HashSet<String> = HashSet::new(),
+    objective_flags: RuleSet<String> = RuleSet::new(),
     fog: bool = false,
     static_fog: bool = true,
     static_color: Color = Color::new(0.0, 0.0, 0.0, 1.0),
@@ -129,7 +130,7 @@ rules! {
     limit_width: i32 = 1,
     limit_height: i32 = 1,
     disable_outside_area: bool = true,
-    tags: HashMap<String, String> = HashMap::new(),
+    tags: RuleMap<String, String> = RuleMap::new(),
     custom_background_callback: Option<String> = None,
     background_texture: Option<String> = None,
     background_speed: f32 = 27000.0,
@@ -160,12 +161,12 @@ impl Rules {
         self.spawns = source.spawns.clone();
         self.objectives = source.objectives.clone();
         self.weather = source.weather.clone();
-        if source.banned_blocks.iter().any(|reference| {
+        if source.banned_blocks.borrow().iter().any(|reference| {
             is_patch(&ContentValue::Block(reference.clone()))
         }) {
             self.banned_blocks = source.banned_blocks.clone();
         }
-        if source.banned_units.iter().any(|reference| {
+        if source.banned_units.borrow().iter().any(|reference| {
             is_patch(&ContentValue::Unit(reference.clone()))
         }) {
             self.banned_units = source.banned_units.clone();

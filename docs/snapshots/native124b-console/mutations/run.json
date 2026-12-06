@@ -1,0 +1,42 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic124b-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native124b-console\\mutations\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "720",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native124b-console\\mutations\\input.events"
+  ],
+  "exe_sha256": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "source_manifest_sha256": "98ffb2adc1ce4f35cd31d63df60287f3339daec72ed442e56e280abcf829efd7",
+  "user_settings_before": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "profile_settings_at_launch": "ee1a2cd51eb3115dee03b00b8ce2cf5498fdd368fa6a81ecf79a4bcf377ba43a",
+  "started_utc": "2026-12-06T08:32:13.476561+00:00",
+  "purpose": "Load prior genuine saved scenario, open actual Console by F8 and enter synchronous reversible scalar,set,publicContentId,ObjectUnit and child-object commands after actual read-only Console success",
+  "root_exe_sha256_before": "ac99ee0ce445f3d6facc41e856bc065fb128b44535d2d003254dff91745a4da4",
+  "window_owner": "root/native123_prepare, authorized by root after123d workspace build",
+  "pid": 50164,
+  "exit_code": 0,
+  "user_settings_after": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "root_exe_sha256_after": "ac99ee0ce445f3d6facc41e856bc065fb128b44535d2d003254dff91745a4da4",
+  "captures": {
+    "child-result.png": "513506a8b91519f67d7a9d787510df6128bb26cd906fc98854473387750ab5f9",
+    "content-result.png": "c12757f449780ebf58908638c176c01f454386dbde2487a9ba7da2e9399543f5",
+    "scalar-result.png": "2195a70b6bcfdc639dfcae932a649a809df71099df4e018599f47afd335984bb",
+    "set-result.png": "7b06a7aa685a75e549be186cdc65b0fa488e238d6d8f586d82b95ccdc7726cc3",
+    "unit-result.png": "a2f74e9e352d3bf26ee607e00e2af1d4a693ffd51b83793037d50ef479b44000"
+  },
+  "ended_utc": "2026-12-06T08:32:30.733440+00:00"
+}

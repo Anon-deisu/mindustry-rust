@@ -360,7 +360,7 @@ impl EntityWriter<'_> {
                 Field::Rotation => out.write_f32(unit.rotation)?,
                 Field::Shield => out.write_f32(unit.shield_comp.shield)?,
                 Field::SpawnedByCore => out.write_bool(unit.spawned_by_core)?,
-                Field::Stack => type_io::write_items(&mut out, &unit.stack, |item| self.world.items.resolve(item).id)?,
+                Field::Stack => type_io::write_items(&mut out, &unit.stack, |item| self.world.items.resolve(item).id())?,
                 Field::Statuses => {
                     out.write_i32(unit.statuses.len() as i32)?;
                     for reference in &unit.statuses {
@@ -466,11 +466,11 @@ impl EntityWriter<'_> {
                 .unit_stances
                 .all
                 .iter()
-                .filter(|stance| ai.stances.get(stance.id))
+                .filter(|stance| ai.stances.get(stance.id()))
                 .collect();
             out.write_u8(stances.len() as u8)?;
             for stance in stances {
-                out.write_u8(stance.id as u8)?;
+                out.write_u8(stance.id() as u8)?;
             }
             return Ok(());
         }

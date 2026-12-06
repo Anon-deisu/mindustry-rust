@@ -16,11 +16,19 @@ pub enum ContentValue {
 }
 
 impl ContentValue {
-    /// Loader/wire/report metadata, never a resolver for an original content body.
+    /// Stable declaration metadata for existing ordinal-based resolver boundaries.
     pub fn key(&self) -> ContentKey {
         match self {
             Self::Item(reference) | Self::Liquid(reference) | Self::Status(reference) | Self::Block(reference) | Self::Unit(reference) | Self::Weather(reference) | Self::TeamEntry(reference) => reference.key(),
             Self::Other(key) => *key,
         }
     }
+    /// Current public Content.id metadata used by Java serializers and comparisons.
+    pub fn public_key(&self) -> ContentKey {
+        match self {
+            Self::Item(reference) | Self::Liquid(reference) | Self::Status(reference) | Self::Block(reference) | Self::Unit(reference) | Self::Weather(reference) | Self::TeamEntry(reference) => reference.public_key(),
+            Self::Other(key) => *key,
+        }
+    }
+
 }

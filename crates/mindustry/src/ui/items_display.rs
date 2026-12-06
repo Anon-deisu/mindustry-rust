@@ -52,11 +52,11 @@ impl ItemsDisplay {
         self.openness = if self.collapsed { 0.0 } else { 1.0 };
         if let Some(items) = items {
             for view in content {
-                if items.has(view.id) {
+                if items.has(view.id()) {
                     self.rows.push(DisplayRow {
                         item: view.reference(),
-                        amount: items.get(view.id),
-                        shine_age: shine.filter(|flags| flags[view.id as usize]).map(|_| 0.0),
+                        amount: items.get(view.id()),
+                        shine_age: shine.filter(|flags| flags[view.id() as usize]).map(|_| 0.0),
                     });
                 }
             }

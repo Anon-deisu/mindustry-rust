@@ -800,6 +800,7 @@ impl super::Application {
                     &text, &self.content, blocks,
                     |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
                     &|position| self.logic.world.build_at(position).map(mindustry::world::Building::object_ref),
+                    &|id| self.logic.units.unit_ref(id),
                     &self.logic.world.team_entries,
                     &|key| mindustry::content::runtime_context::read_tech_node(
                         &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
@@ -1065,6 +1066,7 @@ impl super::Application {
                             &file, &self.content, blocks,
                             |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
                             &|position| self.logic.world.build_at(position).map(mindustry::world::Building::object_ref),
+                            &|id| self.logic.units.unit_ref(id),
                             &self.logic.world.team_entries,
                             &|key| mindustry::content::runtime_context::read_tech_node(
                                 &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
@@ -1431,7 +1433,7 @@ impl super::Application {
                 .iter()
                 .find(|planet| planet.name == name)
                 .expect("Game-data planet selection names canonical content")
-                .id
+                .id()
         });
         self.universe
             .clear_loadout_info(&mut self.ui.settings.settings, self.logic.world.items.len());

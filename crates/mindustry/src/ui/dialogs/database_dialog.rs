@@ -91,7 +91,7 @@ impl DatabaseDialog {
                 }
             }
             // Content.compareTo compares only IDs, not ContentType ordinals.
-            tabs.sort_by_key(|value| value.key().id);
+            tabs.sort_by_key(|value| value.public_key().id);
             tabs.insert(0, ContentValue::Other(context.sun()));
             self.all_tabs = Some(tabs);
             self.tab = Some(ContentValue::Other(context.sun()));
@@ -175,7 +175,7 @@ impl DatabaseDialog {
                 }
                 if context.is_game() {
                     selected.sort_by_key(|value| {
-                        (context.banned_value(value), context.content_value(value).id)
+                        (context.banned_value(value), context.content_value(value).id())
                     });
                 }
                 if tag != "default" {

@@ -101,34 +101,34 @@ impl ContentRegistry {
         Ok(id)
     }
     pub fn bind_item(&mut self, reference: ContentRef) {
-        let name = self.names[ContentType::Item as usize][reference.id() as usize].clone();
+        let name = self.names[ContentType::Item as usize][reference.key().id as usize].clone();
         self.all_names.insert(name, ContentValue::Item(reference.clone()));
         self.item_membership.push(reference);
     }
     pub fn bind_builtin_item(&mut self, reference: ContentRef) {
-        self.item_builtins.insert(reference.id(), reference);
+        self.item_builtins.insert(reference.key().id, reference);
     }
     pub fn item_reference(&self, id: ContentId) -> ContentRef { self.item_membership[id as usize].clone() }
     pub fn item_builtin_reference(&self, id: ContentId) -> ContentRef { self.item_builtins[&id].clone() }
     pub fn try_item_builtin_reference(&self, id: ContentId) -> Option<ContentRef> { self.item_builtins.get(&id).cloned() }
     pub fn bind_liquid(&mut self, reference: ContentRef) {
-        let name = self.names[ContentType::Liquid as usize][reference.id() as usize].clone();
+        let name = self.names[ContentType::Liquid as usize][reference.key().id as usize].clone();
         self.all_names.insert(name, ContentValue::Liquid(reference.clone()));
         self.liquid_membership.push(reference);
     }
     pub fn bind_builtin_liquid(&mut self, reference: ContentRef) {
-        self.liquid_builtins.insert(reference.id(), reference);
+        self.liquid_builtins.insert(reference.key().id, reference);
     }
     pub fn liquid_reference(&self, id: ContentId) -> ContentRef { self.liquid_membership[id as usize].clone() }
     pub fn liquid_builtin_reference(&self, id: ContentId) -> ContentRef { self.liquid_builtins[&id].clone() }
     pub fn try_liquid_builtin_reference(&self, id: ContentId) -> Option<ContentRef> { self.liquid_builtins.get(&id).cloned() }
     pub fn bind_status(&mut self, reference: ContentRef) {
-        let name = self.names[ContentType::Status as usize][reference.id() as usize].clone();
+        let name = self.names[ContentType::Status as usize][reference.key().id as usize].clone();
         self.all_names.insert(name, ContentValue::Status(reference.clone()));
         self.status_membership.push(reference);
     }
     pub fn bind_builtin_status(&mut self, reference: ContentRef) {
-        self.status_builtins.insert(reference.id(), reference);
+        self.status_builtins.insert(reference.key().id, reference);
     }
     pub fn status_reference(&self, id: ContentId) -> ContentRef { self.status_membership[id as usize].clone() }
     pub fn status_builtin_reference(&self, id: ContentId) -> ContentRef { self.status_builtins[&id].clone() }
@@ -152,19 +152,19 @@ impl ContentRegistry {
     /// Publishes the actual newly declared Block in current loader membership.
     /// Its body remains uniquely owned by BlockStore, including after rollback.
     pub fn bind_block(&mut self, reference: ContentRef) {
-        let name = self.names[ContentType::Block as usize][reference.id() as usize].clone();
+        let name = self.names[ContentType::Block as usize][reference.key().id as usize].clone();
         self.all_names.insert(name, ContentValue::Block(reference.clone()));
         self.block_membership.push(reference);
     }
     pub fn bind_team_entry(&mut self, reference: ContentRef) {
-        let name = self.names[ContentType::Team as usize][reference.id() as usize].clone();
+        let name = self.names[ContentType::Team as usize][reference.key().id as usize].clone();
         self.all_names.insert(name, ContentValue::TeamEntry(reference.clone()));
         self.team_entry_membership.push(reference);
     }
     pub fn team_entry_reference(&self, id: ContentId) -> ContentRef {
         self.team_entry_membership[id as usize].clone()
     }
-    pub fn bind_builtin_block(&mut self, reference: ContentRef) { self.block_builtins.insert(reference.id(), reference); }
+    pub fn bind_builtin_block(&mut self, reference: ContentRef) { self.block_builtins.insert(reference.key().id, reference); }
     pub fn block_builtin_reference(&self, id: ContentId) -> ContentRef { self.block_builtins[&id].clone() }
     pub fn try_block_builtin_reference(&self, id: ContentId) -> Option<ContentRef> { self.block_builtins.get(&id).cloned() }
     pub fn block_reference(&self, id: ContentId) -> ContentRef {
@@ -173,13 +173,13 @@ impl ContentRegistry {
     /// Publishes an original UnitType after construction, including definitions
     /// whose reserved ordinal precedes other declarations that were bound first.
     pub fn bind_unit(&mut self, reference: ContentRef) {
-        let name = self.names[ContentType::Unit as usize][reference.id() as usize].clone();
+        let name = self.names[ContentType::Unit as usize][reference.key().id as usize].clone();
         self.all_names.insert(name, ContentValue::Unit(reference.clone()));
-        self.unit_membership.insert(reference.id(), reference);
+        self.unit_membership.insert(reference.key().id, reference);
     }
     /// Called only for the actual assigned UnitTypes static fields during base load.
     pub fn bind_builtin_unit(&mut self, reference: ContentRef) {
-        self.unit_builtins.insert(reference.id(), reference.clone());
+        self.unit_builtins.insert(reference.key().id, reference.clone());
         self.bind_unit(reference);
     }
     pub fn unit_builtin_reference(&self, id: ContentId) -> ContentRef {
@@ -198,7 +198,7 @@ impl ContentRegistry {
     }
     /// Publishes the one declared Weather object, retaining that identity in nameMap.
     pub fn bind_weather(&mut self, reference: ContentRef) {
-        let name = self.names[ContentType::Weather as usize][reference.id() as usize].clone();
+        let name = self.names[ContentType::Weather as usize][reference.key().id as usize].clone();
         self.all_names.insert(name, ContentValue::Weather(reference.clone()));
         self.weather_membership.push(reference);
     }
@@ -212,7 +212,7 @@ impl ContentRegistry {
     }
     /// Reporting/wire metadata only; retaining runtime callers use by_name_value.
     pub fn by_name(&self, name: &str) -> Option<ContentKey> {
-        self.all_names.get(name).map(ContentValue::key)
+        self.all_names.get(name).map(ContentValue::public_key)
     }
     /// The actual global-name entry survives removeLast exactly as in Java.
     /// A retired Block or UnitType remains the same object after ordinal reuse.

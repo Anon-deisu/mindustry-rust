@@ -481,7 +481,7 @@ impl NetClient {
                     format!("Missing entity at {position}. Skipping block snapshot."),
                 )
             })?;
-            let actual_block_id = world.resolve_block(&building.block).id;
+            let actual_block_id = world.resolve_block(&building.block).id();
             if actual_block_id != block {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,

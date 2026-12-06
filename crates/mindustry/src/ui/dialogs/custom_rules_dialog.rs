@@ -460,7 +460,7 @@ impl CustomRulesDialog {
                 .all
                 .iter()
                 .filter(|planet| planet.accessible && planet.visible && planet.is_landable())
-                .map(|planet| (planet.id, planet.localized_name.clone()))
+                .map(|planet| (planet.id(), planet.localized_name.clone()))
                 .collect(),
         );
     }
@@ -476,12 +476,12 @@ impl CustomRulesDialog {
         )
     }
     pub fn apply_planet(&mut self, rules: &mut Rules, planet: &crate::type_::Planet) {
-        if planet.id == crate::content::Planets::SUN {
+        if planet.id() == crate::content::Planets::SUN {
             use crate::world::meta::env;
             rules.attributes.clear();
             rules.env =
                 env::TERRESTRIAL | env::SPORES | env::GROUND_OIL | env::GROUND_WATER | env::OXYGEN;
-            rules.planet = planet.id;
+            rules.planet = planet.id();
         } else {
             planet.apply_custom_rules(rules);
         }
@@ -951,12 +951,12 @@ impl CustomRulesDialog {
         } else if self.banned_blocks.shown {
             self.changed |= self.banned_blocks.input(
                 event,
-                BannedCatalogMut::Blocks(&world.blocks, &mut rules.banned_blocks),
+                BannedCatalogMut::Blocks(&world.blocks, &rules.banned_blocks),
             );
         } else if self.banned_units.shown {
             self.changed |= self.banned_units.input(
                 event,
-                BannedCatalogMut::Units(&units.unit_types, &mut rules.banned_units),
+                BannedCatalogMut::Units(&units.unit_types, &rules.banned_units),
             );
         } else if self.weather.shown {
             self.changed |= self

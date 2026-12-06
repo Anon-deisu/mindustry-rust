@@ -50,9 +50,9 @@ impl EditorOperationTarget for WorldOperationTarget<'_, '_, '_, '_> {
     fn get_tile_value(&self, x: i32, y: i32, operation: OperationType) -> i32 {
         let tile = self.world.tiles.getn(x, y);
         match operation {
-            OperationType::Floor => self.world.resolve_block(&tile.floor).id as i32,
-            OperationType::Block => self.world.resolve_block(&tile.block).id as i32,
-            OperationType::Overlay => self.world.resolve_block(&tile.overlay).id as i32,
+            OperationType::Floor => self.world.resolve_block(&tile.floor).id() as i32,
+            OperationType::Block => self.world.resolve_block(&tile.block).id() as i32,
+            OperationType::Overlay => self.world.resolve_block(&tile.overlay).id() as i32,
             OperationType::Rotation => tile.build.as_ref().map_or(0, |reference| {
                 self.world.resolve_building_ref(self.access.world, reference, None).rotation as i8 as i32
             }),

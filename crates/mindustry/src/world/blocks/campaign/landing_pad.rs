@@ -182,7 +182,7 @@ impl LandingPadQueue {
         {
             let info = &mut planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut().info;
             for item in &world.items {
-                let imported_per_frame = imports[item.id as usize] / 60.0;
+                let imported_per_frame = imports[item.id() as usize] / 60.0;
                 if imported_per_frame > 0.0 {
                     let frames_between_arrival = item_capacity as f32 / imported_per_frame;
                     *info.import_cooldown_timers.entry(item.reference()).or_insert(0.0) +=

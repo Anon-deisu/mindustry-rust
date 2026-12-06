@@ -1,0 +1,88 @@
+{
+  "recorded_utc": "2026-12-06T08:45:38.685365+00:00",
+  "executable": "Mindustry-Bundled.exe",
+  "executable_bytes": 75014144,
+  "executable_sha256": "e635445315b02b32180071cb96acd7b2d3ac76d74612272e6711bc2d72ad7309",
+  "embedded_archive_offset": 197018,
+  "embedded_archive_bytes": 74755150,
+  "embedded_archive_sha256": "f2fa4a1e348caa4c9b408ede2365cacd8f9fdccdb7a8ac45d16e21aa404468f2",
+  "embedded_files_verified": 2923,
+  "embedded_asset_files": 2881,
+  "embedded_asset_bytes": 65259103,
+  "official_asset_files_verified": 2874,
+  "game_snapshot": "diagnostic124b",
+  "embedded_game_sha256": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "game_source_commit": null,
+  "game_source_base_commit": "364cd83e39a1cd6285c6f69eb21ab6968a830df9",
+  "game_source_binding": "Complete corresponding source archive, exactly matched to the immutable 124b manifest; the base commit is not represented as the bundled final source.",
+  "game_source_manifest_sha256": "98ffb2adc1ce4f35cd31d63df60287f3339daec72ed442e56e280abcf829efd7",
+  "source_archive": "Mindustry-Bundled-Source.zip",
+  "source_archive_bytes": 6232244,
+  "source_archive_sha256": "19597b08f2b4915f2fc477c7480af6e7c104e235ad742d04c8c72f45714b6e23",
+  "game_source_files_verified": 1890,
+  "source_archive_entries_reread_verified": 1950,
+  "source_archive_complete_actual_bytes_readback": true,
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "b4c7a9e8dac2a034cc0e5a3eb5853d3186314d8e4a17a4877885e6cb353123a3"
+  },
+  "build_evidence": "target/verification/delivery124b/bundle-staging/build-evidence.json",
+  "native_acceptance": "Accepted according to the linked 124b root record; current wrapper not executed.",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native124b-acceptance.json",
+    "sha256": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495",
+    "verified": [
+      "Live state/rules/player/unit/ItemStack read returned actual values.",
+      "Rules buildSpeedMultiplier changed to1.25,read via newly fetched Rules,and restored to1.",
+      "Mutating retained bannedBlocks set is visible via a newly fetched Rules.bannedBlocks handle; prior membership restored synchronously.",
+      "Items.copper publicid changed0->1000,read through fresh builtin receiver,and restored0 before simulation continued.",
+      "Constructed native ConfigEvent Object::Unit payload retains real playerUnit; modifying its flag is visible through Vars.player.unit and restores synchronously. The event was not fired.",
+      "Core item-module read,Unit.type andItemStack.item child paths returned copper200,alpha,copper."
+    ],
+    "scope_limits": [
+      "Only named methods/fields were exercised; full Java child API,all Rules collections,all public Content categories andevent listeners are not accepted by this run.",
+      "Set.copy semantics were source-read only,not included in the executed set expression.",
+      "Publicid mutation used only getters while temporarily changed; transport/storage APIs were not called with temporaryid.",
+      "123f Console remains NOT_SENT historical evidence;124b actual successes do not rewrite that history.",
+      "123g save-reset-load and Join regression remain historical evidence;124b loaded that real saved game for Console checks.",
+      "Whole-game fidelity and all mod APIs remain incomplete."
+    ]
+  },
+  "game_native_execution_evidence": {
+    "record": "target/verification/native124b-console/acceptance.json",
+    "sha256": "d32c51d8eeacbf01ccd8a3b00996f6b38d3e0b24054a030a360487757db892de"
+  },
+  "root_artifact_record": {
+    "record": "target/verification/delivery124b/root-artifact-124b.prepared.json",
+    "sha256": "bbae808dae45670f2288508290050b01bb9d01283f2903cb565044f7e931499a"
+  },
+  "historical_supplements": {
+    "historical-visual-supplement122.json": {
+      "record": "target/verification/root-visual-supplement122.json",
+      "sha256": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b"
+    },
+    "historical-turret-idle-acceptance117e.json": {
+      "record": "target/verification/user-turret-fidelity/native122/acceptance.json",
+      "sha256": "4bde4d7efd3e9af16258af1b79411f82b100b573d54cb40c5a642b6ee1a88d51"
+    },
+    "historical-visual-supplement123.json": {
+      "record": "target/verification/root-visual-supplement123.json",
+      "sha256": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4"
+    },
+    "historical-game-native-acceptance123g.json": {
+      "record": "target/verification/root-native123g-acceptance.json",
+      "sha256": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b"
+    },
+    "game-build-reuse-proof124b.json": {
+      "record": "target/verification/build124b-reuse-proof.json",
+      "sha256": "daaa261bab7a0870cc3240bd17fe866829e6054530494871046903130161e278"
+    }
+  },
+  "console_native_acceptance": "SIX_NAMED_READ_AND_REVERSIBLE_MUTATION_EXPRESSIONS_ACCEPTED_124B",
+  "current_wrapper_native_executions": 0,
+  "cache_policy": "one fixed managed cache; completion marker reuses same package; only obsolete previous-manifest files are removed on package update",
+  "user_data": "%APPDATA%/MindustryRust/user-data; outside resource cache; explicit --data-dir overrides through the original game parser",
+  "runtime_processes": "Rust bootstrap plus the unchanged embedded diagnostic124b game child; bootstrap waits for and returns the actual child exit code"
+}

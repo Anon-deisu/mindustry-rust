@@ -73,7 +73,7 @@ impl Schematic {
     pub fn requirements(&self, blocks: &BlockStore, items: &ItemStore) -> ItemSeq {
         let mut requirements = ItemSeq::new(items.len());
         for tile in &self.tiles {
-            requirements.add_stacks(&blocks.resolve(&tile.block).requirements, |item| items.resolve(item).id);
+            requirements.add_stacks(&blocks.resolve(&tile.block).requirements, |item| items.resolve(item).id());
         }
         requirements
     }

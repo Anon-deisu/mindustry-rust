@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/ctype/UnlockableContent.java
 use super::{ContentKey, ContentType, ContentValue, MappableContent, ModOrigin};
 use crate::ContentId;
+use crate::game::rules_collections::RuleSet;
 use crate::graphics::draw::{RegionSource, TextureRegion};
 use crate::world::meta::Stats;
 use std::collections::{HashMap, HashSet};
@@ -229,7 +230,7 @@ impl UnlockableContent {
         &self,
         campaign: bool,
         client: bool,
-        researched: &HashSet<ContentValue>,
+        researched: &RuleSet<ContentValue>,
     ) -> bool {
         !campaign
             || self.always_unlocked
@@ -243,14 +244,14 @@ impl UnlockableContent {
         &self,
         campaign: bool,
         client: bool,
-        researched: &HashSet<ContentValue>,
+        researched: &RuleSet<ContentValue>,
     ) -> bool {
         !campaign
             || self.always_unlocked
             || self.unlocked.get()
             || (client && researched.contains(&self.content_value()))
     }
-    pub fn unlocked_rules(&self, client: bool, researched: &HashSet<ContentValue>) -> bool {
+    pub fn unlocked_rules(&self, client: bool, researched: &RuleSet<ContentValue>) -> bool {
         self.always_unlocked || self.unlocked.get() || (client && researched.contains(&self.content_value()))
     }
 

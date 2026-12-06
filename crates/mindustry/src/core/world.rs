@@ -1553,7 +1553,7 @@ impl World {
     ) -> f32 {
         let tile = self.resolve_tile(source);
         if let Some(sector_id) = frame.state.rules.borrow().sector {
-            let planet = frame.services.planets.iter().find(|planet| planet.id == sector_id.planet).unwrap();
+            let planet = frame.services.planets.iter().find(|planet| planet.id() == sector_id.planet).unwrap();
             self.get_darkness_sector(tile.x as i32, tile.y as i32, &frame.state.rules.borrow(),
                 &planet.sectors[sector_id.id as usize].borrow(), planet)
         } else {

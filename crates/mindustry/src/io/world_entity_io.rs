@@ -144,7 +144,7 @@ pub fn install_entities(
             let config = super::type_io::resolve_object_entities(
                 config,
                 &|position| logic.world.build_at(position).map(crate::world::Building::object_ref),
-                &|id| logic.units.units.contains_key(&id),
+                &|id| logic.units.unit_ref(id),
             );
             target.push_back(
                 crate::game::BlockPlan::new(

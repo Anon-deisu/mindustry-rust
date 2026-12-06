@@ -110,8 +110,8 @@ impl BasicGenerator {
                 let mut neighbors_floor = Vec::new();
                 let mut neighbors_block = Vec::new();
                 Geometry::circle_bounded(x, y, width, height, radius, |cx, cy| {
-                    neighbors_floor.push(world.resolve_block(&world.tiles.getn(cx, cy).floor).id);
-                    neighbors_block.push(world.resolve_block(&world.tiles.getn(cx, cy).block).id);
+                    neighbors_floor.push(world.resolve_block(&world.tiles.getn(cx, cy).floor).id());
+                    neighbors_block.push(world.resolve_block(&world.tiles.getn(cx, cy).block).id());
                 });
                 neighbors_floor.sort_unstable();
                 neighbors_block.sort_unstable();
@@ -274,7 +274,7 @@ impl BasicGenerator {
                     .has_surface(world.resolve_block(&tile.floor))
                 || noise(
                     x as f32,
-                    (y + world.resolve_block(ore).id as i32 * 999) as f32,
+                    (y + world.resolve_block(ore).id() as i32 * 999) as f32,
                     1.0,
                     1.0,
                     scale as f64,
@@ -624,8 +624,8 @@ impl BasicGenerator {
                     (cx as i32).clamp(0, width - 1),
                     (cy as i32).clamp(0, height - 1),
                 );
-                blocks[index] = world.resolve_block(&other.block).id;
-                floors[index] = world.resolve_block(&other.floor).id;
+                blocks[index] = world.resolve_block(&other.block).id();
+                floors[index] = world.resolve_block(&other.floor).id();
             }
         }
         for index in 0..blocks.len() {

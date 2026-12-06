@@ -593,7 +593,7 @@ impl ServerRuntime {
                 let params = mindustry::io::type_io::resolve_object_entities(
                     params,
                     &|position| self.logic.world.build_at(position).map(mindustry::world::Building::object_ref),
-                    &|id| self.logic.units.units.contains_key(&id),
+                    &|id| self.logic.units.unit_ref(id),
                 );
                 let actor = self.network.connections.get(&connection).unwrap().player.unwrap();
                 let target = self

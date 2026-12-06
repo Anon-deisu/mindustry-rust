@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/content/Loadouts.java
 use super::{ContentRegistry, TechNodeRef};
 use crate::game::{SchematicBlockKind, SchematicHandle, Schematics};
-use crate::{core::World, ctype::ContentKey, world::Building};
+use crate::{core::World, ctype::ContentKey, entities::UnitWorld, world::Building};
 use std::{cell::RefCell, io, rc::Rc};
 
 /// The source embeds complete msch files, including their tags and exact tile placement.
@@ -15,6 +15,7 @@ impl Loadouts {
     pub fn load(
         registry: &ContentRegistry,
         world: &World,
+        units: &UnitWorld,
         tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
     ) -> io::Result<Self> {
         let read = |encoded: &str| {
@@ -22,6 +23,7 @@ impl Loadouts {
             Schematics::read_base64(
                 encoded, registry, &world.blocks, |_| SchematicBlockKind::Other,
                 &|position| world.build_at(position).map(Building::object_ref),
+                &|id| units.unit_ref(id),
                 &world.team_entries,
                 tech_node,
             )

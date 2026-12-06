@@ -93,7 +93,7 @@ pub fn set_net_tile(
     if frame.services.net.transmits(RpcId::SetTile) {
         frame.services.net.send_rpc(&RpcPacket::new(RpcId::SetTile, |output| {
             output.write_i32(tile.pos())?;
-            output.write_i16(world.resolve_block(&block).id)?;
+            output.write_i16(world.resolve_block(&block).id())?;
             output.write_u8(team)?;
             output.write_i32(0)
         })?)?;

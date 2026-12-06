@@ -328,30 +328,6 @@ impl Application {
             Version::custom().build,
             Some(&ui.bundle),
         )?;
-        let loadouts = mindustry::content::Loadouts::load(&loader.registry, &world, &|key| {
-            use mindustry::ctype::{ContentType, UnlockableContent};
-            let invalid = || std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "TechNode content is not a live UnlockableContent",
-            );
-            let id = key.id as usize;
-            let content: &UnlockableContent = match key.content_type {
-                ContentType::Block => &world.blocks.get(id).ok_or_else(invalid)?.content,
-                ContentType::Item => &world.items.get(id).ok_or_else(invalid)?.unlockable,
-                ContentType::Liquid => &world.liquids.get(id).ok_or_else(invalid)?.unlockable,
-                ContentType::Status => &statuses.get(id).ok_or_else(invalid)?.unlockable,
-                ContentType::Unit => &unit_types.get(&key.id).ok_or_else(invalid)?.unlockable,
-                ContentType::Weather => &loader.weather_defs.get(id).ok_or_else(invalid)?.unlockable,
-                ContentType::Planet => &planets.all.get(id).ok_or_else(invalid)?.unlockable,
-                ContentType::Sector => &sector_presets.all.get(id).ok_or_else(invalid)?.unlockable,
-                ContentType::Team => {
-                    let reference = world.team_entries.current(key.id).ok_or_else(invalid)?;
-                    &world.team_entries.resolve(&reference).unlockable
-                }
-                _ => return Err(invalid()),
-            };
-            Ok(content.tech_node.clone())
-        })?;
         fs::create_dir_all(data_directory.join("saves"))?;
         fs::create_dir_all(data_directory.join("previews"))?;
         fs::create_dir_all(data_directory.join("schematics"))?;
@@ -378,6 +354,13 @@ impl Application {
         NativeAudio::declare_sound_sources(&config.assets, &logic.declared_sounds)?;
         logic.world.wall_timers.set_desktop(true);
         logic.weather.definitions = loader.weather_defs;
+        let loadouts = mindustry::content::Loadouts::load(
+            &loader.registry, &logic.world, &logic.units,
+            &|key| mindustry::content::runtime_context::read_tech_node(
+                &logic.world, &logic.units, &logic.weather.definitions,
+                &planets.all, &sector_presets.all, key,
+            ),
+        )?;
         mindustry::content::Blocks::load_turrets(
             &mut logic.world,
             &mut logic.combat,
@@ -3261,7 +3244,7 @@ impl Application {
                 Some(LogisticsState::ItemVoid(state)) => Some((
                     state.flow_items.total(),
                     self.logic.world.items.iter().map(|item| (
-                        item.id,
+                        item.id(),
                         state.flow_items.has_flow_item(&item.reference()),
                         state.flow_items.get_flow_rate(&item.reference()),
                     )).collect::<Vec<_>>(),
@@ -3276,7 +3259,7 @@ impl Application {
                     module.total(),
                     self.logic.world.items.iter().filter_map(|item| {
                         let amount = module.get(&item.reference());
-                        (amount != 0).then_some((item.id, item.name.as_str(), amount))
+                        (amount != 0).then_some((item.id(), item.name.as_str(), amount))
                     }).collect::<Vec<_>>(),
                 ));
                 let liquids = building.liquids.as_ref().map(|module| (
@@ -3284,12 +3267,12 @@ impl Application {
                     module.sum(&self.logic.world.liquids, |_, amount| amount),
                     self.logic.world.liquids.iter().filter_map(|liquid| {
                         let amount = module.get(&liquid.reference());
-                        (amount != 0.0).then_some((liquid.id, liquid.name.as_str(), amount))
+                        (amount != 0.0).then_some((liquid.id(), liquid.name.as_str(), amount))
                     }).collect::<Vec<_>>(),
                 ));
                 let liquid_flow = building.liquids.as_ref().map(|module| {
                     self.logic.world.liquids.iter().map(|liquid| (
-                        liquid.id,
+                        liquid.id(),
                         liquid.name.as_str(),
                         module.has_flow_liquid(&liquid.reference()),
                         module.get_flow_rate(&liquid.reference()),

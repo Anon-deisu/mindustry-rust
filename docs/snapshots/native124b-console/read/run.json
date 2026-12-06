@@ -1,0 +1,39 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic124b-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native124b-console\\read\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "345",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native124b-console\\read\\input.events"
+  ],
+  "exe_sha256": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "source_manifest_sha256": "98ffb2adc1ce4f35cd31d63df60287f3339daec72ed442e56e280abcf829efd7",
+  "user_settings_before": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "profile_settings_at_launch": "ee1a2cd51eb3115dee03b00b8ce2cf5498fdd368fa6a81ecf79a4bcf377ba43a",
+  "started_utc": "2026-12-06T08:26:25.344789+00:00",
+  "purpose": "Load prior genuine saved scenario, open actual Console by F8 and enter read-only application state/rules/player/unit/stack expression",
+  "root_exe_sha256_before": "ac99ee0ce445f3d6facc41e856bc065fb128b44535d2d003254dff91745a4da4",
+  "window_owner": "root/native123_prepare, authorized by root after123d workspace build",
+  "pid": 39604,
+  "exit_code": 0,
+  "user_settings_after": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "root_exe_sha256_after": "ac99ee0ce445f3d6facc41e856bc065fb128b44535d2d003254dff91745a4da4",
+  "captures": {
+    "console-open.png": "e6af68badb32e8c31ceff9ead6208d1099e4dd93b9080ee7d56cf3cff2ccbdd0",
+    "read-result.png": "546ad82a7b3c6521eb81ebc4a2b9954b37a570fcf214b0ef8baa6451cd48cb92"
+  },
+  "ended_utc": "2026-12-06T08:26:35.297818+00:00"
+}

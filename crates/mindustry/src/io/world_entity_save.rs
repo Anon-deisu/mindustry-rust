@@ -144,7 +144,7 @@ pub fn write_entity<W: Write>(
             output.write_f32(entity.lifetime)?;
             output.write_i32(entity.stacks.len() as i32)?;
             for stack in &entity.stacks {
-                super::type_io::write_items(output, &stack, |item| world.items.resolve(item).id)?;
+                super::type_io::write_items(output, &stack, |item| world.items.resolve(item).id())?;
             }
             output.write_u8(entity.team)?;
             output.write_f32(entity.time)?;

@@ -1,0 +1,67 @@
+{
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "accepted_utc": "2026-12-06T08:41:16.957358+00:00",
+  "snapshot": "diagnostic124b",
+  "source_snapshot": "target\\verification\\diagnostic124b-src",
+  "source_files_verified": 1890,
+  "source_manifest_sha256": "98ffb2adc1ce4f35cd31d63df60287f3339daec72ed442e56e280abcf829efd7",
+  "desktop_sha256": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "native_acceptance": "target\\verification\\native124b-console\\acceptance.json",
+  "native_acceptance_sha256": "d32c51d8eeacbf01ccd8a3b00996f6b38d3e0b24054a030a360487757db892de",
+  "verified": [
+    "Live state/rules/player/unit/ItemStack read returned actual values.",
+    "Rules buildSpeedMultiplier changed to1.25,read via newly fetched Rules,and restored to1.",
+    "Mutating retained bannedBlocks set is visible via a newly fetched Rules.bannedBlocks handle; prior membership restored synchronously.",
+    "Items.copper publicid changed0->1000,read through fresh builtin receiver,and restored0 before simulation continued.",
+    "Constructed native ConfigEvent Object::Unit payload retains real playerUnit; modifying its flag is visible through Vars.player.unit and restores synchronously. The event was not fired.",
+    "Core item-module read,Unit.type andItemStack.item child paths returned copper200,alpha,copper."
+  ],
+  "scope_limits": [
+    "Only named methods/fields were exercised; full Java child API,all Rules collections,all public Content categories andevent listeners are not accepted by this run.",
+    "Set.copy semantics were source-read only,not included in the executed set expression.",
+    "Publicid mutation used only getters while temporarily changed; transport/storage APIs were not called with temporaryid.",
+    "123f Console remains NOT_SENT historical evidence;124b actual successes do not rewrite that history.",
+    "123g save-reset-load and Join regression remain historical evidence;124b loaded that real saved game for Console checks.",
+    "Whole-game fidelity and all mod APIs remain incomplete."
+  ],
+  "native_runs": {
+    "read": {
+      "pid": 39604,
+      "frames": 345,
+      "exit_code": 0,
+      "run": "target\\verification\\native124b-console\\read\\run.json",
+      "run_sha256": "dfa0da83009f55a39b75083d15914132da36f4da625e174de873ef7aaa1bc999",
+      "captures": {
+        "console-open.png": "e6af68badb32e8c31ceff9ead6208d1099e4dd93b9080ee7d56cf3cff2ccbdd0",
+        "read-result.png": "546ad82a7b3c6521eb81ebc4a2b9954b37a570fcf214b0ef8baa6451cd48cb92"
+      }
+    },
+    "mutations": {
+      "pid": 50164,
+      "frames": 720,
+      "exit_code": 0,
+      "run": "target\\verification\\native124b-console\\mutations\\run.json",
+      "run_sha256": "ee5dc3a2d61341fd8bd35c80c99d0332e0de79541c679541432df30dd34eeaea",
+      "captures": {
+        "child-result.png": "513506a8b91519f67d7a9d787510df6128bb26cd906fc98854473387750ab5f9",
+        "content-result.png": "c12757f449780ebf58908638c176c01f454386dbde2487a9ba7da2e9399543f5",
+        "scalar-result.png": "2195a70b6bcfdc639dfcae932a649a809df71099df4e018599f47afd335984bb",
+        "set-result.png": "7b06a7aa685a75e549be186cdc65b0fa488e238d6d8f586d82b95ccdc7726cc3",
+        "unit-result.png": "a2f74e9e352d3bf26ee607e00e2af1d4a693ffd51b83793037d50ef479b44000"
+      }
+    }
+  },
+  "actual_console_outputs": [
+    "READ wave=1 speed=1 player=0 unit=296 stack=0",
+    "SCALAR seen=1.25 restored=1",
+    "SET seen=true restored=true",
+    "CONTENT seen=1000 restored=0 name=copper",
+    "UNIT id=296 seen=1234 restored=true",
+    "CHILD copper=200 type=alpha stackItem=copper"
+  ],
+  "root_review": "Independently verified source,EXE,run,command,capture hashes and directly viewed all6 actual nativeConsole result images. All reversible changes reported original values restored. Reviewed124a full workspace/desktop/server build evidence and124b rebuilt desktop plus identical core/server source reuse.",
+  "build_reuse_proof": "target\\verification\\build124b-reuse-proof.json",
+  "build_reuse_proof_sha256": "daaa261bab7a0870cc3240bd17fe866829e6054530494871046903130161e278",
+  "current_root_not_yet_replaced": true,
+  "user_settings_unchanged": true
+}

@@ -1,3 +1,7 @@
+# Latest checkpoint: 124b
+
+Six actual native Console expressions read live objects and confirmed reversible Rules, Content id and retained Unit mutations. The fixed1890-file source includes shared objects, child paths and ordinary F8 dispatch. [Exact acceptance and delivery](docs/SNAPSHOT124B.md). Prior123g Console NOT_SENT and save/load/Join records retain their original scopes. Root and embedded-assets builds are124b.
+
 # Latest checkpoint: 123g
 
 The fixed1884-file desktop/server source integrates shared runtime objects and PayloadSource continuation. Actual save/quit/load restored Quasar IDs297..301, with new production distinguished; the Join page opened without a click crash. [Exact runtime acceptance and delivery](docs/SNAPSHOT123G.md). Console read/write commands were NOT_SENT; no native Console pass is claimed. Root and embedded-assets builds are123g.

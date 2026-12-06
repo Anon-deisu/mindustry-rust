@@ -286,7 +286,7 @@ impl Sector {
             }
         } else if self.has_base(state) {
             items.each(item_defs, |item, amount| {
-                let item = item_defs.resolve(&item).id;
+                let item = item_defs.resolve(&item).id();
                 self.info.items.add(
                     item,
                     (self.info.storage_capacity - self.info.items.get(item)).min(amount),
@@ -317,13 +317,13 @@ impl Sector {
     pub fn remove_items(&mut self, items: &ItemSeq, state: &GameState, network_client: bool,
         live_core: Option<(&mut ItemModule, i32)>, planet_name: &str, settings: &mut Settings, registry: &ContentRegistry, blocks: &BlockStore, item_defs: &super::ItemStore) -> io::Result<()> {
         let mut removed = items.copy();
-        items.each(item_defs, |item, amount| removed.set(item_defs.resolve(&item).id, amount.wrapping_neg()));
+        items.each(item_defs, |item, amount| removed.set(item_defs.resolve(&item).id(), amount.wrapping_neg()));
         self.add_items(&removed, state, network_client, live_core, planet_name, settings, registry, blocks, item_defs)
     }
     pub fn remove_item(&mut self, item: &ContentRef, amount: i32, state: &GameState, network_client: bool,
         live_core: Option<(&mut ItemModule, i32)>, planet_name: &str, settings: &mut Settings, registry: &ContentRegistry, blocks: &BlockStore, item_defs: &super::ItemStore) -> io::Result<()> {
         let mut removed = ItemSeq::new(registry.count(ContentType::Item));
-        removed.add(item_defs.resolve(item).id, amount.wrapping_neg());
+        removed.add(item_defs.resolve(item).id(), amount.wrapping_neg());
         self.add_items(&removed, state, network_client, live_core, planet_name, settings, registry, blocks, item_defs)
     }
     fn make_rect(radius: f32, tile: &Ptile, grid: &PlanetGrid, plane: &mut Plane) -> SectorRect {

@@ -555,7 +555,7 @@ impl SerpuloPlanetGenerator {
         world: &World,
         units: &UnitWorld,
     ) -> Option<SectorId> {
-        if let Some(selected) = selected.filter(|key| key.planet == planet.id) {
+        if let Some(selected) = selected.filter(|key| key.planet == planet.id()) {
             let sector_borrow = planet.sectors[selected.id as usize].borrow();
             let sector = &*sector_borrow;
             if sector.is_near(destination)

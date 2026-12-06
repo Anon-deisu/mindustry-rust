@@ -323,7 +323,10 @@ fn texture_data_text(value: &Rc<crate::logic::l_var::LogicData>, context: &Datab
         Object::LAccess(index) => crate::logic::LAccess::ALL[*index as usize].name().into(),
         Object::Bytes(value) => texture_object_identity("[B", value.allocation_id()),
         Object::Booleans(value) => texture_object_identity("[Z", value.allocation_id()),
-        Object::Unit(id) => format!("UnitBox{{id={id}}}"),
+        Object::Unit(reference) => texture_logic_text(
+            &crate::logic::LogicObject::Unit(reference.clone()), context,
+        ),
+        Object::UnitBox(value) => format!("UnitBox{{id={}}}", *value.borrow()),
         Object::Vec2Array(value) => texture_object_identity("[Larc.math.geom.Vec2;", value.allocation_id()),
         Object::Vec2(value) => format!(
             "({},{})", float_to_java_string(value.borrow().x), float_to_java_string(value.borrow().y),

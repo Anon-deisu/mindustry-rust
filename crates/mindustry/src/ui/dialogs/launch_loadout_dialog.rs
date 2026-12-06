@@ -154,8 +154,8 @@ impl LaunchLoadoutDialog {
             .copy();
         if planet.allow_launch_loadout {
             for item in &view.logic.world.items {
-                if !item.is_on_planet(Some(planet.id), crate::content::Planets::SUN) {
-                    resources.set(item.id, 0);
+                if !item.is_on_planet(Some(planet.id()), crate::content::Planets::SUN) {
+                    resources.set(item.id(), 0);
                 }
             }
             services.universe.update_launch_resources(
@@ -183,7 +183,7 @@ impl LaunchLoadoutDialog {
         self.choices.clear();
         if self.allow_schematics(view) {
             let mut cores: Vec<_> = services.schematics.loadouts().keys().cloned().collect();
-            cores.sort_unstable_by_key(|reference| view.logic.world.resolve_block(reference).id);
+            cores.sort_unstable_by_key(|reference| view.logic.world.resolve_block(reference).id());
             for candidate in cores {
                 if view.logic.world.resolve_block(&candidate).size > block.size {
                     continue;
@@ -192,7 +192,7 @@ impl LaunchLoadoutDialog {
                     if schematic.borrow().tiles.iter().all(|tile| {
                         let block = view.logic.world.resolve_block(&tile.block);
                         block.supports_env(planet.default_env)
-                            && block.is_on_planet(Some(planet.id), crate::content::Planets::SUN)
+                            && block.is_on_planet(Some(planet.id()), crate::content::Planets::SUN)
                     }) {
                         self.choices.push(Rc::clone(schematic));
                     }
@@ -242,8 +242,8 @@ impl LaunchLoadoutDialog {
         } else if services.settings.get_bool_or("maxresources", true) {
             for item in &view.logic.world.items {
                 resources.set(
-                    item.id,
-                    (self.available.get(item.id) - self.schematic_items.get(item.id))
+                    item.id(),
+                    (self.available.get(item.id()) - self.schematic_items.get(item.id()))
                         .clamp(0, self.last_capacity),
                 );
             }
@@ -381,7 +381,7 @@ impl LaunchLoadoutDialog {
             match action {
                 Some(LoadoutAction::Hidden) => {
                     services.universe.update_launch_resources(
-                        ItemSeq::from_stack_seq(view.logic.world.item_count, &self.editing, |item| view.logic.world.items.resolve(item).id),
+                        ItemSeq::from_stack_seq(view.logic.world.item_count, &self.editing, |item| view.logic.world.items.resolve(item).id()),
                         services.settings,
                         &view.logic.world.items,
                     )?;
@@ -424,7 +424,7 @@ impl LaunchLoadoutDialog {
                         Some(Hit::Resources) => {
                             self.editing = self.resources.to_seq(|id| view.logic.world.items.current_ref(id));
                             self.editing_available = self.available.copy();
-                            self.schematic_items.each(&view.logic.world.items, |item, amount| self.editing_available.remove(view.logic.world.items.resolve(&item).id, amount));
+                            self.schematic_items.each(&view.logic.world.items, |item, amount| self.editing_available.remove(view.logic.world.items.resolve(&item).id(), amount));
                             let planet = self.from.unwrap().planet;
                             self.loadout.mobile = self.mobile;
                             self.loadout.show(
@@ -598,18 +598,18 @@ impl LaunchLoadoutDialog {
                 format!(
                     "{}[gray] ({} + {})",
                     stack.amount(),
-                    self.resources.get(item.id),
-                    self.schematic_items.get(item.id)
+                    self.resources.get(item.id()),
+                    self.schematic_items.get(item.id())
                 )
             } else {
                 stack.amount().to_string()
             };
-            let text = if self.available.has_amount(item.id, stack.amount()) {
+            let text = if self.available.has_amount(item.id(), stack.amount()) {
                 total
             } else {
                 format!(
                     "[scarlet]{}[lightgray]/{total}",
-                    self.available.get(item.id).min(stack.amount())
+                    self.available.get(item.id()).min(stack.amount())
                 )
             };
             list.color = WHITE;

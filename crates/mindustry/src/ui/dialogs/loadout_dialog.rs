@@ -84,7 +84,7 @@ impl LoadoutDialog {
                 self.stacks.push(ItemStackRef::from_item(item.reference(), 0));
             }
         }
-        self.stacks.sort_by_key(|stack| items.resolve(stack.borrow().item.as_ref().unwrap()).id);
+        self.stacks.sort_by_key(|stack| items.resolve(stack.borrow().item.as_ref().unwrap()).id());
     }
     pub fn hide(&mut self, original: &mut ItemStackSeqRef) {
         original.clear();
@@ -93,7 +93,7 @@ impl LoadoutDialog {
     }
     pub fn max_items(&mut self, total: Option<&ItemSeq>, items: &ItemStore) {
         for stack in &self.stacks {
-            let amount = total.map_or(self.capacity, |total| self.capacity.min(total.get(items.resolve(stack.borrow().item.as_ref().unwrap()).id)).max(0));
+            let amount = total.map_or(self.capacity, |total| self.capacity.min(total.get(items.resolve(stack.borrow().item.as_ref().unwrap()).id())).max(0));
             stack.borrow_mut().amount = amount;
         }
     }

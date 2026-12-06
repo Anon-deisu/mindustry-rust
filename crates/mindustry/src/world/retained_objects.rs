@@ -542,7 +542,7 @@ pub(crate) fn scan_type_io_object(g: &mut Graph, owner: Node, object: &Object) {
     });
 }
 
-/// Pending saved values have wire content/entity coordinates but already bound tag9 nodes.
+/// Pending saved values retain boxed coordinates and already bound object handles.
 pub(crate) fn scan_saved_type_io_object(
     g: &mut Graph,
     owner: Node,
@@ -550,6 +550,7 @@ pub(crate) fn scan_saved_type_io_object(
 ) {
     match object {
         Object::TechNode(reference) => g.tech_node(owner, reference),
+        Object::Unit(reference) => g.unit(owner, reference),
         Object::Objects(objects) => {
             let array = Node::Shared(TYPE_IO_OBJECT_ARRAY, objects.allocation_id());
             if g.shared(owner, array, objects.reference_count()) {
@@ -586,6 +587,7 @@ fn scan_type_io_object_with<E>(
         Object::TeamEntry(reference) => g.team_entry(owner, reference),
         Object::TechNode(reference) => g.tech_node(owner, reference),
         Object::Building(reference) => building(g, owner, reference),
+        Object::Unit(reference) => g.unit(owner, reference),
         Object::Objects(objects) => {
             let array = Node::Shared(TYPE_IO_OBJECT_ARRAY, objects.allocation_id());
             if g.shared(owner, array, objects.reference_count()) {
@@ -610,7 +612,8 @@ fn scan_type_io_object_with<E>(
         | Object::LAccess(_)
         | Object::Bytes(_)
         | Object::Booleans(_)
-        | Object::Unit(_)
+        // UnitBox owns only its saved mutable ID, not a reference to a unit.
+        | Object::UnitBox(_)
         | Object::Vec2Array(_)
         | Object::Vec2(_)
         | Object::Team(_)

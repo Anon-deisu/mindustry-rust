@@ -1,0 +1,22 @@
+{
+  "status": "DESKTOP_BUILD_SUCCESS_IDENTICAL_CORE_SERVER_REUSED_READY_FOR_NATIVE",
+  "completed_utc": "2026-12-06T08:20:20.630545+00:00",
+  "source_snapshot": "target\\verification\\diagnostic124b-src",
+  "source_files": 1890,
+  "source_manifest_sha256": "98ffb2adc1ce4f35cd31d63df60287f3339daec72ed442e56e280abcf829efd7",
+  "desktop": "target\\verification\\diagnostic124b-bin\\Mindustry.exe",
+  "desktop_sha256": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "server": "target\\verification\\diagnostic124b-bin\\mindustry-server.exe",
+  "server_sha256": "a4e7c72b259e9fb6e911148074ca402ba89df898b463ea06e724d05c3d6160ae",
+  "desktop_build_evidence": "target/verification/build124b-evidence.json",
+  "identical_source_reuse_proof": "target/verification/build124b-reuse-proof.json",
+  "repair_scope": "124a + one ordinary F8 input-script parser entry; all core/server source bytes unchanged from successfully compiled124a.",
+  "native_validation": "PENDING; prior Console action NOT_SENT",
+  "no_source_changes_after_freeze": true,
+  "ran_native": false,
+  "ran_tests": false,
+  "ran_git": false,
+  "root_dist_and_user_data_untouched": true,
+  "session": 95141,
+  "session_exit_code": 0
+}

@@ -68,7 +68,7 @@ impl SectorLoader {
                 planet
                     .generator
                     .as_ref()
-                    .map(|kind| (planet.id, PlanetGeneratorRuntime::from_kind(kind)))
+                    .map(|kind| (planet.id(), PlanetGeneratorRuntime::from_kind(kind)))
             })
             .collect();
         Self {
@@ -414,7 +414,7 @@ impl SectorLoader {
         state.rules.borrow_mut().limit_map_area = border;
         state.rules.borrow_mut().cloud_color = planet.land_cloud_color;
         state.rules.borrow_mut().env = planet.default_env;
-        state.rules.borrow_mut().planet = planet.id;
+        state.rules.borrow_mut().planet = planet.id();
         let is_game = state.is_game();
         let mut reset_team = None;
         planet.apply_rules(&mut state.rules.borrow_mut(), !save_info, is_game, |team| {
@@ -439,7 +439,7 @@ impl SectorLoader {
         sector
             .info
             .resources
-            .sort_by_key(|content| (content.key().content_type as u8, content.key().id));
+            .sort_by_key(|content| (content.key().content_type as u8, content.public_key().id));
         if save_info {
             sector.save_info(&planet_name, settings, registry, &world.blocks, &world.items)?;
         }

@@ -331,12 +331,12 @@ impl Puddle {
         draw.color.shift_value(-0.05);
         circle(
             draw,
-            self.x + Mathf::sin_scaled(world.time + liquid.id as f32 * 532.0, scale, magnitude),
-            self.y + Mathf::sin_scaled(world.time + liquid.id as f32 * 53.0, scale, magnitude),
+            self.x + Mathf::sin_scaled(world.time + liquid.id() as f32 * 532.0, scale, magnitude),
+            self.y + Mathf::sin_scaled(world.time + liquid.id() as f32 * 53.0, scale, magnitude),
             fraction * 8.0,
         );
         let length = fraction * 6.0;
-        let mut random = Rand::new(liquid.id as i64);
+        let mut random = Rand::new(liquid.id() as i64);
         for i in 0..3 {
             let mut vector = Vec2::ZERO;
             vector.trns(random.random_max(360.0), random.random_max(length));

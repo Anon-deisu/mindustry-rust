@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/game/Rules.java
 // Source: core/src/mindustry/io/JsonIO.java
-use super::Rules;
+use super::{Rules, rules_collections::RuleSet};
 use crate::{
     ContentId,
     content::ContentRegistry,
@@ -199,6 +199,7 @@ impl Rules {
                 field.into(),
                 object_set_json(
                     values
+                        .borrow()
                         .iter()
                         .map(|reference| Value::from(blocks.resolve(reference).name.as_str()))
                         .collect(),
@@ -209,6 +210,7 @@ impl Rules {
             "bannedUnits".into(),
             object_set_json(
                 self.banned_units
+                    .borrow()
                     .iter()
                     .map(|reference| Value::from(registry.unit_name(reference)))
                     .collect(),
@@ -218,6 +220,7 @@ impl Rules {
             "researched".into(),
             object_set_json(
                 self.researched
+                    .borrow()
                     .iter()
                     .map(|value| match value {
                         ContentValue::Block(reference) => {
@@ -238,10 +241,10 @@ impl Rules {
         );
         object.insert(
             "objectiveFlags".into(),
-            object_set_json(self.objective_flags.iter().cloned().map(Value::String).collect()),
+            object_set_json(self.objective_flags.borrow().iter().cloned().map(Value::String).collect()),
         );
         let mut limits = Map::new();
-        for (block, &limit) in &self.block_limits {
+        for (block, &limit) in self.block_limits.borrow().iter() {
             limits.insert(blocks.resolve(block).name.clone(), limit.into());
         }
         object.insert("blockLimits".into(), Value::Object(limits));
@@ -414,7 +417,7 @@ impl Rules {
                         .by_name_value(value)
                         .ok_or_else(|| format!("Unknown research content {value}"))
                 })
-                .collect::<Result<HashSet<ContentValue>, String>>()?;
+                .collect::<Result<RuleSet<ContentValue>, String>>()?;
         }
         if let Some(value) = object.get("objectiveFlags") {
             rules.objective_flags = object_set_values(value, "objectiveFlags")?
@@ -526,7 +529,7 @@ fn read_block_set(
     value: &Value,
     field: &str,
     registry: &ContentRegistry,
-) -> Result<HashSet<ContentRef>, String> {
+) -> Result<RuleSet<ContentRef>, String> {
     object_set_values(value, field)?
         .map(|value| {
             let name = value

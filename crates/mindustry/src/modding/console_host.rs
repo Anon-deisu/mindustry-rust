@@ -36,6 +36,9 @@ pub enum HostObject {
     EventClass(&'static str),
     FloorChange(crate::game::event_type::TileFloorChangeEvent),
     OverlayChange(crate::game::event_type::TileOverlayChangeEvent),
+    ItemSeqClass,
+    ItemSeq(super::console_item_seq_host::SharedItemSeq),
+    RuleCollection(super::console_rule_children::RuleCollectionObject),
     ItemStackClass,
     ItemStack(crate::type_::ItemStackRef),
     ItemStackArray(crate::type_::ItemStackArrayRef),
@@ -70,6 +73,8 @@ impl HostObject {
             Self::EventField(v) => v.identity_key(),
             Self::Bullet(v) => format!("bullet:{}", v.allocation_id()),
             Self::CommandPosition(v) => format!("vec2:{}", std::rc::Rc::as_ptr(v) as usize),
+            Self::ItemSeq(v) => format!("itemseq:{}", v.allocation_id()),
+            Self::RuleCollection(v) => v.identity_key(),
             Self::ItemStack(v) => format!("itemstack:{}", v.allocation_id()),
             Self::ItemStackArray(v) => format!("itemstackarray:{}", v.allocation_id()),
             Self::ItemStackList(v) => format!("itemstacklist:{}", std::rc::Rc::as_ptr(v) as usize),
@@ -117,6 +122,8 @@ impl HostObject {
             Self::EventClass(name) => super::console_event_objects::class_full_name(name).unwrap(),
             Self::FloorChange(_) => "mindustry.game.EventType.TileFloorChangeEvent",
             Self::OverlayChange(_) => "mindustry.game.EventType.TileOverlayChangeEvent",
+            Self::ItemSeqClass | Self::ItemSeq(_) => "mindustry.type.ItemSeq",
+            Self::RuleCollection(v) => v.class_name(),
             Self::ItemStackClass | Self::ItemStack(_) => "mindustry.type.ItemStack",
             Self::ItemStackArray(_) => "mindustry.type.ItemStack[]",
             Self::ItemStackList(_) => "arc.struct.Seq",
@@ -164,6 +171,8 @@ impl HostObject {
             Self::EventTypeClass => &["Trigger", "TileFloorChangeEvent", "TileOverlayChangeEvent"],
             Self::FloorChange(_) => &["tile", "previous", "floor"],
             Self::OverlayChange(_) => &["tile", "previous", "overlay"],
+            Self::ItemSeq(_) => &["total"],
+            Self::RuleCollection(v) => v.fields(),
             Self::ItemStackClass => &["empty"],
             Self::ItemStack(_) => &["item", "amount"],
             Self::ItemStackArray(_) => &["length"],
@@ -204,6 +213,8 @@ impl HostObject {
                 "elevation",
                 "hitSize",
                 "flag",
+                "stack",
+                "itemTime",
             ],
             Self::Building(_) => &[
                 "id",
@@ -283,6 +294,9 @@ impl HostObject {
             Self::Bullet(_) => &["rotation", "isAdded"],
             Self::Events => &["__run", "__on", "__remove", "__clear", "__fire"],
             Self::Trigger(_) => &["name", "ordinal"],
+            Self::ItemSeqClass => &["<init>"],
+            Self::ItemSeq(value) => value.methods(),
+            Self::RuleCollection(v) => v.methods(),
             Self::ItemStackClass => &["<init>", "with", "list", "mult", "copy"],
             Self::ItemStack(_) => &["set", "copy", "equals", "compareTo", "toString"],
             Self::ItemStackArray(_) => &["get", "set", "__references"],
@@ -335,6 +349,8 @@ impl HostObject {
                 "isAI",
                 "within",
                 "dst2",
+                "item", "itemCapacity", "clearItem", "hasItem",
+                "acceptsItem", "addItem", "maxAccepted",
             ],
             Self::Building(_) => &[
                 "heal", "healthf", "damaged", "isValid", "isAdded", "pos", "tileX", "tileY",
@@ -676,7 +692,7 @@ pub(super) fn team(value: &HostValue) -> Result<TeamId, HostError> {
 pub(super) fn item(value: &HostValue) -> Result<ContentId, HostError> {
     match value {
         HostValue::Object(HostObject::Content(v)) if v.key().content_type == ContentType::Item => {
-            Ok(v.key().id)
+            Ok(v.public_key().id)
         }
         HostValue::Number(v) => Ok(*v as ContentId),
         _ => Err(error("Expected Item or item index")),
@@ -714,6 +730,7 @@ impl HostRuntime for CanonicalRuntime<'_> {
             "MenuResult" => HostObject::EventField(
                 super::console_event_objects::EventFieldObject::MenuResultClass,
             ),
+            "ItemSeq" => HostObject::ItemSeqClass,
             "ItemStack" => HostObject::ItemStackClass,
             "Vars" => HostObject::Vars,
             "Core" => HostObject::Core,
@@ -733,6 +750,8 @@ impl HostRuntime for CanonicalRuntime<'_> {
     fn get(&mut self, receiver: &HostObject, name: &str) -> Result<HostValue, HostError> {
         use HostObject::*;
         Ok(match receiver {
+            RuleCollection(value) => value.get(name)?,
+            ItemSeq(value) => value.get(name)?,
             EventField(value) => value.get(name)?,
             CommandPosition(reference) => {
                 let value = reference.borrow();
@@ -839,6 +858,8 @@ impl HostRuntime for CanonicalRuntime<'_> {
                     "elevation" => n(u.elevation),
                     "hitSize" => n(u.hit_size),
                     "flag" => n(u.flag),
+                    "stack" => object(ItemStack(u.stack.clone())),
+                    "itemTime" => n(u.item_time),
                     _ => return Err(missing(receiver, name)),
                 }
             }
@@ -909,6 +930,8 @@ impl HostRuntime for CanonicalRuntime<'_> {
     ) -> Result<(), HostError> {
         use HostObject::*;
         match receiver {
+            RuleCollection(field) => return field.set(name, value),
+            ItemSeq(sequence) => return sequence.set(name, value),
             EventField(field) => return field.set(name, value),
             CommandPosition(reference) => {
                 let mut target = reference.borrow_mut();
@@ -971,6 +994,13 @@ impl HostRuntime for CanonicalRuntime<'_> {
                     "elevation" => u.elevation = number(&value)? as f32,
                     "hitSize" => u.hit_size = number(&value)? as f32,
                     "flag" => u.flag = number(&value)?,
+                    "itemTime" => u.item_time = number(&value)? as f32,
+                    "stack" => {
+                        let HostValue::Object(HostObject::ItemStack(stack)) = value else {
+                            return Err(error("Expected ItemStack"));
+                        };
+                        u.stack = stack;
+                    }
                     _ => return Err(missing(receiver, name)),
                 }
             }
@@ -1017,10 +1047,29 @@ impl HostRuntime for CanonicalRuntime<'_> {
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
         use HostObject::*;
+        if let RuleCollection(value) = receiver {
+            return value.call(self, name, args);
+        }
         if name == "toString" {
             return self.to_string(receiver).map(s);
         }
         match receiver {
+            EventField(super::console_event_objects::EventFieldObject::Configuration(
+                super::console_event_objects::ConfigurationObject::UnitBox(value),
+            )) if name == "unbox" => {
+                if !args.is_empty() {
+                    return Err(error("UnitBox.unbox expects no arguments"));
+                }
+                Ok(nullable(self.logic.units.unit_ref(*value.borrow()), Unit))
+            }
+            ItemSeqClass => super::console_item_seq_host::class_call(self, name, args),
+            ItemSeq(value) => value.call(self, name, args),
+            EventField(super::console_event_objects::EventFieldObject::Schematic(value))
+                if super::console_schematic_host::SCHEMATIC_RUNTIME_METHODS.contains(&name) =>
+                self.schematic_call(value, name, args),
+            EventField(super::console_event_objects::EventFieldObject::Sector(value))
+                if super::console_sector_host::SECTOR_RUNTIME_METHODS.contains(&name) =>
+                self.sector_call(value, name, args),
             EventField(value) => value.call(name, args),
             Event(_) | EventClass(_) | Trigger(_) => {
                 super::console_event_host::event_call(receiver, name, args)
@@ -1106,6 +1155,8 @@ impl HostRuntime for CanonicalRuntime<'_> {
                 _ => return Err(missing(receiver, name)),
             }),
             Player(reference) => self.player_call(reference, name, args),
+            Unit(reference) if super::console_unit_items::UNIT_ITEM_METHODS.contains(&name) =>
+                self.unit_items_call(reference, name, args),
             Unit(reference) => self.unit_call(reference, name, args),
             Building(reference) => self.building_call(reference, name, args),
             Tile(reference) => self.tile_call(reference, name, args),
@@ -1167,6 +1218,9 @@ impl CanonicalRuntime<'_> {
         use crate::arc::util::floating_decimal::float_to_java_string;
         use HostObject::*;
         Ok(match receiver {
+            ItemSeq(value) => value.to_java_string(self)?,
+            ItemSeqClass => "mindustry.type.ItemSeq".to_owned(),
+            RuleCollection(value) => value.display_string(self, ", ", true)?,
             Content(_)
             | ItemStack(_)
             | ItemStackArray(_)
@@ -1535,7 +1589,7 @@ impl CanonicalRuntime<'_> {
     fn item_reference(&self, value: &HostValue, length: usize) -> Result<ContentRef, HostError> {
         let (id, reference) = match value {
             HostValue::Object(HostObject::Content(ContentValue::Item(reference))) => {
-                (self.logic.world.items.resolve(reference).id as i32, Some(reference))
+                (self.logic.world.items.resolve(reference).id() as i32, Some(reference))
             }
             HostValue::Number(value) => (*value as i32, None),
             _ => return Err(error("Expected Item or item index")),

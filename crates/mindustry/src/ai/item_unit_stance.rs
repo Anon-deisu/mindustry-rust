@@ -15,7 +15,7 @@ pub struct ItemUnitStance {
 impl ItemUnitStance {
     pub fn new(id: ContentId, name: String, item: &Item, mine_auto: &UnitStance) -> Self {
         let mut stance = UnitStance::new(id, name, format!("item-{}", item.name), None, true);
-        stance.incompatible_stances.push(mine_auto.id);
+        stance.incompatible_stances.push(mine_auto.id());
         stance
             .incompatible_stances
             .extend_from_slice(&mine_auto.incompatible_stances);

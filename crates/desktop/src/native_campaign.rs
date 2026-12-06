@@ -154,6 +154,7 @@ impl super::Application {
         bases.load(
             &self.config.assets,
             &self.logic.world,
+            &self.logic.units,
             &self.content,
             |reference| SchematicBlockKind::for_block(self.logic.world.resolve_block(reference)),
             &|key| mindustry::content::runtime_context::read_tech_node(
@@ -527,7 +528,7 @@ impl super::Application {
                     return Ok(());
                 };
                 campaign_build_config::redirect_exports(
-                    self.logic.world.items.resolve(item).id,
+                    self.logic.world.items.resolve(item).id(),
                     &self.logic,
                     &mut self.planets,
                     &mut self.ui.settings.settings,

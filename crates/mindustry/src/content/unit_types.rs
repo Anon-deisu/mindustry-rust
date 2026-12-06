@@ -268,7 +268,7 @@ impl UnitTypes {
         all.push(support::dummy());
         for unit in &all {
             let reference = unit.unlockable.content.reference();
-            if Self::has_static_field(unit.id) {
+            if Self::has_static_field(unit.id()) {
                 registry.bind_builtin_unit(reference);
             } else {
                 registry.bind_unit(reference);

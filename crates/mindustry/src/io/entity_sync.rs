@@ -280,7 +280,7 @@ fn write_unit_sync_view(
             Field::Rotation => output.write_f32(unit.rotation)?,
             Field::Shield => output.write_f32(unit.shield_comp.shield)?,
             Field::SpawnedByCore => output.write_bool(unit.spawned_by_core)?,
-            Field::Stack => type_io::write_items(&mut output, &unit.stack, |item| writer.world.items.resolve(item).id)?,
+            Field::Stack => type_io::write_items(&mut output, &unit.stack, |item| writer.world.items.resolve(item).id())?,
             Field::Statuses => {
                 output.write_i32(unit.statuses.len() as i32)?;
                 for reference in &unit.statuses {
@@ -992,7 +992,7 @@ fn read_controller_sync(
                             .world
                             .unit_commands
                             .get(command as usize)
-                            .map_or(UnitCommand::MOVE, |command| command.id),
+                            .map_or(UnitCommand::MOVE, |command| command.id()),
                     );
                 }
                 if tag >= 7 {

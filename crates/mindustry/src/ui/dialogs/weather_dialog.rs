@@ -189,7 +189,7 @@ impl WeatherDialog {
             let visible: Vec<_> = weather.iter().filter(|w| !w.hidden).collect();
             for (index, w) in visible.iter().enumerate() {
                 if has(self.option(index, visible.len())) {
-                    return Some(Hit::Weather(w.id));
+                    return Some(Hit::Weather(w.id()));
                 }
             }
             return None;

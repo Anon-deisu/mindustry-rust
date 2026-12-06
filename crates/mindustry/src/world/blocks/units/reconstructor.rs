@@ -55,8 +55,8 @@ impl Reconstructor {
             };
             for stack in items.iter() {
                 let stack = stack.borrow();
-                self.capacities[item_store.resolve(stack.item.as_ref().unwrap()).id as usize] =
-                    self.capacities[item_store.resolve(stack.item.as_ref().unwrap()).id as usize].max(stack.amount * 2);
+                self.capacities[item_store.resolve(stack.item.as_ref().unwrap()).id() as usize] =
+                    self.capacities[item_store.resolve(stack.item.as_ref().unwrap()).id() as usize].max(stack.amount * 2);
                 block.item_capacity = block.item_capacity.max(stack.amount * 2);
             }
         }
@@ -75,7 +75,7 @@ impl Reconstructor {
     }
 
     pub fn maximum_accepted(&self, item: &ContentRef, team: TeamId, rules: &Rules, item_store: &crate::type_::ItemStore) -> i32 {
-        (self.capacities[item_store.resolve(item).id as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
+        (self.capacities[item_store.resolve(item).id() as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
     }
     pub fn accept_item(&self, base: &Block, building: &Building, item: &ContentRef, rules: &Rules, item_store: &crate::type_::ItemStore) -> bool {
         base.consumes_item(item)

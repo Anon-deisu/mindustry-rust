@@ -148,7 +148,7 @@ impl PlanetScene {
     }
     pub fn add_overlay(&mut self, planet: &Planet, mesh: MeshData, cull: bool) {
         self.overlays.push(PlanetOverlay {
-            planet: Some(planet.id),
+            planet: Some(planet.declaration_key().id),
             mesh,
             transform: transform(planet.position, planet.rotation(self.seconds)),
             cull,
@@ -242,7 +242,7 @@ impl PlanetRenderer {
                 .build(self.next_revision);
             let owner = planet.reference();
             let mut store = self.meshes.lock().unwrap();
-            match store.entry(planet.id) {
+            match store.entry(planet.declaration_key().id) {
                 Entry::Occupied(mut entry) => {
                     if entry.get().owner == owner {
                         *entry.get().mesh.lock().unwrap() = mesh;
@@ -533,7 +533,7 @@ impl PlanetRenderer {
         let rotation = planet.rotation(seconds) + relative;
         let solar = &planets[planet.solar_system as usize];
         PlanetDraw {
-            planet: planet.id,
+            planet: planet.declaration_key().id,
             geometry,
             transform: transform(planet.position, rotation),
             light: *solar

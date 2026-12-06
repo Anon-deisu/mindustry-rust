@@ -61,7 +61,7 @@ impl EditorTile {
             tile.x(),
             tile.y(),
             OperationType::Floor,
-            world.resolve_block(&previous).id as i32,
+            world.resolve_block(&previous).id() as i32,
         ));
         world.floor_changes = world.floor_changes.wrapping_add(1);
         world.resolve_tile_mut(tile).floor = floor.clone();
@@ -119,7 +119,7 @@ impl EditorTile {
             tile_ref.x(),
             tile_ref.y(),
             OperationType::Overlay,
-            world.resolve_block(&tile.overlay).id as i32,
+            world.resolve_block(&tile.overlay).id() as i32,
         ));
         // EditorTile.recache is suppressed in this normal-edit branch, while
         // Tile.setOverlay's synchronous event and proximity call still run.
@@ -199,7 +199,7 @@ impl EditorTile {
             center.x(),
             center.y(),
             OperationType::Block,
-            world.resolve_block(previous).id as i32,
+            world.resolve_block(previous).id() as i32,
         ));
         editor.invalidations.invalidate_linked_ref(world, &center);
         world.set_block_editor_on_tile(tile_ref, block, team, rotation, combat, access, frame)?;

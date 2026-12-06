@@ -8,6 +8,7 @@ use crate::arc::{
 use crate::ctype::{ContentKey, ContentRef, ContentType};
 use crate::content::TechNodeRef;
 use crate::world::BuildingRef;
+use crate::entities::UnitRef;
 use crate::type_::{ItemStackRef, ItemStackArrayRef, LiquidStack};
 use crate::{ContentId, EntityId, TeamId, TilePosition};
 use std::io::{self, Read, Write};
@@ -77,7 +78,9 @@ pub enum Object<B = ContentRef, E = BuildingRef, N = TechNodeRef> {
     LAccess(i16),
     Bytes(ObjectArrayRef<u8>),
     Booleans(ObjectArrayRef<bool>),
-    Unit(EntityId),
+    Unit(UnitRef),
+    /// TypeIO.UnitBox retains a decoded unit ID until the original boxed-read boundary unboxes it.
+    UnitBox(ObjectValueRef<EntityId>),
     Vec2Array(ObjectArrayRef<ObjectValueRef<Vec2>>),
     Vec2(ObjectValueRef<Vec2>),
     Team(TeamId),
@@ -85,8 +88,8 @@ pub enum Object<B = ContentRef, E = BuildingRef, N = TechNodeRef> {
     Objects(ObjectArrayRef<Object<B, E, N>>),
     UnitCommand(u16),
 }
-/// Pure decoded document values retain only tag-9 wire coordinates. They are
-/// bound through the original owner before entering a runtime Object slot.
+/// Pure decoded document values retain content coordinates and explicit UnitBox
+/// values. Entity IDs bind through the original owner before entering runtime slots.
 pub type WireObject = Object<ContentId, TilePosition, ContentKey>;
 /// Runtime reads bind each tag-9 value immediately, while ordinary Block/entity
 /// coordinates retain their existing later binding boundary.
@@ -133,6 +136,7 @@ impl<B, E, N> Object<B, E, N> {
             Self::Bytes(value) => Object::Bytes(value),
             Self::Booleans(value) => Object::Booleans(value),
             Self::Unit(value) => Object::Unit(value),
+            Self::UnitBox(value) => Object::UnitBox(value),
             Self::Vec2Array(value) => Object::Vec2Array(value),
             Self::Vec2(value) => Object::Vec2(value),
             Self::Team(value) => Object::Team(value),
@@ -176,6 +180,7 @@ impl<B, E, N> Object<B, E, N> {
             Self::Bytes(value) => Object::Bytes(value),
             Self::Booleans(value) => Object::Booleans(value),
             Self::Unit(value) => Object::Unit(value),
+            Self::UnitBox(value) => Object::UnitBox(value),
             Self::Vec2Array(value) => Object::Vec2Array(value),
             Self::Vec2(value) => Object::Vec2(value),
             Self::Team(value) => Object::Team(value),
@@ -258,6 +263,7 @@ pub fn bind_tech_nodes<B: Clone, E: Clone>(
         Object::Bytes(value) => Object::Bytes(value),
         Object::Booleans(value) => Object::Booleans(value),
         Object::Unit(value) => Object::Unit(value),
+        Object::UnitBox(value) => Object::UnitBox(value),
         Object::Vec2Array(value) => Object::Vec2Array(value),
         Object::Vec2(value) => Object::Vec2(value),
         Object::Team(value) => Object::Team(value),
@@ -273,23 +279,27 @@ pub fn bind_tech_nodes<B: Clone, E: Clone>(
 }
 
 /// Applies readObject's immediate entity lookup after decoding a non-boxed value.
+/// Unit objects retain the lookup result; later ID reuse does not replace them.
 /// Logic memory uses boxed references and deliberately does not call this step.
 pub fn resolve_object_entities(
     object: Object<ContentRef, TilePosition>,
     building: &impl Fn(TilePosition) -> Option<BuildingRef>,
-    unit_exists: &impl Fn(EntityId) -> bool,
+    unit: &impl Fn(EntityId) -> Option<UnitRef>,
 ) -> Object {
     let mut object = object.map_buildings(&mut |position| building(position));
-    resolve_object_units(&mut object, unit_exists);
+    resolve_object_units(&mut object, unit);
     object
 }
 
-fn resolve_object_units(object: &mut Object, unit_exists: &impl Fn(EntityId) -> bool) {
+fn resolve_object_units(object: &mut Object, unit: &impl Fn(EntityId) -> Option<UnitRef>) {
     match object {
-        Object::Unit(id) if !unit_exists(*id) => *object = Object::Null,
+        Object::UnitBox(value) => {
+            let id = *value.borrow();
+            *object = unit(id).map_or(Object::Null, Object::Unit);
+        }
         Object::Objects(values) => {
             for value in values.borrow_mut().iter_mut() {
-                resolve_object_units(value, unit_exists);
+                resolve_object_units(value, unit);
             }
         }
         _ => {}
@@ -385,7 +395,7 @@ pub fn read_object_net<R: Read>(
     Ok(resolve_object_entities(
         object,
         &|position| world.current_build_ref(position),
-        &|id| units.unit_ref(id).is_some(),
+        &|id| units.unit_ref(id),
     ))
 }
 
@@ -505,7 +515,7 @@ pub(crate) fn write_object_with_buildings<W: Write, E>(
             Ok(())
         }
         Object::TechNode(reference) => {
-            let content = reference.borrow().content.key();
+            let content = reference.borrow().content.public_key();
             output.write_u8(9)?;
             write_content(output, content.content_type, content.id)
         }
@@ -540,9 +550,13 @@ pub(crate) fn write_object_with_buildings<W: Write, E>(
             }
             Ok(())
         }
-        Object::Unit(id) => {
+        Object::Unit(reference) => {
             output.write_u8(17)?;
-            output.write_i32(*id)
+            output.write_i32(reference.id())
+        }
+        Object::UnitBox(value) => {
+            output.write_u8(17)?;
+            output.write_i32(*value.borrow())
         }
         Object::Vec2Array(values) => {
             limit(values.len(), MAX_ARRAY_SIZE)?;
@@ -710,7 +724,7 @@ fn read_object_type_with_node<R: Read, N>(
                     .collect::<io::Result<_>>()?,
             )
         }
-        17 => Object::Unit(input.read_i32()?),
+        17 => Object::UnitBox(input.read_i32()?.into()),
         18 => {
             array_allowed(allow_arrays)?;
             let length = array_length(input.read_i16()? as i32)?;
@@ -1042,7 +1056,7 @@ pub fn read_plan<R: Read>(
         let config = resolve_object_entities(
             config,
             &|position| world.build_at(position).map(crate::world::Building::object_ref),
-            &|id| units.units.contains_key(&id),
+            &|id| units.unit_ref(id),
         );
         let config = (has_config && !matches!(config, Object::Null)).then_some(Rc::new(config));
         match block {
@@ -1131,7 +1145,7 @@ pub fn write_client_plans<W: Write>(
         }
         output.write_i32(Point2::pack(plan.x, plan.y))?;
         let block = world.resolve_block(plan.block.as_ref().unwrap());
-        output.write_i16(block.id)?;
+        output.write_i16(block.id())?;
         if block.rotate {
             output.write_i8(plan.rotation as i8)?;
         }

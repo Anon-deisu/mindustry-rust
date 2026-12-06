@@ -64,7 +64,7 @@ impl EnvironmentRuntime {
                 if read(&block.name).is_none() {
                     output.images.push((block.name.clone(), cropped.clone()));
                 }
-                output.gens.insert(block.id, cropped);
+                output.gens.insert(block.id(), cropped);
             }
         }
         for block in world.blocks.active() {
@@ -116,7 +116,7 @@ impl EnvironmentRuntime {
                         image.set_raw(x, y, blend(color, image.get_raw(x, y)));
                     }
                 }
-                output.gens.insert(block.id, image.clone());
+                output.gens.insert(block.id(), image.clone());
                 output
                     .images
                     .push((format!("{}{}", block.name, index + 1), image));

@@ -1738,7 +1738,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 &[],
                 &outlines,
                   floor.as_deref(),
-                  source_images.gens.get(&block.id),
+                  source_images.gens.get(&block.id()),
                   self,
                 |name| self.source_images.get(name).cloned(),
             ) {

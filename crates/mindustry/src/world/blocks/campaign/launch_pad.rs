@@ -378,7 +378,7 @@ impl LaunchPayload {
         let destination = destination.unwrap();
         let mut cargo = ItemSeq::new(registry.names(crate::ctype::ContentType::Item).len());
         for stack in &self.stacks {
-            cargo.add_stack(&stack, |item| items.resolve(item).id);
+            cargo.add_stack(&stack, |item| items.resolve(item).id());
             planets[source.planet as usize].sectors[source.id as usize].borrow_mut()
                 .info
                 .handle_stack_export(&stack, items);

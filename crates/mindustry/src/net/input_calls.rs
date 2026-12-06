@@ -257,7 +257,7 @@ pub fn read_input_call(
                 command: world
                     .unit_commands
                     .get(input.read_i16()? as usize)
-                    .map(|command| command.id),
+                    .map(|command| command.id()),
             },
             RpcId::SetUnitStance => InputCall::SetUnitStance {
                 unit_ids: type_io::read_ints(input)?,
@@ -265,7 +265,7 @@ pub fn read_input_call(
                     .unit_stances
                     .all
                     .get(input.read_i16()? as usize)
-                    .map(|stance| stance.id),
+                    .map(|stance| stance.id()),
                 enable: input.read_bool()?,
             },
             RpcId::DeletePlans => InputCall::DeletePlans {
@@ -665,19 +665,19 @@ fn encode_call_detached(
                 amount,
             } => {
                 write_building(output, world, units, build.as_ref())?;
-                type_io::write_content_id(output, item.as_ref().map(|item| world.items.resolve(item).id))?;
+                type_io::write_content_id(output, item.as_ref().map(|item| world.items.resolve(item).id()))?;
                 output.write_i32(*amount)
             }
             InputCall::SetItems { build, items } => {
                 write_building(output, world, units, build.as_ref())?;
-                type_io::write_item_stacks(output, items, |item| world.items.resolve(item).id)
+                type_io::write_item_stacks(output, items, |item| world.items.resolve(item).id())
             }
             InputCall::SetTileItems {
                 item,
                 amount,
                 positions,
             } => {
-                type_io::write_content_id(output, item.as_ref().map(|item| world.items.resolve(item).id))?;
+                type_io::write_content_id(output, item.as_ref().map(|item| world.items.resolve(item).id()))?;
                 output.write_i32(*amount)?;
                 type_io::write_ints(output, positions)
             }
@@ -785,7 +785,7 @@ fn input_body(
                         rotation: *angle,
                         color: Color::WHITE,
                         data: Some(std::rc::Rc::new(crate::entities::effect::ItemEffectData {
-                            item: world.items.resolve(unit.stack.borrow().item.as_ref().unwrap()).id,
+                            item: world.items.resolve(unit.stack.borrow().item.as_ref().unwrap()).id(),
                         })),
                         parent: None,
                     },
@@ -1552,7 +1552,7 @@ fn set_unit_stance_body(
         };
         let stance = &world.unit_stances.all[stance as usize];
         let toggle = stance.toggle;
-        if stance.id == UnitStance::STOP {
+        if stance.id() == UnitStance::STOP {
             ai.clear_commands();
         } else if allowed {
             ai.set_stance_enabled(stance, !toggle || enable);
@@ -1626,8 +1626,8 @@ fn set_unit_command_body(
             &mut available,
         );
         for stance in &world.unit_stances.all {
-            if ai.has_stance(Some(stance.id)) && !available.contains(&stance.id) {
-                ai.disable_stance(stance.id);
+            if ai.has_stance(Some(stance.id())) && !available.contains(&stance.id()) {
+                ai.disable_stance(stance.id());
             }
         }
         units.put_controller_ref(world, &reference, controller);

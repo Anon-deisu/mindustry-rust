@@ -262,15 +262,15 @@ impl CommandAI {
         if enabled {
             self.set_stance(stance);
         } else {
-            self.disable_stance(stance.id);
+            self.disable_stance(stance.id());
         }
     }
     pub fn set_stance(&mut self, stance: &UnitStance) {
-        if stance.id == UnitStance::STOP {
+        if stance.id() == UnitStance::STOP {
             return;
         }
         self.stances.and_not(&stance.incompatible_stance_bits);
-        self.stances.set(stance.id);
+        self.stances.set(stance.id());
         self.stance_changed();
     }
     pub fn disable_stance(&mut self, stance: ContentId) {
@@ -490,7 +490,7 @@ impl CommandAI {
             && !context
                 .stances()
                 .item_stances()
-                .any(|stance| self.stances.get(stance.id))
+                .any(|stance| self.stances.get(stance.id()))
         {
             self.set_stance(&context.stances().all[UnitStance::MINE_AUTO as usize]);
         }

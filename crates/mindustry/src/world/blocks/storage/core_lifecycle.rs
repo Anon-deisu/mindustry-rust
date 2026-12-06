@@ -835,7 +835,7 @@ pub fn run_core_capture(
             .net
             .send_rpc(&RpcPacket::new(RpcId::SetTile, |output| {
                 output.write_i32(position)?;
-                output.write_i16(world.resolve_block(&block).id)?;
+                output.write_i16(world.resolve_block(&block).id())?;
                 output.write_u8(team)?;
                 output.write_i32(0)
             })?)?;

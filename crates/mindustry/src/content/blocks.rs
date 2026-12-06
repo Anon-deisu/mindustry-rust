@@ -7918,7 +7918,7 @@ impl Blocks {
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::COPPER), 1)]);
-            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2070:20"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -7955,7 +7955,7 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::LEAD), 1),
                 ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 1),
             ]);
-            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2078:28"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -8031,7 +8031,7 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 1),
                 ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 1),
             ]);
-            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2092:27"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -8476,7 +8476,7 @@ impl Blocks {
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 1)]);
-            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2179:16"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -8522,7 +8522,7 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 2),
                 ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 1),
             ]);
-            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2186:23"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -9044,7 +9044,7 @@ impl Blocks {
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 1)]);
-            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2323:19"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -9088,7 +9088,7 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 2),
                 ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 1),
             ]);
-            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2330:24"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -9134,7 +9134,7 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 1),
                 ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 1),
             ]);
-            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2338:25"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -9473,7 +9473,7 @@ impl Blocks {
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 2)]);
-            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2413:29"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -15236,7 +15236,7 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 150),
             ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(4.0, 0.0, false)));
-            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6840:21"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -15271,7 +15271,7 @@ impl Blocks {
                 9.0 / 60.0,
             )));
             b.add_consumer(Consumer::Power(ConsumePower::new(8.0, 0.0, false)));
-            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6850:29"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -15299,7 +15299,7 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 100),
                 ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 100),
             ]);
-            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6862:22"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -15332,7 +15332,7 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 5000),
             ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(10.0, 0.0, false)));
-            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6873:37"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -15897,7 +15897,7 @@ impl Blocks {
             if let Some(mut floor) = environment.floor_mut(&reference) {
                 floor.init(all.resolve(&reference), &air,
                     |name| registry.id(ContentType::Block, name).map(|id| all.current_ref(id)),
-                    |reference| all.resolve(reference).id);
+                    |reference| all.resolve(reference).id());
             }
         }
         for definition in environment.definitions.values() {
@@ -15941,7 +15941,7 @@ impl Blocks {
     }
 }
 fn initialize(block: &mut Block, items: &crate::type_::ItemStore, liquids: &crate::type_::LiquidStore) {
-    block.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
+    block.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
     // Sorter's installed Item configuration is an UnlockableContent handler.
     // Other definitions that already declare logic_configurable retain it.
     let item_configuration = block.subclass.as_deref() == Some("Sorter");

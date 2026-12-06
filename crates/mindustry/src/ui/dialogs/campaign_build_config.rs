@@ -98,7 +98,7 @@ pub fn landing_pad_actions(
                 .any(|sector| {
                     sector.key != destination
                         && sector.has_base(&view.logic.state)
-                        && sector.info.has_export(view.logic.world.items.resolve(item).id)
+                        && sector.info.has_export(view.logic.world.items.resolve(item).id())
                         && sector.info.destination != Some(destination)
                 })
         });

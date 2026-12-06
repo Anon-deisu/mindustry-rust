@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicI16, AtomicU64, Ordering},
     },
 };
 
@@ -15,6 +15,8 @@ static NEXT_CONTENT_OBJECT: AtomicU64 = AtomicU64::new(1);
 #[derive(Debug)]
 struct ContentIdentity {
     object_id: u64,
+    declaration_key: ContentKey,
+    public_id: AtomicI16,
     declared_name: OnceLock<String>,
 }
 
@@ -28,8 +30,12 @@ impl ContentRef {
     pub fn key(&self) -> ContentKey {
         self.key
     }
+    /// The original public Content.id scalar, shared with its canonical body.
     pub fn id(&self) -> ContentId {
-        self.key.id
+        self.identity.public_id.load(Ordering::Relaxed)
+    }
+    pub fn public_key(&self) -> ContentKey {
+        ContentKey { content_type: self.key.content_type, id: self.id() }
     }
     pub fn object_id(&self) -> u64 {
         self.identity.object_id
@@ -83,7 +89,6 @@ pub struct ModContentInfo {
 
 #[derive(Clone, Debug)]
 pub struct Content {
-    pub id: ContentId,
     pub content_type: ContentType,
     pub minfo: ModContentInfo,
     pub removed: bool,
@@ -94,12 +99,13 @@ impl Content {
     /// The content loader assigns IDs before constructing an object.
     pub fn new(id: ContentId, content_type: ContentType) -> Self {
         Self {
-            id,
             content_type,
             minfo: ModContentInfo::default(),
             removed: false,
             identity: Arc::new(ContentIdentity {
                 object_id: NEXT_CONTENT_OBJECT.fetch_add(1, Ordering::Relaxed),
+                declaration_key: ContentKey { content_type, id },
+                public_id: AtomicI16::new(id),
                 declared_name: OnceLock::new(),
             }),
         }
@@ -108,15 +114,26 @@ impl Content {
     pub(crate) fn bind_mappable_name(&self, name: String) {
         self.identity.declared_name.set(name).unwrap();
     }
+    /// Reads the same mutable Java short through every retained reference.
+    pub fn id(&self) -> ContentId {
+        self.identity.public_id.load(Ordering::Relaxed)
+    }
+    /// Assignment changes the public scalar only; loader membership and identity stay fixed.
+    pub fn set_id(&self, id: ContentId) {
+        self.identity.public_id.store(id, Ordering::Relaxed);
+    }
+    pub fn declaration_key(&self) -> ContentKey {
+        self.identity.declaration_key
+    }
     pub fn key(&self) -> ContentKey {
         ContentKey {
             content_type: self.content_type,
-            id: self.id,
+            id: self.id(),
         }
     }
     pub fn reference(&self) -> ContentRef {
         ContentRef {
-            key: self.key(),
+            key: self.declaration_key(),
             identity: self.identity.clone(),
         }
     }
@@ -141,12 +158,12 @@ impl Content {
         matches!(self.minfo.origin, Some(ModOrigin::DataPatch))
     }
     pub fn compare_to(&self, other: &Self) -> std::cmp::Ordering {
-        self.id.cmp(&other.id)
+        self.id().cmp(&other.id())
     }
 }
 
 impl std::fmt::Display for Content {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}#{}", self.content_type, self.id)
+        write!(f, "{}#{}", self.content_type, self.id())
     }
 }

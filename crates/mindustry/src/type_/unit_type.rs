@@ -356,7 +356,7 @@ pub struct UnitType {
 impl std::fmt::Debug for UnitType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("UnitType")
-            .field("id", &self.id)
+            .field("id", &self.id())
             .field("name", &self.name)
             .field("constructor", &self.constructor)
             .finish_non_exhaustive()
@@ -705,7 +705,7 @@ impl UnitType {
         let Some(current) = current_command else {
             return;
         };
-        if current.id == UnitCommand::MINE {
+        if current.id() == UnitCommand::MINE {
             out.push(UnitStance::MINE_AUTO);
             for item in world.block_indexer.all_present_ores() {
                 if unit.can_mine(Some(world.items.resolve(item)), self)
@@ -713,7 +713,7 @@ impl UnitType {
                         || (self.mine_walls && world.block_indexer.has_wall_ore(item)))
                 {
                     if let Some(stance) = world.unit_stances.get_by_item(Some(item)) {
-                        out.push(stance.id);
+                        out.push(stance.id());
                     }
                 }
             }
@@ -1174,7 +1174,7 @@ impl crate::logic::Senseable for UnitType {
                     0.0
                 }
             }
-            LAccess::Id => globals.lookup_logic_id(ContentType::Unit as u8, self.id) as f64,
+            LAccess::Id => globals.lookup_logic_id(ContentType::Unit as u8, self.id()) as f64,
             _ => f64::NAN,
         }
     }

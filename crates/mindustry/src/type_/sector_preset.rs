@@ -86,7 +86,7 @@ impl SectorPreset {
             };
             self.generator = Some(FileMapGenerator::new(
                 map_name,
-                self.id,
+                self.id(),
                 &planet.name,
                 mod_name,
                 assets,
@@ -109,7 +109,7 @@ impl SectorPreset {
         };
         self.sector = Some(key);
         if sector != -1 {
-            planet.preset(sector, self.id);
+            planet.preset(sector, self.id());
         } else {
             eprintln!("Preset '{}' doesn't have a sector assigned.", self.name);
         }
@@ -127,7 +127,7 @@ impl SectorPreset {
         if let Some(key) = self.sector {
             let mut sector_borrow = planets[key.planet as usize].sectors[key.id as usize].borrow_mut();
             let sector = &mut *sector_borrow;
-            if sector.preset == Some(self.id) {
+            if sector.preset == Some(self.id()) {
                 sector.preset = None;
             }
         }

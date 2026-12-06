@@ -543,10 +543,10 @@ impl Block {
             for planet in planets {
                 if planet.is_landable()
                     && self.requirements.iter().all(|stack| {
-                        items.resolve(stack.borrow().item.as_ref().unwrap()).is_on_planet(Some(planet.id), sun)
+                        items.resolve(stack.borrow().item.as_ref().unwrap()).is_on_planet(Some(planet.id()), sun)
                     })
                 {
-                    self.shown_planets.insert(planet.id);
+                    self.shown_planets.insert(planet.id());
                 }
             }
         }
@@ -584,7 +584,7 @@ impl Block {
         }
     }
     pub fn is_air(&self) -> bool {
-        self.id == 0
+        self.id() == 0
     }
     pub fn can_be_built(&self) -> bool {
         !matches!(
@@ -741,7 +741,7 @@ impl Block {
         if rules.editor || crate::game::Team::get(team as i32).is_ai(rules, campaign) {
             return false;
         }
-        let limit = rules.block_limits.get(&self.reference()).copied().unwrap_or(0);
+        let limit = rules.block_limits.borrow().get(&self.reference()).copied().unwrap_or(0);
         limit > 0 && placed_count >= limit as usize
     }
     pub fn can_replace(&self, other: &Self) -> bool {

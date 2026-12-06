@@ -320,7 +320,7 @@ impl PlanetDialog {
                     .all
                     .iter()
                     .find(|planet| planet.name == settings.get_string_or("lastplanet", "serpulo"))
-                    .map_or(Planets::SERPULO, |planet| planet.id)
+                    .map_or(Planets::SERPULO, |planet| planet.id())
             });
         if !self.selectable_planet(&view.planets.all[self.state.planet as usize], view) {
             self.state.planet = Planets::SERPULO;
@@ -357,7 +357,7 @@ impl PlanetDialog {
             .filter_map(|preset| {
                 let key = preset.sector?;
                 let sector = &*view.sector(key);
-                (sector.preset == Some(preset.id)
+                (sector.preset == Some(preset.id())
                     && !sector.info.shown
                     && !sector.has_base(&view.logic.state))
                 .then_some(key)
@@ -451,10 +451,10 @@ impl PlanetDialog {
             return false;
         }
         match self.mode {
-            PlanetMode::Select => planet.id == self.state.planet,
+            PlanetMode::Select => planet.id() == self.state.planet,
             PlanetMode::PlanetLaunch => self.launch_sector.is_some_and(|sector| {
-                self.launch_candidates.contains(&planet.id)
-                    || (sector.planet == planet.id && planet.allow_self_sector_launch)
+                self.launch_candidates.contains(&planet.id())
+                    || (sector.planet == planet.id() && planet.allow_self_sector_launch)
             }),
             PlanetMode::Look => {
                 (planet.always_unlocked && planet.is_landable())
@@ -734,7 +734,7 @@ impl PlanetDialog {
             ..rgba(0xffd37fff)
         };
         if let Some(current) = view.logic.state.rules.borrow().sector.filter(|key| {
-            key.planet == planet.id
+            key.planet == planet.id()
                 && view
                     .sector(*key)
                     .is_being_played(&view.logic.state, view.logic.network_client)
@@ -1096,7 +1096,7 @@ impl PlanetDialog {
             .all
             .iter()
             .filter(|planet| self.selectable_planet(planet, view))
-            .map(|planet| planet.id)
+            .map(|planet| planet.id())
             .collect()
     }
     fn list_bounds(&self) -> Bounds {

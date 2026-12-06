@@ -178,6 +178,7 @@ impl HexMesher for NoiseMesher {
 /// No Planet, Sector, GameState, World, or Rc-backed content model is duplicated.
 pub struct PlanetMeshJob {
     planet: ContentId,
+    public_id: ContentId,
     factory: PlanetMeshSpec,
     generator: Option<GeneratorMesher>,
     asteroid_colors: Option<(Color, Color)>,
@@ -230,7 +231,8 @@ impl PlanetMeshJob {
             _ => None,
         };
         Self {
-            planet: planet.id,
+            planet: planet.declaration_key().id,
+            public_id: planet.id(),
             factory: planet.mesh_loader.clone(),
             generator,
             asteroid_colors,
@@ -314,7 +316,7 @@ impl PlanetMeshJob {
                     Vec3::ZERO,
                     PlanetMaterial::Lit,
                 );
-                let mut random = Rand::new(self.planet as i64 + 2);
+                let mut random = Rand::new(self.public_id as i64 + 2);
                 for j in 0..pieces {
                     mesher.seed = seed + j + 1;
                     mesher.persistence = 0.6;

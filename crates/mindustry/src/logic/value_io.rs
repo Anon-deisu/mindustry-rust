@@ -111,7 +111,8 @@ fn resolve_object(
         Object::StringUtf16(units) => LogicObject::String(units.clone().into()),
         Object::Boolean(value) => LogicObject::Boolean(*value),
         Object::Building(position) => return building(*position).map(LogicObject::Building),
-        Object::Unit(id) => return unit(*id).map(LogicObject::Unit),
+        Object::Unit(reference) => LogicObject::Unit(reference.clone()),
+        Object::UnitBox(id) => return unit(*id.borrow()).map(LogicObject::Unit),
         Object::Team(id) => LogicObject::Team(*id),
         Object::Block(id) => return reference(ContentType::Block, *id).map(LogicObject::Block),
         Object::Content(kind, id) => {
@@ -252,7 +253,7 @@ fn bind_runtime_object(
         Object::String(value) => LogicObject::string(&value),
         Object::StringUtf16(value) => LogicObject::String(value.into()),
         Object::Building(reference) => LogicObject::Building(reference),
-        Object::Unit(id) => return units.unit_ref(id).map(LogicObject::Unit),
+        Object::Unit(reference) => LogicObject::Unit(reference),
         Object::Team(id) => LogicObject::Team(id),
         Object::Block(reference) => LogicObject::Block(reference),
         Object::Weather(reference) => LogicObject::Weather(reference),

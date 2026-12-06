@@ -3,6 +3,7 @@ use crate::{
     arc::math::{Mathf, Vec2},
     content::{ContentRegistry, TechNodeRef},
     core::World,
+    entities::UnitWorld,
     ctype::{ContentKey, ContentRef, ContentType, ContentValue},
     game::{SchematicHandle, Schematics, schematics::SchematicBlockKind},
     io::type_io::Object,
@@ -75,6 +76,7 @@ impl BaseRegistry {
         &mut self,
         assets: &Path,
         world: &World,
+        units: &UnitWorld,
         registry: &ContentRegistry,
         schematic_kind: impl Fn(&ContentRef) -> SchematicBlockKind,
         tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
@@ -114,6 +116,7 @@ impl BaseRegistry {
                 &world.blocks,
                 &schematic_kind,
                 &|position| world.build_at(position).map(crate::world::Building::object_ref),
+                &|id| units.unit_ref(id),
                 &world.team_entries,
                 tech_node,
             )?));

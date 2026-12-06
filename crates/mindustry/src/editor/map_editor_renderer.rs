@@ -32,10 +32,10 @@ impl MapEditor {
                 // The original EditorTile constructor accepts the old tile's
                 // numeric IDs, then binds each through the current loader.
                 // Its Building supplier below still retains the original body.
-                world.block_ref(world.resolve_block(&tile.floor).id),
-                world.block_ref(world.resolve_block(&tile.overlay).id),
+                world.block_ref(world.resolve_block(&tile.floor).id()),
+                world.block_ref(world.resolve_block(&tile.overlay).id()),
                 if tile.build.is_none() {
-                    world.block_ref(world.resolve_block(&tile.block).id)
+                    world.block_ref(world.resolve_block(&tile.block).id())
                 } else {
                     air.clone()
                 },

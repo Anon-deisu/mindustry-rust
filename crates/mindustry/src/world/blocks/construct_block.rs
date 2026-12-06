@@ -330,7 +330,7 @@ impl ConstructState {
             if clamped > 0.0 && accumulated > 0 {
                 if let Some(inventory) = inventory
                     .as_deref_mut()
-                    .filter(|_| unlocked_items[items.resolve(stack.item.as_ref().unwrap()).id as usize])
+                    .filter(|_| unlocked_items[items.resolve(stack.item.as_ref().unwrap()).id() as usize])
                 {
                     let accepting = accumulated.min(storage_capacity - inventory.get(stack.item.as_ref().unwrap()));
                     if !rules.infinite_resources {
@@ -354,7 +354,7 @@ impl ConstructState {
                             * rules.deconstruct_refund_multiplier,
                     );
                     let remaining = target - items_left[i];
-                    if unlocked_items[items.resolve(stack.item.as_ref().unwrap()).id as usize] {
+                    if unlocked_items[items.resolve(stack.item.as_ref().unwrap()).id() as usize] {
                         inventory.add(
                             stack.item.as_ref().unwrap(),
                             java_clamp_int(

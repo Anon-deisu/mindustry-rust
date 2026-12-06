@@ -16,6 +16,7 @@ pub mod objective_runtime;
 pub mod objective_text;
 pub mod objectives;
 pub mod rules;
+pub mod rules_collections;
 pub mod rules_ref;
 mod rules_json;
 pub mod saves;

@@ -50,6 +50,7 @@ impl ItemSeq {
         self.to_seq(bind).to_array()
     }
     pub fn stack_count(&self) -> usize { self.values.iter().filter(|&&amount| amount != 0).count() }
+    pub(crate) fn slot_count(&self) -> usize { self.values.len() }
     pub fn from_stack_seq(item_count: usize, stacks: &ItemStackSeqRef, mut resolve_id: impl FnMut(&ContentRef) -> ContentId) -> Self {
         let mut out = Self::new(item_count);
         for stack in stacks { out.add_stack(&stack, &mut resolve_id); }
@@ -57,7 +58,7 @@ impl ItemSeq {
     }
     pub fn min(&mut self, number: i32, items: &super::ItemStore) {
         for item in items {
-            self.set(item.id, self.get(item.id).min(number));
+            self.set(item.id(), self.get(item.id()).min(number));
         }
     }
     pub fn has(&self, item: ContentId) -> bool {
@@ -99,10 +100,20 @@ impl ItemSeq {
         }
     }
     pub fn add_seq(&mut self, seq: &Self, items: &super::ItemStore) {
-        seq.each(items, |item, amount| self.add(items.resolve(&item).id, amount));
+        seq.each(items, |item, amount| self.add(items.resolve(&item).id(), amount));
+    }
+    /// Java add(this) visits the same live array, including mutations through Item.id.
+    pub fn add_self(&mut self, items: &super::ItemStore) {
+        for index in 0..self.values.len() {
+            let amount = self.values[index];
+            if amount != 0 {
+                let item = items.current_ref(index as ContentId);
+                self.add(items.resolve(&item).id(), amount);
+            }
+        }
     }
     pub fn add_module(&mut self, module: &crate::world::modules::ItemModule, items: &super::ItemStore) {
-        module.each(items, |item, amount| self.add(items.resolve(&item).id, amount));
+        module.each(items, |item, amount| self.add(items.resolve(&item).id(), amount));
     }
     pub fn remove(&mut self, item: ContentId, amount: i32) {
         self.add(item, amount.wrapping_neg());
@@ -117,7 +128,7 @@ impl ItemSeq {
     pub fn to_json(&self, items: &super::ItemStore) -> serde_json::Value {
         let mut map = serde_json::Map::new();
         for item in items {
-            let id = item.id as usize;
+            let id = item.id() as usize;
             let name = &item.name;
             if self.values[id] != 0 {
                 map.insert(name.clone(), self.values[id].into());
@@ -133,7 +144,7 @@ impl ItemSeq {
         let map = value.as_object().ok_or("ItemSeq must be a JSON object")?;
         self.total = 0;
         for item in items {
-            let id = item.id as usize;
+            let id = item.id() as usize;
             let name = &item.name;
             self.values[id] = match map.get(name) {
                 Some(value) => i32::try_from(

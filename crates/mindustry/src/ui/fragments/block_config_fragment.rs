@@ -797,7 +797,7 @@ impl BlockConfigFragment {
                             world
                                 .unit_commands
                                 .iter()
-                                .map(|command| command.id)
+                                .map(|command| command.id())
                                 .collect()
                         },
                         |unit| unit.commands.clone(),

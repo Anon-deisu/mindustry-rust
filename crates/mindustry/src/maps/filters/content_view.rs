@@ -25,7 +25,7 @@ impl FilterContent for FilterContentView<'_> {
         self.blocks.current_ref(id)
     }
     fn block_id(&self, block: &ContentRef) -> ContentId {
-        self.blocks.resolve(block).id
+        self.blocks.resolve(block).id()
     }
     fn is_floor(&self, block: &ContentRef) -> bool {
         self.blocks.resolve(block).is_floor()
