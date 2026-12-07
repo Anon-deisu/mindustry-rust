@@ -1477,6 +1477,25 @@ impl PlanetDialog {
             from: None,
         })
     }
+    /// PlanetMap only acts when this dialog, not a child or search field,
+    /// is the original scene keyboard target.
+    pub fn close_from_binding(&mut self) -> (bool, Option<PlanetCommand>) {
+        if self.campaign_choice || self.confirm_abandon || self.rename.is_some()
+            || self.icon_select || self.stats_sector.is_some() || self.search_focus
+        {
+            return (false, None);
+        }
+        if self.new_presets.len() > 1 {
+            self.new_presets.truncate(1);
+            (true, None)
+        } else if self.selected.is_some() {
+            self.selected = None;
+            (true, None)
+        } else {
+            self.shown = false;
+            (true, Some(PlanetCommand::Closed))
+        }
+    }
     pub fn input(
         &mut self,
         event: UiInput,

@@ -117,6 +117,8 @@ pub struct MapEditorDialog {
     drawing: bool,
     last_tool: Option<EditorTool>,
     tool_modes: [i32; EditorTool::ALL.len()],
+    tool_popup: Option<EditorTool>,
+    right_tool_press: Option<EditorTool>,
     last_saved_rules: Option<RulesRef>,
     start: (i32, i32),
     last: (i32, i32),
@@ -170,6 +172,8 @@ impl MapEditorDialog {
             drawing: false,
             last_tool: None,
             tool_modes: [-1; EditorTool::ALL.len()],
+            tool_popup: None,
+            right_tool_press: None,
             last_saved_rules: None,
             start: (0, 0),
             last: (0, 0),
@@ -189,6 +193,8 @@ impl MapEditorDialog {
         self.menu_shown = false;
         self.exit_confirmation = false;
         self.saved = true;
+        self.tool_popup = None;
+        self.right_tool_press = None;
         self.editor.clear_op();
     }
     /// The editInGame caller transfers the original Rules before installing its
@@ -385,6 +391,8 @@ impl MapEditorDialog {
         self.shown = false;
         self.menu_shown = false;
         self.exit_confirmation = false;
+        self.tool_popup = None;
+        self.right_tool_press = None;
     }
     pub fn saved_map(&mut self, map: &Map) {
         self.editor.tags = map.tags.clone();
@@ -494,6 +502,23 @@ impl MapEditorDialog {
             .map(|block| block.reference())
             .collect()
     }
+    fn tool_bounds(&self, tool: EditorTool) -> Bounds {
+        let index = tool as usize;
+        let s = self.scale;
+        Bounds::new(
+            (index % 2) as f32 * 60.0 * s,
+            self.height - (index / 2 + 1) as f32 * 60.0 * s,
+            58.0 * s,
+            58.0 * s,
+        )
+    }
+    fn mode_bounds(&self, tool: EditorTool, index: usize) -> Bounds {
+        let anchor = self.tool_bounds(tool);
+        // The original table's top-left is the tool button's bottom-left.
+        // It follows the button, without an added screen-edge clamp.
+        Bounds::new(anchor.x, anchor.y - (index + 1) as f32 * 70.0 * self.scale,
+            300.0 * self.scale, 70.0 * self.scale)
+    }
     fn controls(&self, world: &World) -> Vec<(Hit, Bounds, String)> {
         let s = self.scale;
         let mut out = Vec::new();
@@ -524,37 +549,12 @@ impl MapEditorDialog {
                 self.height/2.0-235.0*s,210.0*s,64.0*s), "@back".into()));
             return out;
         }
-        for (index, tool) in EditorTool::ALL.into_iter().enumerate() {
+        for tool in EditorTool::ALL {
             out.push((
                 Hit::Tool(tool),
-                Bounds::new(
-                    (index % 2) as f32 * 60.0 * s,
-                    self.height - (index / 2 + 1) as f32 * 60.0 * s,
-                    58.0 * s,
-                    58.0 * s,
-                ),
+                self.tool_bounds(tool),
                 format!("@tool.{}.name", tool.name()),
             ));
-        }
-        let modes = self.tool.modes();
-        if !modes.is_empty() {
-            out.push((
-                Hit::Mode(-1),
-                Bounds::new(0.0, self.height - 286.0 * s, 118.0 * s, 42.0 * s),
-                "-".into(),
-            ));
-            for (index, mode) in modes.iter().enumerate() {
-                out.push((
-                    Hit::Mode(index as i32),
-                    Bounds::new(
-                        0.0,
-                        self.height - (330.0 + index as f32 * 44.0) * s,
-                        118.0 * s,
-                        42.0 * s,
-                    ),
-                    format!("@toolmode.{mode}"),
-                ));
-            }
         }
         for (index, size) in MapEditor::BRUSH_SIZES.into_iter().enumerate() {
             out.push((
@@ -633,6 +633,15 @@ impl MapEditorDialog {
         out
     }
     fn hit(&self, world: &World) -> Option<Hit> {
+        if !self.menu_shown {
+            if let Some(tool) = self.tool_popup {
+                for index in 0..tool.modes().len() {
+                    if self.mode_bounds(tool, index).contains(self.pointer[0], self.pointer[1]) {
+                        return Some(Hit::Mode(index as i32));
+                    }
+                }
+            }
+        }
         self.controls(world)
             .into_iter()
             .find(|(_, bounds, _)| bounds.contains(self.pointer[0], self.pointer[1]))
@@ -802,6 +811,14 @@ impl MapEditorDialog {
             },
             UiInput::KeyEnter => self.focused = None,
             event @ (UiInput::PointerRightDown | UiInput::PointerMiddleDown) => {
+                if !self.menu_shown && matches!(event, UiInput::PointerRightDown) {
+                    if let Some(Hit::Tool(tool)) = self.hit(world) {
+                        if !tool.modes().is_empty() {
+                            self.right_tool_press = Some(tool);
+                            return Ok(commands);
+                        }
+                    }
+                }
                 if !self.menu_shown
                     && self
                         .view_bounds()
@@ -850,7 +867,15 @@ impl MapEditorDialog {
                     }
                 }
             }
-            UiInput::PointerRightUp | UiInput::PointerMiddleUp => {
+            event @ (UiInput::PointerRightUp | UiInput::PointerMiddleUp) => {
+                if matches!(event, UiInput::PointerRightUp) {
+                    if let Some(tool) = self.right_tool_press.take() {
+                        if self.hit(world) == Some(Hit::Tool(tool)) {
+                            self.tool_popup = Some(tool);
+                        }
+                        return Ok(commands);
+                    }
+                }
                 if let Some(tool) = self.last_tool.take() {
                     self.drawing = false;
                     self.editor.flush_op();
@@ -915,8 +940,13 @@ impl MapEditorDialog {
                     }
                     Some(Hit::Tool(tool)) => {
                         self.set_tool(tool);
+                        self.tool_popup = None;
                     }
-                    Some(Hit::Mode(mode)) => self.tool_modes[self.tool as usize] = mode,
+                    Some(Hit::Mode(mode)) => {
+                        let tool = self.tool_popup.take().unwrap();
+                        let selected = &mut self.tool_modes[tool as usize];
+                        *selected = if *selected == mode { -1 } else { mode };
+                    }
                     Some(Hit::Brush(index)) => {
                         self.editor.brush_size = MapEditor::BRUSH_SIZES[index]
                     }
@@ -1097,6 +1127,31 @@ impl MapEditorDialog {
         }
         list.reset();
     }
+    fn draw_tool_popup(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+        let Some(tool) = self.tool_popup else { return; };
+        let anchor = self.tool_bounds(tool);
+        let height = tool.modes().len() as f32 * 70.0 * self.scale;
+        styles.drawables["black9"].draw(list,
+            Bounds::new(anchor.x, anchor.y - height, 300.0 * self.scale, height), self.scale, 1.0);
+        for (index, mode) in tool.modes().iter().enumerate() {
+            let bounds = self.mode_bounds(tool, index);
+            let hit = Hit::Mode(index as i32);
+            let state = if self.pressed.as_ref() == Some(&hit) { "down" }
+                else if self.tool_modes[tool as usize] == index as i32 { "checked" }
+                else if bounds.contains(self.pointer[0], self.pointer[1]) { "over" }
+                else { "up" };
+            styles.get("flatTogglet").drawable(state).unwrap().draw(list, bounds, self.scale, 1.0);
+            list.color = WHITE;
+            // Both original labels use the default font, left aligned in a
+            // two-row button. The description retains its light-gray tint.
+            list.text(format!("{}\n[lightgray]{}",
+                bundle.get(&format!("toolmode.{mode}")).unwrap(),
+                bundle.get(&format!("toolmode.{mode}.description")).unwrap()),
+                [bounds.x + 6.0 * self.scale, bounds.y + bounds.height / 2.0],
+                self.scale, 0.0, align::LEFT, FontKind::Default);
+        }
+        list.reset();
+    }
     /// One native frame consumes the editor's existing dirty tile queues before
     /// submitting the retained map caches. The game renderer owns separate caches.
     pub fn prepare_renderer(
@@ -1159,7 +1214,6 @@ impl MapEditorDialog {
         for (hit, bounds, label) in self.controls(world) {
             let checked = match &hit {
                 Hit::Tool(tool) => self.tool == *tool,
-                Hit::Mode(mode) => self.mode() == *mode,
                 Hit::Brush(index) => self.editor.brush_size == MapEditor::BRUSH_SIZES[*index],
                 Hit::Team(team) => self.editor.draw_team == *team,
                 Hit::Block(block) => &self.editor.draw_block == block,
@@ -1245,6 +1299,13 @@ impl MapEditorDialog {
                             ],
                         );
                     }
+                    let mode = self.tool_modes[tool as usize];
+                    if mode != -1 {
+                        list.color = crate::graphics::Pal::REMOVE;
+                        list.text(format!("M{} ", mode + 1),
+                            [bounds.x + bounds.width, bounds.y], self.scale, 0.0,
+                            align::BOTTOM | align::RIGHT, FontKind::Default);
+                    }
                 }
                 _ => {
                     if (hit == Hit::Undo && !self.editor.can_undo())
@@ -1280,6 +1341,9 @@ impl MapEditorDialog {
                 align::CENTER,
                 FontKind::Default,
             );
+        }
+        if !self.menu_shown {
+            self.draw_tool_popup(list, bundle, styles);
         }
         list.reset();
         if self.generate.shown {

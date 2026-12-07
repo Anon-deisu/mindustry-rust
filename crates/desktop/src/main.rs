@@ -35,6 +35,7 @@ mod launch_render;
 mod native_building_config;
 mod native_building_selection;
 mod native_builder_plan;
+mod native_placement;
 mod native_payload_draw;
 mod native_world_lights;
 mod native_campaign;
@@ -1212,6 +1213,23 @@ impl Application {
         if let Some(key) = key_code(code) {
             if self.native_console_key(key, state == ElementState::Pressed, repeat) {
                 return;
+            }
+        }
+        // Campaign keys use the normal modal input route before text input.
+        if state == ElementState::Pressed && !repeat
+            && (self.ui.research_dialog.shown || self.ui.planet_dialog.shown)
+        {
+            if let Some(key) = key_code(code) {
+                use mindustry::input::{Binding, BindingValue};
+                if [Binding::Research, Binding::PlanetMap].into_iter()
+                    .any(|binding| self.bindings.get(binding) == BindingValue::Key(key))
+                {
+                    self.native_campaign.binding_handled = false;
+                    self.ui_input(UiInput::KeyBindingEvent(key), event_loop);
+                    if std::mem::take(&mut self.native_campaign.binding_handled) {
+                        return;
+                    }
+                }
             }
         }
         let field_focus = self.native_text_focus();
@@ -2987,52 +3005,11 @@ impl Application {
                     &mut self.draw_list,
                 );
             }
-            if self.desktop_input.mode != mindustry::input::PlaceMode::Placing
-                && !self.logic.players.player(self.local_player_id).dead(&self.logic.world, &self.logic.units)
-                && self.logic.players.player(self.local_player_id).is_builder(&self.logic.world, &self.logic.units)
-            {
-                if let Some(reference) = &self.desktop_input.handler.block {
-                    let world = &self.logic.world;
-                    let block = world.resolve_block(reference);
-                    let team = self.logic.players.player(self.local_player_id).team;
-                    let (x, y) = (self.desktop_input.cursor_x, self.desktop_input.cursor_y);
-                    let access = mindustry::entities::UnitCombatAccess::new(&mut self.logic.units);
-                    self.draw_list.z = mindustry::graphics::Layer::PLANS;
-                    let logistics = world.logistics.definitions.get(&reference.object_id()).map(|definition| definition.borrow());
-                    let defense = world.defense.blocks.get(&reference.object_id()).map(|definition| definition.borrow());
-                    if let Some(mindustry::world::blocks::distribution::runtime::LogisticsBlock::BeamNode(config)) = logistics.as_deref() {
-                        mindustry::world::blocks::power::beam_placement::draw_place(
-                            world, &access, block, config.range, team, x, y, &mut self.draw_list,
-                        );
-                    } else if let Some(config) = logistics.as_deref()
-                        .and_then(mindustry::world::blocks::distribution::runtime::LogisticsBlock::power_node)
-                    {
-                        config.draw_place(
-                            world, &access, block, team, x, y, self.blocks.laser_opacity,
-                            &native.renderer, &self.blocks.lod, &mut self.draw_list,
-                        );
-                    } else if let Some(mindustry::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config)) = defense.as_deref() {
-                        mindustry::world::blocks::power::beam_placement::draw_potential_links(
-                            world, &access, block, team, x, y, self.blocks.laser_opacity,
-                            &native.renderer, &self.blocks.lod, &mut self.draw_list,
-                        );
-                        mindustry::world::blocks::defense::runtime::DefenseRuntime::draw_build_turret_place(
-                            config, block, x, y, self.logic.state.rules.borrow().fog, &mut self.draw_list,
-                        );
-                    } else if let Some(mindustry::world::blocks::defense::runtime::DefenseBlock::RepairTurret(config)) = defense.as_deref() {
-                        mindustry::world::blocks::power::beam_placement::draw_potential_links(
-                            world, &access, block, team, x, y, self.blocks.laser_opacity,
-                            &native.renderer, &self.blocks.lod, &mut self.draw_list,
-                        );
-                        config.draw_place(block, x, y, &mut self.draw_list);
-                    } else if block.subclass.is_none() {
-                        mindustry::world::blocks::power::beam_placement::draw_potential_links(
-                            world, &access, block, team, x, y, self.blocks.laser_opacity,
-                            &native.renderer, &self.blocks.lod, &mut self.draw_list,
-                        );
-                    }
-                }
-            }
+            native_placement::draw_place(
+                &mut self.logic, &self.desktop_input, self.local_player_id,
+                &self.ui.config, &native.renderer, &self.blocks.lod,
+                self.blocks.laser_opacity, &mut self.draw_list,
+            );
             self.append_native_power_configuration();
             let command_cursor = self.camera.world_point(self.input.pointer, size.width, size.height);
             self.draw_list.z = mindustry::graphics::Layer::OVERLAY_UI;

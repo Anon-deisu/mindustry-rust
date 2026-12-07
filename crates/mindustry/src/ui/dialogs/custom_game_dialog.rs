@@ -47,12 +47,12 @@ impl CustomGameDialog {
         }
         Vec::new()
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+    pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl crate::ui::element::TextMetrics) {
         if self.list.shown {
             self.list.draw(list, bundle, styles);
         }
         if self.play.shown {
-            self.play.draw(list, bundle, styles);
+            self.play.draw(list, bundle, styles, metrics);
         }
     }
 }

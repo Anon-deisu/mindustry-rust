@@ -72,6 +72,11 @@ impl super::Application {
                 self.ui.mods.cancel_native_repeat(old);
                 self.ui.join.cancel_native_repeat(old);
                 self.ui.host.cancel_native_repeat(old);
+                self.ui.load_dialog.cancel_native_repeat(old);
+                self.ui.save_dialog.cancel_native_repeat(old);
+                self.ui.editor.info_rules.cancel_native_repeat(old);
+                self.ui.game_rules.cancel_native_repeat(old);
+                self.ui.custom.play.custom_rules.cancel_native_repeat(old);
             }
             self.native.as_ref().unwrap().window.set_ime_allowed(focused.is_some());
             self.native_text_focused_field = focused;
@@ -96,8 +101,9 @@ impl super::Application {
         if ui.content_info.shown || ui.campaign_complete.shown || ui.full_text.shown
             || ui.player_palette.shown || ui.building_color.shown || ui.canvas.shown
             || ui.game_data.shown || ui.language.shown || ui.discord.shown
-            || ui.load_dialog.shown || ui.save_dialog.shown
         { return None; }
+        if ui.save_dialog.shown { return ui.save_dialog.focused_text_field_id(); }
+        if ui.load_dialog.shown { return ui.load_dialog.focused_text_field_id(); }
         if ui.settings.shown { return ui.settings.focused_text_field_id(); }
         if ui.mod_content.shown { return None; }
         if ui.database.shown { return ui.database.focused_text_field_id(); }
@@ -114,9 +120,12 @@ impl super::Application {
         if ui.editor.shown && ui.editor.objectives.shown { return ui.editor.objectives.focused_text_field_id(); }
         if ui.editor.shown && ui.editor.resize_dialog.shown { return ui.editor.resize_dialog.focused_text_field_id(); }
         if ui.editor.shown && ui.editor.locales.active() { return ui.editor.locales.focused_text_field_id(); }
-        if ui.editor.shown || ui.game_rules.shown || ui.custom.play.custom_rules.has_content_child()
-            || ui.minimapfrag.shown()
+        if ui.editor.shown && ui.editor.info_rules.shown { return ui.editor.info_rules.focused_text_field_id(); }
+        if ui.editor.shown && ui.custom.play.custom_rules.shown { return ui.custom.play.custom_rules.focused_text_field_id(); }
+        if ui.editor.shown || ui.minimapfrag.shown()
         { return None; }
+        if ui.game_rules.shown { return ui.game_rules.focused_text_field_id(); }
+        if ui.custom.play.custom_rules.has_content_child() { return None; }
         if ui.mods.shown { return ui.mods.focused_text_field_id(); }
         if self.native_chat_input_ready() { return ui.chat.focused_text_field_id(); }
         if ui.traces.shown || ui.players.shown || ui.admins.shown || ui.bans.shown {
@@ -124,6 +133,8 @@ impl super::Application {
         }
         if ui.host.shown { return ui.host.focused_text_field_id(); }
         if ui.join.shown { return ui.join.focused_text_field_id(); }
+        if ui.paused_dialog.shown || ui.about.shown { return None; }
+        if ui.custom.play.custom_rules.shown { return ui.custom.play.custom_rules.focused_text_field_id(); }
         None
     }
 
@@ -144,7 +155,7 @@ impl super::Application {
             && !ui.restart.shown && !ui.planet_dialog.shown && !ui.research_dialog.shown
             && !ui.planet_dialog.loadouts.shown && !ui.planet_dialog.campaign_rules.shown
             && !ui.schematics.shown && !ui.wave_info.shown && !ui.editor_maps.shown()
-            && !ui.editor.shown && !ui.game_rules.shown && !ui.custom.play.custom_rules.has_content_child()
+            && !ui.editor.shown && !ui.game_rules.shown && !ui.custom.play.custom_rules.shown
             && !ui.mods.shown && !ui.traces.shown && !ui.players.shown
     }
 

@@ -335,7 +335,7 @@ impl BlockConfigFragment {
         }
         match block.subclass.as_deref() {
             Some("LogicBlock") => {
-                if same || !LogicBlock::accessible(block, &context.game.rules.borrow()) {
+                if same || !LogicBlock::accessible(block, &context.game.rules.borrow(), context.game.playtesting_map.is_some()) {
                     self.hide_config();
                     return false;
                 }
@@ -461,7 +461,7 @@ impl BlockConfigFragment {
                 }
                 Panel::Reconstructor
             }
-            Some("LogicBlock") if LogicBlock::accessible(block, &context.game.rules.borrow()) => {
+            Some("LogicBlock") if LogicBlock::accessible(block, &context.game.rules.borrow(), context.game.playtesting_map.is_some()) => {
                 Panel::Logic
             }
             Some("MessageBlock") if MessageBlock::accessible(block, &context.game.rules.borrow()) => {

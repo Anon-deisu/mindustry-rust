@@ -1,0 +1,13 @@
+﻿{
+    "status":  "RUNTIME_EVIDENCE_REVIEWED_VISUAL_ACCEPTANCE_PENDING",
+    "reviewed":  "2026-12-08T02:26:53.9682408+08:00",
+    "evidence":  "target/verification/native138-effects/handoff.json",
+    "evidence_sha256":  "a9441c4889b88a059f5bbdf2c1d8fdd7a0c35be1c391ac3e1ce7f7f199a3bc71",
+    "run_record_hashes_verified":  7,
+    "readback_hashes_verified":  3,
+    "direct_visual_review":  false,
+    "reason":  "view_image tool returns image data but image forwarding yields no visible image; no visual fidelity assertion",
+    "scope":  "Real construction, player shots, UI toggled Bloom/AnimatedWater/Pixelate and local pixel differences",
+    "publish_authorized":  false,
+    "next":  "Continue139 targeted state checks without replaying these seven effect runs"
+}

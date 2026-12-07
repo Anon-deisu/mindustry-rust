@@ -236,11 +236,14 @@ impl Application {
             || self.ui.save_dialog.shown
         {
             let content_was_shown = self.ui.content_info.shown;
-            let result = self.ui.input_game_with_saves(
-                event,
-                &mut self.logic,
-                &self.saves,
-            );
+            let result = if self.ui.save_dialog.shown || self.ui.load_dialog.shown {
+                let renderer = &self.native.as_ref().unwrap().renderer;
+                self.ui.save_dialog.set_text_styles(&self.ui.styles, renderer);
+                self.ui.load_dialog.set_text_styles(&self.ui.styles, renderer);
+                self.ui.input_saves(event, &self.saves, renderer.font_metrics())
+            } else {
+                self.ui.input_game_with_saves(event, &mut self.logic, &self.saves)
+            };
             if content_was_shown && !self.ui.content_info.shown
                 && (self.ui.database.shown || self.ui.mod_content.shown)
             {
@@ -336,6 +339,30 @@ impl Application {
             || self.ui.planet_dialog.shown
             || self.ui.planet_dialog.campaign_rules.shown
         {
+            if let UiInput::KeyBindingEvent(key) = &event {
+                use mindustry::input::{Binding, BindingValue};
+                if !self.ui.planet_dialog.campaign_rules.shown {
+                    let action = if self.ui.research_dialog.shown
+                        && self.bindings.get(Binding::Research) == BindingValue::Key(*key)
+                    {
+                        let command = self.ui.research_dialog.close_from_binding();
+                        self.native_campaign.binding_handled = command.is_some();
+                        command.map(UiAction::ResearchCommand)
+                    } else if !self.ui.research_dialog.shown
+                        && self.bindings.get(Binding::PlanetMap) == BindingValue::Key(*key)
+                    {
+                        let (handled, command) = self.ui.planet_dialog.close_from_binding();
+                        self.native_campaign.binding_handled = handled;
+                        command.map(UiAction::PlanetCommand)
+                    } else {
+                        None
+                    };
+                    // Arc posts hide after this update. Do not reopen from
+                    // the same tap in the later DesktopInput polling pass.
+                    self.native_campaign.binding_closed_this_frame |= action.is_some();
+                    return Ok(Some((action.into_iter().collect(), Vec::new())));
+                }
+            }
             return Ok(Some((
                 self.ui.input_campaign(
                     event,
@@ -429,7 +456,9 @@ impl Application {
             }
             if self.ui.editor.info_rules.shown {
                 self.input_editor_info_rules(event)?;
-                return Ok(Some((Vec::new(), Vec::new())));
+                let actions = self.ui.editor.info_rules.take_text_commands()
+                    .into_iter().map(UiAction::TextFieldCommand).collect();
+                return Ok(Some((actions, Vec::new())));
             }
             if self.ui.editor.info_generate.shown {
                 self.input_editor_info_generate(event)?;
@@ -515,6 +544,11 @@ impl Application {
                 }
                 return Ok(Some((actions, Vec::new())));
             }
+            if self.ui.custom.play.custom_rules.shown {
+                let renderer = &self.native.as_ref().unwrap().renderer;
+                self.ui.custom.play.custom_rules.set_text_styles(&self.ui.styles, renderer);
+                return Ok(Some((self.ui.input_rules(event, &mut self.logic, renderer.font_metrics()), Vec::new())));
+            }
             if self.ui.custom.play.shown {
                 return Ok(Some((
                     self.ui.input_game(event, &mut self.logic),
@@ -553,6 +587,12 @@ impl Application {
         // These former simple-dialog fields now need the same live metrics as
         // ChatFragment. Preserve their position below rules and above chat.
         let rules_input = self.ui.game_rules.shown || self.ui.custom.play.custom_rules.has_content_child();
+        if rules_input {
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            self.ui.game_rules.set_text_styles(&self.ui.styles, renderer);
+            self.ui.custom.play.custom_rules.set_text_styles(&self.ui.styles, renderer);
+            return Ok(Some((self.ui.input_rules(event, &mut self.logic, renderer.font_metrics()), Vec::new())));
+        }
         if !rules_input && self.ui.mods.shown {
             let renderer = &self.native.as_ref().unwrap().renderer;
             self.ui.mods.set_text_styles(&self.ui.styles, renderer);
@@ -587,6 +627,14 @@ impl Application {
             let renderer = &self.native.as_ref().unwrap().renderer;
             self.ui.join.set_text_styles(&self.ui.styles, renderer);
             return Ok(Some((self.ui.input_join(event, renderer.font_metrics()), Vec::new())));
+        }
+        if self.ui.custom.play.custom_rules.shown
+            && !self.ui.traces.shown && !self.ui.players.shown && !self.ui.admins.shown
+            && !self.ui.bans.shown && !self.ui.paused_dialog.shown && !self.ui.about.shown
+        {
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            self.ui.custom.play.custom_rules.set_text_styles(&self.ui.styles, renderer);
+            return Ok(Some((self.ui.input_rules(event, &mut self.logic, renderer.font_metrics()), Vec::new())));
         }
         Ok(None)
     }
@@ -752,7 +800,9 @@ impl Application {
                 native.renderer.font_metrics(), &native.renderer);
         }
         if self.ui.editor.info_rules.shown {
-            self.ui.editor.info_rules.draw(&mut self.draw_list, &self.logic.state.rules.borrow(), &self.ui.bundle, &self.ui.styles);
+            let renderer = &native.renderer;
+            self.ui.editor.info_rules.set_text_styles(&self.ui.styles, renderer);
+            self.ui.editor.info_rules.draw(&mut self.draw_list, &self.logic.state.rules.borrow(), &self.ui.bundle, &self.ui.styles, renderer.font_metrics());
             self.ui.editor.info_rules.draw_content(&mut self.draw_list, &self.logic.state.rules.borrow(), &self.logic, &self.ui.bundle, &self.ui.styles);
         }
         if self.ui.editor.info_generate.shown {
@@ -939,6 +989,8 @@ impl Application {
         self.ui.draw_saves(
             &mut self.draw_list,
             &self.saves,
+            native.renderer.font_metrics(),
+            &native.renderer,
             |slot| previews.get(&slot.id).cloned(),
             |timestamp| dates[&timestamp].clone(),
         );

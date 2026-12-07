@@ -779,6 +779,12 @@ impl ResearchDialog {
             .find(|node| node.visible && self.node_bounds(node).contains(x, y))
             .map(|node| Hit::Node(node.id))
     }
+    /// The tree selector is a separate child dialog with its own keyboard focus.
+    pub fn close_from_binding(&mut self) -> Option<ResearchCommand> {
+        if self.select_tree { return None; }
+        self.shown = false;
+        Some(ResearchCommand::Closed)
+    }
     pub fn input(&mut self, event: UiInput, view: &CampaignView<'_>) -> Option<ResearchCommand> {
         match event {
             UiInput::KeyEscape => {

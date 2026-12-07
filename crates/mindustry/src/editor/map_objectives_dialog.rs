@@ -18,6 +18,7 @@ use std::io;
 pub enum MapObjectivesCommand {
     Closed,
     Copy(String),
+    CopyOne(String),
     PasteAll,
     PasteOne,
     EditLogic(String),
@@ -314,7 +315,7 @@ impl MapObjectivesDialog {
                     TextFieldKey::C=>{
                         if let Some(index)=self.canvas.copy_target() {
                             let json=self.canvas.objectives[index].borrow().to_clipboard_json(context.registry, &context.logic.world.blocks, &|reference| context.logic.world.resolve_building_ref(&context.logic.units, reference, None).tile).map_err(io::Error::other)?;
-                            return Ok(vec![MapObjectivesCommand::Copy(json.to_string())]);
+                            return Ok(vec![MapObjectivesCommand::CopyOne(json.to_string())]);
                         }
                         return Ok(Vec::new());
                     }

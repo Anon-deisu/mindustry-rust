@@ -326,10 +326,11 @@ impl LogicRuntime {
         position: crate::TilePosition,
         world: &mut World,
         rules: &Rules,
+        playtesting: bool,
     ) {
         let base = &world.buildings[&id];
         let own = world.resolve_block(&base.block);
-        if !LogicBlock::accessible(own, rules) {
+        if !LogicBlock::accessible(own, rules, playtesting) {
             return;
         }
         let definition_guard = self.definitions[&base.block.object_id()].borrow();
@@ -370,10 +371,10 @@ impl LogicRuntime {
         }
         processor.update_links(world);
     }
-    pub fn configure_tag(&mut self, id: EntityId, tag: &str, world: &World, rules: &Rules) {
+    pub fn configure_tag(&mut self, id: EntityId, tag: &str, world: &World, rules: &Rules, playtesting: bool) {
         let base = &world.buildings[&id];
         let block = world.resolve_block(&base.block);
-        if !LogicBlock::accessible(block, rules)
+        if !LogicBlock::accessible(block, rules, playtesting)
             || !block.privileged
             || tag.encode_utf16().count() >= LogicBlock::MAX_NAME_LENGTH
         {

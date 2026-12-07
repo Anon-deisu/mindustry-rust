@@ -7,17 +7,19 @@ use super::{
     loadout_dialog::{LoadoutAction, LoadoutDialog},
     weather_dialog::WeatherDialog,
 };
+use crate::arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle};
 use crate::ui::{
     Bundle, Styles, UiInput,
-    element::{Bounds, WHITE, rgba},
+    element::{Bounds, TextMetrics, WHITE, rgba},
     fonts::icon_code,
+    menu_builder::MenuAssetSource,
 };
 use crate::{
     TeamId,
     game::{Rules, Team},
     graphics::draw::{DrawList, FontKind, align},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 #[derive(Clone, Copy)]
 enum RuleValue {
@@ -196,6 +198,11 @@ pub struct CustomRulesDialog {
     team_shown: [bool; 6],
     buffers: BTreeMap<usize, String>,
     focused: Option<Hit>,
+    search_editor: Option<TextField>,
+    number_editors: BTreeMap<usize, TextField>,
+    music_editors: [Option<TextField>; 2],
+    field_style: TextFieldStyle,
+    text_commands: Vec<TextFieldCommand>,
     pressed: Option<Hit>,
     width: f32,
     height: f32,
@@ -228,6 +235,11 @@ impl CustomRulesDialog {
             team_shown: [false; 6],
             buffers: BTreeMap::new(),
             focused: None,
+            search_editor: None,
+            number_editors: BTreeMap::new(),
+            music_editors: [None, None],
+            field_style: TextFieldStyle::default(),
+            text_commands: Vec::new(),
             pressed: None,
             width: 0.0,
             height: 0.0,
@@ -248,6 +260,240 @@ impl CustomRulesDialog {
             color_picker: ColorPicker::default(),
         }
     }
+
+    pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
+        self.field_style =
+            TextFieldStyle::from_style(styles.get("defaultField"), assets, self.scale);
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        if !self.shown || self.edit_shown || self.has_content_child() {
+            return None;
+        }
+        self.search_editor
+            .iter()
+            .chain(self.number_editors.values())
+            .chain(self.music_editors.iter().flatten())
+            .find(|editor| editor.focused() && !editor.disabled)
+            .map(TextField::instance_id)
+    }
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        for editor in self
+            .search_editor
+            .iter_mut()
+            .chain(self.number_editors.values_mut())
+            .chain(self.music_editors.iter_mut().flatten())
+        {
+            editor.cancel_native_repeat(field_id);
+        }
+    }
+    pub fn take_text_commands(&mut self) -> Vec<TextFieldCommand> {
+        std::mem::take(&mut self.text_commands)
+    }
+    fn is_text_target(&self, hit: Hit) -> bool {
+        match hit {
+            Hit::Search | Hit::Music(_) => true,
+            Hit::Field(index) => matches!(self.fields[index].kind, RuleKind::Number { .. }),
+            _ => false,
+        }
+    }
+    fn prepare_text(&mut self, rules: &Rules, bundle: &Bundle, metrics: &impl TextMetrics) {
+        let enabled = self.shown && !self.edit_shown && !self.has_content_child();
+        let search_bounds = self.search_bounds();
+        let search = self.search_editor.get_or_insert_with(|| {
+            let mut editor = TextField::new(&self.search_text, metrics);
+            editor.set_cursor_position(self.search_text.encode_utf16().count());
+            editor
+        });
+        search.scale = self.scale;
+        search.style = self.field_style.clone();
+        search.message_text = Some(bundle.resolve("@players.search").into());
+        search.disabled = !enabled;
+        search.set_focused(enabled && self.focused == Some(Hit::Search));
+        search.set_bounds(search_bounds, metrics);
+        search.prepare(metrics);
+        let rows = self.row_bounds(bundle);
+        for (index, editor) in &mut self.number_editors {
+            if !rows
+                .iter()
+                .any(|(row, _)| matches!(row, Row::Field(id) if id == index))
+            {
+                editor.set_focused(false);
+                editor.disabled = true;
+            }
+        }
+        for (index, editor) in self.music_editors.iter_mut().enumerate() {
+            if !rows
+                .iter()
+                .any(|(row, _)| matches!(row, Row::Music(dark) if usize::from(*dark) == index))
+            {
+                if let Some(editor) = editor {
+                    editor.set_focused(false);
+                    editor.disabled = true;
+                }
+            }
+        }
+        for (row, bounds) in rows {
+            match row {
+                Row::Field(index) => {
+                    let rule = &self.fields[index];
+                    let RuleKind::Number { min, max, .. } = rule.kind else {
+                        continue;
+                    };
+                    let bounds = self.field_bounds(bounds);
+                    let editable = enabled && (rule.enabled)(rules, self.in_game);
+                    let integer = matches!((rule.get)(rules), RuleValue::Integer(_));
+                    let editor = self.number_editors.entry(index).or_insert_with(|| {
+                        let mut editor = TextField::new(&self.buffers[&index], metrics);
+                        editor.set_validator(Some(Rc::new(move |text| {
+                            let text = String::from_utf16(text).unwrap();
+                            let value = if integer {
+                                crate::arc::util::strings::parse_int(&text, i32::MIN) as f32
+                            } else {
+                                crate::arc::util::strings::parse_float(&text, f32::NEG_INFINITY)
+                            };
+                            value >= min && value <= max && (integer || value >= 0.0)
+                        })));
+                        editor
+                    });
+                    editor.scale = self.scale;
+                    editor.style = self.field_style.clone();
+                    editor.disabled = !editable;
+                    editor.set_focused(editable && self.focused == Some(Hit::Field(index)));
+                    editor.set_bounds(bounds, metrics);
+                    editor.prepare(metrics);
+                }
+                Row::Music(dark) => {
+                    let bounds = self.music_bounds(bounds);
+                    let editor = self.music_editors[usize::from(dark)].get_or_insert_with(|| {
+                        let mut editor =
+                            TextField::new(&self.music_buffers[usize::from(dark)], metrics);
+                        editor.set_validator(Some(Rc::new(|text| {
+                            Self::parse_music(&String::from_utf16(text).unwrap()).is_some()
+                        })));
+                        editor
+                    });
+                    editor.scale = self.scale;
+                    editor.style = self.field_style.clone();
+                    editor.disabled = !enabled || rules.disable_music;
+                    editor.set_focused(!editor.disabled && self.focused == Some(Hit::Music(dark)));
+                    editor.set_bounds(bounds, metrics);
+                    editor.prepare(metrics);
+                }
+                _ => {}
+            }
+        }
+    }
+    fn input_text(
+        &mut self,
+        event: &UiInput,
+        rules: &mut Rules,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
+    ) {
+        if !self.shown || self.edit_shown || self.has_content_child() {
+            return;
+        }
+        let Some(target) = self.focused else {
+            return;
+        };
+        let field = match target {
+            Hit::Search => self.search_editor.as_mut(),
+            Hit::Field(index) => self.number_editors.get_mut(&index),
+            Hit::Music(dark) => self.music_editors[usize::from(dark)].as_mut(),
+            _ => None,
+        };
+        // A filtered-out row is no longer a scene TextField and receives no input.
+        let Some(field) = field.filter(|field| field.focused() && !field.disabled) else {
+            return;
+        };
+        field.input(
+            &UiInput::PointerMoved {
+                x: self.pointer[0],
+                y: self.pointer[1],
+            },
+            metrics,
+        );
+        let response = field.input(event, metrics);
+        let text = response.changed.then(|| field.text().unwrap());
+        if let Some(text) = text {
+            match target {
+                Hit::Search => {
+                    self.search_text = text;
+                    self.rule_search = self
+                        .search_text
+                        .trim_matches(|character| character <= ' ')
+                        .split(' ')
+                        .filter(|part| !part.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .to_lowercase();
+                    self.rebuild_fields(rules);
+                    self.scroll = 0.0;
+                }
+                Hit::Field(index) => {
+                    self.buffers.insert(index, text);
+                    self.edit_field(index, rules);
+                }
+                Hit::Music(dark) => {
+                    self.music_buffers[usize::from(dark)] = text;
+                    self.edit_music(dark, rules);
+                }
+                _ => unreachable!(),
+            }
+        }
+        for command in response.commands {
+            match command {
+                TextFieldCommand::Typed(_) => {}
+                TextFieldCommand::TraverseFocus { backwards } => {
+                    let mut fields = vec![(Hit::Search, self.search_bounds())];
+                    for (row, bounds) in self.row_bounds(bundle) {
+                        match row {
+                            Row::Field(index)
+                                if matches!(self.fields[index].kind, RuleKind::Number { .. })
+                                    && (self.fields[index].enabled)(rules, self.in_game) =>
+                            {
+                                fields.push((Hit::Field(index), self.field_bounds(bounds)))
+                            }
+                            Row::Music(dark) if !rules.disable_music => {
+                                fields.push((Hit::Music(dark), self.music_bounds(bounds)))
+                            }
+                            _ => {}
+                        }
+                    }
+                    let current = fields.iter().find(|(hit, _)| *hit == target).unwrap().1;
+                    // Arc TextField.findNextTextField uses stage coordinates,
+                    // including attached fields outside a ScrollPane viewport.
+                    let find = |x: f32, y: f32| {
+                        let mut best: Option<(Hit, Bounds)> = None;
+                        for &(hit, bounds) in &fields {
+                            if hit == target { continue; }
+                            if (bounds.y < y || (bounds.y == y && bounds.x > x)) ^ backwards {
+                                if best.is_none_or(|(_, previous)|
+                                    (bounds.y > previous.y
+                                        || (bounds.y == previous.y && bounds.x < previous.x)) ^ backwards)
+                                {
+                                    best = Some((hit, bounds));
+                                }
+                            }
+                        }
+                        best.map(|(hit, _)| hit)
+                    };
+                    let next = find(current.x, current.y).or_else(|| {
+                        let edge = if backwards { f32::from_bits(1) } else { f32::MAX };
+                        find(edge, edge)
+                    });
+                    if let Some(next) = next {
+                        self.focused = Some(next);
+                    } else {
+                        self.text_commands.push(TextFieldCommand::OnscreenKeyboard(false));
+                    }
+                }
+                command => self.text_commands.push(command),
+            }
+        }
+        self.prepare_text(rules, bundle, metrics);
+    }
+
     pub fn show(&mut self, rules: &Rules) {
         self.shown = true;
         self.scroll = 0.0;
@@ -256,11 +502,15 @@ impl CustomRulesDialog {
         self.child_request = None;
         self.planet_choice = None;
         self.search_text = self.rule_search.clone();
+        self.search_editor = None;
+        self.text_commands.clear();
         self.rebuild_fields(rules);
     }
     fn rebuild_fields(&mut self, rules: &Rules) {
         self.team_shown = [false; 6];
         self.buffers.clear();
+        self.number_editors.clear();
+        self.music_editors = [None, None];
         self.music_buffers = [
             Self::music_text(rules.ambient_music.as_deref()),
             Self::music_text(rules.dark_music.as_deref()),
@@ -658,8 +908,9 @@ impl CustomRulesDialog {
         rules: &mut Rules,
         reset: impl FnOnce() -> Rules,
         bundle: &Bundle,
+        metrics: &impl TextMetrics,
     ) {
-        if self.input(event, rules, bundle) {
+        if self.input(event, rules, bundle, metrics) {
             *rules = reset();
             self.reset_completed(rules);
         }
@@ -677,7 +928,18 @@ impl CustomRulesDialog {
         event: UiInput,
         rules: &mut Rules,
         bundle: &Bundle,
+        metrics: &impl TextMetrics,
     ) -> bool {
+        if let UiInput::PointerMoved { x, y } = &event {
+            self.pointer = [*x, *y];
+        }
+        if matches!(&event, UiInput::PointerDown) {
+            self.focused = self
+                .hit(rules, bundle)
+                .filter(|hit| self.is_text_target(*hit));
+        }
+        self.prepare_text(rules, bundle, metrics);
+        self.input_text(&event, rules, bundle, metrics);
         match event {
             UiInput::TextField(_) => {}
             UiInput::KeyLeft
@@ -707,9 +969,7 @@ impl CustomRulesDialog {
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit(rules, bundle);
-                self.focused = self
-                    .pressed
-                    .filter(|hit| matches!(hit, Hit::Search | Hit::Field(_) | Hit::Music(_)));
+                self.focused = self.pressed.filter(|hit| self.is_text_target(*hit));
             }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
@@ -769,68 +1029,12 @@ impl CustomRulesDialog {
                 self.scroll = (self.scroll + amount * 40.0 * self.scale)
                     .clamp(0.0, (height - self.pane().height).max(0.0));
             }
-            UiInput::Text(text) => match self.focused {
-                Some(Hit::Music(dark)) if !rules.disable_music => {
-                    self.music_buffers[usize::from(dark)]
-                        .extend(text.chars().filter(|c| !c.is_control()));
-                    self.edit_music(dark, rules);
-                }
-                Some(Hit::Search) => {
-                    self.search_text
-                        .extend(text.chars().filter(|character| !character.is_control()));
-                    self.rule_search = self
-                        .search_text
-                        .trim_matches(|character| character <= ' ')
-                        .split(' ')
-                        .filter(|part| !part.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .to_lowercase();
-                    self.rebuild_fields(rules);
-                    self.scroll = 0.0;
-                }
-                Some(Hit::Field(index))
-                    if matches!(self.fields[index].kind, RuleKind::Number { .. }) =>
-                {
-                    self.buffers
-                        .get_mut(&index)
-                        .unwrap()
-                        .extend(text.chars().filter(|character| !character.is_control()));
-                    self.edit_field(index, rules);
-                }
-                _ => {}
-            },
-            UiInput::KeyBackspace => match self.focused {
-                Some(Hit::Music(dark)) if !rules.disable_music => {
-                    self.music_buffers[usize::from(dark)].pop();
-                    self.edit_music(dark, rules);
-                }
-                Some(Hit::Search) => {
-                    self.search_text.pop();
-                    self.rule_search = self
-                        .search_text
-                        .trim_matches(|character| character <= ' ')
-                        .split(' ')
-                        .filter(|part| !part.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .to_lowercase();
-                    self.rebuild_fields(rules);
-                    self.scroll = 0.0;
-                }
-                Some(Hit::Field(index))
-                    if matches!(self.fields[index].kind, RuleKind::Number { .. }) =>
-                {
-                    self.buffers.get_mut(&index).unwrap().pop();
-                    self.edit_field(index, rules);
-                }
-                _ => {}
-            },
+            UiInput::Text(_) | UiInput::KeyBackspace => {}
         }
         false
     }
     pub fn has_field_focus(&self) -> bool {
-        self.shown && self.focused.is_some() && !self.edit_shown && !self.has_content_child()
+        self.focused_text_field_id().is_some()
     }
     pub fn has_content_child(&self) -> bool {
         self.loadout.shown
@@ -932,7 +1136,10 @@ impl CustomRulesDialog {
         bundle: &Bundle,
     ) -> Option<String> {
         if self.loadout.shown {
-            match self.loadout.input(event, &mut rules.loadout, None, &world.items) {
+            match self
+                .loadout
+                .input(event, &mut rules.loadout, None, &world.items)
+            {
                 Some(LoadoutAction::Reset) => {
                     rules.loadout.clear();
                     rules.loadout.push(crate::type_::ItemStackRef::from_item(
@@ -1010,7 +1217,15 @@ impl CustomRulesDialog {
             );
         }
     }
-    pub fn draw(&self, list: &mut DrawList, rules: &Rules, bundle: &Bundle, styles: &Styles) {
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        rules: &Rules,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+    ) {
+        self.prepare_text(rules, bundle, metrics);
         styles
             .get("defaultDialog")
             .drawable("stageBackground")
@@ -1037,34 +1252,16 @@ impl CustomRulesDialog {
             3.0 * self.scale,
         );
         let search = self.search_bounds();
-        styles
-            .get("defaultField")
-            .drawable("background")
-            .unwrap()
-            .draw(list, search, self.scale, 1.0);
         list.color = WHITE;
         crate::ui::icon_draw::centered(
             list,
             icon_code("zoom").unwrap(),
             [search.x - 25.0 * self.scale, search.y + 20.0 * self.scale],
         );
-        list.color = if self.search_text.is_empty() {
-            crate::arc::graphics::Color::GRAY
-        } else {
-            WHITE
-        };
-        list.text(
-            if self.search_text.is_empty() {
-                bundle.resolve("@players.search")
-            } else {
-                &self.search_text
-            },
-            [search.x, search.y + 20.0 * self.scale],
-            self.scale,
-            0.0,
-            align::LEFT,
-            FontKind::Default,
-        );
+        self.search_editor
+            .as_mut()
+            .unwrap()
+            .draw(list, metrics, 1.0);
         list.push_clip(self.pane().rect());
         for (row, bounds) in self.row_bounds(bundle) {
             match row {
@@ -1101,20 +1298,6 @@ impl CustomRulesDialog {
                     }
                 }
                 Row::Music(dark) => {
-                    let text = &self.music_buffers[usize::from(dark)];
-                    let field = self.music_bounds(bounds);
-                    let valid = Self::parse_music(text).is_some();
-                    styles
-                        .get("defaultField")
-                        .drawable(if rules.disable_music {
-                            "disabledBackground"
-                        } else if valid {
-                            "background"
-                        } else {
-                            "invalidBackground"
-                        })
-                        .unwrap()
-                        .draw(list, field, self.scale, 1.0);
                     list.color = if rules.disable_music {
                         crate::arc::graphics::Color::GRAY
                     } else {
@@ -1128,16 +1311,10 @@ impl CustomRulesDialog {
                         align::LEFT,
                         FontKind::Default,
                     );
-                    list.push_clip(field.rect());
-                    list.text(
-                        text,
-                        [field.x + 4.0 * self.scale, field.y + 20.0 * self.scale],
-                        self.scale,
-                        0.0,
-                        align::LEFT,
-                        FontKind::Default,
-                    );
-                    list.pop_clip();
+                    self.music_editors[usize::from(dark)]
+                        .as_mut()
+                        .unwrap()
+                        .draw(list, metrics, 1.0);
                 }
                 Row::Child(child) => {
                     let button = Bounds::new(
@@ -1266,7 +1443,7 @@ impl CustomRulesDialog {
                                 FontKind::Default,
                             );
                         }
-                        (RuleKind::Number { integer, min, max }, _) => {
+                        (RuleKind::Number { .. }, _) => {
                             list.text(
                                 bundle.resolve(field.label),
                                 [bounds.x + 5.0 * self.scale, bounds.y + bounds.height / 2.0],
@@ -1275,46 +1452,10 @@ impl CustomRulesDialog {
                                 align::LEFT,
                                 FontKind::Default,
                             );
-                            let text = &self.buffers[&index];
-                            let parsed = if integer {
-                                let value = crate::arc::util::strings::parse_int(text, i32::MIN);
-                                (value != i32::MIN).then_some(value as f32)
-                            } else {
-                                let value =
-                                    crate::arc::util::strings::parse_float(text, f32::NEG_INFINITY);
-                                (value != f32::NEG_INFINITY).then_some(value)
-                            };
-                            let valid = parsed.is_some_and(|number| {
-                                number >= min && number <= max && (integer || number >= 0.0)
-                            });
-                            let field_bounds = self.field_bounds(bounds);
-                            styles
-                                .get("defaultField")
-                                .drawable(if !enabled {
-                                    "disabledBackground"
-                                } else if valid {
-                                    "background"
-                                } else {
-                                    "invalidBackground"
-                                })
+                            self.number_editors
+                                .get_mut(&index)
                                 .unwrap()
-                                .draw(list, field_bounds, self.scale, 1.0);
-                            list.color = if enabled {
-                                WHITE
-                            } else {
-                                crate::arc::graphics::Color::GRAY
-                            };
-                            list.text(
-                                text,
-                                [
-                                    field_bounds.x + 4.0 * self.scale,
-                                    field_bounds.y + 20.0 * self.scale,
-                                ],
-                                self.scale,
-                                0.0,
-                                align::LEFT,
-                                FontKind::Default,
-                            );
+                                .draw(list, metrics, 1.0);
                         }
                         _ => unreachable!(),
                     }

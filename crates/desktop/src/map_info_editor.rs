@@ -72,7 +72,9 @@ impl super::Application {
         Ok(())
     }
     pub(super) fn input_editor_info_rules(&mut self, event: UiInput) -> io::Result<()> {
+        let renderer = &self.native.as_ref().unwrap().renderer;
         let dialog = &mut self.ui.editor.info_rules;
+        dialog.set_text_styles(&self.ui.styles, renderer);
         if dialog.has_content_child() {
             if let Some(message) = dialog.input_content_parts(
                 event,
@@ -90,6 +92,7 @@ impl super::Application {
                 &mut self.logic.state.rules.borrow_mut(),
                 mindustry::game::Rules::default,
                 &self.ui.bundle,
+                renderer.font_metrics(),
             );
             dialog.open_content_child_parts(&mut self.logic.state.rules.borrow_mut(), &self.logic.world.items);
             if let Some(id) = dialog.take_planet_choice() {
