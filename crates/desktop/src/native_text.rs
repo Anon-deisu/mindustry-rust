@@ -67,6 +67,10 @@ impl super::Application {
                 self.ui.editor.resize_dialog.cancel_native_repeat(old);
                 self.ui.editor.processors.cancel_native_repeat(old);
                 self.ui.editor.info.cancel_native_repeat(old);
+                self.ui.schematics.cancel_native_repeat(old);
+                self.ui.chat.cancel_native_repeat(old);
+                self.ui.mods.cancel_native_repeat(old);
+                self.ui.join.cancel_native_repeat(old);
             }
             self.native.as_ref().unwrap().window.set_ime_allowed(focused.is_some());
             self.native_text_focused_field = focused;
@@ -97,6 +101,10 @@ impl super::Application {
         if ui.mod_content.shown { return None; }
         if ui.database.shown { return ui.database.focused_text_field_id(); }
         if ui.mod_browser.shown { return ui.mod_browser.focused_text_field_id(); }
+        if ui.restart.shown || ui.planet_dialog.shown || ui.research_dialog.shown
+            || ui.planet_dialog.loadouts.shown || ui.planet_dialog.campaign_rules.shown
+        { return None; }
+        if ui.schematics.shown { return ui.schematics.focused_text_field_id(); }
         if ui.wave_info.shown { return ui.wave_info.focused_text_field_id(); }
         if ui.editor_maps.shown() { return ui.editor_maps.focused_text_field_id(); }
         if ui.editor.shown && ui.editor.info.shown { return ui.editor.info.focused_text_field_id(); }
@@ -105,7 +113,37 @@ impl super::Application {
         if ui.editor.shown && ui.editor.objectives.shown { return ui.editor.objectives.focused_text_field_id(); }
         if ui.editor.shown && ui.editor.resize_dialog.shown { return ui.editor.resize_dialog.focused_text_field_id(); }
         if ui.editor.shown && ui.editor.locales.active() { return ui.editor.locales.focused_text_field_id(); }
+        if ui.editor.shown || ui.game_rules.shown || ui.custom.play.custom_rules.has_content_child()
+            || ui.minimapfrag.shown()
+        { return None; }
+        if ui.mods.shown { return ui.mods.focused_text_field_id(); }
+        if self.native_chat_input_ready() { return ui.chat.focused_text_field_id(); }
+        if ui.traces.shown || ui.players.shown || ui.admins.shown || ui.bans.shown || ui.host.shown {
+            return None;
+        }
+        if ui.join.shown { return ui.join.focused_text_field_id(); }
         None
+    }
+
+    /// Chat is below context dialogs and the simple dialogs that precede it in
+    /// UI.input; later simple dialogs retain their original relative priority.
+    pub(super) fn native_chat_input_ready(&self) -> bool {
+        let ui = &self.ui;
+        ui.chat.shown && !ui.minimapfrag.shown()
+            && !ui.loading.captures_input() && ui.error_message.text.is_none()
+            && !ui.menus.shown() && !ui.controls.shown && !ui.difficulty_guide.shown
+            && !ui.effects.shown && !self.ui_actions.map_processors.icon_select.shown
+            && !ui.logic_dialog.shown && !ui.editor.processors.shown && !ui.message_config.shown
+            && !ui.content_info.shown && !ui.campaign_complete.shown && !ui.full_text.shown
+            && !ui.player_palette.shown && !ui.building_color.shown && !ui.canvas.shown
+            && !ui.game_data.shown && !ui.language.shown && !ui.discord.shown
+            && !ui.load_dialog.shown && !ui.save_dialog.shown && !ui.settings.shown
+            && !ui.mod_content.shown && !ui.database.shown && !ui.mod_browser.shown
+            && !ui.restart.shown && !ui.planet_dialog.shown && !ui.research_dialog.shown
+            && !ui.planet_dialog.loadouts.shown && !ui.planet_dialog.campaign_rules.shown
+            && !ui.schematics.shown && !ui.wave_info.shown && !ui.editor_maps.shown()
+            && !ui.editor.shown && !ui.game_rules.shown && !ui.custom.play.custom_rules.has_content_child()
+            && !ui.mods.shown && !ui.traces.shown && !ui.players.shown
     }
 
     pub(super) fn text_modifiers(&self) -> TextModifiers {

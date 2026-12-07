@@ -444,6 +444,7 @@ impl Application {
             None
         };
         let script_events = mindustry::modding::console_event_host::ScriptEventRegistry::default();
+        script_events.bind_menus(ui.menus.clone());
         if let Some(scripts) = &mut scripts {
             script_events.bind_engine(scripts.engine());
             let size = loading.display.window.inner_size();
@@ -2015,10 +2016,19 @@ impl Application {
         Ok(())
     }
     fn play_map(&mut self, path: &Path, mode: Gamemode) -> Result<(), Box<dyn Error>> {
+        let edited_rules = self.ui.custom.play.rules().cloned();
+        self.play_map_with_rules(path, mode, edited_rules, None)
+    }
+    fn play_map_with_rules(
+        &mut self,
+        path: &Path,
+        mode: Gamemode,
+        edited_rules: Option<mindustry::game::Rules>,
+        playtesting_map: Option<mindustry::maps::Map>,
+    ) -> Result<(), Box<dyn Error>> {
         self.visual_effects.reset();
         self.ui.inventory.force_hide();
-        let edited_rules = self.ui.custom.play.rules().cloned();
-        self.load_custom_map(path, mode, edited_rules)?;
+        self.load_custom_map(path, mode, edited_rules, playtesting_map)?;
         self.fog_renderer.world_loaded();
         self.refresh_minimap()?;
         self.with_simulation(|logic, services| logic.play(services))?;
@@ -2128,7 +2138,8 @@ impl Application {
             || self.performance_overlay.captures_pointer(self.input.pointer);
         let keyboard_captured = self.ui.has_dialog() || self.ui.config.has_keyboard_focus()
             || self.desktop_input.handler.plan_config.borrow().has_keyboard_focus()
-            || self.ui.minimapfrag.shown();
+            || self.ui.minimapfrag.shown() || self.native_text_focus()
+            || self.ui.chat.shown || self.ui.console.shown();
         let mouse_captured = {
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,

@@ -349,6 +349,7 @@ impl Application {
             )));
         }
         if self.ui.schematics.shown {
+            self.ui.schematics.set_text_styles(&self.ui.styles, &self.native.as_ref().unwrap().renderer);
             let clipboard_available = self
                 .clipboard_text()
                 .map_err(|error| io::Error::other(error.to_string()))?
@@ -549,6 +550,36 @@ impl Application {
             )));
         }
         if self.input_native_minimap(&event)? { return Ok(Some((Vec::new(), Vec::new()))); }
+        // These former simple-dialog fields now need the same live metrics as
+        // ChatFragment. Preserve their position below rules and above chat.
+        let rules_input = self.ui.game_rules.shown || self.ui.custom.play.custom_rules.has_content_child();
+        if !rules_input && self.ui.mods.shown {
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            self.ui.mods.set_text_styles(&self.ui.styles, renderer);
+            return Ok(Some((self.ui.input_mods(event, renderer.font_metrics()), Vec::new())));
+        }
+        // Keep the context-backed dialogs above and the original simple-dialog
+        // priority ahead of ChatFragment, without passing text through twice.
+        // A closed chat has no text-field focus yet. Only its opening key may
+        // enter this route before ChatFragment::show establishes that focus.
+        let open_chat = !self.ui.chat.shown
+            && matches!(&event, UiInput::KeyEnter | UiInput::KeyShiftEnter)
+            && self.net.active() && !self.ui.has_dialog() && !self.native_text_focus()
+            && !self.ui.minimapfrag.shown() && !self.ui.config.has_keyboard_focus()
+            && !self.desktop_input.handler.plan_config.borrow().has_keyboard_focus();
+        if self.native_chat_input_ready() || open_chat {
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            self.ui.chat.set_text_styles(&self.ui.styles, renderer);
+            return Ok(Some((self.ui.input_chat(event, renderer.font_metrics()), Vec::new())));
+        }
+        if !rules_input && self.ui.join.shown
+            && !self.ui.traces.shown && !self.ui.players.shown && !self.ui.admins.shown
+            && !self.ui.bans.shown && !self.ui.host.shown
+        {
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            self.ui.join.set_text_styles(&self.ui.styles, renderer);
+            return Ok(Some((self.ui.input_join(event, renderer.font_metrics()), Vec::new())));
+        }
         Ok(None)
     }
 
@@ -680,6 +711,13 @@ impl Application {
                 .draw(&mut self.draw_list, &self.ui.bundle, &self.ui.styles);
         }
         self.ui.draw_editor_maps(&mut self.draw_list, native.renderer.font_metrics(), &native.renderer);
+        if self.ui.editor.shown && self.logic.world.width() != 0 && self.logic.world.height() != 0 {
+            let masks = self.ui.editor.prepare_renderer(
+                &mut self.logic.world, &mut self.logic.units, &self.logic.state.rules.borrow(),
+                &native.renderer, self.frames,
+            )?;
+            native.renderer.prepare_editor_caches(self.ui.editor.rendered_map(), &masks)?;
+        }
         self.ui.draw_editor(&mut self.draw_list, &self.logic.world);
         if self.ui.editor.shown {
             self.ui.editor.map_load.draw(&mut self.draw_list, &self.ui.custom.list.maps,
@@ -748,6 +786,7 @@ impl Application {
             infinite_resources: self.logic.state.rules.borrow().infinite_resources,
             power_production: &power,
         };
+        self.ui.schematics.set_text_styles(&self.ui.styles, &native.renderer);
         self.ui.draw_schematics(
             &mut self.draw_list,
             &SchematicCatalog {
@@ -915,6 +954,7 @@ impl Application {
         self.ui
             .draw_text_dialogs(&mut self.draw_list, native.renderer.font_metrics());
         if !self.ui.minimapfrag.shown() {
+            self.ui.chat.set_text_styles(&self.ui.styles, &native.renderer);
             self.ui.draw_chat(&mut self.draw_list, native.renderer.font_metrics());
         }
         self.ui.draw_menus(

@@ -1,0 +1,47 @@
+60 move 307.5 577.5
+61 left down
+62 left up
+400 key enter down
+401 key enter up
+430 move 675 309
+431 left down
+432 left up
+445 text abc
+455 key left down
+456 key left up
+465 text X
+485 capture D:\MDT\mindustryrust\target\verification\native133-mods\text\mods-insert.png
+495 key shift down
+496 key left down
+497 key left up
+498 key shift up
+510 text Y
+535 capture D:\MDT\mindustryrust\target\verification\native133-mods\text\mods-replaced.png
+550 move 353 990
+551 left down
+552 left up
+580 move 307.5 262.5
+581 left down
+582 left up
+610 move 652.5 367.5
+611 left down
+612 left up
+660 capture D:\MDT\mindustryrust\target\verification\native133-mods\text\join-open.png
+680 move 833 990
+681 left down
+682 left up
+710 capture D:\MDT\mindustryrust\target\verification\native133-mods\text\address-open.png
+720 move 675 525
+721 left down
+722 left up
+735 text abc
+745 key left down
+746 key left up
+755 text X
+780 capture D:\MDT\mindustryrust\target\verification\native133-mods\text\address-insert.png
+790 key shift down
+791 key left down
+792 key left up
+793 key shift up
+805 text Y
+830 capture D:\MDT\mindustryrust\target\verification\native133-mods\text\address-replaced.png

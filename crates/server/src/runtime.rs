@@ -171,8 +171,10 @@ impl ServerRuntime {
         let bundle = mindustry::ui::Bundle::default();
         let system_locale = mindustry::core::system_locale::system_locale();
         let mut scripts = mindustry::modding::scripts::Scripts::new()?;
+        let menus = mindustry::ui::menus::Menus::default();
         let script_events = mindustry::modding::console_event_host::ScriptEventRegistry::default();
         script_events.bind_engine(scripts.engine());
+        script_events.bind_menus(menus.clone());
         {
             let script_tree = std::cell::RefCell::new(&mut tree);
             let declared_sounds = logic.declared_sounds.clone();
@@ -301,7 +303,7 @@ impl ServerRuntime {
             settings,
             net_server,
             network,
-            menus: mindustry::ui::menus::Menus::default(),
+            menus,
             maps,
             waves: Waves::default(),
             version,
@@ -592,11 +594,12 @@ impl ServerRuntime {
                 let mut event = mindustry::game::event_type::MenuOptionChooseEvent::new(
                     player.clone(), id, option,
                 );
-                self.fire_menu_event(&mut event)?;
-                self.menus.menu_choose(
-                    self.logic.players.resolve_handle_mut(&player), id, option,
-                );
-                Ok(())
+                let listeners = self.menus.listeners();
+                self.fire_menu_event_then(&mut event, |world, units, combat, frame| {
+                    mindustry::modding::console_menu_host::dispatch_menu(
+                        &listeners, world, units, combat, frame, &player, id, option,
+                    )
+                })
             }
             RpcId::TextInputResult => {
                 let (id, text) = packet.read(|input| {
@@ -608,11 +611,12 @@ impl ServerRuntime {
                 let mut event = mindustry::game::event_type::TextInputEvent::new(
                     player.clone(), id, text.clone(),
                 );
-                self.fire_menu_event(&mut event)?;
-                self.menus.text_input_result(
-                    self.logic.players.resolve_handle_mut(&player), id, text.as_deref(),
-                );
-                Ok(())
+                let listeners = self.menus.listeners();
+                self.fire_menu_event_then(&mut event, |world, units, combat, frame| {
+                    mindustry::modding::console_menu_host::dispatch_text(
+                        &listeners, world, units, combat, frame, &player, id, text.as_deref(),
+                    )
+                })
             }
             RpcId::MenuBuilderChoose => {
                 let (id, result) = packet.read(|input| {
@@ -624,11 +628,12 @@ impl ServerRuntime {
                 let mut event = mindustry::game::event_type::MenuBuilderOptionChooseEvent::new(
                     player.clone(), id, result.clone(),
                 );
-                self.fire_menu_event(&mut event)?;
-                self.menus.menu_builder_choose(
-                    self.logic.players.resolve_handle_mut(&player), id, &result,
-                );
-                Ok(())
+                let listeners = self.menus.listeners();
+                self.fire_menu_event_then(&mut event, |world, units, combat, frame| {
+                    mindustry::modding::console_menu_host::dispatch_builder(
+                        &listeners, world, units, combat, frame, &player, id, &result,
+                    )
+                })
             }
             RpcId::AdminRequest => {
                 let (target, action, params) = packet.read(|input| {
@@ -761,8 +766,17 @@ impl ServerRuntime {
         }
     }
     // Menus fires the real simulation event before looking up its callback.
-    // Each caller retains the original Player handle across event listeners.
-    fn fire_menu_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
+    // The callback uses this same live frame and the retained original Player.
+    fn fire_menu_event_then<E: 'static>(
+        &mut self,
+        event: &mut E,
+        callback: impl FnOnce(
+            &mut mindustry::core::World,
+            &mut mindustry::entities::UnitWorld,
+            &mut mindustry::entities::CombatWorld,
+            &mut mindustry::core::runtime_context::UnitFrameContext<'_, '_>,
+        ) -> io::Result<()>,
+    ) -> io::Result<()> {
         self.with_runtime_services(|logic, services| {
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
                 event_owners: mindustry::core::simulation_events::EventOwners::default(),
@@ -780,7 +794,8 @@ impl ServerRuntime {
             frame.fire_combat_event(
                 &mut logic.world, &mut logic.units, &mut logic.combat,
                 event, None, None, None,
-            )
+            )?;
+            callback(&mut logic.world, &mut logic.units, &mut logic.combat, &mut frame)
         })
     }
     fn with_world_writer<T>(

@@ -492,10 +492,29 @@ impl super::Application {
                 self.ui.editor.menu_shown = false;
             }
             EditorCommand::Playtest => {
+                self.ui.editor.menu_shown = false;
                 let map = self.save_editor_map()?;
                 self.ui_actions.editor_playtest = Some(map.file.clone());
-                self.ui.custom.play.show(map, None);
-                self.ui.editor.menu_shown = false;
+                if self.input.pressed(mindustry::input::Key::ShiftLeft)
+                    || self.input.pressed(mindustry::input::Key::ShiftRight)
+                {
+                    use mindustry::game::Gamemode;
+                    let mode = if Gamemode::Survival.valid(map.spawns, map.teams.len()) {
+                        Gamemode::Survival
+                    } else if Gamemode::Attack.valid(map.spawns, map.teams.len()) {
+                        Gamemode::Attack
+                    } else {
+                        Gamemode::Sandbox
+                    };
+                    let path = map.file.clone();
+                    self.ui.editor.hide_completed();
+                    self.play_map_with_rules(&path, mode, None, Some(map))?;
+                    if self.logic.world.is_invalid_map() {
+                        self.resume_editor_playtest()?;
+                    }
+                } else {
+                    self.ui.custom.play.show(map, None);
+                }
             }
             EditorCommand::Exit => {
                 self.reset_logic()?;

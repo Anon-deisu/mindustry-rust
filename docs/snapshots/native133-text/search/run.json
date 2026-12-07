@@ -1,0 +1,37 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic133a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native133-text\\search\\profile",
+    "--locale",
+    "en",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "410",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native133-text\\search\\input.events"
+  ],
+  "exe_sha256": "97c1d39d1065342e281c32ed821ce1eed95d0c3168950cbfabca83daeda2a5f9",
+  "source_manifest_sha256": "299356e52ecd60f635e3c7dfd3786763eec21c6cfe70505a10dc4d6bbe7522a6",
+  "input_sha256": "2720bf6fd5ff8f804cf6229764ad76e1c7ad0cdea65f7e248ea15074bd5f0b23",
+  "started_utc": "2026-12-07T10:46:51.836351+00:00",
+  "input_method": "existing hidden input-script only; no OS input, clipboard, or IME changes",
+  "pid": 40516,
+  "exit_code": 0,
+  "ended_utc": "2026-12-07T10:47:07.080332+00:00",
+  "captures": {
+    "abc.png": "06e0460531038be4ba37393e8b47b443c9c6b7fb44bc897ebd17969218e39e1d",
+    "insert.png": "076460a07b199b709d9ceef561bb7cf762700344d486edbf41d2b670a17462af",
+    "library.png": "1da3264d885a92e3c9f08e8b19d7e49d5cc40a6e1e907347cfb37b5a81a5220b",
+    "replaced.png": "7caf5f1a727547854c07e70699a4410533b47e7313e661911c39fd1b23574b1e",
+    "selected.png": "aa0c3fb571ba983360d202ccb452e897b473f938c7fc0b9a96a2962836b26ed3"
+  }
+}

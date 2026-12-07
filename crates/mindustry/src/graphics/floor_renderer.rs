@@ -90,6 +90,10 @@ impl FloorRenderer {
     pub fn is_loaded(&self) -> bool {
         self.cache_loaded
     }
+    /// Retained geometry for the editor GPU cache; reading never recaches a chunk.
+    pub(crate) fn cached_chunk(&self, x: i32, y: i32) -> &BTreeMap<i32, DrawList> {
+        &self.cache[&(x, y)]
+    }
     pub fn reload(&mut self, world: &World, regions: &impl RegionSource, ignore_walls: bool) {
         self.cache_loaded = true;
         self.cache.clear();

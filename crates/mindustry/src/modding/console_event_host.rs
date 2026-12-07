@@ -89,6 +89,7 @@ struct Registered {
 #[derive(Default)]
 struct RegistryData {
     engine: OnceCell<ScriptEngine>,
+    menus: OnceCell<crate::ui::menus::Menus>,
     subscriptions: RefCell<Vec<Registered>>,
 }
 /// Application-owned registry, shared by every real RuntimeServices reborrow.
@@ -96,6 +97,39 @@ struct RegistryData {
 #[derive(Clone, Default)]
 pub struct ScriptEventRegistry(Rc<RegistryData>);
 impl ScriptEventRegistry {
+    /// Retains the same menu object used by native presentation and registration.
+    pub fn bind_menus(&self, menus: crate::ui::menus::Menus) {
+        assert!(
+            self.0.menus.set(menus).is_ok(),
+            "The application has one shared Menus object"
+        );
+    }
+    pub fn menus(&self) -> crate::ui::menus::Menus {
+        self.0.menus.get()
+            .expect("Menus is bound before startup script registration")
+            .clone()
+    }
+    pub fn menu_call(&self, name: &str, args: &[HostValue]) -> Result<HostValue, HostError> {
+        if !matches!(name, "__registerMenu" | "__registerMenuBuilder" | "__registerTextInput") {
+            return Err(missing(&HostObject::Menus, name));
+        }
+        let [callback] = args else {
+            return Err(error(format!("Menus.{name} expects one callback token")));
+        };
+        let callback = number(callback)? as u64;
+        let menus = self.menus().listeners();
+        let listener = super::console_menu_host::ScriptMenuListener::new(CallbackLease {
+            engine: self.engine(),
+            callback,
+        });
+        let id = match name {
+            "__registerMenu" => menus.register_script_menu(listener),
+            "__registerMenuBuilder" => menus.register_script_builder(listener),
+            "__registerTextInput" => menus.register_script_text(listener),
+            _ => unreachable!(),
+        };
+        Ok(HostValue::Number(id as f64))
+    }
     pub fn bind_engine(&self, engine: ScriptEngine) {
         assert!(
             self.0.engine.set(engine).is_ok(),
@@ -425,6 +459,14 @@ impl HostRuntime for EventRuntime<'_, '_> {
         name: &str,
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
+        if matches!(receiver, HostObject::Menus) && name != "toString" {
+            if super::console_menu_outgoing::METHODS.contains(&name) {
+                return super::console_menu_outgoing::local_call(
+                    &mut self.context.scripts.events.menus(), self.context.scripts.headless, name, args,
+                );
+            }
+            return self.context.scripts.events.menu_call(name, args);
+        }
         if matches!(receiver, HostObject::Events) && name != "toString" {
             if name == "__fire" {
                 let event = argument(args, if args.len() == 2 { 1 } else { 0 })?;

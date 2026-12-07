@@ -65,6 +65,8 @@ enum Hit {
     EditInGame,
     Playtest,
     Exit,
+    CancelExit,
+    ConfirmExit,
     Undo,
     Redo,
     Tool(EditorTool),
@@ -84,6 +86,8 @@ enum Hit {
 pub struct MapEditorDialog {
     pub shown: bool,
     pub editor: MapEditor,
+    renderer: crate::editor::editor_renderer::EditorRenderer,
+    rendered_map: Rc<crate::editor::editor_renderer::EditorDraw>,
     pub generate: MapGenerateDialog,
     pub sector_generate: crate::editor::sector_generate_dialog::SectorGenerateDialog,
     pub map_load: crate::editor::map_load_dialog::MapLoadDialog,
@@ -97,6 +101,7 @@ pub struct MapEditorDialog {
     pub info_generate: MapGenerateDialog,
     pub saved: bool,
     pub menu_shown: bool,
+    exit_confirmation: bool,
     pub tool: EditorTool,
     pub color_picker: ColorPicker,
     pub zoom: f32,
@@ -127,6 +132,8 @@ impl MapEditorDialog {
         Self {
             shown: false,
             editor: MapEditor::new(stone),
+            renderer: Default::default(),
+            rendered_map: Rc::new(Default::default()),
             generate: MapGenerateDialog::default(),
             sector_generate: crate::editor::sector_generate_dialog::SectorGenerateDialog::default(),
             map_load: crate::editor::map_load_dialog::MapLoadDialog::default(),
@@ -140,6 +147,7 @@ impl MapEditorDialog {
             info_generate: MapGenerateDialog::new(false),
             saved: true,
             menu_shown: false,
+            exit_confirmation: false,
             tool: EditorTool::Zoom,
             color_picker: ColorPicker::default(),
             zoom: 1.0,
@@ -179,6 +187,7 @@ impl MapEditorDialog {
         self.shown = true;
         self.view_scroll_focus = true;
         self.menu_shown = false;
+        self.exit_confirmation = false;
         self.saved = true;
         self.editor.clear_op();
     }
@@ -257,7 +266,7 @@ impl MapEditorDialog {
         self.focused == Some(Hit::Search)
     }
     pub fn has_child_dialog(&self) -> bool {
-        self.menu_shown || self.generate.shown || self.sector_generate.shown
+        self.exit_confirmation || self.menu_shown || self.generate.shown || self.sector_generate.shown
             || self.map_load.shown || self.map_load.import_shown || self.map_load.export_shown
             || self.locales.active() || self.assets.shown || self.objectives.shown
             || self.resize_dialog.shown || self.processors.shown || self.info.shown
@@ -375,6 +384,7 @@ impl MapEditorDialog {
         self.editor.clear_op();
         self.shown = false;
         self.menu_shown = false;
+        self.exit_confirmation = false;
     }
     pub fn saved_map(&mut self, map: &Map) {
         self.editor.tags = map.tags.clone();
@@ -628,6 +638,26 @@ impl MapEditorDialog {
             .find(|(_, bounds, _)| bounds.contains(self.pointer[0], self.pointer[1]))
             .map(|(hit, _, _)| hit)
     }
+    fn exit_button(&self, index: usize) -> Bounds {
+        Bounds::new(
+            self.width / 2.0 - 202.0 * self.scale + index as f32 * 204.0 * self.scale,
+            self.height / 2.0 - 86.0 * self.scale,
+            200.0 * self.scale,
+            54.0 * self.scale,
+        )
+    }
+    fn exit_hit(&self) -> Option<Hit> {
+        [Hit::CancelExit, Hit::ConfirmExit]
+            .into_iter()
+            .enumerate()
+            .find(|(index, _)| self.exit_button(*index).contains(self.pointer[0], self.pointer[1]))
+            .map(|(_, hit)| hit)
+    }
+    fn finish_exit_confirmation(&mut self, confirmed: bool) -> Vec<EditorCommand> {
+        self.exit_confirmation = false;
+        self.pressed = None;
+        if confirmed { vec![EditorCommand::Exit] } else { Vec::new() }
+    }
     pub fn input(
         &mut self,
         event: UiInput,
@@ -636,6 +666,26 @@ impl MapEditorDialog {
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<Vec<EditorCommand>> {
+        if self.exit_confirmation {
+            match event {
+                UiInput::PointerMoved { x, y } => self.pointer = [x, y],
+                UiInput::KeyEscape => return Ok(self.finish_exit_confirmation(false)),
+                UiInput::KeyEnter => return Ok(self.finish_exit_confirmation(true)),
+                UiInput::PointerDown => self.pressed = self.exit_hit(),
+                UiInput::PointerUp => {
+                    let pressed = self.pressed.take();
+                    if pressed == self.exit_hit() {
+                        match pressed {
+                            Some(Hit::CancelExit) => return Ok(self.finish_exit_confirmation(false)),
+                            Some(Hit::ConfirmExit) => return Ok(self.finish_exit_confirmation(true)),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return Ok(Vec::new());
+        }
         if self.color_picker.shown {
             if let Some(color) = self.color_picker.input(event) {
                 let block = self.color_block.take().unwrap();
@@ -849,7 +899,12 @@ impl MapEditorDialog {
                         commands.push(EditorCommand::EditInGame);
                     }
                     Some(Hit::Playtest) => commands.push(EditorCommand::Playtest),
-                    Some(Hit::Exit) => commands.push(EditorCommand::Exit),
+                    Some(Hit::Exit) => {
+                        // Source tryExit always confirms, then the menu hides.
+                        self.exit_confirmation = true;
+                        self.menu_shown = false;
+                        self.focused = None;
+                    }
                     Some(Hit::Undo) if self.editor.can_undo() => {
                         self.editor.undo(world, combat, access, frame)?;
                         self.saved = false;
@@ -1010,6 +1065,59 @@ impl MapEditorDialog {
         list.reset();
     }
 
+    // Source UI.showConfirm uses a non-fill-parent dialog, a wrapped label,
+    // and 200x54 Cancel/OK buttons; Enter accepts and Escape cancels.
+    fn draw_exit_confirmation(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, mobile: bool) {
+        let s = self.scale;
+        let text_width = if mobile { 400.0 } else { 500.0 };
+        let width = (text_width + 28.0) * s;
+        let panel = Bounds::new(self.width / 2.0 - width / 2.0, self.height / 2.0 - 102.0 * s, width, 240.0 * s);
+        styles.get("defaultDialog").drawable("stageBackground").unwrap()
+            .draw(list, Bounds::new(0.0, 0.0, self.width, self.height), s, 1.0);
+        styles.get("defaultDialog").drawable("background").unwrap().draw(list, panel, s, 1.0);
+        list.color = crate::graphics::Pal::ACCENT;
+        list.text(bundle.resolve("@confirm"), [self.width / 2.0, panel.y + panel.height - 28.0 * s],
+            s, 0.0, align::CENTER, FontKind::Default);
+        list.color = WHITE;
+        list.text_wrapped(bundle.resolve("@editor.unsaved"), [self.width / 2.0, self.height / 2.0 + 58.0 * s],
+            text_width * s, s, align::TOP | align::CENTER, FontKind::Default);
+        for (index, (hit, label, icon)) in [
+            (Hit::CancelExit, "@cancel", "cancel"),
+            (Hit::ConfirmExit, "@ok", "ok"),
+        ].into_iter().enumerate() {
+            let bounds = self.exit_button(index);
+            let state = if self.pressed.as_ref() == Some(&hit) { "down" }
+                else if bounds.contains(self.pointer[0], self.pointer[1]) { "over" } else { "up" };
+            styles.get("defaultt").drawable(state).unwrap().draw(list, bounds, s, 1.0);
+            list.color = WHITE;
+            crate::ui::icon_draw::centered_font(list, icon_code(icon).unwrap(), crate::ui::fonts::icon_font(icon),
+                [bounds.x + 28.0 * s, bounds.y + bounds.height / 2.0]);
+            list.text(bundle.resolve(label), [bounds.x + bounds.width / 2.0 + 16.0 * s, bounds.y + bounds.height / 2.0],
+                s, 0.0, align::CENTER, FontKind::Default);
+        }
+        list.reset();
+    }
+    /// One native frame consumes the editor's existing dirty tile queues before
+    /// submitting the retained map caches. The game renderer owns separate caches.
+    pub fn prepare_renderer(
+        &mut self,
+        world: &mut World,
+        units: &mut crate::entities::UnitWorld,
+        rules: &Rules,
+        regions: &impl crate::graphics::draw::RegionSource,
+        frame_id: u64,
+    ) -> std::io::Result<Vec<crate::graphics::block_shadow::BlockMaskUpdate>> {
+        let prepared = self.renderer.prepare(
+            world, units, rules, regions, &mut self.editor.invalidations,
+            self.editor.show_floor, self.editor.show_terrain, self.editor.show_buildings,
+            frame_id,
+        )?;
+        self.rendered_map = Rc::new(prepared.draw);
+        Ok(prepared.masks)
+    }
+    pub fn rendered_map(&self) -> &crate::editor::editor_renderer::EditorDraw {
+        &self.rendered_map
+    }
     pub fn draw(&self, list: &mut DrawList, world: &World, bundle: &Bundle, styles: &Styles, mobile: bool) {
         list.color = rgba(0x000000ff);
         list.rect(0.0, 0.0, self.width, self.height);
@@ -1022,67 +1130,16 @@ impl MapEditorDialog {
             Self::view_rect(list, bounds.x - 1.0, bounds.y - 1.0,
                 bounds.width + 2.0, bounds.height + 2.0);
             list.reset();
-            let air = world.block_ref(Blocks::AIR);
-            for tile in &world.tiles {
-                let x = bounds.x + (tile.x as f32 + 0.5) * unit;
-                let y = bounds.y + (tile.y as f32 + 0.5) * unit;
-                if self.editor.show_floor {
-                    for reference in [&tile.floor, &tile.overlay] {
-                        if reference == &air {
-                            continue;
-                        }
-                        list.color = world
-                            .environment
-                            .minimap_color(tile, reference)
-                            .map_or(WHITE, |color| rgba(color as u32));
-                        if let Some(icon) = &world.resolve_block(reference).content.full_icon {
-                            list.sprite(&icon.name, x, y, unit, unit, 0.0);
-                        }
-                    }
-                }
-                let block = world.resolve_block(&tile.block);
-                if tile.block == air
-                    || (block.synthetic() && !self.editor.show_buildings)
-                    || (!block.synthetic() && !self.editor.show_terrain)
-                {
-                    continue;
-                }
-                let building = world.build(tile.x as i32, tile.y as i32);
-                if building.is_some_and(|build| build.tile != tile.pos()) {
-                    continue;
-                }
-                let offset = block.offset / crate::world::TILE_SIZE * unit;
-                list.color = world
-                    .environment
-                    .minimap_color(tile, &tile.block)
-                    .map_or(WHITE, |color| rgba(color as u32));
-                if let Some(icon) = &block.content.full_icon {
-                    let rotation = if block.rotate {
-                        building.map_or(0.0, |build| build.rotation as f32 * 90.0)
-                    } else {
-                        0.0
-                    };
-                    list.sprite(
-                        &icon.name,
-                        x + offset,
-                        y + offset,
-                        block.size as f32 * unit,
-                        block.size as f32 * unit,
-                        rotation,
-                    );
-                }
-                if let Some(build) = building {
-                    list.color = crate::game::Team::get(build.team as i32).color;
-                    list.sprite(
-                        "block-border",
-                        x + offset,
-                        y + offset,
-                        block.size as f32 * unit,
-                        block.size as f32 * unit,
-                        0.0,
-                    );
-                }
-            }
+            // EditorRenderer.draw maps world tile centers through +tilesize/2
+            // into the original MapView rectangle. GPU caches preserve their
+            // local coordinates across zoom, pan and window resizes.
+            let mut transform = crate::arc::math::Mat::new();
+            transform.set_to_translation(bounds.x, bounds.y)
+                .scale(unit / crate::world::TILE_SIZE, unit / crate::world::TILE_SIZE)
+                .translate(crate::world::TILE_SIZE / 2.0, crate::world::TILE_SIZE / 2.0);
+            list.push(crate::graphics::draw::Primitive::EditorMap {
+                draw: self.rendered_map.clone(), transform,
+            });
             list.reset();
             self.draw_view_overlays(list, world, mobile);
             list.pop_clip();
@@ -1230,6 +1287,9 @@ impl MapEditorDialog {
         }
         if self.color_picker.shown {
             self.color_picker.draw(list, bundle, styles);
+        }
+        if self.exit_confirmation {
+            self.draw_exit_confirmation(list, bundle, styles, mobile);
         }
     }
 }

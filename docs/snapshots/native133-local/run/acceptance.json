@@ -1,0 +1,27 @@
+{
+  "status": "ACCEPTED_LOCAL_MENU_FOLLOWUP_TEXTINPUT",
+  "snapshot": "diagnostic133a",
+  "pid": 15896,
+  "exit_code": 0,
+  "exe_sha256": "97c1d39d1065342e281c32ed821ce1eed95d0c3168950cbfabca83daeda2a5f9",
+  "source_manifest_sha256": "299356e52ecd60f635e3c7dfd3786763eec21c6cfe70505a10dc4d6bbe7522a6",
+  "run_sha256": "744286edfc03e03f8330c4f05d697fc66811ce75278079bdcd71b6840074e04f",
+  "observations": [
+    "Normal Console registration and Menus.menu display real menu133 Next button.",
+    "Clicking Next runs real callback opening follow133; Close callback hides its own follow-up synchronously.",
+    "Real Menus.textInput accepts abc and normal OK dispatches listener.",
+    "Normal Console JSON readback is {\"menu\":0,\"follow\":0,\"text\":\"abc\",\"samePlayer\":true}."
+  ],
+  "scope_limits": [
+    "Separate preceding Chat attempt failed to open because closed-state Chat input gate; not claimed passed.",
+    "No wire-path repetition, all local menu calls were made after normal hosting in same real scene.",
+    "No arbitrary overloads, cancellation, or advanced nested menu tests."
+  ],
+  "captures": {
+    "callbacks.png": "88f96912e91ff43f41b1add483e0fe0e24f5dee62757247d87de4c1c441aa660",
+    "follow-hidden.png": "5840ba2604c8974634c7e184389712dd9fc48fd47f96035a90d1d1aa5877f2e5",
+    "follow-up.png": "3f42e8ae16788a04b1df4c86f903985fa038efc13a11dbd8497985a6fabbba87",
+    "local-menu.png": "38a67cc6dc86314785680576466f0d1317f93f95c01a37c8d3a2a0d6d8a4e1c0",
+    "local-text.png": "8d3677d305b94ba3cb32822d1751c4a446d291c6b23323d841dcbd0663bcdece"
+  }
+}

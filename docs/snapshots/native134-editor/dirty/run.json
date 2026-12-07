@@ -1,0 +1,36 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic134a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native134-editor\\dirty\\profile",
+    "--locale",
+    "en",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "405",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native134-editor\\dirty\\input.events"
+  ],
+  "exe_sha256": "1bf4a18659ebe6497659dc01092ac39a4b5be150165df26b6ddc31834d537535",
+  "source_manifest_sha256": "0577204f65b7a1b4d6a8247b3fe3b43a52c722c5cbd142ee6f09c3ed243f5f81",
+  "input_sha256": "a1981d6e5306c1e432a3cf25930d80a83375922b299160a829435a160c3f62f3",
+  "started_utc": "2026-12-07T11:25:53.315990+00:00",
+  "input_method": "existing hidden input-script only; no OS input, clipboard, or IME changes",
+  "pid": 42868,
+  "exit_code": 0,
+  "ended_utc": "2026-12-07T11:26:06.198815+00:00",
+  "captures": {
+    "editor-idle.png": "a13b88c60f54c56f15a973ebc0c9fd85bc025a1ece35fe0fc230a5eeaeaf2ca5",
+    "editor-initial.png": "60ce49ed9116dfe78768104ed08ea45f24b99d33349dfb6d87242ae36b0adbf1",
+    "editor-water-edit.png": "c1cf47122e26318093053becfea6e7412eff70158effcaaae9ae2d66d4e808f4",
+    "editor-water-undo.png": "0d0cae9ddaaddc4f7bcc2aa328eb5d569e71e7f32d2ccf2da12900555531648d"
+  }
+}

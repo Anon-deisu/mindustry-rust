@@ -1,0 +1,36 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic133a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native133-text\\metadata\\profile",
+    "--locale",
+    "en",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "501",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native133-text\\metadata\\input.events"
+  ],
+  "exe_sha256": "97c1d39d1065342e281c32ed821ce1eed95d0c3168950cbfabca83daeda2a5f9",
+  "source_manifest_sha256": "299356e52ecd60f635e3c7dfd3786763eec21c6cfe70505a10dc4d6bbe7522a6",
+  "input_sha256": "28011f05938831ff3f25edce60bd861ff03ee59c74ed650d4c5576e81f97282d",
+  "started_utc": "2026-12-07T10:56:50.915010+00:00",
+  "input_method": "existing hidden input-script only; no OS input, clipboard, or IME changes",
+  "pid": 16696,
+  "exit_code": 0,
+  "ended_utc": "2026-12-07T10:57:03.893166+00:00",
+  "captures": {
+    "cancel-library.png": "7be0f4886a3b9af274232efec912a1a75183b62d89b406914fc322f50d38cb9b",
+    "description.png": "3fca7eb2bb9e3f5e32be2d63fe6c8901b9f6e13940491895819954263520015c",
+    "metadata-open.png": "3bfc1c458f23c32755e03f03685ca99546271b5d1705376e4ac1164f8bcf1dc1",
+    "name-middle.png": "d6260dd2f59955bb338a3acc9d503043ab33542eb83680913aa51f9f5f459ba9"
+  }
+}

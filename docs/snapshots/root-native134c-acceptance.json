@@ -1,0 +1,90 @@
+{
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "accepted_utc": "2026-12-07T12:10:02.504367+00:00",
+  "snapshot": "diagnostic134c",
+  "source_manifest": "target/verification/diagnostic134c-src.json",
+  "source_manifest_sha256": "822929ba6701927a30f145b6bd87c66f2af9af597999f465491805ff3111a2a9",
+  "source_files_verified": 1952,
+  "desktop_sha256": "aababcf3a1f5aa39464a7cccabe944bfe45eb7460587d4577efe2d59aa158418",
+  "server_sha256": "1b16dda57a6ad3d3334ec6251b4714e224b16cf4df394d1a7f046ddeb6a0ebae",
+  "server_reused_from": "134a with byte-identical non-desktop sources",
+  "build_handoff": {
+    "path": "target/verification/diagnostic134c-handoff.json",
+    "sha256": "fae437607fb1eae23ffc8344889fab0cf91a8b9ddf0500ce083bdbafbf7854a9"
+  },
+  "reuse_proof": {
+    "path": "target/verification/build134c-reuse-proof.json",
+    "sha256": "01ea8dbf13e709e439afb840b1dc686223ef4de6d173067f9256ee2ef7d762d1"
+  },
+  "native_records": [
+    {
+      "path": "target/verification/native130-api/acceptance.json",
+      "sha256": "488d47a543329cef9f6c018a5e1e4fc382a7253154b8c082e5811301cadde90f"
+    },
+    {
+      "path": "target/verification/native132-api/acceptance.json",
+      "sha256": "b1069f7c485127b203a64f190b84e7e81461d8ac8345546510cb9557e2cbeeea"
+    },
+    {
+      "path": "target/verification/native131-run/editor-partial.json",
+      "sha256": "8c55afda54eddc651af0f5dcc4c322b1ba45664d0a1de432e37afa4375c8a9d2"
+    },
+    {
+      "path": "target/verification/native133-text/search/acceptance.json",
+      "sha256": "1800d203e99f18290ea56424e3d23f185b78d35268f9f7435c01f4d76c118894"
+    },
+    {
+      "path": "target/verification/native133-text/metadata/acceptance.json",
+      "sha256": "3ebb92906671a3fb8ef94709a0d01f1e840a09056fc94a4d0125f9daa0869a74"
+    },
+    {
+      "path": "target/verification/native133-local/run/acceptance.json",
+      "sha256": "807ef05d0308141e2cd6648578a6dd8fd2fff3e358044266a5c4e9f870f7887e"
+    },
+    {
+      "path": "target/verification/native133-mods/text/acceptance.json",
+      "sha256": "3d165e64628039d244bde940706f5a84a5d32c3fde1f03bdc1107289c1ad85da"
+    },
+    {
+      "path": "target/verification/native133-editor/run/acceptance.json",
+      "sha256": "05eab56461c6661ef7c7987026041192d7822598284628db68fce57fd7afa8d0"
+    },
+    {
+      "path": "target/verification/native134-editor/dirty/acceptance.json",
+      "sha256": "107d849dbeab14e2b6b790020b255572321575756f71b60313f739c95e421015"
+    },
+    {
+      "path": "target/verification/native134c-chat/run/acceptance.json",
+      "sha256": "1f5be741f352d6b2f24a7b551aea2f95d2963b7f6d80c5f3a98faa23d34dd731"
+    }
+  ],
+  "previous_acceptance": {
+    "path": "target/verification/root-native129a-acceptance.json",
+    "sha256": "d614473c70202199f064260582620f02830d5d2cb37ecf789a929e806f0190a0"
+  },
+  "verified": [
+    "130a real headless TCP/UDP admission and menu/text/builder replies invoke original event before callback, preserving Player/MenuResult identity and callback registration reentrancy.",
+    "132a real headless connection receives ten exact broadcast/targeted Call frames, including distinct144/145 textInput overloads.",
+    "131b editor Quit confirmation and Cancel visible retention, plus Shift direct Survival start without a new game save are observed partial scopes; no confirmed final editorExit is claimed.",
+    "133a real schematic Search/name support middle insertion and selection replacement; TextArea Enter creates two lines and Cancel returns to the existing library.",
+    "133a actual local menu->follow-up->hide and text input return callbacks with menu0/follow0/text abc and samePlayer true.",
+    "133a Mods search and Join address fields support middle insertion and selection replacement; no server address was submitted.",
+    "133a same256x256 editor map renders with original chunked terrain, observed48.5FPS vs earlier131b6.8FPS, and pan moves50px; this is an observed improvement, not a controlled benchmark.",
+    "134a actual DeepWater edit at exposed tile143,135 changes the rendered ground and Undo restores it; no fake world injection.",
+    "134c actual hosting, Enter opens Chat; text abc->abXc->abYc works and all three trace points remain selected=None with unchanged build category. Natural590frame exit0.",
+    "Root verified1952frozen source files and both executable hashes once.134c desktop check/build succeeded; core/server/workspace evidence reused via1867identical non-desktop files."
+  ],
+  "scope_limits": [
+    "Full original game/UI and full scripting/network/platform compatibility remain unfinished; this is an incremental playable delivery.",
+    "Each runtime record retains its original130a/131b/132a/133a/134a/134c version and limitations; successful earlier routes were not rerun under134c.",
+    "Mods update display remains unverified due genuine remote catalog connection resets; no downloaded mod or update installation was executed.",
+    "No clipboard/IME/full text-key matrix, chat delivery/history/icon expansion, all editor cache invalidations/toggles/block shadows, or complete game-client protocol validation is claimed.",
+    "Fi traversal/filter/copyFilesTo additions are source-reviewed and compiled, not runtime-file-operation tested; existing backend/Vec representation limits remain.",
+    "Initial closed Chat gate fix was insufficient;134b state sync enabled it, and134c stopped its arrows leaking to build selection. Earlier failures remain recorded."
+  ],
+  "root_review": "Read original source patches/contracts and versioned evidence. Directly viewed schematic/Mods/Join edits, local callback output, editor terrain/FPS/edit/undo, and134c Chat. Validated hashes once; no duplicate gameplay or full test suite.",
+  "root_visual_approval": true,
+  "user_settings_unchanged": true,
+  "new_tests_added_or_run": false,
+  "current_root_not_yet_replaced": true
+}

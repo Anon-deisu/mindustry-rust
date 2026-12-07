@@ -465,6 +465,7 @@ impl super::Application {
         path: &Path,
         mode: Gamemode,
         edited_rules: Option<Rules>,
+        playtesting_map: Option<mindustry::maps::Map>,
     ) -> io::Result<()> {
         let map = mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?;
         let mut rules = match edited_rules {
@@ -588,6 +589,9 @@ impl super::Application {
         self.logic.units.rules = self.logic.state.rules.clone();
         self.logic.world.processors.rules = self.logic.state.rules.clone();
         self.logic.world.default_team = self.logic.state.rules.borrow().default_team;
+        // Control.playMap retains the original playtest map after loading and
+        // before RulesLoadEvent, PlayEvent and the automatic-save decision.
+        self.logic.state.playtesting_map = playtesting_map;
         self.with_save_runtime(|runtime| {
             runtime.asset_runtime.with_map_resources(&mut |resources| {
                 runtime.hooks.rules_load_event(runtime.logic, runtime.registry, false, resources)

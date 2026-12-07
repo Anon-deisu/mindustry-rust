@@ -16,6 +16,8 @@ use crate::{
 #[derive(Clone, Debug)]
 pub enum HostObject {
     Vars,
+    Menus,
+    Call,
     LogicGlobals(super::console_global_vars_host::GlobalObject),
     LogicEntries(super::console_global_entries::EntryObject),
     Core,
@@ -197,6 +199,8 @@ impl HostObject {
             Self::ItemStackArray(_) => "mindustry.type.ItemStack[]",
             Self::ItemStackList(_) => "arc.struct.Seq",
             Self::Vars => "mindustry.Vars",
+            Self::Menus => "mindustry.ui.Menus",
+            Self::Call => "mindustry.gen.Call",
             Self::Core => "arc.Core",
             Self::Input => "arc.Input",
             Self::World => "mindustry.core.World",
@@ -384,6 +388,11 @@ impl HostObject {
             Self::CommandPosition(_) => &["set", "add", "sub", "len", "len2"],
             Self::Bullet(_) => &["rotation", "isAdded"],
             Self::Events => &["__run", "__on", "__remove", "__clear", "__fire"],
+            Self::Menus => &[
+                "__registerMenu", "__registerMenuBuilder", "__registerTextInput",
+                "menu", "followUpMenu", "hideFollowUpMenu", "textInput",
+            ],
+            Self::Call => super::console_menu_outgoing::METHODS,
             Self::Trigger(_) => &["name", "ordinal"],
             Self::FiClass => &["<init>", "get"],
             Self::Fi(_) => super::console_fi_host::FI_METHODS,
@@ -764,6 +773,14 @@ impl HostRuntime for ConsoleRuntime<'_, '_> {
             }
             return Ok(HostValue::Undefined);
         }
+        if matches!(object, HostObject::Menus) && name != "toString" {
+            if super::console_menu_outgoing::METHODS.contains(&name) {
+                return super::console_menu_outgoing::local_call(
+                    &mut self.services.script_events.menus(), self.services.headless, name, args,
+                );
+            }
+            return self.services.script_events.menu_call(name, args);
+        }
         if matches!(object, HostObject::Events) && name != "toString" {
             return self
                 .services
@@ -868,6 +885,8 @@ impl HostRuntime for CanonicalRuntime<'_> {
             "FileType" => HostObject::FileTypeClass,
             "ItemStack" => HostObject::ItemStackClass,
             "Vars" => HostObject::Vars,
+            "Menus" => HostObject::Menus,
+            "Call" => HostObject::Call,
             "GlobalVars" => HostObject::LogicGlobals(super::console_global_vars_host::GlobalObject::GlobalsClass),
             "LVar" => HostObject::LogicGlobals(super::console_global_vars_host::GlobalObject::VarClass),
             "VarEntry" => HostObject::LogicEntries(super::console_global_entries::EntryObject::EntryClass),
@@ -1252,6 +1271,7 @@ impl HostRuntime for CanonicalRuntime<'_> {
                 }
                 Ok(nullable(self.logic.units.unit_ref(*value.borrow()), Unit))
             }
+            Call => super::console_menu_outgoing::call(self.services.net, name, args),
             FiClass | Fi(_) | FileTypeClass | FileType(_) =>
                 super::console_fi_host::call(receiver, name, args),
             SchematicClass | SchematicTileClass => self.schematic_class_call(receiver, name, args),
@@ -1571,7 +1591,7 @@ impl CanonicalRuntime<'_> {
             }
             ContentType(kind) => kind.name().into(),
             Trigger(trigger) => trigger.name().into(),
-            Vars | Core | Units | Groups | TeamClass | ContentTypeClass | ContentConstants(_)
+            Vars | Menus | Call | Core | Units | Groups | TeamClass | ContentTypeClass | ContentConstants(_)
             | TechTree | Events | TriggerClass | EventTypeClass | EventClass(_)
             | ItemStackClass => format!("class {}", receiver.class_name()),
             // Java Object.toString: class name and this object's runtime-specific

@@ -510,13 +510,13 @@ impl DesktopClientContext<'_> {
         };
         let reference = logic.players.player(player).reference.clone();
         let mut event = MenuOptionChooseEvent::new(reference.clone(), menu_id, option);
+        let listeners = self.ui.menus.listeners();
         self.with_frame(client, logic, net, |world, units, combat, frame| {
-            frame.fire_combat_event(world, units, combat, &mut event, None, None, None)
-        })?;
-        self.ui
-            .menus
-            .menu_choose(logic.players.resolve_handle_mut(&reference), menu_id, option);
-        Ok(())
+            frame.fire_combat_event(world, units, combat, &mut event, None, None, None)?;
+            mindustry::modding::console_menu_host::dispatch_menu(
+                &listeners, world, units, combat, frame, &reference, menu_id, option,
+            )
+        })
     }
 
     fn text_input_result(
@@ -533,13 +533,13 @@ impl DesktopClientContext<'_> {
         };
         let reference = logic.players.player(player).reference.clone();
         let mut event = TextInputEvent::new(reference.clone(), text_input_id, text.map(str::to_owned));
+        let listeners = self.ui.menus.listeners();
         self.with_frame(client, logic, net, |world, units, combat, frame| {
-            frame.fire_combat_event(world, units, combat, &mut event, None, None, None)
-        })?;
-        self.ui
-            .menus
-            .text_input_result(logic.players.resolve_handle_mut(&reference), text_input_id, text);
-        Ok(())
+            frame.fire_combat_event(world, units, combat, &mut event, None, None, None)?;
+            mindustry::modding::console_menu_host::dispatch_text(
+                &listeners, world, units, combat, frame, &reference, text_input_id, text,
+            )
+        })
     }
 
     fn menu_builder_choice(
@@ -560,13 +560,13 @@ impl DesktopClientContext<'_> {
             menu_id,
             result.clone(),
         );
+        let listeners = self.ui.menus.listeners();
         self.with_frame(client, logic, net, |world, units, combat, frame| {
-            frame.fire_combat_event(world, units, combat, &mut event, None, None, None)
-        })?;
-        self.ui
-            .menus
-            .menu_builder_choose(logic.players.resolve_handle_mut(&reference), menu_id, result);
-        Ok(())
+            frame.fire_combat_event(world, units, combat, &mut event, None, None, None)?;
+            mindustry::modding::console_menu_host::dispatch_builder(
+                &listeners, world, units, combat, frame, &reference, menu_id, result,
+            )
+        })
     }
 
     fn load_world(
@@ -958,6 +958,11 @@ impl super::Application {
         self.ui.hud.network_active = self.net.active();
         self.ui.hud.network_server = self.net.server();
         self.ui.hud.player_admin = self.logic.players.player(self.local_player_id).admin;
+        self.ui.chat.sync(
+            self.net.active(),
+            self.ui.hud.shown(),
+            self.logic.players.player(self.local_player_id).admin,
+        );
         self.ui.hud.waiting_for_players = NetServer::is_waiting_for_players(&mut self.logic);
         self.ui.update_menus(
             self.net.active(),

@@ -386,6 +386,7 @@ impl Ui {
         self.console.set_margin_bottom(self.menu.platform.margin_bottom);
         self.console.prepare(metrics);
         self.logic_dialog.prepare(metrics);
+        self.chat.prepare(metrics);
     }
     pub fn input_editor_maps(
         &mut self,
@@ -717,11 +718,11 @@ impl Ui {
         if let Some(actions) = self.input_overlay(&event) {
             return actions;
         }
-        self.schematics
-            .input(event, catalog, context, metrics, &self.bundle)
-            .map(UiAction::SchematicCommand)
-            .into_iter()
-            .collect()
+        let command = self.schematics.input(event, catalog, context, metrics, &self.bundle);
+        let mut actions: Vec<_> = self.schematics.take_text_commands().into_iter()
+            .map(UiAction::TextFieldCommand).collect();
+        actions.extend(command.map(UiAction::SchematicCommand));
+        actions
     }
     pub fn draw_schematics(
         &mut self,
@@ -1543,14 +1544,6 @@ impl Ui {
         if self.mod_content.shown {
             return self.mod_content.input(event);
         }
-        if self.mods.shown {
-            return self
-                .mods
-                .input(event, &self.bundle)
-                .into_iter()
-                .map(UiAction::ModsCommand)
-                .collect();
-        }
         if self.traces.shown {
             return self.traces.input(event, &self.bundle);
         }
@@ -1560,14 +1553,6 @@ impl Ui {
                 .input(event, &self.bundle)
                 .into_iter()
                 .map(UiAction::PlayerListCommand)
-                .collect();
-        }
-        if self.chat.shown {
-            return self
-                .chat
-                .input(event, &self.bundle)
-                .into_iter()
-                .map(UiAction::ChatCommand)
                 .collect();
         }
         if self.admins.shown {
@@ -1592,14 +1577,6 @@ impl Ui {
                 .input(event, &self.bundle)
                 .into_iter()
                 .map(UiAction::HostCommand)
-                .collect();
-        }
-        if self.join.shown {
-            return self
-                .join
-                .input(event, &self.bundle)
-                .into_iter()
-                .map(UiAction::JoinCommand)
                 .collect();
         }
         if self.discord.shown {
@@ -1715,7 +1692,40 @@ impl Ui {
             }
         }
     }
-    pub fn draw_chat(&self, list: &mut DrawList, metrics: &impl element::TextMetrics) {
+    /// Installed-mod text fields retain the original command consumer while
+    /// their native text commands use the application's single text host.
+    pub fn input_mods(&mut self, event: UiInput, metrics: &impl element::TextMetrics) -> Vec<UiAction> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        let commands = self.mods.input(event, &self.bundle, metrics);
+        let mut actions: Vec<_> = self.mods.take_text_commands().into_iter()
+            .map(UiAction::TextFieldCommand).collect();
+        actions.extend(commands.into_iter().map(UiAction::ModsCommand));
+        actions
+    }
+    pub fn input_join(&mut self, event: UiInput, metrics: &impl element::TextMetrics) -> Vec<UiAction> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        let commands = self.join.input(event, &self.bundle, metrics);
+        let mut actions: Vec<_> = self.join.take_text_commands().into_iter()
+            .map(UiAction::TextFieldCommand).collect();
+        actions.extend(commands.into_iter().map(UiAction::JoinCommand));
+        actions
+    }
+    /// Chat editing uses the same live font metrics and native command path as dialog fields.
+    pub fn input_chat(&mut self, event: UiInput, metrics: &impl element::TextMetrics) -> Vec<UiAction> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        let commands = self.chat.input(event, &self.bundle, metrics);
+        let mut actions: Vec<_> = self.chat.take_text_commands().into_iter()
+            .map(UiAction::TextFieldCommand).collect();
+        actions.extend(commands.into_iter().map(UiAction::ChatCommand));
+        actions
+    }
+    pub fn draw_chat(&mut self, list: &mut DrawList, metrics: &impl element::TextMetrics) {
         list.z = crate::graphics::Layer::MAX + 1.0;
         if self.hud.shown() {
             self.chat.draw(list, &self.bundle, &self.styles, metrics);
@@ -2083,7 +2093,8 @@ impl Ui {
             self.discord.draw(list, &self.bundle, &self.styles);
         }
         if self.join.shown {
-            self.join.draw(list, &self.bundle, &self.styles);
+            self.join.set_text_styles(&self.styles, assets);
+            self.join.draw(list, &self.bundle, &self.styles, metrics);
         }
         if self.host.shown {
             self.host.draw(list, &self.bundle, &self.styles);
@@ -2101,7 +2112,8 @@ impl Ui {
             self.traces.draw(list, &self.bundle, &self.styles);
         }
         if self.mods.shown {
-            self.mods.draw(list, &self.bundle, &self.styles);
+            self.mods.set_text_styles(&self.styles, assets);
+            self.mods.draw(list, &self.bundle, &self.styles, metrics);
         }
         if self.mod_browser.shown {
             self.mod_browser.draw(list, &self.bundle, &self.styles, metrics, assets);

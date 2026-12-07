@@ -1,0 +1,40 @@
+{
+  "source_added": [
+    "crates/desktop/src/editor_cache_gpu.rs",
+    "crates/mindustry/src/arc/files/listing.rs",
+    "crates/mindustry/src/arc/files/traversal.rs",
+    "crates/mindustry/src/editor/editor_renderer.rs",
+    "crates/mindustry/src/modding/console_menu_host.rs",
+    "crates/mindustry/src/modding/console_menu_outgoing.rs"
+  ],
+  "source_modified": [
+    "crates/desktop/src/block_shadow_gpu.rs",
+    "crates/desktop/src/camera.rs",
+    "crates/desktop/src/effect_preview.rs",
+    "crates/desktop/src/main.rs",
+    "crates/desktop/src/native_network.rs",
+    "crates/desktop/src/native_text.rs",
+    "crates/desktop/src/native_ui_scene.rs",
+    "crates/desktop/src/renderer.rs",
+    "crates/desktop/src/save_controller.rs",
+    "crates/desktop/src/ui_actions.rs",
+    "crates/mindustry/src/arc/files.rs",
+    "crates/mindustry/src/editor/mod.rs",
+    "crates/mindustry/src/graphics/draw.rs",
+    "crates/mindustry/src/graphics/floor_renderer.rs",
+    "crates/mindustry/src/modding/console_event_host.rs",
+    "crates/mindustry/src/modding/console_host.rs",
+    "crates/mindustry/src/modding/mod.rs",
+    "crates/mindustry/src/modding/scripts_bootstrap.js",
+    "crates/mindustry/src/ui/dialogs/join_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_editor_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/mods_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/schematic_tags.rs",
+    "crates/mindustry/src/ui/dialogs/schematics_dialog.rs",
+    "crates/mindustry/src/ui/fragments/chat_fragment.rs",
+    "crates/mindustry/src/ui/menus.rs",
+    "crates/mindustry/src/ui/mod.rs",
+    "crates/server/src/runtime.rs"
+  ],
+  "source_removed": []
+}

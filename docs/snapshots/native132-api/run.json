@@ -1,0 +1,112 @@
+{
+  "snapshot": "diagnostic132a",
+  "started_utc": "2026-12-07T10:16:32.808973+00:00",
+  "executable_sha256": "a60f2a0081640fce26838648600576cae568f530ff8a6c388de2831ee37845a2",
+  "source_manifest_sha256": "8a489122eb00d705d2047f15c652fe6df8bca3d64662b8fa36af1a16e2051a6f",
+  "build_record_sha256": "7191830731a323e2b733cfc8d31730d69918d598f9f7208b72c020dd8f5a7248",
+  "scope": "Existing localhost TCP/UDP client admits normally, receives full world stream and confirms. Captures only newly bound outgoing menu RPC bytes; no incoming menu replies or UI validation.",
+  "reused_routes": [
+    "native130-api/attempt2/run.py"
+  ],
+  "port": 16572,
+  "commands": [
+    "js (()=>{ const s=globalThis.__native132Outgoing={connections:[],packetIdentity:[]}; Events.on(EventType.ConnectionEvent,e=>s.connections.push(e.connection)); Events.on(EventType.ConnectPacketEvent,e=>s.packetIdentity.push(s.connections.some(c=>c===e.connection))); return JSON.stringify({ready:true}); })()",
+    "js (()=>{ const s=globalThis.__native132Outgoing,c=s.connections[0]; Call.menu(13201,'B','M',[['a',null],['b']]); Call.followUpMenu(13202,null,'f',[['x']]); Call.hideFollowUpMenu(13202); Call.textInput(13203,'T',null,8,'d',true); Call.textInput(13204,null,'q',9,null,false,true); Call.menu(c,13211,'U','N',[['c',null],['d']]); Call.followUpMenu(c,13212,null,'g',[['y']]); Call.hideFollowUpMenu(c,13212); Call.textInput(c,13213,'V',null,10,'e',false); Call.textInput(c,13214,null,'r',11,null,true,false); return JSON.stringify({sent:true,packetCount:10,targetHasConnected:c.hasConnected,capturedConnections:s.connections.length,packetIdentity:s.packetIdentity}); })()",
+    "exit"
+  ],
+  "network": [
+    {
+      "tcp_connection_id": 1619941900,
+      "udp_confirm": "fe0300000000"
+    },
+    {
+      "connect_packet_hex": "004803004400ffffffff010006637573746f6d0100074d656e75313332010002656e01000f6e61746976653133322d6c6f63616c6d656e7531333261000000004df1c96600ffffffff00"
+    },
+    {
+      "world_stream_bytes": 15477,
+      "world_stream_sha256": "1e43bd64e93fc3660227dd27444383df56d15098366c249f2c4aec64de89206b"
+    }
+  ],
+  "visible_window": false,
+  "pid": 18228,
+  "registration": {
+    "ready": true
+  },
+  "js_result": {
+    "sent": true,
+    "packetCount": 10,
+    "targetHasConnected": true,
+    "capturedConnections": 1,
+    "packetIdentity": [
+      true
+    ]
+  },
+  "outgoing_packets": [
+    {
+      "rpc": 75,
+      "payload_hex": "00003391010001420100014d020201000161000101000162",
+      "frame_hex": "001c4b00180000003391010001420100014d020201000161000101000162"
+    },
+    {
+      "rpc": 53,
+      "payload_hex": "000033920001000166010101000178",
+      "frame_hex": "001335000f00000033920001000166010101000178"
+    },
+    {
+      "rpc": 56,
+      "payload_hex": "00003392",
+      "frame_hex": "00083800040000003392"
+    },
+    {
+      "rpc": 144,
+      "payload_hex": "000033930100015400000000080100016401",
+      "frame_hex": "001690001200000033930100015400000000080100016401"
+    },
+    {
+      "rpc": 145,
+      "payload_hex": "00003394000100017100000009000001",
+      "frame_hex": "00149100100000003394000100017100000009000001"
+    },
+    {
+      "rpc": 75,
+      "payload_hex": "0000339b010001550100014e020201000163000101000164",
+      "frame_hex": "001c4b0018000000339b010001550100014e020201000163000101000164"
+    },
+    {
+      "rpc": 53,
+      "payload_hex": "0000339c0001000167010101000179",
+      "frame_hex": "001335000f000000339c0001000167010101000179"
+    },
+    {
+      "rpc": 56,
+      "payload_hex": "0000339c",
+      "frame_hex": "0008380004000000339c"
+    },
+    {
+      "rpc": 144,
+      "payload_hex": "0000339d01000156000000000a0100016500",
+      "frame_hex": "0016900012000000339d01000156000000000a0100016500"
+    },
+    {
+      "rpc": 145,
+      "payload_hex": "0000339e00010001720000000b000100",
+      "frame_hex": "0014910010000000339e00010001720000000b000100"
+    }
+  ],
+  "matches": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+  ],
+  "exit_code": 0,
+  "ended_utc": "2026-12-07T10:16:33.966707+00:00",
+  "stdout_sha256": "3d17edce882dc7a8b09ba096bd279faa3c7e504540b2662ef21c35287e97fe9b",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

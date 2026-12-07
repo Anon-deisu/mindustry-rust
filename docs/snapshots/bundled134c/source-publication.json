@@ -1,0 +1,8 @@
+{
+  "snapshot": "diagnostic134c-src",
+  "source_manifest": "target/verification/diagnostic134c-src.json",
+  "source_manifest_sha256": "822929ba6701927a30f145b6bd87c66f2af9af597999f465491805ff3111a2a9",
+  "base_source_commit": "5ea24f85f488817c402e52c8684b67707f574cfa",
+  "exact_source": "Mindustry-Bundled-Source.zip/game + game-source-manifest.json",
+  "publication_status": "Complete accepted fixed134c source, including the unchanged boa_gc vendor tree and source-lock, is included in the matching archive."
+}

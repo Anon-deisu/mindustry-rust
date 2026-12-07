@@ -5,7 +5,10 @@ use super::{
 };
 use crate::{
     ctype::ContentRef,
-    arc::{graphics::Color, util::strings::auto_fixed},
+    arc::{graphics::Color, util::strings::auto_fixed, scene::ui::{
+        text_area::TextArea,
+        text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
+    }},
     game::{Schematic, SchematicHandle},
     graphics::{
         Layer, Pal,
@@ -16,6 +19,7 @@ use crate::{
         Bundle, Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
+        menu_builder::MenuAssetSource,
     },
     world::BlockStore,
 };
@@ -321,6 +325,12 @@ pub struct SchematicsDialog {
     screen: Screen,
     history: Vec<Screen>,
     search: String,
+    search_editor: Option<TextField>,
+    name_editor: Option<TextField>,
+    description_editor: Option<TextArea>,
+    field_style: TextFieldStyle,
+    area_style: TextFieldStyle,
+    text_commands: Vec<TextFieldCommand>,
     selected_tags: Vec<String>,
     focus: Option<Field>,
     scroll: f32,
@@ -347,6 +357,12 @@ impl Default for SchematicsDialog {
             screen: Screen::Library,
             history: Vec::new(),
             search: String::new(),
+            search_editor: None,
+            name_editor: None,
+            description_editor: None,
+            field_style: TextFieldStyle::default(),
+            area_style: TextFieldStyle::default(),
+            text_commands: Vec::new(),
             selected_tags: Vec::new(),
             focus: None,
             scroll: 0.0,
@@ -359,6 +375,132 @@ impl Default for SchematicsDialog {
 }
 
 impl SchematicsDialog {
+    pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
+        self.field_style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.ui.scale);
+        self.area_style = TextFieldStyle::from_style(styles.get("areaField"), assets, self.ui.scale);
+        self.tags.set_text_styles(styles, assets, self.ui.scale);
+    }
+    pub fn take_text_commands(&mut self) -> Vec<TextFieldCommand> {
+        let mut commands = std::mem::take(&mut self.text_commands);
+        commands.extend(self.tags.take_text_commands());
+        commands
+    }
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        for editor in [&mut self.search_editor, &mut self.name_editor].into_iter().flatten() {
+            editor.cancel_native_repeat(field_id);
+        }
+        if let Some(editor) = &mut self.description_editor { editor.cancel_native_repeat(field_id); }
+        self.tags.cancel_native_repeat(field_id);
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        if !self.shown { return None; }
+        if self.tags.shown() { return self.tags.focused_text_field_id(); }
+        match self.focus {
+            Some(Field::Search) if matches!(self.screen, Screen::Library) => self.search_editor.as_ref(),
+            Some(Field::Name) if matches!(self.screen, Screen::Edit { .. } | Screen::Create { .. }) => self.name_editor.as_ref(),
+            Some(Field::Description) if matches!(self.screen, Screen::Edit { .. }) => self.description_editor.as_deref(),
+            _ => None,
+        }.filter(|editor| editor.focused()).map(TextField::instance_id)
+    }
+    fn reset_editors(&mut self) {
+        self.name_editor = None;
+        self.description_editor = None;
+    }
+    fn prepare_text(&mut self, metrics: &impl TextMetrics) {
+        let search_bounds = self.search_bounds();
+        let name_bounds = if matches!(self.screen, Screen::Create { .. }) { self.capture_field() } else { self.edit_field(false) };
+        let description_bounds = self.edit_field(true);
+        match &self.screen {
+            Screen::Library => {
+                let editor = self.search_editor.get_or_insert_with(|| TextField::new(&self.search, metrics));
+                editor.style = self.field_style.clone();
+                editor.scale = self.ui.scale;
+                editor.bounds = search_bounds;
+            }
+            Screen::Edit { name, description, .. } => {
+                let editor = self.name_editor.get_or_insert_with(|| TextField::new(name, metrics));
+                editor.style = self.field_style.clone();
+                editor.scale = self.ui.scale;
+                editor.bounds = name_bounds;
+                let editor = self.description_editor.get_or_insert_with(|| TextArea::new(description, metrics));
+                editor.style = self.area_style.clone();
+                editor.scale = self.ui.scale;
+                editor.bounds = description_bounds;
+            }
+            Screen::Create { name } => {
+                let editor = self.name_editor.get_or_insert_with(|| TextField::new(name, metrics));
+                editor.max_length = 1000;
+                editor.style = self.field_style.clone();
+                editor.scale = self.ui.scale;
+                editor.bounds = name_bounds;
+            }
+            _ => {}
+        }
+        let active = self.shown && !self.tags.shown();
+        if let Some(editor) = &mut self.search_editor {
+            editor.set_focused(active && matches!(self.screen, Screen::Library) && self.focus == Some(Field::Search));
+            editor.prepare(metrics);
+            editor.input(&UiInput::PointerMoved { x: self.ui.pointer[0], y: self.ui.pointer[1] }, metrics);
+        }
+        if let Some(editor) = &mut self.name_editor {
+            editor.set_focused(active && matches!(self.screen, Screen::Edit { .. } | Screen::Create { .. }) && self.focus == Some(Field::Name));
+            editor.prepare(metrics);
+            editor.input(&UiInput::PointerMoved { x: self.ui.pointer[0], y: self.ui.pointer[1] }, metrics);
+        }
+        if let Some(editor) = &mut self.description_editor {
+            editor.set_focused(active && matches!(self.screen, Screen::Edit { .. }) && self.focus == Some(Field::Description));
+            editor.prepare(metrics);
+            editor.input(&UiInput::PointerMoved { x: self.ui.pointer[0], y: self.ui.pointer[1] }, metrics);
+        }
+    }
+    fn input_text(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> bool {
+        let mut responses = Vec::new();
+        match self.screen {
+            Screen::Library => responses.push((Field::Search, self.search_editor.as_mut().unwrap().input(event, metrics))),
+            Screen::Edit { .. } => {
+                responses.push((Field::Name, self.name_editor.as_mut().unwrap().input(event, metrics)));
+                responses.push((Field::Description, self.description_editor.as_mut().unwrap().input(event, metrics)));
+            }
+            Screen::Create { .. } => responses.push((Field::Name, self.name_editor.as_mut().unwrap().input(event, metrics))),
+            _ => {}
+        }
+        let mut handled = false;
+        for (field, response) in responses {
+            handled |= response.handled;
+            if response.changed {
+                match field {
+                    Field::Search => {
+                        self.search = self.search_editor.as_ref().unwrap().text().unwrap();
+                        self.scroll = 0.0;
+                    }
+                    Field::Name => {
+                        let value = self.name_editor.as_ref().unwrap().text().unwrap();
+                        match &mut self.screen {
+                            Screen::Edit { name, .. } | Screen::Create { name } => *name = value,
+                            _ => unreachable!(),
+                        }
+                    }
+                    Field::Description => {
+                        let value = self.description_editor.as_ref().unwrap().text().unwrap();
+                        let Screen::Edit { description, .. } = &mut self.screen else { unreachable!() };
+                        *description = value;
+                    }
+                }
+            }
+            for command in response.commands {
+                match command {
+                    TextFieldCommand::Typed(_) => {}
+                    TextFieldCommand::TraverseFocus { .. } => {
+                        self.focus = if matches!(self.screen, Screen::Edit { .. }) {
+                            Some(if field == Field::Name { Field::Description } else { Field::Name })
+                        } else { None };
+                    }
+                    command => self.text_commands.push(command),
+                }
+            }
+        }
+        handled
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.ui.width = width;
         self.ui.height = height;
@@ -375,6 +517,8 @@ impl SchematicsDialog {
         self.history.clear();
         self.tags.hide();
         self.search.clear();
+        self.search_editor = None;
+        self.reset_editors();
         self.focus = Some(Field::Search);
         self.scroll = 0.0;
         self.pressed = None;
@@ -383,6 +527,8 @@ impl SchematicsDialog {
         self.captured = None;
         self.replacement = None;
         self.shown = false;
+        self.reset_editors();
+        self.search_editor = None;
         self.tags.hide();
         self.pressed = None;
         self.focus = None;
@@ -400,6 +546,7 @@ impl SchematicsDialog {
                 .contains(self.ui.pointer[0], self.ui.pointer[1])
         {
             self.search.clear();
+            self.search_editor = None;
             self.scroll = 0.0;
         }
     }
@@ -415,6 +562,7 @@ impl SchematicsDialog {
     }
     pub fn confirm_capture_replace(&mut self, schematic: SchematicHandle) {
         self.replacement = Some(schematic);
+        self.reset_editors();
         self.screen = Screen::ReplaceCaptured;
         self.history.clear();
         self.focus = None;
@@ -513,6 +661,7 @@ impl SchematicsDialog {
             .collect()
     }
     fn push(&mut self, screen: Screen) {
+        self.reset_editors();
         self.history
             .push(std::mem::replace(&mut self.screen, screen));
         self.scroll = 0.0;
@@ -521,6 +670,7 @@ impl SchematicsDialog {
         self.focus = None;
     }
     fn back(&mut self) -> Option<SchematicCommand> {
+        self.reset_editors();
         if let Some(screen) = self.history.pop() {
             self.screen = screen;
             self.scroll = 0.0;
@@ -1049,6 +1199,7 @@ impl SchematicsDialog {
         if let UiInput::PointerMoved { x, y } = &event {
             self.ui.pointer = [*x, *y];
         }
+        self.prepare_text(metrics);
         if self.tags.shown() {
             return match self.tags.input(event, catalog, &self.ui, metrics, bundle) {
                 Some(TagAction::Command(command)) => Some(SchematicCommand::Tags(command)),
@@ -1068,65 +1219,29 @@ impl SchematicsDialog {
                 None => None,
             };
         }
+        if let UiInput::PointerDown = &event {
+            self.focus = match self.hit(catalog, context, metrics, bundle) {
+                Some(Hit::Field(field)) => Some(field),
+                _ => None,
+            };
+        }
+        self.prepare_text(metrics);
+        if matches!(&event, UiInput::KeyEnter | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }))
+            && self.focus != Some(Field::Description)
+        {
+            if matches!(self.screen, Screen::Library) && self.focus == Some(Field::Search) {
+                return self.visible_indices(catalog.schematics).first()
+                    .map(|index| self.use_schematic(*index, context));
+            }
+            return self.accept();
+        }
+        if self.input_text(&event, metrics) {
+            self.prepare_text(metrics);
+            return None;
+        }
         match event {
             UiInput::PointerRightDown => self.clear_search(),
-            UiInput::KeyTab if matches!(self.screen, Screen::Edit { .. }) => {
-                self.focus = Some(if self.focus == Some(Field::Name) {
-                    Field::Description
-                } else {
-                    Field::Name
-                });
-            }
             UiInput::KeyEscape => return self.back(),
-            UiInput::KeyEnter => {
-                if matches!(self.screen, Screen::Library) && self.focus == Some(Field::Search) {
-                    return self
-                        .visible_indices(catalog.schematics)
-                        .first()
-                        .map(|index| self.use_schematic(*index, context));
-                }
-                if self.focus == Some(Field::Description) {
-                    if let Screen::Edit { description, .. } = &mut self.screen {
-                        description.push('\n');
-                    }
-                } else {
-                    return self.accept();
-                }
-            }
-            UiInput::Text(text) => match (&mut self.screen, self.focus) {
-                (Screen::Library, Some(Field::Search)) => {
-                    self.search.extend(text.chars().filter(|c| !c.is_control()));
-                    self.scroll = 0.0;
-                }
-                (Screen::Create { name }, Some(Field::Name)) => {
-                    let mut length = name.encode_utf16().count();
-                    for character in text.chars().filter(|c| !c.is_control()) {
-                        length += character.len_utf16();
-                        if length > 1000 { break; }
-                        name.push(character);
-                    }
-                }
-                (Screen::Edit { name, .. }, Some(Field::Name)) => {
-                    name.extend(text.chars().filter(|c| !c.is_control()))
-                }
-                (Screen::Edit { description, .. }, Some(Field::Description)) => {
-                    description.extend(text.chars().filter(|c| !c.is_control() || *c == '\n'))
-                }
-                _ => {}
-            },
-            UiInput::KeyBackspace => match (&mut self.screen, self.focus) {
-                (Screen::Library, Some(Field::Search)) => {
-                    self.search.pop();
-                    self.scroll = 0.0;
-                }
-                (Screen::Edit { name, .. } | Screen::Create { name }, Some(Field::Name)) => {
-                    name.pop();
-                }
-                (Screen::Edit { description, .. }, Some(Field::Description)) => {
-                    description.pop();
-                }
-                _ => {}
-            },
             UiInput::Scroll { amount } => {
                 let s = self.ui.scale;
                 if matches!(self.screen, Screen::Library)
@@ -1255,6 +1370,7 @@ impl SchematicsDialog {
         metrics: &impl TextMetrics,
         render_preview: &mut impl FnMut(&Schematic, &mut DrawList, Bounds),
     ) {
+        self.prepare_text(metrics);
         list.z = Layer::MAX + 1.0;
         let title = match &self.screen {
             Screen::Library => bundle.resolve("@schematics").to_string(),
@@ -1291,28 +1407,9 @@ impl SchematicsDialog {
                     icon_code("zoom").unwrap(),
                     [32.0 * s, self.ui.height - 86.0 * s],
                 );
-                self.ui.field(
-                    list,
-                    self.search_bounds(),
-                    &self.search,
-                    self.focus == Some(Field::Search),
-                    false,
-                    styles,
-                );
-                if self.search.is_empty() {
-                    list.color = Color::GRAY;
-                    list.text(
-                        bundle.resolve("@schematic.search"),
-                        [
-                            self.search_bounds().x + 6.0 * s,
-                            self.search_bounds().y + 24.0 * s,
-                        ],
-                        s,
-                        0.0,
-                        align::LEFT,
-                        FontKind::Default,
-                    );
-                }
+                let editor = self.search_editor.as_mut().unwrap();
+                editor.message_text = Some(bundle.resolve("@schematic.search").to_owned());
+                editor.draw(list, metrics, 1.0);
                 list.color = WHITE;
                 list.text(
                     bundle.resolve("@schematic.tags"),
@@ -1396,12 +1493,10 @@ impl SchematicsDialog {
                 metrics,
                 render_preview,
             ),
-            Screen::Edit {
-                name, description, ..
-            } => {
-                for (field, key, value, multiline) in [
-                    (Field::Name, "@name", name, false),
-                    (Field::Description, "@editor.description", description, true),
+            Screen::Edit { .. } => {
+                for (key, multiline) in [
+                    ("@name", false),
+                    ("@editor.description", true),
                 ] {
                     let bounds = self.edit_field(multiline);
                     list.color = WHITE;
@@ -1413,14 +1508,11 @@ impl SchematicsDialog {
                         align::RIGHT,
                         FontKind::Default,
                     );
-                    self.ui.field(
-                        list,
-                        bounds,
-                        value,
-                        self.focus == Some(field),
-                        multiline,
-                        styles,
-                    );
+                    if multiline {
+                        self.description_editor.as_mut().unwrap().draw(list, metrics, 1.0);
+                    } else {
+                        self.name_editor.as_mut().unwrap().draw(list, metrics, 1.0);
+                    }
                 }
                 let bounds = self.edit_field(false);
                 list.color = WHITE;
@@ -1433,12 +1525,12 @@ impl SchematicsDialog {
                     FontKind::Default,
                 );
             }
-            Screen::Create { name } => {
+            Screen::Create { .. } => {
                 let bounds = self.capture_field();
                 list.color = WHITE;
                 list.text(bundle.resolve("@name"), [self.ui.width / 2.0, bounds.y + bounds.height + 18.0 * s],
                     s, 0.0, align::CENTER, FontKind::Default);
-                self.ui.field(list, bounds, name, self.focus == Some(Field::Name), false, styles);
+                self.name_editor.as_mut().unwrap().draw(list, metrics, 1.0);
             }
             Screen::ReplaceCaptured => {
                 list.color = Color::LIGHT_GRAY;

@@ -1,0 +1,6 @@
+[12-07-2026 18:16:32] Server loaded. Type 'help' for help.
+[12-07-2026 18:16:32] port: 16572
+[12-07-2026 18:16:33] Map loaded; server opened.
+[12-07-2026 18:16:33] {"ready":true}
+[12-07-2026 18:16:33] {"sent":true,"packetCount":10,"targetHasConnected":true,"capturedConnections":1,"packetIdentity":[true]}
+[12-07-2026 18:16:33] Shutting down server.

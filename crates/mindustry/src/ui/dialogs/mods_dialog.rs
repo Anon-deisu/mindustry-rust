@@ -1,8 +1,9 @@
 // Source: core/src/mindustry/ui/dialogs/ModsDialog.java
-use super::network_widgets::{DialogFrame, append_text};
+use super::network_widgets::DialogFrame;
 use crate::{
     arc::{
         settings::Settings,
+        scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
         util::strings::{check_newer_semver, strip_colors},
     },
     core::Version,
@@ -10,8 +11,9 @@ use crate::{
     modding::{LoadedMod, ModListing, ModState, Mods},
     ui::{
         Bundle, Styles, UiInput,
-        element::{Bounds, WHITE, rgba},
+        element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::icon_code,
+        menu_builder::MenuAssetSource,
     },
 };
 use std::{
@@ -64,6 +66,11 @@ enum Popup {
     Remove(String),
     Reload,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Search,
+    Repo,
+}
 pub struct ModsDialog {
     pub shown: bool,
     pub mobile: bool,
@@ -82,7 +89,11 @@ pub struct ModsDialog {
     mod_to_listing: BTreeMap<String, ModListing>,
     with_updates: BTreeMap<String, AvailableUpdate>,
     search: String,
-    focused: bool,
+    focused: Option<Field>,
+    search_editor: Option<TextField>,
+    repo_editor: Option<TextField>,
+    field_style: TextFieldStyle,
+    text_commands: Vec<TextFieldCommand>,
     scroll: f32,
     detail_scroll: f32,
     popup: Option<Popup>,
@@ -108,7 +119,11 @@ impl Default for ModsDialog {
             mod_to_listing: BTreeMap::new(),
             with_updates: BTreeMap::new(),
             search: String::new(),
-            focused: false,
+            focused: None,
+            search_editor: None,
+            repo_editor: None,
+            field_style: TextFieldStyle::default(),
+            text_commands: Vec::new(),
             scroll: 0.0,
             detail_scroll: 0.0,
             popup: None,
@@ -117,6 +132,96 @@ impl Default for ModsDialog {
     }
 }
 impl ModsDialog {
+    pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
+        self.field_style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.frame.scale);
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        if !self.shown || self.busy { return None; }
+        let editor = match (&self.popup, self.focused) {
+            (None, Some(Field::Search)) => self.search_editor.as_ref(),
+            (Some(Popup::Github(_)), Some(Field::Repo)) => self.repo_editor.as_ref(),
+            _ => None,
+        };
+        editor.filter(|editor| editor.focused()).map(TextField::instance_id)
+    }
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        for editor in [&mut self.search_editor, &mut self.repo_editor].into_iter().flatten() {
+            editor.cancel_native_repeat(field_id);
+        }
+    }
+    pub fn take_text_commands(&mut self) -> Vec<TextFieldCommand> {
+        std::mem::take(&mut self.text_commands)
+    }
+    fn prepare_text(&mut self, bundle: &Bundle, metrics: &impl TextMetrics) {
+        let search_bounds = self.search_bounds();
+        let repo_bounds = self.frame.center(400.0, 54.0);
+        if self.popup.is_none() {
+            let editor = self.search_editor.get_or_insert_with(|| TextField::new(&self.search, metrics));
+            editor.message_text = Some(bundle.resolve("@search").into());
+            editor.bounds = search_bounds;
+        }
+        if let Some(Popup::Github(repo)) = &self.popup {
+            let editor = self.repo_editor.get_or_insert_with(|| {
+                let mut editor = TextField::new(repo, metrics);
+                editor.max_length = 64;
+                editor.set_cursor_position(repo.encode_utf16().count());
+                editor
+            });
+            editor.bounds = repo_bounds;
+        } else {
+            self.repo_editor = None;
+        }
+        let active = self.shown && !self.busy;
+        for (field, editor) in [(Field::Search, &mut self.search_editor), (Field::Repo, &mut self.repo_editor)] {
+            if let Some(editor) = editor {
+                editor.style = self.field_style.clone();
+                editor.scale = self.frame.scale;
+                editor.disabled = self.busy;
+                let visible = match field {
+                    Field::Search => self.popup.is_none(),
+                    Field::Repo => matches!(self.popup, Some(Popup::Github(_))),
+                };
+                editor.set_focused(active && visible && self.focused == Some(field));
+                editor.prepare(metrics);
+                editor.input(&UiInput::PointerMoved { x: self.frame.pointer[0], y: self.frame.pointer[1] }, metrics);
+            }
+        }
+    }
+    fn input_text(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> bool {
+        if self.busy { return false; }
+        let (field, editor) = match self.popup {
+            None => (Field::Search, self.search_editor.as_mut().unwrap()),
+            Some(Popup::Github(_)) => (Field::Repo, self.repo_editor.as_mut().unwrap()),
+            _ => return false,
+        };
+        if matches!(event, UiInput::PointerDown) {
+            self.focused = editor.bounds.contains(self.frame.pointer[0], self.frame.pointer[1]).then_some(field);
+            editor.set_focused(self.focused == Some(field));
+        }
+        let response = editor.input(event, metrics);
+        if response.changed {
+            let value = editor.text().unwrap();
+            match field {
+                Field::Search => { self.search = value; self.scroll = 0.0; }
+                Field::Repo => {
+                    let Some(Popup::Github(repo)) = &mut self.popup else { unreachable!() };
+                    *repo = value;
+                }
+            }
+        }
+        for command in response.commands {
+            match command {
+                TextFieldCommand::Typed(_) => {}
+                TextFieldCommand::TraverseFocus { .. } => {
+                    self.focused = None;
+                    editor.set_focused(false);
+                    self.text_commands.push(TextFieldCommand::OnscreenKeyboard(false));
+                }
+                command => self.text_commands.push(command),
+            }
+        }
+        response.handled
+    }
     pub fn sync(&mut self, mods: &Mods, settings: &Settings, version: &Version) {
         self.directory = mods.directory.clone();
         self.requires_reload = mods.requires_reload();
@@ -139,6 +244,9 @@ impl ModsDialog {
     pub fn show(&mut self) {
         self.shown = true;
         self.search.clear();
+        self.search_editor = None;
+        self.repo_editor = None;
+        self.focused = None;
         self.error = None;
         self.with_updates.clear();
         // refreshModUpdates captures its repository map when the request starts.
@@ -210,6 +318,8 @@ impl ModsDialog {
         self.busy = false;
         self.progress = None;
         self.popup = None;
+        self.repo_editor = None;
+        self.focused = None;
         self.error = None;
         self.sync(mods, settings, version);
     }
@@ -539,6 +649,7 @@ impl ModsDialog {
         buttons
     }
     fn close(&mut self) -> Vec<ModsCommand> {
+        self.focused = None;
         if self.requires_reload {
             if self.capabilities.reload {
                 self.shown = false;
@@ -554,9 +665,9 @@ impl ModsDialog {
     fn activate(&mut self, id: usize) -> Vec<ModsCommand> {
         match id {
             0 => return self.close(),
-            1 => self.popup = Some(Popup::Import),
+            1 => { self.popup = Some(Popup::Import); self.focused = None; }
             2 => return vec![ModsCommand::Browse],
-            3 => self.focused = true,
+            3 => self.focused = Some(Field::Search),
             4 => {
                 if self.rows.iter().any(|row| row.failed) {
                     self.busy = true;
@@ -575,16 +686,22 @@ impl ModsDialog {
                         .collect(),
                 )];
             }
-            20 => self.popup = None,
+            20 => { self.popup = None; self.repo_editor = None; self.focused = None; }
             21 => {
                 self.popup = None;
                 return vec![ModsCommand::ImportFiles];
             }
-            22 => self.popup = Some(Popup::Github(self.last_repo.clone())),
+            22 => {
+                self.popup = Some(Popup::Github(self.last_repo.clone()));
+                self.repo_editor = None;
+                self.focused = Some(Field::Repo);
+            }
             23 => {
                 let Some(Popup::Github(value)) = self.popup.take() else {
                     unreachable!()
                 };
+                self.repo_editor = None;
+                self.focused = None;
                 let text = value.trim().replace(' ', "");
                 let repo = text
                     .strip_prefix("https://github.com/")
@@ -659,7 +776,16 @@ impl ModsDialog {
         }
         Vec::new()
     }
-    pub fn input(&mut self, event: UiInput, _bundle: &Bundle) -> Vec<ModsCommand> {
+    pub fn input(&mut self, event: UiInput, bundle: &Bundle, metrics: &impl TextMetrics) -> Vec<ModsCommand> {
+        if let UiInput::PointerMoved { x, y } = &event { self.frame.pointer = [*x, *y]; }
+        self.prepare_text(bundle, metrics);
+        if !matches!(event, UiInput::KeyEscape | UiInput::KeyEnter
+            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }))
+            && self.input_text(&event, metrics)
+        {
+            self.frame.pressed = None;
+            return Vec::new();
+        }
         match event {
             UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
             UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons()),
@@ -674,32 +800,18 @@ impl ModsDialog {
                 }
             }
             UiInput::KeyEscape if !self.busy => {
+                self.repo_editor = None;
+                self.focused = None;
                 if self.popup.take().is_none() {
                     return self.close();
                 }
             }
-            UiInput::KeyEnter if !self.busy => {
+            UiInput::KeyEnter | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }) if !self.busy => {
                 if matches!(&self.popup,Some(Popup::Github(text)) if !text.is_empty()) {
                     return self.activate(23);
                 }
                 if matches!(self.popup, Some(Popup::Remove(_))) {
                     return self.activate(25);
-                }
-            }
-            UiInput::Text(text) if !self.busy => {
-                if let Some(Popup::Github(repo)) = &mut self.popup {
-                    append_text(repo, &text, 64);
-                } else if self.popup.is_none() && self.focused {
-                    append_text(&mut self.search, &text, 100);
-                    self.scroll = 0.0;
-                }
-            }
-            UiInput::KeyBackspace if !self.busy => {
-                if let Some(Popup::Github(repo)) = &mut self.popup {
-                    repo.pop();
-                } else if self.popup.is_none() && self.focused {
-                    self.search.pop();
-                    self.scroll = 0.0;
                 }
             }
             UiInput::Scroll { amount } => {
@@ -825,13 +937,6 @@ impl ModsDialog {
                 );
             }
             Popup::Github(repo) => {
-                self.frame.field(
-                    list,
-                    self.frame.center(400.0, 54.0),
-                    repo,
-                    true,
-                    !repo.is_empty(),
-                );
                 self.frame.button(
                     list,
                     bundle,
@@ -996,10 +1101,14 @@ impl ModsDialog {
             );
         }
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+    pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl TextMetrics) {
+        self.prepare_text(bundle, metrics);
         self.frame.background(list, bundle, styles, "@mods");
         if let Some(popup) = &self.popup {
             self.draw_popup(list, bundle, styles, popup);
+            if matches!(popup, Popup::Github(_)) {
+                self.repo_editor.as_mut().unwrap().draw(list, metrics, 1.0);
+            }
         } else {
             let p = self.pane();
             let s = self.frame.scale;
@@ -1029,17 +1138,7 @@ impl ModsDialog {
                 "@mods.browser",
                 self.capabilities.browser && !self.busy,
             );
-            self.frame.field(
-                list,
-                self.search_bounds(),
-                if self.search.is_empty() {
-                    bundle.resolve("@search")
-                } else {
-                    &self.search
-                },
-                self.focused,
-                true,
-            );
+            self.search_editor.as_mut().unwrap().draw(list, metrics, 1.0);
             list.push_clip(p.rect());
             let cards = self.cards();
             let mut disabled = false;

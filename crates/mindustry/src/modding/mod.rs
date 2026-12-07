@@ -42,6 +42,8 @@ pub mod script_host;
 
 mod console_build_classes;
 pub mod console_event_host;
+pub mod console_menu_host;
+mod console_menu_outgoing;
 mod console_event_objects;
 
 mod console_item_seq_host;

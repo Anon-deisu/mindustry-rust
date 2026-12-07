@@ -1,0 +1,34 @@
+﻿(()=>{
+const s=globalThis.__native130Menus={ids:{},order:[],observed:{}};
+Events.on(EventType.MenuOptionChooseEvent,e=>{
+ s.order.push('menu:event');
+ s.menuPlayer=e.player;
+ s.observed.menuEvent={id:e.menuId,option:e.option};
+});
+Events.on(EventType.TextInputEvent,e=>{
+ s.order.push('text:event');
+ s.textPlayer=e.player;
+ s.observed.textEvent={id:e.textInputId,text:e.text};
+});
+Events.on(EventType.MenuBuilderOptionChooseEvent,e=>{
+ s.order.push('builder:event');
+ s.builderPlayer=e.player;
+ s.builderResult=e.result;
+ s.observed.builderEvent={id:e.menuId,token:e.result.token,result:e.result.result,values:e.result.values.size};
+ e.result.result='from-event130';
+});
+s.ids.menu=Menus.registerMenu((player,option)=>{
+ s.order.push('menu:callback');
+ s.observed.menuCallback={samePlayer:player===s.menuPlayer,eventBeforeCallback:s.order[s.order.length-2]==='menu:event',idMatches:s.observed.menuEvent.id===s.ids.menu,optionMatches:option===s.observed.menuEvent.option,option};
+ s.ids.reentrantMenu=Menus.registerMenu((p,o)=>{s.order.push('menu:reentrant');s.observed.reentrant={samePlayer:p===s.menuPlayer,option:o};});
+});
+s.ids.text=Menus.registerTextInput((player,text)=>{
+ s.order.push('text:callback');
+ s.observed.textCallback={samePlayer:player===s.textPlayer,sameConnectionPlayer:player===s.menuPlayer,eventBeforeCallback:s.order[s.order.length-2]==='text:event',idMatches:s.observed.textEvent.id===s.ids.text,textMatches:text===s.observed.textEvent.text,text};
+});
+s.ids.builder=Menus.registerMenuBuilder((player,result)=>{
+ s.order.push('builder:callback');
+ s.observed.builderCallback={samePlayer:player===s.builderPlayer,sameConnectionPlayer:player===s.menuPlayer,sameResult:result===s.builderResult,eventBeforeCallback:s.order[s.order.length-2]==='builder:event',idMatches:s.observed.builderEvent.id===s.ids.builder,sharedMutation:result.result==='from-event130',token:result.token,result:result.result,values:result.values.size};
+});
+return JSON.stringify({ready:true,ids:s.ids});
+})()

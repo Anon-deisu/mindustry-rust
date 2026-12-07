@@ -1,10 +1,11 @@
 // Source: core/src/mindustry/ui/fragments/ChatFragment.java
 use crate::{
+    arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
     graphics::draw::{DrawList, FontKind, align},
     ui::{
         Bundle, Styles, UiInput,
-        dialogs::network_widgets::append_text,
-        element::{TextMetrics, WHITE, rgba},
+        element::{Bounds, TextMetrics, WHITE, rgba},
+        menu_builder::MenuAssetSource,
         fonts::{ContentIcons, icon_code},
         format::format_icons,
     },
@@ -47,7 +48,11 @@ pub struct ChatFragment {
     pub mobile: bool,
     pub admin: bool,
     pub opacity: f32,
+    /// UTF-8 view for existing chat consumers; editing state lives in the field.
     pub input_text: String,
+    field: TextField,
+    replace_field_text: bool,
+    text_commands: Vec<TextFieldCommand>,
     pub mode: ChatMode,
     pub error: Option<String>,
     messages: Vec<String>,
@@ -71,6 +76,9 @@ impl Default for ChatFragment {
             admin: false,
             opacity: 1.0,
             input_text: String::new(),
+            field: TextField::default(),
+            replace_field_text: true,
+            text_commands: Vec::new(),
             mode: ChatMode::Normal,
             error: None,
             messages: Vec::new(),
@@ -87,6 +95,43 @@ impl Default for ChatFragment {
     }
 }
 impl ChatFragment {
+    pub fn take_text_commands(&mut self) -> Vec<TextFieldCommand> {
+        std::mem::take(&mut self.text_commands)
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        (self.shown && self.network_active && self.hud_shown && self.field.focused())
+            .then(|| self.field.instance_id())
+    }
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        self.field.cancel_native_repeat(field_id);
+    }
+    pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
+        self.field.style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.scale);
+        self.field.style.background = None;
+        self.field.style.font_color = WHITE;
+    }
+    pub fn prepare(&mut self, metrics: &impl TextMetrics) {
+        self.field.scale = self.scale;
+        self.field.mobile = self.mobile;
+        self.field.max_length = 150;
+        self.field.focus_traversal = false;
+        if self.replace_field_text {
+            self.field.set_text(&self.input_text, metrics);
+            self.field.set_cursor_position(self.field.text_utf16().len());
+            self.replace_field_text = false;
+        }
+        let s = self.scale;
+        let bottom = if self.mobile { 105.0 * s } else { 4.0 * s };
+        let left = 12.0 * s + metrics.width(">", FontKind::Default, s);
+        let right = self.viewport[0] - if self.mobile { 236.0 * s } else { 4.0 * s };
+        self.field.set_bounds(Bounds::new(left, bottom, right - left, 28.0 * s), metrics);
+        self.field.prepare(metrics);
+    }
+    fn reset_field_text(&mut self) {
+        // History, mode changes and clearChatInput reset the cursor to the end.
+        // Apply through TextField once its actual font metrics are available.
+        self.replace_field_text = true;
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.viewport = [width, height];
         self.scale = scale;
@@ -130,6 +175,7 @@ impl ChatFragment {
             return;
         }
         self.shown = true;
+        self.field.set_focused(true);
         self.error = None;
     }
     pub fn toggle(&mut self) {
@@ -141,6 +187,7 @@ impl ChatFragment {
     }
     pub fn hide(&mut self) {
         self.shown = false;
+        self.field.set_focused(false);
         self.send_delay = None;
         self.clear_input();
     }
@@ -148,6 +195,7 @@ impl ChatFragment {
         self.history_pos = 0;
         self.history[0].clear();
         self.input_text = self.mode.normalized_prefix().into();
+        self.reset_field_text();
     }
     pub fn next_mode(&mut self) {
         let previous = self.mode;
@@ -160,6 +208,7 @@ impl ChatFragment {
             Some(rest) => format!("{}{rest}", self.mode.normalized_prefix()),
             None => self.mode.normalized_prefix().into(),
         };
+        self.reset_field_text();
     }
     pub fn history_previous(&mut self) {
         if self.history_pos + 1 < self.history.len() {
@@ -172,6 +221,7 @@ impl ChatFragment {
                 self.mode.normalized_prefix(),
                 self.history[self.history_pos]
             );
+            self.reset_field_text();
         }
     }
     pub fn history_next(&mut self) {
@@ -182,22 +232,43 @@ impl ChatFragment {
                 self.mode.normalized_prefix(),
                 self.history[self.history_pos]
             );
+            self.reset_field_text();
         }
     }
-    fn type_text(&mut self, text: &str) {
-        for ch in text.chars() {
-            append_text(&mut self.input_text, &ch.to_string(), 150);
-            if ch == ':' && self.input_text.ends_with(':') {
-                let end = self.input_text.len() - 1;
-                if let Some(start) = self.input_text[..end].rfind(':') {
-                    let name = &self.input_text[start + 1..end];
-                    let icon = self.icons.unicode(name).or_else(|| icon_code(name));
-                    if let Some(icon) = icon {
-                        self.input_text.replace_range(start.., &icon.to_string());
-                    }
-                }
+    fn handle_type(&mut self, character: u16, metrics: &impl TextMetrics) {
+        if character != b':' as u16 {
+            return;
+        }
+        let cursor = self.field.cursor_position();
+        // Match String.lastIndexOf(':', cursor - 2), using Java UTF-16 offsets.
+        if cursor < 2 {
+            return;
+        }
+        let text = self.field.text_utf16();
+        if let Some(start) = text[..cursor - 1].iter().rposition(|&c| c == b':' as u16) {
+            let name = String::from_utf16_lossy(&text[start + 1..cursor - 1]);
+            if let Some(icon) = self.icons.unicode(&name).or_else(|| icon_code(&name)) {
+                let mut replacement = text[..start].to_vec();
+                let mut code = [0; 2];
+                let icon = icon.encode_utf16(&mut code);
+                replacement.extend_from_slice(icon);
+                replacement.extend_from_slice(&text[cursor..]);
+                let cursor = start + icon.len();
+                self.field.set_text_utf16(&replacement, metrics);
+                self.field.set_cursor_position(cursor);
             }
         }
+    }
+    fn edit_field(&mut self, event: &UiInput, metrics: &impl TextMetrics) {
+        let response = self.field.input(event, metrics);
+        for command in response.commands {
+            match command {
+                TextFieldCommand::Typed(character) => self.handle_type(character, metrics),
+                TextFieldCommand::TraverseFocus { .. } => self.next_mode(),
+                command => self.text_commands.push(command),
+            }
+        }
+        self.input_text = String::from_utf16_lossy(self.field.text_utf16());
     }
     fn ping(&self, message: &str) -> Option<ChatCommand> {
         let (x, rest) = message.split_once(',')?;
@@ -243,23 +314,25 @@ impl ChatFragment {
             if *delay <= 0.0 {
                 self.send_delay = None;
                 self.shown = false;
+                self.field.set_focused(false);
                 self.scroll_pos = 0;
                 return self.send_message();
             }
         }
         Vec::new()
     }
-    pub fn input(&mut self, event: UiInput, _bundle: &Bundle) -> Vec<ChatCommand> {
+    pub fn input(&mut self, event: UiInput, _bundle: &Bundle, metrics: &impl TextMetrics) -> Vec<ChatCommand> {
+        self.prepare(metrics);
         match event {
-            UiInput::KeyEnter => self.toggle(),
+            UiInput::KeyEnter | UiInput::KeyShiftEnter
+            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }) => self.toggle(),
             UiInput::KeyEscape if self.shown => self.hide(),
-            UiInput::Text(text) if self.shown && self.send_delay.is_none() => self.type_text(&text),
-            UiInput::KeyBackspace if self.shown && self.send_delay.is_none() => {
-                self.input_text.pop();
-            }
-            UiInput::KeyUp if self.shown => self.history_previous(),
-            UiInput::KeyDown if self.shown => self.history_next(),
-            UiInput::KeyTab if self.shown => self.next_mode(),
+            UiInput::KeyUp
+            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Up, .. }) if self.shown => self.history_previous(),
+            UiInput::KeyDown
+            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Down, .. }) if self.shown => self.history_next(),
+            UiInput::KeyTab
+            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Tab, .. }) if self.shown => self.next_mode(),
             UiInput::Scroll { amount } if self.shown => {
                 // Chat uses the polled wheel axis, opposite the Arc scene scroll event.
                 self.scroll_pos = (self.scroll_pos as f32 - amount).clamp(
@@ -267,13 +340,28 @@ impl ChatFragment {
                     self.messages.len().saturating_sub(MESSAGES_SHOWN) as f32,
                 ) as usize;
             }
+            UiInput::Text(text) if self.shown && self.send_delay.is_none() => {
+                // typed listeners run after each inserted character, not after
+                // a batch: closing :icon: must not consume following text.
+                for character in text.chars() {
+                    self.edit_field(&UiInput::Text(character.to_string()), metrics);
+                }
+            }
+            UiInput::TextField(TextFieldInput::ImeCommit(text)) if self.shown && self.send_delay.is_none() => {
+                for character in text.chars() {
+                    self.edit_field(&UiInput::Text(character.to_string()), metrics);
+                }
+                self.edit_field(&UiInput::TextField(TextFieldInput::ImeCancel), metrics);
+            }
+            event if self.shown && self.send_delay.is_none() => self.edit_field(&event, metrics),
             _ => {}
         }
+        self.prepare(metrics);
         Vec::new()
     }
     /// GlyphLayout heights must come from the same fonts that render DrawList.
     pub fn draw(
-        &self,
+        &mut self,
         list: &mut DrawList,
         _bundle: &Bundle,
         _styles: &Styles,
@@ -282,6 +370,7 @@ impl ChatFragment {
         if !self.network_active || !self.hud_shown {
             return;
         }
+        self.prepare(metrics);
         let s = self.scale;
         let bottom = if self.mobile { 105.0 * s } else { 4.0 * s };
         let width = (self.viewport[0] / 1.5).min(700.0 * s);
@@ -295,13 +384,14 @@ impl ChatFragment {
             );
             list.color = WHITE;
             list.text(
-                format!("> {}", self.input_text),
+                ">",
                 [8.0 * s, bottom + 14.0 * s],
                 s,
                 0.0,
                 align::LEFT,
                 FontKind::Default,
             );
+            self.field.draw(list, metrics, 1.0);
         }
         let mut y = 4.0 * s + 50.0 * s + bottom;
         for (position, message) in self

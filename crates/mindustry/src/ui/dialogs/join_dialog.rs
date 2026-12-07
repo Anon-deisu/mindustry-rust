@@ -1,8 +1,9 @@
 // Source: core/src/mindustry/ui/dialogs/JoinDialog.java
-use super::network_widgets::{DialogFrame, append_text};
+use super::network_widgets::DialogFrame;
 use crate::{
     arc::{
         graphics::Color,
+        scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
         settings::{SettingValue, Settings},
         util::strings::strip_colors,
     },
@@ -11,7 +12,8 @@ use crate::{
     net::{Host, host::HostRef, server_group::ServerGroup},
     ui::{
         Bundle, Styles, UiInput,
-        element::{Bounds, WHITE, rgba},
+        element::{Bounds, TextMetrics, WHITE, rgba},
+        menu_builder::MenuAssetSource,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -158,6 +160,11 @@ pub struct JoinDialog {
     address_draft: String,
     reconnect_generation: u64,
     reconnect_elapsed: f32,
+    name_editor: Option<TextField>,
+    search_editor: Option<TextField>,
+    address_editor: Option<TextField>,
+    field_style: TextFieldStyle,
+    text_commands: Vec<TextFieldCommand>,
 }
 impl Default for JoinDialog {
     fn default() -> Self {
@@ -191,12 +198,137 @@ impl Default for JoinDialog {
             address_draft: String::new(),
             reconnect_generation: 0,
             reconnect_elapsed: 0.0,
+            name_editor: None,
+            search_editor: None,
+            address_editor: None,
+            field_style: TextFieldStyle::default(),
+            text_commands: Vec::new(),
         }
     }
 }
 impl JoinDialog {
+    pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
+        self.field_style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.frame.scale);
+    }
+    pub fn take_text_commands(&mut self) -> Vec<TextFieldCommand> {
+        std::mem::take(&mut self.text_commands)
+    }
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        for editor in [&mut self.name_editor, &mut self.search_editor, &mut self.address_editor].into_iter().flatten() {
+            editor.cancel_native_repeat(field_id);
+        }
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        if !self.shown || self.connecting { return None; }
+        let editor = match &self.popup {
+            Some(Popup::Address { .. }) => self.address_editor.as_ref(),
+            Some(_) => None,
+            None if self.focused == 1 => self.name_editor.as_ref(),
+            None if self.focused == 15 && self.community_enabled && !self.collapsed[2] => self.search_editor.as_ref(),
+            None => None,
+        };
+        editor.filter(|editor| editor.focused()).map(TextField::instance_id)
+    }
+    fn prepare_text(&mut self, bundle: &Bundle, metrics: &impl TextMetrics) {
+        let name_bounds = self.name_field();
+        let address_bounds = self.frame.center(320.0, 54.0);
+        let search_bounds = self.rows().0.into_iter()
+            .find(|row| matches!(row.kind, RowKind::Search)).map(|row| row.bounds);
+        if self.popup.is_none() {
+            let name = self.name_editor.get_or_insert_with(|| {
+                let mut editor = TextField::new(&self.name, metrics);
+                editor.max_length = 40; // Vars.maxNameLength
+                editor.set_cursor_position(self.name.encode_utf16().count());
+                editor
+            });
+            name.set_bounds(name_bounds, metrics);
+            if let Some(bounds) = search_bounds {
+                let search = self.search_editor.get_or_insert_with(|| TextField::new(&self.search, metrics));
+                search.set_bounds(bounds, metrics);
+                search.message_text = Some(bundle.resolve("@search").to_owned());
+            }
+        }
+        if let Some(Popup::Address { value, .. }) = &self.popup {
+            let address = self.address_editor.get_or_insert_with(|| {
+                let mut editor = TextField::new(value, metrics);
+                editor.max_length = 100;
+                editor.set_cursor_position(value.encode_utf16().count());
+                editor
+            });
+            address.set_bounds(address_bounds, metrics);
+        } else {
+            self.address_editor = None;
+        }
+        let active = self.shown && !self.connecting;
+        for (id, editor) in [(1, &mut self.name_editor), (15, &mut self.search_editor), (22, &mut self.address_editor)] {
+            if let Some(editor) = editor {
+                editor.style = self.field_style.clone();
+                editor.scale = self.frame.scale;
+                editor.mobile = self.mobile;
+                editor.set_focused(active && match &self.popup {
+                    Some(Popup::Address { .. }) => id == 22,
+                    Some(_) => false,
+                    None => id == self.focused && (id != 15 || search_bounds.is_some()),
+                });
+                editor.prepare(metrics);
+                editor.input(&UiInput::PointerMoved { x: self.frame.pointer[0], y: self.frame.pointer[1] }, metrics);
+            }
+        }
+    }
+    fn input_text(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> (bool, Vec<JoinCommand>) {
+        if !self.shown || self.connecting { return (false, Vec::new()); }
+        let (id, editor) = match &self.popup {
+            Some(Popup::Address { .. }) => (22, self.address_editor.as_mut()),
+            Some(_) => return (false, Vec::new()),
+            None if self.focused == 1 => (1, self.name_editor.as_mut()),
+            None if self.focused == 15 && self.community_enabled && !self.collapsed[2] => (15, self.search_editor.as_mut()),
+            None => return (false, Vec::new()),
+        };
+        let editor = editor.unwrap();
+        let response = editor.input(event, metrics);
+        let text = response.changed.then(|| editor.text().unwrap());
+        let mut commands = Vec::new();
+        if let Some(text) = text {
+            match id {
+                1 => {
+                    self.name = text;
+                    commands.push(JoinCommand::Name(self.name.clone()));
+                }
+                15 => {
+                    // The TextField retains typed case and spacing; only the
+                    // serverSearch query receives Java's changed callback.
+                    self.search = text.trim_matches(|ch| ch <= '\u{20}')
+                        .split(' ').filter(|part| !part.is_empty()).collect::<Vec<_>>()
+                        .join(" ").to_lowercase();
+                }
+                22 => {
+                    let Some(Popup::Address { value, .. }) = &mut self.popup else { unreachable!() };
+                    *value = text;
+                    self.address_draft = value.clone();
+                    commands.push(JoinCommand::AddressDraft(value.clone()));
+                }
+                _ => unreachable!(),
+            }
+        }
+        for command in response.commands {
+            match command {
+                TextFieldCommand::Typed(_) => {},
+                TextFieldCommand::TraverseFocus { .. } => {
+                    // Only these TextFields participate in this dialog's
+                    // traversal; address is the only field in its popup.
+                    if self.popup.is_none() && self.community_enabled && !self.collapsed[2] {
+                        self.focused = if id == 1 { 15 } else { 1 };
+                    }
+                }
+                command => self.text_commands.push(command),
+            }
+        }
+        (response.handled, commands)
+    }
     pub fn load(&mut self, settings: &Settings, version: &Version) {
         self.name = settings.get_string_or("name", "").into();
+        self.name_editor = None;
+        self.address_editor = None;
         self.color = Color::rgba8888(settings.get_int_or("color-0", -1) as u32);
         self.version = version.clone();
         self.steam = version.is_steam;
@@ -221,6 +353,8 @@ impl JoinDialog {
             .collect();
     }
     pub fn show(&mut self) {
+        self.name_editor = None;
+        self.search_editor = None;
         self.shown = true;
         self.scroll = 0.0;
         self.error = None;
@@ -916,66 +1050,51 @@ impl JoinDialog {
         }
         Vec::new()
     }
-    pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<JoinCommand> {
+    pub fn input(&mut self, event: UiInput, bundle: &Bundle, metrics: &impl TextMetrics) -> Vec<JoinCommand> {
+        if let UiInput::PointerMoved { x, y } = &event {
+            self.frame.pointer = [*x, *y];
+        }
+        if matches!(event, UiInput::PointerDown) && self.popup.is_none() && !self.connecting {
+            if let Some(id @ (1 | 15)) = self.frame.hits(self.buttons()) {
+                self.focused = id;
+            }
+        }
+        self.prepare_text(bundle, metrics);
+        let enter = matches!(event, UiInput::KeyEnter | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }));
+        let field_pointer = !matches!(event, UiInput::PointerDown)
+            || matches!(self.frame.hits(self.buttons()), Some(1 | 15 | 22));
+        if !enter && !matches!(event, UiInput::KeyEscape) && field_pointer {
+            let (handled, commands) = self.input_text(&event, metrics);
+            if handled {
+                self.prepare_text(bundle, metrics);
+                return commands;
+            }
+        }
+        let mut commands = Vec::new();
         match event {
-            UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
             UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons()),
             UiInput::PointerUp => {
                 let pressed = self.frame.pressed.take();
-                if let Some(id) = self
-                    .frame
-                    .hits(self.buttons())
-                    .filter(|id| Some(*id) == pressed)
-                {
-                    return self.activate(id, bundle);
+                if let Some(id) = self.frame.hits(self.buttons()).filter(|id| Some(*id) == pressed) {
+                    commands = self.activate(id, bundle);
                 }
             }
             UiInput::KeyEscape => {
                 if self.connecting {
                     self.cancel_reconnect_timer();
-                    return vec![JoinCommand::CancelConnect];
-                }
-                if self.popup.take().is_none() {
+                    commands.push(JoinCommand::CancelConnect);
+                } else if self.popup.take().is_none() {
                     self.shown = false;
                 }
             }
-            UiInput::KeyF5 if self.popup.is_none() && !self.connecting => return self.refresh(),
-            UiInput::KeyEnter => {
+            UiInput::KeyF5 if self.popup.is_none() && !self.connecting => commands = self.refresh(),
+            _ if enter && !self.connecting => {
                 if matches!(&self.popup, Some(Popup::Address { value, .. }) if !value.is_empty() && !self.network_active)
                     || matches!(self.popup, Some(Popup::Delete(_)))
                 {
-                    return self.accept_popup();
-                }
-                if self.focused == 15 && self.popup.is_none() {
-                    return vec![JoinCommand::RefreshCommunity {
-                        generation: self.generation,
-                    }];
-                }
-            }
-            UiInput::Text(text) if !self.connecting => {
-                if let Some(Popup::Address { value, .. }) = &mut self.popup {
-                    append_text(value, &text, 100);
-                    self.address_draft = value.clone();
-                    return vec![JoinCommand::AddressDraft(value.clone())];
-                } else if self.popup.is_none() {
-                    if self.focused == 1 {
-                        append_text(&mut self.name, &text, 40);
-                        return vec![JoinCommand::Name(self.name.clone())];
-                    }
-                    append_text(&mut self.search, &text.to_lowercase(), 100);
-                }
-            }
-            UiInput::KeyBackspace if !self.connecting => {
-                if let Some(Popup::Address { value, .. }) = &mut self.popup {
-                    value.pop();
-                    self.address_draft = value.clone();
-                    return vec![JoinCommand::AddressDraft(value.clone())];
-                } else if self.popup.is_none() {
-                    if self.focused == 1 {
-                        self.name.pop();
-                        return vec![JoinCommand::Name(self.name.clone())];
-                    }
-                    self.search.pop();
+                    commands = self.accept_popup();
+                } else if self.focused == 15 && self.popup.is_none() {
+                    commands.push(JoinCommand::RefreshCommunity { generation: self.generation });
                 }
             }
             UiInput::Scroll { amount } if self.popup.is_none() => {
@@ -984,7 +1103,8 @@ impl JoinDialog {
             }
             _ => {}
         }
-        Vec::new()
+        self.prepare_text(bundle, metrics);
+        commands
     }
     pub fn version_string(&self, host: &Host, bundle: &Bundle) -> String {
         if host.version == -1 {
@@ -1087,18 +1207,13 @@ impl JoinDialog {
         );
         list.pop_clip();
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+    pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl TextMetrics) {
+        self.prepare_text(bundle, metrics);
         self.frame.background(list, bundle, styles, "@joingame");
         if let Some(popup) = &self.popup {
             match popup {
                 Popup::Address { value, .. } => {
-                    self.frame.field(
-                        list,
-                        self.frame.center(320.0, 54.0),
-                        value,
-                        true,
-                        !value.is_empty(),
-                    );
+                    self.address_editor.as_mut().unwrap().draw(list, metrics, 1.0);
                     self.frame.button(
                         list,
                         bundle,
@@ -1192,8 +1307,7 @@ impl JoinDialog {
             "@name",
             Bounds::new(name.x - 64.0 * s, name.y, 60.0 * s, name.height),
         );
-        self.frame
-            .field(list, name, &self.name, self.focused == 1, true);
+        self.name_editor.as_mut().unwrap().draw(list, metrics, 1.0);
         let color = self.color_button();
         list.color = self.color;
         list.rect(color.x, color.y, color.width, color.height);
@@ -1271,17 +1385,7 @@ impl JoinDialog {
                         );
                     }
                 }
-                RowKind::Search => self.frame.field(
-                    list,
-                    b,
-                    if self.search.is_empty() {
-                        bundle.resolve("@search")
-                    } else {
-                        &self.search
-                    },
-                    self.focused == 15,
-                    true,
-                ),
+                RowKind::Search => self.search_editor.as_mut().unwrap().draw(list, metrics, 1.0),
                 RowKind::Local(index) => self.draw_host(list, bundle, &self.local[index].borrow(), b),
                 RowKind::Community(group, host) => {
                     self.draw_host(list, bundle, &self.groups[group].hosts[host].borrow(), b)

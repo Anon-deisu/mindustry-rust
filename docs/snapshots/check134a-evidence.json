@@ -1,0 +1,21 @@
+{
+  "completed_utc": "2026-12-07T11:16:24.101609+00:00",
+  "snapshot": "diagnostic134a-src",
+  "manifest_sha256": "0577204f65b7a1b4d6a8247b3fe3b43a52c722c5cbd142ee6f09c3ed243f5f81",
+  "command": [
+    "C:/Users/yuyu/.cargo/bin/cargo.exe",
+    "check",
+    "--workspace",
+    "--offline",
+    "--locked",
+    "--message-format=json",
+    "--manifest-path",
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic134a-src\\Cargo.toml"
+  ],
+  "exit_code": 0,
+  "errors": 0,
+  "source_hashes_unchanged_after_step": true,
+  "ran_tests": false,
+  "ran_native": false,
+  "ran_git": false
+}

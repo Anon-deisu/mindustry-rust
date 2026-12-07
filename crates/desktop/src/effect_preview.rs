@@ -112,7 +112,7 @@ impl EffectPreviewGeometry for Renderer {
             }
             // Native full-screen meshes and sorted Draw callbacks submit no
             // BoundsBatch sprite geometry while computing effect preview bounds.
-            Primitive::Caustics { .. } | Primitive::Minimap { .. } => {}
+            Primitive::Caustics { .. } | Primitive::Minimap { .. } | Primitive::EditorMap { .. } => {}
             Primitive::Sprite {
                 region,
                 center,

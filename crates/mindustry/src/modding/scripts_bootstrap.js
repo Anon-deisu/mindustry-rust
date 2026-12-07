@@ -309,6 +309,20 @@ var scriptName = "base.js";
         if (nativeArray) Object.defineProperty(target, Symbol.iterator, {value: function* () {
             for (let index = 0; index < proxy.length; index++) yield global.__hostCall(native, "get", index);
         }});
+        if (className === "mindustry.ui.Menus") {
+            const register = (method, listener) => {
+                const id = global.__registerHostCallback(listener, "get");
+                // Menus listeners receive the original Player and their result.
+                eventCallbacks.get(id).spread = true;
+                try { return global.__hostCall(native, method, id); }
+                catch (error) { eventCallbacks.delete(id); throw error; }
+            };
+            Object.defineProperties(target, {
+                registerMenu: {value: listener => register("__registerMenu", listener)},
+                registerMenuBuilder: {value: listener => register("__registerMenuBuilder", listener)},
+                registerTextInput: {value: listener => register("__registerTextInput", listener)}
+            });
+        }
         if (className === "arc.Events") {
             const subscribe = (nativeMethod, type, listener, method) => {
                 const id = global.__registerHostCallback(listener, method);
@@ -389,7 +403,9 @@ var scriptName = "base.js";
     global.__dispatchHostEvent = function (id, payload) {
         if (!eventCallbacks.has(id)) throw new Error("Unregistered native event callback: " + id);
         const record = eventCallbacks.get(id);
-        return callback(record.value, record.method, payload);
+        return record.spread
+            ? callback(record.value, record.method, payload[0], payload[1])
+            : callback(record.value, record.method, payload);
     };
 
     function installClass(name, ctor, adaptable) {
@@ -467,6 +483,8 @@ var scriptName = "base.js";
     global.Packages = packages;
     for (const [name, className] of [
         ["Vars", "mindustry.Vars"], ["Core", "arc.Core"], ["Units", "mindustry.entities.Units"],
+        ["Menus", "mindustry.ui.Menus"],
+        ["Call", "mindustry.gen.Call"],
         ["Team", "mindustry.game.Team"], ["Groups", "mindustry.gen.Groups"],
         ["ContentType", "mindustry.ctype.ContentType"], ["TechTree", "mindustry.content.TechTree"],
         ["Items", "mindustry.content.Items"], ["Blocks", "mindustry.content.Blocks"],

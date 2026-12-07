@@ -22,6 +22,8 @@ mod mod_catalog_gpu;
 mod logic_gpu;
 #[path = "building_cache_gpu.rs"]
 mod building_cache_gpu;
+#[path = "editor_cache_gpu.rs"]
+mod editor_cache_gpu;
 #[path = "block_shadow_gpu.rs"]
 mod block_shadow_gpu;
 #[path = "block_cache_frame.rs"]
@@ -209,6 +211,7 @@ pub struct Renderer {
     logic_gpu: logic_gpu::LogicGpu,
     marker_vertices: Option<marker_vertices_gpu::MarkerVerticesGpu>,
     building_caches: building_cache_gpu::BuildingCacheGpu,
+    editor_caches: editor_cache_gpu::EditorCacheGpu,
     building_cache_capture: std::cell::RefCell<Option<building_cache_gpu::BuildingCacheCapture>>,
     block_shadows: std::rc::Rc<block_shadow_gpu::BlockShadowGpu>,
     light: crate::light_gpu::LightGpu,
@@ -411,6 +414,7 @@ impl Renderer {
         let construction = crate::construct_gpu::ConstructGpu::new(&gl)?;
         let planets = crate::planet_gpu::PlanetGpu::new(&gl, assets)?;
         let building_caches = building_cache_gpu::BuildingCacheGpu::new(std::rc::Rc::clone(&gl))?;
+        let editor_caches = editor_cache_gpu::EditorCacheGpu::new(gl.clone(), files)?;
         let block_shadows = std::rc::Rc::new(block_shadow_gpu::BlockShadowGpu::new(gl.clone(), files)?);
         let (program, vao, buffer, viewport, mix_uniform, transform_uniform, white) = unsafe {
             let program = gl.create_program()?;
@@ -516,6 +520,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             logic_gpu: logic_gpu::LogicGpu::default(),
             marker_vertices: None,
             building_caches,
+            editor_caches,
             building_cache_capture: std::cell::RefCell::new(None),
             block_shadows,
             light,
@@ -1906,6 +1911,14 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         }
         self.set_command_state(command, &transform);
         match &command.primitive {
+            Primitive::EditorMap { draw, transform: local } => {
+                let mut combined = *local;
+                combined.mul_left(&transform);
+                let mut viewport = [0; 4];
+                unsafe { self.gl.get_parameter_i32_slice(glow::VIEWPORT, &mut viewport); }
+                self.draw_editor_caches(draw, &combined, [viewport[2] as u32, viewport[3] as u32]);
+                self.set_command_state(command, &transform);
+            }
             Primitive::TextureSprite { texture_path, center, size, uv, rotation } => {
                 let texture = self.environment.texture(texture_path);
                 let mut points = rect(center[0] - size[0] / 2.0, center[1] - size[1] / 2.0, size[0], size[1]);

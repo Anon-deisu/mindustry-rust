@@ -1,7 +1,10 @@
 // Source: core/src/mindustry/ui/dialogs/SchematicsDialog.java (tag dialogs)
 use super::schematics_dialog::{SchematicCatalog, SchematicUi};
 use crate::{
-    arc::graphics::Color,
+    arc::{
+        graphics::Color,
+        scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
+    },
     graphics::{
         Pal,
         draw::{DrawList, FontKind, TextureRegion, align},
@@ -10,6 +13,7 @@ use crate::{
         Bundle, Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
+        menu_builder::MenuAssetSource,
     },
 };
 
@@ -127,9 +131,59 @@ pub struct SchematicTags {
     history: Vec<Page>,
     scroll: f32,
     pressed: Option<Hit>,
+    editor: Option<TextField>,
+    field_style: TextFieldStyle,
+    text_commands: Vec<TextFieldCommand>,
 }
 
 impl SchematicTags {
+    pub(super) fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource, scale: f32) {
+        self.field_style = TextFieldStyle::from_style(styles.get("defaultField"), assets, scale);
+    }
+    pub(super) fn take_text_commands(&mut self) -> Vec<TextFieldCommand> {
+        std::mem::take(&mut self.text_commands)
+    }
+    pub(super) fn focused_text_field_id(&self) -> Option<u64> {
+        self.editor.as_ref().filter(|field| field.focused()).map(TextField::instance_id)
+    }
+    pub(super) fn cancel_native_repeat(&mut self, field_id: u64) {
+        if let Some(editor) = &mut self.editor {
+            editor.cancel_native_repeat(field_id);
+        }
+    }
+    fn prepare_editor(&mut self, ui: &SchematicUi, metrics: &impl TextMetrics) {
+        let Some(Page::New { text, .. } | Page::Rename { text, .. }) = &self.page else {
+            return;
+        };
+        let editor = self.editor.get_or_insert_with(|| {
+            let mut field = TextField::new(text, metrics);
+            // UI.showTextInput's default overload uses a 32-character field.
+            field.max_length = 32;
+            field.set_focused(true);
+            field.set_cursor_position(text.encode_utf16().count());
+            field
+        });
+        editor.scale = ui.scale;
+        editor.style = self.field_style.clone();
+        editor.set_bounds(Self::field(ui), metrics);
+        editor.prepare(metrics);
+    }
+    fn input_editor(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> bool {
+        let Some(editor) = &mut self.editor else { return false; };
+        let response = editor.input(event, metrics);
+        if response.changed {
+            let Some(Page::New { text, .. } | Page::Rename { text, .. }) = &mut self.page else {
+                unreachable!()
+            };
+            *text = editor.text().unwrap();
+        }
+        self.text_commands.extend(response.commands.into_iter().filter_map(|command| match command {
+            TextFieldCommand::Typed(_) => None,
+            TextFieldCommand::TraverseFocus { .. } => Some(TextFieldCommand::OnscreenKeyboard(false)),
+            command => Some(command),
+        }));
+        response.handled
+    }
     pub fn shown(&self) -> bool {
         self.page.is_some()
     }
@@ -141,21 +195,25 @@ impl SchematicTags {
     }
     fn open(&mut self, page: Page) {
         self.history.clear();
+        self.editor = None;
         self.page = Some(page);
         self.scroll = 0.0;
         self.pressed = None;
     }
     pub fn hide(&mut self) {
         self.page = None;
+        self.editor = None;
         self.history.clear();
         self.pressed = None;
     }
     fn push(&mut self, page: Page) {
+        self.editor = None;
         self.history.push(self.page.take().unwrap());
         self.page = Some(page);
         self.scroll = 0.0;
     }
     fn back(&mut self) {
+        self.editor = None;
         self.page = self.history.pop();
         self.scroll = 0.0;
         self.pressed = None;
@@ -536,25 +594,20 @@ impl SchematicTags {
         metrics: &impl TextMetrics,
         bundle: &Bundle,
     ) -> Option<TagAction> {
+        self.prepare_editor(ui, metrics);
+        if !matches!(event, UiInput::KeyEscape | UiInput::KeyEnter
+            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }))
+            && self.input_editor(&event, metrics)
+        {
+            return None;
+        }
         match event {
             UiInput::KeyEscape => self.back(),
-            UiInput::KeyEnter => {
+            UiInput::KeyEnter | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }) => {
                 if matches!(&self.page, Some(Page::Rename { from, text }) if from == text) {
                     self.back();
                 } else {
                     return self.accept(catalog);
-                }
-            }
-            UiInput::Text(text) => {
-                if let Some(Page::New { text: value, .. } | Page::Rename { text: value, .. }) =
-                    &mut self.page
-                {
-                    value.extend(text.chars().filter(|character| !character.is_control()));
-                }
-            }
-            UiInput::KeyBackspace => {
-                if let Some(Page::New { text, .. } | Page::Rename { text, .. }) = &mut self.page {
-                    text.pop();
                 }
             }
             UiInput::Scroll { amount } => {
@@ -611,10 +664,11 @@ impl SchematicTags {
             }
             _ => {}
         }
+        self.prepare_editor(ui, metrics);
         None
     }
     pub(super) fn draw(
-        &self,
+        &mut self,
         list: &mut DrawList,
         catalog: &SchematicCatalog<'_>,
         ui: &SchematicUi,
@@ -622,6 +676,7 @@ impl SchematicTags {
         bundle: &Bundle,
         styles: &Styles,
     ) {
+        self.prepare_editor(ui, metrics);
         let Some(page) = &self.page else {
             return;
         };
@@ -735,8 +790,8 @@ impl SchematicTags {
             );
         }
         match page {
-            Page::New { text, .. } | Page::Rename { text, .. } => {
-                ui.field(list, Self::field(ui), text, true, false, styles)
+            Page::New { .. } | Page::Rename { .. } => {
+                self.editor.as_mut().unwrap().draw(list, metrics, 1.0);
             }
             Page::Delete(tag) => {
                 list.color = Color::LIGHT_GRAY;

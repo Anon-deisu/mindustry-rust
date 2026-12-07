@@ -1,3 +1,7 @@
+# Latest checkpoint: 134c
+
+Menu/Call bridges, text editing, editor terrain rendering and Chat focus have exact versioned130a?134c acceptance. This one1952-file fixed-source delivery has a matched embedded-assets build/source ZIP. Final desktop134c builds successfully; byte-identical non-desktop sources reuse134a workspace/server evidence. [Exact scope and delivery](docs/SNAPSHOT134C.md). Full game compatibility remains in progress.
+
 # Latest checkpoint: 129a
 
 Production/defense bars and logic editing retain their accepted128a/128b observations; the bounded GlobalVars script bridge and startup have actual129a records. This single delivery has1946 fixed-source paths, a matched embedded-assets build and source ZIP. [Exact versioned scope and delivery](docs/SNAPSHOT129A.md). The complete game port remains in progress.

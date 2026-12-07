@@ -182,6 +182,8 @@ pub enum Primitive {
         bounds: [f32; 4],
         fit: bool,
     },
+    /// EditorRenderer retained geometry, drawn between MapView scissor and overlays.
+    EditorMap { draw: Rc<crate::editor::editor_renderer::EditorDraw>, transform: Mat },
     /// Prepared Minimap actor: texture, entities, fog, then mutable marker continuation.
     Minimap { submission: usize },
     PushClip([f32; 4]),

@@ -1,0 +1,32 @@
+{
+  "snapshot": "diagnostic134c-src",
+  "created_utc": "2026-12-07T12:00:12.968145+00:00",
+  "source_manifest_sha256": "822929ba6701927a30f145b6bd87c66f2af9af597999f465491805ff3111a2a9",
+  "base_source_manifest_sha256": "6ce3d1d8c28a760b64253c69bf068addd3c6d3277a95ee6be0ac668efb3d4b61",
+  "exact_changed_files_from134a": [
+    "crates/desktop/src/main.rs",
+    "crates/desktop/src/native_network.rs"
+  ],
+  "unchanged_non_desktop_files": 1867,
+  "all_core_server_workspace_sources_unchanged": true,
+  "non_desktop_tree_sha256": "90e4cfd4bb746a4c39cead5dab5ba35b39b7bb1ddba4ab63b0fb0c9fa65954e5",
+  "server_reused_from": "target\\verification\\diagnostic134a-bin\\mindustry-server.exe",
+  "server_sha256": "1b16dda57a6ad3d3334ec6251b4714e224b16cf4df394d1a7f046ddeb6a0ebae",
+  "server_source_evidence": "target\\verification\\build134a-server-evidence.json",
+  "server_source_evidence_sha256": "86d2bc4675769d11d307a88335503994c822820cf9790db567d2a36d485115c3",
+  "inherited_workspace_check": "target\\verification\\check134a-evidence.json",
+  "inherited_workspace_check_sha256": "cf5cbee50929c952d976c1ddc084a7908fe1dc880e4df98c087091b43547d803",
+  "repeated_workspace_check": false,
+  "repeated_server_build": false,
+  "desktop_check_build": "SUCCESS",
+  "exact_changed_files_from134b": [
+    "crates/desktop/src/main.rs"
+  ],
+  "prior_reuse_proof": "target\\verification\\build134b-reuse-proof.json",
+  "prior_reuse_proof_sha256": "3adb92ace41b46cd7209838db9d5a7cb09a4989842a01d94cc7aa141964dfb16",
+  "desktop_compiler_artifact_fresh": false,
+  "core_compiler_artifacts_fresh": [
+    true
+  ],
+  "desktop_fingerprint_evidence": "cache134c-workspace-invalidation/evidence.json"
+}

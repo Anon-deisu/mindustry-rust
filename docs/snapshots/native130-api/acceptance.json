@@ -1,0 +1,92 @@
+{
+  "status": "ACCEPTED_REAL_HEADLESS_MENU_REPLY_CALLBACKS",
+  "snapshot": "diagnostic130a",
+  "accepted_utc": "2026-12-07T09:23:13.241209+00:00",
+  "pid": 36136,
+  "exit_code": 0,
+  "executable_sha256": "2744bf05fef1e5825ed4e8c59aa93acb47ad51897d091dc405abcef7bcd0b01f",
+  "source_manifest_sha256": "d9e540092f4321114ccbe573bf0d11c07940d1f83e72ad1609f6a496f05712a0",
+  "run_record": "target/verification/native130-api/attempt2/run.json",
+  "run_sha256": "67ae27f09cb12a9813b233b437c2c7ad4ce47b2a4c7c7c589a792fac0728c6a0",
+  "runner_sha256": "3b9a165c03e4012922e0a2fcd81ecb77d5c5fe6a6e6521fee98048580e99b2e4",
+  "registration_sha256": "d4c6f767f03ae72655b2bfa35f86200e89ab024f73f06805ecb0b607e819089b",
+  "readback_sha256": "3668a2f0c1764eb29addc23bc9575e4843c331ea7603954e505c93820867c0c9",
+  "stdout": "target/verification/native130-api/attempt2/stdout.log",
+  "stdout_sha256": "22b9bcde85389cc1a2cd631519c40c63d002326ac3cf872edf839b00223830ec",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "observed": {
+    "ids": {
+      "menu": 0,
+      "text": 0,
+      "builder": 0,
+      "reentrantMenu": 1
+    },
+    "order": [
+      "menu:event",
+      "menu:callback",
+      "text:event",
+      "text:callback",
+      "builder:event",
+      "builder:callback"
+    ],
+    "observed": {
+      "menuEvent": {
+        "id": 0,
+        "option": -7
+      },
+      "menuCallback": {
+        "samePlayer": true,
+        "eventBeforeCallback": true,
+        "idMatches": true,
+        "optionMatches": true,
+        "option": -7
+      },
+      "textEvent": {
+        "id": 0,
+        "text": null
+      },
+      "textCallback": {
+        "samePlayer": true,
+        "sameConnectionPlayer": true,
+        "eventBeforeCallback": true,
+        "idMatches": true,
+        "textMatches": true,
+        "text": null
+      },
+      "builderEvent": {
+        "id": 0,
+        "token": 130,
+        "result": "native130",
+        "values": 0
+      },
+      "builderCallback": {
+        "samePlayer": true,
+        "sameConnectionPlayer": true,
+        "sameResult": true,
+        "eventBeforeCallback": true,
+        "idMatches": true,
+        "sharedMutation": true,
+        "token": 130,
+        "result": "from-event130",
+        "values": 0
+      }
+    }
+  },
+  "verified": [
+    "Actual localhost TCP/UDP registration and valid ConnectPacket admitted by real server; complete15973-byte world stream received, then ordinary ConnectConfirm sent. No internal state writes.",
+    "Actual MenuChoose79(-7), TextInputResult146(null), MenuBuilderChoose77(token130,empty values) reach real registered JS listeners.",
+    "Each original event precedes its callback; all callbacks retain the same real Player object from their event and the same connection.",
+    "Builder event and callback share the same MenuResult; event result mutation native130 to from-event130 is observed by callback.",
+    "Menu callback registers a second listener during dispatch and receives id1 without borrow failure.",
+    "Server exits normally with code0; stderr empty."
+  ],
+  "scope_limits": [
+    "Protocol harness is not a full game client: no world decoding/simulation/rendering, outgoing Menus JS API or UI acceptance.",
+    "Does not exercise callbacks registered by an event before lookup, nested listener invocation, callback exceptions, Java null listeners, desktop host or nonempty builder values.",
+    "First attempt stopped before API/connection because the fixture UTF8 BOM failed local GBK stdin encoding; retained native130-api/partial.json. Only reader encoding changed for attempt2."
+  ],
+  "user_profile_modified": false,
+  "visible_windows": false,
+  "production_changes_or_builds": false,
+  "shutdown_observation": "After harness closed its local TCP socket and sent exit, stdout reports Windows connection reset10054. Callbacks/readback had already completed; server exit0 and stderr empty. No clean-TCP-disconnect claim."
+}

@@ -1,0 +1,34 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+190 move 200 600
+191 left down
+195 move 1120 180
+196 left up
+220 move 938 1013
+221 left down
+222 left up
+250 capture D:\MDT\mindustryrust\target\verification\native133-text\search\library.png
+260 move 650 130
+261 left down
+262 left up
+280 text abc
+300 capture D:\MDT\mindustryrust\target\verification\native133-text\search\abc.png
+310 key left down
+311 key left up
+320 text X
+335 capture D:\MDT\mindustryrust\target\verification\native133-text\search\insert.png
+342 key shift down
+343 key left down
+344 key left up
+345 key shift up
+350 capture D:\MDT\mindustryrust\target\verification\native133-text\search\selected.png
+360 text Y
+385 capture D:\MDT\mindustryrust\target\verification\native133-text\search\replaced.png
+385 trace search-replaced

@@ -1,0 +1,26 @@
+{
+  "status": "ACCEPTED_MODS_SEARCH_AND_JOIN_ADDRESS_TEXTFIELD",
+  "snapshot": "diagnostic133a",
+  "pid": 51616,
+  "exit_code": 0,
+  "exe_sha256": "97c1d39d1065342e281c32ed821ce1eed95d0c3168950cbfabca83daeda2a5f9",
+  "source_manifest_sha256": "299356e52ecd60f635e3c7dfd3786763eec21c6cfe70505a10dc4d6bbe7522a6",
+  "run_sha256": "f5adba0818991dbafb0f81dfc9ca8143d41c26541eaf82be479306f426a78b5e",
+  "observations": [
+    "After dismissing actual catalog-error modal, Mods Search abc + Left + X visibly yields abXc; Shift+Left then Y yields abYc.",
+    "Normal Join Game -> Add Server opens real address field; same middle insertion/selection replacement visibly yields abXc then abYc."
+  ],
+  "scope_limits": [
+    "No server address accepted or connection attempted.",
+    "No Mods download/update passed: actual catalog GET had Windows reset10054, retained in prior run.",
+    "No OS clipboard or IME exercised, no Github input/name/community-search shortcut claim."
+  ],
+  "captures": {
+    "address-insert.png": "04248f0c64809abbf40abe5f78f9a1e454077e3102c104d031ed1fa13c2e8ef3",
+    "address-open.png": "91f6412c802b730dd7c3ce283ca9c7115b64cc8c57cec053b4ebc14500315ae3",
+    "address-replaced.png": "b6c4d5368021db34913d19c28835ea56f888ab203e848200a77893feb528d8fb",
+    "join-open.png": "0ef3c9e0b6d3a010c17bfe7c3d120bd5bd2a71b6951e3843d8e51aa1bc64df6c",
+    "mods-insert.png": "21ef8086f5f8530b69da9dfe0d0e3ac500b6385ce615405e111e6a14e3ad11da",
+    "mods-replaced.png": "1780e1e2e908164f6a91e5e1890f3a12d441fea4f90dd8a4b0267e6302f63840"
+  }
+}

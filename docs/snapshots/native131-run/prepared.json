@@ -1,0 +1,13 @@
+{
+  "status": "PREPARED",
+  "frames": 300000,
+  "locale": "en",
+  "profile_source": "D:\\MDT\\mindustryrust\\target\\verification\\native128-bars\\attempt4\\profile\\settings.bin",
+  "purpose": "131b new editor quit confirmation/Shift quick playtest, actual text-field editing and metadata-only Mods update display. Single process staged normal UI input.",
+  "source_data": {
+    "saves/0.msav": "04804de93b5026aa238afa5fa2bf790597c368131d5279fb0baf21a9a7c8c355",
+    "schematics/native127-preview.msch": "96da74ce699026b5bc2b241e614398fbd313d8b1f6d8103d7055c18e8b1892e8",
+    "schematics/native125-schematic.msch": "7fb2a05ab33000e89fe6f31671d16fdb8bbeca17820755de3f638de1ccaee598"
+  },
+  "fixture_sha256": "30ffb87c05890cedf9a075ce125a3263fc60ea18ad1ef23064b1d68a9e4bf45f"
+}

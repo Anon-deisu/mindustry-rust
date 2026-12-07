@@ -209,7 +209,7 @@ void main(){ out_color=tint; }
         ] }
     }
 
-    fn draw(&self, kind: BlockMaskKind, quad: BlockMaskQuad, transform: &Mat, viewport: [f32; 2]) {
+    pub(super) fn draw(&self, kind: BlockMaskKind, quad: BlockMaskQuad, transform: &Mat, viewport: [f32; 2]) {
         let gl = &self.gl;
         let buffers = self.buffers.borrow();
         let x = quad.center[0] - quad.size[0] / 2.0;

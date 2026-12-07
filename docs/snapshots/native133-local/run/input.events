@@ -1,0 +1,87 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+190 move 200 600
+191 left down
+195 move 1120 180
+196 left up
+220 key escape down
+221 key escape up
+232 capture D:\MDT\mindustryrust\target\verification\native133-local\run\pause.png
+245 move 675 596.25
+246 left down
+247 left up
+270 capture D:\MDT\mindustryrust\target\verification\native133-local\run\host-first.png
+280 move 675 990
+281 left down
+282 left up
+320 capture D:\MDT\mindustryrust\target\verification\native133-local\run\host-dialog.png
+335 move 650 370
+336 left down
+337 left up
+345 text Native133
+370 move 678 664
+371 left down
+372 left up
+415 capture D:\MDT\mindustryrust\target\verification\native133-local\run\host-result.png
+425 key escape down
+426 key escape up
+440 key enter down
+441 key enter up
+460 text abc
+470 capture D:\MDT\mindustryrust\target\verification\native133-local\run\chat-abc.png
+480 key left down
+481 key left up
+490 text X
+510 capture D:\MDT\mindustryrust\target\verification\native133-local\run\chat-insert.png
+520 key shift down
+521 key left down
+522 key left up
+523 key shift up
+530 text Y
+550 capture D:\MDT\mindustryrust\target\verification\native133-local\run\chat-replaced.png
+550 trace chat-replaced
+565 key escape down
+566 key escape up
+610 key f8 down
+611 key f8 up
+620 text globalThis.m133={menu:null,follow:null,text:null}; globalThis.f133=Menus.registerMenu((p,o)=>{m133.follow=o;Menus.hideFollowUpMenu(f133);}); globalThis.id133=Menus.registerMenu((p,o)=>{m133.menu=o;m133.samePlayer=p===Vars.player;Menus.followUpMenu(f133,"follow133","follow",[["Close"]]);}); Menus.menu(id133,"menu133","choose",[["Next"]]); "local-menu-ready"
+630 key enter down
+631 key enter up
+650 capture D:\MDT\mindustryrust\target\verification\native133-local\run\console-ready.png
+660 key f8 down
+661 key f8 up
+675 capture D:\MDT\mindustryrust\target\verification\native133-local\run\local-menu.png
+690 move 675 590
+691 left down
+692 left up
+710 capture D:\MDT\mindustryrust\target\verification\native133-local\run\follow-up.png
+725 move 675 590
+726 left down
+727 left up
+745 capture D:\MDT\mindustryrust\target\verification\native133-local\run\follow-hidden.png
+760 key f8 down
+761 key f8 up
+770 text globalThis.t133=Menus.registerTextInput((p,t)=>{m133.text=t;}); Menus.textInput(t133,"text133","input",32,"",false); "local-text-ready"
+780 key enter down
+781 key enter up
+790 key f8 down
+791 key f8 up
+805 capture D:\MDT\mindustryrust\target\verification\native133-local\run\local-text.png
+815 text abc
+825 move 771 661.5
+826 left down
+827 left up
+850 key f8 down
+851 key f8 up
+860 text JSON.stringify(m133)
+870 key enter down
+871 key enter up
+895 capture D:\MDT\mindustryrust\target\verification\native133-local\run\callbacks.png
+895 trace local-callbacks

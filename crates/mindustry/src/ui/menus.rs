@@ -35,9 +35,101 @@ pub enum MenuCommand {
     OpenUri(String),
     CopyToClipboard(String),
 }
-type MenuListener = Rc<dyn Fn(&mut Player, i32)>;
-type TextInputListener = Rc<dyn Fn(&mut Player, Option<&str>)>;
-type MenuBuilderListener = Rc<dyn Fn(&mut Player, &MenuResult)>;
+#[derive(Clone)]
+pub enum MenuListener {
+    Native(Rc<dyn Fn(&mut Player, i32)>),
+    Script(crate::modding::console_menu_host::ScriptMenuListener),
+}
+#[derive(Clone)]
+pub enum TextInputListener {
+    Native(Rc<dyn Fn(&mut Player, Option<&str>)>),
+    Script(crate::modding::console_menu_host::ScriptMenuListener),
+}
+#[derive(Clone)]
+pub enum MenuBuilderListener {
+    Native(Rc<dyn Fn(&mut Player, &MenuResult)>),
+    Script(crate::modding::console_menu_host::ScriptMenuListener),
+}
+
+#[derive(Default)]
+struct ListenerStore {
+    menu: Vec<MenuListener>,
+    builder: Vec<MenuBuilderListener>,
+    text: Vec<TextInputListener>,
+}
+
+/// The one application listener store, shared by native and script registration.
+/// Returned callbacks own their leases and do not retain a borrow of the store.
+#[derive(Clone, Default)]
+pub struct MenuListeners(Rc<RefCell<ListenerStore>>);
+impl MenuListeners {
+    pub fn register_menu(&self, listener: impl Fn(&mut Player, i32) + 'static) -> i32 {
+        let mut store = self.0.borrow_mut();
+        let id = store.menu.len() as i32;
+        store.menu.push(MenuListener::Native(Rc::new(listener)));
+        id
+    }
+    pub fn register_menu_builder(
+        &self,
+        listener: impl Fn(&mut Player, &MenuResult) + 'static,
+    ) -> i32 {
+        let mut store = self.0.borrow_mut();
+        let id = store.builder.len() as i32;
+        store.builder.push(MenuBuilderListener::Native(Rc::new(listener)));
+        id
+    }
+    pub fn register_text_input(
+        &self,
+        listener: impl Fn(&mut Player, Option<&str>) + 'static,
+    ) -> i32 {
+        let mut store = self.0.borrow_mut();
+        let id = store.text.len() as i32;
+        store.text.push(TextInputListener::Native(Rc::new(listener)));
+        id
+    }
+    pub fn register_script_menu(
+        &self,
+        listener: crate::modding::console_menu_host::ScriptMenuListener,
+    ) -> i32 {
+        let mut store = self.0.borrow_mut();
+        let id = store.menu.len() as i32;
+        store.menu.push(MenuListener::Script(listener));
+        id
+    }
+    pub fn register_script_builder(
+        &self,
+        listener: crate::modding::console_menu_host::ScriptMenuListener,
+    ) -> i32 {
+        let mut store = self.0.borrow_mut();
+        let id = store.builder.len() as i32;
+        store.builder.push(MenuBuilderListener::Script(listener));
+        id
+    }
+    pub fn register_script_text(
+        &self,
+        listener: crate::modding::console_menu_host::ScriptMenuListener,
+    ) -> i32 {
+        let mut store = self.0.borrow_mut();
+        let id = store.text.len() as i32;
+        store.text.push(TextInputListener::Script(listener));
+        id
+    }
+    /// Query only after firing MenuOptionChooseEvent, as in Menus.menuChoose.
+    pub fn menu_listener(&self, id: i32) -> Option<MenuListener> {
+        if id < 0 { return None; }
+        self.0.borrow().menu.get(id as usize).cloned()
+    }
+    /// Query only after firing MenuBuilderOptionChooseEvent.
+    pub fn builder_listener(&self, id: i32) -> Option<MenuBuilderListener> {
+        if id < 0 { return None; }
+        self.0.borrow().builder.get(id as usize).cloned()
+    }
+    /// Query only after firing TextInputEvent.
+    pub fn text_listener(&self, id: i32) -> Option<TextInputListener> {
+        if id < 0 { return None; }
+        self.0.borrow().text.get(id as usize).cloned()
+    }
+}
 
 #[derive(Clone, Copy)]
 enum TextInputTarget { Remote(i32), Minimap([f32; 2]) }
@@ -86,9 +178,139 @@ struct RemoteDialog {
     content_height: f32,
 }
 
+/// A shared handle to the application's actual menu widgets and listeners.
+/// Each method releases the state borrow before returned commands are handled.
+#[derive(Clone)]
+pub struct Menus(Rc<RefCell<MenusState>>);
+
+impl Default for Menus {
+    fn default() -> Self {
+        Self(Rc::new(RefCell::new(MenusState::default())))
+    }
+}
+
+impl Menus {
+    pub fn listeners(&self) -> MenuListeners {
+        self.0.borrow().listeners()
+    }
+    pub fn register_menu(&mut self, listener: impl Fn(&mut Player, i32) + 'static) -> i32 {
+        self.0.borrow_mut().register_menu(listener)
+    }
+    pub fn register_menu_builder(
+        &mut self,
+        listener: impl Fn(&mut Player, &MenuResult) + 'static,
+    ) -> i32 {
+        self.0.borrow_mut().register_menu_builder(listener)
+    }
+    pub fn register_text_input(
+        &mut self,
+        listener: impl Fn(&mut Player, Option<&str>) + 'static,
+    ) -> i32 {
+        self.0.borrow_mut().register_text_input(listener)
+    }
+    pub fn texture_listener(&self) -> EventListener<SimulationEvents, TextureStreamEvent> {
+        self.0.borrow().texture_listener()
+    }
+    pub fn shown(&self) -> bool {
+        self.0.borrow().shown()
+    }
+    pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.0.borrow_mut().resize(width, height, scale);
+    }
+    pub fn menu(
+        &mut self,
+        menu_id: i32,
+        title: Option<String>,
+        message: Option<String>,
+        options: Option<Vec<Vec<Option<String>>>>,
+    ) {
+        self.0.borrow_mut().menu(menu_id, title, message, options);
+    }
+    pub fn follow_up_menu(
+        &mut self,
+        menu_id: i32,
+        title: Option<String>,
+        message: Option<String>,
+        options: Option<Vec<Vec<Option<String>>>>,
+    ) {
+        self.0.borrow_mut().follow_up_menu(menu_id, title, message, options);
+    }
+    pub fn hide_follow_up_menu(&mut self, menu_id: i32) {
+        self.0.borrow_mut().hide_follow_up_menu(menu_id);
+    }
+    pub fn menu_builder(&mut self, builder: MenuBuilder) -> Vec<MenuCommand> {
+        self.0.borrow_mut().menu_builder(builder)
+    }
+    pub fn menu_builder_update(&mut self, id: i32, table_id: &str, builder: &NodeBuilder) -> bool {
+        self.0.borrow_mut().menu_builder_update(id, table_id, builder)
+    }
+    pub fn hide_menu_builder(&mut self, menu_id: i32) -> Vec<MenuCommand> {
+        self.0.borrow_mut().hide_menu_builder(menu_id)
+    }
+    pub fn text_input(
+        &mut self,
+        text_input_id: i32,
+        title: Option<String>,
+        message: Option<String>,
+        max_length: i32,
+        default: Option<String>,
+        numeric: bool,
+        allow_empty: bool,
+    ) {
+        self.0.borrow_mut().text_input(
+            text_input_id, title, message, max_length, default, numeric, allow_empty,
+        );
+    }
+    pub fn minimap_ping_text(&mut self, position: [f32; 2], message: String) {
+        self.0.borrow_mut().minimap_ping_text(position, message);
+    }
+    pub fn open_uri(&mut self, uri: Option<String>, bundle: &Bundle) {
+        self.0.borrow_mut().open_uri(uri, bundle);
+    }
+    pub fn copy_to_clipboard(&mut self, text: Option<String>, bundle: &Bundle) {
+        self.0.borrow_mut().copy_to_clipboard(text, bundle);
+    }
+    pub fn update(
+        &mut self,
+        network_active: bool,
+        client: bool,
+        in_game: bool,
+    ) -> Vec<MenuCommand> {
+        self.0.borrow_mut().update(network_active, client, in_game)
+    }
+    pub fn texture_streamed(&mut self, name: &str) {
+        self.0.borrow_mut().texture_streamed(name);
+    }
+    pub fn act(&mut self, delta: f32) {
+        self.0.borrow_mut().act(delta);
+    }
+    pub fn cancel_pointer(&mut self) {
+        self.0.borrow_mut().cancel_pointer();
+    }
+    pub fn input_scroll(&mut self, amount_x: f32, amount_y: f32, bundle: &Bundle) -> Vec<MenuCommand> {
+        self.0.borrow_mut().input_scroll(amount_x, amount_y, bundle)
+    }
+    pub fn input_touch(&mut self, id: u64, point: [f32; 2], phase: PaneTouchPhase) -> Vec<MenuCommand> {
+        self.0.borrow_mut().input_touch(id, point, phase)
+    }
+    pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<MenuCommand> {
+        self.0.borrow_mut().input(event, bundle)
+    }
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        atlas: &impl MenuAssetSource,
+        metrics: &impl TextMetrics,
+    ) {
+        self.0.borrow_mut().draw(list, bundle, styles, atlas, metrics);
+    }
+}
+
 /// The application's one menu registry, including server/plugin callbacks.
 /// It owns widget state, not a Net, PlayerWorld, renderer or secondary event bus.
-pub struct Menus {
+struct MenusState {
     frame: DialogFrame,
     footer_touch: Option<(u64, u64)>,
     dialogs: Vec<RemoteDialog>,
@@ -96,13 +318,11 @@ pub struct Menus {
     follow_up_menus: BTreeMap<i32, u64>,
     menu_dialogs: BTreeMap<i32, u64>,
     current_images: Rc<RefCell<BTreeMap<i32, StreamImages>>>,
-    menu_listeners: Vec<MenuListener>,
-    builder_listeners: Vec<MenuBuilderListener>,
-    text_listeners: Vec<TextInputListener>,
+    listeners: MenuListeners,
     client: bool,
     in_game: bool,
 }
-impl Default for Menus {
+impl Default for MenusState {
     fn default() -> Self {
         Self {
             frame: DialogFrame::default(),
@@ -112,58 +332,30 @@ impl Default for Menus {
             follow_up_menus: BTreeMap::new(),
             menu_dialogs: BTreeMap::new(),
             current_images: Rc::new(RefCell::new(BTreeMap::new())),
-            menu_listeners: Vec::new(),
-            builder_listeners: Vec::new(),
-            text_listeners: Vec::new(),
+            listeners: MenuListeners::default(),
             client: false,
             in_game: false,
         }
     }
 }
-impl Menus {
+impl MenusState {
+    pub fn listeners(&self) -> MenuListeners {
+        self.listeners.clone()
+    }
     pub fn register_menu(&mut self, listener: impl Fn(&mut Player, i32) + 'static) -> i32 {
-        let id = self.menu_listeners.len() as i32;
-        self.menu_listeners.push(Rc::new(listener));
-        id
+        self.listeners.register_menu(listener)
     }
     pub fn register_menu_builder(
         &mut self,
         listener: impl Fn(&mut Player, &MenuResult) + 'static,
     ) -> i32 {
-        let id = self.builder_listeners.len() as i32;
-        self.builder_listeners.push(Rc::new(listener));
-        id
+        self.listeners.register_menu_builder(listener)
     }
     pub fn register_text_input(
         &mut self,
         listener: impl Fn(&mut Player, Option<&str>) + 'static,
     ) -> i32 {
-        let id = self.text_listeners.len() as i32;
-        self.text_listeners.push(Rc::new(listener));
-        id
-    }
-    /// Call after the original MenuOptionChooseEvent has fired on the real bus.
-    pub fn menu_choose(&self, player: &mut Player, id: i32, option: i32) {
-        if id >= 0 {
-            if let Some(listener) = self.menu_listeners.get(id as usize) {
-                listener(player, option);
-            }
-        }
-    }
-    /// The same result object flows through event listeners, this callback, then wire serialization.
-    pub fn menu_builder_choose(&self, player: &mut Player, id: i32, result: &MenuResult) {
-        if id >= 0 {
-            if let Some(listener) = self.builder_listeners.get(id as usize) {
-                listener(player, result);
-            }
-        }
-    }
-    pub fn text_input_result(&self, player: &mut Player, id: i32, text: Option<&str>) {
-        if id >= 0 {
-            if let Some(listener) = self.text_listeners.get(id as usize) {
-                listener(player, text);
-            }
-        }
+        self.listeners.register_text_input(listener)
     }
     pub fn texture_listener(&self) -> EventListener<SimulationEvents, TextureStreamEvent> {
         let images = self.current_images.clone();

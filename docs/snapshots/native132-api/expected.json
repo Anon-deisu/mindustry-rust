@@ -1,0 +1,170 @@
+[
+  {
+    "method": "menu",
+    "arguments": [
+      13201,
+      "B",
+      "M",
+      [
+        [
+          "a",
+          null
+        ],
+        [
+          "b"
+        ]
+      ]
+    ],
+    "payload_length": 24,
+    "payload_hex": "00003391010001420100014d020201000161000101000162",
+    "tcp_frame_hex": "001c4b00180000003391010001420100014d020201000161000101000162",
+    "rpc": 75,
+    "scope": "broadcast"
+  },
+  {
+    "method": "followUpMenu",
+    "arguments": [
+      13202,
+      null,
+      "f",
+      [
+        [
+          "x"
+        ]
+      ]
+    ],
+    "payload_length": 15,
+    "payload_hex": "000033920001000166010101000178",
+    "tcp_frame_hex": "001335000f00000033920001000166010101000178",
+    "rpc": 53,
+    "scope": "broadcast"
+  },
+  {
+    "method": "hideFollowUpMenu",
+    "arguments": [
+      13202
+    ],
+    "payload_length": 4,
+    "payload_hex": "00003392",
+    "tcp_frame_hex": "00083800040000003392",
+    "rpc": 56,
+    "scope": "broadcast"
+  },
+  {
+    "method": "textInput6",
+    "arguments": [
+      13203,
+      "T",
+      null,
+      8,
+      "d",
+      true
+    ],
+    "payload_length": 18,
+    "payload_hex": "000033930100015400000000080100016401",
+    "tcp_frame_hex": "001690001200000033930100015400000000080100016401",
+    "rpc": 144,
+    "scope": "broadcast"
+  },
+  {
+    "method": "textInput7",
+    "arguments": [
+      13204,
+      null,
+      "q",
+      9,
+      null,
+      false,
+      true
+    ],
+    "payload_length": 16,
+    "payload_hex": "00003394000100017100000009000001",
+    "tcp_frame_hex": "00149100100000003394000100017100000009000001",
+    "rpc": 145,
+    "scope": "broadcast"
+  },
+  {
+    "method": "menu",
+    "arguments": [
+      13211,
+      "U",
+      "N",
+      [
+        [
+          "c",
+          null
+        ],
+        [
+          "d"
+        ]
+      ]
+    ],
+    "payload_length": 24,
+    "payload_hex": "0000339b010001550100014e020201000163000101000164",
+    "tcp_frame_hex": "001c4b0018000000339b010001550100014e020201000163000101000164",
+    "rpc": 75,
+    "scope": "targeted"
+  },
+  {
+    "method": "followUpMenu",
+    "arguments": [
+      13212,
+      null,
+      "g",
+      [
+        [
+          "y"
+        ]
+      ]
+    ],
+    "payload_length": 15,
+    "payload_hex": "0000339c0001000167010101000179",
+    "tcp_frame_hex": "001335000f000000339c0001000167010101000179",
+    "rpc": 53,
+    "scope": "targeted"
+  },
+  {
+    "method": "hideFollowUpMenu",
+    "arguments": [
+      13212
+    ],
+    "payload_length": 4,
+    "payload_hex": "0000339c",
+    "tcp_frame_hex": "0008380004000000339c",
+    "rpc": 56,
+    "scope": "targeted"
+  },
+  {
+    "method": "textInput6",
+    "arguments": [
+      13213,
+      "V",
+      null,
+      10,
+      "e",
+      false
+    ],
+    "payload_length": 18,
+    "payload_hex": "0000339d01000156000000000a0100016500",
+    "tcp_frame_hex": "0016900012000000339d01000156000000000a0100016500",
+    "rpc": 144,
+    "scope": "targeted"
+  },
+  {
+    "method": "textInput7",
+    "arguments": [
+      13214,
+      null,
+      "r",
+      11,
+      null,
+      true,
+      false
+    ],
+    "payload_length": 16,
+    "payload_hex": "0000339e00010001720000000b000100",
+    "tcp_frame_hex": "0014910010000000339e00010001720000000b000100",
+    "rpc": 145,
+    "scope": "targeted"
+  }
+]

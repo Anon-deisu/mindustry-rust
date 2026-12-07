@@ -1,0 +1,191 @@
+{
+  "recorded_utc": "2026-12-07T12:12:35.178826+00:00",
+  "executable": "Mindustry-Bundled.exe",
+  "executable_bytes": 75515392,
+  "executable_sha256": "6e7d1a8810ba7613f1e3cd02187035a9bddae28d004daef3dd6fe5ee76f0cf8d",
+  "embedded_archive_offset": 197018,
+  "embedded_archive_bytes": 75256784,
+  "embedded_archive_sha256": "42cdf4b22bd103c39b1cd85c8081e48acd266a91fae84bb9d2bc47aef4bbbff0",
+  "embedded_files_verified": 2926,
+  "embedded_asset_files": 2881,
+  "embedded_asset_bytes": 65259103,
+  "official_asset_files_verified": 2874,
+  "game_snapshot": "diagnostic134c",
+  "embedded_game_sha256": "aababcf3a1f5aa39464a7cccabe944bfe45eb7460587d4577efe2d59aa158418",
+  "game_source_commit": null,
+  "game_source_base_commit": "5ea24f85f488817c402e52c8684b67707f574cfa",
+  "game_source_binding": "Complete corresponding source archive, exactly matched to the immutable 134c manifest; the base commit is not represented as the bundled final source.",
+  "game_source_manifest_sha256": "822929ba6701927a30f145b6bd87c66f2af9af597999f465491805ff3111a2a9",
+  "source_archive": "Mindustry-Bundled-Source.zip",
+  "source_archive_bytes": 6427396,
+  "source_archive_sha256": "b40d3ccd3a687a4e18e3510f2955491d2a0abe9b9e3ce2a4512dcc9cc9b42294",
+  "game_source_files_verified": 1952,
+  "source_archive_entries_reread_verified": 2032,
+  "source_archive_complete_actual_bytes_readback": true,
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "9b527a1b5b68160ccd2fde54be44ae1dbfa1630fee449954624d384ae3ae050b"
+  },
+  "build_evidence": "target/verification/delivery134c/bundle-staging/build-evidence.json",
+  "game_build_scope": "134c desktop check/build; core/server/workspace evidence reused from134a through byte-identical non-desktop sources.",
+  "game_build_reuse_proof": {
+    "path": "target/verification/build134c-reuse-proof.json",
+    "sha256": "01ea8dbf13e709e439afb840b1dc686223ef4de6d173067f9256ee2ef7d762d1"
+  },
+  "native_acceptance": "Accepted according to the linked 134c root record; current wrapper not executed.",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native134c-acceptance.json",
+    "sha256": "746945c12574ebdb804efa69b7258e7dc62d1e11f72909986212ce23909e62c5",
+    "verified": [
+      "130a real headless TCP/UDP admission and menu/text/builder replies invoke original event before callback, preserving Player/MenuResult identity and callback registration reentrancy.",
+      "132a real headless connection receives ten exact broadcast/targeted Call frames, including distinct144/145 textInput overloads.",
+      "131b editor Quit confirmation and Cancel visible retention, plus Shift direct Survival start without a new game save are observed partial scopes; no confirmed final editorExit is claimed.",
+      "133a real schematic Search/name support middle insertion and selection replacement; TextArea Enter creates two lines and Cancel returns to the existing library.",
+      "133a actual local menu->follow-up->hide and text input return callbacks with menu0/follow0/text abc and samePlayer true.",
+      "133a Mods search and Join address fields support middle insertion and selection replacement; no server address was submitted.",
+      "133a same256x256 editor map renders with original chunked terrain, observed48.5FPS vs earlier131b6.8FPS, and pan moves50px; this is an observed improvement, not a controlled benchmark.",
+      "134a actual DeepWater edit at exposed tile143,135 changes the rendered ground and Undo restores it; no fake world injection.",
+      "134c actual hosting, Enter opens Chat; text abc->abXc->abYc works and all three trace points remain selected=None with unchanged build category. Natural590frame exit0.",
+      "Root verified1952frozen source files and both executable hashes once.134c desktop check/build succeeded; core/server/workspace evidence reused via1867identical non-desktop files."
+    ],
+    "scope_limits": [
+      "Full original game/UI and full scripting/network/platform compatibility remain unfinished; this is an incremental playable delivery.",
+      "Each runtime record retains its original130a/131b/132a/133a/134a/134c version and limitations; successful earlier routes were not rerun under134c.",
+      "Mods update display remains unverified due genuine remote catalog connection resets; no downloaded mod or update installation was executed.",
+      "No clipboard/IME/full text-key matrix, chat delivery/history/icon expansion, all editor cache invalidations/toggles/block shadows, or complete game-client protocol validation is claimed.",
+      "Fi traversal/filter/copyFilesTo additions are source-reviewed and compiled, not runtime-file-operation tested; existing backend/Vec representation limits remain.",
+      "Initial closed Chat gate fix was insufficient;134b state sync enabled it, and134c stopped its arrows leaking to build selection. Earlier failures remain recorded."
+    ]
+  },
+  "game_native_execution_evidence": {
+    "native130-api/acceptance.json": {
+      "record": "target/verification/native130-api/acceptance.json",
+      "sha256": "488d47a543329cef9f6c018a5e1e4fc382a7253154b8c082e5811301cadde90f"
+    },
+    "native132-api/acceptance.json": {
+      "record": "target/verification/native132-api/acceptance.json",
+      "sha256": "b1069f7c485127b203a64f190b84e7e81461d8ac8345546510cb9557e2cbeeea"
+    },
+    "native131-run/editor-partial.json": {
+      "record": "target/verification/native131-run/editor-partial.json",
+      "sha256": "8c55afda54eddc651af0f5dcc4c322b1ba45664d0a1de432e37afa4375c8a9d2"
+    },
+    "native133-text/search/acceptance.json": {
+      "record": "target/verification/native133-text/search/acceptance.json",
+      "sha256": "1800d203e99f18290ea56424e3d23f185b78d35268f9f7435c01f4d76c118894"
+    },
+    "native133-text/metadata/acceptance.json": {
+      "record": "target/verification/native133-text/metadata/acceptance.json",
+      "sha256": "3ebb92906671a3fb8ef94709a0d01f1e840a09056fc94a4d0125f9daa0869a74"
+    },
+    "native133-local/run/acceptance.json": {
+      "record": "target/verification/native133-local/run/acceptance.json",
+      "sha256": "807ef05d0308141e2cd6648578a6dd8fd2fff3e358044266a5c4e9f870f7887e"
+    },
+    "native133-mods/text/acceptance.json": {
+      "record": "target/verification/native133-mods/text/acceptance.json",
+      "sha256": "3d165e64628039d244bde940706f5a84a5d32c3fde1f03bdc1107289c1ad85da"
+    },
+    "native133-editor/run/acceptance.json": {
+      "record": "target/verification/native133-editor/run/acceptance.json",
+      "sha256": "05eab56461c6661ef7c7987026041192d7822598284628db68fce57fd7afa8d0"
+    },
+    "native134-editor/dirty/acceptance.json": {
+      "record": "target/verification/native134-editor/dirty/acceptance.json",
+      "sha256": "107d849dbeab14e2b6b790020b255572321575756f71b60313f739c95e421015"
+    },
+    "native134c-chat/run/acceptance.json": {
+      "record": "target/verification/native134c-chat/run/acceptance.json",
+      "sha256": "1f5be741f352d6b2f24a7b551aea2f95d2963b7f6d80c5f3a98faa23d34dd731"
+    },
+    "root-native129a-acceptance.json": {
+      "record": "target/verification/root-native129a-acceptance.json",
+      "sha256": "d614473c70202199f064260582620f02830d5d2cb37ecf789a929e806f0190a0"
+    }
+  },
+  "build_execution_evidence": {
+    "diagnostic134c-handoff.json": {
+      "record": "target/verification/diagnostic134c-handoff.json",
+      "sha256": "fae437607fb1eae23ffc8344889fab0cf91a8b9ddf0500ce083bdbafbf7854a9"
+    },
+    "build134c-reuse-proof.json": {
+      "record": "target/verification/build134c-reuse-proof.json",
+      "sha256": "01ea8dbf13e709e439afb840b1dc686223ef4de6d173067f9256ee2ef7d762d1"
+    },
+    "check134c-evidence.json": {
+      "record": "target/verification/check134c-evidence.json",
+      "sha256": "00bf03de78adbb38572d2a60d25385b1cf6f1de6f314f85be78a695b37755277"
+    },
+    "build134c-evidence.json": {
+      "record": "target/verification/build134c-evidence.json",
+      "sha256": "2a4d479917dd81a02027dd66ebed3f1fc966ae5b009af47384c2a09cced4e1e7"
+    },
+    "build134a-server-evidence.json": {
+      "record": "target/verification/build134a-server-evidence.json",
+      "sha256": "86d2bc4675769d11d307a88335503994c822820cf9790db567d2a36d485115c3"
+    },
+    "check134a-evidence.json": {
+      "record": "target/verification/check134a-evidence.json",
+      "sha256": "cf5cbee50929c952d976c1ddc084a7908fe1dc880e4df98c087091b43547d803"
+    }
+  },
+  "root_artifact_record": {
+    "record": "target/verification/delivery134c/root-artifact-134c.prepared.json",
+    "sha256": "ceff77df4233c84693c7dd79b263a68dc620f2ad456d483ae5f5fa4ea4d493fb"
+  },
+  "historical_supplements": {
+    "historical-visual-supplement122.json": {
+      "record": "target/verification/root-visual-supplement122.json",
+      "sha256": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b"
+    },
+    "historical-visual-supplement123.json": {
+      "record": "target/verification/root-visual-supplement123.json",
+      "sha256": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4"
+    },
+    "historical-game-native-acceptance123g.json": {
+      "record": "target/verification/root-native123g-acceptance.json",
+      "sha256": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b"
+    },
+    "historical-game-native-acceptance124b.json": {
+      "record": "target/verification/root-native124b-acceptance.json",
+      "sha256": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495"
+    },
+    "historical-game-native-acceptance125d.json": {
+      "record": "target/verification/root-native125d-acceptance.json",
+      "sha256": "b83c111b71a127608659bd2b6f6e77f07427149f71acb3c064c6816a6fbbfb5e"
+    },
+    "historical-game-native-acceptance125e.json": {
+      "record": "target/verification/root-native125e-acceptance.json",
+      "sha256": "9db0993b60b93a2ea928995cfe3af78619ac57e0af39d5a12fa7b8200c209ae2"
+    }
+  },
+  "versioned_native_scope": "Exact native scopes and runtime versions are listed in the root acceptance and supplied evidence records; no whole-game or all-mod API claim.",
+  "vendored_boa_gc": {
+    "source_files_verified": 28,
+    "source_archive_prefix": "game/vendor/boa_gc-0.20.0/",
+    "license_expression": "Unlicense OR MIT",
+    "embedded_licenses": [
+      "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-MIT",
+      "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-UNLICENSE"
+    ],
+    "source_lock_sha256": "97d4a71e52c66935ceb4cf3129724e11c0076927dd2fe0467a0e2d51349bcd22",
+    "game_cargo_patch_and_lock_verified": true,
+    "license_review_sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933"
+  },
+  "current_wrapper_native_executions": 0,
+  "cache_policy": "one fixed managed cache; completion marker reuses same package; only obsolete previous-manifest files are removed on package update",
+  "user_data": "%APPDATA%/MindustryRust/user-data; outside resource cache; explicit --data-dir overrides through the original game parser",
+  "runtime_processes": "Rust bootstrap plus the unchanged embedded diagnostic134c game child; bootstrap waits for and returns the actual child exit code",
+  "composition_verification": {
+    "record": "target/verification/delivery134c/bundle-staging/composition-verification.json",
+    "sha256": "c037e6759f82728eaf47d3b19e4bf2c987f3cc3c4a1113f660ebd6b00c86c2d8"
+  },
+  "build_evidence_sha256": "3b48a11bb9ff5f64a89d7c602ba3b574da248e52f6ce95301bbc76afc6c82aa6",
+  "historical_bootstrap_native_acceptance": {
+    "record": "target/verification/bundled114c-native-acceptance.json",
+    "sha256": "f75d378cd181847f5e0b2ed8c994619310b788754da8030ae8cdd19c3b893173",
+    "not_relabelled_134c": true
+  }
+}

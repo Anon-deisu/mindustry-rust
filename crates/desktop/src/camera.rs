@@ -95,7 +95,7 @@ impl Camera {
             p[1] = (p[1] - self.y) * self.scale + height as f32 * 0.5;
         };
         for command in &mut list.commands {
-            if matches!(&command.primitive, Primitive::GlyphDrawable { .. } | Primitive::Minimap { .. }) {
+            if matches!(&command.primitive, Primitive::GlyphDrawable { .. } | Primitive::Minimap { .. } | Primitive::EditorMap { .. }) {
                 // Glyph placement and sorted world callbacks create their vertices
                 // natively; retain local coordinates and compose the actual C * M.
                 command.transform.mul_left(&camera);
@@ -105,7 +105,7 @@ impl Camera {
             }
             match &mut command.primitive {
                 // Native glyph drawing owns the local integer placement.
-                Primitive::GlyphDrawable { .. } | Primitive::Caustics { .. } | Primitive::Minimap { .. } => {}
+                Primitive::GlyphDrawable { .. } | Primitive::Caustics { .. } | Primitive::Minimap { .. } | Primitive::EditorMap { .. } => {}
                 Primitive::Quad(points) | Primitive::TexturedQuad { points, .. } => {
                     for p in points {
                         point(p);

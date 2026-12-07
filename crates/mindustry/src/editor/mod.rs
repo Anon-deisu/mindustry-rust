@@ -41,3 +41,5 @@ pub mod map_processors_context;
 pub mod map_objective_fields;
 pub mod map_objectives_canvas;
 pub mod map_objectives_dialog;
+
+pub mod editor_renderer;
