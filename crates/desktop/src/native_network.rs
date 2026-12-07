@@ -508,13 +508,14 @@ impl DesktopClientContext<'_> {
         let Some(player) = player else {
             return Ok(());
         };
-        let mut event = MenuOptionChooseEvent::new(logic.players.player(player).reference.clone(), menu_id, option);
+        let reference = logic.players.player(player).reference.clone();
+        let mut event = MenuOptionChooseEvent::new(reference.clone(), menu_id, option);
         self.with_frame(client, logic, net, |world, units, combat, frame| {
             frame.fire_combat_event(world, units, combat, &mut event, None, None, None)
         })?;
         self.ui
             .menus
-            .menu_choose(logic.players.player_mut(player), menu_id, option);
+            .menu_choose(logic.players.resolve_handle_mut(&reference), menu_id, option);
         Ok(())
     }
 
@@ -530,13 +531,14 @@ impl DesktopClientContext<'_> {
         let Some(player) = player else {
             return Ok(());
         };
-        let mut event = TextInputEvent::new(logic.players.player(player).reference.clone(), text_input_id, text.map(str::to_owned));
+        let reference = logic.players.player(player).reference.clone();
+        let mut event = TextInputEvent::new(reference.clone(), text_input_id, text.map(str::to_owned));
         self.with_frame(client, logic, net, |world, units, combat, frame| {
             frame.fire_combat_event(world, units, combat, &mut event, None, None, None)
         })?;
         self.ui
             .menus
-            .text_input_result(logic.players.player_mut(player), text_input_id, text);
+            .text_input_result(logic.players.resolve_handle_mut(&reference), text_input_id, text);
         Ok(())
     }
 
@@ -552,8 +554,9 @@ impl DesktopClientContext<'_> {
         let Some(player) = player else {
             return Ok(());
         };
+        let reference = logic.players.player(player).reference.clone();
         let mut event = MenuBuilderOptionChooseEvent::new(
-            logic.players.player(player).reference.clone(),
+            reference.clone(),
             menu_id,
             result.clone(),
         );
@@ -562,7 +565,7 @@ impl DesktopClientContext<'_> {
         })?;
         self.ui
             .menus
-            .menu_builder_choose(logic.players.player_mut(player), menu_id, result);
+            .menu_builder_choose(logic.players.resolve_handle_mut(&reference), menu_id, result);
         Ok(())
     }
 
@@ -2759,6 +2762,33 @@ fn receive_client_rpc(
                 receive_building_control_rpc(
                     logic, services, None, &packet, Some(&mut input.controlled_type),
                 )
+            })?;
+        }
+        RpcId::UnitBlockSpawn => {
+            let position = packet.read(|input| input.read_i32())?;
+            mindustry::world::blocks::units::UnitDefinition::unit_block_spawned(
+                &mut logic.world,
+                &mut logic.units,
+                (position != -1).then_some(position),
+            );
+        }
+        RpcId::AssemblerDroneSpawned => {
+            let (position, id) = packet.read(|input| Ok((input.read_i32()?, input.read_i32()?)))?;
+            context.with_frame(client, logic, net, |world, _, _, frame| {
+                mindustry::world::blocks::units::UnitDefinition::assembler_drone_spawned(
+                    world, frame, (position != -1).then_some(position), id,
+                );
+                Ok(())
+            })?;
+        }
+        RpcId::AssemblerUnitSpawned => {
+            let position = packet.read(|input| input.read_i32())?;
+            context.with_frame(client, logic, net, |world, units, combat, frame| {
+                mindustry::world::blocks::units::UnitDefinition::assembler_unit_spawned(
+                    world, units, combat, frame, (position != -1).then_some(position),
+                )
+                .map(|_| ())
+                .map_err(io::Error::other)
             })?;
         }
         RpcId::UnitTetherBlockSpawned => {

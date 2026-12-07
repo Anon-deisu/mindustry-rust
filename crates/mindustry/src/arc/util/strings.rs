@@ -394,3 +394,49 @@ pub fn parse_double(value: &str, default: f64) -> f64 {
         result as f64 * sign
     }
 }
+
+/// Arc Strings.sanitizeVersion: retain the first through last Java char digit,
+/// then parse up to four dot-separated components and zero-fill the rest.
+pub fn sanitize_version(raw: Option<&str>) -> Option<[i32; 4]> {
+    let trimmed = raw?.trim_matches(|character| character <= '\u{20}');
+    // Java checks individual UTF-16 chars, so supplementary digits do not match.
+    let is_digit = |character: char| {
+        character <= '\u{ffff}' && character_digit(character as u16, 10).is_some()
+    };
+    let start = trimmed
+        .char_indices()
+        .find(|&(_, character)| is_digit(character))?
+        .0;
+    let (end, last) = trimmed
+        .char_indices()
+        .rfind(|&(_, character)| is_digit(character))?;
+    let core = &trimmed[start..end + last.len_utf8()];
+    let mut numbers = [0; 4];
+    for (index, part) in core.split('.').enumerate() {
+        if index >= numbers.len()
+            || part.is_empty()
+            || !part
+                .encode_utf16()
+                .all(|unit| character_digit(unit, 10).is_some())
+        {
+            return None;
+        }
+        numbers[index] = parse_int(part, i32::MIN);
+        if numbers[index] == i32::MIN {
+            return None;
+        }
+    }
+    Some(numbers)
+}
+
+/// Arc Strings.checkNewerSemver: whether version is newer than target;
+/// unsanitizable non-null versions compare their original strings instead.
+pub fn check_newer_semver(version: Option<&str>, target: Option<&str>) -> bool {
+    let (Some(version), Some(target)) = (version, target) else {
+        return false;
+    };
+    match (sanitize_version(Some(version)), sanitize_version(Some(target))) {
+        (Some(version_numbers), Some(target_numbers)) => version_numbers > target_numbers,
+        _ => version != target,
+    }
+}

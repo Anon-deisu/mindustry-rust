@@ -1,0 +1,60 @@
+{
+  "status": "ACCEPTED_TARGETED_HEADLESS_GLOBALVARS_BINDING",
+  "accepted_utc": "2026-12-07T09:00:13.774103+00:00",
+  "snapshot": "diagnostic129a",
+  "pid": 37148,
+  "exit_code": 0,
+  "executable_sha256": "efc334d8755a75f7fd45a9710b80a8701da19525bc5d7d2c0fec5683cf9868ac",
+  "source_manifest_sha256": "6242c617d65c8b68be3835713c142ca88ff0dd439f35c3acf40ab315980443fd",
+  "run_record": "target/verification/native129-api/run.json",
+  "run_sha256": "fe0cdf990bc7fa76a58aa95bc57ad19e5de45b764e5525ab101159afa14ea4e9",
+  "expression": "target/verification/native129-api/expression.js",
+  "expression_sha256": "c09e162236df024619a324baf8ecc87d29528cc5580074814d5a65c001061d2e",
+  "stdout": "target/verification/native129-api/stdout.log",
+  "stdout_sha256": "c6c235a70b4966bd7921ff431893eb7a833180d2f5690d9d97cb91baf9f780f3",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "observed": {
+    "counts": {
+      "block": 262,
+      "unit": 56,
+      "item": 20,
+      "liquid": 11
+    },
+    "countsExpected": true,
+    "globalsIdentity": true,
+    "entriesIdentity": true,
+    "getIdentity": true,
+    "waitIdentity": true,
+    "lookupName": "copper",
+    "lookupIdentity": true,
+    "lookupRoundtrip": true,
+    "temporaryIdentity": true,
+    "existingRegistrationUnchanged": true,
+    "liveValue": true,
+    "temporaryRemoved": true,
+    "entryDefaults": true,
+    "entryIdentity": true,
+    "entryFields": true,
+    "nullEntry": true,
+    "nullRemoved": true,
+    "iteratorEntry": true,
+    "iteratorRemoved": true,
+    "entriesRestored": true,
+    "originalItemCountRetained": true
+  },
+  "verified": [
+    "One real isolated headless startup, one ordinary js expression, normal exit; stderr empty.",
+    "Four global counts match independently parsed real logicids.dat; item0 resolves to actual Items.copper and roundtrips to0.",
+    "GlobalVars/getEntries/get/waitVar preserve object identity; temporary numeric registration retains existing value and identity, live field mutation is observed, exact temporary object removal preserves the retained LVar.",
+    "Default VarEntry has null strings and false privilege; real shared Seq exposes fields and null entry, numeric removal and iterator removal restore all original entry references in order.",
+    "No existing global variable or entry is modified; the only appended entries and unique temporary variable are removed before expression returns."
+  ],
+  "scope_limits": [
+    "Does not test all content mappings, full LVar conversions, arbitrary JS values, callback reentrancy, registry replacement or unbound APIs.",
+    "waitVar identity was observed without deleting or replacing the original @wait.",
+    "No Globals UI, menu RPC, network session or gameplay validation is included; this is129a evidence, not128b."
+  ],
+  "visible_window": false,
+  "user_profile_modified": false,
+  "new_api_or_build_or_test_suite": false
+}

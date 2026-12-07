@@ -8,8 +8,8 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct GlobalEntry {
     pub name: String,
-    pub description: String,
-    pub icon: String,
+    pub description: Option<String>,
+    pub icon: Option<String>,
     pub privileged: bool,
 }
 impl GlobalEntry {
@@ -17,10 +17,9 @@ impl GlobalEntry {
         self.name.starts_with("section")
     }
     pub fn description<'a>(&'a self, bundle: &'a Bundle) -> &'a str {
-        if self.description.is_empty() {
-            bundle.get(&format!("lglobal.{}", self.name)).unwrap_or("")
-        } else {
-            &self.description
+        match self.description.as_deref() {
+            None | Some("") => bundle.get(&format!("lglobal.{}", self.name)).unwrap_or(""),
+            Some(description) => description,
         }
     }
     pub fn value(&self, globals: &GlobalVars) -> Option<VarRef> {
@@ -28,86 +27,25 @@ impl GlobalEntry {
     }
 }
 
-/// Official documentation entries, not a projection of the runtime symbol map.
-/// Runtime mod registration of VarEntry metadata is not implemented here;
-/// callers can supply those real entries through LogicDialog::set_global_entries.
+/// Captures the current ordered documentation entries for a Globals UI setup.
+/// Names and descriptions are copied when the actors are rebuilt, as in Java.
 pub fn official_entries(globals: &GlobalVars) -> Vec<GlobalEntry> {
-    let mut entries = Vec::new();
-    for (names, privileged) in [
-        (
-            &[
-                "sectionProcessor",
-                "@this",
-                "@thisx",
-                "@thisy",
-                "@links",
-                "@ipt",
-            ][..],
-            false,
-        ),
-        (
-            &[
-                "sectionGeneral",
-                "false",
-                "true",
-                "@pi",
-                "@e",
-                "@degToRad",
-                "@radToDeg",
-            ][..],
-            false,
-        ),
-        (
-            &[
-                "sectionMap",
-                "@time",
-                "@tick",
-                "@second",
-                "@minute",
-                "@waveNumber",
-                "@waveTime",
-                "@mapw",
-                "@maph",
-            ][..],
-            false,
-        ),
-        (&["sectionNetwork"][..], false),
-        (
-            &[
-                "@server",
-                "@client",
-                "@clientLocale",
-                "@clientUnit",
-                "@clientName",
-                "@clientTeam",
-                "@clientMobile",
-                "@clientMusicPlaying",
-                "@clientCurrentMusic",
-            ][..],
-            true,
-        ),
-        (&["sectionLookup"][..], false),
-    ] {
-        for name in names {
-            entries.push(GlobalEntry {
-                name: (*name).into(),
-                description: String::new(),
-                icon: String::new(),
-                privileged,
-            });
-        }
-    }
-    // These entries are registered only when the corresponding logicids.dat
-    // count was actually loaded by the canonical GlobalVars instance.
-    for name in ["@blockCount", "@unitCount", "@itemCount", "@liquidCount"] {
-        if globals.vars.contains_key(name) {
-            entries.push(GlobalEntry {
-                name: name.into(),
-                description: String::new(),
-                icon: String::new(),
-                privileged: false,
-            });
-        }
-    }
+    entries_view(&globals.get_entries())
+}
+
+/// Rebuilds display values from the dialog's retained documentation sequence.
+pub fn entries_view(entries: &crate::logic::global_vars::VarEntriesRef) -> Vec<GlobalEntry> {
+    let entries = entries.borrow();
     entries
+        .iter()
+        .map(|entry| {
+            let entry = entry.as_ref().unwrap().borrow();
+            GlobalEntry {
+                name: entry.name.clone().unwrap(),
+                description: entry.description.clone(),
+                icon: entry.icon.clone(),
+                privileged: entry.privileged,
+            }
+        })
+        .collect()
 }

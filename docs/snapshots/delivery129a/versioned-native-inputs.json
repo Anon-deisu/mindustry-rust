@@ -1,0 +1,8 @@
+{
+  "target/verification/native128-bars/acceptance128a.json": "8433d545ba072573d46b5f37699b9a3724fb4824fed2177d16ead665458f0613",
+  "target/verification/native128-logic128b/acceptance.json": "8150c37a626d5ba85b4db5b47e6f41bbebcdedea980596d2469f8396ddf64b08",
+  "target/verification/native128-defense128b/acceptance.json": "0a6731eaf4a05bd0466e8f6ae3e6d2819bed9e0ddce7342bd8097def244d2b26",
+  "target/verification/native128-server/acceptance.json": "39eff1445793d85ad887874710f282e88b0cefe64cd477427224f49e24013af4",
+  "target/verification/native129-api/acceptance.json": "2975443488114d6076dff8d680d074b417b7ad27ca47affca45a4fdd47a1838e",
+  "target/verification/native128-startup129a/acceptance.json": "9ebfc4d9fc5fdfdfb73e5071c1f90ba52e3ee4dd58192fd8df709cd81a5ad75d"
+}

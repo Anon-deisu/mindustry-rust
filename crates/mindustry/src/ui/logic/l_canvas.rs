@@ -1,5 +1,7 @@
 // Source: core/src/mindustry/logic/LCanvas.java
 // Source: Arc/arc-core/src/arc/scene/ui/TextField.java
+mod tooltips;
+
 use super::statement_editor::{self, StatementField};
 use crate::{
     arc::{
@@ -35,6 +37,7 @@ pub struct StatementElem {
 pub enum CanvasAction {
     AddAt(usize),
     SelectEffect(StatementId),
+    SelectContent(StatementId),
     EffectColor(StatementId),
     TextField(Vec<TextFieldCommand>),
     TextError(String),
@@ -48,6 +51,7 @@ enum Hit {
     Delete(StatementId),
     Field(StatementId, usize),
     EffectColor(StatementId),
+    ContentSelect(StatementId),
     Jump(StatementId),
     Choice(usize),
 }
@@ -84,6 +88,8 @@ pub struct LCanvas {
     connecting: Option<StatementId>,
     editors: BTreeMap<(StatementId, usize), TextField>,
     text_style: TextFieldStyle,
+    tooltip_cache: tooltips::TooltipCache,
+    content_tabs: BTreeMap<StatementId, usize>,
 }
 impl Default for LCanvas {
     fn default() -> Self {
@@ -107,6 +113,8 @@ impl Default for LCanvas {
             connecting: None,
             editors: BTreeMap::new(),
             text_style: TextFieldStyle::default(),
+            tooltip_cache: Default::default(),
+            content_tabs: BTreeMap::new(),
         }
     }
 }
@@ -155,7 +163,7 @@ impl LCanvas {
                 }
                 let key = (id, field.index);
                 let mut bounds = self.field_bounds(card, position);
-                if self.statement(id).statement.opcode == "effect" && field.index == 4 { bounds.width -= 40.0 * self.scale; }
+                if Self::has_accessory(&self.statement(id).statement, field.index) { bounds.width -= 40.0 * self.scale; }
                 let value = self.statement(id).statement.fields[field.index].clone();
                 let editor = self
                     .editors
@@ -276,6 +284,7 @@ impl LCanvas {
     pub fn remove(&mut self, id: StatementId) {
         self.statements.remove(self.index(id));
         self.editors.retain(|(statement, _), _| *statement != id);
+        self.content_tabs.remove(&id);
         for statement in &mut self.statements {
             if statement.destination == Some(id) {
                 statement.destination = None;
@@ -294,10 +303,12 @@ impl LCanvas {
     pub fn clear_statements(&mut self) {
         self.statements.clear();
         self.editors.clear();
+        self.content_tabs.clear();
         self.scroll = 0.0;
         self.clear_interaction();
     }
     fn clear_interaction(&mut self) {
+        self.clear_tooltips();
         self.pressed = None;
         self.focused = None;
         self.selection = None;
@@ -448,6 +459,30 @@ impl LCanvas {
             38.0 * self.scale,
         )
     }
+    fn content_field(statement: &LStatement) -> Option<usize> {
+        match statement.opcode.as_str() {
+            "sensor" => Some(2),
+            "setprop" => Some(0),
+            _ => None,
+        }
+    }
+    fn has_accessory(statement: &LStatement, field: usize) -> bool {
+        (statement.opcode == "effect" && field == 4)
+            || Self::content_field(statement) == Some(field)
+    }
+    pub fn content_selection_bounds(&self, id: StatementId) -> Bounds {
+        let statement = &self.statement(id).statement;
+        let field = Self::content_field(statement).unwrap();
+        let position = self.fields(statement).iter().position(|entry| entry.index == field).unwrap();
+        let card = self.cards().into_iter().find(|(other, _)| *other == id).unwrap().1;
+        self.effect_color_button(self.field_bounds(card, position))
+    }
+    pub fn content_tab(&self, id: StatementId) -> usize {
+        self.content_tabs.get(&id).copied().unwrap_or(0)
+    }
+    pub fn set_content_tab(&mut self, id: StatementId, tab: usize) {
+        self.content_tabs.insert(id, tab);
+    }
     fn effect_color_button(&self, bounds: Bounds) -> Bounds {
         Bounds::new(bounds.x + bounds.width - 40.0 * self.scale, bounds.y,
             40.0 * self.scale, bounds.height)
@@ -509,6 +544,9 @@ impl LCanvas {
                 let bounds = self.field_bounds(card, position);
                 if element.statement.opcode == "effect" && field.index == 4 && has(self.effect_color_button(bounds)) {
                     return Some(Hit::EffectColor(id));
+                }
+                if Self::content_field(&element.statement) == Some(field.index) && has(self.effect_color_button(bounds)) {
+                    return Some(Hit::ContentSelect(id));
                 }
                 if has(bounds) {
                     return Some(Hit::Field(id, field.index));
@@ -635,6 +673,7 @@ impl LCanvas {
                 if pressed == hit {
                     match pressed {
                         Some(Hit::EffectColor(id)) => return Some(CanvasAction::EffectColor(id)),
+                        Some(Hit::ContentSelect(id)) => return Some(CanvasAction::SelectContent(id)),
                         Some(Hit::Delete(id)) => self.remove(id),
                         Some(Hit::Copy(id)) => {
                             self.copy(id);
@@ -953,7 +992,7 @@ impl LCanvas {
         if !field.button && field.choices.is_empty() {
             let editor = self.editors.get_mut(&(element.id, field.index)).unwrap();
             editor.draw(list, metrics, 1.0);
-            if element.statement.opcode == "effect" && field.index == 4 {
+            if Self::has_accessory(&element.statement, field.index) {
                 let button = self.effect_color_button(bounds);
                 styles.get("logict").drawable("up").unwrap().draw(list, button, self.scale, 1.0);
                 list.color = WHITE;

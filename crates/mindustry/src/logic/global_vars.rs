@@ -7,10 +7,15 @@ use std::{
     rc::Rc,
 };
 
+mod entries;
+pub use entries::{VarEntriesRef, VarEntry, VarEntryRef};
+
 #[derive(Clone)]
 pub struct GlobalVars {
     pub logic_fx: super::logic_fx::LogicFxRef,
     pub vars: HashMap<String, VarRef>,
+    var_entries: VarEntriesRef,
+    wait_var: VarRef,
     pub privileged_names: HashSet<String>,
     pub random: Rc<RefCell<Rand>>,
     pub logic_id_to_content: HashMap<u8, Vec<Option<LogicObject>>>,
@@ -98,7 +103,7 @@ impl GlobalVars {
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
             let mut by_logic = vec![None; amount];
             let mut by_content = vec![0; registry.count(kind)];
-            self.put_number(&format!("@{}Count", kind.name()), amount as f64, false);
+            self.put_number_visible(&format!("@{}Count", kind.name()), amount as f64, false, false);
             for (index, slot) in by_logic.iter_mut().enumerate() {
                 let name = input.read_utf()?;
                 if let Some(id) = registry.id(kind, &name) {
@@ -128,32 +133,37 @@ impl GlobalVars {
     pub const CTRL_PLAYER: i32 = 2;
     pub const CTRL_COMMAND: i32 = 3;
     pub fn new(seed: i64) -> Self {
+        let mut wait = LVar::new("@wait");
+        wait.constant = true;
+        wait.isobj = true;
+        let wait_var = Rc::new(RefCell::new(wait));
         let mut vars = Self {
             logic_fx: Rc::new(RefCell::new(super::LogicFx::default())),
             vars: HashMap::new(),
+            var_entries: Rc::new(RefCell::new(Vec::new())),
+            wait_var: wait_var.clone(),
             privileged_names: HashSet::new(),
             random: Rc::new(RefCell::new(Rand::new(seed))),
             logic_id_to_content: HashMap::new(),
             content_id_to_logic_id: HashMap::new(),
         };
+        for name in ["sectionProcessor", "@this", "@thisx", "@thisy", "@links", "@ipt", "sectionGeneral"] {
+            vars.put_entry_only(name);
+        }
+        vars.put_object("the end", None, false);
+        vars.put_number_visible("false", 0.0, false, false);
+        vars.put_number_visible("true", 1.0, false, false);
+        vars.put_object("null", None, false);
+        vars.put_number_visible("@pi", std::f32::consts::PI as f64, false, false);
+        vars.put_number("\u{3c0}", std::f32::consts::PI as f64, false);
         for (name, value) in [
-            ("false", 0.0),
-            ("true", 1.0),
-            ("@pi", std::f32::consts::PI as f64),
-            ("π", std::f32::consts::PI as f64),
             ("@e", std::f32::consts::E as f64),
             ("@degToRad", (std::f32::consts::PI / 180.0) as f64),
             ("@radToDeg", (180.0 / std::f32::consts::PI) as f64),
-            ("@ctrlProcessor", 1.0),
-            ("@ctrlPlayer", 2.0),
-            ("@ctrlCommand", 3.0),
         ] {
-            vars.put_number(name, value, false);
+            vars.put_number_visible(name, value, false, false);
         }
-        for name in ["the end", "null"] {
-            vars.put_object(name, None, false);
-        }
-        vars.put_object("@wait", None, true);
+        vars.put_entry_only("sectionMap");
         for name in [
             "@time",
             "@tick",
@@ -164,24 +174,27 @@ impl GlobalVars {
             "@mapw",
             "@maph",
         ] {
-            vars.put_number(name, 0.0, false);
+            vars.put_number_visible(name, 0.0, false, false);
         }
-        for name in [
-            "@server",
-            "@client",
-            "@clientTeam",
-            "@clientMobile",
-            "@clientMusicPlaying",
-        ] {
-            vars.put_number(name, 0.0, true);
+        vars.vars.insert("@wait".to_owned(), wait_var);
+        vars.privileged_names.insert("@wait".to_owned());
+        vars.put_entry_only("sectionNetwork");
+        for name in ["@server", "@client"] {
+            vars.put_number_visible(name, 0.0, true, false);
         }
-        for name in [
-            "@clientLocale",
-            "@clientUnit",
-            "@clientName",
-            "@clientCurrentMusic",
+        for name in ["@clientLocale", "@clientUnit", "@clientName"] {
+            vars.put_object_visible(name, None, true, false);
+        }
+        for name in ["@clientTeam", "@clientMobile", "@clientMusicPlaying"] {
+            vars.put_number_visible(name, 0.0, true, false);
+        }
+        vars.put_object_visible("@clientCurrentMusic", None, true, false);
+        for (name, value) in [
+            ("@ctrlProcessor", Self::CTRL_PROCESSOR),
+            ("@ctrlPlayer", Self::CTRL_PLAYER),
+            ("@ctrlCommand", Self::CTRL_COMMAND),
         ] {
-            vars.put_object(name, None, true);
+            vars.put_number(name, value as f64, false);
         }
         for access in LAccess::ALL {
             vars.put_object(
@@ -205,13 +218,23 @@ impl GlobalVars {
                 );
             }
         }
+        vars.put_entry_only("sectionLookup");
         vars
     }
     pub fn put_number(&mut self, name: &str, value: f64, privileged: bool) -> VarRef {
+        self.put_number_visible(name, value, privileged, true)
+    }
+    pub fn put_number_visible(
+        &mut self,
+        name: &str,
+        value: f64,
+        privileged: bool,
+        hidden: bool,
+    ) -> VarRef {
         let mut var = LVar::new(name);
         var.numval = value;
         var.constant = true;
-        self.insert(name, var, privileged)
+        self.insert(name, var, privileged, hidden)
     }
     pub fn put_object(
         &mut self,
@@ -219,13 +242,22 @@ impl GlobalVars {
         value: Option<LogicObject>,
         privileged: bool,
     ) -> VarRef {
+        self.put_object_visible(name, value, privileged, true)
+    }
+    pub fn put_object_visible(
+        &mut self,
+        name: &str,
+        value: Option<LogicObject>,
+        privileged: bool,
+        hidden: bool,
+    ) -> VarRef {
         let mut var = LVar::new(name);
         var.objval = value;
         var.isobj = true;
         var.constant = true;
-        self.insert(name, var, privileged)
+        self.insert(name, var, privileged, hidden)
     }
-    fn insert(&mut self, name: &str, var: LVar, privileged: bool) -> VarRef {
+    fn insert(&mut self, name: &str, var: LVar, privileged: bool, hidden: bool) -> VarRef {
         if let Some(existing) = self.vars.get(name) {
             return existing.clone();
         }
@@ -234,7 +266,18 @@ impl GlobalVars {
         if privileged {
             self.privileged_names.insert(name.to_owned());
         }
+        if !hidden {
+            self.var_entries.borrow_mut().push(Some(Rc::new(RefCell::new(VarEntry {
+                name: Some(name.to_owned()),
+                description: Some(String::new()),
+                icon: Some(String::new()),
+                privileged,
+            }))));
+        }
         var
+    }
+    pub fn wait_var(&self) -> VarRef {
+        self.wait_var.clone()
     }
     pub fn get(&self, name: &str, privileged: bool) -> Option<VarRef> {
         if !privileged && self.privileged_names.contains(name) {

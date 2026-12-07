@@ -1,0 +1,22 @@
+{
+  "status": "NORMAL_DESKTOP_STARTUP_ACCEPTED_FOR_ROOT_REVIEW",
+  "utc": "2026-12-07T09:06:54.158496+00:00",
+  "candidate": "diagnostic129a",
+  "exe_sha256": "8d7a9a6914b457be74b955b1c0c67b663ab47f76fc4a526f703d8d015832c0bc",
+  "source_manifest_sha256": "6242c617d65c8b68be3835713c142ca88ff0dd439f35c3acf40ab315980443fd",
+  "pid": 44308,
+  "frames": 5,
+  "exit_code": 0,
+  "observation": "Normal asset/font/content initialization, native1350x1050 first frame, main menu+process panel captured during startup fade, natural5frame exit0.",
+  "limits": [
+    "Startup-only; does not restate128a/128b feature observations as129a runtime observations."
+  ],
+  "user_settings_unchanged": true,
+  "root_exe_unchanged": true,
+  "evidence": {
+    "run.json": "c53e187607c717923a273c17df953ff374c5b9ef1b300004aa2c2028269c7b73",
+    "input.events": "a5a703f8494634332af6cf06e1ff53e714fc170b3e387bfa2f228f29b7be564b",
+    "startup.png": "0be646433f2060602be36853703994b5951b33ec9421a7866845963659a75372",
+    "stderr.log": "d382b3dc240fe85cd5f6c701c418badb0d977fd1795eb948667d5e0df7ab56f7"
+  }
+}

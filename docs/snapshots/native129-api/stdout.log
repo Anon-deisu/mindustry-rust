@@ -1,0 +1,3 @@
+[12-07-2026 16:59:47] Server loaded. Type 'help' for help.
+[12-07-2026 16:59:47] {"counts":{"block":262,"unit":56,"item":20,"liquid":11},"countsExpected":true,"globalsIdentity":true,"entriesIdentity":true,"getIdentity":true,"waitIdentity":true,"lookupName":"copper","lookupIdentity":true,"lookupRoundtrip":true,"temporaryIdentity":true,"existingRegistrationUnchanged":true,"liveValue":true,"temporaryRemoved":true,"entryDefaults":true,"entryIdentity":true,"entryFields":true,"nullEntry":true,"nullRemoved":true,"iteratorEntry":true,"iteratorRemoved":true,"entriesRestored":true,"originalItemCountRetained":true}
+[12-07-2026 16:59:47] Shutting down server.

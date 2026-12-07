@@ -1,0 +1,86 @@
+{
+  "status": "PARAMETERS_BOUND_WAITING_ROOT_NATIVE129A_ACCEPTANCE",
+  "snapshot": "diagnostic129a",
+  "source_snapshot": "target/verification/diagnostic129a-src",
+  "source_manifest": "target/verification/diagnostic129a-src.json",
+  "source_files": 1946,
+  "source_manifest_sha256": "6242c617d65c8b68be3835713c142ca88ff0dd439f35c3acf40ab315980443fd",
+  "desktop": "target/verification/diagnostic129a-bin/Mindustry.exe",
+  "desktop_sha256": "8d7a9a6914b457be74b955b1c0c67b663ab47f76fc4a526f703d8d015832c0bc",
+  "server": "target/verification/diagnostic129a-bin/mindustry-server.exe",
+  "server_sha256": "efc334d8755a75f7fd45a9710b80a8701da19525bc5d7d2c0fec5683cf9868ac",
+  "build_evidence": {
+    "check129a": {
+      "evidence": "target\\verification\\check129a-evidence.json",
+      "sha256": "f1dc19836b69833f2caa8304dac60fb98c00665ebd28f10fd690b7b2e3ccfec3",
+      "exit_code": 0
+    },
+    "build129a": {
+      "evidence": "target\\verification\\build129a-evidence.json",
+      "sha256": "fa65e21c89285857324344a843ece514049c3f12982c36ff4dc84922a74ef16f",
+      "exit_code": 0
+    },
+    "build129a-server": {
+      "evidence": "target\\verification\\build129a-server-evidence.json",
+      "sha256": "04d95b97fed9c59219c318e1080d07e3fa196711bf5ffd54a63272d2d545a6d8",
+      "exit_code": 0
+    }
+  },
+  "source_delta_from126c": {
+    "added": [
+      "crates/mindustry/src/logic/global_vars/entries.rs",
+      "crates/mindustry/src/modding/console_global_entries.rs",
+      "crates/mindustry/src/modding/console_global_vars_host.rs",
+      "crates/mindustry/src/ui/dialogs/logic_dialog/content_picker.rs",
+      "crates/mindustry/src/ui/fragments/building_bars/projectors.rs",
+      "crates/mindustry/src/ui/fragments/building_bars/target_dummy.rs",
+      "crates/mindustry/src/ui/fragments/building_bars/turrets.rs",
+      "crates/mindustry/src/ui/fragments/building_bars/units.rs",
+      "crates/mindustry/src/ui/logic/l_canvas/tooltips.rs"
+    ],
+    "modified": [
+      "crates/desktop/src/main.rs",
+      "crates/desktop/src/mod_catalog.rs",
+      "crates/desktop/src/native_building_config.rs",
+      "crates/desktop/src/native_network.rs",
+      "crates/desktop/src/native_tooltips.rs",
+      "crates/desktop/src/ui_actions.rs",
+      "crates/mindustry/src/arc/util/strings.rs",
+      "crates/mindustry/src/logic/global_vars.rs",
+      "crates/mindustry/src/modding/console_host.rs",
+      "crates/mindustry/src/modding/mod.rs",
+      "crates/mindustry/src/modding/scripts_bootstrap.js",
+      "crates/mindustry/src/ui/dialogs/logic_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/mods_dialog.rs",
+      "crates/mindustry/src/ui/fragments/building_bars.rs",
+      "crates/mindustry/src/ui/fragments/building_flow_view.rs",
+      "crates/mindustry/src/ui/fragments/placement_fragment.rs",
+      "crates/mindustry/src/ui/logic/global_entries.rs",
+      "crates/mindustry/src/ui/logic/l_canvas.rs",
+      "crates/mindustry/src/ui/logic/statement_editor.rs",
+      "crates/server/src/runtime.rs"
+    ],
+    "removed": []
+  },
+  "vendor_changes_from126c": [],
+  "vendor_comparison": "Compared immutable manifest entries only; no source or asset byte rescan.",
+  "previous_delivery": "target/verification/delivery126c/completion.json",
+  "previous_commit": "f73c7d4fa4cff0a1e45a0037d8185b9a15acb5c1",
+  "expected_root_acceptance": "target/verification/root-native129a-acceptance.json",
+  "existing_exact129a_api_acceptance": "target/verification/native129-api/acceptance.json",
+  "historical_native_scope": "Production bars128a; logic picker/tooltips/counts128b; final defense128b and desktop129a records to be bound by root acceptance.",
+  "asset_reuse": "target/assets",
+  "asset_manifest": "target/assets/upstream-assets.json",
+  "prior_bundle_composition": "target/verification/delivery126c/bundle-staging/composition-verification.json",
+  "prior_license_review": "target/verification/delivery126c/license-review/review.json",
+  "bundle_output": "dist/Mindustry-Bundled.exe",
+  "source_zip_output": "dist/Mindustry-Bundled-Source.zip",
+  "root_output": "Mindustry.exe",
+  "remote": "https://github.com/Anon-deisu/mindustry-rust",
+  "non_force_publish": true,
+  "future_menus_changes_included": false,
+  "install_publish_authorized": false,
+  "wrapper_or_zip_built": false,
+  "assets_or_fixed_source_copied": false,
+  "root_dist_or_git_modified": false
+}

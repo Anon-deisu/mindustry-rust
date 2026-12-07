@@ -1,3 +1,5 @@
+> Latest129a: production/defense and logic UI observations remain128a/128b; bounded GlobalVars API and startup are129a. [SNAPSHOT129A](SNAPSHOT129A.md) records exact scope, unverified branches and matched delivery.
+
 > Latest126c: versioned GC/API/desktop evidence and actual command, Objective and mod-gate UI acceptance. [SNAPSHOT126C](SNAPSHOT126C.md). Full-game/all-mod parity remains incomplete.
 
 > Latest125e: original ItemTurret ammo bar restored; actual Salvo empty/full/consumed states accepted. [SNAPSHOT125E](SNAPSHOT125E.md).

@@ -1,0 +1,131 @@
+{
+  "status": "MEASURED_FROM_EXISTING_FRAMEBUFFERS_ONLY",
+  "method": "System.Drawing.Bitmap.GetPixel; physical top-left coordinates; bright-orange mask R>=230,110<=G<=160,45<=B<=100; x range900..1339. This is raster ink width, not the complete beveled quad width.",
+  "images": [
+    {
+      "path": "target/verification/native128-bars/attempt4/factory-progress-950.png",
+      "sha256": "4eb8a5633429b26dd7947dd96121fc874d5ad212002c4f08ab3946c6e71f2380",
+      "actual_trace_frame": 1170,
+      "scanlines": [
+        {
+          "y": 546,
+          "x_start": 921,
+          "x_end": 942,
+          "orange_ink_width": 22
+        },
+        {
+          "y": 548,
+          "x_start": 919,
+          "x_end": 942,
+          "orange_ink_width": 24
+        },
+        {
+          "y": 550,
+          "x_start": 917,
+          "x_end": 942,
+          "orange_ink_width": 26
+        },
+        {
+          "y": 552,
+          "x_start": 915,
+          "x_end": 942,
+          "orange_ink_width": 28
+        },
+        {
+          "y": 554,
+          "x_start": 912,
+          "x_end": 942,
+          "orange_ink_width": 31
+        },
+        {
+          "y": 556,
+          "x_start": 911,
+          "x_end": 936,
+          "orange_ink_width": 26
+        },
+        {
+          "y": 558,
+          "x_start": 911,
+          "x_end": 934,
+          "orange_ink_width": 24
+        },
+        {
+          "y": 560,
+          "x_start": 911,
+          "x_end": 932,
+          "orange_ink_width": 22
+        },
+        {
+          "y": 562,
+          "x_start": 911,
+          "x_end": 930,
+          "orange_ink_width": 20
+        }
+      ]
+    },
+    {
+      "path": "target/verification/native128-bars/attempt4/factory-progress-1200.png",
+      "sha256": "11b7b713ab17409121793b5b457020744c5bed96b43f16a398d5709df0ec87ac",
+      "actual_trace_frame": 1420,
+      "scanlines": [
+        {
+          "y": 546,
+          "x_start": 921,
+          "x_end": 1062,
+          "orange_ink_width": 142
+        },
+        {
+          "y": 548,
+          "x_start": 919,
+          "x_end": 1062,
+          "orange_ink_width": 144
+        },
+        {
+          "y": 550,
+          "x_start": 917,
+          "x_end": 1062,
+          "orange_ink_width": 146
+        },
+        {
+          "y": 552,
+          "x_start": 915,
+          "x_end": 1062,
+          "orange_ink_width": 148
+        },
+        {
+          "y": 554,
+          "x_start": 912,
+          "x_end": 1062,
+          "orange_ink_width": 151
+        },
+        {
+          "y": 556,
+          "x_start": 911,
+          "x_end": 1056,
+          "orange_ink_width": 146
+        },
+        {
+          "y": 558,
+          "x_start": 911,
+          "x_end": 1054,
+          "orange_ink_width": 144
+        },
+        {
+          "y": 560,
+          "x_start": 911,
+          "x_end": 1052,
+          "orange_ink_width": 142
+        },
+        {
+          "y": 562,
+          "x_start": 911,
+          "x_end": 1050,
+          "orange_ink_width": 140
+        }
+      ]
+    }
+  ],
+  "growth_px": 120,
+  "same_growth_on_nine_scanlines": true,
+  "not_a_new_native_run": true
+}

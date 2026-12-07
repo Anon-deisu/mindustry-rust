@@ -257,6 +257,7 @@ impl super::Application {
                     .mods
                     .sync(&self.mods, &self.ui.settings.settings, &Version::custom());
                 self.ui.mods.show();
+                self.refresh_mod_updates()?;
             }
             UiAction::Schematics => self.ui.schematics.show(),
             UiAction::SaveCapturedSchematic => self.ui.schematics.show_capture_save(
@@ -1577,6 +1578,16 @@ impl super::Application {
                     self.mod_browser_command(mindustry::ui::dialogs::mod_browser_dialog::ModBrowserCommand::ViewReleases {
                         repo, is_java, reinstall: true,
                     })?;
+                    return Ok(false);
+                }
+                ModsCommand::Update { repo, is_java } => {
+                    self.mod_browser_command(mindustry::ui::dialogs::mod_browser_dialog::ModBrowserCommand::Install {
+                        repo, is_java, release: None, force_enable: false,
+                    })?;
+                    return Ok(false);
+                }
+                ModsCommand::UpdateAll(queue) => {
+                    self.update_all_mods(queue);
                     return Ok(false);
                 }
                 ModsCommand::ViewContent(name) => {

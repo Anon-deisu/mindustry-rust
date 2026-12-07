@@ -34,6 +34,7 @@ pub struct ServerRuntime {
     pub settings: Settings,
     pub net_server: mindustry::core::net_server::NetServer,
     pub network: Net,
+    pub menus: mindustry::ui::menus::Menus,
     pub maps: Maps,
     pub waves: Waves,
     pub version: Version,
@@ -271,6 +272,16 @@ impl ServerRuntime {
             None,
             &tree,
         )?;
+        let logic_ids = assets.join("logicids.dat");
+        if logic_ids.exists() {
+            if let Err(error) = fs::File::open(&logic_ids).and_then(|reader| {
+                logic.world.processors.globals.load_logic_ids(
+                    reader, &loader.registry, &logic.world.blocks,
+                )
+            }) {
+                initial_messages.push(format!("[E] Error reading logic ID mapping: {error}"));
+            }
+        }
         let mut maps = Maps {
             all: Vec::new(),
             shuffle: ShuffleMode::parse(settings.get_string("shufflemode").unwrap())
@@ -290,6 +301,7 @@ impl ServerRuntime {
             settings,
             net_server,
             network,
+            menus: mindustry::ui::menus::Menus::default(),
             maps,
             waves: Waves::default(),
             version,
@@ -571,6 +583,53 @@ impl ServerRuntime {
                     )
                 })
             }
+            RpcId::MenuChoose => {
+                let (id, option) =
+                    packet.read(|input| Ok((input.read_i32()?, input.read_i32()?)))?;
+                let actor = self.network.connections.get(&connection).unwrap().player;
+                let Some(actor) = actor else { return Ok(()); };
+                let player = self.logic.players.player(actor).reference.clone();
+                let mut event = mindustry::game::event_type::MenuOptionChooseEvent::new(
+                    player.clone(), id, option,
+                );
+                self.fire_menu_event(&mut event)?;
+                self.menus.menu_choose(
+                    self.logic.players.resolve_handle_mut(&player), id, option,
+                );
+                Ok(())
+            }
+            RpcId::TextInputResult => {
+                let (id, text) = packet.read(|input| {
+                    Ok((input.read_i32()?, mindustry::io::type_io::read_string(input)?))
+                })?;
+                let actor = self.network.connections.get(&connection).unwrap().player;
+                let Some(actor) = actor else { return Ok(()); };
+                let player = self.logic.players.player(actor).reference.clone();
+                let mut event = mindustry::game::event_type::TextInputEvent::new(
+                    player.clone(), id, text.clone(),
+                );
+                self.fire_menu_event(&mut event)?;
+                self.menus.text_input_result(
+                    self.logic.players.resolve_handle_mut(&player), id, text.as_deref(),
+                );
+                Ok(())
+            }
+            RpcId::MenuBuilderChoose => {
+                let (id, result) = packet.read(|input| {
+                    Ok((input.read_i32()?, mindustry::ui::menu_builder::MenuResult::read(input)?))
+                })?;
+                let actor = self.network.connections.get(&connection).unwrap().player;
+                let Some(actor) = actor else { return Ok(()); };
+                let player = self.logic.players.player(actor).reference.clone();
+                let mut event = mindustry::game::event_type::MenuBuilderOptionChooseEvent::new(
+                    player.clone(), id, result.clone(),
+                );
+                self.fire_menu_event(&mut event)?;
+                self.menus.menu_builder_choose(
+                    self.logic.players.resolve_handle_mut(&player), id, &result,
+                );
+                Ok(())
+            }
             RpcId::AdminRequest => {
                 let (target, action, params) = packet.read(|input| {
                     let target = input.read_i32()?;
@@ -700,6 +759,29 @@ impl ServerRuntime {
                 ),
             )),
         }
+    }
+    // Menus fires the real simulation event before looking up its callback.
+    // Each caller retains the original Player handle across event listeners.
+    fn fire_menu_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
+        self.with_runtime_services(|logic, services| {
+            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                detached_turrets: Vec::new(),
+                weather: &mut logic.weather,
+                state: &mut logic.state,
+                paths: &mut logic.pathfinder,
+                fog: &mut logic.fog,
+                players: &mut logic.players,
+                effects: &mut logic.effects,
+                spawner: &mut logic.spawner,
+                unit_physics: &mut logic.physics,
+                services,
+            };
+            frame.fire_combat_event(
+                &mut logic.world, &mut logic.units, &mut logic.combat,
+                event, None, None, None,
+            )
+        })
     }
     fn with_world_writer<T>(
         &mut self,

@@ -427,6 +427,51 @@ pub fn choice_label(
     value.into()
 }
 
+/// LCanvas.tooltip creates no listener when the normalized key is absent.
+pub fn tooltip_key(key: &str, bundle: &Bundle) -> Option<String> {
+    let key = key.to_lowercase().replace(' ', "");
+    bundle.get(&key).map(|_| key)
+}
+
+/// Original parameter labels where serialized field names differ from the UI.
+pub fn parameter_tooltip_key(
+    statement: &LStatement,
+    field: &StatementField,
+    bundle: &Bundle,
+    localized: bool,
+) -> Option<String> {
+    let label = match (statement.opcode.as_str(), field.index) {
+        ("sensor", 1) => "in",
+        ("radar" | "uradar", 0) => "target",
+        ("radar" | "uradar", 1 | 2) => "and",
+        ("radar", 4) => "from",
+        ("radar" | "uradar", 5) => "order",
+        ("radar" | "uradar", 6) => "output",
+        _ => field.label,
+    };
+    let label = if localized {
+        bundle.get(&format!("name.token.{label}")).unwrap_or(label)
+    } else { label };
+    tooltip_key(&format!("{}.{}", type_name(&statement.opcode), label.trim()), bundle)
+}
+
+pub fn enum_tooltip_key(
+    statement: &LStatement,
+    index: usize,
+    value: &str,
+    bundle: &Bundle,
+) -> Option<String> {
+    let kind = spec(&statement.opcode).fields[index].0;
+    if matches!(kind, "String" | "boolean") { return None; }
+    enum_type_tooltip_key(kind, value, bundle)
+}
+
+/// Java first checks the enum's declaring type, then the shared lenum key.
+pub fn enum_type_tooltip_key(kind: &str, value: &str, bundle: &Bundle) -> Option<String> {
+    tooltip_key(&format!("{kind}.{value}"), bundle)
+        .or_else(|| tooltip_key(&format!("lenum.{value}"), bundle))
+}
+
 fn team_rule(rule: &str) -> bool {
     matches!(
         rule,

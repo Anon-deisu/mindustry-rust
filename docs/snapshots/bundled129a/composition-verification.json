@@ -1,0 +1,92 @@
+{
+  "verified_utc": "2026-12-07T09:12:00.966385+00:00",
+  "snapshot": "diagnostic129a",
+  "executable_sha256": "dfa118619571b292edd25baa47bbbf7c29dbbb524ac23cfe8b933035bb24a7aa",
+  "embedded_game_sha256": "8d7a9a6914b457be74b955b1c0c67b663ab47f76fc4a526f703d8d015832c0bc",
+  "source_manifest_sha256": "6242c617d65c8b68be3835713c142ca88ff0dd439f35c3acf40ab315980443fd",
+  "source_file_count": 1946,
+  "source_zip_sha256": "5289371da3fb4573f7fd01e8e09aefcad7e6e9171c86ebd197ffa58278afa6ca",
+  "source_zip_entries_reread_verified": 2016,
+  "embedded_files_verified": 2926,
+  "unchanged_bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "only_changed_generated_constants": [
+    "BUNDLE_ID",
+    "GAME_SHA256"
+  ],
+  "assets_same_paths_lengths_and_hashes": true,
+  "asset_files_compared": 2881,
+  "official_asset_files_verified": 2874,
+  "root_artifact": "target/verification/delivery129a/root-artifact-129a.prepared.json",
+  "root_artifact_sha256": "4111546d1c80894144e701e329115d88940755e4e7f723ac37f25afe25f95fe1",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native129a-acceptance.json",
+    "sha256": "d614473c70202199f064260582620f02830d5d2cb37ecf789a929e806f0190a0"
+  },
+  "verified": [
+    "128a real AirFactory plan clear/restore, silicon and power supply, visible progress growth and produced Flares; Reconstructor actual Dagger payload changes output row to Mace; idle TankAssembler Vanquish row.",
+    "128b existing processor Variables displays amber 11 and rising pulse; Sensor copper and totalItems selected through actual picker, property tooltip displayed, normal Apply/reopen and clipboard code agree.",
+    "128b normally executed mlog reads real logicids.dat counts 262/56/20/11; Globals displays four original Lookup entries.",
+    "128b real Overdrive adjacent power changes boost from 0 to 50 percent; Afflict real adjacent HeatSource changes heat from 0 to 1000 and bar from 0 to 100 percent.",
+    "129a actual headless JavaScript observes real GlobalVars/LVar/VarEntry identities and lookup, temporary changes/removals restore the original entries; normal exit 0.",
+    "129a actual desktop initializes assets and captures native menu during startup fade, normal 5-frame exit 0.",
+    "129a frozen workspace check and desktop/server builds have zero errors; root verified all 1946 source bytes against manifest and both executables once."
+  ],
+  "scope_limits": [
+    "Versioned 128a/128b observations remain those original versions, not repeated 129a gameplay tests; original record limitations apply.",
+    "Full game port and full Java/mod/network compatibility remain unfinished. No Menus wave130 code is included.",
+    "No runtime validation of new mod update download flow, client production RPCs, server menu replies, Force/TargetDummy/activation or carried-building bars.",
+    "No SetProp, parameter tooltip, mobile long press, full factory capacity cycle, custom assembler liquid plans, or external concurrent executor replacement validation.",
+    "129a public script API remains limited to the explicitly bound types/methods in its package; not complete JavaScript compatibility."
+  ],
+  "historical_supplements": {
+    "historical-visual-supplement122.json": {
+      "record": "target/verification/root-visual-supplement122.json",
+      "sha256": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b"
+    },
+    "historical-visual-supplement123.json": {
+      "record": "target/verification/root-visual-supplement123.json",
+      "sha256": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4"
+    },
+    "historical-game-native-acceptance123g.json": {
+      "record": "target/verification/root-native123g-acceptance.json",
+      "sha256": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b"
+    },
+    "historical-game-native-acceptance124b.json": {
+      "record": "target/verification/root-native124b-acceptance.json",
+      "sha256": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495"
+    },
+    "historical-game-native-acceptance125d.json": {
+      "record": "target/verification/root-native125d-acceptance.json",
+      "sha256": "b83c111b71a127608659bd2b6f6e77f07427149f71acb3c064c6816a6fbbfb5e"
+    },
+    "historical-game-native-acceptance125e.json": {
+      "record": "target/verification/root-native125e-acceptance.json",
+      "sha256": "9db0993b60b93a2ea928995cfe3af78619ac57e0af39d5a12fa7b8200c209ae2"
+    }
+  },
+  "vendored_boa_gc": {
+    "source_files_verified": 28,
+    "source_archive_prefix": "game/vendor/boa_gc-0.20.0/",
+    "license_expression": "Unlicense OR MIT",
+    "embedded_licenses": [
+      "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-MIT",
+      "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-UNLICENSE"
+    ],
+    "source_lock_sha256": "97d4a71e52c66935ceb4cf3129724e11c0076927dd2fe0467a0e2d51349bcd22",
+    "game_cargo_patch_and_lock_verified": true,
+    "license_review_sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933"
+  },
+  "current_wrapper_native_executions": 0,
+  "historical_bootstrap_native_acceptance": {
+    "record": "target/verification/bundled114c-native-acceptance.json",
+    "sha256": "f75d378cd181847f5e0b2ed8c994619310b788754da8030ae8cdd19c3b893173",
+    "not_relabelled_129a": true
+  },
+  "staging_only": true,
+  "user_cache_or_data_touched": false
+}

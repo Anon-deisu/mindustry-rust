@@ -1,0 +1,31 @@
+{
+  "status": "REPRESENTATIVE_DEFENSE_BARS_ACCEPTED_FOR_ROOT_REVIEW",
+  "utc": "2026-12-07T09:06:54.158496+00:00",
+  "candidate": "diagnostic128b",
+  "exe_sha256": "7ed4dc53ad8e3bb2a92df1d1049c4d2f199216ea325e0d0358b744edfe8dcf21",
+  "source_manifest_sha256": "44c659fc16fc7f3aa03532998283f24fd38a3acf80e99c214f37700ddd936746",
+  "pid": 21104,
+  "exit_code": 0,
+  "route": "Load genuine128a saved production scene. Normal UI places Overdrive and adjacent PowerSource, then Afflict and east-facing sandbox HeatSource. No memory/world-state injection.",
+  "observations": [
+    "Overdrive unpowered +0% changes to +50% with actual adjacent power source; yellow fill grows.",
+    "Afflict heat0(0%) changes to1000(100%) with real adjacent HeatSource; heat bar fills.",
+    "Ordinary WM_CLOSE handled by application; exit0."
+  ],
+  "limits": [
+    "Only representative Overdrive power and Afflict heat providers. Optional phase boost, Force shield, TargetDummy, activation countdown, carried-building variants and combat were not exercised.",
+    "No newsave or complete production/combat system claim."
+  ],
+  "user_settings_unchanged": true,
+  "root_exe_unchanged": true,
+  "evidence": {
+    "run.json": "256a190ad1d0fc955224a62bda6d550a69718f9fdad20698e8a5ea15a73e1c6d",
+    "input.events": "d405b23d4c3a390a8200ac44f107e04ce13febe514a09f2e46ddff472d5e5752",
+    "actions.jsonl": "d0fc34db274698c6b6e09ee977b5bb29dc5074a90b7de93f70b4f630a2c03cae",
+    "overdrive-empty.png": "9cfd0b14f326f4a60ff9498cf21285da23eba7da25a4c70004fe377aa6e94440",
+    "overdrive-powered.png": "3acda0599141f4158dfc2d076e319a532a0d918659fef085661d16e758663921",
+    "afflict-cold.png": "dde0483d723cda01ace275b43b0d14f5446320a722b01ce6c942155c8c013520",
+    "afflict-hot.png": "255cbbfafe3d1d531e638308070b8d4d3e6ee067d84da5d533487adee1e98496",
+    "stderr.log": "a4ba195862f525026aeeb64152675b49418ab67546e8fe8a516748e66879c1e8"
+  }
+}

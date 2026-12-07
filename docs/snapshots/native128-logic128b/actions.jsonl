@@ -1,0 +1,11 @@
+{"utc": "2026-12-07T08:41:29.584039+00:00", "action": "capture", "arguments": ["saved-program-variables-later"], "pid": 25680, "hwnd": 27068636}
+{"utc": "2026-12-07T08:41:29.970423+00:00", "action": "click", "arguments": ["675", "990"], "pid": 25680, "hwnd": 27068636}
+{"utc": "2026-12-07T08:41:30.350147+00:00", "action": "click", "arguments": ["555", "990"], "pid": 25680, "hwnd": 27068636}
+{"utc": "2026-12-07T08:41:30.722119+00:00", "action": "click", "arguments": ["675", "570"], "pid": 25680, "hwnd": 27068636}
+{"utc": "2026-12-07T08:41:32.810096+00:00", "action": "capture", "arguments": ["sensor-program"], "pid": 25680, "hwnd": 27068636}
+{"utc": "2026-12-07T08:43:31.773457+00:00", "action": "capture", "arguments": ["back-canvas"], "pid": 25680, "hwnd": 27068636}
+{"utc": "2026-12-07T08:46:05.720741+00:00", "action": "click", "arguments": ["675", "990"], "pid": 25680, "hwnd": 27068636}
+{"utc": "2026-12-07T08:46:07.344494+00:00", "action": "capture", "arguments": ["back-canvas-actual"], "pid": 25680, "hwnd": 27068636}
+{"utc": "2026-12-07T08:46:46.186763+00:00", "action": "click", "arguments": ["555", "990"], "pid": 25680, "hwnd": 27068636}
+{"utc": "2026-12-07T08:46:46.890821+00:00", "action": "click", "arguments": ["675", "570"], "pid": 25680, "hwnd": 27068636}
+{"utc": "2026-12-07T08:46:48.360066+00:00", "action": "capture", "arguments": ["sensor-program-actual"], "pid": 25680, "hwnd": 27068636}

@@ -1,0 +1,31 @@
+{"utc": "2026-12-07T08:50:24.383997+00:00", "action": "click", "arguments": ["778", "254"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:50:25.482384+00:00", "action": "capture", "arguments": ["copper-selected"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:50:26.241991+00:00", "action": "click", "arguments": ["929", "684"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:50:27.077240+00:00", "action": "capture", "arguments": ["second-picker"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:51:49.216918+00:00", "action": "click", "arguments": ["1063", "565"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:51:51.127297+00:00", "action": "capture", "arguments": ["property-picker"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:52:25.149693+00:00", "action": "move", "arguments": ["928", "111"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:52:30.335697+00:00", "action": "capture", "arguments": ["total-items-tooltip"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:52:31.069569+00:00", "action": "click", "arguments": ["928", "111"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:52:32.156734+00:00", "action": "capture", "arguments": ["property-selected"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:52:32.864594+00:00", "action": "click", "arguments": ["315", "990"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:52:34.133985+00:00", "action": "capture", "arguments": ["applied-world"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:53:18.525824+00:00", "action": "click", "arguments": ["803", "575"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:53:19.158119+00:00", "action": "capture", "arguments": ["reopened-selected-program"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:53:19.890322+00:00", "action": "click", "arguments": ["555", "990"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:53:20.625661+00:00", "action": "click", "arguments": ["675", "480"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:53:21.356904+00:00", "action": "click", "arguments": ["795", "990"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:53:22.636718+00:00", "action": "capture", "arguments": ["real-count-values"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:54:02.260299+00:00", "action": "click", "arguments": ["367", "600"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:54:03.941631+00:00", "action": "capture", "arguments": ["real-count-values-uncovered"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:54:04.825726+00:00", "action": "click", "arguments": ["1005", "990"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:54:06.969373+00:00", "action": "capture", "arguments": ["globals-top"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:54:07.526066+00:00", "action": "move", "arguments": ["800", "600"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:54:07.892766+00:00", "action": "scroll", "arguments": ["-60"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:54:10.319449+00:00", "action": "capture", "arguments": ["globals-count-metadata"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:54:57.359139+00:00", "action": "drag", "arguments": ["200", "627", "1120", "180"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:55:00.353653+00:00", "action": "capture", "arguments": ["globals-count-metadata-uncovered"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:55:01.121872+00:00", "action": "click", "arguments": ["675", "990"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:55:01.939639+00:00", "action": "click", "arguments": ["675", "990"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:55:02.704671+00:00", "action": "click", "arguments": ["315", "990"], "pid": 49220, "hwnd": 5965844}
+{"utc": "2026-12-07T08:55:02.793343+00:00", "action": "close", "arguments": [], "pid": 49220, "hwnd": 5965844}

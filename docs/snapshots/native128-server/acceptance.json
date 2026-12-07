@@ -1,0 +1,32 @@
+{
+  "status": "ACCEPTED_HEADLESS_STARTUP_AND_EXISTING_SCRIPT_COMMAND",
+  "snapshot": "diagnostic128b",
+  "accepted_utc": "2026-12-07T08:36:30.013026+00:00",
+  "executable_sha256": "f20087437ccd7e813122206f71bf97b60daa3132ae0662453839b133757ed248",
+  "source_manifest_sha256": "44c659fc16fc7f3aa03532998283f24fd38a3acf80e99c214f37700ddd936746",
+  "pid": 8104,
+  "exit_code": 0,
+  "run_record": "target/verification/native128-server/run.json",
+  "run_record_sha256": "d88dfe1418aaea4ef812b920024c348f097124c745fe4f6f24f82f43ee8fa719",
+  "command_record": "target/verification/native128-server/command.json",
+  "command_record_sha256": "d44cd997d0d69d1615f51713db858aff3995e7d01ae190b0ef6a4fe582346716",
+  "stdout": "target/verification/native128-server/stdout.log",
+  "stdout_sha256": "1bbd5c5079f3cca6a5e675b873eaa34266852206a7ada7e13ca8e3344e8e0481",
+  "stderr": "target/verification/native128-server/stderr.log",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "verified": [
+    "The actual 128b dedicated-server executable initialized in a new isolated profile with the packaged target/assets directory, including the real logicids.dat.",
+    "The existing js command evaluated read-only Vars.headless and returned true.",
+    "The existing exit command printed Shutting down server and terminated naturally with exit code 0. No stderr or logic-ID read-error message was emitted."
+  ],
+  "unobserved": [
+    "The four Count globals and lookup mapping values were not read back: current script HostObject::Vars exposes no logicVars member and the host has no GlobalVars/LExecutor receiver. No production observer API was added.",
+    "The three menu-result RPC/event/callback paths were not exercised. Existing network115s scripts are a complete desktop-server scenario, not a directly reusable menu-result receiving harness."
+  ],
+  "scope": "One actual headless startup, one existing read-only script command, one normal shutdown. This is not a runtime assertion of Count/lookup values or menu RPC behavior.",
+  "source_interface_evidence": "diagnostic128b-src/crates/mindustry/src/modding/console_host.rs HostObject and Vars property match (around lines 20-100 and 934-949)",
+  "user_profile_modified": false,
+  "visible_windows_opened": false,
+  "network_game_started": false,
+  "new_build_or_tests": false
+}

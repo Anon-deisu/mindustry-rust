@@ -1,0 +1,73 @@
+{
+  "status": "ACCEPTED_FOR_STATED_LOGIC_UI_SCOPE",
+  "created_utc": "2026-12-07T08:57:02.527975+00:00",
+  "candidate": "diagnostic128b",
+  "executable_sha256": "7ed4dc53ad8e3bb2a92df1d1049c4d2f199216ea325e0d0358b744edfe8dcf21",
+  "source_manifest": "target/verification/diagnostic128b-src.json",
+  "source_manifest_sha256": "44c659fc16fc7f3aa03532998283f24fd38a3acf80e99c214f37700ddd936746",
+  "locale": "en",
+  "runs": [
+    {
+      "pid": 25680,
+      "exit_code": 0,
+      "exit": "natural configured 30000-frame limit",
+      "accepted_scope": "ordinary existing processor Variables; amber=11 and pulse 669 then 5249"
+    },
+    {
+      "pid": 49220,
+      "exit_code": 0,
+      "exit": "normal visible-window Win32 Close; not the configured 300000-frame limit",
+      "accepted_scope": "Sensor picker, property tooltip, normal apply/reopen/copy and actual logic-ID values/metadata"
+    }
+  ],
+  "accepted": [
+    "Existing real micro-processor Variables displays amber=11; pulse increases from669 to5249 across directly reviewed captures.",
+    "Sensor pencil opens the actual four-tab content picker. Normal copper selection changes the first field to@copper.",
+    "Second Sensor property tab lists real properties; totalItems hover displays the English bundle text Total number of items contained. Normal selection changes the second field to@totalItems.",
+    "Main Back applies through the normal configuration path; directly clicking the still-visible processor pencil reopens configured code. Ordinary Edit/Copy produces the exact six-line continuation/clipboard-output.txt readback.",
+    "Ordinary mlog assignments read actual loaded@blockCount,@unitCount,@itemCount,@liquidCount. Variables visibly reports bc262,uc56,ic20,lc11.",
+    "Actual Globals begins with the Processor documentation section; scrolling to Lookup displays@blockCount,@unitCount,@itemCount,@liquidCount with their descriptions in order. The process-performance overlay was moved by actual drag to uncover these rows."
+  ],
+  "logicids_asset": {
+    "path": "target/assets/logicids.dat",
+    "sha256": "0176ec62384a3e8448e0857110343ecb27f8cc151c0629477311c95b52c2b22f",
+    "bytes": 4776,
+    "observed_values": {
+      "blockCount": 262,
+      "unitCount": 56,
+      "itemCount": 20,
+      "liquidCount": 11
+    }
+  },
+  "limitations": [
+    "Exact external replacement of executor.vars while the same main editor remains open was not exercised.",
+    "SetProp privileged selection, parameter-label tooltip, other enum options, per-statement tab retention and resize/mobile behavior were not accepted by this run.",
+    "Globals screenshots show names and descriptions, not numeric values; numbers are established only by the normally executed mlog and Variables screenshot.",
+    "No new world-save/load or persistence claim. The existing genuine128a scene was reused; ordinary editor apply/reopen is configuration readback, not a new save roundtrip.",
+    "Initial hidden-window PostMessage clicks were not consumed. Those action records and early labels are not proof of successful interaction; later actual SendInput actions and reviewed visible results establish the accepted scope.",
+    "Only continuation/clipboard-output.txt is the selected-code readback. The root-level clipboard-output.txt contains the earlier unmodified@lead/@health input program."
+  ],
+  "evidence": {
+    "target/verification/native128-logic128b/run.json": "275bba3f4d027f1a01316ac91ecf80c9a9f89178d17afb6f7ba243a0d1a1c763",
+    "target/verification/native128-logic128b/actions.jsonl": "f0f5a11609c2aeed518a2bab21e303c9748f86832f250e530125686766d54e93",
+    "target/verification/native128-logic128b/stderr.log": "5f80e93fca7e06dc4375c409c68351f74454c2c41b9927d6aea435ebcf476ac0",
+    "target/verification/native128-logic128b/saved-program-variables.png": "5dfd32c9b9b754260c40a87b9dcbc1c1ca69bce4a819e2ceb26f96cade12e241",
+    "target/verification/native128-logic128b/saved-program-variables-later.png": "df5cde1d94284b1f86c9f21c42d6915a483245852c240f37f81ad99b72ceb4f7",
+    "target/verification/native128-logic128b/continuation/run.json": "4a24da5abdae76caad608a289e3658aebc8de1394195292e71a21f19f0664d31",
+    "target/verification/native128-logic128b/continuation/actions.jsonl": "41b4befee51c8705847333471ec7f9a58474198cb756a7415cb24191ce60ceb4",
+    "target/verification/native128-logic128b/continuation/stderr.log": "1d8c663427df128b02b3939479aadb540467b1bfeec0b7919f1e96f5d69c486d",
+    "target/verification/native128-logic128b/continuation/item-picker.png": "d6f437772c676ce1c9b17865a608f19de83f673ab12f792ce597819e37fba1a2",
+    "target/verification/native128-logic128b/continuation/total-items-tooltip.png": "d438ff65b2f0a7ded6980053959a2b9f7cf1c3881694724f4ee3ab7ca009143e",
+    "target/verification/native128-logic128b/continuation/property-selected.png": "018b3c55dc91deb60c68375b6051de6b07c25b9143fe4ef152f66a3e3a2a58c9",
+    "target/verification/native128-logic128b/continuation/reopened-selected-program.png": "372c676bd05751c433789ea4e6a358734cccf2552441be98ed12727f2f547063",
+    "target/verification/native128-logic128b/continuation/clipboard-output.txt": "5e552438cfdde743367fe29998e5a1a37b92dd1efbabae9726daa32697168259",
+    "target/verification/native128-logic128b/continuation/real-count-values-uncovered.png": "f523f393247fed3fc29ecf51bfe3d4331248b4fc7c259b0da8a430a6f61e819c",
+    "target/verification/native128-logic128b/continuation/globals-top.png": "2c4f1adb935ae88ab61cbf37b15ebd048695b78ff1f5e443e1d1185acb668b88",
+    "target/verification/native128-logic128b/continuation/globals-count-metadata-uncovered.png": "6d325ec7de389acb9c7077d0c9a6b1e7fc6578ad9ce9bfaf9e061317db52f390"
+  },
+  "review": "Directly viewed both live-variable captures and continuation picker, property tooltip, selected/reopened code, uncovered numeric counts, Globals first and Lookup pages; read exact clipboard text and completed run records. No new game or test run was performed for this record.",
+  "production_source_changes": [],
+  "user_settings_sha256_unchanged": "d89310c6563d023ba8a7d22ce0c00f6f0a735d4b020c0b5d93fd17aae5c854d5",
+  "root_executable_sha256_unchanged": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+  "record_writer": "/root/native128/logic_route"
+}

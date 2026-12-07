@@ -781,6 +781,16 @@ impl Application {
             &mut self.sector_presets, &mut self.ui.settings.settings,
             Some(&self.ui.bundle), &self.tech_tree,
         )?;
+        // GlobalVars.init reads the internal mapping after content postInit.
+        let logic_ids = self.config.assets.join("logicids.dat");
+        if logic_ids.exists() {
+            let world = &mut self.logic.world;
+            if let Err(error) = fs::File::open(&logic_ids).and_then(|reader| {
+                world.processors.globals.load_logic_ids(reader, &self.content, &world.blocks)
+            }) {
+                eprintln!("Error reading logic ID mapping: {error}");
+            }
+        }
         loading.stage_settings("saves", &mut self.ui.settings.settings).await?;
         let save_report = self.saves.load_slots(
             &self.content,

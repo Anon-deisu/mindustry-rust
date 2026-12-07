@@ -601,12 +601,12 @@ impl PlacementFragment {
         }
         self.unit_hover.clear();
         let Some(reference) = self.hovered_building.as_ref() else { self.hovered_bounds = None; self.building_consumption.hide(); return; };
-        self.building_bars.prepare(logic,reference,player_team,bundle);
+        self.building_bars.prepare(logic,reference,player_team,bundle,icons);
         self.building_consumption.prepare(logic,reference,player_team,planets,presets);
         let height = super::building_flow_view::height(&logic.world,&logic.units,reference,player_team,network_active,&self.building_bars,&self.building_consumption,self.scale,bundle,metrics);
         let bounds = Bounds::new(self.frame().x,self.frame().height+4.0*self.scale,302.0*self.scale,height);
         self.hovered_bounds = Some(bounds);
-        super::building_flow_view::draw(list,&logic.world,&logic.units,reference,player_team,network_active,&mut self.building_bars,&mut self.building_consumption,bounds,self.scale,bundle,styles,metrics,logic.time.delta,bar_top_width,&logic.state.env_attrs);
+        super::building_flow_view::draw(list,&logic.world,&logic.units,&logic.state,icons,reference,player_team,network_active,&mut self.building_bars,&mut self.building_consumption,bounds,self.scale,bundle,styles,metrics,logic.time.delta,bar_top_width,&logic.state.env_attrs);
     }
 
     pub fn has_mouse<U: UnlockContext>(

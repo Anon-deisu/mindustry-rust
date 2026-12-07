@@ -1,0 +1,36 @@
+{
+  "source_added": [
+    "crates/mindustry/src/logic/global_vars/entries.rs",
+    "crates/mindustry/src/modding/console_global_entries.rs",
+    "crates/mindustry/src/modding/console_global_vars_host.rs",
+    "crates/mindustry/src/ui/dialogs/logic_dialog/content_picker.rs",
+    "crates/mindustry/src/ui/fragments/building_bars/projectors.rs",
+    "crates/mindustry/src/ui/fragments/building_bars/target_dummy.rs",
+    "crates/mindustry/src/ui/fragments/building_bars/turrets.rs",
+    "crates/mindustry/src/ui/fragments/building_bars/units.rs",
+    "crates/mindustry/src/ui/logic/l_canvas/tooltips.rs"
+  ],
+  "source_modified": [
+    "crates/desktop/src/main.rs",
+    "crates/desktop/src/mod_catalog.rs",
+    "crates/desktop/src/native_building_config.rs",
+    "crates/desktop/src/native_network.rs",
+    "crates/desktop/src/native_tooltips.rs",
+    "crates/desktop/src/ui_actions.rs",
+    "crates/mindustry/src/arc/util/strings.rs",
+    "crates/mindustry/src/logic/global_vars.rs",
+    "crates/mindustry/src/modding/console_host.rs",
+    "crates/mindustry/src/modding/mod.rs",
+    "crates/mindustry/src/modding/scripts_bootstrap.js",
+    "crates/mindustry/src/ui/dialogs/logic_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/mods_dialog.rs",
+    "crates/mindustry/src/ui/fragments/building_bars.rs",
+    "crates/mindustry/src/ui/fragments/building_flow_view.rs",
+    "crates/mindustry/src/ui/fragments/placement_fragment.rs",
+    "crates/mindustry/src/ui/logic/global_entries.rs",
+    "crates/mindustry/src/ui/logic/l_canvas.rs",
+    "crates/mindustry/src/ui/logic/statement_editor.rs",
+    "crates/server/src/runtime.rs"
+  ],
+  "source_removed": []
+}

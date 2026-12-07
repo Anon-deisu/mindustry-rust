@@ -1,0 +1,41 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic129a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native128-startup129a\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "5",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native128-startup129a\\input.events"
+  ],
+  "exe_sha256": "8d7a9a6914b457be74b955b1c0c67b663ab47f76fc4a526f703d8d015832c0bc",
+  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic129a-src.json",
+  "source_manifest_sha256": "6242c617d65c8b68be3835713c142ca88ff0dd439f35c3acf40ab315980443fd",
+  "input_sha256": "a5a703f8494634332af6cf06e1ff53e714fc170b3e387bfa2f228f29b7be564b",
+  "profile_source": "D:\\MDT\\mindustryrust\\target\\verification\\native128-bars\\attempt4\\profile\\settings.bin",
+  "purpose": "Parent requested one5frame normal129a desktop initialization and framebuffer capture only; not a repeat game-feature run.",
+  "started_utc": "2026-12-07T09:05:48.226447+00:00",
+  "user_settings_before": "d89310c6563d023ba8a7d22ce0c00f6f0a735d4b020c0b5d93fd17aae5c854d5",
+  "root_exe_before": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+  "profile_settings_before": "7b7031b6249a7e760e1f4c93f65f9326cbcb02d7380a936b9d3c26031152fdd4",
+  "window_owner": "/root/native128 after explicit root handoff",
+  "pid": 44308,
+  "exit_code": 0,
+  "ended_utc": "2026-12-07T09:05:52.865713+00:00",
+  "user_settings_after": "d89310c6563d023ba8a7d22ce0c00f6f0a735d4b020c0b5d93fd17aae5c854d5",
+  "root_exe_after": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+  "captures": {
+    "startup.png": "0be646433f2060602be36853703994b5951b33ec9421a7866845963659a75372"
+  }
+}

@@ -9,8 +9,9 @@ use crate::{
     arc::{graphics::Color, math::Mathf},
     core::{Logic, World},
     entities::UnitWorld,
+    game::GameState,
     graphics::{Pal, draw::DrawList},
-    ui::{Bundle, bar::Bar, element::Bounds, format::format_amount},
+    ui::{Bundle, bar::Bar, element::Bounds, fonts::ContentIcons, format::format_amount},
     world::{
         Block, Building, BuildingRef,
         blocks::{Attributes, defense::turrets::TurretDefinition, distribution::runtime::{LogisticsBlock, requested_power_of}},
@@ -24,6 +25,10 @@ mod crafters;
 mod mining;
 mod heat;
 mod campaign;
+mod units;
+mod projectors;
+mod target_dummy;
+mod turrets;
 
 #[derive(Clone)]
 enum BarKind {
@@ -38,6 +43,10 @@ enum BarKind {
     Mining(mining::MiningBarKind),
     Heat(heat::HeatBarKind),
     Campaign(campaign::CampaignBarKind),
+    UnitProduction(units::UnitBarKind),
+    Projector(projectors::ProjectorBarKind),
+    TargetDummy(target_dummy::TargetDummyBarKind),
+    Turret(turrets::TurretBarKind),
     BuildTurretActivation,
 }
 
@@ -60,6 +69,7 @@ impl BarKind {
             Self::Mining(kind) => kind.clamp_initial(),
             Self::Heat(kind) => kind.clamp_initial(),
             Self::Campaign(kind) => kind.clamp_initial(),
+            Self::Projector(kind) => kind.clamp_initial(),
             _ => true,
         }
     }
@@ -68,6 +78,8 @@ impl BarKind {
         self,
         world: &World,
         units: &UnitWorld,
+        game: &GameState,
+        icons: &ContentIcons,
         building: &Building,
         block: &Block,
         bundle: &Bundle,
@@ -149,6 +161,10 @@ impl BarKind {
             Self::Mining(kind) => mining::sample(kind, world, units, building, block, bundle),
             Self::Heat(kind) => heat::sample(kind, world, units, building, block, bundle),
             Self::Campaign(kind) => campaign::sample(kind, world, units, building, block, bundle),
+            Self::UnitProduction(kind) => units::sample(kind, world, units, game, icons, building, bundle),
+            Self::Projector(kind) => projectors::sample(kind, world, units, building, block, bundle),
+            Self::TargetDummy(kind) => target_dummy::sample(kind, world, units, building, block, bundle),
+            Self::Turret(kind) => turrets::sample(kind, world, units, building, block, bundle),
             Self::BuildTurretActivation => {
                 use crate::world::blocks::defense::runtime::{DefenseBlock, DefenseState};
                 let definition = world.defense.blocks[&building.block.object_id()].borrow();
@@ -264,6 +280,10 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
         }
     }
 
+    projectors::append(&mut kinds, world, building);
+    target_dummy::append(&mut kinds, world, building);
+    turrets::append(&mut kinds, world, building);
+
     // ItemTurret.setBars appends ammo after the inherited building bars.
     if let Some(handle) = world.defense.turrets.blocks.get(&building.block.object_id()) {
         if matches!(&*handle.borrow(), TurretDefinition::Item(_)) {
@@ -278,6 +298,7 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
     apply_overrides(&mut kinds, mining::overrides(world, building), BarKind::Mining);
     apply_overrides(&mut kinds, heat::overrides(world, building), BarKind::Heat);
     apply_overrides(&mut kinds, campaign::overrides(world, building), BarKind::Campaign);
+    units::append(&mut kinds, world, building);
     kinds
 }
 
@@ -295,7 +316,7 @@ impl BuildingBars {
 
     /// PlacementFragment rebuilds the table on displayed-object/team changes.
     /// Unlock checks belong to that rebuild, not to every animation frame.
-    pub fn prepare(&mut self, logic: &Logic, reference: &BuildingRef, team: TeamId, bundle: &Bundle) {
+    pub fn prepare(&mut self, logic: &Logic, reference: &BuildingRef, team: TeamId, bundle: &Bundle, icons: &ContentIcons) {
         if self.target.as_ref().is_some_and(|(target, previous_team)| target == reference && *previous_team == team) {
             return;
         }
@@ -315,7 +336,7 @@ impl BuildingBars {
                     continue;
                 }
             }
-            let mut bar = kind.clone().sample(world, &logic.units, building, block, bundle, logic.time.delta, &logic.state.env_attrs);
+            let mut bar = kind.clone().sample(world, &logic.units, &logic.state, icons, building, block, bundle, logic.time.delta, &logic.state.env_attrs);
             if kind.clone().clamp_initial() {
                 bar.value = Mathf::clamp(bar.value);
                 bar.last_value = bar.value;
@@ -332,6 +353,7 @@ impl BuildingBars {
     /// original smoothing and damage blink across live simulation updates.
     pub fn draw(
         &mut self, list: &mut DrawList, world: &World, units: &UnitWorld,
+        game: &GameState, icons: &ContentIcons,
         reference: &BuildingRef, bounds: Bounds, scale: f32, bundle: &Bundle,
         delta: f32, top_width: f32, environment_attributes: &Attributes,
     ) {
@@ -349,7 +371,7 @@ impl BuildingBars {
                     diode::fraction(diode::Side::Front, world, units, building, block)
                 }
                 _ => {
-                    let sampled = kind.clone().sample(world, units, building, block, bundle, delta, environment_attributes);
+                    let sampled = kind.clone().sample(world, units, game, icons, building, block, bundle, delta, environment_attributes);
                     bar.name = sampled.name;
                     bar.color = sampled.color;
                     bar.blink_color = sampled.blink_color;

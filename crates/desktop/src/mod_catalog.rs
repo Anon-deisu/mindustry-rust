@@ -8,6 +8,7 @@ use mindustry::{
     ui::dialogs::mod_browser_dialog::{BrowserRelease, ModBrowserCommand},
 };
 use std::{
+    collections::VecDeque,
     error::Error,
     fs,
     io::{Read, Write},
@@ -72,6 +73,8 @@ pub(super) struct NativeModCatalog {
     download: Option<Arc<DownloadControl>>,
     import_control: Arc<DownloadControl>,
     pending_dependencies: Vec<Vec<String>>,
+    pending_mod_updates: bool,
+    update_queue: VecDeque<(String, bool)>,
 }
 impl Default for NativeModCatalog {
     fn default() -> Self {
@@ -83,6 +86,8 @@ impl Default for NativeModCatalog {
             download: None,
             import_control: Arc::new(DownloadControl::default()),
             pending_dependencies: Vec::new(),
+            pending_mod_updates: false,
+            update_queue: VecDeque::new(),
         }
     }
 }
@@ -199,6 +204,41 @@ impl super::Application {
         Ok(())
     }
 
+    pub(super) fn refresh_mod_updates(&mut self) -> Result<(), Box<dyn Error>> {
+        if let Some(listings) = self.ui.mod_browser.cached_catalog() {
+            self.ui.mods.refresh_mod_updates(listings, &Version::custom());
+            Ok(())
+        } else {
+            self.mod_catalog.pending_mod_updates = true;
+            self.mod_browser_command(ModBrowserCommand::FetchCatalog)
+        }
+    }
+
+    pub(super) fn update_all_mods(&mut self, queue: Vec<(String, bool)>) {
+        // ModsDialog's updater element retains this click's queue and shares
+        // cancelledImport with the existing download path.
+        self.mod_catalog.import_control.cancelled.store(false, Ordering::Relaxed);
+        self.mod_catalog.update_queue = queue.into();
+    }
+
+    fn poll_mod_updates(&mut self) -> Result<(), Box<dyn Error>> {
+        if !self.ui.mods.shown
+            || self.mod_catalog.import_control.cancelled.load(Ordering::Relaxed)
+        {
+            self.mod_catalog.update_queue.clear();
+        } else if !self.ui.loading.shown() {
+            if let Some((repo, is_java)) = self.mod_catalog.update_queue.pop_front() {
+                self.mod_browser_command(ModBrowserCommand::Install {
+                    repo,
+                    is_java,
+                    release: None,
+                    force_enable: false,
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn reload_mods(&mut self) {
         use mindustry::modding::mods::ModReloadPlan;
         self.ui.mods.shown = false;
@@ -300,6 +340,11 @@ impl super::Application {
                 self.ui.show_error_message(error.to_string());
             }
         }
+        if let Err(error) = self.poll_mod_updates() {
+            self.ui.loading.hide();
+            self.ui.mods.operation_failed(error.to_string());
+            self.ui.show_error_message(error.to_string());
+        }
         // The UI enqueues only icons whose clipped card was actually drawn.
         for listing in self.ui.mod_browser.take_icon_requests() {
             let repo = listing.repo.as_ref().unwrap().clone();
@@ -330,6 +375,9 @@ impl super::Application {
                 match result {
                     Ok(listings) => {
                         self.ui.mod_browser.set_catalog(listings);
+                        if std::mem::take(&mut self.mod_catalog.pending_mod_updates) {
+                            self.refresh_mod_updates()?;
+                        }
                         let callbacks = std::mem::take(&mut self.mod_catalog.pending_dependencies);
                         for names in callbacks {
                             self.schedule_mod_dependencies(names)?;
@@ -337,6 +385,7 @@ impl super::Application {
                     }
                     Err((hide, message)) => {
                         self.mod_catalog.pending_dependencies.clear();
+                        self.mod_catalog.pending_mod_updates = false;
                         self.ui.mod_browser.fetch_failed();
                         if hide {
                             self.ui.mod_browser.shown = false;
@@ -408,8 +457,9 @@ impl super::Application {
                         self.mods
                             .get_mod(&name)
                             .unwrap()
-                            .set_repo(&mut self.ui.settings.settings, request.repo);
+                            .set_repo(&mut self.ui.settings.settings, request.repo.clone());
                         fs::remove_file(path)?;
+                        self.ui.mods.mod_downloaded(&request.repo);
                         self.ui.settings.settings.force_save()?;
                         self.ui.mods.operation_completed(
                             &self.mods,

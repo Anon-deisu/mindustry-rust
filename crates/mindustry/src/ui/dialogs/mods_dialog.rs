@@ -1,13 +1,17 @@
 // Source: core/src/mindustry/ui/dialogs/ModsDialog.java
 use super::network_widgets::{DialogFrame, append_text};
 use crate::{
-    arc::{settings::Settings, util::strings::strip_colors},
+    arc::{
+        settings::Settings,
+        util::strings::{check_newer_semver, strip_colors},
+    },
     core::Version,
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
-    modding::{LoadedMod, ModState, Mods},
+    modding::{LoadedMod, ModListing, ModState, Mods},
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, WHITE, rgba},
+        fonts::icon_code,
     },
 };
 use std::{
@@ -26,6 +30,8 @@ pub enum ModsCommand {
     Browse,
     ImportGithub(String),
     Reinstall { repo: String, is_java: bool },
+    Update { repo: String, is_java: bool },
+    UpdateAll(Vec<(String, bool)>),
     ViewContent(String),
     Reload,
     ViewWorkshop(String),
@@ -46,6 +52,11 @@ struct ModRow {
     supported: bool,
     failed: bool,
 }
+struct AvailableUpdate {
+    repo: String,
+    is_java: bool,
+}
+
 enum Popup {
     Import,
     Github(String),
@@ -67,6 +78,9 @@ pub struct ModsDialog {
     rows: Vec<ModRow>,
     icons: BTreeMap<String, TextureRegion>,
     content_counts: BTreeMap<String, usize>,
+    refresh_candidates: BTreeMap<String, LoadedMod>,
+    mod_to_listing: BTreeMap<String, ModListing>,
+    with_updates: BTreeMap<String, AvailableUpdate>,
     search: String,
     focused: bool,
     scroll: f32,
@@ -90,6 +104,9 @@ impl Default for ModsDialog {
             rows: Vec::new(),
             icons: BTreeMap::new(),
             content_counts: BTreeMap::new(),
+            refresh_candidates: BTreeMap::new(),
+            mod_to_listing: BTreeMap::new(),
+            with_updates: BTreeMap::new(),
             search: String::new(),
             focused: false,
             scroll: 0.0,
@@ -115,14 +132,73 @@ impl ModsDialog {
                 failed: loaded.failed(settings),
             })
             .collect();
+        self.with_updates
+            .retain(|name, _| self.rows.iter().any(|row| row.loaded.name == *name));
+        self.clamp_scroll();
     }
     pub fn show(&mut self) {
         self.shown = true;
         self.search.clear();
         self.error = None;
+        self.with_updates.clear();
+        // refreshModUpdates captures its repository map when the request starts.
+        self.refresh_candidates = self
+            .rows
+            .iter()
+            .filter(|row| row.loaded.workshop_id.is_none())
+            .filter_map(|row| {
+                row.repo
+                    .as_ref()
+                    .map(|repo| (repo.clone(), row.loaded.clone()))
+            })
+            .collect();
+        self.clamp_scroll();
+    }
+    pub fn refresh_mod_updates(&mut self, listings: &[ModListing], version: &Version) {
+        self.with_updates.clear();
+        for listing in listings {
+            let Some(mod_entry) = listing
+                .repo
+                .as_ref()
+                .and_then(|repo| self.refresh_candidates.get(repo))
+            else {
+                continue;
+            };
+            self.mod_to_listing
+                .insert(mod_entry.name.clone(), listing.clone());
+            let candidate = match listing.matching_game_release(version) {
+                Some(release) => Some(release.version.as_str()),
+                None => listing.version.as_deref(),
+            };
+            if check_newer_semver(candidate, mod_entry.meta.version.as_deref()) {
+                self.with_updates.insert(
+                    mod_entry.name.clone(),
+                    AvailableUpdate {
+                        repo: listing.repo.as_ref().unwrap().clone(),
+                        is_java: mod_entry.is_java(),
+                    },
+                );
+            }
+        }
+        self.clamp_scroll();
+    }
+    pub fn has_update(&self, name: &str) -> bool {
+        self.with_updates.contains_key(name)
+    }
+    pub fn mod_downloaded(&mut self, repo: &str) {
+        let name = self
+            .with_updates
+            .iter()
+            .find(|(_, update)| update.repo == repo)
+            .map(|(name, _)| name.clone());
+        if let Some(name) = name {
+            self.with_updates.remove(&name);
+        }
+        self.clamp_scroll();
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
+        self.clamp_scroll();
     }
     pub fn set_icon(&mut self, name: String, region: TextureRegion) {
         self.icons.insert(name, region);
@@ -224,11 +300,16 @@ impl ModsDialog {
     fn pane(&self) -> Bounds {
         let s = self.frame.scale;
         let w = (556.0 * s).min(self.frame.width - 24.0 * s);
+        let updates = if self.with_updates.len() > 1 {
+            72.0 * s
+        } else {
+            0.0
+        };
         Bounds::new(
             (self.frame.width - w) / 2.0,
-            102.0 * s,
+            102.0 * s + updates,
             w,
-            self.frame.height - 340.0 * s,
+            self.frame.height - 340.0 * s - updates,
         )
     }
     fn top_button(&self, index: usize) -> Bounds {
@@ -250,15 +331,56 @@ impl ModsDialog {
             48.0 * self.frame.scale,
         )
     }
-    fn card(&self, position: usize) -> Bounds {
+    fn cards(&self) -> Vec<(usize, Bounds)> {
         let p = self.pane();
         let s = self.frame.scale;
+        let mut y = p.y + p.height + self.scroll;
+        self.visible()
+            .into_iter()
+            .map(|index| {
+                y -= 122.0 * s;
+                let card = Bounds::new(p.x, y, p.width, 110.0 * s);
+                if self.has_update(&self.rows[index].loaded.name) {
+                    y -= 48.0 * s;
+                }
+                (index, card)
+            })
+            .collect()
+    }
+    fn update_button(&self, card: Bounds) -> Bounds {
+        Bounds::new(
+            card.x,
+            card.y - 48.0 * self.frame.scale,
+            card.width,
+            48.0 * self.frame.scale,
+        )
+    }
+    fn update_all_button(&self) -> Bounds {
+        let p = self.pane();
         Bounds::new(
             p.x,
-            p.y + p.height + self.scroll - (position + 1) as f32 * 122.0 * s,
+            102.0 * self.frame.scale,
             p.width,
-            110.0 * s,
+            60.0 * self.frame.scale,
         )
+    }
+    fn clamp_scroll(&mut self) {
+        let height = self
+            .visible()
+            .into_iter()
+            .map(|index| {
+                122.0
+                    + if self.has_update(&self.rows[index].loaded.name) {
+                        48.0
+                    } else {
+                        0.0
+                    }
+            })
+            .sum::<f32>()
+            * self.frame.scale;
+        self.scroll = self
+            .scroll
+            .clamp(0.0, (height - self.pane().height).max(0.0));
     }
     fn import_button(&self, index: usize) -> Bounds {
         let p = self.frame.center(324.0, 176.0);
@@ -347,14 +469,17 @@ impl ModsDialog {
         if !self.mobile {
             buttons.push((5, self.frame.footer(2, count), true));
         }
+        if self.with_updates.len() > 1 {
+            buttons.push((
+                6,
+                self.update_all_button(),
+                self.capabilities.github && !self.busy,
+            ));
+        }
         let p = self.pane();
         let s = self.frame.scale;
-        for (position, index) in self.visible().into_iter().enumerate() {
-            let b = self.card(position);
+        for (index, b) in self.cards() {
             let row = &self.rows[index];
-            if b.y + b.height <= p.y || b.y >= p.y + p.height {
-                continue;
-            }
             let clip = |b: Bounds| {
                 Bounds::new(
                     b.x,
@@ -363,9 +488,22 @@ impl ModsDialog {
                     (b.y + b.height).min(p.y + p.height) - b.y.max(p.y),
                 )
             };
-            buttons.push((1000 + index * 4, clip(b), !self.busy));
+            if self.has_update(&row.loaded.name) {
+                let update = self.update_button(b);
+                if update.y + update.height > p.y && update.y < p.y + p.height {
+                    buttons.push((
+                        1004 + index * 5,
+                        clip(update),
+                        self.capabilities.github && !self.busy,
+                    ));
+                }
+            }
+            if b.y + b.height <= p.y || b.y >= p.y + p.height {
+                continue;
+            }
+            buttons.push((1000 + index * 5, clip(b), !self.busy));
             buttons.push((
-                1001 + index * 4,
+                1001 + index * 5,
                 clip(Bounds::new(
                     b.x + b.width - 104.0 * s,
                     b.y + b.height - 50.0 * s,
@@ -375,7 +513,7 @@ impl ModsDialog {
                 row.supported && !self.busy,
             ));
             buttons.push((
-                1002 + index * 4,
+                1002 + index * 5,
                 clip(Bounds::new(
                     b.x + b.width - 54.0 * s,
                     b.y + b.height - 50.0 * s,
@@ -386,7 +524,7 @@ impl ModsDialog {
             ));
             if self.steam && row.loaded.workshop_id.is_none() {
                 buttons.push((
-                    1003 + index * 4,
+                    1003 + index * 5,
                     clip(Bounds::new(
                         b.x + b.width - 54.0 * s,
                         b.y + 8.0 * s,
@@ -429,6 +567,14 @@ impl ModsDialog {
                 )];
             }
             5 => return vec![ModsCommand::OpenFolder(self.directory.clone())],
+            6 => {
+                return vec![ModsCommand::UpdateAll(
+                    self.with_updates
+                        .values()
+                        .map(|update| (update.repo.clone(), update.is_java))
+                        .collect(),
+                )];
+            }
             20 => self.popup = None,
             21 => {
                 self.popup = None;
@@ -479,8 +625,8 @@ impl ModsDialog {
                 }];
             }
             1000.. => {
-                let row = &self.rows[(id - 1000) / 4];
-                match (id - 1000) % 4 {
+                let row = &self.rows[(id - 1000) / 5];
+                match (id - 1000) % 5 {
                     0 => {
                         self.detail_scroll = 0.0;
                         self.popup = Some(Popup::Details(row.loaded.name.clone()));
@@ -500,6 +646,12 @@ impl ModsDialog {
                         self.popup = Some(Popup::Remove(row.loaded.name.clone()));
                     }
                     3 => return vec![ModsCommand::Publish(row.loaded.name.clone())],
+                    4 => {
+                        return vec![ModsCommand::Update {
+                            repo: row.repo.as_ref().unwrap().clone(),
+                            is_java: row.loaded.is_java(),
+                        }];
+                    }
                     _ => unreachable!(),
                 }
             }
@@ -555,12 +707,8 @@ impl ModsDialog {
                     self.detail_scroll =
                         (self.detail_scroll + amount * 40.0 * self.frame.scale).max(0.0);
                 } else if self.popup.is_none() {
-                    self.scroll = (self.scroll + amount * 40.0 * self.frame.scale).clamp(
-                        0.0,
-                        (self.visible().len() as f32 * 122.0 * self.frame.scale
-                            - self.pane().height)
-                            .max(0.0),
-                    );
+                    self.scroll += amount * 40.0 * self.frame.scale;
+                    self.clamp_scroll();
                 }
             }
             _ => {}
@@ -788,6 +936,66 @@ impl ModsDialog {
             }
         }
     }
+    fn draw_update_button(
+        &self,
+        list: &mut DrawList,
+        styles: &Styles,
+        id: usize,
+        bounds: Bounds,
+        text: &str,
+        all: bool,
+    ) {
+        let enabled = self.capabilities.github && !self.busy;
+        let state = if !enabled {
+            "disabled"
+        } else if self.frame.pressed == Some(id) {
+            "down"
+        } else if bounds.contains(self.frame.pointer[0], self.frame.pointer[1]) {
+            "over"
+        } else {
+            "up"
+        };
+        styles
+            .get("grayt")
+            .drawable(state)
+            .unwrap()
+            .draw(list, bounds, self.frame.scale, 1.0);
+        list.color = if enabled {
+            if all { WHITE } else { rgba(0xbfbfbfff) }
+        } else {
+            rgba(0x808080ff)
+        };
+        let s = self.frame.scale;
+        let y = bounds.y + bounds.height / 2.0;
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code("download").unwrap(),
+            [bounds.x + 22.0 * s, y],
+        );
+        list.color = if enabled { WHITE } else { rgba(0x808080ff) };
+        list.text(
+            text,
+            [
+                if all {
+                    bounds.x + bounds.width / 2.0
+                } else {
+                    bounds.x + 46.0 * s
+                },
+                y,
+            ],
+            s,
+            0.0,
+            if all { align::CENTER } else { align::LEFT },
+            FontKind::Default,
+        );
+        if all {
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code("download").unwrap(),
+                [bounds.x + bounds.width - 22.0 * s, y],
+            );
+        }
+    }
     pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
         self.frame.background(list, bundle, styles, "@mods");
         if let Some(popup) = &self.popup {
@@ -833,9 +1041,9 @@ impl ModsDialog {
                 true,
             );
             list.push_clip(p.rect());
-            let visible = self.visible();
+            let cards = self.cards();
             let mut disabled = false;
-            if visible.is_empty() {
+            if cards.is_empty() {
                 self.frame.label(
                     list,
                     bundle,
@@ -847,10 +1055,24 @@ impl ModsDialog {
                     p,
                 );
             }
-            for (position, index) in visible.into_iter().enumerate() {
+            for (index, b) in cards {
                 let row = &self.rows[index];
                 let loaded = &row.loaded;
-                let b = self.card(position);
+                if self.has_update(&loaded.name) {
+                    // Java Label formatting renders a null catalog version as "null".
+                    let version = self.mod_to_listing[&loaded.name]
+                        .version
+                        .as_deref()
+                        .unwrap_or("null");
+                    self.draw_update_button(
+                        list,
+                        styles,
+                        1004 + index * 5,
+                        self.update_button(b),
+                        &bundle.format("mods.update.available", &[version]),
+                        false,
+                    );
+                }
                 if !loaded.enabled() && !disabled {
                     disabled = true;
                     list.color = rgba(0x707070ff);
@@ -913,7 +1135,7 @@ impl ModsDialog {
                 self.frame.icon_button(
                     list,
                     styles,
-                    1001 + index * 4,
+                    1001 + index * 5,
                     Bounds::new(
                         b.x + b.width - 104.0 * s,
                         b.y + b.height - 50.0 * s,
@@ -932,7 +1154,7 @@ impl ModsDialog {
                 self.frame.icon_button(
                     list,
                     styles,
-                    1002 + index * 4,
+                    1002 + index * 5,
                     Bounds::new(
                         b.x + b.width - 54.0 * s,
                         b.y + b.height - 50.0 * s,
@@ -952,7 +1174,7 @@ impl ModsDialog {
                     self.frame.icon_button(
                         list,
                         styles,
-                        1003 + index * 4,
+                        1003 + index * 5,
                         Bounds::new(b.x + b.width - 54.0 * s, b.y + 8.0 * s, 50.0 * s, 50.0 * s),
                         "export",
                         "clearNonei",
@@ -962,6 +1184,16 @@ impl ModsDialog {
                 }
             }
             list.pop_clip();
+            if self.with_updates.len() > 1 {
+                self.draw_update_button(
+                    list,
+                    styles,
+                    6,
+                    self.update_all_button(),
+                    bundle.resolve("@mods.update.all"),
+                    true,
+                );
+            }
             if !self.capabilities.browser {
                 self.frame.label(
                     list,

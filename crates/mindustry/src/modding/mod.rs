@@ -45,6 +45,8 @@ pub mod console_event_host;
 mod console_event_objects;
 
 mod console_item_seq_host;
+mod console_global_vars_host;
+mod console_global_entries;
 mod console_rule_children;
 mod console_rule_iterators;
 mod console_schematic_host;

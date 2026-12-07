@@ -167,6 +167,8 @@ pub fn draw(
     list: &mut DrawList,
     world: &World,
     units: &UnitWorld,
+    game: &crate::game::GameState,
+    icons: &crate::ui::fonts::ContentIcons,
     reference: &BuildingRef,
     player_team: TeamId,
     network_active: bool,
@@ -202,7 +204,7 @@ pub fn draw(
         return;
     }
     let bar_height = bars.height(scale);
-    bars.draw(list, world, units, reference,
+    bars.draw(list, world, units, game, icons, reference,
         Bounds::new(x, y - bar_height, bounds.width - 10.0 * scale, bar_height),
         scale, bundle, delta, bar_top_width, environment_attributes);
     y -= bar_height;

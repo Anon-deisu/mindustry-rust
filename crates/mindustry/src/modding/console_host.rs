@@ -16,6 +16,8 @@ use crate::{
 #[derive(Clone, Debug)]
 pub enum HostObject {
     Vars,
+    LogicGlobals(super::console_global_vars_host::GlobalObject),
+    LogicEntries(super::console_global_entries::EntryObject),
     Core,
     Input,
     World,
@@ -97,6 +99,8 @@ pub enum HostObject {
 impl HostObject {
     pub fn identity_key(&self) -> String {
         match self {
+            Self::LogicGlobals(value) => value.identity_key(),
+            Self::LogicEntries(value) => value.identity_key(),
             Self::Event(v) => v.identity_key(),
             Self::EventField(v) => v.identity_key(),
             Self::Bullet(v) => format!("bullet:{}", v.allocation_id()),
@@ -150,6 +154,8 @@ impl HostObject {
     }
     pub fn class_name(&self) -> &'static str {
         match self {
+            Self::LogicGlobals(value) => value.class_name(),
+            Self::LogicEntries(value) => value.class_name(),
             Self::Event(v) => v.full_name(),
             Self::EventField(v) => v.class_name(),
             Self::Bullet(_) => "mindustry.gen.Bullet",
@@ -226,6 +232,8 @@ impl HostObject {
     }
     pub fn fields(&self) -> &'static [&'static str] {
         match self {
+            Self::LogicGlobals(value) => value.fields(),
+            Self::LogicEntries(value) => value.fields(),
             Self::Event(v) => v.fields(),
             Self::EventField(v) => v.fields(),
             Self::Bullet(_) => &[
@@ -255,7 +263,7 @@ impl HostObject {
             Self::ItemStackArray(_) => &["length"],
             Self::ItemStackList(_) => &["size"],
             Self::Vars => &[
-                "player", "world", "state", "content", "net", "tilesize", "headless",
+                "player", "world", "state", "content", "net", "tilesize", "headless", "logicVars",
             ],
             Self::Core => &["input", "settings", "bundle"],
             Self::State => &["wave", "wavetime", "tick", "gameOver", "enemies", "rules"],
@@ -367,6 +375,8 @@ impl HostObject {
     }
     pub fn methods(&self) -> &'static [&'static str] {
         match self {
+            Self::LogicGlobals(value) => value.methods(),
+            Self::LogicEntries(value) => value.methods(),
             Self::Event(v) => v.methods(),
             Self::EventField(v) => v.methods(),
             Self::EventClass(_) => &["<init>"],
@@ -858,6 +868,9 @@ impl HostRuntime for CanonicalRuntime<'_> {
             "FileType" => HostObject::FileTypeClass,
             "ItemStack" => HostObject::ItemStackClass,
             "Vars" => HostObject::Vars,
+            "GlobalVars" => HostObject::LogicGlobals(super::console_global_vars_host::GlobalObject::GlobalsClass),
+            "LVar" => HostObject::LogicGlobals(super::console_global_vars_host::GlobalObject::VarClass),
+            "VarEntry" => HostObject::LogicEntries(super::console_global_entries::EntryObject::EntryClass),
             "Core" => HostObject::Core,
             "Units" => HostObject::Units,
             "Team" => HostObject::TeamClass,
@@ -875,6 +888,8 @@ impl HostRuntime for CanonicalRuntime<'_> {
     fn get(&mut self, receiver: &HostObject, name: &str) -> Result<HostValue, HostError> {
         use HostObject::*;
         Ok(match receiver {
+            LogicGlobals(value) => value.get(self, name)?,
+            LogicEntries(value) => value.get(name)?,
             RuleCollection(value) => value.get(name)?,
             FileTypeClass => super::console_fi_host::type_field(name)?,
             SchematicClass if name == "Stile" => object(SchematicTileClass),
@@ -931,6 +946,7 @@ impl HostRuntime for CanonicalRuntime<'_> {
                         .map(|id| self.logic.players.players[&id].reference.clone()),
                     Player,
                 ),
+                "logicVars" => object(LogicGlobals(super::console_global_vars_host::GlobalObject::Globals)),
                 "world" => object(World),
                 "state" => object(State),
                 "content" => object(ContentLoader),
@@ -1073,6 +1089,8 @@ impl HostRuntime for CanonicalRuntime<'_> {
     ) -> Result<(), HostError> {
         use HostObject::*;
         match receiver {
+            LogicGlobals(field) => return field.set(self, name, value),
+            LogicEntries(field) => return field.set(name, value),
             RuleCollection(field) => return field.set(name, value),
             SchematicCollection(field) => return field.set(name, value),
             SchematicTile(tile) => return super::console_schematic_collections::tile_set(tile, name, value),
@@ -1211,6 +1229,10 @@ impl HostRuntime for CanonicalRuntime<'_> {
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
         use HostObject::*;
+        if let LogicGlobals(value) = receiver {
+            if name != "toString" { return value.call(self, name, args); }
+        }
+        if let LogicEntries(value) = receiver { return value.call(name, args); }
         if let RuleCollection(value) = receiver {
             return value.call(self, name, args);
         }
@@ -1427,6 +1449,7 @@ impl CanonicalRuntime<'_> {
         use crate::arc::util::floating_decimal::float_to_java_string;
         use HostObject::*;
         Ok(match receiver {
+            LogicGlobals(value) => value.display_string(self)?,
             Fi(value) => value.path_string(),
             FiClass => "arc.files.Fi".into(),
             FileType(value) => value.as_str().into(),

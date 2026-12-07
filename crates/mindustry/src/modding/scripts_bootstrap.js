@@ -479,6 +479,9 @@ var scriptName = "base.js";
         ["JsonValue", "arc.util.serialization.JsonValue"],
         ["JsonReader", "arc.util.serialization.JsonReader"],
         ["ItemSeq", "mindustry.type.ItemSeq"],
+        ["VarEntry", "mindustry.logic.GlobalVars.VarEntry"],
+        ["GlobalVars", "mindustry.logic.GlobalVars"],
+        ["LVar", "mindustry.logic.LVar"],
         // Register nested class before its owner, as EventType.Trigger above.
         ["ExportStat", "mindustry.game.SectorInfo.ExportStat"],
         ["SectorInfo", "mindustry.game.SectorInfo"],

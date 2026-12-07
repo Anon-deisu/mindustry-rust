@@ -207,6 +207,18 @@ impl super::Application {
                 }
                 self.ui.logic_dialog.applied();
             }
+            LogicDialogAction::SelectContent(statement) => {
+                let visibility = super::visibility(&self.logic);
+                let context = mindustry::ui::dialogs::database_context::DatabaseContext {
+                    logic: &self.logic,
+                    planets: &self.planets,
+                    presets: &self.sector_presets,
+                    registry: &self.content,
+                    visibility: &visibility,
+                    advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+                };
+                self.ui.logic_dialog.show_content_picker(statement, &context, &self.ui.bundle);
+            }
             LogicDialogAction::SelectEffect(statement) => {
                 self.ui.effects_statement = Some(statement);
                 let entries = self.logic.effects.logic_fx.borrow().entries().cloned().collect();
@@ -247,7 +259,10 @@ impl super::Application {
                 );
                 self.ui.logic_dialog.tag = tag;
             }
-            LogicDialogAction::VariablesShown(_) => {
+            LogicDialogAction::VariablesShown(shown) => {
+                if shown {
+                    self.ui.logic_dialog.show_variables(&self.logic.world, &self.logic.units);
+                }
                 self.sync_native_modal_pause()?;
             }
             LogicDialogAction::TextField(commands) => {

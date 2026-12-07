@@ -1,5 +1,8 @@
 // Source: core/src/mindustry/logic/LogicDialog.java
 // Source: core/src/mindustry/logic/GlobalVarsDialog.java
+pub mod content_picker;
+
+use content_picker::{ContentPicker, ContentPickerKind};
 use crate::{
     EntityId,
     arc::{
@@ -44,10 +47,11 @@ use std::io;
 pub enum LogicDialogAction {
     Apply,
     SelectEffect(crate::ui::logic::StatementId),
+    SelectContent(crate::ui::logic::StatementId),
     CopyClipboard(String),
     LoadClipboard,
     SetTag(String),
-    /// The enclosing game dialog controls pause/resume, not the executor view.
+    /// Opening captures the current executor variables before updating pause.
     VariablesShown(bool),
     TextField(Vec<TextFieldCommand>),
     TextError(String),
@@ -126,6 +130,9 @@ pub struct LogicDialog {
     /// Captured LogicBuild.showEditDialog(forceEditor) submission policy.
     pub force_editor_submission: bool,
     effect_color: super::color_picker::ColorPicker,
+    content_picker: ContentPicker,
+    content_statement: Option<crate::ui::logic::StatementId>,
+    global_source: Option<crate::logic::global_vars::VarEntriesRef>,
     effect_color_statement: Option<crate::ui::logic::StatementId>,
     processor_ref: Option<BuildingRef>,
     executor_vars: Vec<VarRef>,
@@ -159,6 +166,9 @@ impl Default for LogicDialog {
             in_editor: false,
             force_editor_submission: false,
             effect_color: Default::default(),
+            content_picker: Default::default(),
+            content_statement: None,
+            global_source: None,
             effect_color_statement: None,
             processor_ref: None,
             executor_vars: Vec::new(),
@@ -187,7 +197,7 @@ impl LogicDialog {
     }
 
     pub fn focused_text_field_id(&self) -> Option<u64> {
-        if !self.shown || self.effect_color.shown { return None; }
+        if !self.shown || self.effect_color.shown || self.content_picker.shown { return None; }
         match &self.page {
             Page::Canvas => self.canvas.focused_text_field_id(),
             Page::Add { .. } => self.search_editor.as_ref()
@@ -240,6 +250,10 @@ impl LogicDialog {
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.effect_color.resize(width, height, scale);
+        self.content_picker.resize(width, height, scale);
+        if matches!(self.page, Page::Variables { globals: true, .. }) {
+            self.refresh_global_entries();
+        }
         self.width = width;
         self.height = height;
         self.scale = scale;
@@ -249,6 +263,9 @@ impl LogicDialog {
             [width, height],
             scale,
         );
+        if let Some(statement) = self.content_statement {
+            self.content_picker.set_anchor(self.canvas.content_selection_bounds(statement));
+        }
     }
     pub fn show(&mut self, code: &str, privileged: bool) -> Result<(), ParseError> {
         self.force_editor_submission = false;
@@ -273,6 +290,8 @@ impl LogicDialog {
         if result.is_err() {
             self.canvas.clear_statements();
         }
+        self.content_picker.hide();
+        self.content_statement = None;
         self.status_names = status_names;
         self.canvas.privileged = privileged;
         self.canvas.scroll = 0.0;
@@ -302,13 +321,15 @@ impl LogicDialog {
         let result = self.show_parsed(&processor.code, privileged, parser);
         self.processor = Some(reference.current_id());
         self.processor_ref = Some(reference);
-        self.executor_vars = processor.executor.vars.clone();
+        self.executor_vars.clear();
+        self.variables.clear();
         self.has_executor = !processor.executor.vars.is_empty();
         self.tag = processor.tag.clone().unwrap_or_default();
         self.logic_unit_control = world.processors.rules.borrow().logic_unit_control;
         self.canvas.logic_unit_build = world.processors.rules.borrow().logic_unit_build;
         self.canvas.logic_unit_deconstruct = world.processors.rules.borrow().logic_unit_deconstruct;
-        self.globals = global_entries::official_entries(&world.processors.globals);
+        self.global_source = Some(world.processors.globals.get_entries());
+        self.refresh_global_entries();
         result
     }
     pub fn clipboard_loaded(&mut self, text: &str) -> Result<(), ParseError> {
@@ -327,6 +348,9 @@ impl LogicDialog {
     }
     /// Source BaseDialog.hide runs before LogicDialog's hidden consumer.
     pub fn begin_hidden(&mut self) {
+        self.content_picker.hide();
+        self.content_statement = None;
+        self.canvas.clear_tooltips();
         self.shown = false;
     }
     /// The network dispatcher sends this exact Building configuration. Links
@@ -404,6 +428,28 @@ impl LogicDialog {
             scroll: 0.0,
         };
     }
+    /// LogicDialog constructs each inspector from the executor's current vars.
+    /// Rows retain those actual LVars until this inspector is closed, including
+    /// if another configuration replaces the executor array while it is open.
+    pub fn show_variables(&mut self, world: &World, units: &UnitWorld) {
+        self.global_source = Some(world.processors.globals.get_entries());
+        self.refresh_global_entries();
+        self.executor_vars.clear();
+        if let Some(reference) = &self.processor_ref {
+            let LogicState::Processor(processor) = super::building_view::logic_state(world, units, reference) else {
+                unreachable!()
+            };
+            self.executor_vars = processor.executor.vars.clone();
+        }
+        self.has_executor = !self.executor_vars.is_empty();
+        self.variables.clear();
+        self.variable_counter = -1.0;
+        self.globals_from_variables = false;
+        self.page = Page::Variables {
+            globals: !self.has_executor || self.in_editor,
+            scroll: 0.0,
+        };
+    }
     pub fn showing_variables(&self) -> bool {
         matches!(self.page, Page::Variables { globals: false, .. })
             || self.globals_from_variables
@@ -411,14 +457,62 @@ impl LogicDialog {
     }
     pub fn update(&mut self, delta_ticks: f32) {
         self.canvas.update(delta_ticks);
+        self.content_picker.update(delta_ticks);
     }
     pub fn set_global_entries(&mut self, entries: Vec<GlobalEntry>) {
+        self.global_source = None;
         self.globals = entries;
+    }
+    fn refresh_global_entries(&mut self) {
+        if let Some(source) = &self.global_source {
+            self.globals = global_entries::entries_view(source);
+        }
+    }
+    pub fn show_content_picker(
+        &mut self, statement: crate::ui::logic::StatementId,
+        context: &super::database_context::DatabaseContext<'_>, bundle: &Bundle,
+    ) {
+        let opcode = self.canvas.statements.iter().find(|entry| entry.id == statement).unwrap().statement.opcode.as_str();
+        let kind = match opcode {
+            "sensor" => ContentPickerKind::Sensor,
+            "setprop" => ContentPickerKind::SetProp,
+            _ => unreachable!(),
+        };
+        self.content_statement = Some(statement);
+        self.canvas.clear_tooltips();
+        self.content_picker.show(kind, self.canvas.content_tab(statement),
+            self.canvas.content_selection_bounds(statement), context, bundle,
+            self.canvas.localized, self.canvas.privileged);
+    }
+    pub fn tooltip_targets(
+        &mut self, bundle: &Bundle, styles: &Styles, metrics: &impl TextMetrics,
+    ) -> Vec<crate::arc::scene::ui::tooltip::TooltipTarget> {
+        if !self.shown || self.effect_color.shown || !matches!(self.page, Page::Canvas) {
+            self.canvas.clear_tooltips();
+            return Vec::new();
+        }
+        if self.content_picker.shown {
+            self.canvas.clear_tooltips();
+            self.content_picker.tooltip_targets(bundle, styles)
+        } else {
+            self.canvas.tooltip_targets(bundle, styles, metrics)
+        }
     }
 
     /// No editor-side execution is performed. The rows reference the same
     /// processor variables the running world's LExecutor owns.
     pub fn refresh_world_variables(&mut self, world: &World, units: &UnitWorld, delta_ticks: f32) {
+        // The toolbar predicate follows the live executor without replacing
+        // the LVars retained by an already-open inspector.
+        if let Some(reference) = &self.processor_ref {
+            let LogicState::Processor(processor) = super::building_view::logic_state(world, units, reference) else {
+                unreachable!()
+            };
+            self.has_executor = !processor.executor.vars.is_empty();
+        }
+        if !self.showing_variables() {
+            return;
+        }
         for row in &mut self.variables {
             row.changed_ticks = (row.changed_ticks - delta_ticks).max(0.0);
         }
@@ -651,16 +745,9 @@ impl LogicDialog {
             Hit::Back => return self.back_action(),
             Hit::Edit => self.page = Page::Edit,
             Hit::Add => self.show_add_dialog(self.canvas.statements.len()),
-            Hit::Variables => {
-                self.page = Page::Variables {
-                    globals: !self.has_executor || self.in_editor,
-                    scroll: 0.0,
-                };
-                if self.has_executor && !self.in_editor {
-                    return Some(LogicDialogAction::VariablesShown(true));
-                }
-            }
+            Hit::Variables => return Some(LogicDialogAction::VariablesShown(true)),
             Hit::Globals => {
+                self.refresh_global_entries();
                 self.globals_from_variables = true;
                 self.page = Page::Variables {
                     globals: true,
@@ -718,6 +805,17 @@ impl LogicDialog {
         bundle: &Bundle,
         metrics: &impl TextMetrics,
     ) -> Option<LogicDialogAction> {
+        if self.content_picker.shown {
+            let statement = self.content_statement.unwrap();
+            if let Some(symbol) = self.content_picker.input(event) {
+                let opcode = self.canvas.statements.iter().find(|entry| entry.id == statement).unwrap().statement.opcode.as_str();
+                let field = match opcode { "sensor" => 2, "setprop" => 0, _ => unreachable!() };
+                self.canvas.choose(statement, field, &symbol);
+            }
+            self.canvas.set_content_tab(statement, self.content_picker.selected());
+            if !self.content_picker.shown { self.content_statement = None; }
+            return None;
+        }
         if self.effect_color.shown {
             if let Some(color) = self.effect_color.input(event) {
                 let statement = self.effect_color_statement.take().unwrap();
@@ -826,6 +924,7 @@ impl LogicDialog {
                         self.effect_color.show(current, true);
                     }
                     CanvasAction::SelectEffect(id) => return Some(LogicDialogAction::SelectEffect(id)),
+                    CanvasAction::SelectContent(id) => return Some(LogicDialogAction::SelectContent(id)),
                     CanvasAction::TextField(commands) => {
                         return Some(LogicDialogAction::TextField(commands));
                     }
@@ -917,6 +1016,7 @@ impl LogicDialog {
                 self.canvas.draw(list, bundle, styles, metrics);
             }
             if self.effect_color.shown { self.effect_color.draw(list, bundle, styles); }
+            self.content_picker.draw(list, bundle, styles);
             return;
         }
         let title = match self.page {

@@ -1,3 +1,7 @@
+# Latest checkpoint: 129a
+
+Production/defense bars and logic editing retain their accepted128a/128b observations; the bounded GlobalVars script bridge and startup have actual129a records. This single delivery has1946 fixed-source paths, a matched embedded-assets build and source ZIP. [Exact versioned scope and delivery](docs/SNAPSHOT129A.md). The complete game port remains in progress.
+
 # Latest checkpoint: 126c
 
 Unit Boost/selection, GroundZero Objective and supported-mod content-error menu gates passed actual126c runs. Historical126b GC/API and126a desktop/network scopes retain their versions. The fixed1937-file source includes the locked Boa GC patch and both upstream licenses. [Exact acceptance and delivery](docs/SNAPSHOT126C.md). Root and embedded-assets builds are126c.
