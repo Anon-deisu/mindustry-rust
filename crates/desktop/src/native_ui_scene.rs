@@ -572,6 +572,14 @@ impl Application {
             self.ui.chat.set_text_styles(&self.ui.styles, renderer);
             return Ok(Some((self.ui.input_chat(event, renderer.font_metrics()), Vec::new())));
         }
+        if !rules_input && self.ui.host.shown
+            && !self.ui.traces.shown && !self.ui.players.shown && !self.ui.admins.shown
+            && !self.ui.bans.shown
+        {
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            self.ui.host.set_text_styles(&self.ui.styles, renderer);
+            return Ok(Some((self.ui.input_host(event, renderer.font_metrics()), Vec::new())));
+        }
         if !rules_input && self.ui.join.shown
             && !self.ui.traces.shown && !self.ui.players.shown && !self.ui.admins.shown
             && !self.ui.bans.shown && !self.ui.host.shown

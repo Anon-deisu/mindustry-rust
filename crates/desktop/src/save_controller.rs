@@ -193,7 +193,7 @@ impl super::Application {
                 hooks: &mut hooks,
                 custom_chunks: &mut self.custom_chunks,
                 entity_mapping: &self.entity_mapping,
-                build: Version::custom().build,
+                build: Version::current().build,
                 mods: &mods,
                 sector_preset_name: sector_preset_name.as_deref(),
                 context_sector: None,

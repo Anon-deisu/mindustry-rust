@@ -1168,7 +1168,7 @@ impl super::Application {
                         self.local_player_id,
                         &address.to_string(),
                         &mut self.ui.settings.settings,
-                        &Version::custom(),
+                        &Version::current(),
                         &uuid,
                         &mods,
                         false,
@@ -1238,7 +1238,7 @@ impl super::Application {
                     let mods = self.mods.mod_strings();
                     if let Some(player) = self.with_simulation(|logic, services| {
                         NetServer::receive_connect_packet(logic, services, connection,
-                            packet, &Version::custom(), &mods)
+                            packet, &Version::current(), &mods)
                     })?
                     {
                         let player = self.logic.players.player(player).reference.clone();
@@ -1640,7 +1640,7 @@ impl super::Application {
     }
 
     fn network_host_data(&self) -> Host {
-        let version = Version::custom();
+        let version = Version::current();
         let rules = &self.logic.state.rules.borrow();
         Host {
             name: self

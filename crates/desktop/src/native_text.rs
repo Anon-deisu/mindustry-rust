@@ -71,6 +71,7 @@ impl super::Application {
                 self.ui.chat.cancel_native_repeat(old);
                 self.ui.mods.cancel_native_repeat(old);
                 self.ui.join.cancel_native_repeat(old);
+                self.ui.host.cancel_native_repeat(old);
             }
             self.native.as_ref().unwrap().window.set_ime_allowed(focused.is_some());
             self.native_text_focused_field = focused;
@@ -118,9 +119,10 @@ impl super::Application {
         { return None; }
         if ui.mods.shown { return ui.mods.focused_text_field_id(); }
         if self.native_chat_input_ready() { return ui.chat.focused_text_field_id(); }
-        if ui.traces.shown || ui.players.shown || ui.admins.shown || ui.bans.shown || ui.host.shown {
+        if ui.traces.shown || ui.players.shown || ui.admins.shown || ui.bans.shown {
             return None;
         }
+        if ui.host.shown { return ui.host.focused_text_field_id(); }
         if ui.join.shown { return ui.join.focused_text_field_id(); }
         None
     }

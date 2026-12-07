@@ -1571,14 +1571,6 @@ impl Ui {
                 .map(UiAction::AdministrationCommand)
                 .collect();
         }
-        if self.host.shown {
-            return self
-                .host
-                .input(event, &self.bundle)
-                .into_iter()
-                .map(UiAction::HostCommand)
-                .collect();
-        }
         if self.discord.shown {
             return self.discord.input(event);
         }
@@ -1702,6 +1694,16 @@ impl Ui {
         let mut actions: Vec<_> = self.mods.take_text_commands().into_iter()
             .map(UiAction::TextFieldCommand).collect();
         actions.extend(commands.into_iter().map(UiAction::ModsCommand));
+        actions
+    }
+    pub fn input_host(&mut self, event: UiInput, metrics: &impl element::TextMetrics) -> Vec<UiAction> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        let commands = self.host.input(event, &self.bundle, metrics);
+        let mut actions: Vec<_> = self.host.take_text_commands().into_iter()
+            .map(UiAction::TextFieldCommand).collect();
+        actions.extend(commands.into_iter().map(UiAction::HostCommand));
         actions
     }
     pub fn input_join(&mut self, event: UiInput, metrics: &impl element::TextMetrics) -> Vec<UiAction> {
@@ -2097,7 +2099,8 @@ impl Ui {
             self.join.draw(list, &self.bundle, &self.styles, metrics);
         }
         if self.host.shown {
-            self.host.draw(list, &self.bundle, &self.styles);
+            self.host.set_text_styles(&self.styles, assets);
+            self.host.draw(list, &self.bundle, &self.styles, metrics);
         }
         if self.admins.shown {
             self.admins.draw(list, &self.bundle, &self.styles);

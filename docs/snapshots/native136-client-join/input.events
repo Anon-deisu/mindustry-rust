@@ -1,0 +1,32 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 367.5
+36 left down
+37 left up
+60 capture D:\MDT\mindustryrust\target\verification\native136-client-join\join-page.png
+80 move 826.5 990
+81 left down
+82 left up
+85 capture D:\MDT\mindustryrust\target\verification\native136-client-join\address.png
+90 key enter down
+91 key enter up
+105 capture D:\MDT\mindustryrust\target\verification\native136-client-join\remote-card.png
+125 move 500 500
+126 left down
+127 left up
+220 capture D:\MDT\mindustryrust\target\verification\native136-client-join\join-early.png
+220 trace join-early
+500 capture D:\MDT\mindustryrust\target\verification\native136-client-join\join-world.png
+500 trace join-world
+700 key 1 down
+701 key 1 up
+703 key 1 down
+704 key 1 up
+725 move 803 525
+726 left down
+727 left up
+850 capture D:\MDT\mindustryrust\target\verification\native136-client-join\join-built.png
+850 trace join-built
+950 capture D:\MDT\mindustryrust\target\verification\native136-client-join\join-final.png
+950 trace join-final

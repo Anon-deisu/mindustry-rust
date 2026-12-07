@@ -104,7 +104,7 @@ pub(super) struct StartupLoader {
 }
 impl StartupLoader {
     fn new(display: Rc<NativeDisplay>, gl: Rc<glow::Context>, assets: &Path, native_only: bool, next_frame: Rc<Cell<Instant>>, cancelled: Rc<Cell<bool>>) -> Result<Self, Box<dyn Error>> {
-        let version = GameVersion::custom();
+        let version = GameVersion::current();
         let gl_version = gl.version();
         let (gles, gl_major, gl_minor) = (gl_version.is_embedded, gl_version.major as i32, gl_version.minor as i32);
         Ok(Self {

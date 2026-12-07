@@ -11,7 +11,8 @@ pub fn write_report(error: &str) -> io::Result<PathBuf> {
         date.format("%m_%d_%Y_%H_%M_%S")
     ));
     let report = format!(
-        "Mindustry has crashed. How unfortunate.\nVersion: Rust custom build (Server)\nUpstream: 19a0f40d44514f4802a8b79770456e7e32e34da0\nDate: {}\nOS: {} ({})\nCores: {}\n\n{error}\n\n{}\n",
+        "Mindustry has crashed. How unfortunate.\nVersion: {} (Rust port, Server)\nUpstream: 19a0f40d44514f4802a8b79770456e7e32e34da0\nDate: {}\nOS: {} ({})\nCores: {}\n\n{error}\n\n{}\n",
+        mindustry::core::Version::current().combined(),
         date.format("%B %-d, %Y %H:%M:%S %p"),
         std::env::consts::OS,
         std::env::consts::ARCH,

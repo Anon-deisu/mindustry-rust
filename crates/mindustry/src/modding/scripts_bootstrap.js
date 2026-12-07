@@ -309,6 +309,34 @@ var scriptName = "base.js";
         if (nativeArray) Object.defineProperty(target, Symbol.iterator, {value: function* () {
             for (let index = 0; index < proxy.length; index++) yield global.__hostCall(native, "get", index);
         }});
+        if (className === "arc.files.Fi" && !constructible) {
+            const invoke = (method, listener, member, spread = false) => {
+                const id = global.__registerHostCallback(listener, member);
+                if (spread) eventCallbacks.get(id).spread = true;
+                try { return global.__hostCall(native, method, id); }
+                finally { global.__releaseHostCallback(id); }
+            };
+            Object.defineProperties(target, {
+                walk: {value: visitor => invoke("__walk", visitor, "get")},
+                findAll: {value: (...args) => {
+                    if (args.length === 0) return global.__hostCall(native, "findAll");
+                    if (args.length !== 1) throw new TypeError("Fi.findAll expects no arguments or one predicate");
+                    return invoke("__findAll", args[0], "get");
+                }},
+                list: {value: (...args) => {
+                    if (args.length === 0 || args.length === 1 && typeof args[0] === "string") {
+                        return global.__hostCall(native, "list", ...args);
+                    }
+                    if (args.length !== 1) throw new TypeError("Fi.list expects one suffix or filter");
+                    const filter = args[0];
+                    const type = nativeClassName(filter);
+                    const method = typeof filter === "function" ? filter : filter == null ? null : filter.accept;
+                    const byName = type === "java.io.FilenameFilter" ||
+                        type !== "java.io.FileFilter" && typeof method === "function" && method.length >= 2;
+                    return invoke(byName ? "__listFilenameFilter" : "__listFileFilter", filter, "accept", byName);
+                }}
+            });
+        }
         if (className === "mindustry.ui.Menus") {
             const register = (method, listener) => {
                 const id = global.__registerHostCallback(listener, "get");
@@ -591,6 +619,8 @@ var scriptName = "base.js";
     // JavaAdapter::call, so callback errors propagate through the host call.
     for (const [name, method, helper] of [
         ["java.lang.Runnable", "run", "run"],
+        ["java.io.FileFilter", "accept", "fileFilter"],
+        ["java.io.FilenameFilter", "accept", "filenameFilter"],
         ["arc.func.Boolf", "get", "boolf"], ["arc.func.Boolp", "get", "boolp"],
         ["arc.func.Floatf", "get", "floatf"], ["arc.func.Floatp", "get", "floatp"],
         ["arc.func.Cons", "get", "cons"], ["arc.func.Prov", "get", "prov"], ["arc.func.Func", "get", "func"]

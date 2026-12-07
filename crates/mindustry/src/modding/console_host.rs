@@ -42,6 +42,7 @@ pub enum HostObject {
     OverlayChange(crate::game::event_type::TileOverlayChangeEvent),
     FiClass,
     Fi(crate::arc::files::Fi),
+    FiCollection(super::console_fi_collections::FiCollection),
     FileTypeClass,
     FileType(crate::arc::files::FileType),
     SchematicClass,
@@ -108,6 +109,7 @@ impl HostObject {
             Self::Bullet(v) => format!("bullet:{}", v.allocation_id()),
             Self::CommandPosition(v) => format!("vec2:{}", std::rc::Rc::as_ptr(v) as usize),
             Self::Fi(v) => format!("fi:{}", v.allocation_id()),
+            Self::FiCollection(value) => value.identity_key(),
             Self::FileType(v) => format!("filetype:{}", v.as_str()),
             Self::ItemSeqIterator(v) => v.identity_key(),
             Self::Json(v) => v.identity_key(),
@@ -176,6 +178,7 @@ impl HostObject {
             Self::FloorChange(_) => "mindustry.game.EventType.TileFloorChangeEvent",
             Self::OverlayChange(_) => "mindustry.game.EventType.TileOverlayChangeEvent",
             Self::FiClass | Self::Fi(_) => "arc.files.Fi",
+            Self::FiCollection(value) => value.class_name(),
             Self::FileTypeClass | Self::FileType(_) => "arc.Files.FileType",
             Self::ItemSeqIterator(v) => v.class_name(),
             Self::JsonClass | Self::Json(_) => "arc.util.serialization.Json",
@@ -248,6 +251,7 @@ impl HostObject {
             Self::FloorChange(_) => &["tile", "previous", "floor"],
             Self::OverlayChange(_) => &["tile", "previous", "overlay"],
             Self::FileTypeClass => super::console_fi_host::FILE_TYPE_FIELDS,
+            Self::FiCollection(value) => value.fields(),
             Self::JsonWriterClass => &["OutputType"],
             Self::JsonOutputTypeClass => &["json", "javascript", "minimal"],
             Self::JsonValueClass => super::console_json_value::class_fields(),
@@ -396,6 +400,7 @@ impl HostObject {
             Self::Trigger(_) => &["name", "ordinal"],
             Self::FiClass => &["<init>", "get"],
             Self::Fi(_) => super::console_fi_host::FI_METHODS,
+            Self::FiCollection(value) => value.methods(),
             Self::FileTypeClass => &["values", "valueOf"],
             Self::FileType(_) => &["name", "ordinal", "toString"],
             Self::ItemSeqIterator(v) => v.methods(),
@@ -773,6 +778,12 @@ impl HostRuntime for ConsoleRuntime<'_, '_> {
             }
             return Ok(HostValue::Undefined);
         }
+        if let HostObject::Fi(file) = object {
+            if super::console_fi_callbacks::METHODS.contains(&name) {
+                let events = self.services.script_events.clone();
+                return super::console_fi_callbacks::call(file, &events, name, args, self);
+            }
+        }
         if matches!(object, HostObject::Menus) && name != "toString" {
             if super::console_menu_outgoing::METHODS.contains(&name) {
                 return super::console_menu_outgoing::local_call(
@@ -911,6 +922,7 @@ impl HostRuntime for CanonicalRuntime<'_> {
             LogicEntries(value) => value.get(name)?,
             RuleCollection(value) => value.get(name)?,
             FileTypeClass => super::console_fi_host::type_field(name)?,
+            FiCollection(value) => value.get(name)?,
             SchematicClass if name == "Stile" => object(SchematicTileClass),
             SchematicCollection(value) => value.get(name)?,
             SchematicTile(value) => super::console_schematic_collections::tile_get(value, name)?,
@@ -1110,6 +1122,7 @@ impl HostRuntime for CanonicalRuntime<'_> {
         match receiver {
             LogicGlobals(field) => return field.set(self, name, value),
             LogicEntries(field) => return field.set(name, value),
+            FiCollection(field) => return field.set(name, value),
             RuleCollection(field) => return field.set(name, value),
             SchematicCollection(field) => return field.set(name, value),
             SchematicTile(tile) => return super::console_schematic_collections::tile_set(tile, name, value),
@@ -1252,6 +1265,7 @@ impl HostRuntime for CanonicalRuntime<'_> {
             if name != "toString" { return value.call(self, name, args); }
         }
         if let LogicEntries(value) = receiver { return value.call(name, args); }
+        if let FiCollection(value) = receiver { return value.call(name, args); }
         if let RuleCollection(value) = receiver {
             return value.call(self, name, args);
         }

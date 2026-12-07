@@ -1,0 +1,27 @@
+{
+  "snapshot": "diagnostic136a",
+  "start_utc": "2026-12-07T14:53:46.526462+00:00",
+  "reused_runner": "target/verification/native129-api/run.py",
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic136a-bin\\mindustry-server.exe"
+  ],
+  "cwd": "D:\\MDT\\mindustryrust\\target\\verification\\native136-fi\\profile",
+  "environment": {
+    "MINDUSTRY_ASSETS": "D:\\MDT\\mindustryrust\\target\\assets"
+  },
+  "executable_sha256": "bc05e7c14b2f29e2ecf1e7c44d543c5defd2fdd1a7086756dc4ffd3d01780045",
+  "source_manifest": "target/verification/diagnostic136a-src.json",
+  "source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "build_record": "target/verification/build136a-server-evidence.json",
+  "build_record_sha256": "c8cc8b996a82a4b46147fd06ad89ff71352acc954fc11fd7650813c4fb358755",
+  "expression_sha256": "34b041452652d9e961cb399c08c5f8593e869a0fe72c9f7b4d5462b69c6fcf28",
+  "stdin_sha256": "e80ec3e8efb5ffa006c6dea8e9ff7314263f35d9748ffebf9a0ac16155e8a5bd",
+  "runner_sha256": "89983e40ea7243141228cac3653bf05ece7a966c493fafe7327f9ac8b745833e",
+  "visible_window": false,
+  "network_game": false,
+  "pid": 15156,
+  "exit_code": 0,
+  "completed_utc": "2026-12-07T14:53:46.782953+00:00",
+  "stdout_sha256": "2938783b41d970d4e3a00baa87337beb3c87585dcded1158229b992dbf849749",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

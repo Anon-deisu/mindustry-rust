@@ -1,0 +1,35 @@
+{
+  "source_added": [
+    "crates/mindustry/src/graphics/fluid_generator.rs",
+    "crates/mindustry/src/modding/console_fi_callbacks.rs",
+    "crates/mindustry/src/modding/console_fi_collections.rs"
+  ],
+  "source_modified": [
+    "crates/desktop/src/capture_save.rs",
+    "crates/desktop/src/editor_maps.rs",
+    "crates/desktop/src/main.rs",
+    "crates/desktop/src/mod_catalog.rs",
+    "crates/desktop/src/native_builder_plan.rs",
+    "crates/desktop/src/native_network.rs",
+    "crates/desktop/src/native_text.rs",
+    "crates/desktop/src/native_ui_scene.rs",
+    "crates/desktop/src/renderer.rs",
+    "crates/desktop/src/save_controller.rs",
+    "crates/desktop/src/startup_launcher.rs",
+    "crates/desktop/src/ui_actions.rs",
+    "crates/mindustry/src/core/version.rs",
+    "crates/mindustry/src/graphics/mod.rs",
+    "crates/mindustry/src/modding/console_event_host.rs",
+    "crates/mindustry/src/modding/console_fi_host.rs",
+    "crates/mindustry/src/modding/console_host.rs",
+    "crates/mindustry/src/modding/mod.rs",
+    "crates/mindustry/src/modding/script_host.rs",
+    "crates/mindustry/src/modding/scripts_bootstrap.js",
+    "crates/mindustry/src/ui/dialogs/host_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/join_dialog.rs",
+    "crates/mindustry/src/ui/mod.rs",
+    "crates/server/src/crash_handler.rs",
+    "crates/server/src/runtime.rs"
+  ],
+  "source_removed": []
+}

@@ -1,0 +1,63 @@
+{
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "accepted_utc": "2026-12-07T15:32:19.005685+00:00",
+  "snapshot": "diagnostic136a",
+  "display_version": "release build 160 (Rust port)",
+  "source_manifest": "target/verification/diagnostic136a-src.json",
+  "source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "source_files_verified": 1955,
+  "desktop_sha256": "66a3106e049cd76891500c81f7984080ba6ebf72621cbc1bd3c948d269dbb701",
+  "server_sha256": "bc05e7c14b2f29e2ecf1e7c44d543c5defd2fdd1a7086756dc4ffd3d01780045",
+  "build_handoff": {
+    "path": "target/verification/diagnostic136a-handoff.json",
+    "sha256": "0901cb9e298e311985399ceae1bf4c6f9cf56e3c53d11091bacabc2d27062a14"
+  },
+  "native_handoff": {
+    "path": "target/verification/native136-handoff.json",
+    "sha256": "8fa4eb0ec103178c271ec9f55bffc5fdf585919c0d6e305f431aad9c11efb72e"
+  },
+  "native_records": [
+    {
+      "path": "target/verification/native136-sandbox/attempt2/acceptance.json",
+      "sha256": "2318874f4bf027010dbcf075e68cc62209c573fb8c16eecbcf52feea1eff3291"
+    },
+    {
+      "path": "target/verification/native136-liquid/water-gas/acceptance.json",
+      "sha256": "de8a43a653df4a16f049742514218dcb511d9da93646b6d80f0581d4dc29cc18"
+    },
+    {
+      "path": "target/verification/native136-client-join/acceptance.json",
+      "sha256": "cbd782060e5f45a20c370dac0e6409493bb8da6935e709de7c77f39132bdc81b"
+    },
+    {
+      "path": "target/verification/native136-fi/acceptance.json",
+      "sha256": "8c2b3e6b44c77fe87a844b5558bd8a2feb1369354f943a2248b82a4e783598d8"
+    }
+  ],
+  "previous_acceptance": {
+    "path": "target/verification/root-native134c-acceptance.json",
+    "sha256": "746945c12574ebdb804efa69b7258e7dc62d1e11f72909986212ce23909e62c5"
+  },
+  "verified": [
+    "Main menu visibly displays release build160 (Rust port); production Version::current feeds menu/network/mod/version consumers.",
+    "Actual sandbox shows unplaced Conveyor body and rotation arrow, invalid red overlap on core, and3x3 AirFactory preview. No building was placed to fake these previews.",
+    "Actual LiquidSource normal UI configuration to Water and Hydrogen renders bounded32px center with no error region;18x18 fixed center ROI changes139/277pixels between captures.",
+    "Actual136a desktop joins actual136a headless localhost16576 via normal UI, remainsPlaying and receives world/player. Normal construction ofDuo115,84 is independently confirmed by clientBuildingTrace and serverjs; red cursor ghost is not used as construction proof.",
+    "136a headless Fi expression checks walk/findAll/seq/FileFilter/FilenameFilter/callback error identity/copyFilesTo with private fixtures, allseven groups true, final fixture directory absent.",
+    "All related processes exit0; root directly reviewed key screenshots/logs and verified1955source hashes and both executable hashes once. Workspace check/desktop/server build all succeed."
+  ],
+  "scope_limits": [
+    "Complete original game/UI/mod/network parity remains unfinished; this is an incremental playable delivery.",
+    "Network acceptance is same-version localRust160 client/server plus one construction, not public servers, Java-server compatibility or full multiplayer.",
+    "Build160 is the user-requested build parameter on fixed upstream19a0f40; equality to the v160 tag was not verified. UI explicitly identifies Rust port.",
+    "No all-plan/turret/drag/blueprint ghost or every liquid/packed-atlas/mod configuration runtime claim.",
+    "HostDialog newTextField compiled but no dedicated full editing/port-state runtime acceptance in this delivery.",
+    "Fi only validates listedmethods and choseninputs, not all JavaFile platforms or collection semantics.",
+    "User effects-missing report remains backlog; no claim all visual effects are restored."
+  ],
+  "root_review": "Reviewed private patches and fixed source contracts; directly viewed version160/ghost/liquid/world/build witnesses. Checked real server queries and nativeFi result. Reused earlier134c records without reruns.",
+  "root_visual_approval": true,
+  "user_settings_unchanged": true,
+  "new_tests_added_or_run": false,
+  "current_root_not_yet_replaced": true
+}

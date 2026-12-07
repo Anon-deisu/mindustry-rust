@@ -16,6 +16,233 @@ use mindustry::{
 };
 use std::error::Error;
 
+/// DesktopInput.drawBottom: these plans have not necessarily entered a
+/// builder's queue. Keep them in the world plan layer, before camera projection.
+pub fn draw_placement_plans(
+    logic: &Logic,
+    desktop: &mindustry::input::DesktopInput,
+    player_id: EntityId,
+    renderer: &mut Renderer,
+    options: PlanRenderOptions,
+    view: mindustry::graphics::Viewport,
+    draw: &mut DrawList,
+) -> Result<Vec<String>, Box<dyn Error>> {
+    use mindustry::{entities::units::BuildPlan, input::PlaceMode};
+
+    let world = &logic.world;
+    let units = &logic.units;
+    let player = logic.players.player(player_id);
+    if player.dead(world, units) {
+        return Ok(Vec::new());
+    }
+    let input = &desktop.handler;
+    let visibility = logic.build_visibility();
+    let environment = BuildEnvironment {
+        state: &logic.state,
+        fog: &logic.fog,
+        visibility: &visibility,
+        advanced_launch_pad_unlocked: logic.advanced_launch_pad_unlocked(),
+        sun_id: mindustry::content::Planets::SUN,
+    };
+    let context = environment.context(world, units);
+    let valid = |plan: &BuildPlan| input.valid_place(
+        &context, player, plan.x, plan.y, plan.block.as_ref().unwrap(), plan.rotation, false,
+    );
+
+    // The same canonical BuildPlans remain available to the configuration
+    // lookups. Only their original draw-time cache/animation fields change.
+    for reference in &input.select_plans {
+        let valid = valid(&reference.borrow());
+        let mut plan = reference.borrow_mut();
+        plan.anim_scale = 1.0;
+        plan.cached_valid = valid;
+    }
+    if player.is_builder(world, units) && desktop.mode == PlaceMode::Placing && input.block.is_some() {
+        for reference in &input.line_plans {
+            let valid = valid(&reference.borrow());
+            reference.borrow_mut().cached_valid = valid;
+        }
+    }
+    let unit = player.unit(world, units).unwrap();
+    let definition = units.resolve_unit_type(unit.type_ref());
+    let player_plans = &unit.plans;
+    let viewport = mindustry::arc::math::geom::Rect::new(
+        view.x - view.width / 2.0, view.y - view.height / 2.0, view.width, view.height,
+    );
+    let queued: Vec<_> = player_plans.iter().enumerate().map(|(index, reference)| {
+        let mut plan = reference.borrow_mut();
+        let visible = player.is_builder(world, units) && plan.progress <= 0.01
+            && !(index == 0 && plan.initialized && (unit.within(
+                plan.x as f32 * mindustry::world::TILE_SIZE,
+                plan.y as f32 * mindustry::world::TILE_SIZE,
+                definition.build_range,
+            ) || logic.state.is_editor()));
+        if visible && plan.bounds(world).overlaps(viewport) { plan.anim_scale = 1.0; }
+        visible
+    }).collect();
+    let all_guards: Vec<_> = player_plans.iter()
+        .chain(input.line_plans.iter()).chain(input.select_plans.iter())
+        .map(|plan| plan.borrow()).collect();
+    let all_plans: Vec<_> = all_guards.iter().map(|plan| &**plan).collect();
+    let selected_guards: Vec<_> = input.select_plans.iter().chain(input.line_plans.iter())
+        .map(|plan| plan.borrow()).collect();
+    let selected_lines: Vec<_> = selected_guards.iter().map(|plan| &**plan).collect();
+    let mut plans = PlanRenderer::new(world, renderer, options, "placement-plan");
+    draw.z = Layer::PLANS;
+
+    // OverlayRenderer draws the local player's not-yet-started queue before
+    // DesktopInput's temporary plans. Active construction retains its own pass.
+    for (reference, visible) in player_plans.iter().zip(&queued) {
+        if !visible { continue; }
+        let plan = reference.borrow();
+        if !plan.bounds(world).overlaps(viewport) { continue; }
+        if plan.breaking {
+            if let Some(tile) = plan.tile(world) {
+                let block = world.resolve_block(&tile.block);
+                Drawf::selected(draw, plan.x, plan.y, block.size, block.offset,
+                    Pal::REMOVE, &renderer.region("block-select"));
+            }
+        } else {
+            let matches = plan.build(world)
+                .and_then(|building| world.construction.states.get(&building.id))
+                .is_some_and(|state| Some(&state.current) == plan.block.as_ref());
+            let valid = Build::valid_place(&context, plan.block.as_ref().unwrap(), player.team,
+                plan.x, plan.y, plan.rotation, true, true) || matches;
+            plans.draw_plan(&plan, &all_plans, valid, 1.0, logic.time.global_time, draw);
+        }
+    }
+    let render_config: Vec<_> = all_plans[..player_plans.len()].iter().copied()
+        .chain(all_plans[player_plans.len() + input.line_plans.len()..].iter().copied()).collect();
+    for (reference, visible) in player_plans.iter().zip(&queued) {
+        if !visible { continue; }
+        let plan = reference.borrow();
+        if plan.breaking { continue; }
+        draw.reset();
+        draw.mix = Color::WHITE;
+        draw.mix.a = 0.24 + Mathf::absin(logic.time.global_time, 6.0, 0.28);
+        plans.draw_plan_config_top(&plan, &render_config, draw);
+    }
+    draw.reset();
+
+    // The plan being dragged is an existing queue member; ignore that exact
+    // member, not all plans at the same position, in the overlap query.
+    if let Some(reference) = &desktop.selected_plan {
+        let plan = reference.borrow();
+        let block = world.resolve_block(plan.block.as_ref().unwrap());
+        let overlaps = player_plans.iter().any(|other| {
+            if other.ptr_eq(reference) { return false; }
+            let other = other.borrow();
+            !other.breaking
+                && !(block.can_replace(world.resolve_block(other.block.as_ref().unwrap()))
+                    && other.x == plan.x && other.y == plan.y)
+                && other.bounds(world).overlaps(plan.bounds(world))
+        });
+        let valid = Build::valid_place(&context, plan.block.as_ref().unwrap(), player.team,
+            plan.x, plan.y, plan.rotation, true, true) && !overlaps;
+        let highlight_overlap = player_plans.iter().chain(input.select_plans.iter()).any(|other| {
+            if other.ptr_eq(reference) { return false; }
+            other.borrow().bounds(world).overlaps(plan.bounds(world))
+        });
+        if block.rotate && block.draw_arrow {
+            draw_place_arrow(&plan, world, renderer, valid, draw);
+        }
+        plans.draw_plan(&plan, &all_plans, valid, 1.0, logic.time.global_time, draw);
+        Drawf::selected(draw, plan.x, plan.y, block.size, block.offset,
+            if highlight_overlap { Pal::REMOVE } else { Pal::ACCENT }, &renderer.region("block-select"));
+    }
+    if desktop.mode == PlaceMode::None && !input.is_placing() {
+        if let Some(reference) = input.plan_at(player, units, world, desktop.cursor_x, desktop.cursor_y, 1) {
+            let plan = reference.borrow();
+            let block = if plan.breaking {
+                world.resolve_block(&plan.tile(world).unwrap().block)
+            } else {
+                world.resolve_block(plan.block.as_ref().unwrap())
+            };
+            Drawf::selected(draw, plan.x, plan.y, block.size, block.offset,
+                Pal::ACCENT, &renderer.region("block-select"));
+        }
+    }
+    for reference in &input.select_plans {
+        let plan = reference.borrow();
+        plans.draw_plan(&plan, &all_plans, plan.cached_valid, 1.0, logic.time.global_time, draw);
+    }
+    for reference in &input.select_plans {
+        let plan = reference.borrow();
+        draw_over_placement(&mut plans, &plan, &selected_lines, logic.time.global_time, draw);
+    }
+    if player.is_builder(world, units) {
+        if desktop.mode == PlaceMode::Placing && input.block.is_some() {
+            for (index, reference) in input.line_plans.iter().enumerate() {
+                let plan = reference.borrow();
+                let block = world.resolve_block(plan.block.as_ref().unwrap());
+                if index + 1 == input.line_plans.len() && block.rotate && block.draw_arrow {
+                    draw_place_arrow(&plan, world, renderer, plan.cached_valid, draw);
+                }
+                plans.draw_plan(&plan, &all_plans, plan.cached_valid, 1.0, logic.time.global_time, draw);
+            }
+            for reference in &input.line_plans {
+                let plan = reference.borrow();
+                draw_over_placement(&mut plans, &plan, &selected_lines, logic.time.global_time, draw);
+            }
+        } else if let Some(reference) = &input.block {
+            let block = world.resolve_block(reference);
+            let mut plan = BuildPlan::configured(desktop.cursor_x, desktop.cursor_y,
+                input.rotation, block, block.next_config());
+            plan.anim_scale = 1.0;
+            let valid = valid(&plan);
+            if block.rotate && block.draw_arrow {
+                draw_place_arrow(&plan, world, renderer, valid, draw);
+            }
+            plans.draw_plan(&plan, &all_plans, valid, 1.0, logic.time.global_time, draw);
+        }
+    }
+    draw.reset();
+    let images = std::mem::take(&mut plans.textures);
+    drop(plans);
+    let mut textures = Vec::with_capacity(images.len());
+    for image in images {
+        renderer.upload_logic_pixels(&image.region, &image.image)?;
+        textures.push(image.region);
+    }
+    Ok(textures)
+}
+
+fn draw_over_placement(
+    plans: &mut PlanRenderer<'_>,
+    plan: &mindustry::entities::units::BuildPlan,
+    selected_lines: &[&mindustry::entities::units::BuildPlan],
+    time: f32,
+    draw: &mut DrawList,
+) {
+    draw.reset();
+    draw.mix = if plan.cached_valid { Color::WHITE } else { Pal::BREAK_INVALID };
+    draw.mix.a = (if plan.cached_valid { 0.24 } else { 0.4 }) + Mathf::absin(time, 6.0, 0.28);
+    plans.draw_plan_config_top(plan, selected_lines, draw);
+    draw.reset();
+}
+
+fn draw_place_arrow(
+    plan: &mindustry::entities::units::BuildPlan,
+    world: &mindustry::core::World,
+    renderer: &Renderer,
+    valid: bool,
+    draw: &mut DrawList,
+) {
+    let block = world.resolve_block(plan.block.as_ref().unwrap());
+    let direction = mindustry::arc::math::geom::Geometry::d4(plan.rotation);
+    let distance = (block.size / 2) as f32 * mindustry::world::TILE_SIZE;
+    let x = plan.draw_x(world) + direction.x as f32 * distance;
+    let y = plan.draw_y(world) + direction.y as f32 * distance;
+    let arrow = renderer.region("place-arrow");
+    draw.color = if valid { Pal::ACCENT_BACK } else { Pal::REMOVE_BACK };
+    draw.sprite(&arrow.name, x, y - 1.0, arrow.width * arrow.scale, arrow.height * arrow.scale,
+        plan.rotation as f32 * 90.0 - 90.0);
+    draw.color = if valid { Pal::ACCENT } else { Pal::REMOVE };
+    draw.sprite(&arrow.name, x, y, arrow.width * arrow.scale, arrow.height * arrow.scale,
+        plan.rotation as f32 * 90.0 - 90.0);
+    draw.reset();
+}
+
 /// The world/payload passes retained the canonical unit and their original
 /// insertion positions. Resolve plans against this frame's real input and
 /// place the resulting commands back before each builder's beam submission.

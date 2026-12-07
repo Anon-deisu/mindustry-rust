@@ -1,19 +1,22 @@
 // Source: core/src/mindustry/ui/dialogs/HostDialog.java
-use super::network_widgets::{DialogFrame, append_text};
+use super::network_widgets::DialogFrame;
 use crate::{
     arc::{
         graphics::Color,
+        scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
         settings::{SettingValue, Settings},
+        util::strings::parse_int,
     },
     graphics::draw::DrawList,
-    ui::{Bundle, Styles, UiInput, element::Bounds},
+    ui::{Bundle, Styles, UiInput, element::{Bounds, TextMetrics}, menu_builder::MenuAssetSource},
 };
+use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostCommand {
     Name(String),
     ChooseColor,
-    Port(u16),
+    Port(i32),
     FriendsOnly(bool),
     Host { port: u16 },
 }
@@ -30,6 +33,12 @@ pub struct HostDialog {
     frame: DialogFrame,
     focused: usize,
     info: bool,
+    name_editor: Option<TextField>,
+    port_editor: Option<TextField>,
+    name_source: String,
+    port_source: String,
+    field_style: TextFieldStyle,
+    text_commands: Vec<TextFieldCommand>,
 }
 impl Default for HostDialog {
     fn default() -> Self {
@@ -45,15 +54,116 @@ impl Default for HostDialog {
             frame: DialogFrame::default(),
             focused: 1,
             info: false,
+            name_editor: None,
+            port_editor: None,
+            name_source: String::new(),
+            port_source: String::new(),
+            field_style: TextFieldStyle::default(),
+            text_commands: Vec::new(),
         }
     }
 }
 impl HostDialog {
+    pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
+        self.field_style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.frame.scale);
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        if !self.shown || self.hosting || self.info { return None; }
+        let editor = match self.focused {
+            1 => self.name_editor.as_ref(),
+            3 => self.port_editor.as_ref(),
+            _ => None,
+        };
+        editor.filter(|editor| editor.focused()).map(TextField::instance_id)
+    }
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        for editor in [&mut self.name_editor, &mut self.port_editor].into_iter().flatten() {
+            editor.cancel_native_repeat(field_id);
+        }
+    }
+    pub fn take_text_commands(&mut self) -> Vec<TextFieldCommand> {
+        std::mem::take(&mut self.text_commands)
+    }
+    fn prepare_text(&mut self, metrics: &impl TextMetrics) {
+        let name_bounds = self.rect(1);
+        let port_bounds = self.rect(3);
+        let active = self.shown && !self.hosting && !self.info;
+        for (id, value, source, slot, bounds, max_length) in [
+            (1, &self.name, &mut self.name_source, &mut self.name_editor, name_bounds, 40),
+            (3, &self.port, &mut self.port_source, &mut self.port_editor, port_bounds, 5),
+        ] {
+            if slot.is_none() {
+                let mut editor = TextField::new(value, metrics);
+                editor.max_length = max_length;
+                editor.set_cursor_position(value.encode_utf16().count());
+                if id == 3 {
+                    editor.set_validator(Some(Rc::new(|text| {
+                        let port = parse_int(&String::from_utf16_lossy(text), i32::MIN);
+                        (1..=65535).contains(&port)
+                    })));
+                }
+                *source = value.clone();
+                *slot = Some(editor);
+            }
+            let editor = slot.as_mut().unwrap();
+            // Public values can be updated by the application. Only those
+            // external changes replace text; normal editing keeps the cursor
+            // and an IME preedit is not overwritten by the committed value.
+            if source.as_str() != value.as_str() {
+                editor.set_text(value, metrics);
+                *source = value.clone();
+            }
+            editor.style = self.field_style.clone();
+            editor.scale = self.frame.scale;
+            editor.disabled = self.hosting;
+            editor.set_focused(active && id == self.focused);
+            editor.set_bounds(bounds, metrics);
+            editor.prepare(metrics);
+            editor.input(&UiInput::PointerMoved { x: self.frame.pointer[0], y: self.frame.pointer[1] }, metrics);
+        }
+    }
+    fn input_text(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> (bool, Vec<HostCommand>) {
+        if !self.shown || self.hosting || self.info { return (false, Vec::new()); }
+        let editor = match self.focused {
+            1 => self.name_editor.as_mut().unwrap(),
+            3 => self.port_editor.as_mut().unwrap(),
+            _ => return (false, Vec::new()),
+        };
+        let response = editor.input(event, metrics);
+        let mut commands = Vec::new();
+        if response.changed {
+            let text = editor.text().unwrap();
+            if self.focused == 1 {
+                self.name = text;
+                self.name_source = self.name.clone();
+                commands.push(HostCommand::Name(self.name.clone()));
+            } else {
+                self.port = text;
+                self.port_source = self.port.clone();
+                // Java's changed callback writes every parse result. Validity
+                // only controls the Host button and its submitted u16 value.
+                commands.push(HostCommand::Port(parse_int(&self.port, 6567)));
+            }
+        }
+        for command in response.commands {
+            match command {
+                TextFieldCommand::Typed(_) => {},
+                TextFieldCommand::TraverseFocus { .. } => {
+                    // With two fields forward and backward traversal coincide.
+                    self.focused = if self.focused == 1 { 3 } else { 1 };
+                }
+                command => self.text_commands.push(command),
+            }
+        }
+        (response.handled, commands)
+    }
     pub fn load(&mut self, settings: &Settings) {
         self.name = settings.get_string_or("name", "").into();
         self.color = Color::rgba8888(settings.get_int_or("color-0", -1) as u32);
         self.port = settings.get_int_or("port", 6567).to_string();
         self.friends_only = !settings.get_bool_or("steampublichost2", false);
+        self.name_editor = None;
+        self.port_editor = None;
     }
     pub fn show(&mut self) {
         self.shown = true;
@@ -63,7 +173,8 @@ impl HostDialog {
         self.frame.resize(width, height, scale);
     }
     pub fn valid_port(&self) -> Option<u16> {
-        self.port.parse::<u16>().ok().filter(|port| *port != 0)
+        let port = parse_int(&self.port, i32::MIN);
+        (1..=65535).contains(&port).then_some(port as u16)
     }
     pub fn hosted(&mut self) {
         self.hosting = false;
@@ -151,9 +262,29 @@ impl HostDialog {
             port: self.valid_port().unwrap(),
         }]
     }
-    pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<HostCommand> {
+    pub fn input(&mut self, event: UiInput, bundle: &Bundle, metrics: &impl TextMetrics) -> Vec<HostCommand> {
+        if let UiInput::PointerMoved { x, y } = &event {
+            self.frame.pointer = [*x, *y];
+        }
+        if matches!(event, UiInput::PointerDown) && !self.hosting && !self.info {
+            if let Some(id @ (1 | 3)) = self.hit() {
+                self.focused = id;
+            }
+        }
+        self.prepare_text(metrics);
+        let enter = matches!(event, UiInput::KeyEnter | UiInput::KeyShiftEnter
+            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }));
+        let field_pointer = !matches!(event, UiInput::PointerDown)
+            || matches!(self.hit(), Some(1 | 3));
+        if !enter && !matches!(event, UiInput::KeyEscape) && field_pointer {
+            let (handled, commands) = self.input_text(&event, metrics);
+            if handled {
+                self.prepare_text(metrics);
+                return commands;
+            }
+        }
+        let mut commands = Vec::new();
         match event {
-            UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
             UiInput::KeyEscape if !self.hosting => {
                 if self.info {
                     self.info = false;
@@ -168,49 +299,28 @@ impl HostDialog {
                     match id {
                         0 if self.info => self.info = false,
                         0 => self.shown = false,
-                        1 | 3 => self.focused = id,
-                        2 => return vec![HostCommand::ChooseColor],
-                        4 => return self.host(bundle),
+                        1 | 3 => {},
+                        2 => commands.push(HostCommand::ChooseColor),
+                        4 => commands = self.host(bundle),
                         5 => self.info = true,
                         6 => {
                             self.friends_only = !self.friends_only;
-                            return vec![HostCommand::FriendsOnly(self.friends_only)];
+                            commands.push(HostCommand::FriendsOnly(self.friends_only));
                         }
                         _ => unreachable!(),
                     }
                 }
             }
-            UiInput::KeyEnter if !self.hosting && !self.info && self.valid_port().is_some() => {
-                return self.host(bundle);
+            _ if enter && !self.hosting && !self.info && self.valid_port().is_some() => {
+                commands = self.host(bundle);
             }
-            UiInput::Text(text) if !self.hosting && !self.info => {
-                if self.focused == 1 {
-                    append_text(&mut self.name, &text, 40);
-                    return vec![HostCommand::Name(self.name.clone())];
-                }
-                append_text(&mut self.port, &text, 5);
-                return self
-                    .valid_port()
-                    .map(|port| vec![HostCommand::Port(port)])
-                    .unwrap_or_default();
-            }
-            UiInput::KeyBackspace if !self.hosting && !self.info => {
-                if self.focused == 1 {
-                    self.name.pop();
-                    return vec![HostCommand::Name(self.name.clone())];
-                }
-                self.port.pop();
-                return self
-                    .valid_port()
-                    .map(|port| vec![HostCommand::Port(port)])
-                    .unwrap_or_default();
-            }
-            UiInput::KeyTab if !self.info => self.focused = if self.focused == 1 { 3 } else { 1 },
             _ => {}
         }
-        Vec::new()
+        self.prepare_text(metrics);
+        commands
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+    pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl TextMetrics) {
+        self.prepare_text(metrics);
         self.frame.background(list, bundle, styles, "@hostserver");
         if self.info {
             self.frame
@@ -234,15 +344,8 @@ impl HostDialog {
                 ),
             );
         }
-        self.frame
-            .field(list, self.rect(1), &self.name, self.focused == 1, true);
-        self.frame.field(
-            list,
-            self.rect(3),
-            &self.port,
-            self.focused == 3,
-            self.valid_port().is_some(),
-        );
+        self.name_editor.as_mut().unwrap().draw(list, metrics, 1.0);
+        self.port_editor.as_mut().unwrap().draw(list, metrics, 1.0);
         let color = self.rect(2);
         list.color = self.color;
         list.rect(color.x, color.y, color.width, color.height);

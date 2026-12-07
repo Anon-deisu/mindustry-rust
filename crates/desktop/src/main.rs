@@ -282,7 +282,7 @@ impl Application {
         );
         asset_cache.load()?;
         loading.stage_settings("mods", &mut settings.settings).await?;
-        let version = Version::custom();
+        let version = Version::current();
         let mut mods = mindustry::modding::Mods::new(
             data_directory.join("mods"), data_directory.join("mods-cache"),
         );
@@ -312,7 +312,7 @@ impl Application {
             erekir_only_items,
         } = loader.create_base_content()?;
         let mut ui = Ui::new(
-            bundle, Version::custom().combined(),
+            bundle, format!("{} (Rust port)", Version::current().combined()),
             world.block_ref(mindustry::content::Blocks::STONE), settings,
         );
         ui.system_locale = system_locale;
@@ -324,7 +324,7 @@ impl Application {
             &mut loader.registry,
             &mut planets.all,
             Some(&config.assets),
-            Version::custom().build,
+            Version::current().build,
             Some(&ui.bundle),
         )?;
         fs::create_dir_all(data_directory.join("saves"))?;
@@ -1754,7 +1754,7 @@ impl Application {
         self.logic.world.app_tasks.post(mindustry::entities::application_tasks::ApplicationTask::FinishLaunch {
             remaining_posts: 4,
             path: self.launch_id_file.clone(),
-            version: Version::custom(),
+            version: Version::current(),
         });
         Ok(())
     }
@@ -2964,6 +2964,18 @@ impl Application {
                 },
                 &mut self.draw_list,
             )?;
+            builder_plan_textures.extend(native_builder_plan::draw_placement_plans(
+                &self.logic, &self.desktop_input, self.local_player_id,
+                &mut native.renderer,
+                mindustry::graphics::schematic_renderer::PlanRenderOptions {
+                    player_team: Some(self.logic.player_team),
+                    bridge_opacity: self.blocks.bridge_opacity,
+                    laser_opacity: self.blocks.laser_opacity,
+                    lod: self.blocks.lod,
+                },
+                view,
+                &mut self.draw_list,
+            )?);
             if self.ui.settings.settings.get_bool("drawhitboxes") {
                 self.debug_collision_renderer.draw(
                     &self.logic.world,
@@ -3535,7 +3547,7 @@ impl ApplicationHandler for Application {
         self.logic.world.wall_timers.dispose();
         if self.error.is_none() {
             if let Err(error) = mindustry::entities::application_tasks::finish_launch(
-                &mut self.ui.settings.settings, &self.launch_id_file, &Version::custom(),
+                &mut self.ui.settings.settings, &self.launch_id_file, &Version::current(),
             ) {
                 self.error = Some(error.to_string());
             }

@@ -1,3 +1,7 @@
+# Latest release: build 160 (Rust port)
+
+Internal source snapshot136a delivers placement previews, animated LiquidSource graphics and bounded Fi APIs. The real same-version local desktop/server join and one construction are accepted; this does not establish Java-server or complete multiplayer compatibility. All1955 fixed source files have a matched embedded-assets build/source ZIP. [Exact scope and delivery](docs/SNAPSHOT136A.md). The complete game port remains in progress.
+
 # Latest checkpoint: 134c
 
 Menu/Call bridges, text editing, editor terrain rendering and Chat focus have exact versioned130a?134c acceptance. This one1952-file fixed-source delivery has a matched embedded-assets build/source ZIP. Final desktop134c builds successfully; byte-identical non-desktop sources reuse134a workspace/server evidence. [Exact scope and delivery](docs/SNAPSHOT134C.md). Full game compatibility remains in progress.

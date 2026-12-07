@@ -184,7 +184,7 @@ impl Default for JoinDialog {
             error: None,
             generation: 0,
             frame: DialogFrame::default(),
-            version: Version::custom(),
+            version: Version::current(),
             remote: Vec::new(),
             local: Vec::new(),
             groups: Vec::new(),

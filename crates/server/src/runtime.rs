@@ -84,7 +84,7 @@ impl ServerRuntime {
         settings.defaults("playerlimit", SettingValue::Int(30));
         settings.defaults("locale", SettingValue::String("default".into()));
         settings.load()?;
-        let version = Version::custom();
+        let version = Version::current();
         let mut mods = mindustry::modding::mods::Mods::new(
             data_directory.join("mods"),
             data_directory.join("mods-cache"),
@@ -117,7 +117,7 @@ impl ServerRuntime {
             &mut loader.registry,
             &mut planets.all,
             Some(&assets),
-            -1,
+            version.build,
             None,
         )?;
         let mut logic = Logic::new(

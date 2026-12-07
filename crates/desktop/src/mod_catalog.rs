@@ -206,7 +206,7 @@ impl super::Application {
 
     pub(super) fn refresh_mod_updates(&mut self) -> Result<(), Box<dyn Error>> {
         if let Some(listings) = self.ui.mod_browser.cached_catalog() {
-            self.ui.mods.refresh_mod_updates(listings, &Version::custom());
+            self.ui.mods.refresh_mod_updates(listings, &Version::current());
             Ok(())
         } else {
             self.mod_catalog.pending_mod_updates = true;
@@ -305,7 +305,7 @@ impl super::Application {
                 repo: listing.repo.as_ref().unwrap().clone(),
                 is_java: listing.has_java,
                 release: listing
-                    .matching_game_release(&Version::custom())
+                    .matching_game_release(&Version::current())
                     .map(|release| release.id.clone()),
                 force_enable: true,
             }
@@ -464,7 +464,7 @@ impl super::Application {
                         self.ui.mods.operation_completed(
                             &self.mods,
                             &self.ui.settings.settings,
-                            &Version::custom(),
+                            &Version::current(),
                         );
                         self.ui
                             .mod_browser

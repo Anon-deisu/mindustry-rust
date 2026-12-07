@@ -118,7 +118,7 @@ impl super::Application {
         self.bindings.load(&self.ui.settings.settings)?;
         self.ui
             .join
-            .load(&self.ui.settings.settings, &Version::custom());
+            .load(&self.ui.settings.settings, &Version::current());
         self.ui.host.load(&self.ui.settings.settings);
         self.ui.mods.capabilities.github = true;
         self.ui.mods.capabilities.browser = true;
@@ -215,7 +215,7 @@ impl super::Application {
             UiAction::JoinGame => {
                 self.ui
                     .join
-                    .load(&self.ui.settings.settings, &Version::custom());
+                    .load(&self.ui.settings.settings, &Version::current());
                 self.ui.join.network_active = self.net.active();
                 self.ui.join.show();
                 self.ui.join.show_info_once(&mut self.ui.settings.settings);
@@ -255,7 +255,7 @@ impl super::Application {
                 );
                 self.ui
                     .mods
-                    .sync(&self.mods, &self.ui.settings.settings, &Version::custom());
+                    .sync(&self.mods, &self.ui.settings.settings, &Version::current());
                 self.ui.mods.show();
                 self.refresh_mod_updates()?;
             }
@@ -689,7 +689,7 @@ impl super::Application {
             self.ui.show_info("@editor.errorimage");
             return Ok(());
         }
-        let map = mindustry::io::map_io::create_map(path, true, Version::custom().build)?;
+        let map = mindustry::io::map_io::create_map(path, true, Version::current().build)?;
         self.with_editor_simulation(|editor, logic, services| {
             let registry = services.registry;
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
@@ -1266,7 +1266,7 @@ impl super::Application {
                 .ui
                 .settings
                 .settings
-                .put("port", SettingValue::Int(i32::from(port))),
+                .put("port", SettingValue::Int(port)),
             HostCommand::FriendsOnly(value) => self
                 .ui
                 .settings
@@ -1309,7 +1309,7 @@ impl super::Application {
             .pings
             .retain(|ping| !matches!(ping.target, PingTarget::Community(_)));
         let (sender, result) = mpsc::channel();
-        let bleeding_edge = Version::custom().kind == "bleeding-edge";
+        let bleeding_edge = Version::current().kind == "bleeding-edge";
         thread::Builder::new()
             .name("Mindustry community servers".into())
             .spawn(move || {
@@ -1365,7 +1365,7 @@ impl super::Application {
                 self.ui.mods.operation_completed(
                     &self.mods,
                     &self.ui.settings.settings,
-                    &Version::custom(),
+                    &Version::current(),
                 );
                 Ok(())
             }
@@ -1585,7 +1585,7 @@ impl super::Application {
                     ))?;
                 }
                 ModsCommand::Browse => {
-                    let commands = self.ui.mod_browser.show(&self.mods, &self.ui.settings.settings, &Version::custom());
+                    let commands = self.ui.mod_browser.show(&self.mods, &self.ui.settings.settings, &Version::current());
                     for command in commands { self.mod_browser_command(command)?; }
                     return Ok(false);
                 }
@@ -1641,7 +1641,7 @@ impl super::Application {
             Ok(true) => self.ui.mods.operation_completed(
                 &self.mods,
                 &self.ui.settings.settings,
-                &Version::custom(),
+                &Version::current(),
             ),
             Ok(false) => {}
             Err(error) => {

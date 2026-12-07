@@ -1,0 +1,62 @@
+{
+  "started_utc": "2026-12-07T15:22:43.275465+00:00",
+  "snapshot": "diagnostic136a",
+  "source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "server_sha256": "bc05e7c14b2f29e2ecf1e7c44d543c5defd2fdd1a7086756dc4ffd3d01780045",
+  "client_sha256": "66a3106e049cd76891500c81f7984080ba6ebf72621cbc1bd3c948d269dbb701",
+  "server_command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic136a-bin\\mindustry-server.exe",
+    "config port 16576,host Maze sandbox"
+  ],
+  "client_command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic136a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native136-client-join\\client-profile",
+    "--locale",
+    "en",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "1000",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native136-client-join\\input.events"
+  ],
+  "input_sha256": "dced4754c729a537675836ae9c4662b64c124a8c41e2ff33d520698b223d64d2",
+  "real_desktop_client": true,
+  "socket_fixture": false,
+  "server_queries": [
+    {
+      "utc": "2026-12-07T15:23:03.047012+00:00",
+      "commands": "players\nstatus\njs Vars.world.tile(115,84).block().name\n"
+    },
+    {
+      "utc": "2026-12-07T15:23:06.000739+00:00",
+      "commands": "players\nstatus\nexit\n"
+    }
+  ],
+  "server_pid": 41276,
+  "client_pid": 30108,
+  "client_exit_code": 0,
+  "server_exit_code": 0,
+  "ended_utc": "2026-12-07T15:23:06.040564+00:00",
+  "artifacts": {
+    "address.png": "e881f8bb1f99263e015849590c68e0a6ab336cd160f9f529a141de8cea6b80d0",
+    "client-stderr.log": "f235c642b3e4acadff0f3f8932071b1de70d3237999150060be21dc7a00feeb1",
+    "client-stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "join-built.png": "c52b4f4740cd274bc0dd75e20588d35ebf560f43eb95ed18d4ea9279165f628b",
+    "join-early.png": "b0251877a033365740d8db737c33e2f6bd9088f4144d2de5dbb77055c1b8a6a4",
+    "join-final.png": "d985c0980169c85364bcf9c371aa1aaa2b97de09ca5f8f434b9e6961be49f787",
+    "join-page.png": "297d3466b2d45b5dcd7ca7fabdd7fa5689061af6adcb8b673b1fbfc88cc1b96b",
+    "join-world.png": "567aa1eac13f4271129dbed3f596a87b25f67f3d82405fb7c641962cc33e1de6",
+    "remote-card.png": "772f6cda041c1b2c104d95d0bd9b3ab897707e9784476ecb6ece1c5ef200c690",
+    "server-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "server-stdout.log": "d6774e35ebc4c1b462df101dc610d512c3c894416e5531c618f91924711d369c"
+  }
+}

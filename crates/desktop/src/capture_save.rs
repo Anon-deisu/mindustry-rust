@@ -81,7 +81,7 @@ impl mindustry::core::campaign_capture::CampaignControlHost for CaptureSaveHost<
                     entity_mapping: self.entity_mapping,
                     now_ms: SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64,
                     playtime: self.saves.get_total_playtime(),
-                    build: Version::custom().build,
+                    build: Version::current().build,
                     mods: &mods,
                     sector_preset_name,
                     client: Some(SaveWriteClient {
@@ -183,7 +183,7 @@ impl mindustry::core::simulation_events::GameOverSaveHandler for CaptureSaveHost
                     entity_mapping: self.entity_mapping,
                     now_ms: SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64,
                     playtime: self.saves.get_total_playtime(),
-                    build: Version::custom().build,
+                    build: Version::current().build,
                     mods: &mods,
                     sector_preset_name,
                     client: Some(SaveWriteClient {

@@ -1,0 +1,69 @@
+{
+  "status": "PASS_REQUESTED_136A_NATIVE_CASES",
+  "snapshot": "diagnostic136a",
+  "completed_utc": "2026-12-07T15:29:57.685854+00:00",
+  "desktop": {
+    "path": "target/verification/diagnostic136a-bin/Mindustry.exe",
+    "sha256": "66a3106e049cd76891500c81f7984080ba6ebf72621cbc1bd3c948d269dbb701"
+  },
+  "server": {
+    "path": "target/verification/diagnostic136a-bin/mindustry-server.exe",
+    "sha256": "bc05e7c14b2f29e2ecf1e7c44d543c5defd2fdd1a7086756dc4ffd3d01780045"
+  },
+  "source_manifest": {
+    "path": "target/verification/diagnostic136a-src.json",
+    "sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598"
+  },
+  "acceptance_records": {
+    "placement": {
+      "path": "target/verification/native136-sandbox/attempt2/acceptance.json",
+      "sha256": "2318874f4bf027010dbcf075e68cc62209c573fb8c16eecbcf52feea1eff3291"
+    },
+    "liquid_source": {
+      "path": "target/verification/native136-liquid/water-gas/acceptance.json",
+      "sha256": "de8a43a653df4a16f049742514218dcb511d9da93646b6d80f0581d4dc29cc18"
+    },
+    "real_desktop_server": {
+      "path": "target/verification/native136-client-join/acceptance.json",
+      "sha256": "cbd782060e5f45a20c370dac0e6409493bb8da6935e709de7c77f39132bdc81b"
+    }
+  },
+  "passed": [
+    "Main menu displays release build 160 (Rust port).",
+    "Real sandbox Conveyor ghost body is visible before placement; rotation changes direction; overlap becomes invalid red; 3x3 AirFactory ghost is visible.",
+    "Real LiquidSource configured through UI to Water and Hydrogen; each shows a correctly bounded animated center. The 18x18 center ROI x794..811/y516..533 changes by 139 Water and 277 Hydrogen pixels between paired captures.",
+    "Actual desktop joins actual headless server at 127.0.0.1:16576 through the normal UI. Server sees Native136 and one player on Maze sandbox.",
+    "Normal desktop placement builds Duo at tile(115,84). Client BuildingTrace and server js Vars.world.tile(115,84).block().name=duo independently record the building. Client remains Playing with load_shown=false and load_busy=false at frame 950."
+  ],
+  "building_image_note": "join-built.png retains the selected Duo red overlap ghost under the cursor. Actual building existence is established by client BuildingTrace and same-tile server duo readback, not by the red ghost image alone.",
+  "process_results": {
+    "sandbox": {
+      "pid": 35256,
+      "frames": 440,
+      "exit_code": 0
+    },
+    "liquid": {
+      "pid": 15840,
+      "frames": 560,
+      "exit_code": 0
+    },
+    "desktop_client": {
+      "pid": 30108,
+      "frames": 1000,
+      "exit_code": 0
+    },
+    "headless_server": {
+      "pid": 41276,
+      "exit_code": 0
+    }
+  },
+  "runtime_remaining": [],
+  "scope": "Requested 136a cases above. Network result is same-version local Rust 160 desktop/server join and one construction; public/original-Java servers were not exercised.",
+  "partial_routes_excluded": [
+    "target/verification/native136-sandbox/run/partial.json",
+    "target/verification/native136-liquid/config/partial.json"
+  ],
+  "execution": "Existing hidden input-script in isolated profiles. No OS input, clipboard, IME changes or substitute socket client.",
+  "source_build_deploy_changes_by_verifier": false,
+  "prior_cases_rerun": false
+}

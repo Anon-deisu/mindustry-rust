@@ -110,7 +110,7 @@ impl super::Application {
     }
 
     pub(super) fn open_editor_map_file(&mut self, path: &Path) -> Result<(), Box<dyn Error>> {
-        let map = mindustry::io::map_io::create_map(path, true, Version::custom().build)?;
+        let map = mindustry::io::map_io::create_map(path, true, Version::current().build)?;
         self.with_editor_simulation(|editor, logic, services| {
             let registry = services.registry;
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
@@ -148,7 +148,7 @@ impl super::Application {
             self.ui.show_error_message("@editor.errorimage");
             return Ok(());
         }
-        let map = mindustry::io::map_io::create_map(path, true, Version::custom().build)?;
+        let map = mindustry::io::map_io::create_map(path, true, Version::current().build)?;
         let name = match map.tags.get("name") {
             Some(name) => name.clone(),
             None => {
@@ -201,7 +201,7 @@ impl super::Application {
             &data.join("maps"),
             &self.logic.world,
             &self.content,
-            Version::custom().build,
+            Version::current().build,
         )?;
         let reference = imported.map.reference();
         let name = format!("map-preview:{}", reference.object_id());

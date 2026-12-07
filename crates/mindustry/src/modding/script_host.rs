@@ -102,6 +102,26 @@ impl ScriptEngine {
         payload: HostValue,
         runtime: &mut dyn HostRuntime,
     ) -> Result<(), ScriptError> {
+        self.dispatch_result(callback, payload, runtime, |_| ())
+    }
+    /// Synchronous Java boolean callbacks apply JavaScript's boolean conversion.
+    /// They share the event dispatcher so reentrancy and exception transport are
+    /// identical to void callbacks; only a successful return is converted.
+    pub fn dispatch_bool(
+        &self,
+        callback: u64,
+        payload: HostValue,
+        runtime: &mut dyn HostRuntime,
+    ) -> Result<bool, ScriptError> {
+        self.dispatch_result(callback, payload, runtime, |value| value.to_boolean())
+    }
+    fn dispatch_result<R>(
+        &self,
+        callback: u64,
+        payload: HostValue,
+        runtime: &mut dyn HostRuntime,
+        result: impl FnOnce(JsValue) -> R,
+    ) -> Result<R, ScriptError> {
         let native_context = ACTIVE_CONTEXT
             .with(|slot| slot.get())
             .filter(|pointer| pointer.as_ptr() == self.context.as_ptr());
@@ -114,7 +134,7 @@ impl ScriptEngine {
                     "__dispatchHostEvent",
                     &[JsValue::from(callback as f64), payload],
                 )
-                .map(|_| ())
+                .map(result)
             })
         });
         result.map_err(|error| {

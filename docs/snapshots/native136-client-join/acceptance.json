@@ -1,0 +1,55 @@
+{
+  "status": "ACCEPTED_REAL_SAME_VERSION_LOCAL_JOIN_AND_SINGLE_BUILD",
+  "accepted_utc": "2026-12-07T15:29:00.469757+00:00",
+  "snapshot": "diagnostic136a",
+  "displayed_game_version": 160,
+  "source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "client": {
+    "pid": 30108,
+    "sha256": "66a3106e049cd76891500c81f7984080ba6ebf72621cbc1bd3c948d269dbb701",
+    "exit_code": 0,
+    "frames": 1000,
+    "type": "actual Mindustry desktop, hidden window and existing input-script"
+  },
+  "server": {
+    "pid": 41276,
+    "sha256": "bc05e7c14b2f29e2ecf1e7c44d543c5defd2fdd1a7086756dc4ffd3d01780045",
+    "exit_code": 0,
+    "type": "actual dedicated server",
+    "address": "127.0.0.1:16576",
+    "map": "Maze",
+    "mode": "sandbox"
+  },
+  "run_record": "target/verification/native136-client-join/run.json",
+  "run_sha256": "4ce12e16e347ddcb75c4e38e864986e0262eac50bd6e44ca45129f59b338b238",
+  "verified": [
+    "Normal desktop Play -> Join Game -> Add Server opens the address field populated from private preferences, then the actual remote server card displays 127.0.0.1:16576 and Maze / Sandbox; the card is clicked to connect.",
+    "The actual desktop renders the received game world. At frame500, client trace reports Playing, a real player/unit and core, with load_shown=false and load_busy=false; join-world.png directly shows the world.",
+    "Normal category/selection keys and a mouse placement request build one Duo at tile115,84. Frame850 client BuildingTrace identifies the real duo building (id6,health250), with no pending construction/plans.",
+    "During that same session the dedicated server ordinary stdin js command Vars.world.tile(115,84).block().name returns duo, and its players/status commands report Native136 at127.0.0.1, one player and Maze.",
+    "At frame950 the client remains Playing with the same Duo and no load dialog or busy flag. The desktop reaches its configured1000-frame limit with exit0; the server later lists no players and exits0 after ordinary exit."
+  ],
+  "scope_limits": [
+    "Same build/version160 on one machine only. This does not establish public-network, original-Java-server, cross-version, multi-client or complete multiplayer compatibility.",
+    "Only one normal build request and its client/server resulting state were observed; no broader combat, resource accounting, long-session sync, reconnect or persistence claim.",
+    "Address and player name came from documented private preferences; the run confirms the normal add/connect path, not text typing or address-editing behavior.",
+    "Python only launched the two real executables and supplied ordinary server stdin commands; it did not substitute a socket client or inject world/network state.",
+    "Client stderr contains normal diagnostic trace output; server stderr is empty. Screenshot names alone were not used as success evidence.",
+    "In join-built.png and join-final.png Duo remains selected and the cursor shows a red overlapping placement ghost. Those images alone do not establish building existence; that claim rests on the client BuildingTrace at tile115,84 together with the server same-tile duo readback."
+  ],
+  "evidence": {
+    "target/verification/native136-client-join/input.events": "dced4754c729a537675836ae9c4662b64c124a8c41e2ff33d520698b223d64d2",
+    "target/verification/native136-client-join/run.py": "1aea715870969188da9fd0cbb35387c037fb03a2074251d0660eff2ab9ebbfdd",
+    "target/verification/native136-client-join/private-preferences.json": "ca5998c078dcc8a7a1c29fda7b5dbc5b0d48cdeabff10279653a896ff4f4c24c",
+    "target/verification/native136-client-join/address.png": "e881f8bb1f99263e015849590c68e0a6ab336cd160f9f529a141de8cea6b80d0",
+    "target/verification/native136-client-join/remote-card.png": "772f6cda041c1b2c104d95d0bd9b3ab897707e9784476ecb6ece1c5ef200c690",
+    "target/verification/native136-client-join/join-world.png": "567aa1eac13f4271129dbed3f596a87b25f67f3d82405fb7c641962cc33e1de6",
+    "target/verification/native136-client-join/join-built.png": "c52b4f4740cd274bc0dd75e20588d35ebf560f43eb95ed18d4ea9279165f628b",
+    "target/verification/native136-client-join/join-final.png": "d985c0980169c85364bcf9c371aa1aaa2b97de09ca5f8f434b9e6961be49f787",
+    "target/verification/native136-client-join/client-stderr.log": "f235c642b3e4acadff0f3f8932071b1de70d3237999150060be21dc7a00feeb1",
+    "target/verification/native136-client-join/client-stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "target/verification/native136-client-join/server-stdout.log": "d6774e35ebc4c1b462df101dc610d512c3c894416e5531c618f91924711d369c",
+    "target/verification/native136-client-join/server-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "review": "Read the completed run, input sequence, process-only Python runner, server/client logs, and directly viewed address, server card, world, built and final screenshots. Only this acceptance record was written; no game, build, test or source modification was performed."
+}

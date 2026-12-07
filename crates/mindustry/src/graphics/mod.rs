@@ -12,6 +12,7 @@ pub mod draw;
 pub mod drawf;
 pub mod debug_collision_renderer;
 pub mod env_renderers;
+pub mod fluid_generator;
 pub mod floor_renderer;
 pub mod fog_renderer;
 pub mod g3d;

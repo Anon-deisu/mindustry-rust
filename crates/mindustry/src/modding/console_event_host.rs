@@ -70,6 +70,13 @@ impl CallbackLease {
     ) -> Result<(), super::scripts::ScriptError> {
         self.engine.dispatch(self.callback, payload, runtime)
     }
+    pub(super) fn dispatch_bool(
+        &self,
+        payload: HostValue,
+        runtime: &mut dyn HostRuntime,
+    ) -> Result<bool, super::scripts::ScriptError> {
+        self.engine.dispatch_bool(self.callback, payload, runtime)
+    }
 }
 impl Drop for CallbackLease {
     fn drop(&mut self) {
@@ -97,6 +104,11 @@ struct RegistryData {
 #[derive(Clone, Default)]
 pub struct ScriptEventRegistry(Rc<RegistryData>);
 impl ScriptEventRegistry {
+    /// A synchronous native callback uses the same owning realm and retirement
+    /// mechanism as a registered event listener, without a second registry.
+    pub(super) fn callback_lease(&self, callback: u64) -> CallbackLease {
+        CallbackLease { engine: self.engine(), callback }
+    }
     /// Retains the same menu object used by native presentation and registration.
     pub fn bind_menus(&self, menus: crate::ui::menus::Menus) {
         assert!(
@@ -459,6 +471,13 @@ impl HostRuntime for EventRuntime<'_, '_> {
         name: &str,
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
+        if let HostObject::Fi(file) = receiver {
+            if super::console_fi_callbacks::METHODS.contains(&name) {
+                let file = file.clone();
+                let events = self.context.scripts.events.clone();
+                return super::console_fi_callbacks::call(&file, &events, name, args, self);
+            }
+        }
         if matches!(receiver, HostObject::Menus) && name != "toString" {
             if super::console_menu_outgoing::METHODS.contains(&name) {
                 return super::console_menu_outgoing::local_call(

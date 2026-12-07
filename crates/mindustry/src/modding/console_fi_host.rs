@@ -20,6 +20,8 @@ pub(super) const FI_METHODS: &[&str] = &[
     "exists", "isDirectory", "length", "lastModified", "readBytes", "readString",
     "writeBytes", "writeString", "mkdirs", "delete", "list", "copyTo", "moveTo",
     "equals", "compareTo", "toString",
+    "walk", "findAll", "seq", "copyFilesTo",
+    "__walk", "__findAll", "__listFileFilter", "__listFilenameFilter",
 ];
 
 fn arity(args: &[HostValue], expected: usize) -> Result<(), HostError> {
@@ -113,7 +115,24 @@ pub(super) fn call(
             }
             "mkdirs" => { arity(args, 0)?; HostValue::Bool(io(value.mkdirs())?) }
             "delete" => { arity(args, 0)?; HostValue::Bool(io(value.delete())?) }
-            "list" => { arity(args, 0)?; HostValue::Array(io(value.list())?.into_iter().map(handle).collect()) }
+            "list" => {
+                let files = match args {
+                    [] => io(value.list())?,
+                    [suffix] => io(value.list_suffix(string(suffix)?))?,
+                    _ => return Err(error("Fi.list expects no arguments, a suffix or a filter")),
+                };
+                HostValue::Array(files.into_iter().map(handle).collect())
+            }
+            "findAll" | "seq" => {
+                arity(args, 0)?;
+                let files = io(if name == "seq" { value.seq() } else { value.find_all() })?;
+                object(HostObject::FiCollection(
+                    super::console_fi_collections::FiCollection::from_files(files),
+                ))
+            }
+            "copyFilesTo" => {
+                arity(args, 1)?; io(value.copy_files_to(file(&args[0])?))?; HostValue::Undefined
+            }
             "copyTo" => {
                 arity(args, 1)?; io(value.copy_to(file(&args[0])?))?; HostValue::Undefined
             }

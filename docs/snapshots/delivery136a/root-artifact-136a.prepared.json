@@ -1,0 +1,133 @@
+{
+  "snapshot": "diagnostic136a",
+  "display_version": "release build 160 (Rust port)",
+  "game_version": {
+    "kind": "official",
+    "modifier": "release",
+    "number": 8,
+    "build": 160,
+    "revision": 0,
+    "distribution_label": "Rust port"
+  },
+  "executable": "Mindustry.exe",
+  "sha256": "66a3106e049cd76891500c81f7984080ba6ebf72621cbc1bd3c948d269dbb701",
+  "source_snapshot": "diagnostic136a-src",
+  "source_manifest": "target/verification/diagnostic136a-src.json",
+  "source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "source_files": 1955,
+  "previous_snapshot": "diagnostic134c",
+  "previous_sha256": "aababcf3a1f5aa39464a7cccabe944bfe45eb7460587d4577efe2d59aa158418",
+  "previous_artifact_record": "target/verification/root-artifact-134c.json",
+  "launcher": "Play-Mindustry.cmd",
+  "assets": "target/assets",
+  "updated_utc": "2026-12-07T15:33:49.694014+00:00",
+  "verification": [
+    "target/verification/check136a-evidence.json",
+    "target/verification/build136a-evidence.json",
+    "target/verification/build136a-server-evidence.json",
+    "target/verification/root-native136a-acceptance.json"
+  ],
+  "build_scope": "Fixed136a workspace check and desktop/server builds completed with zero errors. Game version is release build160 (Rust port);136a is internal snapshot provenance.",
+  "verified_scope": "Main menu visibly displays release build160 (Rust port); production Version::current feeds menu/network/mod/version consumers. Actual sandbox shows unplaced Conveyor body and rotation arrow, invalid red overlap on core, and3x3 AirFactory preview. No building was placed to fake these previews. Actual LiquidSource normal UI configuration to Water and Hydrogen renders bounded32px center with no error region;18x18 fixed center ROI changes139/277pixels between captures. Actual136a desktop joins actual136a headless localhost16576 via normal UI, remainsPlaying and receives world/player. Normal construction ofDuo115,84 is independently confirmed by clientBuildingTrace and serverjs; red cursor ghost is not used as construction proof. 136a headless Fi expression checks walk/findAll/seq/FileFilter/FilenameFilter/callback error identity/copyFilesTo with private fixtures, allseven groups true, final fixture directory absent. All related processes exit0; root directly reviewed key screenshots/logs and verified1955source hashes and both executable hashes once. Workspace check/desktop/server build all succeed.",
+  "verified": [
+    "Main menu visibly displays release build160 (Rust port); production Version::current feeds menu/network/mod/version consumers.",
+    "Actual sandbox shows unplaced Conveyor body and rotation arrow, invalid red overlap on core, and3x3 AirFactory preview. No building was placed to fake these previews.",
+    "Actual LiquidSource normal UI configuration to Water and Hydrogen renders bounded32px center with no error region;18x18 fixed center ROI changes139/277pixels between captures.",
+    "Actual136a desktop joins actual136a headless localhost16576 via normal UI, remainsPlaying and receives world/player. Normal construction ofDuo115,84 is independently confirmed by clientBuildingTrace and serverjs; red cursor ghost is not used as construction proof.",
+    "136a headless Fi expression checks walk/findAll/seq/FileFilter/FilenameFilter/callback error identity/copyFilesTo with private fixtures, allseven groups true, final fixture directory absent.",
+    "All related processes exit0; root directly reviewed key screenshots/logs and verified1955source hashes and both executable hashes once. Workspace check/desktop/server build all succeed."
+  ],
+  "scope_limits": [
+    "Complete original game/UI/mod/network parity remains unfinished; this is an incremental playable delivery.",
+    "Network acceptance is same-version localRust160 client/server plus one construction, not public servers, Java-server compatibility or full multiplayer.",
+    "Build160 is the user-requested build parameter on fixed upstream19a0f40; equality to the v160 tag was not verified. UI explicitly identifies Rust port.",
+    "No all-plan/turret/drag/blueprint ghost or every liquid/packed-atlas/mod configuration runtime claim.",
+    "HostDialog newTextField compiled but no dedicated full editing/port-state runtime acceptance in this delivery.",
+    "Fi only validates listedmethods and choseninputs, not all JavaFile platforms or collection semantics.",
+    "User effects-missing report remains backlog; no claim all visual effects are restored."
+  ],
+  "root_acceptance_record": "target/verification/root-native136a-acceptance.json",
+  "root_acceptance_record_sha256": "bc04da7c427c89a199b3892643f7593da2eee611d5f9e7bbcb2ca4051e9fec73",
+  "versioned_native_acceptance": {
+    "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+    "accepted_utc": "2026-12-07T15:32:19.005685+00:00",
+    "snapshot": "diagnostic136a",
+    "display_version": "release build 160 (Rust port)",
+    "source_manifest": "target/verification/diagnostic136a-src.json",
+    "source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+    "source_files_verified": 1955,
+    "desktop_sha256": "66a3106e049cd76891500c81f7984080ba6ebf72621cbc1bd3c948d269dbb701",
+    "server_sha256": "bc05e7c14b2f29e2ecf1e7c44d543c5defd2fdd1a7086756dc4ffd3d01780045",
+    "build_handoff": {
+      "path": "target/verification/diagnostic136a-handoff.json",
+      "sha256": "0901cb9e298e311985399ceae1bf4c6f9cf56e3c53d11091bacabc2d27062a14"
+    },
+    "native_handoff": {
+      "path": "target/verification/native136-handoff.json",
+      "sha256": "8fa4eb0ec103178c271ec9f55bffc5fdf585919c0d6e305f431aad9c11efb72e"
+    },
+    "native_records": [
+      {
+        "path": "target/verification/native136-sandbox/attempt2/acceptance.json",
+        "sha256": "2318874f4bf027010dbcf075e68cc62209c573fb8c16eecbcf52feea1eff3291"
+      },
+      {
+        "path": "target/verification/native136-liquid/water-gas/acceptance.json",
+        "sha256": "de8a43a653df4a16f049742514218dcb511d9da93646b6d80f0581d4dc29cc18"
+      },
+      {
+        "path": "target/verification/native136-client-join/acceptance.json",
+        "sha256": "cbd782060e5f45a20c370dac0e6409493bb8da6935e709de7c77f39132bdc81b"
+      },
+      {
+        "path": "target/verification/native136-fi/acceptance.json",
+        "sha256": "8c2b3e6b44c77fe87a844b5558bd8a2feb1369354f943a2248b82a4e783598d8"
+      }
+    ],
+    "previous_acceptance": {
+      "path": "target/verification/root-native134c-acceptance.json",
+      "sha256": "746945c12574ebdb804efa69b7258e7dc62d1e11f72909986212ce23909e62c5"
+    },
+    "verified": [
+      "Main menu visibly displays release build160 (Rust port); production Version::current feeds menu/network/mod/version consumers.",
+      "Actual sandbox shows unplaced Conveyor body and rotation arrow, invalid red overlap on core, and3x3 AirFactory preview. No building was placed to fake these previews.",
+      "Actual LiquidSource normal UI configuration to Water and Hydrogen renders bounded32px center with no error region;18x18 fixed center ROI changes139/277pixels between captures.",
+      "Actual136a desktop joins actual136a headless localhost16576 via normal UI, remainsPlaying and receives world/player. Normal construction ofDuo115,84 is independently confirmed by clientBuildingTrace and serverjs; red cursor ghost is not used as construction proof.",
+      "136a headless Fi expression checks walk/findAll/seq/FileFilter/FilenameFilter/callback error identity/copyFilesTo with private fixtures, allseven groups true, final fixture directory absent.",
+      "All related processes exit0; root directly reviewed key screenshots/logs and verified1955source hashes and both executable hashes once. Workspace check/desktop/server build all succeed."
+    ],
+    "scope_limits": [
+      "Complete original game/UI/mod/network parity remains unfinished; this is an incremental playable delivery.",
+      "Network acceptance is same-version localRust160 client/server plus one construction, not public servers, Java-server compatibility or full multiplayer.",
+      "Build160 is the user-requested build parameter on fixed upstream19a0f40; equality to the v160 tag was not verified. UI explicitly identifies Rust port.",
+      "No all-plan/turret/drag/blueprint ghost or every liquid/packed-atlas/mod configuration runtime claim.",
+      "HostDialog newTextField compiled but no dedicated full editing/port-state runtime acceptance in this delivery.",
+      "Fi only validates listedmethods and choseninputs, not all JavaFile platforms or collection semantics.",
+      "User effects-missing report remains backlog; no claim all visual effects are restored."
+    ],
+    "root_review": "Reviewed private patches and fixed source contracts; directly viewed version160/ghost/liquid/world/build witnesses. Checked real server queries and nativeFi result. Reused earlier134c records without reruns.",
+    "root_visual_approval": true,
+    "user_settings_unchanged": true,
+    "new_tests_added_or_run": false,
+    "current_root_not_yet_replaced": true
+  },
+  "root_visual_approval": true,
+  "root_visual_approval_scope": "Only the observations and original runtime versions named in the linked root acceptance record.",
+  "historical_records": {
+    "root-native125e-acceptance.json": "9db0993b60b93a2ea928995cfe3af78619ac57e0af39d5a12fa7b8200c209ae2",
+    "root-native125d-acceptance.json": "b83c111b71a127608659bd2b6f6e77f07427149f71acb3c064c6816a6fbbfb5e",
+    "root-native124b-acceptance.json": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495",
+    "root-native123g-acceptance.json": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b",
+    "root-visual-supplement123.json": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4",
+    "root-native126c-acceptance.json": "b8008999ad5ba720396157289cc2299d146deaa2442cedd192c523c20fb951fe",
+    "root-native129a-acceptance.json": "d614473c70202199f064260582620f02830d5d2cb37ecf789a929e806f0190a0",
+    "root-native134c-acceptance.json": "746945c12574ebdb804efa69b7258e7dc62d1e11f72909986212ce23909e62c5"
+  },
+  "historical_scope": "Previous134c scopes remain in their original linked records; current136a acceptance covers only the exact user-facing fixes, same-version local network construction and Fi methods recorded by root. No historical gameplay reruns.",
+  "vendor_license_review": {
+    "record": "target/verification/delivery126c/license-review/review.json",
+    "sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933",
+    "unchanged_vendor_source": true
+  },
+  "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c"
+}

@@ -1,0 +1,36 @@
+{
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_SUCCESS_READY_FOR_NATIVE",
+  "completed_utc": "2026-12-07T14:50:50.295231+00:00",
+  "source_snapshot": "target\\verification\\diagnostic136a-src",
+  "source_files": 1955,
+  "source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "desktop": "target\\verification\\diagnostic136a-bin\\Mindustry.exe",
+  "desktop_sha256": "66a3106e049cd76891500c81f7984080ba6ebf72621cbc1bd3c948d269dbb701",
+  "server": "target\\verification\\diagnostic136a-bin\\mindustry-server.exe",
+  "server_sha256": "bc05e7c14b2f29e2ecf1e7c44d543c5defd2fdd1a7086756dc4ffd3d01780045",
+  "evidence": {
+    "check136a": {
+      "evidence": "target\\verification\\check136a-evidence.json",
+      "sha256": "6ae11c7e430fb7b695402ce44c159671f427632c721cf1b49a5a532ab6cbc7f5",
+      "exit_code": 0
+    },
+    "build136a": {
+      "evidence": "target\\verification\\build136a-evidence.json",
+      "sha256": "c199b5bc197781c8e48a148b424f60aab3ae5034a60477741313b70eb29c266b",
+      "exit_code": 0
+    },
+    "build136a-server": {
+      "evidence": "target\\verification\\build136a-server-evidence.json",
+      "sha256": "c8cc8b996a82a4b46147fd06ad89ff71352acc954fc11fd7650813c4fb358755",
+      "exit_code": 0
+    }
+  },
+  "repair_scope": "134c + Host TextField, Fi script traversal/filter collections, placement ghost, liquid source fluid atlas, and version160 current/Rust port identity. Shared main/ui_actions hunks merged without overlap. Changed native acceptance pending; not deployed.",
+  "no_source_changes_after_freeze": true,
+  "ran_native": false,
+  "ran_tests": false,
+  "ran_git": false,
+  "root_dist_and_user_data_untouched": true,
+  "session": 7470,
+  "session_exit_code": 0
+}

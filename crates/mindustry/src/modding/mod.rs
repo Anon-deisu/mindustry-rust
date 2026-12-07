@@ -53,6 +53,8 @@ mod console_rule_children;
 mod console_rule_iterators;
 mod console_schematic_host;
 mod console_fi_host;
+mod console_fi_collections;
+mod console_fi_callbacks;
 mod console_sector_host;
 mod console_sector_children;
 mod console_unit_items;

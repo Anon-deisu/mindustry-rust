@@ -1717,6 +1717,14 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
     ) -> Result<Vec<mindustry::graphics::block_icons::MissingIconRegion>, Box<dyn Error>> {
         let mut missing = Vec::new();
         if !self.packed_atlas && !self.base_generated {
+        // Original ImagePacker gas-frames pass. Packed atlases already contain
+        // this family; raw sources supply its real fluid stencil before mods.
+        let fluid_frames = mindustry::graphics::fluid_generator::generate_fluid_frames(
+            self.source_images.get("fluid").ok_or("Missing base atlas fluid stencil")?,
+        );
+        for (name, image) in fluid_frames {
+            self.register_rgba(&name, image.width, image.height, &image.pixels)?;
+        }
         for (name, image) in mindustry::graphics::crack_generator::generate_cracks() {
             self.register_rgba(&name, image.width, image.height, &image.pixels)?;
         }

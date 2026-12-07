@@ -1,0 +1,38 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic136a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native136-sandbox\\attempt2\\profile",
+    "--locale",
+    "en",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "440",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native136-sandbox\\attempt2\\input.events"
+  ],
+  "exe_sha256": "66a3106e049cd76891500c81f7984080ba6ebf72621cbc1bd3c948d269dbb701",
+  "source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "input_sha256": "cbf29f5d82f9ad79799841e542ac5d3845e1c5aa9a57c1d08d05e8d9d730b27d",
+  "started_utc": "2026-12-07T15:01:02.328699+00:00",
+  "input_method": "existing hidden input-script only; no OS input, clipboard, or IME changes",
+  "pid": 35256,
+  "exit_code": 0,
+  "ended_utc": "2026-12-07T15:01:14.344833+00:00",
+  "captures": {
+    "conveyor-invalid.png": "aa70e6c3cb1c0c3b7cb7dbc84adc75a5ee677852c96a833fea2f0e7743e8813c",
+    "conveyor-rotated.png": "1b48ee4ba530a98d89689f98e496d777ce12a664c5b4705ed990e69890734793",
+    "conveyor-valid.png": "0e335b8aa3cd3af835ce44df6d630498ed9f22c64cd1b4525f45147b5d181ac0",
+    "factory-valid.png": "b29d53b252e767a1f320e4094b6f020a3d43900bc4eec9b0a6d7151c8e1e11e0",
+    "liquid-category.png": "2efa2818691c68763dcc238770c4d884a3f25ba3e829165fb1e124819c0e3eb1",
+    "version.png": "4491dd2d8676a69c9dc1fabb649d5bc883c46596235814a26119f7791c96f6f1"
+  }
+}

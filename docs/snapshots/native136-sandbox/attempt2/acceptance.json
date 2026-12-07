@@ -1,0 +1,60 @@
+{
+  "status": "PASS_TARGETED_NATIVE_ACCEPTANCE",
+  "snapshot": "diagnostic136a",
+  "scope": "Version 160 label and real sandbox placement ghost: valid, invalid, rotation, 1x1 and 3x3.",
+  "desktop_sha256": "66a3106e049cd76891500c81f7984080ba6ebf72621cbc1bd3c948d269dbb701",
+  "source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "run": {
+    "path": "target\\verification\\native136-sandbox\\attempt2\\run.json",
+    "sha256": "edca3b056a81212c01deb975c19977b09a5c38267a8157dc88f8c3dc8b5558eb",
+    "pid": 35256,
+    "exit_code": 0,
+    "frames": 440
+  },
+  "input": "Existing --hidden --input-script, isolated profile; no OS input, clipboard or IME changes.",
+  "observations": [
+    {
+      "feature": "Version identity",
+      "evidence": "version.png",
+      "observed": "Main menu shows release build 160 (Rust port)."
+    },
+    {
+      "feature": "Valid 1x1 Conveyor",
+      "evidence": "conveyor-valid.png",
+      "frame": 260,
+      "observed": "At screen (803,525), translucent Conveyor body and upward orientation arrow are visible before placing."
+    },
+    {
+      "feature": "Conveyor rotation",
+      "evidence": "conveyor-rotated.png",
+      "frame": 290,
+      "observed": "One ordinary scroll -1 rotates the body and arrow to the right."
+    },
+    {
+      "feature": "Invalid overlap",
+      "evidence": "conveyor-invalid.png",
+      "frame": 320,
+      "observed": "At core screen (675,525), overlapping placement ghost/arrow turns invalid red."
+    },
+    {
+      "feature": "Valid 3x3 AirFactory",
+      "evidence": "factory-valid.png",
+      "frame": 370,
+      "observed": "Larger translucent 3x3 building body is visible before placing."
+    }
+  ],
+  "capture_sha256": {
+    "conveyor-invalid.png": "aa70e6c3cb1c0c3b7cb7dbc84adc75a5ee677852c96a833fea2f0e7743e8813c",
+    "conveyor-rotated.png": "1b48ee4ba530a98d89689f98e496d777ce12a664c5b4705ed990e69890734793",
+    "conveyor-valid.png": "0e335b8aa3cd3af835ce44df6d630498ed9f22c64cd1b4525f45147b5d181ac0",
+    "factory-valid.png": "b29d53b252e767a1f320e4094b6f020a3d43900bc4eec9b0a6d7151c8e1e11e0",
+    "liquid-category.png": "2efa2818691c68763dcc238770c4d884a3f25ba3e829165fb1e124819c0e3eb1",
+    "version.png": "4491dd2d8676a69c9dc1fabb649d5bc883c46596235814a26119f7791c96f6f1"
+  },
+  "supporting_files": [
+    "input.events",
+    "stderr.log"
+  ],
+  "excluded_partial": "../run/partial.json: initial route opened Pause before reaching ghost cases, so only its version label was observed; no duplicate success is counted.",
+  "coverage": "Targeted placement cases above; not a claim of all building-specific preview graphics."
+}
