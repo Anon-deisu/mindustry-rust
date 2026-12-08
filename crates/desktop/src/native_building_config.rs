@@ -44,6 +44,9 @@ impl super::Application {
     ) -> Result<Option<UiAction>, Box<dyn Error>> {
         match action {
             UiAction::BuildingConfig(command) => match command {
+                BuildingConfigCommand::ConfigureSound { sound, x, y } => {
+                    self.play_configure_sound(&sound, x, y);
+                }
                 BuildingConfigCommand::Configure { building, value } => {
                     let reference = self.logic.world.buildings[&building].reference.clone();
                     self.submit_tile_configuration(reference, value.into_object())?;
@@ -151,8 +154,8 @@ impl super::Application {
             self.native
                 .as_ref()
                 .unwrap()
-                .window
-                .set_cursor(winit::window::CursorIcon::Default);
+                .surface
+                .set_cursor_icon(crate::client_surface::SurfaceCursor::Default);
         }
         Ok(())
     }
@@ -223,7 +226,7 @@ impl super::Application {
                 self.ui.effects_statement = Some(statement);
                 let entries = self.logic.effects.logic_fx.borrow().entries().cloned().collect();
                 let native = self.native.as_ref().unwrap();
-                let size = native.window.inner_size();
+                let size = native.surface.inner_size();
                 let lighting = mindustry::graphics::light_renderer::Lighting {
                     lighting: self.logic.state.is_game() && self.logic.state.rules.borrow().lighting,
                     ambient_light: self.logic.state.rules.borrow().ambient_light,

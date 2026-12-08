@@ -77,6 +77,10 @@ fn is_unlockable(kind: ContentType) -> bool {
 }
 
 impl CanonicalRuntime<'_> {
+    pub(super) fn sound_value(&self, id: crate::audio::SoundId) -> HostValue {
+        object(HostObject::Sound { id, random: self.logic.world.declared_sounds.random(id).is_some() })
+    }
+
     fn content_receiver(&self, content: &ContentValue) -> Result<&UnlockableContent, HostError> {
         if !is_unlockable(content.key().content_type) {
             return Err(error(format!("{} is not UnlockableContent", content.key().content_type)));
@@ -184,6 +188,10 @@ impl CanonicalRuntime<'_> {
                     (ContentValue::Other(key), "sectors") if key.content_type == crate::ctype::ContentType::Planet => {
                         return Ok(object(HostObject::SectorChild(super::console_sector_children::SectorChildObject::PlanetSectors(*key))));
                     }
+                    (ContentValue::Block(r), "configureSound") => {
+                        let sound = &self.logic.world.resolve_block(r).configure_sound;
+                        return Ok(self.sound_value(self.logic.world.declared_sounds.reference(sound)));
+                    },
                     (ContentValue::Block(r), "health") => return Ok(HostValue::Number(self.logic.world.resolve_block(r).health as f64)),
                     (ContentValue::Block(r), "itemCapacity") => return Ok(HostValue::Number(self.logic.world.resolve_block(r).item_capacity as f64)),
                     (ContentValue::Block(r), "size") => return Ok(HostValue::Number(self.logic.world.resolve_block(r).size as f64)),
@@ -272,6 +280,14 @@ impl CanonicalRuntime<'_> {
                     return Ok(());
                 }
                 match (content, name) {
+                    (ContentValue::Block(r), "configureSound") => {
+                        let HostValue::Object(HostObject::Sound { id, .. }) = value else {
+                            return Err(error("Expected Sound; null Sound references are not represented by Block yet"));
+                        };
+                        let binding = self.logic.world.declared_sounds.binding_for_reference(id);
+                        self.logic.world.resolve_block_mut(r).configure_sound = binding;
+                        return Ok(());
+                    },
                     (ContentValue::Block(r), "health") => { self.logic.world.resolve_block_mut(r).health = number(&value)? as i32; return Ok(()); }
                     (ContentValue::Block(r), "itemCapacity") => { self.logic.world.resolve_block_mut(r).item_capacity = number(&value)? as i32; return Ok(()); }
                     (ContentValue::Block(r), "size") => { self.logic.world.resolve_block_mut(r).size = number(&value)? as i32; return Ok(()); }

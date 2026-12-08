@@ -1,10 +1,7 @@
 //! Optional input playback for native inspection. It drives the same input
 //! handlers as WindowEvent; it never edits tiles, inventories, or build plans.
 use std::{collections::VecDeque, error::Error, fs, path::Path};
-use winit::{
-    event::{ElementState, MouseButton},
-    keyboard::KeyCode,
-};
+use crate::client_input::{ElementState, MouseButton, KeyCode};
 
 pub enum InspectionEvent {
     Move(f64, f64),

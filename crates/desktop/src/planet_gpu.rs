@@ -523,8 +523,11 @@ impl PlanetGpu {
         &self,
         gl: &glow::Context,
         scene: &PlanetScene,
+        target: Option<glow::Framebuffer>,
     ) -> PlanetRenderFrame {
         unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, target);
+            gl.viewport(0, 0, scene.camera.viewport[0] as i32, scene.camera.viewport[1] as i32);
             gl.clear(glow::DEPTH_BUFFER_BIT);
             gl.disable(glow::SCISSOR_TEST);
             gl.enable(glow::DEPTH_TEST);
@@ -605,6 +608,7 @@ impl PlanetGpu {
         &mut self,
         gl: &glow::Context,
         frame: &PlanetRenderFrame,
+        target: Option<glow::Framebuffer>,
     ) -> Result<(), Box<dyn Error>> {
         let size = frame.size;
         unsafe {
@@ -646,7 +650,7 @@ impl PlanetGpu {
             }
         }
         unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, target);
             gl.viewport(0, 0, size[0] as i32, size[1] as i32);
             if frame.blending {
                 gl.enable(glow::BLEND);
@@ -877,30 +881,7 @@ pub(crate) fn program(
             (glow::FRAGMENT_SHADER, fragment),
         ] {
             let shader = gl.create_shader(kind)?;
-            let source = source
-                .replace("lowp ", "")
-                .replace("mediump ", "")
-                .replace("highp ", "")
-                .replace("attribute ", "in ")
-                .replace(
-                    "varying ",
-                    if kind == glow::VERTEX_SHADER {
-                        "out "
-                    } else {
-                        "in "
-                    },
-                )
-                .replace("texture2D(", "texture(")
-                .replace("textureCube(", "texture(")
-                .replace("gl_FragColor", "out_color");
-            let source = format!(
-                "#version 330 core\n{}\n{source}",
-                if kind == glow::FRAGMENT_SHADER {
-                    "out vec4 out_color;"
-                } else {
-                    ""
-                }
-            );
+            let source = crate::shader_dialect::asset_source(gl, kind, source);
             gl.shader_source(shader, &source);
             gl.compile_shader(shader);
             if !gl.get_shader_compile_status(shader) {

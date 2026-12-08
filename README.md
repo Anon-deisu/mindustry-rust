@@ -1,5 +1,9 @@
 # Latest release: build 160 (Rust port)
 
+Internal snapshot149a delivers fixed1973-file source and matched embedded-assets/source packages. Accepted observations cover149a Sound object identity and normalized desktop input, retained141b Loadout editing and148a DesktopSurface startup. Java160 construction evidence remains explicitly versioned138a. [Scope, artifacts and limits](docs/SNAPSHOT149A.md). The complete game port remains in progress; direct visual approval is false.
+
+# Latest release: build 160 (Rust port)
+
 Internal source snapshot136a delivers placement previews, animated LiquidSource graphics and bounded Fi APIs. The real same-version local desktop/server join and one construction are accepted; this does not establish Java-server or complete multiplayer compatibility. All1955 fixed source files have a matched embedded-assets build/source ZIP. [Exact scope and delivery](docs/SNAPSHOT136A.md). The complete game port remains in progress.
 
 # Latest checkpoint: 134c

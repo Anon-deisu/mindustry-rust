@@ -34,6 +34,7 @@ impl FogGpu {
         unsafe {
             let mask_program = program(
                 gl,
+                crate::shader_dialect::InlinePrecision::Medium,
                 r#"#version 330 core
 layout(location=0) in vec2 position;
 uniform vec2 extent;
@@ -46,6 +47,7 @@ void main(){ out_color=vec4(1.0); }
             )?;
             let fog_program = program(
                 gl,
+                crate::shader_dialect::InlinePrecision::High,
                 r#"#version 330 core
 layout(location=0) in vec2 position;
 layout(location=1) in vec2 texture_coordinates;
@@ -97,8 +99,8 @@ void main(){
     }
 
     /// Updates the tile-resolution reveal masks, preserving static exploration.
-    /// Leaves framebuffer zero bound; call composite at Layer.fogOfWar.
-    pub fn prepare(&mut self, gl: &glow::Context, frame: &FogFrame) -> Result<(), Box<dyn Error>> {
+    /// Returns to the host screen target; call composite at Layer.fogOfWar.
+    pub fn prepare(&mut self, gl: &glow::Context, frame: &FogFrame, target: Option<glow::Framebuffer>) -> Result<(), Box<dyn Error>> {
         unsafe {
             if self.width != frame.width || self.height != frame.height {
                 self.width = frame.width;
@@ -170,7 +172,7 @@ void main(){
                 self.draw_mask(gl, update);
             }
             gl.disable(glow::SCISSOR_TEST);
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, target);
         }
         Ok(())
     }
@@ -361,6 +363,7 @@ unsafe fn texture(gl: &glow::Context) -> Result<glow::Texture, String> {
 }
 unsafe fn program(
     gl: &glow::Context,
+    precision: crate::shader_dialect::InlinePrecision,
     vertex: &str,
     fragment: &str,
 ) -> Result<glow::Program, String> {
@@ -371,7 +374,8 @@ unsafe fn program(
             (glow::FRAGMENT_SHADER, fragment),
         ] {
             let shader = gl.create_shader(kind)?;
-            gl.shader_source(shader, source);
+            let source = crate::shader_dialect::inline_source(gl, kind, source, precision);
+            gl.shader_source(shader, &source);
             gl.compile_shader(shader);
             if !gl.get_shader_compile_status(shader) {
                 return Err(gl.get_shader_info_log(shader));

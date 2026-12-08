@@ -125,7 +125,7 @@ impl Renderer {
             self.light_ambient = Some(lighting.ambient_light);
             Ok(())
         })();
-        self.light.finish(&self.gl, width, height);
+        self.light.finish(&self.gl, width, height, self.screen_target);
         saved.restore(self);
         result
     }

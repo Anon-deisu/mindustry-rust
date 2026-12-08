@@ -1,0 +1,45 @@
+﻿{
+    "status":  "PASS_TARGETED_DESKTOP_SURFACE_STARTUP_WORLD_PLANET_RETURN",
+    "snapshot":  "diagnostic148a",
+    "reviewed":  "2026-12-08T13:45:10.6467316+08:00",
+    "exe_sha256":  "dbf7dee9ad796e05d5b4d668cddfa17bf9bf37bbfd1c57d83cec8c2cf8f018dc",
+    "source_manifest_sha256":  "74b93813d28e1dec79506b9de8e1cccdd602be8f7b216f8c124c2d42876ef2e3",
+    "pid":  48100,
+    "frames":  350,
+    "exit_code":  0,
+    "observed":  [
+                     "Actual retained ClientRuntime loading and DesktopSurface path reached native first frame1350x1050.",
+                     "Frame10 actual Menu; frame230 Playing with real world/player; frame270 Paused and rendered PlanetMap OCR reads Erekir/Serpulo/Sectors/TechTree; frame330 returned Playing.",
+                     "All four captures are nonblank with2288 or more sampled colors; world/returned agree at88887/88894 step4 sampled pixels.",
+                     "Frame-limit exit happened naturally at350; no reported shader/FBO error or panic."
+                 ],
+    "evidence_sha256":  {
+                            "world.png":  "7f3bc2141a2291c7b61a5e3c4ceaf2de9f02718445cf1d9869db0371c020f304",
+                            "pixel-readback.json":  "b51e9d246e090cfd77969c134e521756006b9a38f3797a0c399a2395153885a6",
+                            "input.events":  "566b67bd62bfc5b11be0c38b6ffd59b91b7cc949e1f1a2340140dc76b5bf2053",
+                            "returned.png":  "e288bf0fad936c9a667fcf32c941afad039f02c176bb3875548cbead7a8006a1",
+                            "run.json":  "e7e86d0fe67b0c63110a27716e0cd5e24c4f368cccd7f841450074e1975b809b",
+                            "stderr.log":  "9fece138b73a153513016d3790f5d2c3e6f2eb3c4f7f07af371a1ceffdc8563a",
+                            "planet.png":  "455d6c9a50b6282b3acc6dac8fe810b3b052be546ab5b2779f2775a1e09b46dd",
+                            "menu-ocr.json":  "4e0494bcbbb902e0ee82760227fb9ba34108eb6bb4d9a48e481285278b7b58d9",
+                            "planet-ocr.json":  "7c7320c914bb2e45da8307cf821183ae46c86079ee31394b214af4c507508bc5",
+                            "menu.png":  "c2b3fa3cf301ef0be85f8d254170300297b1dddad0d9dcc08bc062d6de441b75",
+                            "stdout.log":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                        },
+    "source_order_review":  "Frame-limit requests exit before update_native_network, run_native_app_tasks, surface.present, performance_overlay.presented, input.end_frame, capture reset, settings.autosave; source order retained. This is not independent runtime instrumentation of every tail call.",
+    "scope":  "Actual desktop None-target surface startup, ordinary pointer/keyboard route, presentation across world/planet and natural frame-limit exit.",
+    "limitations":  [
+                        "Image forwarding returned empty; no direct visual-fidelity acceptance. OCR/pixels have their stated narrow scope.",
+                        "No runtime resize assertion: hidden parser has no resize action; ordinary fullscreen setting route is prepared but not run. CLI starting extent is not resize.",
+                        "Suspend/detach/reattach and real Windows clipboard HWND operations not exercised.",
+                        "No Android/iOS host or GLES/nonzero drawable runtime claim.",
+                        "No unrelated gameplay or old acceptance route replay."
+                    ],
+    "resize_contract":  "target/verification/native148-prep/resize-contract.md",
+    "input":  "Existing hidden input script and isolated copied profile. No OS input, clipboard or IME.",
+    "capture_targets_checked_isolated":  true,
+    "production_source_changes":  0,
+    "cargo":  0,
+    "tests":  0,
+    "root_dist_writes":  0
+}

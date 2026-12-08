@@ -46,7 +46,7 @@ pub(super) fn register_control_indicators(events:&SimulationEventBus,state:&Nati
 
 impl Application {
     fn minimap_screen(&self)->([f32;2],f32,[i32;2],[f32;2]) {
-        let window=&self.native.as_ref().unwrap().window;
+        let window=&self.native.as_ref().unwrap().surface;
         let size=window.inner_size();
         ([size.width as f32,size.height as f32],window.scale_factor() as f32*self.ui_scale,
             [self.logic.world.width(),self.logic.world.height()],
@@ -132,8 +132,8 @@ impl Application {
         }
         Ok(consumed)
     }
-    pub(super) fn touch_native_minimap(&mut self,touch:&winit::event::Touch)->io::Result<bool> {
-        use winit::event::TouchPhase;
+    pub(super) fn touch_native_minimap(&mut self,touch:&crate::client_input::Touch)->io::Result<bool> {
+        use crate::client_input::TouchPhase;
         let owned=self.native_minimap.touches.contains_key(&touch.id);
         let existing_focus=owned || self.native_minimap.mini_touch==Some(touch.id);
         if !existing_focus && (!self.logic.state.is_game() || self.ui.has_dialog()) {return Ok(false);}

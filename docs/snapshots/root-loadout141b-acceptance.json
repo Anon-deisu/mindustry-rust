@@ -1,0 +1,12 @@
+﻿{
+    "status":  "ACCEPTED_LOADOUT_EDIT_AND_CANONICAL_REOPEN",
+    "snapshot":  "diagnostic141b",
+    "reviewed":  "2026-12-08T13:16:26.5446983+08:00",
+    "acceptance":  "target/verification/native141/loadout146/verified/acceptance.json",
+    "acceptance_sha256":  "493ba95940f82cd5452b501ceea325377ef9a658b8b85c0ce971e574a4cd631c",
+    "evidence_hashes_verified":  true,
+    "root_review":  "Read actual route and English OCR field132 after selection replacement and after canonical reopen",
+    "direct_visual_parity":  false,
+    "excluded":  "Initial misclick route; historical overwritten140 screenshots; campaign wrapper not exercised",
+    "publish_authorized":  false
+}

@@ -189,8 +189,8 @@ impl super::Application {
             advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
         };
         let native = self.native.as_ref().unwrap();
-        let size = native.window.inner_size();
-        self.ui_actions.map_processors.resize(size.width, size.height, native.window.scale_factor() as f32 * self.ui_scale);
+        let size = native.surface.inner_size();
+        self.ui_actions.map_processors.resize(size.width, size.height, native.surface.scale_factor() as f32 * self.ui_scale);
         self.ui_actions.map_processors.icon_select.input(event, &context, native.renderer.content_icons());
         let selected = self.ui_actions.map_processors.selected_icon.borrow_mut().take();
         if let Some((reference, icon)) = selected {

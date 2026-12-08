@@ -1,0 +1,40 @@
+﻿{
+    "status":  "HISTORICAL_PNG_OVERWRITTEN_BY_141B_RUN",
+    "recorded":  "2026-12-08T08:48:03.0393969+08:00",
+    "cause":  "Copied canonical input.events retained absolute capture paths; 141b wrote five screenshots there",
+    "affected":  [
+                     {
+                         "current_141b_sha256":  "ee418b6e4fb3c95b2a321896457d36476943e00412a8c057ddc51346f254ca32",
+                         "path":  "D:\\MDT\\mindustryrust\\target\\verification\\native140-rules\\canonical\\map-info.png",
+                         "original_sha256":  "dae90f12bc1e3cb8f7dd93a4dd3355a77bd5b67d69bb45446036e9256b1e4205",
+                         "copy_141b":  "target\\verification\\native141\\basic\\map-info.png"
+                     },
+                     {
+                         "current_141b_sha256":  "41ffd20f443f63d7bf4c3f8e5e8c7f5f8055eaa4a3b99b398acbf413a794c91f",
+                         "path":  "D:\\MDT\\mindustryrust\\target\\verification\\native140-rules\\canonical\\numeric-insert.png",
+                         "original_sha256":  "320f9c7662a0814d1873d44c431cc18f5f85d570addd17d086eef67f712e24b0",
+                         "copy_141b":  "target\\verification\\native141\\basic\\numeric-insert.png"
+                     },
+                     {
+                         "current_141b_sha256":  "225158d03bb3e8531c71307b2c972ea2de64c1877e8169bb5a1e6185e9a9142d",
+                         "path":  "D:\\MDT\\mindustryrust\\target\\verification\\native140-rules\\canonical\\numeric-replace.png",
+                         "original_sha256":  "f37a81799b30923cd285aac24bf7cd2d601c0ffb0169ad7ab4971973dc8f5f98",
+                         "copy_141b":  "target\\verification\\native141\\basic\\numeric-replace.png"
+                     },
+                     {
+                         "current_141b_sha256":  "1d409ab4eb630a2ce43aa99c559c97f51ed86244c5d3fff8d24f383e3ed9fbb3",
+                         "path":  "D:\\MDT\\mindustryrust\\target\\verification\\native140-rules\\canonical\\reopened-value.png",
+                         "original_sha256":  "41cf9f54ad3162947e1195241b7d0067d9996f1225651fbf9473fcfd98b7bc17",
+                         "copy_141b":  "target\\verification\\native141\\basic\\reopened-value.png"
+                     },
+                     {
+                         "current_141b_sha256":  "e6714e8ec998adae89af648e200f262744d021327db6619f38e1771a727754d4",
+                         "path":  "D:\\MDT\\mindustryrust\\target\\verification\\native140-rules\\canonical\\rules.png",
+                         "original_sha256":  "b97cda988ad3fc2712eea37b26c368303066b8c7f040b96379edb0d125fd9472",
+                         "copy_141b":  "target\\verification\\native141\\basic\\rules.png"
+                     }
+                 ],
+    "old_text_records_unchanged":  true,
+    "old_screenshot_evidence_valid":  false,
+    "new_captures_copied_to":  "target/verification/native141/basic"
+}

@@ -24,3 +24,6 @@ pub use input_handler::InputHandler;
 pub use desktop_input::{DesktopInput,DesktopInputEvent};
 
 pub mod command_panel_runtime;
+
+pub mod mobile_input;
+pub use mobile_input::MobileInput;

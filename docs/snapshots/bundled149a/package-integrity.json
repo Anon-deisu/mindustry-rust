@@ -1,0 +1,156 @@
+{
+  "recorded_utc": "2026-12-08T06:16:32.446454+00:00",
+  "executable": "Mindustry-Bundled.exe",
+  "executable_bytes": 75587072,
+  "executable_sha256": "6c76761a55c173e22983ee4b292c3d55a06f2c3bc527e11b2930f68da7e74853",
+  "embedded_archive_offset": 197018,
+  "embedded_archive_bytes": 75328120,
+  "embedded_archive_sha256": "43c334ab00a5c7a48510f4ef36962837d593777e1cb86fce4ee868816c979c2b",
+  "embedded_files_verified": 2926,
+  "embedded_asset_files": 2881,
+  "embedded_asset_bytes": 65259103,
+  "official_asset_files_verified": 2874,
+  "game_snapshot": "diagnostic149a",
+  "display_version": "release build 160 (Rust port)",
+  "embedded_game_sha256": "8aed73b07139664ac16d9617b48d300795020e43b2b01e76917ee44954353aa0",
+  "game_source_commit": null,
+  "game_source_base_commit": "d8e4d6f51a37de20c9259f16b5ac71dec788abe3",
+  "game_source_binding": "Complete corresponding source archive, exactly matched to the immutable 149a manifest; the base commit is not represented as the bundled final source.",
+  "game_source_manifest_sha256": "9313026477e047c53bcec00079e1c06ad26a29d0ba39e5961e7d52c5f576f279",
+  "source_archive": "Mindustry-Bundled-Source.zip",
+  "source_archive_bytes": 6485870,
+  "source_archive_sha256": "dde0d8a07749a86410e7d57f4805f6656189e921f6ecc0c0cf3e97e0b96d0f0a",
+  "game_source_files_verified": 1973,
+  "source_archive_entries_reread_verified": 2049,
+  "source_archive_complete_actual_bytes_readback": true,
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "1b82d1f4771a68cb6473ea83fb3758d62b930e3f06a0e6291419669a1e174e6b"
+  },
+  "build_evidence": "target/verification/delivery149a/bundle-staging/build-evidence.json",
+  "game_build_scope": "149a workspace check, desktop build and server build all succeeded.",
+  "native_acceptance": "Accepted according to the linked 149a root record; current wrapper not executed.",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native149a-acceptance.json",
+    "sha256": "4dddb3d0dee7a48d712447da1c49cdbb06a8891eea2212e845572ec31f7cce84",
+    "verified": [
+      "149a real desktop menu/world/planet/return/console normalized input chain and natural exit0",
+      "149a Sound native reference identity, registry roundtrip, Message click/Switch none defaults, assignment and restoration through real console",
+      "141b shared Loadout caret selection and canonical reopen132, retained source unchanged thereafter",
+      "148a real DesktopSurface startup and rendered world/planet return"
+    ],
+    "scope_limits": [
+      "Full original game and UI port remains incomplete",
+      "No direct visual fidelity assertion: image output unavailable; retained OCR/pixel evidence scoped",
+      "No audible UI-bus/spatial sound verification",
+      "No real mobile hosts, GLES device, resize or surface reattachment runtime acceptance",
+      "Previous140 screenshot overwrite recorded; historical images not reused as proof",
+      "149a excludes later nullable sound and lifecycle changes; no performance optimization"
+    ]
+  },
+  "game_native_execution_evidence": {
+    "root-source149a-verification.json": {
+      "record": "target/verification/root-source149a-verification.json",
+      "sha256": "a463cdddc028c487dceeee83bacd99956dfa9e47a238abf7e618e0e881b82585"
+    },
+    "root-runtime149a-acceptance.json": {
+      "record": "target/verification/root-runtime149a-acceptance.json",
+      "sha256": "c3323f9d239a1d544769c9c722311ea4d51982e674259a3f49fdd07825ea7e7d"
+    },
+    "root-loadout141b-acceptance.json": {
+      "record": "target/verification/root-loadout141b-acceptance.json",
+      "sha256": "bb2b1277579755ba7bf666f79b6dd9e44128060d12d1b01a84754b1cc066d52e"
+    },
+    "root-surface148a-acceptance.json": {
+      "record": "target/verification/root-surface148a-acceptance.json",
+      "sha256": "4beb1664786a21061d008dedbe497e38b73068f4711a3aa20788dc6a32a45697"
+    },
+    "root-java138a-acceptance.json": {
+      "record": "target/verification/root-java138a-acceptance.json",
+      "sha256": "3f5894e73cc029c5bf7915f76e9b1e2230e90db2cb6778930797a74c1335c061"
+    },
+    "native149/runtime/acceptance.json": {
+      "record": "target/verification/native149/runtime/acceptance.json",
+      "sha256": "ce0b311e38f0c02df8fc5a39cc6cc23ae655464d4e26e67abe7e5325ebcf20c8"
+    },
+    "native141/loadout146/verified/acceptance.json": {
+      "record": "target/verification/native141/loadout146/verified/acceptance.json",
+      "sha256": "493ba95940f82cd5452b501ceea325377ef9a658b8b85c0ce971e574a4cd631c"
+    },
+    "native148/surface/acceptance.json": {
+      "record": "target/verification/native148/surface/acceptance.json",
+      "sha256": "51a0fbda26d112e6b93091f950dd0e08a0804be1756f7206b68621558f713e02"
+    },
+    "native138-java160/recheck138a/acceptance.json": {
+      "record": "target/verification/native138-java160/recheck138a/acceptance.json",
+      "sha256": "b8112ec601a6c9881cf41c05acf354e9092fbb17968a4f7cab6c05a7b6e6f82a"
+    }
+  },
+  "build_execution_evidence": {
+    "diagnostic149a-handoff.json": {
+      "record": "target/verification/diagnostic149a-handoff.json",
+      "sha256": "0929a7cc54419fa377a80d1bfdb1f24a3d2240aa5b17f42c8616de357e39e785"
+    },
+    "check149a-evidence.json": {
+      "record": "target/verification/check149a-evidence.json",
+      "sha256": "5190e9e3869fc3a1a4e7a554c11609e2f013d368bc6e23f43894e7d8c6b7ddf1"
+    },
+    "build149a-evidence.json": {
+      "record": "target/verification/build149a-evidence.json",
+      "sha256": "77bde1bbafd5c649bfcb3ff7551576099e6d0d851bbc99c7ead47ec0950924d5"
+    },
+    "build149a-server-evidence.json": {
+      "record": "target/verification/build149a-server-evidence.json",
+      "sha256": "6716869eed29417ffc19229b3db6fdd0eaca1851d19b7004eb2f7a3cac812e4d"
+    }
+  },
+  "root_artifact_record": {
+    "record": "target/verification/delivery149a/root-artifact-149a.prepared.json",
+    "sha256": "8b3159c1e7165aa6f70d3f60679e3f7abec7f79e08891795f37b183584fe678c"
+  },
+  "historical_supplements": {
+    "historical-visual-supplement122.json": {
+      "record": "target/verification/root-visual-supplement122.json",
+      "sha256": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b"
+    },
+    "historical-visual-supplement123.json": {
+      "record": "target/verification/root-visual-supplement123.json",
+      "sha256": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4"
+    },
+    "historical-game-native-acceptance123g.json": {
+      "record": "target/verification/root-native123g-acceptance.json",
+      "sha256": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b"
+    },
+    "historical-game-native-acceptance124b.json": {
+      "record": "target/verification/root-native124b-acceptance.json",
+      "sha256": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495"
+    },
+    "historical-game-native-acceptance125d.json": {
+      "record": "target/verification/root-native125d-acceptance.json",
+      "sha256": "b83c111b71a127608659bd2b6f6e77f07427149f71acb3c064c6816a6fbbfb5e"
+    },
+    "historical-game-native-acceptance125e.json": {
+      "record": "target/verification/root-native125e-acceptance.json",
+      "sha256": "9db0993b60b93a2ea928995cfe3af78619ac57e0af39d5a12fa7b8200c209ae2"
+    }
+  },
+  "versioned_native_scope": "Exact native scopes and runtime versions are listed in the root acceptance and supplied evidence records; no whole-game or all-mod API claim.",
+  "vendored_boa_gc": {
+    "source_files_verified": 28,
+    "source_archive_prefix": "game/vendor/boa_gc-0.20.0/",
+    "license_expression": "Unlicense OR MIT",
+    "embedded_licenses": [
+      "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-MIT",
+      "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-UNLICENSE"
+    ],
+    "source_lock_sha256": "97d4a71e52c66935ceb4cf3129724e11c0076927dd2fe0467a0e2d51349bcd22",
+    "game_cargo_patch_and_lock_verified": true,
+    "license_review_sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933"
+  },
+  "current_wrapper_native_executions": 0,
+  "cache_policy": "one fixed managed cache; completion marker reuses same package; only obsolete previous-manifest files are removed on package update",
+  "user_data": "%APPDATA%/MindustryRust/user-data; outside resource cache; explicit --data-dir overrides through the original game parser",
+  "runtime_processes": "Rust bootstrap plus the unchanged embedded diagnostic149a game child; bootstrap waits for and returns the actual child exit code"
+}

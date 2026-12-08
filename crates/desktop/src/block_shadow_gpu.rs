@@ -121,14 +121,14 @@ impl BlockShadowGpu {
             // SpriteBatch RGB packing and opaque-alpha expansion, so this
             // specialization submits exactly those original colored vertices.
             let fill_program = gl.create_program()?;
-            let vertex = super::shader(&gl, glow::VERTEX_SHADER, r#"#version 330 core
+            let vertex = super::shader(&gl, glow::VERTEX_SHADER, crate::shader_dialect::InlinePrecision::ShadowFill, r#"#version 330 core
 layout(location=0) in vec2 position;
 layout(location=1) in vec4 color;
 uniform vec2 extent;
 out vec4 tint;
 void main(){ gl_Position=vec4(position/extent*2.0-1.0,0.0,1.0); tint=color; }
 "#)?;
-            let fragment = super::shader(&gl, glow::FRAGMENT_SHADER, r#"#version 330 core
+            let fragment = super::shader(&gl, glow::FRAGMENT_SHADER, crate::shader_dialect::InlinePrecision::ShadowFill, r#"#version 330 core
 in vec4 tint;
 out vec4 out_color;
 void main(){ out_color=tint; }

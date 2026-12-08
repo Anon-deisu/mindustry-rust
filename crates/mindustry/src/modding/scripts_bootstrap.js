@@ -513,6 +513,7 @@ var scriptName = "base.js";
         ["Vars", "mindustry.Vars"], ["Core", "arc.Core"], ["Units", "mindustry.entities.Units"],
         ["Menus", "mindustry.ui.Menus"],
         ["Call", "mindustry.gen.Call"],
+        ["Sounds", "mindustry.gen.Sounds"],
         ["Team", "mindustry.game.Team"], ["Groups", "mindustry.gen.Groups"],
         ["ContentType", "mindustry.ctype.ContentType"], ["TechTree", "mindustry.content.TechTree"],
         ["Items", "mindustry.content.Items"], ["Blocks", "mindustry.content.Blocks"],

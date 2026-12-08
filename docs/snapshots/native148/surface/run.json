@@ -1,0 +1,47 @@
+{
+  "snapshot": "diagnostic148a",
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic148a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native148\\surface\\profile",
+    "--locale",
+    "en",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "350",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native148\\surface\\input.events"
+  ],
+  "exe_sha256": "dbf7dee9ad796e05d5b4d668cddfa17bf9bf37bbfd1c57d83cec8c2cf8f018dc",
+  "source_manifest_sha256": "74b93813d28e1dec79506b9de8e1cccdd602be8f7b216f8c124c2d42876ef2e3",
+  "input_sha256": "566b67bd62bfc5b11be0c38b6ffd59b91b7cc949e1f1a2340140dc76b5bf2053",
+  "capture_targets_checked_isolated": true,
+  "capture_targets": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\native148\\surface\\menu.png",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native148\\surface\\world.png",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native148\\surface\\planet.png",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native148\\surface\\planet-after-first-close.png",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native148\\surface\\returned.png"
+  ],
+  "started_utc": "2026-12-08T05:41:34.735349+00:00",
+  "input_method": "existing hidden script; no OS input, clipboard or IME",
+  "pid": 48100,
+  "exit_code": 0,
+  "ended_utc": "2026-12-08T05:41:50.917870+00:00",
+  "captures": {
+    "menu.png": "c2b3fa3cf301ef0be85f8d254170300297b1dddad0d9dcc08bc062d6de441b75",
+    "planet-after-first-close.png": "a70a78e46b08d7ab7e7bedcde1754c0bb7c7a5b175f0a8dc87d3660e36de2dd5",
+    "planet.png": "455d6c9a50b6282b3acc6dac8fe810b3b052be546ab5b2779f2775a1e09b46dd",
+    "returned.png": "e288bf0fad936c9a667fcf32c941afad039f02c176bb3875548cbead7a8006a1",
+    "world.png": "7f3bc2141a2291c7b61a5e3c4ceaf2de9f02718445cf1d9869db0371c020f304"
+  },
+  "stderr_sha256": "9fece138b73a153513016d3790f5d2c3e6f2eb3c4f7f07af371a1ceffdc8563a"
+}

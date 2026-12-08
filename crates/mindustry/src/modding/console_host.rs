@@ -18,6 +18,8 @@ pub enum HostObject {
     Vars,
     Menus,
     Call,
+    SoundsClass,
+    Sound { id: crate::audio::SoundId, random: bool },
     LogicGlobals(super::console_global_vars_host::GlobalObject),
     LogicEntries(super::console_global_entries::EntryObject),
     Core,
@@ -102,6 +104,7 @@ pub enum HostObject {
 impl HostObject {
     pub fn identity_key(&self) -> String {
         match self {
+            Self::Sound { id, .. } => format!("sound:{id}"),
             Self::LogicGlobals(value) => value.identity_key(),
             Self::LogicEntries(value) => value.identity_key(),
             Self::Event(v) => v.identity_key(),
@@ -158,6 +161,9 @@ impl HostObject {
     }
     pub fn class_name(&self) -> &'static str {
         match self {
+            Self::SoundsClass => "mindustry.gen.Sounds",
+            Self::Sound { random: true, .. } => "arc.audio.RandomSound",
+            Self::Sound { .. } => "arc.audio.Sound",
             Self::LogicGlobals(value) => value.class_name(),
             Self::LogicEntries(value) => value.class_name(),
             Self::Event(v) => v.full_name(),
@@ -239,6 +245,7 @@ impl HostObject {
     }
     pub fn fields(&self) -> &'static [&'static str] {
         match self {
+            Self::SoundsClass => super::patch_assets::VANILLA_SOUNDS,
             Self::LogicGlobals(value) => value.fields(),
             Self::LogicEntries(value) => value.fields(),
             Self::Event(v) => v.fields(),
@@ -325,6 +332,11 @@ impl HostObject {
                 "rotation",
             ],
             Self::Tile(_) => &["x", "y", "build", "data"],
+            Self::Content(ContentValue::Block(_)) => &[
+                "id", "name", "localizedName", "description", "details",
+                "alwaysUnlocked", "techNode", "hidden", "health", "itemCapacity", "size",
+                "configureSound",
+            ],
             Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet => &[
                 "id", "name", "localizedName", "description", "details", "alwaysUnlocked",
                 "techNode", "hidden", "sectors",
@@ -383,6 +395,7 @@ impl HostObject {
     }
     pub fn methods(&self) -> &'static [&'static str] {
         match self {
+            Self::SoundsClass => &["getSound", "getSoundId", "registerSound", "unregisterSound"],
             Self::LogicGlobals(value) => value.methods(),
             Self::LogicEntries(value) => value.methods(),
             Self::Event(v) => v.methods(),
@@ -898,6 +911,7 @@ impl HostRuntime for CanonicalRuntime<'_> {
             "Vars" => HostObject::Vars,
             "Menus" => HostObject::Menus,
             "Call" => HostObject::Call,
+            "Sounds" => HostObject::SoundsClass,
             "GlobalVars" => HostObject::LogicGlobals(super::console_global_vars_host::GlobalObject::GlobalsClass),
             "LVar" => HostObject::LogicGlobals(super::console_global_vars_host::GlobalObject::VarClass),
             "VarEntry" => HostObject::LogicEntries(super::console_global_entries::EntryObject::EntryClass),
@@ -918,6 +932,12 @@ impl HostRuntime for CanonicalRuntime<'_> {
     fn get(&mut self, receiver: &HostObject, name: &str) -> Result<HostValue, HostError> {
         use HostObject::*;
         Ok(match receiver {
+            SoundsClass => {
+                if !super::patch_assets::VANILLA_SOUNDS.contains(&name) {
+                    return Err(missing(receiver, name));
+                }
+                self.sound_value(self.logic.world.declared_sounds.reference(name))
+            },
             LogicGlobals(value) => value.get(self, name)?,
             LogicEntries(value) => value.get(name)?,
             RuleCollection(value) => value.get(name)?,
@@ -1261,6 +1281,31 @@ impl HostRuntime for CanonicalRuntime<'_> {
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
         use HostObject::*;
+        if matches!(receiver, SoundsClass) && name != "toString" {
+            let expected = if name == "registerSound" { 2 } else { 1 };
+            if args.len() != expected { return Err(error(format!("Sounds.{name} expects {expected} arguments"))); }
+            return match name {
+                "getSound" => Ok(self.sound_value(self.logic.world.declared_sounds.sound_from_registry(number(&args[0])? as i32))),
+                "getSoundId" | "registerSound" | "unregisterSound" => {
+                    let id = match &args[0] {
+                        HostValue::Object(Sound { id, .. }) => *id,
+                        _ => return Err(error("Expected Sound")),
+                    };
+                    match name {
+                        "registerSound" => {
+                            self.logic.world.declared_sounds.register_sound(id, number(&args[1])? as i32);
+                            Ok(HostValue::Undefined)
+                        },
+                        "unregisterSound" => {
+                            self.logic.world.declared_sounds.unregister_sound(id);
+                            Ok(HostValue::Undefined)
+                        },
+                        _ => Ok(n(self.logic.world.declared_sounds.registered_sound_id(id))),
+                    }
+                },
+                _ => Err(missing(receiver, name)),
+            };
+        }
         if let LogicGlobals(value) = receiver {
             if name != "toString" { return value.call(self, name, args); }
         }
@@ -1483,6 +1528,8 @@ impl CanonicalRuntime<'_> {
         use crate::arc::util::floating_decimal::float_to_java_string;
         use HostObject::*;
         Ok(match receiver {
+            SoundsClass => "mindustry.gen.Sounds".to_owned(),
+            Sound { .. } => return Err(error("Sound.toString requires canonical audio file metadata binding")),
             LogicGlobals(value) => value.display_string(self)?,
             Fi(value) => value.path_string(),
             FiClass => "arc.files.Fi".into(),

@@ -235,7 +235,7 @@ impl crate::Application {
         ) -> io::Result<R>,
     ) -> io::Result<R> {
         let script_mouse_world = self.script_mouse_world();
-        let size = self.native.as_ref().unwrap().window.inner_size();
+        let size = self.native.as_ref().unwrap().surface.inner_size();
         let effect_viewport = self.camera.view(size.width, size.height);
         self.native.as_mut().unwrap().renderer.with_marker_resources(|resources| {
         let tech_tree = RefCell::new(&mut self.tech_tree);

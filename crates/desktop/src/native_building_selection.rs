@@ -24,8 +24,8 @@ impl Application {
             || self.ui.hud_unit_info.has_mouse(self.input.pointer)
             || self.ui.console.captures_pointer(self.input.pointer)
             || self.desktop_input.schematic_controls_has_mouse(
-                self.input.pointer, self.native.as_ref().unwrap().window.inner_size().width as f32,
-                self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale,
+                self.input.pointer, self.native.as_ref().unwrap().surface.inner_size().width as f32,
+                self.native.as_ref().unwrap().surface.scale_factor() as f32 * self.ui_scale,
                 self.ui.hud.shown(), &self.bindings, &self.ui.bundle,
                 self.native.as_ref().unwrap().renderer.font_metrics(),
             )
@@ -80,7 +80,7 @@ impl Application {
         if player.dead(&self.logic.world, &self.logic.units) {
             return;
         }
-        let size = self.native.as_ref().unwrap().window.inner_size();
+        let size = self.native.as_ref().unwrap().surface.inner_size();
         let point = self.camera.world_point(self.input.pointer, size.width, size.height);
         let Some(reference) = self.logic.world.tile_world(point[0], point[1])
             .and_then(|tile| tile.build.as_ref()).cloned()
@@ -97,7 +97,7 @@ impl Application {
         mindustry::graphics::building_select_base::draw_select(
             &self.logic.world, &self.logic.units, &self.logic.state, &reference,
             &self.ui.bundle, self.ui.settings.settings.get_bool("pixelate"),
-            native.window.scale_factor() as f32 * self.ui_scale, &mut self.draw_list,
+            native.surface.scale_factor() as f32 * self.ui_scale, &mut self.draw_list,
             |font, text, scale| native.renderer.font_metrics().glyph_layout_metrics(font, text, scale),
         );
         building_selection::draw_item_select(

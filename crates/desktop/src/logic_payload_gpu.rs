@@ -155,7 +155,7 @@ impl Renderer {
         self.retain_payload_logic_resources(world, units);
         self.collect_logic_resources(world);
         unsafe {
-            self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, self.screen_target);
             self.gl.viewport(0, 0, screen_size[0] as i32, screen_size[1] as i32);
         }
         self.render_commands_to_fbo(screen_size, &DrawList::new())?;

@@ -1,0 +1,161 @@
+{
+  "status": "PASS_SCOPED_DESKTOP_149A",
+  "snapshot": "diagnostic149a",
+  "exe_sha256": "8aed73b07139664ac16d9617b48d300795020e43b2b01e76917ee44954353aa0",
+  "source_manifest_sha256": "9313026477e047c53bcec00079e1c06ad26a29d0ba39e5961e7d52c5f576f279",
+  "run_sha256": "84d03ae6574087bec39a057f30670fa353498bb112ece42f04aaeb7dbe3549c2",
+  "handoff_sha256": "0929a7cc54419fa377a80d1bfdb1f24a3d2240aa5b17f42c8616de357e39e785",
+  "runner_sha256": "f9d6ecb287208ebeb3a78c8a2569357360ef3684ebc7f94d6ee83d95cf85df7a",
+  "input_sha256": "34dc77ac46c8b3572864b5484247025df239252dfdbe3a27eee031eabd0af649",
+  "expression_sha256": "c14fa7bdf1ad3b68b57fd7501d246aecd38d176b24e1db9e19a5b91d1443d9e4",
+  "stderr_sha256": "c9b76409d22ebeb7b0602afee7c13439bc3dc6550150479c8307617a8d2df255",
+  "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "natural_exit": {
+    "pid": 56012,
+    "code": 0,
+    "configured_frame_limit": 540,
+    "last_observed_trace_frame": 520,
+    "started_utc": "2026-12-08T05:59:54.962241+00:00",
+    "ended_utc": "2026-12-08T06:00:17.471139+00:00",
+    "runner_waits_without_termination": true
+  },
+  "route": "Menu -> saved campaign -> planet -> world -> pause settings -> Developer Console enabled -> F8 -> text/Enter -> F8 close",
+  "ui_traces": [
+    "[UiTrace] label=\"menu\" frame=10 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[UiTrace] label=\"world\" frame=230 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[UiTrace] label=\"planet\" frame=270 state=Paused menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true",
+    "[UiTrace] label=\"returned\" frame=330 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[UiTrace] label=\"sound-result\" frame=490 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[UiTrace] label=\"after-console\" frame=520 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+  ],
+  "panic_shader_framebuffer_failure_lines": [],
+  "screenshots": {
+    "after-console.png": {
+      "sha256": "80b3550a96e05c36716515dafa90f10cd46a08ce84db7f9cfe704ba1dd640451",
+      "width": 1350,
+      "height": 1050,
+      "bytes": 1221910
+    },
+    "console-enabled.png": {
+      "sha256": "ec5b5ceb7cf53443be2152ade719685104b1e9e8c2fb08e4de2ec55849ff0143",
+      "width": 1350,
+      "height": 1050,
+      "bytes": 336495
+    },
+    "console-open.png": {
+      "sha256": "c80f03ac0e5ca00be3be08de53ddb9463c205d5bcf4ece856891ee476550f219",
+      "width": 1350,
+      "height": 1050,
+      "bytes": 1206802
+    },
+    "developer.png": {
+      "sha256": "93aa44cce758340e0ce39ceff814d7df9db74ff02b2b99b0264ffde1aa9a3c34",
+      "width": 1350,
+      "height": 1050,
+      "bytes": 316905
+    },
+    "menu.png": {
+      "sha256": "eec2389e2b533a3460a33b0971a750897c5513aaaa2ddd7cc5bc291f3cf5be08",
+      "width": 1350,
+      "height": 1050,
+      "bytes": 839365
+    },
+    "planet-after-first-close.png": {
+      "sha256": "f8422faf23e8cbb2485faf72235e8270713c86998cdb1c678a8d8832f7a2efdc",
+      "width": 1350,
+      "height": 1050,
+      "bytes": 1214476
+    },
+    "planet.png": {
+      "sha256": "acefb5a4917e3984b4f91a9a7a89efb9ef9d877cc8cb20096b122551bbc0182a",
+      "width": 1350,
+      "height": 1050,
+      "bytes": 726963
+    },
+    "returned.png": {
+      "sha256": "c9fa9e39c3204f00b7ba8e5f27d74c9dd5559e870ec8185b8745a820c6aca88d",
+      "width": 1350,
+      "height": 1050,
+      "bytes": 1214464
+    },
+    "sound-result.png": {
+      "sha256": "ef5ffc582f9f2fb012d14c9a078773a71d5221f802f5a24f99707a42c3a2bb23",
+      "width": 1350,
+      "height": 1050,
+      "bytes": 1475599
+    },
+    "world.png": {
+      "sha256": "bbb1187b8de50ed55d52b5b526d34c19984100071eee5160506a6ce89afd3f0b",
+      "width": 1350,
+      "height": 1050,
+      "bytes": 1214394
+    }
+  },
+  "ocr": {
+    "en_sha256": "1120f94c2335034ef891a036bb37c4ce52c065a59d51ab33b690e9573400a293",
+    "system_sha256": "a23aa1cff9d7316048e030c650b8b0fb8f6d973e851177bfeb91280fa5a4f83b",
+    "independent_result_line": {
+      "text": "SOUNDIH9 PASS identity assignment registry restoration",
+      "words": [
+        {
+          "text": "SOUNDIH9",
+          "x": 9,
+          "y": 929,
+          "w": 161,
+          "h": 19
+        },
+        {
+          "text": "PASS",
+          "x": 192,
+          "y": 929,
+          "w": 84,
+          "h": 19
+        },
+        {
+          "text": "identity",
+          "x": 288,
+          "y": 928,
+          "w": 117,
+          "h": 26
+        },
+        {
+          "text": "assignment",
+          "x": 417,
+          "y": 928,
+          "w": 169,
+          "h": 26
+        },
+        {
+          "text": "registry",
+          "x": 598,
+          "y": 928,
+          "w": 121,
+          "h": 26
+        },
+        {
+          "text": "restoration",
+          "x": 732,
+          "y": 928,
+          "w": 172,
+          "h": 21
+        }
+      ]
+    },
+    "expected_return": "SOUND149_PASS identity assignment registry restoration",
+    "interpretation": "Last separately rendered result line below command echo. OCR reads 149 as IH9 and underscores as spaces; this is not a byte-exact OCR match."
+  },
+  "passed": [
+    "ordinary desktop Console UI input route",
+    "Sound object identity",
+    "Message default click identity",
+    "Switch default none identity",
+    "Sound registry identity round-trip",
+    "invalid registry ID none identity",
+    "non-null configureSound assignments",
+    "canonical configureSound restoration",
+    "natural process exit with 540-frame limit"
+  ],
+  "scope": "Desktop 149a only; audible output, spatial audio, UI bus behavior, nullable Sound assignments and mobile hosts are outside this run. Screenshot text is supported by OCR; image dimensions/hashes are not a visual-fidelity comparison.",
+  "isolated_profile_and_screenshots": true,
+  "production_files_changed": false
+}

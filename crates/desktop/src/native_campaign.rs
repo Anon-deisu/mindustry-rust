@@ -90,6 +90,8 @@ pub(super) struct NativeCampaignState {
     tasks: Vec<TimedCampaignTask>,
     listener: Option<SectorListener>,
     high_score: Rc<Cell<bool>>,
+    pub(super) binding_handled: bool,
+    pub(super) binding_closed_this_frame: bool,
 }
 
 struct RetainedSector {
@@ -323,7 +325,7 @@ impl super::Application {
         Ok(())
     }
 
-    fn show_campaign_research(&mut self) {
+    pub(super) fn show_campaign_research(&mut self) {
         // ResearchDialog.shown prefers an open planet map, then the active sector.
         let preferred_planet = self.ui.planet_dialog.shown
             .then_some(self.ui.planet_dialog.state.planet);

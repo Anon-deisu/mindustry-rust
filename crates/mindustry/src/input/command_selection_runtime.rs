@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/input/InputHandler.java:963-967,1104-1208.
 // Source: core/src/mindustry/input/DesktopInput.java:313-421,904-935.
 use super::{
-    Binding, BindingValue, DesktopInput, InputState, Key, KeyBindings,
+    Binding, BindingValue, DesktopInput, InputHandler, InputState, Key, KeyBindings,
     command_selection_keyboard::update_keyboard_selection,
     command_selection_queries::{
         is_commandable_building, is_commandable_unit, selected_command_buildings,
@@ -29,20 +29,7 @@ impl DesktopInput {
         units: &UnitWorld,
         rules: &Rules,
     ) {
-        let mut index = 0;
-        while index < self.handler.command_buildings.len() {
-            let building = world.resolve_building_ref(
-                units, &self.handler.command_buildings[index], None,
-            );
-            if !world.building_is_valid(building)
-                || !is_commandable_building(world, building, rules)
-                || building.team != team
-            {
-                self.handler.command_buildings.swap_remove(index);
-            } else {
-                index += 1;
-            }
-        }
+        self.handler.validate_command_buildings(team, world, units, rules)
     }
 
     /// Uses the real camera bounds and the original shared selectedUnits Seq.
@@ -83,33 +70,7 @@ impl DesktopInput {
         frame: &mut UnitFrameContext<'_, '_>,
         player: &EntityHandle,
     ) -> io::Result<()> {
-        if self.handler.command_mode && self.handler.command_rect {
-            if !self.handler.tapped_one {
-                let team = frame.players.resolve_handle(player).team;
-                let selected = selected_command_units(
-                    world, units, team,
-                    self.handler.command_rect_x, self.handler.command_rect_y,
-                    point.x - self.handler.command_rect_x,
-                    point.y - self.handler.command_rect_y, |_| true,
-                );
-                // Pinned desktop inherits InputHandler.multiUnitSelect() == false.
-                // Shift is not an additional selection toggle in this source.
-                self.handler.command_units.borrow_mut().clear();
-                self.handler.command_buildings.clear();
-                self.handler.command_units.borrow_mut().extend(selected);
-                if self.handler.command_units.borrow().is_empty() {
-                    self.handler.command_buildings.extend(selected_command_buildings(
-                        world, units, team,
-                        self.handler.command_rect_x, self.handler.command_rect_y,
-                        point.x - self.handler.command_rect_x,
-                        point.y - self.handler.command_rect_y, &frame.state.rules.borrow(),
-                    ));
-                }
-                frame.fire_trigger(world, units, combat, Trigger::UnitCommandChange)?;
-            }
-            self.handler.command_rect = false;
-        }
-        Ok(())
+        self.handler.select_units_rect(point, world, units, combat, frame, player)
     }
 
     /// Invoked by the actual GestureDetector tap callback, before update polls
@@ -203,9 +164,86 @@ impl DesktopInput {
         frame: &mut UnitFrameContext<'_, '_>,
         player: &EntityHandle,
     ) -> io::Result<()> {
-        if !self.handler.command_mode { return Ok(()); }
+        self.handler.command_tap_position(point, queue, world, units, combat, frame, player)
+    }
+}
+
+// The same InputHandler command state and algorithms serve desktop and mobile.
+impl InputHandler {
+    pub(crate) fn validate_command_buildings(
+        &mut self,
+        team: TeamId,
+        world: &World,
+        units: &UnitWorld,
+        rules: &Rules,
+    ) {
+        let mut index = 0;
+        while index < self.command_buildings.len() {
+            let building = world.resolve_building_ref(
+                units, &self.command_buildings[index], None,
+            );
+            if !world.building_is_valid(building)
+                || !is_commandable_building(world, building, rules)
+                || building.team != team
+            {
+                self.command_buildings.swap_remove(index);
+            } else {
+                index += 1;
+            }
+        }
+    }
+
+    pub(crate) fn select_units_rect(
+        &mut self,
+        point: Vec2,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        player: &EntityHandle,
+    ) -> io::Result<()> {
+        if self.command_mode && self.command_rect {
+            if !self.tapped_one {
+                let team = frame.players.resolve_handle(player).team;
+                let selected = selected_command_units(
+                    world, units, team,
+                    self.command_rect_x, self.command_rect_y,
+                    point.x - self.command_rect_x,
+                    point.y - self.command_rect_y, |_| true,
+                );
+                // Pinned desktop inherits InputHandler.multiUnitSelect() == false.
+                // Shift is not an additional selection toggle in this source.
+                self.command_units.borrow_mut().clear();
+                self.command_buildings.clear();
+                self.command_units.borrow_mut().extend(selected);
+                if self.command_units.borrow().is_empty() {
+                    self.command_buildings.extend(selected_command_buildings(
+                        world, units, team,
+                        self.command_rect_x, self.command_rect_y,
+                        point.x - self.command_rect_x,
+                        point.y - self.command_rect_y, &frame.state.rules.borrow(),
+                    ));
+                }
+                frame.fire_trigger(world, units, combat, Trigger::UnitCommandChange)?;
+            }
+            self.command_rect = false;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn command_tap_position(
+        &mut self,
+        point: Vec2,
+        queue: bool,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        player: &EntityHandle,
+    ) -> io::Result<()> {
+        if !self.command_mode { return Ok(()); }
         let team = frame.players.resolve_handle(player).team;
-        if !self.handler.command_units.borrow().is_empty() {
+        if !self.command_units.borrow().is_empty() {
             let mut build_target = world.tile_world(point.x, point.y).and_then(|tile| tile.build.clone());
             let mut unit_target = None;
             if build_target.as_ref().is_none_or(|reference| {
@@ -216,7 +254,7 @@ impl DesktopInput {
             }
             // The source captures an int[] before dispatch. This is its actual
             // RPC wire argument, not a replacement selected-units collection.
-            let ids = self.handler.command_units.borrow().iter()
+            let ids = self.command_units.borrow().iter()
                 .map(|reference| units.resolve_ref(world, reference, None).id).collect::<Vec<_>>();
             for (index, chunk) in ids.chunks(200).enumerate() {
                 call_input(frame, world, units, combat, Some(player.id()), InputCall::CommandUnits {
@@ -226,8 +264,8 @@ impl DesktopInput {
                 })?;
             }
         }
-        if !self.handler.command_buildings.is_empty() {
-            let buildings = self.handler.command_buildings.iter().map(|reference| {
+        if !self.command_buildings.is_empty() {
+            let buildings = self.command_buildings.iter().map(|reference| {
                 let building = world.resolve_building_ref(units, reference, None);
                 world.resolve_tile(building.tile_ref()).pos()
             }).collect();

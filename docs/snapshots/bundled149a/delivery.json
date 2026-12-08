@@ -1,0 +1,238 @@
+{
+  "installed_utc": "2026-12-08T06:18:16.349887+00:00",
+  "snapshot": "diagnostic149a",
+  "delivered_executable": "D:\\MDT\\mindustryrust\\dist\\Mindustry-Bundled.exe",
+  "executable_bytes": 75587072,
+  "executable_sha256": "6c76761a55c173e22983ee4b292c3d55a06f2c3bc527e11b2930f68da7e74853",
+  "previous_dist_sha256": "8fc136ca4288aae7e768f6cbe2784240e4fa61c9b1381bf6f7534a7c2e132315",
+  "embedded_game_sha256": "8aed73b07139664ac16d9617b48d300795020e43b2b01e76917ee44954353aa0",
+  "source_zip_bytes": 6485870,
+  "source_zip_sha256": "dde0d8a07749a86410e7d57f4805f6656189e921f6ecc0c0cf3e97e0b96d0f0a",
+  "source_manifest_sha256": "9313026477e047c53bcec00079e1c06ad26a29d0ba39e5961e7d52c5f576f279",
+  "source_files": 1973,
+  "copied_file_count": 48,
+  "all_copied_paths_lengths_hashes_match": true,
+  "copied_files": {
+    "docs/licenses/ARC-LICENSE": {
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "docs/licenses/bootstrap/adler2-2.0.1/LICENSE-0BSD": {
+      "bytes": 665,
+      "sha256": "861399f8c21c042b110517e76dc6b63a2b334276c8cf17412fc3c8908ca8dc17"
+    },
+    "docs/licenses/bootstrap/adler2-2.0.1/LICENSE-APACHE": {
+      "bytes": 10860,
+      "sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb"
+    },
+    "docs/licenses/bootstrap/adler2-2.0.1/LICENSE-MIT": {
+      "bytes": 1023,
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "docs/licenses/bootstrap/block-buffer-0.10.4/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/block-buffer-0.10.4/LICENSE-MIT": {
+      "bytes": 1082,
+      "sha256": "d5c22aa3118d240e877ad41c5d9fa232f9c77d757d4aac0c2f943afc0a95e0ef"
+    },
+    "docs/licenses/bootstrap/cfg-if-1.0.5/LICENSE-APACHE": {
+      "bytes": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "docs/licenses/bootstrap/cfg-if-1.0.5/LICENSE-MIT": {
+      "bytes": 1057,
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    "docs/licenses/bootstrap/cpufeatures-0.2.17/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/cpufeatures-0.2.17/LICENSE-MIT": {
+      "bytes": 1082,
+      "sha256": "ae9baa7beea910273c2f384c2a6b721fb7bd02bda3436074a1072e4ee689f985"
+    },
+    "docs/licenses/bootstrap/crc32fast-1.5.0/LICENSE-APACHE": {
+      "bytes": 11358,
+      "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    },
+    "docs/licenses/bootstrap/crc32fast-1.5.0/LICENSE-MIT": {
+      "bytes": 1097,
+      "sha256": "61d383b05b87d78f94d2937e2580cce47226d17823c0430fbcad09596537efcf"
+    },
+    "docs/licenses/bootstrap/crypto-common-0.1.7/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/crypto-common-0.1.7/LICENSE-MIT": {
+      "bytes": 1065,
+      "sha256": "3521672491a3479422d5fe1aca6645dd2984090f85da6e5205abfb18fb7a6897"
+    },
+    "docs/licenses/bootstrap/digest-0.10.7/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/digest-0.10.7/LICENSE-MIT": {
+      "bytes": 1057,
+      "sha256": "9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba"
+    },
+    "docs/licenses/bootstrap/flate2-1.1.9/LICENSE-APACHE": {
+      "bytes": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "docs/licenses/bootstrap/flate2-1.1.9/LICENSE-MIT": {
+      "bytes": 1062,
+      "sha256": "025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112"
+    },
+    "docs/licenses/bootstrap/generic-array-0.14.7/LICENSE": {
+      "bytes": 1107,
+      "sha256": "c09aae9d3c77b531f56351a9947bc7446511d6b025b3255312d3e3442a9a7583"
+    },
+    "docs/licenses/bootstrap/libc-0.2.191/LICENSE-APACHE": {
+      "bytes": 9723,
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    "docs/licenses/bootstrap/libc-0.2.191/LICENSE-MIT": {
+      "bytes": 1066,
+      "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e"
+    },
+    "docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE": {
+      "bytes": 1213,
+      "sha256": "4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b"
+    },
+    "docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE-APACHE.md": {
+      "bytes": 10174,
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    "docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE-MIT.md": {
+      "bytes": 1212,
+      "sha256": "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d"
+    },
+    "docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE-ZLIB.md": {
+      "bytes": 984,
+      "sha256": "0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39"
+    },
+    "docs/licenses/bootstrap/sha2-0.10.9/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/sha2-0.10.9/LICENSE-MIT": {
+      "bytes": 1138,
+      "sha256": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1"
+    },
+    "docs/licenses/bootstrap/simd-adler32-0.3.10/LICENSE.md": {
+      "bytes": 1078,
+      "sha256": "42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d"
+    },
+    "docs/licenses/bootstrap/typenum-1.20.0/LICENSE": {
+      "bytes": 17,
+      "sha256": "db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a"
+    },
+    "docs/licenses/bootstrap/typenum-1.20.0/LICENSE-APACHE": {
+      "bytes": 10835,
+      "sha256": "516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406"
+    },
+    "docs/licenses/bootstrap/typenum-1.20.0/LICENSE-MIT": {
+      "bytes": 1083,
+      "sha256": "a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f"
+    },
+    "docs/licenses/bootstrap/version_check-0.9.5/LICENSE-APACHE": {
+      "bytes": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "docs/licenses/bootstrap/version_check-0.9.5/LICENSE-MIT": {
+      "bytes": 1085,
+      "sha256": "b7e650f3fce5c53249d1cdc608b54df156a97edd636cf9d23498d0cfe7aec63e"
+    },
+    "docs/licenses/FREETYPE-LICENSE": {
+      "bytes": 6743,
+      "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f"
+    },
+    "docs/licenses/FREETYPE-SYS-SOURCES.json": {
+      "bytes": 1615,
+      "sha256": "9c0d19eb698b49304d2c6a777955524d8ca11844afa3ea77a88b83dab5e1b553"
+    },
+    "docs/licenses/OPENJDK17-LICENSE": {
+      "bytes": 19274,
+      "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726"
+    },
+    "docs/licenses/OPENJDK17-SOURCES.json": {
+      "bytes": 3240,
+      "sha256": "6c12d7ad84136430fb12c5c6c074191238f170e2f6567f59d477020e271978f1"
+    },
+    "docs/licenses/SOURCES.json": {
+      "bytes": 2247,
+      "sha256": "a6b8d6d82750dd58d7a94bc6528738083c3d7e62340f9e5620b44328618a463d"
+    },
+    "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-MIT": {
+      "bytes": 1071,
+      "sha256": "60d7cf4b66cef6bab24701e25f87829c4ce01fb734def53c41e5ed79ab434cb3"
+    },
+    "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-UNLICENSE": {
+      "bytes": 1210,
+      "sha256": "88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd"
+    },
+    "docs/licenses/vendor/boa_gc-0.20.0/source-lock.json": {
+      "bytes": 3665,
+      "sha256": "97d4a71e52c66935ceb4cf3129724e11c0076927dd2fe0467a0e2d51349bcd22"
+    },
+    "LICENSE": {
+      "bytes": 32422,
+      "sha256": "963392e038d7bea128e55cc67dd691c204593db3527060667f0c82f0f0a1be64"
+    },
+    "Mindustry-Bundled-manifest.json": {
+      "bytes": 9431,
+      "sha256": "5885af4e76cdbbba0734a1247155e0c112729d9a35575fba426ebbbfdb41f81e"
+    },
+    "Mindustry-Bundled-README.txt": {
+      "bytes": 2762,
+      "sha256": "f28c0ef07223c2fdfbff12b9aaa9a89891ffffc707df6269b77dfcc5f71f6afa"
+    },
+    "Mindustry-Bundled-SHA256.txt": {
+      "bytes": 529,
+      "sha256": "82390d67ae3930054b62a29ce117b585a1ed1663467be94caab19b067281a288"
+    },
+    "Mindustry-Bundled-Source.zip": {
+      "bytes": 6485870,
+      "sha256": "dde0d8a07749a86410e7d57f4805f6656189e921f6ecc0c0cf3e97e0b96d0f0a"
+    },
+    "Mindustry-Bundled.exe": {
+      "bytes": 75587072,
+      "sha256": "6c76761a55c173e22983ee4b292c3d55a06f2c3bc527e11b2930f68da7e74853"
+    },
+    "NOTICE": {
+      "bytes": 5986,
+      "sha256": "6efff3da6ce3cbfb7f6bb506659eddd928f155fa5fcc1f384af784dcd51bf843"
+    }
+  },
+  "composition_record": "target/verification/delivery149a/bundle-staging/composition-verification.json",
+  "composition_record_sha256": "9f866318530dc1a6b75ae2d2b227424e84ffdeecdfc895569ea0f7c8c4b2f7a3",
+  "root_artifact_record": "target/verification/root-artifact-149a.json",
+  "root_artifact_sha256": "07bf2ab409b88d6f6cdaa140c2f2d153208abdb3ff5790a6617e0615530a1148",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native149a-acceptance.json",
+    "sha256": "4dddb3d0dee7a48d712447da1c49cdbb06a8891eea2212e845572ec31f7cce84",
+    "verified": [
+      "149a real desktop menu/world/planet/return/console normalized input chain and natural exit0",
+      "149a Sound native reference identity, registry roundtrip, Message click/Switch none defaults, assignment and restoration through real console",
+      "141b shared Loadout caret selection and canonical reopen132, retained source unchanged thereafter",
+      "148a real DesktopSurface startup and rendered world/planet return"
+    ],
+    "scope_limits": [
+      "Full original game and UI port remains incomplete",
+      "No direct visual fidelity assertion: image output unavailable; retained OCR/pixel evidence scoped",
+      "No audible UI-bus/spatial sound verification",
+      "No real mobile hosts, GLES device, resize or surface reattachment runtime acceptance",
+      "Previous140 screenshot overwrite recorded; historical images not reused as proof",
+      "149a excludes later nullable sound and lifecycle changes; no performance optimization"
+    ]
+  },
+  "current_wrapper_native_executions": 0,
+  "protected_root_files_unchanged": {
+    "Mindustry.exe": "8aed73b07139664ac16d9617b48d300795020e43b2b01e76917ee44954353aa0",
+    "current-build.json": "07bf2ab409b88d6f6cdaa140c2f2d153208abdb3ff5790a6617e0615530a1148",
+    "Play-Mindustry.cmd": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c"
+  },
+  "user_cache_or_data_touched": false
+}

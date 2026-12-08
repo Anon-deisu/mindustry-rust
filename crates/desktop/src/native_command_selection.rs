@@ -15,7 +15,7 @@ use mindustry::{
     },
 };
 use std::{collections::HashSet, io, time::{Duration, Instant}};
-use winit::event::ElementState;
+use crate::client_input::ElementState;
 
 /// The desktop mouse is GestureDetector's pointer zero. The selection listener
 /// does not override longPress, pan or fling, so only its original tap state is
@@ -229,7 +229,7 @@ impl super::Application {
         if !self.desktop_input.handler.command_mode || self.native_world_mouse_captured() {
             return Ok(());
         }
-        let size = self.native.as_ref().unwrap().window.inner_size();
+        let size = self.native.as_ref().unwrap().surface.inner_size();
         let cursor = self.camera.world_point(self.input.pointer, size.width, size.height);
         let point = Vec2::new(cursor[0], cursor[1]);
         let view = self.camera.view(size.width, size.height);

@@ -1,0 +1,38 @@
+﻿{
+    "exe_sha256":  "9941ae4adebd5e3a82f2fbfc342b92ca642cb9f554c11224cfb2f714b74697ca",
+    "source_manifest_sha256":  "1c5ddd42379459dc1b358bf6a76147ac88874e36da40d67fe5363935e8e61a4a",
+    "production_changes":  0,
+    "source_contract":  "LoadoutDialog.enter mutates retained stack amount; hide writes positive stacks to original; CustomRules open_child show reseeds from rules.loadout.",
+    "exit_code":  0,
+    "evidence_sha256":  {
+                            "input.events":  "cb3f39acc060228fb4c13cbe11b168ef4b60666106a82018cf024cd601406a21",
+                            "amount-reopened-field-en.json":  "308cbd8ab25a7aad10ee6693ca6215293a958dda083228a99638fa6cb973859d",
+                            "run.json":  "8fc7e183aa8c6239b3579827a2cc095851c016239f1c8a053b2a8e11e5d8375d",
+                            "amount-reopened.png":  "11c4a571bd7ce62ac4b76e111cd2dd28317f6abd348c1081d25cb564d83d71b6",
+                            "stderr.log":  "6ef17fb91de0870d35b65857f4722de65bc7aba026eaa74667dd839ab10c175e",
+                            "amount-replace.png":  "2bad8cb26b5da7cb8c71e564985def610602858c43f913f857ae8cc227136245",
+                            "amount-replace-field-en.json":  "308cbd8ab25a7aad10ee6693ca6215293a958dda083228a99638fa6cb973859d",
+                            "loadout-cancelled.png":  "ec8ded0063e827e8c7ec281366b8bf6e067ce4c7b7d575cd18fcacdc284ea725",
+                            "rules-after-loadout.png":  "35a4295c6d4074e324c8f56d5dda66cfb0faf7f31481cca36f14c55eb4c2b0e3"
+                        },
+    "frames":  460,
+    "excluded_route":  "../run.json first attempt stayed in Rules search because Configure also matched a bool field; not accepted as Loadout run.",
+    "status":  "PASS_TARGETED_LOADOUT_CARET_SELECTION_AND_CANONICAL_REOPEN",
+    "observed":  [
+                     "Editor MapInfo Rules search Loadout reaches actual shared Configure Loadout child and Copper numeric popup.",
+                     "ShiftLeft selection replaces the old amount with12; Left then0 and ShiftLeft then3 yield rendered132. A tail-only editor would yield1203 rather than132.",
+                     "Actual OK closes numeric popup; Back commits Loadout stacks to canonical Rules; opening Loadout again reseeds from Rules, and reopening Copper renders132.",
+                     "Existing en-US Windows OCR reads132 in both post-selection and reopened field crops; full captures retained.",
+                     "All capture paths checked under independent loadout146 directories before process start; process exits naturally0."
+                 ],
+    "input":  "Existing hidden input-script only, isolated copied profile; no foreground/system clipboard/IME input.",
+    "snapshot":  "diagnostic141b",
+    "limitations":  [
+                        "Intermediate102 capture OCR did not recognize digits; no separate102 visual assertion.",
+                        "No direct visual image review: image forwarding empty. OCR proves rendered value, not full UI fidelity.",
+                        "Campaign Launch Resources wrapper, clipboard, IME, capacity-invalid branches and mobile native host not run."
+                    ],
+    "builds":  0,
+    "user_data_changes":  0,
+    "pid":  24940
+}

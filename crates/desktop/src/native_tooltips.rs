@@ -76,9 +76,9 @@ impl Application {
         let clickable = clickable || (hover_enabled && self.ui.tooltips.mouse_over_scene()
             && !self.ui.menu.platform.mobile && self.ui.hints.consumes_pointer_down(self.input.pointer));
         if let Some(change) = self.ui.hand_cursor.sync_hover(clickable) {
-            self.native.as_ref().unwrap().window.set_cursor(match change {
-                CursorChange::Hand => winit::window::CursorIcon::Pointer,
-                CursorChange::Restore => winit::window::CursorIcon::Default,
+            self.native.as_ref().unwrap().surface.set_cursor_icon(match change {
+                CursorChange::Hand => crate::client_surface::SurfaceCursor::Pointer,
+                CursorChange::Restore => crate::client_surface::SurfaceCursor::Default,
             });
         }
     }
@@ -94,8 +94,8 @@ impl Application {
         }
     }
 
-    pub(super) fn button_native_tooltips(&mut self, state: winit::event::ElementState, button: winit::event::MouseButton) {
-        use winit::event::{ElementState, MouseButton};
+    pub(super) fn button_native_tooltips(&mut self, state: crate::client_input::ElementState, button: crate::client_input::MouseButton) {
+        use crate::client_input::{ElementState, MouseButton};
         let button = match button {
             MouseButton::Left => 0, MouseButton::Right => 1, MouseButton::Middle => 2,
             MouseButton::Back => 3, MouseButton::Forward => 4,
@@ -115,19 +115,19 @@ impl Application {
         self.ui.tooltips.pointer_left();
         self.ui.tooltips.cancel_touch_focus();
         if self.ui.hand_cursor.sync_hover(false).is_some() {
-            self.native.as_ref().unwrap().window.set_cursor(winit::window::CursorIcon::Default);
+            self.native.as_ref().unwrap().surface.set_cursor_icon(crate::client_surface::SurfaceCursor::Default);
         }
     }
 
-    pub(super) fn touch_native_tooltips(&mut self, touch: winit::event::Touch) {
-        let height = self.native.as_ref().unwrap().window.inner_size().height as f32;
+    pub(super) fn touch_native_tooltips(&mut self, touch: crate::client_input::Touch) {
+        let height = self.native.as_ref().unwrap().surface.inner_size().height as f32;
         let point = [touch.location.x as f32, height - touch.location.y as f32];
         self.input.pointer = point;
         self.sync_native_tooltips();
         let native = self.native.as_ref().unwrap();
         let mobile = self.ui.menu.platform.mobile;
         let metrics = native.renderer.font_metrics();
-        use winit::event::TouchPhase;
+        use crate::client_input::TouchPhase;
         match touch.phase {
             TouchPhase::Started | TouchPhase::Moved => {
                 self.ui.tooltips.pointer_moved(point, 0, true, mobile, metrics);

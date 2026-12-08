@@ -105,6 +105,24 @@ impl DeclaredSounds {
         id
     }
 
+    /// Capture a binding for an existing Sound object without allocating a
+    /// replacement object or translating it through the generated wire ID.
+    pub fn binding_for_reference(&self, sound: crate::audio::SoundId) -> String {
+        let mut state = self.0.borrow_mut();
+        if let Some(request) = state.requests.iter().find(|request| request.sound_id == sound) {
+            return request.binding.clone();
+        }
+        let binding = format!("@declared-sound-object:{sound}");
+        if state.by_binding.contains_key(&binding) { return binding; }
+        let name = state.loaded_names.iter().filter(|(_, id)| **id == sound)
+            .map(|(name, _)| name).min().unwrap().clone();
+        let request = Rc::new(ContentSoundRequest {
+            binding: binding.clone(), sound_id: sound, kind: ContentSoundKind::Named(name),
+        });
+        state.by_binding.insert(binding.clone(), request);
+        binding
+    }
+
     pub fn requests(&self) -> Ref<'_, [Rc<ContentSoundRequest>]> {
         Ref::map(self.0.borrow(), |state| state.requests.as_slice())
     }

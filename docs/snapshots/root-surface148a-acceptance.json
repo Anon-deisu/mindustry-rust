@@ -1,0 +1,16 @@
+﻿{
+    "status":  "ACCEPTED_TARGETED_DESKTOP_SURFACE_ROUTE",
+    "snapshot":  "diagnostic148a",
+    "reviewed":  "2026-12-08T13:54:02.1331244+08:00",
+    "acceptance":  "target/verification/native148/surface/acceptance.json",
+    "acceptance_sha256":  "51a0fbda26d112e6b93091f950dd0e08a0804be1756f7206b68621558f713e02",
+    "binary_hashes_verified":  2,
+    "evidence_hashes_verified":  true,
+    "root_review":  "Actual Menu-\u003ePlaying-\u003ePaused(PlanetMap OCR)-\u003ePlaying; world/return pixels documented; natural350frames exit0",
+    "unverified":  [
+                       "resize and surface detach/reattach",
+                       "Windows clipboard actual operation",
+                       "direct visual fidelity and GLES device"
+                   ],
+    "publish_authorized":  false
+}

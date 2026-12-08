@@ -132,6 +132,11 @@ pub enum BuildingConfigCommand {
         building: EntityId,
         sound: String,
     },
+    ConfigureSound {
+        sound: String,
+        x: f32,
+        y: f32,
+    },
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Panel {
@@ -335,7 +340,7 @@ impl BlockConfigFragment {
         }
         match block.subclass.as_deref() {
             Some("LogicBlock") => {
-                if same || !LogicBlock::accessible(block, &context.game.rules.borrow()) {
+                if same || !LogicBlock::accessible(block, &context.game.rules.borrow(), context.game.playtesting_map.is_some()) {
                     self.hide_config();
                     return false;
                 }
@@ -384,6 +389,40 @@ impl BlockConfigFragment {
         self.selected = None;
         self.hiding = true;
         self.elapsed = 0.0;
+    }
+    /// InputHandler.tileTapped plays on the UI bus before buildConfiguration.
+    /// Programmatic actor refreshes continue to use show_config without sound.
+    pub fn show_config_tapped(
+        &mut self, world: &World, id: EntityId, unlocks: &impl UnlockContext,
+        context: &BuildingConfigContext<'_>,
+    ) -> bool {
+        let build = &world.buildings[&id];
+        let block = world.resolve_block(&build.block);
+        let definition = world.logistics.definitions.get(&build.block.object_id())
+            .map(|definition| definition.borrow());
+        let should_show = match definition.as_deref() {
+            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::LandingPad(_)) =>
+                LandingPadBuild::accessible(build, context.game),
+            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::LaunchPad(_)) =>
+                context.game.is_campaign(),
+            _ => match block.subclass.as_deref() {
+                Some("LogicBlock") => LogicBlock::accessible(block, &context.game.rules.borrow(), context.game.playtesting_map.is_some()),
+                Some("MessageBlock") => MessageBlock::accessible(block, &context.game.rules.borrow()),
+                Some("Reconstructor") => {
+                    let definition = world.payloads.definitions[&build.block.object_id()].borrow();
+                    let PayloadDefinition::Units(UnitDefinition::Reconstructor(definition)) = &*definition else { unreachable!() };
+                    let PayloadState::Units(UnitState::Reconstructor(state)) =
+                        crate::ui::dialogs::building_view::payload_state(world, context.units, &build.reference) else { unreachable!() };
+                    state.can_set_command(definition, build.team, world, context.units, context.game)
+                }
+                _ => true,
+            },
+        };
+        if !should_show { return false; }
+        self.actions.push(BuildingConfigCommand::ConfigureSound {
+            sound: block.configure_sound.clone(), x: build.x, y: build.y,
+        });
+        self.show_config(world, id, unlocks, context)
     }
     pub fn show_config(
         &mut self,
@@ -461,7 +500,7 @@ impl BlockConfigFragment {
                 }
                 Panel::Reconstructor
             }
-            Some("LogicBlock") if LogicBlock::accessible(block, &context.game.rules.borrow()) => {
+            Some("LogicBlock") if LogicBlock::accessible(block, &context.game.rules.borrow(), context.game.playtesting_map.is_some()) => {
                 Panel::Logic
             }
             Some("MessageBlock") if MessageBlock::accessible(block, &context.game.rules.borrow()) => {

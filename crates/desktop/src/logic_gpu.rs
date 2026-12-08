@@ -93,7 +93,7 @@ impl Renderer {
         // released. Other roots' pending merges still own their references.
         self.collect_logic_resources(world);
         unsafe {
-            self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, self.screen_target);
             self.gl
                 .viewport(0, 0, screen_width as i32, screen_height as i32);
         }

@@ -48,6 +48,10 @@ mod effect_preview;
 mod pixelator_gpu;
 #[path = "shield_gpu.rs"]
 mod shield_gpu;
+#[path = "build_beam_gpu.rs"]
+mod build_beam_gpu;
+#[path = "game_bloom_gpu.rs"]
+mod game_bloom_gpu;
 #[path = "env_renderers_gpu.rs"]
 mod env_renderers_gpu;
 #[path = "floor_surface_gpu.rs"]
@@ -80,6 +84,30 @@ use std::{
 enum RenderOperation<'a, T> {
     Command(&'a DrawCommand),
     World(T),
+    PostProcess(PostProcessBoundary),
+}
+#[derive(Clone, Copy)]
+enum PostProcessBoundary {
+    BloomCapture,
+    BloomComposite,
+    BuildBeamCapture,
+    BuildBeamComposite,
+}
+impl PostProcessBoundary {
+    fn z(self) -> f32 {
+        use mindustry::graphics::Layer;
+        match self {
+            Self::BloomCapture => Layer::BULLET - 0.02,
+            Self::BloomComposite => Layer::EFFECT + 0.02,
+            Self::BuildBeamCapture => Layer::BUILD_BEAM - 1.0,
+            Self::BuildBeamComposite => Layer::BUILD_BEAM + 1.0,
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct GameBloomSettings {
+    intensity: f32,
+    blur_passes: i32,
 }
 struct RenderStep<'a, T> {
     z: f32,
@@ -91,6 +119,10 @@ impl<'a, T> RenderStep<'a, T> {
     fn command(command_index: usize, command: &'a DrawCommand) -> Self {
         Self { z: command.z, command_index, request_order: None,
             operation: RenderOperation::Command(command) }
+    }
+    fn post_process(boundary: PostProcessBoundary) -> Self {
+        Self { z: boundary.z(), command_index: 0, request_order: None,
+            operation: RenderOperation::PostProcess(boundary) }
     }
 }
 
@@ -183,6 +215,7 @@ struct Glyph {
 }
 
 pub struct Renderer {
+    screen_target: Option<glow::Framebuffer>,
     gl: std::rc::Rc<glow::Context>,
     program: glow::Program,
     vao: glow::VertexArray,
@@ -218,7 +251,10 @@ pub struct Renderer {
     light_ambient: Option<Color>,
     pixelator: pixelator_gpu::PixelatorGpu,
     shields: shield_gpu::ShieldGpu,
-    shield_alpha_blending: bool,
+    build_beam: build_beam_gpu::BuildBeamGpu,
+    bloom_sources: game_bloom_gpu::BloomSources,
+    game_bloom: Option<game_bloom_gpu::GameBloomGpu>,
+    effect_mask_alpha_blending: bool,
     environment: env_renderers_gpu::EnvironmentGpu,
     floor_surface: floor_surface_gpu::FloorSurfaceGpu,
     // Floor meshes and their underwater replay require Arc's separate alpha factors.
@@ -400,6 +436,12 @@ impl Renderer {
         Ok(())
     }
     pub fn new(gl: std::rc::Rc<glow::Context>, assets: &Path, files: &mindustry::core::FileTree) -> Result<Self, Box<dyn Error>> {
+        Self::new_with_target(gl, assets, files, None)
+    }
+
+    /// Host drawable FBO; draw dimensions remain physical pixels.
+    pub fn new_with_target(gl: std::rc::Rc<glow::Context>, assets: &Path, files: &mindustry::core::FileTree, screen_target: Option<glow::Framebuffer>) -> Result<Self, Box<dyn Error>> {
+        unsafe { gl.bind_framebuffer(glow::FRAMEBUFFER, screen_target); }
         nv_gpu_info::log_startup(&gl);
         let fonts = Fonts::load(assets)?;
         let schematics = schematic_gpu::SchematicGpu::new(&gl, 64)?;
@@ -409,6 +451,8 @@ impl Renderer {
         let light = crate::light_gpu::LightGpu::new(&gl)?;
         let pixelator = pixelator_gpu::PixelatorGpu::new(&gl)?;
         let shields = shield_gpu::ShieldGpu::new(&gl, files)?;
+        let build_beam = build_beam_gpu::BuildBeamGpu::new(&gl, files)?;
+        let bloom_sources = game_bloom_gpu::BloomSources::load(assets)?;
         let environment = env_renderers_gpu::EnvironmentGpu::new(&gl, assets, files)?;
         let floor_surface = floor_surface_gpu::FloorSurfaceGpu::new(&gl, files)?;
         let construction = crate::construct_gpu::ConstructGpu::new(&gl)?;
@@ -420,7 +464,7 @@ impl Renderer {
             let program = gl.create_program()?;
             let vertex = shader(
                 &gl,
-                glow::VERTEX_SHADER,
+                glow::VERTEX_SHADER, crate::shader_dialect::InlinePrecision::SpriteBatch,
                 r#"#version 330 core
 layout(location=0) in vec2 position;
 layout(location=1) in vec2 texture_coordinates;
@@ -434,7 +478,7 @@ void main(){ vec2 p=(transform*vec3(position,1.0)).xy; gl_Position=vec4(p/viewpo
             )?;
             let fragment = shader(
                 &gl,
-                glow::FRAGMENT_SHADER,
+                glow::FRAGMENT_SHADER, crate::shader_dialect::InlinePrecision::SpriteBatch,
                 r#"#version 330 core
 in vec2 uv;
 in vec4 tint;
@@ -488,6 +532,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             )
         };
         let mut renderer = Self {
+            screen_target,
             gl,
             program,
             vao,
@@ -527,7 +572,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             light_ambient: None,
             pixelator,
             shields,
-            shield_alpha_blending: false,
+            build_beam,
+            bloom_sources,
+            // No game Bloom buffers are allocated for a pure menu startup.
+            game_bloom: None,
+            effect_mask_alpha_blending: false,
             environment,
             floor_surface,
             floor_alpha_blending: false,
@@ -543,6 +592,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         // can retain a fetched region. Multiple regions share the same page.
         for name in renderer.atlas_order.clone() { Self::region(&mut renderer, &name)?; }
         Ok(renderer)
+    }
+
+    /// Update after drawable recreation in the same current GL context.
+    pub fn set_screen_target(&mut self, target: Option<glow::Framebuffer>) {
+        self.screen_target = target;
     }
 
     pub fn sync_planet_meshes(
@@ -591,12 +645,12 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         ) -> std::io::Result<()>,
     ) -> Result<(), Box<dyn Error>> {
         use mindustry::graphics::g3d::UniverseDrawPhase;
-        let frame = self.planets.begin_scene(&self.gl, scene);
+        let frame = self.planets.begin_scene(&self.gl, scene, self.screen_target);
         fire(UniverseDrawPhase::Begin, self, scene)?;
         self.planets.capture_scene(&self.gl, scene, &frame)?;
         fire(UniverseDrawPhase::Draw, self, scene)?;
         self.planets.draw_scene(&self.gl, scene);
-        self.planets.compose_bloom(&self.gl, &frame)?;
+        self.planets.compose_bloom(&self.gl, &frame, self.screen_target)?;
         fire(UniverseDrawPhase::End, self, scene)?;
         self.planets.begin_projections(&self.gl);
         self.render_planet_projections(scene)?;
@@ -731,7 +785,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
     ) -> Result<(), Box<dyn Error>> {
         let steps: Vec<RenderStep<'_, std::convert::Infallible>> = list.commands.iter()
             .enumerate().map(|(index, command)| RenderStep::command(index, command)).collect();
-        self.draw_steps(steps, width, height, fog, pixel_size, None,
+        self.draw_steps(steps, width, height, fog, pixel_size, None, None,
             |renderer, stage, _, extent| match stage {
                 RenderStage::Request(value) => match value {},
                 RenderStage::Lights { target } => { renderer.composite_prepared_light(extent, target); Ok(()) },
@@ -755,6 +809,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             time: blocks.world.time,
             ui_scale: blocks.ui_scale,
         });
+        let bloom = blocks.settings.get_bool_or("bloom", true).then_some(GameBloomSettings {
+            intensity: blocks.settings.get_int_or("bloomintensity", 6) as f32 / 4.0 + 1.0,
+            blur_passes: blocks.settings.get_int_or("bloomblur", 1),
+        });
+        self.sync_game_bloom(bloom.is_some())?;
         let underwater = &mut list.underwater_draw;
         let mut steps: Vec<RenderStep<'_, &WorldDrawRequest>> = list.commands.iter()
             .enumerate().map(|(index, command)| RenderStep::command(index, command)).collect();
@@ -764,7 +823,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             request_order: Some(order),
             operation: RenderOperation::World(request),
         }));
-        self.draw_steps(steps, width, height, fog, pixel_size, shields,
+        self.draw_steps(steps, width, height, fog, pixel_size, shields, bloom,
             |renderer, stage, outer, extent| {
                 let request = match stage {
                     RenderStage::Lights { target } => {
@@ -823,6 +882,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         )>,
         pixel_size: Option<[u32; 2]>,
         shields: Option<shield_gpu::ShieldFrame>,
+        bloom: Option<GameBloomSettings>,
         mut world_request: impl FnMut(&mut Self, RenderStage<T>, Option<&Mat>, [u32; 2]) -> Result<(), Box<dyn Error>>,
     ) -> Result<(), Box<dyn Error>> {
         let mut performance_ui = false;
@@ -830,9 +890,9 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         let result = (|| {
         self.building_caches.collect();
         if let Some((frame, _)) = fog {
-            self.fog.prepare(&self.gl, frame)?;
+            self.fog.prepare(&self.gl, frame, self.screen_target)?;
         }
-        let mut target = None;
+        let mut target = self.screen_target;
         let mut extent = [width, height];
         let pixel_transform = pixel_size.map(|[w, h]| Mat::from_values([
             w as f32 / width as f32, 0.0, 0.0,
@@ -863,10 +923,22 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             );
         }
         self.clips.clear();
+        // Renderer.draw registers these callbacks even if the enclosed layer
+        // range happens to be empty. They precede equal-Z entity submissions.
+        if bloom.is_some() {
+            steps.push(RenderStep::post_process(PostProcessBoundary::BloomCapture));
+            steps.push(RenderStep::post_process(PostProcessBoundary::BloomComposite));
+        }
+        if shields.is_some() {
+            steps.push(RenderStep::post_process(PostProcessBoundary::BuildBeamCapture));
+            steps.push(RenderStep::post_process(PostProcessBoundary::BuildBeamComposite));
+        }
         // Requests occupy their original submission positions before the
         // primitive at command_index. Preserve same-Z request and primitive
         // ordering without mutating the source indices after one draw.
         steps.sort_by(|a, b| a.z.total_cmp(&b.z)
+            .then_with(|| matches!(&b.operation, RenderOperation::PostProcess(_))
+                .cmp(&matches!(&a.operation, RenderOperation::PostProcess(_))))
             .then_with(|| a.command_index.cmp(&b.command_index))
             .then_with(|| match (a.request_order, b.request_order) {
                 (Some(a), Some(b)) => a.cmp(&b),
@@ -880,6 +952,10 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         let mut sprite_run = None;
         let mut sprite_vertices = Vec::new();
         let mut shield_active = false;
+        let mut beam_active = false;
+        let mut bloom_active = false;
+        let mut bloom_extent = [width, height];
+        let mut bloom_transform = None;
         for step in steps {
             // Draw.drawRange(Layer.shields, 1): combine every shield into one
             // mask before applying the original ripples, outline and alpha.
@@ -895,7 +971,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 {
                     self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
                     self.shields.begin(&self.gl, [width, height])?;
-                    self.shield_alpha_blending = true;
+                    self.effect_mask_alpha_blending = true;
                     shield_active = true;
                     unsafe {
                         self.gl.use_program(Some(self.program));
@@ -924,9 +1000,9 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             // the full-resolution UI. Fog/light must remain inside the same FBO.
             if !pixel_finished && step.z >= mindustry::graphics::Layer::END {
                 self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
-                self.pixelator.end(&self.gl, [width, height]);
+                self.pixelator.end(&self.gl, [width, height], self.screen_target);
                 extent = [width, height];
-                target = None;
+                target = self.screen_target;
                 pixel_finished = true;
                 unsafe {
                     self.gl.use_program(Some(self.program));
@@ -934,10 +1010,16 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                     self.gl.uniform_2_f32(Some(&self.viewport), width as f32, height as f32);
                 }
             }
-            // effectBuffer has full graphics dimensions even when its parent
-            // is Pixelator. The stored screen projection already matches it.
-            let outer = if pixel_finished || shield_active { None } else { pixel_transform.as_ref() };
-            let draw_extent = if shield_active { [width, height] } else { extent };
+            // effectBuffer keeps full graphics dimensions inside Pixelator.
+            // Bloom likewise has its own full-size capture; its original resize
+            // updates only when quarter-size dimensions change, hence the
+            // explicit projection for the actual retained capture extent.
+            let outer = if bloom_active { bloom_transform.as_ref() }
+                else if pixel_finished || shield_active || beam_active { None }
+                else { pixel_transform.as_ref() };
+            let draw_extent = if bloom_active { bloom_extent }
+                else if shield_active || beam_active { [width, height] }
+                else { extent };
             // UI.draw follows Renderer.draw in the original loop. This backend
             // submits both in one stream; switch timing without splitting a run.
             if !performance_ui && step.z > mindustry::graphics::Layer::MAX {
@@ -946,6 +1028,43 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 performance_ui = true;
             }
             match step.operation {
+                RenderOperation::PostProcess(boundary) => {
+                    self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
+                    match boundary {
+                        PostProcessBoundary::BloomCapture => {
+                            let gpu = self.game_bloom.as_mut().unwrap();
+                            gpu.begin(&self.gl, [width, height])?;
+                            bloom_extent = gpu.capture_size();
+                            bloom_transform = Some(Mat::from_values([
+                                bloom_extent[0] as f32 / width as f32, 0.0, 0.0,
+                                0.0, bloom_extent[1] as f32 / height as f32, 0.0,
+                                0.0, 0.0, 1.0,
+                            ]));
+                            bloom_active = true;
+                            self.restore_post_process_state(bloom_extent);
+                        }
+                        PostProcessBoundary::BloomComposite => {
+                            let settings = bloom.unwrap();
+                            self.game_bloom.as_ref().unwrap().composite(&self.gl,
+                                settings.intensity, settings.blur_passes, target, extent)?;
+                            bloom_active = false;
+                            self.restore_post_process_state(extent);
+                        }
+                        PostProcessBoundary::BuildBeamCapture => {
+                            self.shields.begin(&self.gl, [width, height])?;
+                            self.effect_mask_alpha_blending = true;
+                            beam_active = true;
+                            self.restore_post_process_state([width, height]);
+                        }
+                        PostProcessBoundary::BuildBeamComposite => {
+                            self.build_beam.composite(&self.gl, shields.unwrap(),
+                                self.shields.texture(), target, extent);
+                            self.effect_mask_alpha_blending = false;
+                            beam_active = false;
+                            self.restore_post_process_state(extent);
+                        }
+                    }
+                }
                 RenderOperation::Command(command) => {
                     if let Primitive::Sprite { region, center, size, origin, rotation } = &command.primitive {
                         let (points, uv, texture) = self.sprite_geometry(region, *center, *size, *origin, *rotation)?;
@@ -981,7 +1100,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             }
         }
         if !pixel_finished {
-            self.pixelator.end(&self.gl, [width, height]);
+            self.pixelator.end(&self.gl, [width, height], self.screen_target);
         }
         Ok(())
         })();
@@ -992,12 +1111,29 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         }
         result
     }
+    fn sync_game_bloom(&mut self, enabled: bool) -> Result<(), Box<dyn Error>> {
+        if enabled {
+            if self.game_bloom.is_none() {
+                self.game_bloom = Some(game_bloom_gpu::GameBloomGpu::new(&self.gl, &self.bloom_sources)?);
+            }
+        } else if let Some(bloom) = self.game_bloom.take() {
+            bloom.dispose(&self.gl);
+        }
+        Ok(())
+    }
+    fn restore_post_process_state(&self, extent: [u32; 2]) {
+        unsafe {
+            self.gl.use_program(Some(self.program));
+            self.gl.bind_vertex_array(Some(self.vao));
+            self.gl.uniform_2_f32(Some(&self.viewport), extent[0] as f32, extent[1] as f32);
+        }
+    }
     fn composite_shields(
         &mut self, frame: shield_gpu::ShieldFrame,
         target: Option<glow::Framebuffer>, extent: [u32; 2],
     ) {
         self.shields.composite(&self.gl, frame, target, extent);
-        self.shield_alpha_blending = false;
+        self.effect_mask_alpha_blending = false;
         unsafe {
             self.gl.use_program(Some(self.program));
             self.gl.bind_vertex_array(Some(self.vao));
@@ -1045,7 +1181,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             for command in &list.commands {
                 self.command(command)?;
             }
-            self.light.finish(&self.gl, width, height);
+            self.light.finish(&self.gl, width, height, self.screen_target);
         }
         Ok(())
     }
@@ -1543,8 +1679,25 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         let mut original = mindustry::graphics::unit_icons::RgbaImage::new(texture.width, texture.height);
         unsafe {
             self.gl.bind_texture(glow::TEXTURE_2D, texture.binding());
-            self.gl.get_tex_image(glow::TEXTURE_2D, 0, glow::RGBA, glow::UNSIGNED_BYTE,
-                glow::PixelPackData::Slice(Some(&mut original.pixels)));
+            if self.gl.version().is_embedded {
+                let read_framebuffer = self.gl.get_parameter_framebuffer(glow::READ_FRAMEBUFFER_BINDING);
+                let draw_framebuffer = self.gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
+                let framebuffer = self.gl.create_framebuffer()?;
+                self.gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(framebuffer));
+                self.gl.framebuffer_texture_2d(glow::READ_FRAMEBUFFER, glow::COLOR_ATTACHMENT0,
+                    glow::TEXTURE_2D, texture.binding(), 0);
+                self.gl.read_buffer(glow::COLOR_ATTACHMENT0);
+                // Preserve texture row order; screenshot Y inversion does not apply.
+                self.gl.read_pixels(0, 0, texture.width as i32, texture.height as i32,
+                    glow::RGBA, glow::UNSIGNED_BYTE,
+                    glow::PixelPackData::Slice(Some(&mut original.pixels)));
+                self.gl.bind_framebuffer(glow::READ_FRAMEBUFFER, read_framebuffer);
+                self.gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, draw_framebuffer);
+                self.gl.delete_framebuffer(framebuffer);
+            } else {
+                self.gl.get_tex_image(glow::TEXTURE_2D, 0, glow::RGBA, glow::UNSIGNED_BYTE,
+                    glow::PixelPackData::Slice(Some(&mut original.pixels)));
+            }
         }
         let mut pixels = mindustry::graphics::unit_icons::RgbaImage::new(page.image.width, page.image.height);
         pixels.draw_region(&original, position[0] as i32, position[1] as i32,
@@ -1882,7 +2035,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             match blend {
                 BlendMode::Normal => {
                     self.gl.enable(glow::BLEND);
-                    if self.floor_alpha_blending || self.shield_alpha_blending {
+                    if self.floor_alpha_blending || self.effect_mask_alpha_blending {
                         self.gl.blend_func_separate(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA,
                             glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
                     } else {
@@ -1891,7 +2044,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 }
                 BlendMode::Additive => {
                     self.gl.enable(glow::BLEND);
-                    if self.floor_alpha_blending || self.shield_alpha_blending {
+                    if self.floor_alpha_blending || self.effect_mask_alpha_blending {
                         self.gl.blend_func_separate(glow::SRC_ALPHA, glow::ONE,
                             glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
                     } else {
@@ -2635,6 +2788,8 @@ impl Drop for Renderer {
         self.light.dispose(&self.gl);
         self.pixelator.dispose(&self.gl);
         self.shields.dispose(&self.gl);
+        self.build_beam.dispose(&self.gl);
+        if let Some(bloom) = &self.game_bloom { bloom.dispose(&self.gl); }
         self.environment.dispose(&self.gl);
         self.floor_surface.dispose(&self.gl);
         self.construction.dispose(&self.gl);
@@ -2671,11 +2826,13 @@ impl Drop for Renderer {
 unsafe fn shader(
     gl: &glow::Context,
     kind: u32,
+    precision: crate::shader_dialect::InlinePrecision,
     source: &str,
 ) -> Result<glow::Shader, Box<dyn Error>> {
     unsafe {
         let shader = gl.create_shader(kind)?;
-        gl.shader_source(shader, source);
+        let source = crate::shader_dialect::inline_source(gl, kind, source, precision);
+        gl.shader_source(shader, &source);
         gl.compile_shader(shader);
         if !gl.get_shader_compile_status(shader) {
             return Err(gl.get_shader_info_log(shader).into());

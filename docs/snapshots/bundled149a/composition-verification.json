@@ -1,0 +1,93 @@
+{
+  "verified_utc": "2026-12-08T06:17:01.699642+00:00",
+  "snapshot": "diagnostic149a",
+  "display_version": "release build 160 (Rust port)",
+  "executable_sha256": "6c76761a55c173e22983ee4b292c3d55a06f2c3bc527e11b2930f68da7e74853",
+  "embedded_game_sha256": "8aed73b07139664ac16d9617b48d300795020e43b2b01e76917ee44954353aa0",
+  "source_manifest_sha256": "9313026477e047c53bcec00079e1c06ad26a29d0ba39e5961e7d52c5f576f279",
+  "source_file_count": 1973,
+  "game_build_scope": "149a workspace check, desktop build and server build all succeeded.",
+  "source_zip_sha256": "dde0d8a07749a86410e7d57f4805f6656189e921f6ecc0c0cf3e97e0b96d0f0a",
+  "source_zip_entries_reread_verified": 2049,
+  "embedded_files_verified": 2926,
+  "unchanged_bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "only_changed_generated_constants": [
+    "BUNDLE_ID",
+    "GAME_SHA256"
+  ],
+  "assets_same_paths_lengths_and_hashes": true,
+  "asset_files_compared": 2881,
+  "official_asset_files_verified": 2874,
+  "root_artifact": "target/verification/delivery149a/root-artifact-149a.prepared.json",
+  "root_artifact_sha256": "8b3159c1e7165aa6f70d3f60679e3f7abec7f79e08891795f37b183584fe678c",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native149a-acceptance.json",
+    "sha256": "4dddb3d0dee7a48d712447da1c49cdbb06a8891eea2212e845572ec31f7cce84"
+  },
+  "verified": [
+    "149a real desktop menu/world/planet/return/console normalized input chain and natural exit0",
+    "149a Sound native reference identity, registry roundtrip, Message click/Switch none defaults, assignment and restoration through real console",
+    "141b shared Loadout caret selection and canonical reopen132, retained source unchanged thereafter",
+    "148a real DesktopSurface startup and rendered world/planet return"
+  ],
+  "scope_limits": [
+    "Full original game and UI port remains incomplete",
+    "No direct visual fidelity assertion: image output unavailable; retained OCR/pixel evidence scoped",
+    "No audible UI-bus/spatial sound verification",
+    "No real mobile hosts, GLES device, resize or surface reattachment runtime acceptance",
+    "Previous140 screenshot overwrite recorded; historical images not reused as proof",
+    "149a excludes later nullable sound and lifecycle changes; no performance optimization"
+  ],
+  "historical_supplements": {
+    "historical-visual-supplement122.json": {
+      "record": "target/verification/root-visual-supplement122.json",
+      "sha256": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b"
+    },
+    "historical-visual-supplement123.json": {
+      "record": "target/verification/root-visual-supplement123.json",
+      "sha256": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4"
+    },
+    "historical-game-native-acceptance123g.json": {
+      "record": "target/verification/root-native123g-acceptance.json",
+      "sha256": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b"
+    },
+    "historical-game-native-acceptance124b.json": {
+      "record": "target/verification/root-native124b-acceptance.json",
+      "sha256": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495"
+    },
+    "historical-game-native-acceptance125d.json": {
+      "record": "target/verification/root-native125d-acceptance.json",
+      "sha256": "b83c111b71a127608659bd2b6f6e77f07427149f71acb3c064c6816a6fbbfb5e"
+    },
+    "historical-game-native-acceptance125e.json": {
+      "record": "target/verification/root-native125e-acceptance.json",
+      "sha256": "9db0993b60b93a2ea928995cfe3af78619ac57e0af39d5a12fa7b8200c209ae2"
+    }
+  },
+  "vendored_boa_gc": {
+    "source_files_verified": 28,
+    "source_archive_prefix": "game/vendor/boa_gc-0.20.0/",
+    "license_expression": "Unlicense OR MIT",
+    "embedded_licenses": [
+      "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-MIT",
+      "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-UNLICENSE"
+    ],
+    "source_lock_sha256": "97d4a71e52c66935ceb4cf3129724e11c0076927dd2fe0467a0e2d51349bcd22",
+    "game_cargo_patch_and_lock_verified": true,
+    "license_review_sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933"
+  },
+  "current_wrapper_native_executions": 0,
+  "historical_bootstrap_native_acceptance": {
+    "record": "target/verification/bundled114c-native-acceptance.json",
+    "sha256": "f75d378cd181847f5e0b2ed8c994619310b788754da8030ae8cdd19c3b893173",
+    "not_relabelled_149a": true
+  },
+  "root_visual_approval": false,
+  "staging_only": true,
+  "user_cache_or_data_touched": false
+}
