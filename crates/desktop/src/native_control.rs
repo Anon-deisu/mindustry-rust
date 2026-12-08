@@ -141,7 +141,7 @@ impl crate::Application {
     pub(super) fn fire_native_control(&mut self, hosting: bool) -> io::Result<()> {
         let script_mouse_world = self.script_mouse_world();
         let script_tech_tree = std::cell::RefCell::new(&mut self.tech_tree);
-        let size = self.native.as_ref().unwrap().window.inner_size();
+        let size = self.native.as_ref().unwrap().surface.inner_size();
         let viewport = self.camera.view(size.width, size.height);
         self.native.as_mut().unwrap().renderer.with_marker_resources(|resources| {
         let declared_sounds = self.logic.declared_sounds.clone();

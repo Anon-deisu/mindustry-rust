@@ -112,6 +112,7 @@ impl LogicRuntime {
         value: &Object,
         world: &mut World,
         rules: &Rules,
+        playtesting: bool,
     ) -> Result<bool, AssembleError> {
         let base = &mut payload.build;
         let block = world.blocks.resolve(&base.block);
@@ -163,7 +164,7 @@ impl LogicRuntime {
                 LogicState::Processor(processor),
                 Object::String(tag),
             ) => {
-                if LogicBlock::accessible(block, rules)
+                if LogicBlock::accessible(block, rules, playtesting)
                     && block.privileged
                     && tag.encode_utf16().count() < LogicBlock::MAX_NAME_LENGTH
                 {
@@ -176,7 +177,7 @@ impl LogicRuntime {
                 LogicState::Processor(processor),
                 Object::Bytes(data),
             ) => {
-                if !LogicBlock::accessible(block, rules) {
+                if !LogicBlock::accessible(block, rules, playtesting) {
                     return Ok(true);
                 }
                 let (code, links) = read_compressed_links(world, base, &data.borrow());
@@ -201,7 +202,7 @@ impl LogicRuntime {
                 LogicState::Processor(processor),
                 Object::Integer(position),
             ) => {
-                if !LogicBlock::accessible(block, rules) {
+                if !LogicBlock::accessible(block, rules, playtesting) {
                     return Ok(true);
                 }
                 let target = world.build_at(*position);
@@ -290,6 +291,7 @@ impl LogicRuntime {
         value: &Object,
         world: &mut World,
         rules: &Rules,
+        playtesting: bool,
     ) -> Result<bool, AssembleError> {
         let base = &world.buildings[&id];
         let block = world.blocks.resolve(&base.block);
@@ -340,14 +342,14 @@ impl LogicRuntime {
                 Ok(true)
             }
             (ConfigKind::Processor, Object::Bytes(data)) => {
-                if LogicBlock::accessible(world.blocks.resolve(&reference), rules) {
+                if LogicBlock::accessible(world.blocks.resolve(&reference), rules, playtesting) {
                     configure_compressed(world, id, &data.borrow(), rules)?;
                 }
                 Ok(true)
             }
             (ConfigKind::Processor, Object::String(tag)) => {
                 let block = world.blocks.resolve(&reference);
-                if LogicBlock::accessible(block, rules) && block.privileged
+                if LogicBlock::accessible(block, rules, playtesting) && block.privileged
                     && tag.encode_utf16().count() < LogicBlock::MAX_NAME_LENGTH
                 {
                     let LogicState::Processor(processor) = world.processors.states.get_mut(&id).unwrap() else { unreachable!() };
@@ -356,7 +358,7 @@ impl LogicRuntime {
                 Ok(true)
             }
             (ConfigKind::Processor, Object::Integer(position)) => {
-                if LogicBlock::accessible(world.blocks.resolve(&reference), rules) {
+                if LogicBlock::accessible(world.blocks.resolve(&reference), rules, playtesting) {
                     configure_link(world, id, *position, rules);
                 }
                 Ok(true)

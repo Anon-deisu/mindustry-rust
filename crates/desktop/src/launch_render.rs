@@ -453,7 +453,7 @@ impl super::Application {
             return;
         };
         let native = self.native.as_ref().unwrap();
-        let size = native.window.inner_size();
+        let size = native.surface.inner_size();
         let camera = self.camera.view(size.width, size.height);
         let frame = AcceleratorLaunchFrame {
             land_time: renderer.land_time,

@@ -147,9 +147,9 @@ void main(){
             Ok([width, height])
         }
     }
-    pub fn finish(&self, gl: &glow::Context, screen_width: u32, screen_height: u32) {
+    pub fn finish(&self, gl: &glow::Context, screen_width: u32, screen_height: u32, target: Option<glow::Framebuffer>) {
         unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, target);
             gl.viewport(0, 0, screen_width as i32, screen_height as i32);
             gl.blend_equation_separate(glow::FUNC_ADD, glow::FUNC_ADD);
         }
@@ -207,7 +207,8 @@ unsafe fn program(
             (glow::FRAGMENT_SHADER, fragment),
         ] {
             let shader = gl.create_shader(kind)?;
-            gl.shader_source(shader, source);
+            let source = crate::shader_dialect::inline_source(gl, kind, source, crate::shader_dialect::InlinePrecision::Medium);
+            gl.shader_source(shader, &source);
             gl.compile_shader(shader);
             if !gl.get_shader_compile_status(shader) {
                 return Err(gl.get_shader_info_log(shader));

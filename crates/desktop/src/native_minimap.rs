@@ -46,7 +46,7 @@ pub(super) fn register_control_indicators(events:&SimulationEventBus,state:&Nati
 
 impl Application {
     fn minimap_screen(&self)->([f32;2],f32,[i32;2],[f32;2]) {
-        let window=&self.native.as_ref().unwrap().window;
+        let window=&self.native.as_ref().unwrap().surface;
         let size=window.inner_size();
         ([size.width as f32,size.height as f32],window.scale_factor() as f32*self.ui_scale,
             [self.logic.world.width(),self.logic.world.height()],

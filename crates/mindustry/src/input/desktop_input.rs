@@ -976,7 +976,7 @@ impl DesktopInput {
         if block.configurable && interactable {
             consumed = true;
             if !config.is_shown() || config.on_configure_build_tapped(world, id, context) {
-                config.show_config(world, id, unlocks, context);
+                config.show_config_tapped(world, id, unlocks, context);
             }
         } else if !config.has_config_mouse(pointer) {
             if config.is_shown() && config.on_configure_build_tapped(world, id, context) {

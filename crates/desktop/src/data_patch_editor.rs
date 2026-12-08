@@ -100,7 +100,7 @@ impl super::Application {
         let script_tech_tree = std::cell::RefCell::new(&mut self.tech_tree);
         let console_shown = self.ui.console.shown();
         let native = self.native.as_mut().unwrap();
-        let size = native.window.inner_size();
+        let size = native.surface.inner_size();
         let viewport = self.camera.view(size.width, size.height);
         native.renderer.with_marker_resources(|resources| {
         let data = self.logic.state.data.clone();

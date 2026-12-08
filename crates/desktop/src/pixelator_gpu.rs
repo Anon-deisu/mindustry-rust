@@ -19,7 +19,7 @@ impl PixelatorGpu {
             let program = gl.create_program()?;
             let vertex = super::shader(
                 gl,
-                glow::VERTEX_SHADER,
+                glow::VERTEX_SHADER, crate::shader_dialect::InlinePrecision::Medium,
                 r#"#version 330 core
 layout(location=0) in vec2 position;
 layout(location=1) in vec2 texture_coordinates;
@@ -29,7 +29,7 @@ void main(){gl_Position=vec4(position,0.0,1.0);uv=texture_coordinates;}
             )?;
             let fragment = super::shader(
                 gl,
-                glow::FRAGMENT_SHADER,
+                glow::FRAGMENT_SHADER, crate::shader_dialect::InlinePrecision::Medium,
                 r#"#version 330 core
 uniform sampler2D image;
 in vec2 uv;
@@ -122,9 +122,9 @@ void main(){out_color=texture(image,uv);}
         Ok(())
     }
 
-    pub(super) fn end(&self, gl: &glow::Context, screen: [u32; 2]) {
+    pub(super) fn end(&self, gl: &glow::Context, screen: [u32; 2], target: Option<glow::Framebuffer>) {
         unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, target);
             gl.viewport(0, 0, screen[0] as i32, screen[1] as i32);
             gl.disable(glow::SCISSOR_TEST);
             // Pixelator.register uses Blending.disabled and the screenspace

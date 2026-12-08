@@ -426,7 +426,7 @@ impl DesktopClientContext<'_> {
         logic: &mut Logic,
         net: &mut Net,
     ) -> io::Result<()> {
-        let size = self.native.as_deref().unwrap().window.inner_size();
+        let size = self.native.as_deref().unwrap().surface.inner_size();
         let viewport = self.camera.view(size.width, size.height);
         self.native.as_deref_mut().unwrap().renderer.with_marker_resources(|resources| {
         let declared_sounds = logic.declared_sounds.clone();
@@ -577,7 +577,7 @@ impl DesktopClientContext<'_> {
         input: &mut dyn io::Read,
     ) -> io::Result<()> {
         let linear = self.ui.settings.settings.get_bool("linear");
-        let size = self.native.as_deref().unwrap().window.inner_size();
+        let size = self.native.as_deref().unwrap().surface.inner_size();
         let native = self.native.as_deref_mut().unwrap();
         let mut runtime = NativeAssetRuntime {
             system_language: self.ui.system_locale.split('_').next().unwrap(),
@@ -644,7 +644,7 @@ impl DesktopClientContext<'_> {
         net: &mut Net,
     ) -> io::Result<()> {
         let linear = self.ui.settings.settings.get_bool("linear");
-        let size = self.native.as_deref().unwrap().window.inner_size();
+        let size = self.native.as_deref().unwrap().surface.inner_size();
         let viewport = self.camera.view(size.width, size.height);
         let mut camera_position = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
         let native = self.native.as_deref_mut().unwrap();
@@ -852,7 +852,7 @@ impl DesktopClientContext<'_> {
             &mut mindustry::input::InputHandler,
         ) -> io::Result<T>,
     ) -> io::Result<T> {
-        let size = self.native.as_deref().unwrap().window.inner_size();
+        let size = self.native.as_deref().unwrap().surface.inner_size();
         let viewport = self.camera.view(size.width, size.height);
         self.native.as_deref_mut().unwrap().renderer.with_marker_resources(|resources| {
         let declared_sounds = logic.declared_sounds.clone();
@@ -1174,7 +1174,7 @@ impl super::Application {
                         false,
                         &self.ui.system_locale,
                         |client, net, logic, settings| {
-                            let size = self.native.as_ref().unwrap().window.inner_size();
+                            let size = self.native.as_ref().unwrap().surface.inner_size();
                             let viewport = self.camera.view(size.width, size.height);
                             self.native.as_mut().unwrap().renderer.with_marker_resources(|resources| {
                             let declared_sounds = logic.declared_sounds.clone();
@@ -1353,7 +1353,7 @@ impl super::Application {
         self.with_simulation(|logic, services| {
             NetServer::update_snapshots(logic, services, fps, Some((local_player, &plans)))
         })?;
-        let size = self.native.as_ref().unwrap().window.inner_size();
+        let size = self.native.as_ref().unwrap().surface.inner_size();
         self.net_client.sync(
             &mut self.net,
             &mut self.logic,
@@ -1877,7 +1877,7 @@ impl super::Application {
 
     fn receive_chat_message(&mut self, actor: EntityId, message: Option<&str>) -> io::Result<()> {
         let script_mouse_world = self.script_mouse_world();
-        let size = self.native.as_ref().unwrap().window.inner_size();
+        let size = self.native.as_ref().unwrap().surface.inner_size();
         let viewport = self.camera.view(size.width, size.height);
         self.native.as_mut().unwrap().renderer.with_marker_resources(|resources| {
         let mut context = DesktopServerChatContext {

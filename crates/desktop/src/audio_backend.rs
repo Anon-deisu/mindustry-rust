@@ -1268,6 +1268,15 @@ impl NativeAudio {
         }
     }
 
+    /// Sound.at(x, y, 1, 1, control.sound.uiBus): retain spatial attenuation,
+    /// panning, frame limiting and RandomSound selection on the explicit UI bus.
+    pub(crate) fn play_ui_at(&mut self, name: &str, x: f32, y: f32) -> i32 {
+        let sound = self.sound_id(name);
+        let volume = self.calc_volume(sound, x, y);
+        if volume < 0.005 { return -1; }
+        self.play_sound_on_bus(sound, volume, 1.0, self.calc_pan(sound, x, y), false, true, true)
+    }
+
     pub fn play_ui(&mut self, name: &str) -> i32 {
         self.play_sound(self.sound_id(name), self.sfx_volume, 1.0, 0.0, false, true)
     }

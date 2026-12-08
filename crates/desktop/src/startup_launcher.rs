@@ -1,57 +1,10 @@
 // Source: core/src/mindustry/ClientLauncher.java and graphics/LoadRenderer.java
 // Loading is a main-thread future: original Rc/World/GL objects never cross a
 // worker boundary. Each await is an actual completed asset-task boundary.
-use crate::{Application, DesktopConfig, load_renderer_gpu::LoadRendererGpu};
+use crate::{client_surface::ClientSurface, load_renderer_gpu::LoadRendererGpu};
 use glow::HasContext;
-use glutin::{
-    config::{ConfigTemplateBuilder, GlConfig},
-    context::{ContextApi, ContextAttributesBuilder, GlProfile, PossiblyCurrentContext, Version},
-    display::GetGlDisplay,
-    prelude::*,
-    surface::{Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface},
-};
-use glutin_winit::DisplayBuilder;
 use mindustry::{core::Version as GameVersion, graphics::load_renderer::{LoadInput, LoadedAsset, LoadMetrics, LoadPlatform, LoadRenderer}};
-use raw_window_handle::HasWindowHandle;
-use std::{cell::Cell, error::Error, ffi::CString, future::Future, num::NonZeroU32, path::Path, pin::Pin, rc::Rc, task::{Context, Poll, Waker}, time::{Duration, Instant}};
-use winit::{application::ApplicationHandler, dpi::LogicalSize, event::WindowEvent, event_loop::{ActiveEventLoop, ControlFlow}, window::{Icon, Window, WindowId}};
-
-pub(super) struct NativeDisplay {
-    pub context: Rc<PossiblyCurrentContext>,
-    pub surface: Rc<Surface<WindowSurface>>,
-    pub window: Rc<Window>,
-}
-impl NativeDisplay {
-    fn create(config: &DesktopConfig, event_loop: &ActiveEventLoop) -> Result<(Rc<Self>, Rc<glow::Context>), Box<dyn Error>> {
-        let icon = image::open(config.assets.join("icons/icon.png"))?.into_rgba8();
-        let icon = Icon::from_rgba(icon.as_raw().clone(), icon.width(), icon.height())?;
-        let attributes = Window::default_attributes().with_title("Mindustry")
-            .with_inner_size(LogicalSize::new(config.width, config.height))
-            .with_maximized(config.maximized).with_visible(config.visible).with_window_icon(Some(icon));
-        let mut template = ConfigTemplateBuilder::new().with_alpha_size(8);
-        if config.samples != 0 { template = template.with_multisampling(config.samples); }
-        let (window, gl_config) = DisplayBuilder::new().with_window_attributes(Some(attributes))
-            .build(event_loop, template, |configs| configs.max_by_key(|c| c.num_samples()).expect("OpenGL configuration"))?;
-        let window = window.expect("DisplayBuilder was given window attributes");
-        let raw = window.window_handle()?.as_raw();
-        let display = gl_config.display();
-        let attributes = ContextAttributesBuilder::new()
-            .with_profile(if config.core_profile { GlProfile::Core } else { GlProfile::Compatibility })
-            .with_context_api(ContextApi::OpenGl(Some(Version::new(config.gl.0, config.gl.1)))).build(Some(raw));
-        let context = unsafe { display.create_context(&gl_config, &attributes)? };
-        let size = window.inner_size();
-        let attributes = SurfaceAttributesBuilder::<WindowSurface>::new().build(raw, NonZeroU32::new(size.width).unwrap(), NonZeroU32::new(size.height).unwrap());
-        let surface = unsafe { display.create_window_surface(&gl_config, &attributes)? };
-        let context = context.make_current(&surface)?;
-        let gl = unsafe { glow::Context::from_loader_function(|name| display.get_proc_address(&CString::new(name).unwrap())) };
-        Ok((Rc::new(Self { context: Rc::new(context), surface: Rc::new(surface), window: Rc::new(window) }), Rc::new(gl)))
-    }
-    fn resize(&self, size: winit::dpi::PhysicalSize<u32>) {
-        if size.width != 0 && size.height != 0 {
-            self.surface.resize(&self.context, NonZeroU32::new(size.width).unwrap(), NonZeroU32::new(size.height).unwrap());
-        }
-    }
-}
+use std::{cell::Cell, error::Error, future::Future, path::Path, pin::Pin, rc::Rc, task::{Context, Poll}, time::{Duration, Instant}};
 
 // These are queued loadRun/Loadable equivalents, each completed only after its
 // real operation succeeds. There is no simulated time-based progress.
@@ -73,11 +26,20 @@ const TASKS: &[(&str, &str)] = &[
 ];
 const RENDERER_TASK: usize = 15;
 
-pub(super) struct StartupLoader {
+#[derive(Debug)]
+pub(crate) struct LoadingCancelled;
+impl std::fmt::Display for LoadingCancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Loading closed by user")
+    }
+}
+impl Error for LoadingCancelled {}
+
+pub(crate) struct StartupLoader {
     gpu: Option<LoadRendererGpu>,
     scene: LoadRenderer,
     pub gl: Rc<glow::Context>,
-    pub display: Rc<NativeDisplay>,
+    pub display: Rc<dyn ClientSurface>,
     tasks: &'static [(&'static str, &'static str)],
     current: Option<usize>,
     completed: usize,
@@ -93,22 +55,22 @@ pub(super) struct StartupLoader {
     gles: bool,
     gl_major: i32,
     gl_minor: i32,
-    began: Instant,
+    pub(crate) began: Instant,
     last_render: Option<Instant>,
     next_frame: Rc<Cell<Instant>>,
     cancelled: Rc<Cell<bool>>,
     assets: std::path::PathBuf,
     tech_scale: Option<f32>,
-    application_ready: bool,
-    capture_loading: Option<std::path::PathBuf>,
+    pub(crate) application_ready: bool,
+    pub(crate) capture_loading: Option<std::path::PathBuf>,
 }
 impl StartupLoader {
-    fn new(display: Rc<NativeDisplay>, gl: Rc<glow::Context>, assets: &Path, native_only: bool, next_frame: Rc<Cell<Instant>>, cancelled: Rc<Cell<bool>>) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn new(display: Rc<dyn ClientSurface>, gl: Rc<glow::Context>, assets: &Path, native_only: bool, next_frame: Rc<Cell<Instant>>, cancelled: Rc<Cell<bool>>) -> Result<Self, Box<dyn Error>> {
         let version = GameVersion::current();
         let gl_version = gl.version();
         let (gles, gl_major, gl_minor) = (gl_version.is_embedded, gl_version.major as i32, gl_version.minor as i32);
         Ok(Self {
-            gpu: Some(LoadRendererGpu::new(&gl, assets)?), scene: LoadRenderer::new(),
+            gpu: Some(LoadRendererGpu::new_with_target(&gl, assets, display.screen_target())?), scene: LoadRenderer::new(),
             gl, display, tasks: if native_only { &TASKS[RENDERER_TASK..] } else { TASKS },
             current: None, completed: 0, ui_scale: 1.0, fps_cap: 120, settings_keys: 0,
             mods_count: None, save_slots: None,
@@ -146,19 +108,19 @@ impl StartupLoader {
     }
     pub fn preferences(&mut self, scale: f32, fps_cap: i32, settings_keys: usize, vsync: bool) -> Result<(), Box<dyn Error>> {
         self.ui_scale = scale; self.fps_cap = fps_cap; self.settings_keys = settings_keys;
-        self.display.surface.set_swap_interval(&self.display.context, if vsync { SwapInterval::Wait(NonZeroU32::new(1).unwrap()) } else { SwapInterval::DontWait })?;
+        self.display.set_vsync(vsync)?;
         Ok(())
     }
     pub fn load_tech(&mut self, assets: &Path) -> Result<(), Box<dyn Error>> {
-        let scale = self.display.window.scale_factor() as f32 * self.ui_scale;
+        let scale = self.display.scale_factor() as f32 * self.ui_scale;
         self.gpu.as_mut().unwrap().load_tech(&self.gl, assets, scale)?;
         self.tech_scale = Some(scale);
         Ok(())
     }
     fn render(&mut self) -> Result<(), Box<dyn Error>> {
-        let size = self.display.window.inner_size();
+        let size = self.display.inner_size();
         if size.width == 0 || size.height == 0 { return Ok(()); }
-        let scale = self.display.window.scale_factor() as f32 * self.ui_scale;
+        let scale = self.display.scale_factor() as f32 * self.ui_scale;
         if self.tech_scale.is_some_and(|loaded| loaded != scale) {
             self.gpu.as_mut().unwrap().load_tech(&self.gl, &self.assets, scale)?;
             self.tech_scale = Some(scale);
@@ -174,7 +136,7 @@ impl StartupLoader {
         };
         let gpu = self.gpu.as_ref().unwrap();
         let input = LoadInput {
-            size: [size.width, size.height], ui_scale: self.display.window.scale_factor() as f32 * self.ui_scale,
+            size: [size.width, size.height], ui_scale: self.display.scale_factor() as f32 * self.ui_scale,
             now_millis: self.began.elapsed().as_millis() as i64, assets_ready: true,
             loaded_count: self.completed, loaded_assets: &loaded,
             progress: self.completed as f32 / self.tasks.len() as f32,
@@ -182,12 +144,13 @@ impl StartupLoader {
             metrics, render_stencil: gpu.render_stencil(), tech_font: gpu.tech_metrics(),
         };
         let frame = self.scene.draw(&input);
+        self.gpu.as_mut().unwrap().set_screen_target(self.display.screen_target());
         self.gpu.as_mut().unwrap().render(&self.gl, &frame)?;
         // Observe only this real completed GPU draw, before its buffer swap.
         if let Some(directory) = &self.capture_loading {
             self.capture_frame(directory, [size.width, size.height])?;
         }
-        self.display.surface.swap_buffers(&self.display.context)?;
+        self.display.present()?;
         self.last_render = Some(Instant::now());
         self.next_frame.set(if self.fps_cap > 0 && self.fps_cap <= 240 { Instant::now() + Duration::from_secs_f64(1.0 / self.fps_cap as f64) } else { Instant::now() });
         Ok(())
@@ -238,7 +201,7 @@ impl StartupLoader {
 }}
 "#, completed = self.completed, remaining = self.tasks.len() - self.completed,
             total = self.tasks.len(), width = size[0], height = size[1],
-            scale_factor = self.display.window.scale_factor(), ui_scale = self.ui_scale,
+            scale_factor = self.display.scale_factor(), ui_scale = self.ui_scale,
             elapsed_ms = self.began.elapsed().as_millis());
         std::fs::write(&metadata_path, metadata)?;
         eprintln!("[LoadingCapture] stage_index={stage_index} stage={stage_name} completed={}/{} image={} metadata={}",
@@ -280,123 +243,68 @@ fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> {
 #[cfg(not(windows))]
 fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> { Ok(None) }
 
-#[derive(Debug)]
-struct LoadingCancelled;
-impl std::fmt::Display for LoadingCancelled { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Loading closed by user") } }
-impl Error for LoadingCancelled {}
-struct LoadFailure { error: Box<dyn Error>, application: Option<Box<Application>> }
-type LoadFuture = Pin<Box<dyn Future<Output = Result<Box<Application>, LoadFailure>>>>;
-struct Loading { future: LoadFuture, display: Rc<NativeDisplay>, next_frame: Rc<Cell<Instant>>, visible: bool, cancelled: Rc<Cell<bool>> }
+
+
+// The desktop adapter owns WindowId and the concrete native window; the retained
+// client and loading future only own the common current-surface operations.
 pub(super) struct ClientLauncher {
-    config: Option<DesktopConfig>,
-    loading: Option<Loading>,
-    application: Option<Box<Application>>,
-    error: Option<String>,
+    runtime: crate::client_runtime::ClientRuntime,
+    desktop: Option<std::rc::Rc<crate::desktop_surface::DesktopSurface>>,
 }
 impl ClientLauncher {
-    pub fn new(config: DesktopConfig) -> Self { Self { config: Some(config), loading: None, application: None, error: None } }
-    fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
-        if self.loading.is_some() { return Ok(()); }
-        let config = if let Some(app) = &self.application { &app.config } else { self.config.as_ref().unwrap() };
-        let (display, gl) = NativeDisplay::create(config, event_loop)?;
-        let visible = config.visible;
-        let next_frame = Rc::new(Cell::new(Instant::now()));
-        let cancelled = Rc::new(Cell::new(false));
-        let mut loader = StartupLoader::new(display.clone(), gl, &config.assets, self.application.is_some(), next_frame.clone(), cancelled.clone())?;
-        // Capture only the initial startup, not subsequent native resumes.
-        if self.application.is_none() { loader.capture_loading = config.capture_loading.clone(); }
-        let existing = self.application.take();
-        let first_launch = existing.is_none();
-        let config = self.config.take();
-        let future = Box::pin(async move {
-            let mut app = match existing {
-                Some(app) => {
-                    if let Err(error) = loader.preferences(app.ui_scale, app.fps_cap, app.ui.settings.settings.key_size(), app.ui.settings.settings.get_bool("vsync")) {
-                        return Err(LoadFailure { error, application: Some(app) });
-                    }
-                    loader.mods_count = Some(app.mods.mods.len());
-                    loader.save_slots = Some(app.saves.get_save_slots().len());
-                    if let Err(error) = loader.load_tech(&app.config.assets) { return Err(LoadFailure { error, application: Some(app) }); }
-                    app
-                },
-                None => Application::new(config.unwrap(), &mut loader).await
-                    .map_err(|error| LoadFailure { error, application: None })?,
-            };
-            loader.application_ready = true;
-            if let Err(error) = app.create_window(&mut loader).await { return Err(LoadFailure { error, application: Some(app) }); }
-            if let Err(error) = loader.finish() { return Err(LoadFailure { error, application: Some(app) }); }
-            if first_launch {
-                if let Err(error) = app.fire_client_load() {
-                    return Err(LoadFailure { error: error.into(), application: Some(app) });
-                }
-            }
-            eprintln!("Total time to load: {}ms", loader.began.elapsed().as_millis());
-            // Final current dimensions, after the final loading await. The same
-            // surface may have resized at map-previews or launch checkpoints.
-            let native = app.native.as_ref().unwrap();
-            let size = native.window.inner_size();
-            app.ui.resize(size.width as f32, size.height as f32, native.window.scale_factor() as f32 * app.ui_scale);
-            app.last_frame = Instant::now();
-            app.next_frame = Instant::now();
-            Ok(app)
-        });
-        self.loading = Some(Loading { future, display, next_frame, visible, cancelled });
+    pub fn new(config: crate::desktop_launcher::DesktopConfig) -> Self {
+        Self { runtime: crate::client_runtime::ClientRuntime::new(config), desktop: None }
+    }
+    fn start(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) -> Result<(), Box<dyn Error>> {
+        if self.runtime.loading.is_some() { return Ok(()); }
+        let (desktop, gl) = crate::desktop_surface::DesktopSurface::create(self.runtime.config(), event_loop)?;
+        self.runtime.attach_surface(desktop.clone(), gl)?;
+        self.desktop = Some(desktop);
         Ok(())
     }
-    fn advance(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(loading) = &mut self.loading else { return; };
-        let mut context = Context::from_waker(Waker::noop());
-        match loading.future.as_mut().poll(&mut context) {
-            Poll::Pending => {},
-            Poll::Ready(Ok(application)) => { self.application = Some(application); self.loading = None; },
-            Poll::Ready(Err(failure)) => {
-                let cancelled = failure.error.is::<LoadingCancelled>();
-                let error = failure.error.to_string();
-                self.application = failure.application;
-                if !cancelled {
-                    if let Some(app) = &mut self.application { app.error = Some(error.clone()); }
-                    self.error = Some(error);
-                }
-                self.loading = None;
-                event_loop.exit();
-            },
+    fn advance(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        if self.runtime.poll_loading() == crate::client_runtime::ClientOutcome::Exit { event_loop.exit(); }
+    }
+    pub fn result(&mut self) -> Result<(), Box<dyn Error>> { self.runtime.result() }
+}
+impl winit::application::ApplicationHandler for ClientLauncher {
+    fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        if self.runtime.application.as_ref().is_some_and(|app| app.native.is_some()) { return; }
+        if let Err(error) = self.start(event_loop) { self.runtime.error = Some(error.to_string()); event_loop.exit(); }
+    }
+    fn suspended(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        use winit::application::ApplicationHandler;
+        if let Some(app) = &mut self.runtime.application {
+            app.suspended(event_loop);
+            self.desktop.take();
         }
     }
-    pub fn result(&mut self) -> Result<(), Box<dyn Error>> {
-        if let Some(error) = self.error.take().or_else(|| self.application.as_mut().and_then(|app| app.error.take())) { return Err(error.into()); }
-        Ok(())
-    }
-}
-impl ApplicationHandler for ClientLauncher {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.application.as_ref().is_some_and(|app| app.native.is_some()) { return; }
-        if let Err(error) = self.start(event_loop) { self.error = Some(error.to_string()); event_loop.exit(); }
-    }
-    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
-        if let Some(app) = &mut self.application { app.suspended(event_loop); }
-    }
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        if let Some(app) = &mut self.application { app.window_event(event_loop, id, event); return; }
-        let Some(loading) = &self.loading else { return; };
-        if id != loading.display.window.id() { return; }
+    fn window_event(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, id: winit::window::WindowId, event: winit::event::WindowEvent) {
+        use winit::application::ApplicationHandler;
+        let Some(desktop) = &self.desktop else { return; };
+        if id != desktop.window().id() { return; }
+        if let Some(app) = &mut self.runtime.application { app.window_event(event_loop, id, event); return; }
+        let Some(loading) = &self.runtime.loading else { return; };
         match event {
-            WindowEvent::CloseRequested => { loading.cancelled.set(true); self.advance(event_loop); },
-            WindowEvent::Resized(size) => loading.display.resize(size),
-            WindowEvent::RedrawRequested => self.advance(event_loop),
+            winit::event::WindowEvent::CloseRequested => { loading.cancelled.set(true); self.advance(event_loop); },
+            winit::event::WindowEvent::Resized(size) => loading.display.resize(size.width, size.height),
+            winit::event::WindowEvent::RedrawRequested => self.advance(event_loop),
             _ => {},
         }
     }
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if let Some(app) = &mut self.application { app.about_to_wait(event_loop); return; }
-        let Some(loading) = &self.loading else { return; };
+    fn about_to_wait(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        use winit::application::ApplicationHandler;
+        if let Some(app) = &mut self.runtime.application { app.about_to_wait(event_loop); return; }
+        let Some(loading) = &self.runtime.loading else { return; };
         let due = Instant::now() >= loading.next_frame.get();
         if due && !loading.visible { self.advance(event_loop); }
-        if let Some(loading) = &self.loading {
-            if due { loading.display.window.request_redraw(); }
-            event_loop.set_control_flow(ControlFlow::WaitUntil(loading.next_frame.get()));
+        if let Some(loading) = &self.runtime.loading {
+            if due { loading.display.request_redraw(); }
+            event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(loading.next_frame.get()));
         }
     }
-    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
-        if let Some(app) = &mut self.application { app.exiting(event_loop); }
+    fn exiting(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        use winit::application::ApplicationHandler;
+        if let Some(app) = &mut self.runtime.application { app.exiting(event_loop); }
     }
 }

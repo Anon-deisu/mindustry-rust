@@ -17,7 +17,8 @@ impl Application {
                 self.ui.editor.objectives.commit_hidden();
                 self.ui.editor.saved=false;
             }
-            MapObjectivesCommand::Copy(text)=>{self.copy_text(&text)?;self.ui.show_info_fade("@copied");}
+            MapObjectivesCommand::Copy(text)=>{self.ui.show_info_fade("@copied");self.copy_text(&text)?;}
+            MapObjectivesCommand::CopyOne(text)=>{self.copy_text(&text)?;}
             MapObjectivesCommand::PasteAll=>{
                 let text=self.clipboard_text()?;
                 let result=match text {
@@ -31,7 +32,9 @@ impl Application {
             }
             MapObjectivesCommand::PasteOne=>{
                 if let Some(text)=self.clipboard_text()? {
-                    self.ui.editor.objectives.receive_clipboard_one(&text,&self.content, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal })?;
+                    // MapObjectivesDialog.doInput ignores single-object serialization failures.
+                    // Clipboard access remains outside that original exception boundary.
+                    let _ = self.ui.editor.objectives.receive_clipboard_one(&text,&self.content, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal });
                 }
             }
             MapObjectivesCommand::EditLogic(code)=>{

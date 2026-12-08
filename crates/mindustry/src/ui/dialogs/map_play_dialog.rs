@@ -145,16 +145,18 @@ impl MapPlayDialog {
         event: UiInput,
         logic: &mut crate::core::Logic,
         bundle: &Bundle,
+        metrics: &impl crate::ui::element::TextMetrics,
     ) -> Option<String> {
         self.custom_rules
-            .input_content(event, self.prepared_rules.as_mut().unwrap(), logic, bundle)
+            .input_content(event, self.prepared_rules.as_mut().unwrap(), logic, bundle, metrics)
     }
     pub fn draw_rules_content(
-        &self,
+        &mut self,
         list: &mut DrawList,
         logic: &crate::core::Logic,
         bundle: &Bundle,
         styles: &Styles,
+        metrics: &impl crate::ui::element::TextMetrics,
     ) {
         if self.custom_rules.shown {
             self.custom_rules.draw_content(
@@ -163,6 +165,7 @@ impl MapPlayDialog {
                 logic,
                 bundle,
                 styles,
+                metrics,
             );
         }
     }
@@ -267,25 +270,33 @@ impl MapPlayDialog {
             })
             .map(|(index, _, _, _)| index)
     }
-    pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<UiAction> {
+    pub fn input_rules(
+        &mut self, event: UiInput, bundle: &Bundle,
+        metrics: &impl crate::ui::element::TextMetrics,
+    ) -> Vec<UiAction> {
         if self.custom_rules.shown {
-            if self.custom_rules.input(
+            let reset = self.custom_rules.input(
                 event,
                 self.prepared_rules.as_mut().unwrap(),
                 bundle,
-            ) {
-                return vec![UiAction::RulesReset];
+                metrics,
+            );
+            let mut actions: Vec<_> = self.custom_rules.take_text_commands()
+                .into_iter().map(UiAction::TextFieldCommand).collect();
+            if reset {
+                actions.push(UiAction::RulesReset);
+                return actions;
             }
             if let Some(id) = self.custom_rules.take_planet_choice() {
-                return vec![UiAction::RulesPlanet(id)];
+                actions.push(UiAction::RulesPlanet(id));
+                return actions;
             }
-            return self
-                .custom_rules
-                .take_clipboard_command()
-                .map(UiAction::RulesClipboard)
-                .into_iter()
-                .collect();
+            actions.extend(self.custom_rules.take_clipboard_command().map(UiAction::RulesClipboard));
+            return actions;
         }
+        Vec::new()
+    }
+    pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<UiAction> {
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => {
@@ -329,7 +340,7 @@ impl MapPlayDialog {
         self.custom_rules
             .apply_planet(self.prepared_rules.as_mut().unwrap(), planet);
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+    pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl crate::ui::element::TextMetrics) {
         list.color = crate::arc::graphics::Color {
             r: 0.0,
             g: 0.0,
@@ -465,7 +476,7 @@ impl MapPlayDialog {
         list.reset();
         if self.custom_rules.shown {
             self.custom_rules
-                .draw(list, self.prepared_rules.as_ref().unwrap(), bundle, styles);
+                .draw(list, self.prepared_rules.as_ref().unwrap(), bundle, styles, metrics);
         }
     }
 }

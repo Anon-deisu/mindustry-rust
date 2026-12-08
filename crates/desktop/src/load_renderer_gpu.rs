@@ -35,6 +35,9 @@ impl Target {
         unsafe {
             let texture = texture(gl, size, rgb565, None)?;
             let framebuffer = gl.create_framebuffer()?;
+            let stencil = if stencil { Some(gl.create_renderbuffer()?) } else { None };
+            let draw_framebuffer = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
+            let read_framebuffer = gl.get_parameter_framebuffer(glow::READ_FRAMEBUFFER_BINDING);
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
             gl.framebuffer_texture_2d(
                 glow::FRAMEBUFFER,
@@ -43,8 +46,7 @@ impl Target {
                 Some(texture),
                 0,
             );
-            let stencil = if stencil {
-                let r = gl.create_renderbuffer()?;
+            if let Some(r) = stencil {
                 gl.bind_renderbuffer(glow::RENDERBUFFER, Some(r));
                 gl.renderbuffer_storage(
                     glow::RENDERBUFFER,
@@ -58,10 +60,7 @@ impl Target {
                     glow::RENDERBUFFER,
                     Some(r),
                 );
-                Some(r)
-            } else {
-                None
-            };
+            }
             let result = Self {
                 framebuffer,
                 texture,
@@ -70,7 +69,8 @@ impl Target {
                 rgb565,
             };
             let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, draw_framebuffer);
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, read_framebuffer);
             if status != glow::FRAMEBUFFER_COMPLETE {
                 result.dispose(gl);
                 return Err(format!("LoadRenderer framebuffer status {status:#x}").into());
@@ -111,6 +111,7 @@ struct CachedGlyph {
 }
 
 pub(crate) struct LoadRendererGpu {
+    screen_target: Option<glow::Framebuffer>,
     scene: Target,
     result: Target,
     blur_a: Target,
@@ -165,6 +166,14 @@ impl PingState {
 }
 impl LoadRendererGpu {
     pub(crate) fn new(gl: &glow::Context, assets: &Path) -> Result<Self> {
+        Self::new_with_target(gl, assets, None)
+    }
+    /// The host owns the drawable; EGL/desktop use None, UIKit may supply an FBO.
+    pub(crate) fn new_with_target(
+        gl: &glow::Context,
+        assets: &Path,
+        screen_target: Option<glow::Framebuffer>,
+    ) -> Result<Self> {
         // These three attempts are LoadRenderer's exact source capability order.
         let pair = |rgb565, stencil| -> Result<(Target, Target)> {
             let first = Target::new(gl, [2, 2], rgb565, stencil)?;
@@ -232,6 +241,7 @@ impl LoadRendererGpu {
             *weight /= total;
         }
         Ok(Self {
+            screen_target,
             scene,
             result,
             blur_a,
@@ -254,6 +264,10 @@ impl LoadRendererGpu {
             fx_ping: PingState::new(),
             blur_ping: PingState::new(),
         })
+    }
+    /// Update the host drawable after recreation; its physical extent is LoadFrame.size.
+    pub(crate) fn set_screen_target(&mut self, screen_target: Option<glow::Framebuffer>) {
+        self.screen_target = screen_target;
     }
     pub(crate) fn load_tech(
         &mut self,
@@ -677,7 +691,7 @@ impl LoadRendererGpu {
                 gl.uniform_1_f32(gl.get_uniform_location(self.combine, name).as_ref(), value);
             }
             gl.draw_arrays(glow::TRIANGLES, 0, 6);
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, self.screen_target);
             gl.viewport(0, 0, size[0] as i32, size[1] as i32);
             gl.disable(glow::BLEND);
         }

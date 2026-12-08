@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/ConstructBlock.java
+// Source: core/src/mindustry/world/Build.java
 // Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
 use crate::{
     TeamId,
@@ -10,12 +11,24 @@ use crate::{
         type_io::{self, Object},
     },
     net::{rpc::RpcPacket, rpc_schema::RpcId},
-    world::{TileRef, blocks::construct_block::ConstructRuntime},
+    world::{TileRef, build::Build, blocks::construct_block::{ConstructActor, ConstructRuntime}},
 };
 use std::{io, rc::Rc};
 
 pub fn handles(id: RpcId) -> bool {
-    matches!(id, RpcId::ConstructFinish | RpcId::DeconstructFinish)
+    matches!(id, RpcId::BeginPlace | RpcId::BeginBreak | RpcId::ConstructFinish | RpcId::DeconstructFinish)
+}
+
+fn construct_actor(world: &World, units: &UnitWorld, reference: Option<UnitRef>) -> Option<ConstructActor> {
+    reference.map(|reference| {
+        let unit = units.resolve_ref(world, &reference, None);
+        ConstructActor {
+            id: unit.id,
+            team: unit.team,
+            is_player: unit.is_player(),
+            unit: reference,
+        }
+    })
 }
 
 /// Generated Call.constructFinish: invoke the source body before serialization.
@@ -132,6 +145,76 @@ pub fn read_call(
     ) -> io::Result<Option<crate::content::TechNodeRef>>,
 ) -> io::Result<()> {
     match packet.id {
+        RpcId::BeginPlace => {
+            let (builder, block, team, x, y, rotation, config) = packet.read(|input| {
+                let builder = player_serialization::read_unit_reference(
+                    input,
+                    world,
+                    units,
+                    &frame.state.rules.borrow(),
+                    frame.services.player_units,
+                )?;
+                let block = world
+                    .blocks
+                    .get(input.read_i16()? as usize)
+                    .map(|block| block.reference());
+                let team = input.read_u8()?;
+                let x = input.read_i32()?;
+                let y = input.read_i32()?;
+                let rotation = input.read_i32()?;
+                let config = type_io::read_object_net(
+                    input,
+                    world,
+                    units,
+                    frame.services.registry,
+                    &|key| tech_node_ref(key, world, units, frame),
+                )?;
+                let config = match config {
+                    Object::Null => None,
+                    value => Some(Rc::new(value)),
+                };
+                Ok((builder, block, team, x, y, rotation, config))
+            })?;
+            let actor = construct_actor(world, units, builder);
+            Build::begin_place(
+                world,
+                &mut UnitCombatAccess::new(units),
+                actor,
+                block.unwrap(),
+                team,
+                x,
+                y,
+                rotation,
+                config,
+                combat,
+                frame,
+                None,
+            ).map(|_| ())
+        }
+        RpcId::BeginBreak => {
+            let (builder, team, x, y) = packet.read(|input| {
+                let builder = player_serialization::read_unit_reference(
+                    input,
+                    world,
+                    units,
+                    &frame.state.rules.borrow(),
+                    frame.services.player_units,
+                )?;
+                Ok((builder, input.read_u8()?, input.read_i32()?, input.read_i32()?))
+            })?;
+            let actor = construct_actor(world, units, builder);
+            Build::begin_break(
+                world,
+                &mut UnitCombatAccess::new(units),
+                actor,
+                team,
+                x,
+                y,
+                combat,
+                frame,
+                None,
+            ).map(|_| ())
+        }
         RpcId::ConstructFinish => {
             let (tile, block, builder, rotation, team, config) = packet.read(|input| {
                 let tile = world.tile_ref_at(input.read_i32()?);
@@ -202,6 +285,6 @@ pub fn read_call(
                 None,
             )
         }
-        _ => unreachable!("construction receiver handles only completion RPCs"),
+        _ => unreachable!("construction receiver handles only begin/finish RPCs"),
     }
 }

@@ -72,8 +72,14 @@ impl super::Application {
                 self.ui.mods.cancel_native_repeat(old);
                 self.ui.join.cancel_native_repeat(old);
                 self.ui.host.cancel_native_repeat(old);
+                self.ui.load_dialog.cancel_native_repeat(old);
+                self.ui.save_dialog.cancel_native_repeat(old);
+                self.ui.editor.info_rules.cancel_native_repeat(old);
+                self.ui.game_rules.cancel_native_repeat(old);
+                self.ui.custom.play.custom_rules.cancel_native_repeat(old);
+                self.ui.planet_dialog.loadouts.cancel_native_repeat(old);
             }
-            self.native.as_ref().unwrap().window.set_ime_allowed(focused.is_some());
+            self.native.as_ref().unwrap().surface.set_ime_allowed(focused.is_some());
             self.native_text_focused_field = focused;
         }
     }
@@ -96,14 +102,17 @@ impl super::Application {
         if ui.content_info.shown || ui.campaign_complete.shown || ui.full_text.shown
             || ui.player_palette.shown || ui.building_color.shown || ui.canvas.shown
             || ui.game_data.shown || ui.language.shown || ui.discord.shown
-            || ui.load_dialog.shown || ui.save_dialog.shown
         { return None; }
+        if ui.save_dialog.shown { return ui.save_dialog.focused_text_field_id(); }
+        if ui.load_dialog.shown { return ui.load_dialog.focused_text_field_id(); }
         if ui.settings.shown { return ui.settings.focused_text_field_id(); }
         if ui.mod_content.shown { return None; }
         if ui.database.shown { return ui.database.focused_text_field_id(); }
         if ui.mod_browser.shown { return ui.mod_browser.focused_text_field_id(); }
-        if ui.restart.shown || ui.planet_dialog.shown || ui.research_dialog.shown
-            || ui.planet_dialog.loadouts.shown || ui.planet_dialog.campaign_rules.shown
+        if ui.restart.shown { return None; }
+        if ui.planet_dialog.loadouts.shown { return ui.planet_dialog.loadouts.focused_text_field_id(); }
+        if ui.planet_dialog.shown || ui.research_dialog.shown
+            || ui.planet_dialog.campaign_rules.shown
         { return None; }
         if ui.schematics.shown { return ui.schematics.focused_text_field_id(); }
         if ui.wave_info.shown { return ui.wave_info.focused_text_field_id(); }
@@ -114,9 +123,12 @@ impl super::Application {
         if ui.editor.shown && ui.editor.objectives.shown { return ui.editor.objectives.focused_text_field_id(); }
         if ui.editor.shown && ui.editor.resize_dialog.shown { return ui.editor.resize_dialog.focused_text_field_id(); }
         if ui.editor.shown && ui.editor.locales.active() { return ui.editor.locales.focused_text_field_id(); }
-        if ui.editor.shown || ui.game_rules.shown || ui.custom.play.custom_rules.has_content_child()
-            || ui.minimapfrag.shown()
+        if ui.editor.shown && ui.editor.info_rules.shown { return ui.editor.info_rules.focused_text_field_id(); }
+        if ui.editor.shown && ui.custom.play.custom_rules.shown { return ui.custom.play.custom_rules.focused_text_field_id(); }
+        if ui.editor.shown || ui.minimapfrag.shown()
         { return None; }
+        if ui.game_rules.shown { return ui.game_rules.focused_text_field_id(); }
+        if ui.custom.play.custom_rules.has_content_child() { return ui.custom.play.custom_rules.focused_text_field_id(); }
         if ui.mods.shown { return ui.mods.focused_text_field_id(); }
         if self.native_chat_input_ready() { return ui.chat.focused_text_field_id(); }
         if ui.traces.shown || ui.players.shown || ui.admins.shown || ui.bans.shown {
@@ -124,6 +136,8 @@ impl super::Application {
         }
         if ui.host.shown { return ui.host.focused_text_field_id(); }
         if ui.join.shown { return ui.join.focused_text_field_id(); }
+        if ui.paused_dialog.shown || ui.about.shown { return None; }
+        if ui.custom.play.custom_rules.shown { return ui.custom.play.custom_rules.focused_text_field_id(); }
         None
     }
 
@@ -144,7 +158,7 @@ impl super::Application {
             && !ui.restart.shown && !ui.planet_dialog.shown && !ui.research_dialog.shown
             && !ui.planet_dialog.loadouts.shown && !ui.planet_dialog.campaign_rules.shown
             && !ui.schematics.shown && !ui.wave_info.shown && !ui.editor_maps.shown()
-            && !ui.editor.shown && !ui.game_rules.shown && !ui.custom.play.custom_rules.has_content_child()
+            && !ui.editor.shown && !ui.game_rules.shown && !ui.custom.play.custom_rules.shown
             && !ui.mods.shown && !ui.traces.shown && !ui.players.shown
     }
 
@@ -182,7 +196,7 @@ impl super::Application {
                 self.native
                     .as_ref()
                     .unwrap()
-                    .window
+                    .surface
                     .set_ime_allowed(visible);
 
                 NativeTextDispatch::Consumed
@@ -196,18 +210,7 @@ impl super::Application {
 
     #[cfg(target_os = "windows")]
     fn text_clipboard_window(&self) -> Result<*mut std::ffi::c_void, Box<dyn Error>> {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let handle = self
-            .native
-            .as_ref()
-            .unwrap()
-            .window
-            .window_handle()?
-            .as_raw();
-        let RawWindowHandle::Win32(handle) = handle else {
-            unreachable!("Windows native window uses a Win32 handle")
-        };
-        Ok(handle.hwnd.get() as *mut std::ffi::c_void)
+        Ok(self.native.as_ref().unwrap().surface.clipboard_window_handle()? as *mut std::ffi::c_void)
     }
 
     #[cfg(target_os = "windows")]

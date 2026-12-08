@@ -206,3 +206,14 @@ impl MusicPlayback for NativeSoundHost<'_, '_> {
         });
     }
 }
+
+impl super::Application {
+    pub(super) fn play_configure_sound(&mut self, name: &str, x: f32, y: f32) {
+        self.sync_audio_listener();
+        if let Some(audio) = &mut self.audio {
+            audio.with_random(&mut self.logic.world.rng, |audio| {
+                audio.play_ui_at(name, x, y);
+            });
+        }
+    }
+}

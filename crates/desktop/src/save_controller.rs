@@ -114,7 +114,7 @@ impl super::Application {
             .map(|id| self.sector_presets.all[id as usize].name.clone());
         let linear = self.ui.settings.settings.get_bool("linear");
         let effect_viewport = self.native.as_ref().map(|native| {
-            let size = native.window.inner_size();
+            let size = native.surface.inner_size();
             self.camera.view(size.width, size.height)
         });
         let mut camera_position = Vec2::new(self.camera.x, self.camera.y);

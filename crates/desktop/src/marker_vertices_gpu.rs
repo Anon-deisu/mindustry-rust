@@ -15,7 +15,7 @@ pub(super) struct MarkerVerticesGpu {
 impl MarkerVerticesGpu {
     pub(super) fn new(gl: &glow::Context) -> Result<Self, Box<dyn Error>> {
         unsafe {
-            let vertex = super::shader(gl, glow::VERTEX_SHADER, r#"#version 330 core
+            let vertex = super::shader(gl, glow::VERTEX_SHADER, crate::shader_dialect::InlinePrecision::SpriteBatch, r#"#version 330 core
 layout(location=0) in vec2 position;
 layout(location=1) in vec2 texture_coordinates;
 layout(location=2) in vec4 color;
@@ -27,7 +27,7 @@ out vec4 tint;
 out vec4 mixed;
 void main(){vec2 p=(transform*vec3(position,1.0)).xy;gl_Position=vec4(p/viewport*2.0-1.0,0.0,1.0);uv=texture_coordinates;tint=color;tint.a*=255.0/254.0;mixed=mix_color;mixed.a*=255.0/254.0;}
 "#)?;
-            let fragment = super::shader(gl, glow::FRAGMENT_SHADER, r#"#version 330 core
+            let fragment = super::shader(gl, glow::FRAGMENT_SHADER, crate::shader_dialect::InlinePrecision::SpriteBatch, r#"#version 330 core
 in vec2 uv;
 in vec4 tint;
 in vec4 mixed;

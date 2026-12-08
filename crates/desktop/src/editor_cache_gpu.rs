@@ -53,7 +53,7 @@ impl EditorCacheGpu {
         let shadows = BlockShadowGpu::new(gl.clone(), files)?;
         unsafe {
             let program = gl.create_program()?;
-            let vertex = shader(&gl, glow::VERTEX_SHADER, r#"#version 330 core
+            let vertex = shader(&gl, glow::VERTEX_SHADER, crate::shader_dialect::InlinePrecision::EditorCache, r#"#version 330 core
 layout(location=0) in vec2 position;
 layout(location=1) in vec4 color;
 layout(location=2) in vec2 texture_coordinates;
@@ -71,7 +71,7 @@ void main(){
     uv=texture_coordinates;
 }
 "#)?;
-            let fragment = shader(&gl, glow::FRAGMENT_SHADER, r#"#version 330 core
+            let fragment = shader(&gl, glow::FRAGMENT_SHADER, crate::shader_dialect::InlinePrecision::EditorCache, r#"#version 330 core
 in vec4 tint;
 in vec2 uv;
 uniform sampler2D image;

@@ -530,6 +530,7 @@ impl Ui {
         event: UiInput,
         context: &LaunchUiContext<'_>,
         universe: &mut crate::game::Universe,
+        metrics: &impl element::TextMetrics,
     ) -> std::io::Result<Vec<UiAction>> {
         if let Some(actions) = self.input_overlay(&event) {
             return Ok(actions);
@@ -548,13 +549,11 @@ impl Ui {
             schematics: context.schematics,
             loadouts: context.loadouts,
         };
-        Ok(self
-            .planet_dialog
-            .loadouts
-            .input(event, &view, &mut services)?
-            .map(UiAction::LaunchLoadoutCommand)
-            .into_iter()
-            .collect())
+        let command = self.planet_dialog.loadouts.input(event, &view, &mut services, metrics)?;
+        let mut actions: Vec<_> = self.planet_dialog.loadouts.take_text_commands()
+            .into_iter().map(UiAction::TextFieldCommand).collect();
+        actions.extend(command.map(UiAction::LaunchLoadoutCommand));
+        Ok(actions)
     }
     pub fn draw_launch_loadout(
         &mut self,
@@ -1229,7 +1228,11 @@ impl Ui {
     pub fn editor_scene_active(&self) -> bool {
         self.editor.shown && !self.has_dialog_outside_editor() && !self.editor.has_child_dialog()
     }
-    pub fn input_game(&mut self, event: UiInput, logic: &mut crate::core::Logic) -> Vec<UiAction> {
+    /// CustomRules uses the live text metrics and the scene-owned native text host.
+    pub fn input_rules(
+        &mut self, event: UiInput, logic: &mut crate::core::Logic,
+        metrics: &impl element::TextMetrics,
+    ) -> Vec<UiAction> {
         if let Some(actions) = self.input_overlay(&event) {
             return actions;
         }
@@ -1238,38 +1241,50 @@ impl Ui {
             if self.game_rules.has_content_child() {
                 if let Some(message) =
                     self.game_rules
-                        .input_content(event, rules, logic, &self.bundle)
+                        .input_content(event, rules, logic, &self.bundle, metrics)
                 {
                     self.show_info(message);
                 }
-                return Vec::new();
+                return self.game_rules.take_text_commands().into_iter()
+                    .map(UiAction::TextFieldCommand).collect();
             }
-            if self.game_rules.input(event, rules, &self.bundle) {
-                return vec![UiAction::RulesReset];
+            let reset = self.game_rules.input(event, rules, &self.bundle, metrics);
+            let mut actions: Vec<_> = self.game_rules.take_text_commands()
+                .into_iter().map(UiAction::TextFieldCommand).collect();
+            if reset {
+                actions.push(UiAction::RulesReset);
+                return actions;
             }
             self.game_rules.open_content_child(rules, logic);
             if let Some(id) = self.game_rules.take_planet_choice() {
-                return vec![UiAction::RulesPlanet(id)];
+                actions.push(UiAction::RulesPlanet(id));
+                return actions;
             }
             if !self.game_rules.shown {
-                return vec![UiAction::ApplyGameRules];
+                actions.push(UiAction::ApplyGameRules);
+                return actions;
             }
-            return self
-                .game_rules
-                .take_clipboard_command()
-                .map(UiAction::RulesClipboard)
-                .into_iter()
-                .collect();
+            actions.extend(self.game_rules.take_clipboard_command().map(UiAction::RulesClipboard));
+            return actions;
         }
         if self.custom.play.custom_rules.has_content_child() {
             if let Some(message) = self
                 .custom
                 .play
-                .input_rules_content(event, logic, &self.bundle)
+                .input_rules_content(event, logic, &self.bundle, metrics)
             {
                 self.show_info(message);
             }
-            return Vec::new();
+            return self.custom.play.custom_rules.take_text_commands().into_iter()
+                .map(UiAction::TextFieldCommand).collect();
+        }
+        let actions = self.custom.play.input_rules(event, &self.bundle, metrics);
+        self.custom.play.open_rules_content(logic);
+        actions
+    }
+    pub fn input_game(&mut self, event: UiInput, logic: &mut crate::core::Logic) -> Vec<UiAction> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
         }
         if !self.has_dialog() {
             let actions = self.hud.input(&event, logic);
@@ -1284,13 +1299,13 @@ impl Ui {
         self.custom.play.open_rules_content(logic);
         actions
     }
-    /// Save UI borrows the application's single Saves instance. The caller executes every
-    /// returned command with that same instance and the real SaveRuntime backend.
-    pub fn input_game_with_saves(
+    /// An active save dialog edits through the same native text host as other
+    /// context-backed dialogs and borrows the application's single Saves store.
+    pub fn input_saves(
         &mut self,
         event: UiInput,
-        logic: &mut crate::core::Logic,
         saves: &crate::game::Saves,
+        metrics: &impl element::TextMetrics,
     ) -> (
         Vec<UiAction>,
         Vec<(
@@ -1299,33 +1314,40 @@ impl Ui {
         )>,
     ) {
         use dialogs::load_dialog::SaveDialogKind;
-        use dialogs::paused_dialog::PauseCommand;
         if let Some(actions) = self.input_overlay(&event) {
             return (actions, Vec::new());
         }
-        if self.save_dialog.shown {
-            let commands = self
-                .save_dialog
-                .input(event, saves, &mut self.settings.settings, &self.bundle)
-                .into_iter()
-                .map(|command| (SaveDialogKind::Save, command))
-                .collect();
-            if let Some(label) = self.save_dialog.loading_label() {
-                self.loading.show(label);
-            }
-            return (Vec::new(), commands);
+        let (kind, dialog) = if self.save_dialog.shown {
+            (SaveDialogKind::Save, &mut self.save_dialog.dialog)
+        } else {
+            (SaveDialogKind::Load, &mut self.load_dialog)
+        };
+        let commands = dialog.input(event, saves, &mut self.settings.settings, &self.bundle, metrics)
+            .into_iter().map(|command| (kind, command)).collect();
+        let actions = dialog.take_text_commands().into_iter()
+            .map(UiAction::TextFieldCommand).collect();
+        if let Some(label) = dialog.loading_label() {
+            self.loading.show(label);
         }
-        if self.load_dialog.shown {
-            let commands = self
-                .load_dialog
-                .input(event, saves, &mut self.settings.settings, &self.bundle)
-                .into_iter()
-                .map(|command| (SaveDialogKind::Load, command))
-                .collect();
-            if let Some(label) = self.load_dialog.loading_label() {
-                self.loading.show(label);
-            }
-            return (Vec::new(), commands);
+        (actions, commands)
+    }
+    /// Non-dialog actions retain the normal game path that opens Load/Save.
+    /// Active dialogs have already consumed their event in input_saves.
+    pub fn input_game_with_saves(
+        &mut self,
+        event: UiInput,
+        logic: &mut crate::core::Logic,
+        _saves: &crate::game::Saves,
+    ) -> (
+        Vec<UiAction>,
+        Vec<(
+            dialogs::load_dialog::SaveDialogKind,
+            dialogs::load_dialog::SaveDialogCommand,
+        )>,
+    ) {
+        use dialogs::paused_dialog::PauseCommand;
+        if let Some(actions) = self.input_overlay(&event) {
+            return (actions, Vec::new());
         }
         let mut actions = self.input_game(event, logic);
         actions.retain(|action| match action {
@@ -1434,30 +1456,36 @@ impl Ui {
         self.loading.hide();
     }
     pub fn draw_saves(
-        &self,
+        &mut self,
         list: &mut DrawList,
         saves: &crate::game::Saves,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
         mut preview: impl FnMut(&crate::game::SaveSlot) -> Option<crate::graphics::draw::TextureRegion>,
         mut date: impl FnMut(i64) -> String,
     ) {
         if self.load_dialog.shown {
+            self.load_dialog.set_text_styles(&self.styles, assets);
             self.load_dialog.draw(
                 list,
                 saves,
                 &self.settings.settings,
                 &self.bundle,
                 &self.styles,
+                metrics,
                 &mut preview,
                 &mut date,
             );
         }
         if self.save_dialog.shown {
+            self.save_dialog.set_text_styles(&self.styles, assets);
             self.save_dialog.draw(
                 list,
                 saves,
                 &self.settings.settings,
                 &self.bundle,
                 &self.styles,
+                metrics,
                 &mut preview,
                 &mut date,
             );
@@ -1853,11 +1881,11 @@ impl Ui {
             );
         }
     }
-    pub fn draw_rules_content(&self, list: &mut DrawList, logic: &crate::core::Logic) {
+    pub fn draw_rules_content(&mut self, list: &mut DrawList, logic: &crate::core::Logic, metrics: &impl element::TextMetrics) {
         list.z = crate::graphics::Layer::MAX + 1.0;
         self.custom
             .play
-            .draw_rules_content(list, logic, &self.bundle, &self.styles);
+            .draw_rules_content(list, logic, &self.bundle, &self.styles, metrics);
         if self.game_rules.shown {
             self.game_rules.draw_content(
                 list,
@@ -1865,6 +1893,7 @@ impl Ui {
                 logic,
                 &self.bundle,
                 &self.styles,
+                metrics,
             );
         }
     }
@@ -2071,17 +2100,20 @@ impl Ui {
             self.about.draw(list, &self.bundle, &self.styles);
         }
         if self.custom.shown() {
-            self.custom.draw(list, &self.bundle, &self.styles);
+            self.custom.play.custom_rules.set_text_styles(&self.styles, assets);
+            self.custom.draw(list, &self.bundle, &self.styles, metrics);
         }
         if self.paused_dialog.shown {
             self.paused_dialog.draw(list, &self.bundle, &self.styles);
         }
         if self.game_rules.shown {
+            self.game_rules.set_text_styles(&self.styles, assets);
             self.game_rules.draw(
                 list,
                 self.game_rules_value.as_ref().unwrap(),
                 &self.bundle,
                 &self.styles,
+                metrics,
             );
         }
         if self.settings.shown {
