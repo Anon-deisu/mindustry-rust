@@ -154,7 +154,19 @@ impl super::Application {
         scene_has_field: bool,
         scene_has_dialog: bool,
     ) -> io::Result<()> {
+        let campaign_closed = std::mem::take(&mut self.native_campaign.binding_closed_this_frame);
         if !self.logic.state.is_game() { return Ok(()); }
+        // DesktopInput.update checks the scene and campaign before either tap.
+        if !scene_has_dialog && !scene_has_field && self.logic.state.is_campaign()
+            && !campaign_closed
+        {
+            if self.input.tap(&self.bindings, Binding::PlanetMap) {
+                self.show_campaign()?;
+            }
+            if self.input.tap(&self.bindings, Binding::Research) {
+                self.show_campaign_research();
+            }
+        }
         if self.input.tap(&self.bindings, Binding::ToggleMenus)
             && !self.ui.chat.shown && !scene_has_dialog && !scene_has_field
         {

@@ -877,30 +877,7 @@ pub(crate) fn program(
             (glow::FRAGMENT_SHADER, fragment),
         ] {
             let shader = gl.create_shader(kind)?;
-            let source = source
-                .replace("lowp ", "")
-                .replace("mediump ", "")
-                .replace("highp ", "")
-                .replace("attribute ", "in ")
-                .replace(
-                    "varying ",
-                    if kind == glow::VERTEX_SHADER {
-                        "out "
-                    } else {
-                        "in "
-                    },
-                )
-                .replace("texture2D(", "texture(")
-                .replace("textureCube(", "texture(")
-                .replace("gl_FragColor", "out_color");
-            let source = format!(
-                "#version 330 core\n{}\n{source}",
-                if kind == glow::FRAGMENT_SHADER {
-                    "out vec4 out_color;"
-                } else {
-                    ""
-                }
-            );
+            let source = crate::shader_dialect::asset_source(gl, kind, source);
             gl.shader_source(shader, &source);
             gl.compile_shader(shader);
             if !gl.get_shader_compile_status(shader) {

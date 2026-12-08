@@ -813,7 +813,7 @@ fn fill_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotat
             .collect(),
     ));
 }
-pub(crate) fn line_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotation: f32) {
+pub fn line_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotation: f32) {
     let space = 360.0 / sides as f32;
     let half = draw.stroke / 2.0 / Mathf::cos_deg(space / 2.0);
     let r1 = radius - half;

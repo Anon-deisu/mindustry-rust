@@ -85,6 +85,7 @@ impl ConstructGpu {
         unsafe {
             let program = compile_program(
                 gl,
+                crate::shader_dialect::InlinePrecision::High,
                 VERTEX,
                 r#"#version 330 core
 uniform sampler2D u_texture;
@@ -145,6 +146,7 @@ void main(){
             }
             let unit_program = compile_program(
                 gl,
+                crate::shader_dialect::InlinePrecision::Medium,
                 VERTEX,
                 r#"#version 330 core
 uniform sampler2D u_texture;
@@ -193,6 +195,7 @@ void main(){
             };
             let armor_program = compile_program(
                 gl,
+                crate::shader_dialect::InlinePrecision::Medium,
                 VERTEX,
                 r#"#version 330 core
 uniform sampler2D u_texture;
@@ -376,6 +379,7 @@ void main(){
 }
 unsafe fn compile_program(
     gl: &glow::Context,
+    precision: crate::shader_dialect::InlinePrecision,
     vertex: &str,
     fragment: &str,
 ) -> Result<glow::Program, String> {
@@ -386,7 +390,8 @@ unsafe fn compile_program(
             (glow::FRAGMENT_SHADER, fragment),
         ] {
             let shader = gl.create_shader(kind)?;
-            gl.shader_source(shader, source);
+            let source = crate::shader_dialect::inline_source(gl, kind, source, precision);
+            gl.shader_source(shader, &source);
             gl.compile_shader(shader);
             if !gl.get_shader_compile_status(shader) {
                 return Err(gl.get_shader_info_log(shader));

@@ -46,8 +46,8 @@ impl LogicBlock {
         block.draw_dynamic = false;
         block.env_enabled = env::ANY;
     }
-    pub fn accessible(block: &Block, rules: &Rules) -> bool {
-        !block.privileged || rules.editor || rules.allow_edit_world_processors
+    pub fn accessible(block: &Block, rules: &Rules, playtesting: bool) -> bool {
+        !block.privileged || rules.editor || playtesting || rules.allow_edit_world_processors
     }
     pub fn link_name(block: &Block) -> &str {
         let split: Vec<_> = block.name.split('-').collect();

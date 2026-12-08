@@ -294,6 +294,7 @@ impl SectorLoader {
                 access.world,
                 &BuildingConfigurationContext {
                     rules: &frame.state.rules.borrow(),
+                    playtesting: frame.state.playtesting_map.is_some(),
                     unit_types: &access.unit_types,
                     visibility: &visibility,
                     advanced_launch_pad_unlocked,

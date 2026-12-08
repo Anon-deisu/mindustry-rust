@@ -70,6 +70,11 @@ impl ShieldGpu {
         }
     }
 
+    /// BuildBeam and shields are disjoint draw ranges over this same mask.
+    pub(super) fn texture(&self) -> glow::Texture {
+        self.texture
+    }
+
     /// Renderer.effectBuffer keeps graphics dimensions inside Pixelator too.
     pub(super) fn begin(&mut self, gl: &glow::Context, screen: [u32; 2]) -> Result<(), Box<dyn Error>> {
         unsafe {

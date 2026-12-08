@@ -323,6 +323,20 @@ fn action<'a>(player: Option<EntityId>, action_type: ActionType) -> PlayerAction
     }
 }
 
+pub fn request_build_payload(
+    frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld,
+    combat: &mut CombatWorld, player: EntityId, build: BuildingRef,
+) -> io::Result<()> {
+    call(frame, world, units, combat, PayloadCall::RequestBuild { player: Some(player), build: Some(build) })
+}
+
+pub fn request_unit_payload(
+    frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld,
+    combat: &mut CombatWorld, player: EntityId, target: UnitRef,
+) -> io::Result<()> {
+    call(frame, world, units, combat, PayloadCall::RequestUnit { player: Some(player), target: Some(target) })
+}
+
 pub fn try_pickup_payload(
     frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld,
     combat: &mut CombatWorld, player: EntityId,

@@ -3,11 +3,13 @@
 //! must be executed by the application's real SaveBackend before operation completion is reported.
 use crate::ui::{
     Bundle, Styles, UiInput,
-    element::{Bounds, WHITE, rgba},
+    element::{Bounds, TextMetrics, WHITE, rgba},
+    menu_builder::MenuAssetSource,
     fonts::icon_code,
 };
 use crate::{
     arc::settings::Settings,
+    arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
     arc::util::strings::strip_colors,
     game::{Gamemode, SaveSlot, Saves},
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
@@ -76,7 +78,11 @@ pub struct LoadDialog {
     scroll: f32,
     pointer: [f32; 2],
     pressed: Option<Hit>,
-    focused: bool,
+    search_editor: Option<TextField>,
+    search_source: String,
+    name_editor: Option<TextField>,
+    field_style: TextFieldStyle,
+    text_commands: Vec<TextFieldCommand>,
     popup: Option<Popup>,
     delayed: Option<(Instant, SaveDialogCommand)>,
     busy: Option<SaveDialogCommand>,
@@ -100,21 +106,119 @@ impl LoadDialog {
             scroll: 0.0,
             pointer: [0.0, 0.0],
             pressed: None,
-            focused: true,
+            search_editor: None,
+            search_source: String::new(),
+            name_editor: None,
+            field_style: TextFieldStyle::default(),
+            text_commands: Vec::new(),
             popup: None,
             delayed: None,
             busy: None,
         }
     }
+    pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
+        self.field_style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.scale);
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        if !self.shown || self.is_busy() { return None; }
+        let editor = match &self.popup {
+            None => self.search_editor.as_ref(),
+            Some(Popup::Name { .. }) => self.name_editor.as_ref(),
+            _ => None,
+        };
+        editor.filter(|editor| editor.focused()).map(TextField::instance_id)
+    }
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        for editor in [&mut self.search_editor, &mut self.name_editor].into_iter().flatten() {
+            editor.cancel_native_repeat(field_id);
+        }
+    }
+    pub fn take_text_commands(&mut self) -> Vec<TextFieldCommand> {
+        std::mem::take(&mut self.text_commands)
+    }
+    fn prepare_text(&mut self, metrics: &impl TextMetrics, bundle: &Bundle) {
+        let search_bounds = self.search();
+        let name_bounds = self.name_field();
+        let enabled = self.shown && !self.is_busy();
+        if self.search_editor.is_none() {
+            let mut field = TextField::new(&self.search_string, metrics);
+            field.max_length = 50;
+            field.set_cursor_position(self.search_string.encode_utf16().count());
+            self.search_source = self.search_string.clone();
+            self.search_editor = Some(field);
+        }
+        let search = self.search_editor.as_mut().unwrap();
+        // Only external committed-value changes replace the editor text. A
+        // normal key or IME preedit keeps its cursor, selection and composition.
+        if self.search_source != self.search_string {
+            search.set_text(&self.search_string, metrics);
+            self.search_source = self.search_string.clone();
+        }
+        search.scale = self.scale;
+        search.style = self.field_style.clone();
+        search.disabled = !enabled;
+        search.message_text = Some(bundle.resolve("@save.search").into());
+        search.set_focused(enabled && self.popup.is_none());
+        search.set_bounds(search_bounds, metrics);
+        search.prepare(metrics);
+        search.input(&UiInput::PointerMoved { x: self.pointer[0], y: self.pointer[1] }, metrics);
+        if let Some(Popup::Name { value, max_length, .. }) = &self.popup {
+            let field = self.name_editor.get_or_insert_with(|| {
+                let mut field = TextField::new(value, metrics);
+                field.max_length = *max_length;
+                // UI.showTextInput focuses at the end of the default value,
+                // unlike dialogs which explicitly select all on entry.
+                field.set_cursor_position(value.encode_utf16().count());
+                field
+            });
+            field.scale = self.scale;
+            field.style = self.field_style.clone();
+            field.disabled = !enabled;
+            field.set_focused(enabled);
+            field.set_bounds(name_bounds, metrics);
+            field.prepare(metrics);
+            field.input(&UiInput::PointerMoved { x: self.pointer[0], y: self.pointer[1] }, metrics);
+        } else {
+            self.name_editor = None;
+        }
+    }
+    fn input_text(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> bool {
+        if !self.shown || self.is_busy() { return false; }
+        let (field, value) = match &mut self.popup {
+            None => (self.search_editor.as_mut().unwrap(), &mut self.search_string),
+            Some(Popup::Name { value, .. }) => (self.name_editor.as_mut().unwrap(), value),
+            _ => return false,
+        };
+        let response = field.input(event, metrics);
+        if response.changed {
+            *value = field.text().unwrap();
+            if self.popup.is_none() {
+                self.search_source = self.search_string.clone();
+                self.scroll = 0.0;
+            }
+        }
+        for command in response.commands {
+            match command {
+                TextFieldCommand::Typed(_) => {},
+                // Each active page has one field. The text-input host's
+                // traversal ends at that field rather than a covered parent.
+                TextFieldCommand::TraverseFocus { .. } => {
+                    self.text_commands.push(TextFieldCommand::OnscreenKeyboard(false));
+                }
+                command => self.text_commands.push(command),
+            }
+        }
+        response.handled
+    }
     pub fn show(&mut self) {
         self.shown = true;
         self.search_string.clear();
+        self.search_editor = None;
         self.setup();
     }
     fn setup(&mut self) {
         self.hidden.clear();
         self.scroll = 0.0;
-        self.focused = true;
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
@@ -353,6 +457,7 @@ impl LoadDialog {
         let Some(popup) = self.popup.take() else {
             return Vec::new();
         };
+        self.name_editor = None;
         match popup {
             Popup::Confirm { command, .. } => self.begin(command),
             Popup::Name {
@@ -385,9 +490,22 @@ impl LoadDialog {
         saves: &Saves,
         settings: &mut Settings,
         bundle: &Bundle,
+        metrics: &impl TextMetrics,
     ) -> Vec<SaveDialogCommand> {
+        if let UiInput::PointerMoved { x, y } = &event { self.pointer = [*x, *y]; }
+        self.prepare_text(metrics, bundle);
+        if matches!(&event, UiInput::KeyEnter | UiInput::KeyShiftEnter
+            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }))
+        {
+            let commands = self.enter(saves, settings);
+            self.prepare_text(metrics, bundle);
+            return commands;
+        }
+        if !matches!(&event, UiInput::KeyEscape) && self.input_text(&event, metrics) {
+            self.pressed = None;
+            return Vec::new();
+        }
         match event {
-            UiInput::KeyEnter => return self.enter(saves, settings),
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => {
                 if self.popup.is_some() {
@@ -398,7 +516,6 @@ impl LoadDialog {
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit(saves, settings);
-                self.focused = matches!(self.pressed, Some(Hit::Search | Hit::Name));
             }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
@@ -414,7 +531,6 @@ impl LoadDialog {
                                     value: String::new(),
                                     max_length: 30,
                                 });
-                                self.focused = true;
                             } else {
                                 return vec![SaveDialogCommand::Import];
                             }
@@ -440,7 +556,6 @@ impl LoadDialog {
                                 value: saves.slot(id).name(settings).to_owned(),
                                 max_length: 32,
                             });
-                            self.focused = true;
                         }
                         Some(Hit::Delete(id)) => {
                             self.popup = Some(Popup::Confirm {
@@ -492,27 +607,9 @@ impl LoadDialog {
                 self.scroll = (self.scroll + amount * 40.0 * self.scale)
                     .clamp(0.0, (height - self.pane().height).max(0.0));
             }
-            UiInput::Text(text) if self.focused => {
-                if let Some(Popup::Name {
-                    value, max_length, ..
-                }) = &mut self.popup
-                {
-                    append_text(value, &text, *max_length);
-                } else if self.popup.is_none() {
-                    append_text(&mut self.search_string, &text, 50);
-                    self.scroll = 0.0;
-                }
-            }
-            UiInput::KeyBackspace if self.focused => {
-                if let Some(Popup::Name { value, .. }) = &mut self.popup {
-                    value.pop();
-                } else if self.popup.is_none() {
-                    self.search_string.pop();
-                    self.scroll = 0.0;
-                }
-            }
             _ => {}
         }
+        self.prepare_text(metrics, bundle);
         Vec::new()
     }
     pub fn update(&mut self, is_menu: bool) -> Vec<SaveDialogCommand> {
@@ -591,15 +688,17 @@ impl LoadDialog {
         );
     }
     pub fn draw(
-        &self,
+        &mut self,
         list: &mut DrawList,
         saves: &Saves,
         settings: &Settings,
         bundle: &Bundle,
         styles: &Styles,
+        metrics: &impl TextMetrics,
         mut preview: impl FnMut(&SaveSlot) -> Option<TextureRegion>,
         mut date: impl FnMut(i64) -> String,
     ) {
+        self.prepare_text(metrics, bundle);
         list.z = crate::graphics::Layer::MAX + 1.0;
         styles
             .get("defaultDialog")
@@ -627,33 +726,12 @@ impl LoadDialog {
             3.0 * self.scale,
         );
         let search = self.search();
-        styles
-            .get("defaultField")
-            .drawable("background")
-            .unwrap()
-            .draw(list, search, self.scale, 1.0);
+        self.search_editor.as_mut().unwrap().draw(list, metrics, 1.0);
         list.color = WHITE;
         crate::ui::icon_draw::centered(
             list,
             icon_code("zoom").unwrap(),
             [search.x - 25.0 * self.scale, search.y + 25.0 * self.scale],
-        );
-        list.color = if self.search_string.is_empty() {
-            crate::arc::graphics::Color::GRAY
-        } else {
-            WHITE
-        };
-        list.text(
-            if self.search_string.is_empty() {
-                bundle.resolve("@save.search")
-            } else {
-                &self.search_string
-            },
-            [search.x + 4.0 * self.scale, search.y + 25.0 * self.scale],
-            self.scale,
-            0.0,
-            align::LEFT,
-            FontKind::Default,
         );
         for (index, (mode, icon)) in self.modes().into_iter().enumerate() {
             let bounds = self.mode_button(index);
@@ -857,22 +935,8 @@ impl LoadDialog {
                 align::CENTER | align::TOP,
                 FontKind::Default,
             );
-            if let Popup::Name { value, .. } = popup {
-                let field = self.name_field();
-                styles
-                    .get("defaultField")
-                    .drawable("background")
-                    .unwrap()
-                    .draw(list, field, self.scale, 1.0);
-                list.color = WHITE;
-                list.text(
-                    value,
-                    [field.x + 4.0 * self.scale, field.y + 25.0 * self.scale],
-                    self.scale,
-                    0.0,
-                    align::LEFT,
-                    FontKind::Default,
-                );
+            if matches!(popup, Popup::Name { .. }) {
+                self.name_editor.as_mut().unwrap().draw(list, metrics, 1.0);
             }
             if !matches!(popup, Popup::Info(_)) {
                 self.draw_button(
@@ -896,13 +960,5 @@ impl LoadDialog {
             );
         }
         list.reset();
-    }
-}
-fn append_text(value: &mut String, text: &str, max_length: usize) {
-    for character in text.chars().filter(|character| !character.is_control()) {
-        if value.encode_utf16().count() + character.len_utf16() > max_length {
-            break;
-        }
-        value.push(character);
     }
 }

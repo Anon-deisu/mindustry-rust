@@ -26,6 +26,7 @@ mod mining;
 mod heat;
 mod campaign;
 mod units;
+mod payloads;
 mod projectors;
 mod target_dummy;
 mod turrets;
@@ -47,6 +48,7 @@ enum BarKind {
     Projector(projectors::ProjectorBarKind),
     TargetDummy(target_dummy::TargetDummyBarKind),
     Turret(turrets::TurretBarKind),
+    PayloadLoaderProgress,
     BuildTurretActivation,
 }
 
@@ -165,6 +167,7 @@ impl BarKind {
             Self::Projector(kind) => projectors::sample(kind, world, units, building, block, bundle),
             Self::TargetDummy(kind) => target_dummy::sample(kind, world, units, building, block, bundle),
             Self::Turret(kind) => turrets::sample(kind, world, units, building, block, bundle),
+            Self::PayloadLoaderProgress => payloads::sample(world, units, building, bundle),
             Self::BuildTurretActivation => {
                 use crate::world::blocks::defense::runtime::{DefenseBlock, DefenseState};
                 let definition = world.defense.blocks[&building.block.object_id()].borrow();
@@ -299,6 +302,7 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
     apply_overrides(&mut kinds, heat::overrides(world, building), BarKind::Heat);
     apply_overrides(&mut kinds, campaign::overrides(world, building), BarKind::Campaign);
     units::append(&mut kinds, world, building);
+    payloads::append(&mut kinds, world, building);
     kinds
 }
 

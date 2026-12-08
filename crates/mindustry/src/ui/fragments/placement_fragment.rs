@@ -552,7 +552,7 @@ impl PlacementFragment {
                             let block = logic.world.resolve_block(&build.block);
                             let definition = logic.world.processors.definitions.get(&build.block.object_id()).map(|handle| handle.borrow());
                             let displayable = match definition.as_deref() {
-                                Some(crate::world::blocks::logic::runtime::LogicDefinition::Processor(_)) => crate::world::blocks::logic::LogicBlock::accessible(block,rules),
+                                Some(crate::world::blocks::logic::runtime::LogicDefinition::Processor(_)) => crate::world::blocks::logic::LogicBlock::accessible(block,rules,logic.state.playtesting_map.is_some()),
                                 Some(crate::world::blocks::logic::runtime::LogicDefinition::Memory(_)) => crate::world::blocks::logic::MemoryBlock::accessible(block,rules),
                                 _ => true,
                             };

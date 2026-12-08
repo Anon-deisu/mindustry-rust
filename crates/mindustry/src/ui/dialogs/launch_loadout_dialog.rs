@@ -106,6 +106,18 @@ impl Default for LaunchLoadoutDialog {
     }
 }
 impl LaunchLoadoutDialog {
+    pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl crate::ui::menu_builder::MenuAssetSource) {
+        self.loadout.set_text_styles(styles, assets);
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        if self.shown { self.loadout.focused_text_field_id() } else { None }
+    }
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        self.loadout.cancel_native_repeat(field_id);
+    }
+    pub fn take_text_commands(&mut self) -> Vec<crate::arc::scene::ui::text_field::TextFieldCommand> {
+        self.loadout.take_text_commands()
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.viewport = [width, height];
         self.scale = scale;
@@ -374,11 +386,12 @@ impl LaunchLoadoutDialog {
         event: UiInput,
         view: &CampaignView<'_>,
         services: &mut LaunchLoadoutServices<'_>,
+        metrics: &impl TextMetrics,
     ) -> io::Result<Option<LaunchLoadoutCommand>> {
         if self.loadout.shown {
             let action =
                 self.loadout
-                    .input(event, &mut self.editing, Some(&self.editing_available), &view.logic.world.items);
+                    .input(event, &mut self.editing, Some(&self.editing_available), &view.logic.world.items, metrics);
             match action {
                 Some(LoadoutAction::Hidden) => {
                     services.universe.update_launch_resources(
@@ -672,7 +685,7 @@ impl LaunchLoadoutDialog {
         }
         if self.loadout.shown {
             self.loadout
-                .draw(list, &view.logic.world.items, view.bundle, styles);
+                .draw(list, &view.logic.world.items, view.bundle, styles, metrics);
         }
     }
 }

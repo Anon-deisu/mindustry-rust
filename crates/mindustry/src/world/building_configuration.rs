@@ -32,6 +32,7 @@ use std::io;
 /// Live context used by content-dependent handlers such as Constructor.canProduce.
 pub struct BuildingConfigurationContext<'a> {
     pub rules: &'a Rules,
+    pub playtesting: bool,
     pub unit_types: &'a crate::entities::unit_type_store::UnitTypeStore,
     pub visibility: &'a VisibilityContext,
     pub advanced_launch_pad_unlocked: bool,
@@ -177,7 +178,7 @@ impl World {
                 return Ok(());
             }
         }
-        if LogicRuntime::configure(id, value, self, context.rules)
+        if LogicRuntime::configure(id, value, self, context.rules, context.playtesting)
             .map_err(|error| error.to_string())?
         {
             return Ok(());
@@ -553,10 +554,10 @@ fn configured_base_parts_detached(
         detached.as_deref_mut(),
         |target, world, _units, _detached| match target {
             BuildingRefTarget::Live(id) => {
-                LogicRuntime::configure(id, value, world, &frame.state.rules.borrow())
+                LogicRuntime::configure(id, value, world, &frame.state.rules.borrow(), frame.state.playtesting_map.is_some())
             }
             BuildingRefTarget::Payload(payload) => {
-                LogicRuntime::configure_payload(payload, value, world, &frame.state.rules.borrow())
+                LogicRuntime::configure_payload(payload, value, world, &frame.state.rules.borrow(), frame.state.playtesting_map.is_some())
             }
         },
     )

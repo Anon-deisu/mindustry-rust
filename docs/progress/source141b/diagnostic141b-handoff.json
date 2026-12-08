@@ -1,0 +1,35 @@
+{
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_SUCCESS_READY_FOR_NATIVE",
+  "completed_utc": "2026-12-07T19:16:31.665105+00:00",
+  "source_snapshot": "target\\verification\\diagnostic141b-src",
+  "source_files": 1968,
+  "source_manifest_sha256": "1c5ddd42379459dc1b358bf6a76147ac88874e36da40d67fe5363935e8e61a4a",
+  "desktop": "target\\verification\\diagnostic141b-bin\\Mindustry.exe",
+  "desktop_sha256": "9941ae4adebd5e3a82f2fbfc342b92ca642cb9f554c11224cfb2f714b74697ca",
+  "server": "target\\verification\\diagnostic141b-bin\\mindustry-server.exe",
+  "server_sha256": "4134e7b73abceaf56717f3c287630858a3048dd87c8e096a1a7e7bbcd3bbe331",
+  "evidence": {
+    "check141b": {
+      "evidence": "target\\verification\\check141b-evidence.json",
+      "sha256": "5d8dbc5c1f6772020a34fd8b3db7328027e02e282da4783a91369b6cd4ecce7d",
+      "exit_code": 0
+    },
+    "build141b": {
+      "evidence": "target\\verification\\build141b-evidence.json",
+      "sha256": "0b7c2df39f268c5ee6af19a6069df231c189cd5ed12b1d1085ea55d4a80b2af6",
+      "exit_code": 0
+    },
+    "build141b-server": {
+      "evidence": "target\\verification\\build141b-server-evidence.json",
+      "sha256": "65904f7ca7f4cc6f1b18d119de9374be3b108a0abb5858cc7e89f04f53283ab2",
+      "exit_code": 0
+    }
+  },
+  "repair_scope": "140b + client library boundary, GLES shader conversion/per-family precision, MobileInput core, shared Loadout text and WeaponArray::get(0) correction. Official build160 retained. No142 native host/framebuffer and no performance optimization.",
+  "no_source_changes_after_freeze": true,
+  "ran_native": false,
+  "ran_tests": false,
+  "ran_git": false,
+  "root_dist_and_user_data_untouched": true,
+  "failed_141a_preserved": "target/verification/check141a-evidence.json"
+}

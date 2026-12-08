@@ -145,6 +145,8 @@ pub struct LogicDialog {
     search_editor: Option<TextField>,
     name_editor: Option<TextField>,
     field_style: TextFieldStyle,
+    pane_padding: [f32; 4],
+    button_padding: [f32; 4],
     page: Page,
     width: f32,
     height: f32,
@@ -181,6 +183,8 @@ impl Default for LogicDialog {
             search_editor: None,
             name_editor: None,
             field_style: TextFieldStyle::default(),
+            pane_padding: [0.0; 4],
+            button_padding: [0.0; 4],
             page: Page::Canvas,
             width: 0.0,
             height: 0.0,
@@ -209,6 +213,8 @@ impl LogicDialog {
     }
 
     pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
+        self.pane_padding = assets.drawable_padding("pane");
+        self.button_padding = assets.drawable_padding("button");
         self.canvas.set_text_style(TextFieldStyle::from_style(
             styles.get("nodeField"),
             assets,
@@ -405,10 +411,11 @@ impl LogicDialog {
         &mut self,
         world: &mut World,
         rules: &Rules,
+        playtesting: bool,
     ) -> Result<bool, LogicDialogError> {
         self.begin_hidden();
         let changed = if let Some((id, configuration)) = self.pending_configuration(world)? {
-            LogicRuntime::configure(id, &configuration, world, rules)?
+            LogicRuntime::configure(id, &configuration, world, rules, playtesting)?
         } else {
             false
         };
@@ -567,6 +574,26 @@ impl LogicDialog {
             82.0 * self.scale,
             self.width * 0.9,
             self.height - 150.0 * self.scale,
+        )
+    }
+    fn global_layout(&self, bundle: &Bundle, metrics: &impl TextMetrics) -> (f32, f32, f32) {
+        let name_width = self.globals.iter().filter(|entry| !entry.section())
+            .map(|entry| metrics.width(&format!(" {} ", entry.name), FontKind::Outline, self.scale))
+            .fold(0.0, f32::max);
+        let description_width = (self.width * 0.9 / self.scale - 240.0).min(600.0) * self.scale;
+        let height = 20.0 * self.scale + self.globals.iter().map(|entry| {
+            if entry.section() {
+                metrics.line_height(FontKind::Default, self.scale) + 18.0 * self.scale
+            } else {
+                self.global_row_height(entry, bundle, metrics, description_width) + 4.0 * self.scale
+            }
+        }).sum::<f32>();
+        (name_width, description_width, height)
+    }
+    fn global_row_height(&self, entry: &GlobalEntry, bundle: &Bundle, metrics: &impl TextMetrics, width: f32) -> f32 {
+        metrics.line_height(FontKind::Outline, self.scale).max(
+            metrics.wrapped_height(entry.description(bundle), FontKind::Outline, self.scale, width)
+                + (self.pane_padding[2] + self.pane_padding[3]) * self.scale
         )
     }
     fn menu_button(&self, index: usize, count: usize) -> Bounds {
@@ -887,15 +914,10 @@ impl LogicDialog {
                 let visible = self.pane().height;
                 let content = match &self.page {
                     Page::Add { .. } => self.catalog(bundle).2 + 50.0 * self.scale,
-                    Page::Variables { globals: true, .. } => {
-                        self.globals
-                            .iter()
-                            .map(|entry| if entry.section() { 42.0 } else { 72.0 })
-                            .sum::<f32>()
-                            * self.scale
-                    }
+                    Page::Variables { globals: true, .. } => self.global_layout(bundle, metrics).2,
                     Page::Variables { globals: false, .. } => {
-                        self.variables.len() as f32 * 49.0 * self.scale
+                        (self.variables.len() as f32 * 49.0
+                            + 20.0 + self.button_padding[2] + self.button_padding[3]) * self.scale
                     }
                     _ => 0.0,
                 };
@@ -1129,120 +1151,109 @@ impl LogicDialog {
                 scroll,
             } => {
                 let pane = self.pane();
-                let name_width = 220.0 * self.scale;
-                let description_width =
-                    (self.width * 0.9 / self.scale - 240.0).min(600.0) * self.scale;
-                let x = self.width / 2.0 - (name_width + description_width) / 2.0;
-                let mut y = pane.y + pane.height + scroll;
+                let (name_width, description_width, content_height) = self.global_layout(bundle, metrics);
+                let stub = 8.0 * self.scale;
+                let gap = 4.0 * self.scale;
+                let description_pane_width = description_width
+                    + (4.0 + self.pane_padding[0] + self.pane_padding[1]) * self.scale;
+                let width = stub * 2.0 + name_width + description_pane_width + gap * 2.0;
+                let x = (self.width - width - 6.0 * self.scale) / 2.0;
+                let mut y = pane.y + pane.height + scroll - 10.0 * self.scale
+                    - (pane.height - content_height).max(0.0) / 2.0;
                 list.push_clip(pane.rect());
                 for entry in &self.globals {
                     if entry.section() {
-                        y -= 42.0 * self.scale;
+                        let label_height = metrics.line_height(FontKind::Default, self.scale);
+                        y -= 4.0 * self.scale;
                         list.color = Pal::ACCENT;
-                        list.text(
-                            entry.description(bundle),
-                            [self.width / 2.0, y + 24.0 * self.scale],
-                            self.scale,
-                            0.0,
-                            align::CENTER,
-                            FontKind::Default,
-                        );
-                        list.rect(
-                            x,
-                            y + 3.0 * self.scale,
-                            name_width + description_width,
-                            4.0 * self.scale,
-                        );
+                        list.text(entry.description(bundle), [x + width / 2.0, y - label_height / 2.0],
+                            self.scale, 0.0, align::CENTER, FontKind::Default);
+                        y -= label_height + 6.0 * self.scale;
+                        list.rect(x, y, width, 4.0 * self.scale);
+                        y -= 8.0 * self.scale;
                     } else {
-                        y -= 72.0 * self.scale;
+                        let height = self.global_row_height(entry, bundle, metrics, description_width);
+                        y -= height;
                         list.color = Pal::GRAY;
-                        list.rect(x, y, name_width - 4.0 * self.scale, 68.0 * self.scale);
+                        list.color.mul(0.5);
+                        list.rect(x, y, stub, height);
+                        let name_x = x + stub;
+                        list.color = Pal::GRAY;
+                        list.rect(name_x, y, name_width, height);
                         list.color = WHITE;
-                        list.text(
-                            &entry.name,
-                            [x + 8.0 * self.scale, y + 34.0 * self.scale],
-                            self.scale,
-                            0.0,
-                            align::LEFT,
-                            FontKind::Outline,
-                        );
-                        list.nine_patch(
-                            "pane",
-                            [x + name_width, y, description_width, 68.0 * self.scale],
-                            self.scale,
-                        );
-                        list.text_wrapped(
-                            entry.description(bundle),
-                            [x + name_width + 4.0 * self.scale, y + 34.0 * self.scale],
-                            description_width - 8.0 * self.scale,
-                            self.scale,
-                            align::LEFT,
-                            FontKind::Outline,
-                        );
+                        list.text(format!(" {} ", entry.name), [name_x, y + height / 2.0],
+                            self.scale, 0.0, align::LEFT, FontKind::Outline);
+                        let description_x = name_x + name_width + gap + stub;
+                        list.color = Pal::GRAY;
+                        list.color.mul(0.5);
+                        list.rect(description_x - stub, y, stub, height);
+                        list.color = WHITE;
+                        list.nine_patch("pane", [description_x, y, description_pane_width, height], self.scale);
+                        list.text_wrapped(entry.description(bundle),
+                            [description_x + (self.pane_padding[0] + 2.0) * self.scale,
+                                y + (height + (self.pane_padding[3] - self.pane_padding[2]) * self.scale) / 2.0],
+                            description_width, self.scale, align::LEFT, FontKind::Outline);
+                        y -= gap;
                     }
                 }
                 list.pop_clip();
             }
-            Page::Variables {
-                globals: false,
-                scroll,
-            } => {
+            Page::Variables { globals: false, scroll } => {
                 let rows = &self.variables;
                 let pane = self.pane();
+                let stub = 8.0 * self.scale;
+                let gap = 4.0 * self.scale;
+                let name_width = rows.iter().map(|row| metrics.width(&format!(" {} ", row.name),
+                    FontKind::Outline, self.scale)).fold(0.0, f32::max);
+                let type_width = rows.iter().map(|row| metrics.width(&format!(" {} ", row.type_name),
+                    FontKind::Outline, self.scale)).fold(120.0 * self.scale, f32::max);
+                let value_width = (148.0 + self.pane_padding[0] + self.pane_padding[1]) * self.scale;
+                let width = stub * 3.0 + name_width + value_width + type_width + gap * 2.0;
+                let x = (self.width - width - 6.0 * self.scale) / 2.0;
+                let content_height = (rows.len() as f32 * 49.0 + 20.0
+                    + self.button_padding[2] + self.button_padding[3]) * self.scale;
+                let top = pane.y + pane.height + scroll - (10.0 + self.button_padding[2]) * self.scale
+                    - (pane.height - content_height).max(0.0) / 2.0;
+                let height = 45.0 * self.scale;
                 list.push_clip(pane.rect());
+                list.color = WHITE;
+                list.nine_patch("button",
+                    [x - self.button_padding[0] * self.scale,
+                        top - (rows.len() as f32 * 49.0 + self.button_padding[3]) * self.scale,
+                        width + (self.button_padding[0] + self.button_padding[1]) * self.scale,
+                        (rows.len() as f32 * 49.0 + self.button_padding[2] + self.button_padding[3]) * self.scale],
+                    self.scale);
                 for (index, row) in rows.iter().enumerate() {
-                    let y = pane.y + pane.height + scroll - (index + 1) as f32 * 49.0 * self.scale;
-                    let name_width = pane.width * 0.34;
-                    let value_width = pane.width * 0.42;
+                    let y = top - index as f32 * 49.0 * self.scale - height;
                     list.color = Pal::GRAY;
-                    list.rect(pane.x, y, name_width - 4.0 * self.scale, 45.0 * self.scale);
+                    list.color.mul(0.5);
+                    list.rect(x, y, stub, height);
+                    list.color = Pal::GRAY;
+                    list.rect(x + stub, y, name_width, height);
                     list.color = Pal::ACCENT;
-                    list.text(
-                        &row.name,
-                        [pane.x + 8.0 * self.scale, y + 22.5 * self.scale],
-                        self.scale,
-                        0.0,
-                        align::LEFT,
-                        FontKind::Outline,
-                    );
-                    list.color = lerp_color(WHITE, Pal::ACCENT, row.changed_ticks / 12.0);
-                    list.push_clip([
-                        pane.x + name_width,
-                        y,
-                        value_width - 4.0 * self.scale,
-                        45.0 * self.scale,
-                    ]);
-                    list.text(
-                        &row.value,
-                        [
-                            pane.x + name_width + 8.0 * self.scale,
-                            y + 22.5 * self.scale,
-                        ],
-                        self.scale,
-                        0.0,
-                        align::LEFT,
-                        FontKind::Outline,
-                    );
-                    list.pop_clip();
-                    list.color = row.type_color;
-                    list.rect(
-                        pane.x + name_width + value_width,
-                        y,
-                        pane.width - name_width - value_width,
-                        45.0 * self.scale,
-                    );
+                    list.text(format!(" {} ", row.name), [x + stub, y + height / 2.0],
+                        self.scale, 0.0, align::LEFT, FontKind::Outline);
+                    let value_x = x + stub * 2.0 + name_width + gap;
+                    list.color = Pal::GRAY;
+                    list.color.mul(0.5);
+                    list.rect(value_x - stub, y, stub, height);
                     list.color = WHITE;
-                    list.text(
-                        row.type_name,
-                        [
-                            pane.x + name_width + value_width + 8.0 * self.scale,
-                            y + 22.5 * self.scale,
-                        ],
-                        self.scale,
-                        0.0,
-                        align::LEFT,
-                        FontKind::Outline,
-                    );
+                    list.nine_patch("pane", [value_x, y, value_width, height], self.scale);
+                    list.color = lerp_color(WHITE, Pal::ACCENT, row.changed_ticks / 12.0);
+                    // Arc's nested table centers its wrapped label; the 45-high cell does not clip it.
+                    list.text_wrapped(&row.value,
+                        [value_x + (self.pane_padding[0] + 4.0) * self.scale,
+                            y + (height + (self.pane_padding[3] - self.pane_padding[2]) * self.scale) / 2.0],
+                        140.0 * self.scale, self.scale, align::LEFT, FontKind::Outline);
+                    let type_x = value_x + value_width + gap + stub;
+                    list.color = row.type_color;
+                    list.color.mul(0.5);
+                    list.rect(type_x - stub, y, stub, height);
+                    list.color = row.type_color;
+                    list.rect(type_x, y, type_width, height);
+                    list.color = WHITE;
+                    list.text(format!(" {} ", row.type_name), [type_x, y + height / 2.0],
+                        self.scale, 0.0, align::LEFT, FontKind::Outline);
                 }
                 list.pop_clip();
                 button(

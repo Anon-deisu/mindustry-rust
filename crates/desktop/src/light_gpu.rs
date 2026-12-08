@@ -207,7 +207,8 @@ unsafe fn program(
             (glow::FRAGMENT_SHADER, fragment),
         ] {
             let shader = gl.create_shader(kind)?;
-            gl.shader_source(shader, source);
+            let source = crate::shader_dialect::inline_source(gl, kind, source, crate::shader_dialect::InlinePrecision::Medium);
+            gl.shader_source(shader, &source);
             gl.compile_shader(shader);
             if !gl.get_shader_compile_status(shader) {
                 return Err(gl.get_shader_info_log(shader));
