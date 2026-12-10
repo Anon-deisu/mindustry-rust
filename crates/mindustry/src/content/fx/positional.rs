@@ -31,6 +31,11 @@ pub(super) fn position(e: &EffectContainer) -> Option<Vec2> {
     if let Some(position) = e.data::<Vec2>() {
         return Some(*position);
     }
+    if let Some(crate::io::type_io::Object::Vec2(position)) =
+        e.data::<crate::io::type_io::Object>()
+    {
+        return Some(*position.borrow());
+    }
     if let Some(reference) = e.data::<crate::entities::unit_ref::UnitRef>() {
         let unit = e.units.resolve_ref(e.world, reference, None);
         return Some(Vec2::new(unit.x, unit.y));

@@ -137,7 +137,8 @@ impl PayloadBlockState {
         ))
     }
     pub fn has_arrived(&self) -> bool {
-        self.pay_vector.x.abs() < 0.01 && self.pay_vector.y.abs() < 0.01
+        // Arc Vec2.isZero(margin) compares squared length with the margin.
+        self.pay_vector.is_zero_margin(0.01)
     }
     /// The caller has applied payload_transform before entering this field phase.
     pub fn move_in_payload_after_update(
@@ -162,9 +163,8 @@ impl PayloadBlockState {
                 block.payload_rotate_speed * building.delta(delta),
             );
         }
-        approach_vector(
-            &mut self.pay_vector,
-            Vec2::new(0.0, 0.0),
+        self.pay_vector.approach(
+            Vec2::ZERO,
             block.payload_speed * building.delta(delta),
         );
         self.has_arrived()
@@ -188,28 +188,14 @@ impl PayloadBlockState {
             angle,
             block.payload_rotate_speed * building.delta(delta),
         );
-        approach_vector(
-            &mut self.pay_vector,
-            dest,
-            block.payload_speed * building.delta(delta),
+        self.pay_vector.approach(dest, block.payload_speed * building.delta(delta));
+        let arrived = crate::arc::math::Mathf::within(
+            self.pay_vector.x, self.pay_vector.y, dest.x, dest.y, 0.001,
         );
-        let arrived = (self.pay_vector.x - dest.x).powi(2) + (self.pay_vector.y - dest.y).powi(2)
-            <= 0.001 * 0.001;
         if arrived {
             self.pay_vector.x = self.pay_vector.x.clamp(-extent, extent);
             self.pay_vector.y = self.pay_vector.y.clamp(-extent, extent);
         }
         (dest, arrived)
-    }
-}
-fn approach_vector(value: &mut Vec2, target: Vec2, amount: f32) {
-    let dx = target.x - value.x;
-    let dy = target.y - value.y;
-    let length = (dx * dx + dy * dy).sqrt();
-    if length <= amount {
-        *value = target;
-    } else {
-        value.x += dx / length * amount;
-        value.y += dy / length * amount;
     }
 }

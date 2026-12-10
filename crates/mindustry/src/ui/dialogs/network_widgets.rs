@@ -236,10 +236,12 @@ impl DialogFrame {
         );
     }
     pub fn hits(&self, buttons: impl IntoIterator<Item = (usize, Bounds, bool)>) -> Option<usize> {
+        // Arc hits the frontmost child even when its Button is disabled.
+        // In JoinDialog, a disabled move arrow must still intercept its card.
         buttons
             .into_iter()
-            .find(|(_, b, enabled)| *enabled && b.contains(self.pointer[0], self.pointer[1]))
-            .map(|(id, _, _)| id)
+            .find(|(_, b, _)| b.contains(self.pointer[0], self.pointer[1]))
+            .and_then(|(id, _, enabled)| enabled.then_some(id))
     }
 }
 

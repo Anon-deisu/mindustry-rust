@@ -397,7 +397,7 @@ impl World {
         coord * TILE_SIZE
     }
     pub fn to_tile(coord: f32) -> i32 {
-        (coord / TILE_SIZE + 0.5).floor() as i32
+        ((coord / TILE_SIZE) as f64 + 0.5).floor() as i32
     }
     pub fn pack_array(&self, x: i32, y: i32) -> i32 {
         x + y * self.width()

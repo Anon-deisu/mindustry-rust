@@ -1,3 +1,4 @@
+pub mod control_lifecycle;
 pub mod control_landing;
 pub mod campaign_runtime;
 pub mod campaign_capture;

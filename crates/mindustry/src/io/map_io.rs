@@ -648,37 +648,48 @@ pub fn install_stored_map(
             );
         }
         for (index, tile) in stored.tiles.iter().enumerate() {
-            if stored.linked_building_tiles.contains(&index) {
-                continue;
-            }
             let block = resolve_block(&header, registry, tile.block);
-            // Legacy air entries do not overwrite cells already occupied by a multiblock.
-            if version <= 3
-                && world.tiles.geti(index).build.is_some()
-                && (block == 0 || world.tiles.geti(index).block == world.block_ref(block))
-            {
-                continue;
-            }
-            world.set_block(
-                tile.x as i32,
-                tile.y as i32,
-                block,
-                0,
-                0,
-                combat,
-                access,
-                frame,
-            )?;
-            // created() and its synchronous listeners can replace tile.build.
-            // SaveVersion reads the tile's object after setBlock, not its return value.
-            let building_id = world.tiles.geti(index).build_id();
-            if let Some(id) = building_id {
-                if let Some(context) = entities.as_mut() {
-                    context
-                        .read_buildings
-                        .push(world.buildings[&id].object_ref());
+            let building_id = if stored.linked_building_tiles.contains(&index) {
+                None
+            } else {
+                // LegacySaveVersion skips placement on occupied proxies, not their saved read.
+                let live = world.tiles.geti(index);
+                let occupied = version <= 3 && live.build_id().is_some_and(|id| {
+                    let building = &world.buildings[&id];
+                    building.tile_ref() != &live.object_ref()
+                        && (block == 0 || building.block == world.block_ref(block))
+                });
+                if !occupied {
+                    world.set_block(
+                        tile.x as i32,
+                        tile.y as i32,
+                        block,
+                        0,
+                        0,
+                        combat,
+                        access,
+                        frame,
+                    )?;
+                    // created() and its synchronous listeners can replace tile.build.
+                    // SaveVersion reads the tile's object after setBlock, not its return value.
+                    if let Some(id) = world.tiles.geti(index).build_id() {
+                        if let Some(context) = entities.as_mut() {
+                            context
+                                .read_buildings
+                                .push(world.buildings[&id].object_ref());
+                        }
+                        world.buildings.get_mut(&id).unwrap().enabled = true;
+                    }
                 }
-                world.buildings.get_mut(&id).unwrap().enabled = true;
+                world.tiles.geti(index).build_id()
+            };
+            // Restore each tile after setBlock and before readAll, including multiblock proxies.
+            if stored.data_tiles.contains(&index) {
+                let live = world.tiles.geti_mut(index);
+                live.data = tile.data;
+                live.floor_data = tile.floor_data;
+                live.overlay_data = tile.overlay_data;
+                live.extra_data = tile.extra_data;
             }
             if let (Some(id), Some(saved)) = (building_id, stored.buildings.get(&index)) {
                 let mut input = Reads::new(saved.data.as_slice());
@@ -711,16 +722,6 @@ pub fn install_stored_map(
                         ),
                     ));
                 }
-            }
-        }
-        // Setting blocks may reset packed data, so apply it after all multiblocks exist.
-        for (index, tile) in stored.tiles.iter().enumerate() {
-            if stored.data_tiles.contains(&index) {
-                let live = world.tiles.geti_mut(index);
-                live.data = tile.data;
-                live.floor_data = tile.floor_data;
-                live.overlay_data = tile.overlay_data;
-                live.extra_data = tile.extra_data;
             }
         }
         if entities.is_none() {

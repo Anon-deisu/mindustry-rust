@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/async/PhysicsProcess.java
 // Source: core/src/mindustry/core/World.java
 // Source: core/src/mindustry/entities/comp/UnitComp.java
+// Source: core/src/mindustry/entities/comp/EntityComp.java
 use super::{PhysicsContext, PhysicsEntitySnapshot, PhysicsProcess};
 
 /// Vars.unitCollisionRadiusScale, shared by physics and its debug overlay.
@@ -10,6 +11,8 @@ use crate::{
     core::World,
     entities::{
         Unit, UnitWorld,
+        entity_pool::EntityHandle,
+        units::unit_controller::UnitControllerKind,
         unit_ref::{UnitRef, find_in_unit, find_in_unit_mut},
     },
 };
@@ -19,6 +22,8 @@ pub struct UnitPhysicsContext<'a> {
     pub units: &'a mut UnitWorld,
     pub world: &'a mut World,
     pub detached: Option<&'a mut Unit>,
+    /// Vars.player identity, borrowed only during the synchronous physics phase.
+    pub local_player: Option<&'a EntityHandle>,
     pub network_client: bool,
 }
 
@@ -65,7 +70,10 @@ impl PhysicsContext for UnitPhysicsContext<'_> {
             physics: definition.physics,
             has_physics_ref: unit.physics.has_physics_ref,
             is_added: unit.added,
-            is_local: unit.local,
+            // EntityComp.isLocal checks the current controller, not the cached
+            // flag from UnitWorld.update (which runs after physics.begin).
+            is_local: matches!(&unit.controller, UnitControllerKind::Player(player)
+                if self.local_player.is_some_and(|local| player.ptr_eq(local))),
         }
     }
     fn set_has_physics_ref(&mut self, reference: &UnitRef, value: bool) {

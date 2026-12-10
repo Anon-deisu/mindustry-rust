@@ -466,7 +466,7 @@ impl DesktopInput {
                             units, game: environment.state, visibility: environment.visibility,
                             advanced_launch_pad_unlocked: environment.advanced_launch_pad_unlocked,
                             planet: environment.state.get_planet(), sun: environment.sun_id,
-                        }, input.pointer, &mut events);
+                        }, input.pointer, &mut events)?;
                 }
                 }
             }
@@ -650,7 +650,7 @@ impl DesktopInput {
                         },
                         input.pointer,
                         &mut events,
-                    ) {
+                    )? {
                         self.shoot_or_mine(selected, now_millis, scene_has_keyboard, player, world, units, environment);
                     }
                 }
@@ -961,13 +961,13 @@ impl DesktopInput {
         context: &BuildingConfigContext<'_>,
         pointer: [f32; 2],
         events: &mut Vec<DesktopInputEvent>,
-    ) -> bool {
+    ) -> io::Result<bool> {
         self.handler.plan_config.borrow_mut().hide();
         let Some(id) = building else {
             events.push(DesktopInputEvent::HideInventory);
             config.hide_config();
             self.handler.command_buildings.clear();
-            return false;
+            return Ok(false);
         };
         let building = &world.buildings[&id];
         let block = world.resolve_block(&building.block);
@@ -976,7 +976,7 @@ impl DesktopInput {
         if block.configurable && interactable {
             consumed = true;
             if !config.is_shown() || config.on_configure_build_tapped(world, id, context) {
-                config.show_config_tapped(world, id, unlocks, context);
+                config.show_config_tapped(world, id, unlocks, context)?;
             }
         } else if !config.has_config_mouse(pointer) {
             if config.is_shown() && config.on_configure_build_tapped(world, id, context) {
@@ -1009,7 +1009,7 @@ impl DesktopInput {
         if !showed_inventory {
             events.push(DesktopInputEvent::HideInventory);
         }
-        consumed
+        Ok(consumed)
     }
     fn shoot_or_mine(
         &mut self,

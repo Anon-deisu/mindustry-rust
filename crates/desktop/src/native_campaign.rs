@@ -747,6 +747,11 @@ impl super::Application {
         });
     }
 
+    /// Control.playSector(Sector): the destination is also the launch origin.
+    fn play_campaign_sector_from_self(&mut self, sector: SectorId) -> io::Result<()> {
+        self.play_campaign_sector(Some(sector), sector)
+    }
+
     /// Source UI.loadAnd makes the loading fragment visible seven ticks before executing Control.
     pub(super) fn play_campaign_sector(
         &mut self,
@@ -845,7 +850,7 @@ impl super::Application {
                             task,
                         )
                     })?;
-                    self.play_campaign_sector(None, destination)?;
+                    self.play_campaign_sector_from_self(destination)?;
                 }
                 CampaignTask::Abandon => {
                     self.with_simulation(|logic, services| {

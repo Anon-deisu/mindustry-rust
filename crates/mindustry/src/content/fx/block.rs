@@ -2,6 +2,18 @@
 use super::*;
 use crate::{entities::effect::BlockEffectData, graphics::Layer, world::TILE_SIZE};
 
+
+/// Both local BlockEffectData and TypeIO's network Object refer to the same Block.
+fn block_data<'a>(e: &'a EffectContainer<'_>) -> Option<&'a crate::ctype::ContentRef> {
+    if let Some(data) = e.data::<BlockEffectData>() {
+        return Some(&data.block);
+    }
+    match e.data::<crate::io::type_io::Object>() {
+        Some(crate::io::type_io::Object::Block(block)) => Some(block),
+        _ => None,
+    }
+}
+
 pub(super) fn load(system: &mut EffectSystem) {
     let definitions: [(i32, &str, f32, EffectRenderer); 16] = [
         (1, "blockCrash", 90.0, block_crash),
@@ -34,10 +46,10 @@ pub(super) fn load(system: &mut EffectSystem) {
 }
 
 fn block_crash(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
-    let Some(data) = e.data::<BlockEffectData>() else {
+    let Some(block) = block_data(e) else {
         return;
     };
-    let block = e.world.resolve_block(&data.block);
+    let block = e.world.resolve_block(block);
     let region = block.content.full_icon.as_ref().unwrap();
     d.color.a = e.fin() + 0.5;
     let offset = Mathf::lerp(0.0, 180.0, e.fout());
@@ -72,12 +84,12 @@ fn core_build_block(
     _: &mut LightRenderer,
     _: &Lighting,
 ) {
-    let Some(data) = e.data::<BlockEffectData>() else {
+    let Some(block) = block_data(e) else {
         return;
     };
     let region = e
         .world
-        .resolve_block(&data.block)
+        .resolve_block(block)
         .content
         .full_icon
         .as_ref()
@@ -98,12 +110,12 @@ fn core_build_block(
 }
 
 fn upgrade_core(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
-    let Some(data) = e.data::<BlockEffectData>() else {
+    let Some(block) = block_data(e) else {
         return;
     };
     let region = e
         .world
-        .resolve_block(&data.block)
+        .resolve_block(block)
         .content
         .full_icon
         .as_ref()
@@ -220,12 +232,12 @@ fn heal_block(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, 
 }
 
 fn heal_block_full(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
-    let Some(data) = e.data::<BlockEffectData>() else {
+    let Some(block) = block_data(e) else {
         return;
     };
     let region = e
         .world
-        .resolve_block(&data.block)
+        .resolve_block(block)
         .content
         .full_icon
         .as_ref()

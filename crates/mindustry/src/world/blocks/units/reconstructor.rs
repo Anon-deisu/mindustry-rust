@@ -3,7 +3,7 @@ use super::unit_block::{UnitBlock, UnitBuild};
 use crate::{
     ContentId, TeamId,
     ai::UnitCommand,
-    arc::math::Vec2,
+    arc::math::{Mathf, Vec2},
     core::World,
     ctype::ContentRef,
     entities::unit_world::UnitWorld,
@@ -75,7 +75,9 @@ impl Reconstructor {
     }
 
     pub fn maximum_accepted(&self, item: &ContentRef, team: TeamId, rules: &Rules, item_store: &crate::type_::ItemStore) -> i32 {
-        (self.capacities[item_store.resolve(item).id() as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
+        Mathf::round(
+            self.capacities[item_store.resolve(item).id() as usize] as f32 * rules.unit_cost(team),
+        )
     }
     pub fn accept_item(&self, base: &Block, building: &Building, item: &ContentRef, rules: &Rules, item_store: &crate::type_::ItemStore) -> bool {
         base.consumes_item(item)

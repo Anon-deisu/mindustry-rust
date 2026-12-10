@@ -1,0 +1,39 @@
+{
+  "snapshot": "ONE154b",
+  "display_version": "release build 160 (Rust port)",
+  "executable_sha256": "536d949bc65be33b8f3b637aef226e72cbf959c90c588af8b7924822a064194b",
+  "executable_bytes": 75632128,
+  "embedded_archive_offset": 197018,
+  "embedded_archive_sha256": "36634807b2450d5066dd05b5b2fb5a6e50ecd8c09cc33a2b69ed653c81f755af",
+  "embedded_game_sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
+  "game_source_manifest_sha256": "ecf5358b3a00ed48a68ae4702ac95800ff2715fd4e4a5995000a540b3376d51c",
+  "source_archive_sha256": "72e0819944895646163011391d290f7538bad4ae22de1d0819cb969fccdee86d",
+  "source_archive_bytes": 6792708,
+  "source_files_verified": 1980,
+  "source_archive_entries_readback": 2063,
+  "source_archive_complete_actual_bytes_readback": true,
+  "embedded_files_verified": 2926,
+  "embedded_assets": 2881,
+  "root_acceptance_record": "target/verification/wave154/root-native154b-acceptance.json",
+  "root_acceptance_sha256": "5b1b79b4328efebd859d55cbb12c29022acf25707ece8edab7fb2d1e54b6a4e0",
+  "verified": [
+    "Join dialog first click/open and Back return through ordinary UI without crash",
+    "Archived saved campaign entry, planet UI and return to Playing; natural exit0",
+    "Real official Java160 Maze server admission/world entry; paired live player/status and rendered client; both exit0",
+    "Bundled fresh extraction with isolated paths launches exact accepted EXE and embedded assets; exit0"
+  ],
+  "scope_limits": [
+    "Full original game/UI port remains incomplete",
+    "No claim all30 package behaviors or full multiplayer protocol have runtime acceptance",
+    "Private committed memory remains about1.1GiB in these observed Windows runs; attribution/fix pending",
+    "Native Android/iOS, pending155a platform/UI/mobile changes excluded",
+    "No full visual parity or audible sound assertion",
+    "Rust server compiled; interoperability run used official Java server, not this Rust server",
+    "Build160 identity retained on pinned upstream19a0f40d; complete equality to official v160 source tag not established"
+  ],
+  "current_wrapper_native_executions": 1,
+  "wrapper_execution_owner": "root",
+  "delivery_wrapper_executions": 0,
+  "wrapper_build_evidence": "target/verification/wave154/delivery_next/bundle/build-evidence.json",
+  "server_sha256": "602fed986e89423823f03b1d7e58362ff6271e883cb70a73098e2469bc4da45f"
+}

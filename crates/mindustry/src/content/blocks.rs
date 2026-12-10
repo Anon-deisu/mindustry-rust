@@ -15372,7 +15372,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "switch")?;
             let mut b = Block::new(id, "switch");
-            b.configure_sound = "none".into();
+            b.configure_sound = Some("none".into());
             b.configurable = true;
             b.update = true;
             b.draw_disabled = false;
@@ -15840,7 +15840,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "world-switch")?;
             let mut b = Block::new(id, "world-switch");
-            b.configure_sound = "none".into();
+            b.configure_sound = Some("none".into());
             b.configurable = true;
             b.update = true;
             b.draw_disabled = false;

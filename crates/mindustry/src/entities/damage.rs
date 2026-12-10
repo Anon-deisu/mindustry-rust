@@ -136,8 +136,9 @@ pub fn complete_damage(
     damage: f32,
 ) -> std::io::Result<()> {
     let radius_tiles = (radius / 8.0) as i32;
-    let tile_x = (x / 8.0 + 0.5).floor() as i32;
-    let tile_y = (y / 8.0 + 0.5).floor() as i32;
+    // Math.round(float) rounds the quotient, without an intermediate f32 addition.
+    let tile_x = ((x / 8.0) as f64 + 0.5).floor() as i32;
+    let tile_y = ((y / 8.0) as f64 + 0.5).floor() as i32;
     for dx in -radius_tiles..=radius_tiles {
         for dy in -radius_tiles..=radius_tiles {
             if let Some(building) = world.building_at(tile_x + dx, tile_y + dy) {

@@ -398,6 +398,8 @@ impl EnvironmentRuntime {
         };
         let block = world.resolve_block(reference);
         match &*definition.borrow() {
+            EnvironmentBlock::Prop(value) => value.draw_base(block, tile, regions, draw),
+            EnvironmentBlock::StaticProp(value) => value.prop.draw_base(block, tile, regions, draw),
             EnvironmentBlock::CharacterOverlay(value) => value.draw_base(tile, regions, draw),
             EnvironmentBlock::RuneOverlay(value) => value.draw_base(block, tile, regions, draw),
             EnvironmentBlock::Cliff(value) => value.draw_base(

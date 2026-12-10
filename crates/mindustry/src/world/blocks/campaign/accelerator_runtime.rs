@@ -80,7 +80,7 @@ pub fn prepare_launch(
 }
 
 /// Runs inside the actual Time.runTask callback. The application invokes
-/// Control.playSector(None, returned_sector) on this same call stack, after
+/// Control.playSector(returned_sector), using it as both origin and destination, after
 /// releasing frame's field borrows; no campaign command is queued here.
 pub fn prepare_transition(
     world: &mut World,

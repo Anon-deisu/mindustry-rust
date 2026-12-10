@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/abilities/LiquidRegenAbility.java
+// Source: core/src/mindustry/entities/comp/HealthComp.java (damaged)
 use super::{AbilityData, AbilityUnit, AbilityWorld};
 use crate::{
     ctype::ContentRef,
@@ -28,7 +29,7 @@ impl Default for LiquidRegenAbility {
 }
 impl LiquidRegenAbility {
     pub fn update<W: AbilityWorld>(&self, unit: &mut W::Unit, world: &mut W, delta: f32) {
-        if unit.health() < unit.max_health() && !unit.is_flying() {
+        if unit.health() < unit.max_health() - 0.001 && !unit.is_flying() {
             let mut healed = false;
             let (tx, ty) = unit.tile_position();
             let rad = ((unit.hit_size() / 8.0 * 0.6) as i32).max(1);

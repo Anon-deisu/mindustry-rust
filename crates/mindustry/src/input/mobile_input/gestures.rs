@@ -68,7 +68,7 @@ impl MobileInput {
                     let player=frame.players.resolve_handle(player_handle);
                     // BuildingComp.onConfigureTapped is false, with no overrides in the pinned source.
                     if !self.handler.try_begin_mine(Some(pos),player,world,units,false,double_tap_mine) {
-                        self.mobile_tile_tapped(world.tile_at(linked).unwrap().build_id(),screen_point,world,units,frame,player_handle,visibility,advanced_launch_pad_unlocked,sun_id,config,unlocks,&mut events);
+                        self.mobile_tile_tapped(world.tile_at(linked).unwrap().build_id(),screen_point,world,units,frame,player_handle,visibility,advanced_launch_pad_unlocked,sun_id,config,unlocks,&mut events)?;
                     }
                 }
                 return Ok(events);
@@ -80,7 +80,7 @@ impl MobileInput {
             if !self.mobile_try_repair(Some(pos),player,world,units,&environment,unlocks)?
                 && !self.handler.try_stop_mine(player,world,units,frame.state)
                 && !self.handler.can_tap_player(point.x,point.y,player,world,units)
-                && !self.mobile_tile_tapped(world.tile_at(linked).unwrap().build_id(),screen_point,world,units,frame,player_handle,visibility,advanced_launch_pad_unlocked,sun_id,config,unlocks,&mut events)
+                && !self.mobile_tile_tapped(world.tile_at(linked).unwrap().build_id(),screen_point,world,units,frame,player_handle,visibility,advanced_launch_pad_unlocked,sun_id,config,unlocks,&mut events)?
                 && self.mode==PlaceMode::None && !double_tap_mine {
                 self.handler.try_begin_mine(Some(pos),frame.players.resolve_handle(player_handle),world,units,false,double_tap_mine);
             }
@@ -99,16 +99,16 @@ impl MobileInput {
         Ok(true)
     }
 
-    fn mobile_tile_tapped(&mut self,id:Option<crate::EntityId>,pointer:[f32;2],world:&World,units:&UnitWorld,frame:&UnitFrameContext<'_, '_>,player_handle:&EntityHandle,visibility:&VisibilityContext,advanced_launch_pad_unlocked:bool,sun_id:ContentId,config:&mut crate::ui::fragments::block_config_fragment::BlockConfigFragment,unlocks:&impl crate::ctype::UnlockContext,events:&mut Vec<MobileGestureEvent>)->bool {
+    fn mobile_tile_tapped(&mut self,id:Option<crate::EntityId>,pointer:[f32;2],world:&World,units:&UnitWorld,frame:&UnitFrameContext<'_, '_>,player_handle:&EntityHandle,visibility:&VisibilityContext,advanced_launch_pad_unlocked:bool,sun_id:ContentId,config:&mut crate::ui::fragments::block_config_fragment::BlockConfigFragment,unlocks:&impl crate::ctype::UnlockContext,events:&mut Vec<MobileGestureEvent>)->io::Result<bool> {
         self.handler.plan_config.borrow_mut().hide();
-        let Some(id)=id else {events.push(MobileGestureEvent::HideInventory);config.hide_config();self.handler.command_buildings.clear();return false;};
+        let Some(id)=id else {events.push(MobileGestureEvent::HideInventory);config.hide_config();self.handler.command_buildings.clear();return Ok(false);};
         let building=&world.buildings[&id];let block=world.resolve_block(&building.block);let player=frame.players.resolve_handle(player_handle);
         let interactable=crate::game::Teams::can_interact(player.team,building.team);let mut consumed=false;
         let context=crate::ui::fragments::block_config_fragment::BuildingConfigContext{units,game:frame.state,visibility,advanced_launch_pad_unlocked,planet:frame.state.get_planet(),sun:sun_id};
         if crate::input::command_selection_queries::is_commandable_building(world,building,&frame.state.rules.borrow()) && self.handler.command_mode {consumed=true;}
         else if block.configurable && interactable {
             consumed=true;
-            if !config.is_shown() || config.on_configure_build_tapped(world,id,&context) {config.show_config_tapped(world,id,unlocks,&context);}
+            if !config.is_shown() || config.on_configure_build_tapped(world,id,&context) {config.show_config_tapped(world,id,unlocks,&context)?;}
         } else if !config.has_config_mouse(pointer) {
             if config.is_shown() && config.on_configure_build_tapped(world,id,&context) {consumed=true;config.hide_config();}
             consumed|=config.is_shown();
@@ -118,7 +118,7 @@ impl MobileInput {
         if interactable && block.consumes_tap {consumed=true;}
         else if interactable && block.synthetic() && (!consumed || block.allow_config_inventory) && block.has_items && building.items.as_ref().unwrap().total()>0 {events.push(MobileGestureEvent::ShowInventory(id));consumed=true;showed=true;}
         if !showed {events.push(MobileGestureEvent::HideInventory);}
-        consumed
+        Ok(consumed)
     }
 
     fn mobile_tap_command_unit(&mut self,point:Vec2,world:&mut World,units:&mut UnitWorld,combat:&mut CombatWorld,frame:&mut UnitFrameContext<'_, '_>,player:&EntityHandle)->io::Result<()> {

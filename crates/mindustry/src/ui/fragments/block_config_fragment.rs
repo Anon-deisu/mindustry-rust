@@ -395,7 +395,7 @@ impl BlockConfigFragment {
     pub fn show_config_tapped(
         &mut self, world: &World, id: EntityId, unlocks: &impl UnlockContext,
         context: &BuildingConfigContext<'_>,
-    ) -> bool {
+    ) -> std::io::Result<bool> {
         let build = &world.buildings[&id];
         let block = world.resolve_block(&build.block);
         let definition = world.logistics.definitions.get(&build.block.object_id())
@@ -418,11 +418,12 @@ impl BlockConfigFragment {
                 _ => true,
             },
         };
-        if !should_show { return false; }
+        if !should_show { return Ok(false); }
+        let sound = block.configure_sound.as_ref().ok_or_else(|| std::io::Error::other("Block.configureSound is null"))?.clone();
         self.actions.push(BuildingConfigCommand::ConfigureSound {
-            sound: block.configure_sound.clone(), x: build.x, y: build.y,
+            sound, x: build.x, y: build.y,
         });
-        self.show_config(world, id, unlocks, context)
+        Ok(self.show_config(world, id, unlocks, context))
     }
     pub fn show_config(
         &mut self,

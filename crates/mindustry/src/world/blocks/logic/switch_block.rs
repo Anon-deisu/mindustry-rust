@@ -11,7 +11,7 @@ pub struct SwitchBlock;
 impl SwitchBlock {
     pub fn apply(block: &mut Block) {
         block.configurable = true;
-        block.configure_sound = "none".into();
+        block.configure_sound = Some("none".into());
         block.update = true;
         block.draw_disabled = false;
         block.auto_reset_enabled = false;

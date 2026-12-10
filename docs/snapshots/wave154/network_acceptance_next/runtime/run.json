@@ -1,0 +1,104 @@
+{
+  "status": "ENDED_REQUIRES_ROOT_REVIEW",
+  "snapshot": "ONE154b",
+  "started_utc": "2026-12-10T04:20:30.819927+00:00",
+  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE154b-final.json",
+  "source_manifest_sha256": "ecf5358b3a00ed48a68ae4702ac95800ff2715fd4e4a5995000a540b3376d51c",
+  "client_sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
+  "official_java_jar_sha256": "c3e5f934f237d2383febe4ad4ea05d895aabe45a75e1181d0b4363c94f1c41d9",
+  "java_exe_sha256": "cd2202966eee212ee1c58d54a1e55a8db9110b84fd0be356538bfbdd79a27132",
+  "server_command": [
+    "C:\\Program Files\\Java\\jdk-17\\bin\\java.exe",
+    "-jar",
+    "D:\\MDT\\mindustryrust\\target\\verification\\java160\\server-release.jar",
+    "config port 16578,host Maze sandbox"
+  ],
+  "server_cwd": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\network_acceptance_next\\runtime\\server-profile",
+  "client_command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin\\mindustry-desktop.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\network_acceptance_next\\runtime\\client-profile",
+    "--locale",
+    "en",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "560",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\network_acceptance_next\\runtime\\input.events"
+  ],
+  "client_cwd": "D:\\MDT\\mindustryrust",
+  "input_sha256": "e1e0752a6c61eb3f60096e9bc801fdd7207f0917e3d51e0de84337cca94afde1",
+  "plan_sha256": "4d14f1c4c82c123ea1b66c3bfa0aee86715e4cb127ae2b814a89f7318c3d65ab",
+  "runner_sha256": "e4cc6b751106b035021d2c427c40d389d14a387dc844e7b3f50dfe4c7599f80f",
+  "profile_fixtures": [
+    {
+      "path": "fixture/client-settings.bin",
+      "source": "target/verification/native138-java160/attempt2/client-profile/settings_backup.bin",
+      "sha256": "69e2fe4ff0d62bc78b4bf4c7c7902fa4d0b3d90c2f90fd4af68a668a6b33c220",
+      "bytes": 2346
+    },
+    {
+      "path": "fixture/server-config/settings.bin",
+      "source": "target/verification/native138-java160/attempt2/server-profile/config/settings.bin",
+      "sha256": "77587195aac0da292ddcd4077239496d96343694be40f8eb1c8703dcbeeca1aa",
+      "bytes": 411
+    },
+    {
+      "path": "fixture/server-config/rules.hjson",
+      "source": "target/verification/native138-java160/attempt2/server-profile/config/rules.hjson",
+      "sha256": "55e81b434a01885ce5754592cfe399e33f80e226546f4d5e59e8fd9b039d844b",
+      "bytes": 74
+    }
+  ],
+  "real_desktop_client": true,
+  "socket_fixture": false,
+  "world_state_injection": false,
+  "server_queries": [
+    {
+      "utc": "2026-12-10T04:20:32.299298+00:00",
+      "phase": "ready",
+      "commands": "version\n"
+    },
+    {
+      "utc": "2026-12-10T04:20:44.565470+00:00",
+      "phase": "frame500_client_alive",
+      "commands": "players\nstatus\n"
+    },
+    {
+      "utc": "2026-12-10T04:20:45.725769+00:00",
+      "phase": "client_exited",
+      "commands": "players\nstatus\n"
+    },
+    {
+      "utc": "2026-12-10T04:20:45.726326+00:00",
+      "phase": "shutdown",
+      "commands": "exit\n"
+    }
+  ],
+  "canonical_profile_access": false,
+  "server_pid": 55044,
+  "client_pid": 3388,
+  "client_exit_code": 0,
+  "world_query_sent_while_client_alive": true,
+  "server_exit_code": 0,
+  "ended_utc": "2026-12-10T04:20:46.090163+00:00",
+  "artifacts": {
+    "address.png": "03366e8ea57f2ba258f9bdd9b0081d07567953da0633be629e8f00de03a197b8",
+    "client-stderr.log": "66beb52672dfbf47d1180eaef05b600fb454f293f443107e2e7da18c121ba056",
+    "client-stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "join-early.png": "bb92e331aebeb679550801b7b065babedd69170878747b22faa0cdc69cc44d9d",
+    "join-page.png": "8f363451114599978971ccd152a68d2ae4b1a470bfab332fb2a6a9859cb1b479",
+    "join-world.png": "4d84d6ec6f9349cfd7374bf729c8450116e6c7c6b6a06cbdae17f540a322517e",
+    "remote-card.png": "bed6cc30a4bcd654dc747fc878e28ef696ed440e8ea8f9e7f279073194d67fcc",
+    "server-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "server-stdout.log": "5404135ae216b5b060206a7960fb0a53c702dbf83d3b8dfc0c4beca804b61a8d"
+  }
+}

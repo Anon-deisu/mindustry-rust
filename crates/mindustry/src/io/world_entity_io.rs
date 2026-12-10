@@ -288,15 +288,12 @@ pub fn install_entities(
             }
         }
         let id = entity.id();
-        if used.insert(id) {
-            install_entity(logic, entity, services)?;
-        } else if decoded.reassign_duplicate_ids {
+        // ShortChunkSaveVersion adds every object with its saved ID; only
+        // SaveVersion defers duplicate IDs for reassignment.
+        if decoded.reassign_duplicate_ids && !used.insert(id) {
             reassign.push(entity);
         } else {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "legacy save contains two distinct entities with the same network ID",
-            ));
+            install_entity(logic, entity, services)?;
         }
     }
     for mut entity in reassign {
@@ -333,13 +330,32 @@ pub fn install_entities(
             }
         }
         let mut processors = std::mem::take(&mut logic.world.processors);
-        let result = processors.after_read_building_refs(
-            &mut logic.world,
-            &mut logic.units,
-            &logic.state.rules,
-            read_buildings,
-            &|kind, id| header.map_id(registry, kind, id),
-        );
+        let result = (|| {
+            if decoded.reassign_duplicate_ids {
+                processors.after_read_building_refs(
+                    &mut logic.world,
+                    &mut logic.units,
+                    &logic.state.rules,
+                    read_buildings,
+                    &|kind, id| header.map_id(registry, kind, id),
+                )
+            } else {
+                // ShortChunkSaveVersion visits the live Groups.build, not allBuildings.
+                let group = logic.world.building_group.clone();
+                group.begin_update();
+                while let Some(id) = group.next_update() {
+                    let reference = logic.world.buildings[&id].object_ref();
+                    processors.after_read_building_refs(
+                        &mut logic.world,
+                        &mut logic.units,
+                        &logic.state.rules,
+                        std::slice::from_ref(&reference),
+                        &|kind, id| header.map_id(registry, kind, id),
+                    )?;
+                }
+                Ok(())
+            }
+        })();
         logic.world.processors = processors;
         result?;
     }

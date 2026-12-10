@@ -1320,7 +1320,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                 ));
             }
         }
-        definition.update_weaving(bullet, delta);
+        definition.update_weaving(bullet, delta, self);
         let can_spawn = definition.trail_min_velocity <= 0.0
             || bullet.vel.len2() >= definition.trail_min_velocity * definition.trail_min_velocity;
         let chance = definition.trail_chance > 0.0

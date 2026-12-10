@@ -55,6 +55,45 @@ pub trait EffectRenderAssets: crate::graphics::draw::RegionSource {
 
 pub type EffectData = Rc<dyn Any>;
 
+/// Network effects retain their original TypeIO Object. Renderers can inspect
+/// its contained scalar or reference without replacing/copying that object.
+fn effect_data<T: Any>(data: &EffectData) -> Option<&T> {
+    use crate::io::type_io::Object;
+    if let Some(value) = data.downcast_ref::<T>() {
+        return Some(value);
+    }
+    let value: &dyn Any = match data.downcast_ref::<Object>()? {
+        Object::Null => return None,
+        Object::Integer(value) => value,
+        Object::Long(value) => value,
+        Object::Float(value) => value,
+        Object::String(value) => value,
+        Object::StringUtf16(value) => value,
+        Object::Block(value) | Object::Weather(value) | Object::TeamEntry(value)
+        | Object::Item(value) | Object::Liquid(value) | Object::Status(value)
+        | Object::UnitType(value) => value,
+        Object::Content(_, _) => return None,
+        Object::IntSeq(value) | Object::Ints(value) => value,
+        Object::Point2(value) => value,
+        Object::Point2Array(value) => value,
+        Object::TechNode(value) => value,
+        Object::Boolean(value) => value,
+        Object::Double(value) => value,
+        Object::Building(value) => value,
+        Object::LAccess(value) => value,
+        Object::Bytes(value) => value,
+        Object::Booleans(value) => value,
+        Object::Unit(value) => value,
+        Object::UnitBox(value) => value,
+        Object::Vec2Array(value) => value,
+        Object::Vec2(value) => value,
+        Object::Team(value) => value,
+        Object::Objects(value) => value,
+        Object::UnitCommand(value) => value,
+    };
+    value.downcast_ref::<T>()
+}
+
 /// Resolve the same Position object held in effect data, including retained or
 /// carried owners. ChildComp's legacy numeric parent must not retarget these.
 pub(crate) fn strong_position_parent(
@@ -66,7 +105,7 @@ pub(crate) fn strong_position_parent(
     use crate::entities::abilities::{AbilityHealthRef, ShieldEffectData};
     use crate::logic::LogicObject;
 
-    let unit_reference = data.downcast_ref::<crate::entities::UnitRef>()
+    let unit_reference = effect_data::<crate::entities::UnitRef>(data)
         .or_else(|| match data.downcast_ref::<ShieldEffectData>() {
             Some(ShieldEffectData::Unit(reference))
             | Some(ShieldEffectData::Target(AbilityHealthRef::Unit(reference))) => Some(reference),
@@ -82,7 +121,7 @@ pub(crate) fn strong_position_parent(
             position: Vec2::new(unit.x, unit.y), rotation: Some(unit.rotation),
         });
     }
-    let building_reference = data.downcast_ref::<crate::world::BuildingRef>()
+    let building_reference = effect_data::<crate::world::BuildingRef>(data)
         .or_else(|| match data.downcast_ref::<ShieldEffectData>() {
             Some(ShieldEffectData::Target(AbilityHealthRef::Building(reference))) => Some(reference),
             _ => None,
@@ -326,7 +365,7 @@ impl EffectContainer<'_> {
         (0.5 - (self.fin() - 0.5).abs()) * 2.0
     }
     pub fn data<T: Any>(&self) -> Option<&T> {
-        self.data.as_ref()?.downcast_ref()
+        effect_data(self.data.as_ref()?)
     }
     pub fn definition_data<T: Any>(&self) -> Option<&T> {
         self.definition_data.as_ref()?.downcast_ref()
@@ -546,6 +585,10 @@ impl EffectSystem {
     }
     pub fn get(&self, id: i32) -> Option<&Effect> {
         self.definitions.get(&id)
+    }
+    /// Java Effect.all.size, including IDs reserved for built-in definitions.
+    pub fn definition_id_limit(&self) -> i32 {
+        self.next_effect
     }
     /// Explicit init, including recursive child init, does not consume the
     /// first-create marker. Only create marks its own definition initialized.

@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/abilities/RepairFieldAbility.java
+// Source: core/src/mindustry/entities/comp/HealthComp.java (damaged)
 use std::cell::Cell;
 use super::{AbilityData, AbilityUnit, AbilityWorld};
 use crate::arc::math::Mathf;
@@ -112,7 +113,7 @@ impl RepairFieldAbility {
                 if limit && targets.len() as i32 >= self.max_targets + 2 {
                     continue;
                 }
-                if other.health < other.max_health {
+                if other.health < other.max_health - 0.001 {
                     if self.smart_heal {
                         self.health_missing.set(self.health_missing.get() + (other.max_health - other.health));
                         self.sum_max_health.set(self.sum_max_health.get() + (other.max_health));
@@ -164,7 +165,7 @@ impl RepairFieldAbility {
                     count
                 };
                 for other in &targets[..length] {
-                    if other.health < other.max_health {
+                    if other.health < other.max_health - 0.001 {
                         let mult = if unit.unit_type() == other.unit_type {
                             self.same_type_heal_mult
                         } else {

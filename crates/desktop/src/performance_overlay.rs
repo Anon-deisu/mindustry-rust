@@ -251,10 +251,13 @@ impl PerformanceOverlay {
     }
 
     fn change_zoom(&mut self, amount: f32, maximum_zoom: f32) {
-        let zoom = (self.zoom.min(maximum_zoom) + amount)
-            .clamp(MIN_ZOOM, maximum_zoom.max(MIN_ZOOM));
-        self.dirty |= self.zoom != zoom;
-        self.zoom = zoom;
+        let current = self.zoom.min(maximum_zoom);
+        let zoom = (current + amount).clamp(MIN_ZOOM.min(maximum_zoom), maximum_zoom);
+        // A viewport-limited no-op must keep the user's preferred scale.
+        if zoom != current {
+            self.dirty = true;
+            self.zoom = zoom;
+        }
     }
 
     pub fn input(

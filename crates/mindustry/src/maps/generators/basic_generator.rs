@@ -16,6 +16,11 @@ pub struct BasicGenerator;
 use std::io;
 
 impl BasicGenerator {
+    // Blocks.air is an original object, not whichever block now occupies slot 0.
+    fn builtin_air(world: &World) -> ContentRef {
+        world.processors.registry.block_builtin_reference(Blocks::AIR)
+    }
+
     pub fn pass(
         world: &mut World,
         combat: &mut CombatWorld,
@@ -724,7 +729,7 @@ impl BasicGenerator {
             let block = if alive {
                 world.floor(&tile.floor).unwrap().wall.clone().unwrap()
             } else {
-                world.block_ref(Blocks::AIR)
+                Self::builtin_air(world)
             };
             world.set_block_static(tile.x as i32, tile.y as i32, block, combat, access, frame)?;
         }
@@ -735,14 +740,14 @@ impl BasicGenerator {
         Geometry::D8.iter().any(|offset| {
             world
                 .tile(x + offset.x, y + offset.y)
-                .is_some_and(|tile| tile.block != world.block_ref(Blocks::AIR))
+                .is_some_and(|tile| tile.block != Self::builtin_air(world))
         })
     }
     pub fn near_air(world: &World, x: i32, y: i32) -> bool {
         Geometry::D4.iter().any(|offset| {
             world
                 .tile(x + offset.x, y + offset.y)
-                .is_some_and(|tile| tile.block == world.block_ref(Blocks::AIR))
+                .is_some_and(|tile| tile.block == Self::builtin_air(world))
         })
     }
     pub fn remove_wall(
@@ -765,7 +770,7 @@ impl BasicGenerator {
                     world.set_block_static(
                         wx,
                         wy,
-                        world.block_ref(Blocks::AIR),
+                        Self::builtin_air(world),
                         combat,
                         access,
                         frame,
@@ -807,7 +812,7 @@ impl BasicGenerator {
                 if Geometry::D4.iter().any(|offset| {
                     world
                         .tile(x + offset.x, y + offset.y)
-                        .is_some_and(|tile| tile.block != world.block_ref(Blocks::AIR))
+                        .is_some_and(|tile| tile.block != Self::builtin_air(world))
                 }) {
                     return;
                 }
@@ -816,7 +821,7 @@ impl BasicGenerator {
                         .floor(&tile.floor)
                         .unwrap()
                         .has_surface(world.resolve_block(&tile.floor))
-                    && tile.block == world.block_ref(Blocks::AIR)
+                    && tile.block == Self::builtin_air(world)
                 {
                     tile.block = world
                         .floor(&tile.floor)
@@ -959,7 +964,7 @@ impl BasicGenerator {
                 let (nx, ny) = (x + offset.x, y + offset.y);
                 if let Some(child) = world.tile(nx, ny) {
                     let index = child.array(width);
-                    if child.block == world.block_ref(Blocks::AIR) && !used[index] {
+                    if child.block == Self::builtin_air(world) && !used[index] {
                         used[index] = true;
                         pending.push((nx, ny));
                     }
@@ -968,7 +973,7 @@ impl BasicGenerator {
         }
         for (index, used) in used.into_iter().enumerate() {
             let tile = world.tiles.geti(index);
-            if !used && tile.block == world.block_ref(Blocks::AIR) {
+            if !used && tile.block == Self::builtin_air(world) {
                 let (x, y) = (tile.x as i32, tile.y as i32);
                 let wall = world.floor(&tile.floor).unwrap().wall.clone().unwrap();
                 world.set_block_static(x, y, wall, combat, access, frame)?;

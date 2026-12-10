@@ -190,7 +190,10 @@ impl CanonicalRuntime<'_> {
                     }
                     (ContentValue::Block(r), "configureSound") => {
                         let sound = &self.logic.world.resolve_block(r).configure_sound;
-                        return Ok(self.sound_value(self.logic.world.declared_sounds.reference(sound)));
+                        return Ok(match sound {
+                            Some(sound) => self.sound_value(self.logic.world.declared_sounds.reference(sound)),
+                            None => HostValue::Null,
+                        });
                     },
                     (ContentValue::Block(r), "health") => return Ok(HostValue::Number(self.logic.world.resolve_block(r).health as f64)),
                     (ContentValue::Block(r), "itemCapacity") => return Ok(HostValue::Number(self.logic.world.resolve_block(r).item_capacity as f64)),
@@ -281,10 +284,12 @@ impl CanonicalRuntime<'_> {
                 }
                 match (content, name) {
                     (ContentValue::Block(r), "configureSound") => {
-                        let HostValue::Object(HostObject::Sound { id, .. }) = value else {
-                            return Err(error("Expected Sound; null Sound references are not represented by Block yet"));
+                        let binding = match value {
+                            HostValue::Null => None,
+                            HostValue::Object(HostObject::Sound { id, .. }) =>
+                                Some(self.logic.world.declared_sounds.binding_for_reference(id)),
+                            _ => return Err(error("Expected Sound or null")),
                         };
-                        let binding = self.logic.world.declared_sounds.binding_for_reference(id);
                         self.logic.world.resolve_block_mut(r).configure_sound = binding;
                         return Ok(());
                     },

@@ -1,0 +1,21 @@
+{
+  "snapshot": "ONE154b",
+  "status": "PASS_SCOPED_BUNDLED_EXTRACTION_AND_LAUNCH",
+  "accepted_utc": "2026-12-10T04:22:49.764449+00:00",
+  "bundle_sha256": "536d949bc65be33b8f3b637aef226e72cbf959c90c588af8b7924822a064194b",
+  "desktop_sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
+  "source_manifest_sha256": "ecf5358b3a00ed48a68ae4702ac95800ff2715fd4e4a5995000a540b3376d51c",
+  "extracted_game_sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
+  "evidence": {
+    "target\\verification\\wave154\\bundle_acceptance\\runtime\\run.json": "320d5767983f701797b29dcb33f4c296f2d61b0da6b5ec9601da33d5552ee5b5",
+    "target\\verification\\wave154\\bundle_acceptance\\runtime\\menu.png": "e2b37b9fef08a4135ce5106ba01b7ab7e7804a8ae517b7a57c4d4bf9eaffedc6",
+    "target\\verification\\wave154\\bundle_acceptance\\runtime\\stderr.log": "0278250e5ed4a193600bf26fda109d5e4f35862c513462c44b0ef639282d3c05"
+  },
+  "root_visual_observation": "Chinese menu, build160 Rust label, sprites/fonts and initial performance overlay render during startup fade",
+  "frames": 4,
+  "launch_count": 1,
+  "exit_code": 0,
+  "canonical_profile_access": false,
+  "assets_override": false,
+  "scope": "Fresh embedded-assets extraction and actual child launch; gameplay acceptance separately bound to exact extracted EXE"
+}

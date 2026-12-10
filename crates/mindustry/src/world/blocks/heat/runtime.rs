@@ -282,9 +282,22 @@ fn calculate(
     (heat, side_heat, came_from)
 }
 
-pub fn update_conductor(world: &mut World, access: &mut UnitCombatAccess<'_>, id: EntityId) {
-    let reference = world.buildings[&id].object_ref();
-    update_conductor_ref(world, access, &reference, None, None);
+/// HeatConductor.updateTile for the original body borrowed by production.
+/// Placed and payload buildings both reach this after Building.update's gate;
+/// their heat state remains in ProductionRuntime for the duration of the update.
+pub fn update_conductor(
+    world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
+    building: &Building,
+    detached_unit: Option<&mut Unit>,
+) {
+    update_conductor_ref(
+        world,
+        access,
+        &building.object_ref(),
+        detached_unit,
+        Some(building),
+    );
 }
 
 pub fn update_conductor_ref(

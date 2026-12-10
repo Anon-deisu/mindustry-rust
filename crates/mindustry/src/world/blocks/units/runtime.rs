@@ -12,7 +12,7 @@ use super::{
 use crate::{
     ContentId, EntityId, TeamId,
     ai::types::ControllerState,
-    arc::math::Vec2,
+    arc::math::{Mathf, Vec2},
     core::World,
     ctype::ContentRef,
     entities::unit_world::UnitWorld,
@@ -488,8 +488,9 @@ impl UnitDefinition {
                     let stack = stack.borrow();
                     stack.item == PayloadContent::Unit(unit.type_ref().clone())
                         && state.blocks.get(&stack.item)
-                            < (stack.amount as f32 * game.rules.borrow().unit_cost(building.team) + 0.5)
-                                .floor() as i32
+                            < Mathf::round(
+                                stack.amount as f32 * game.rules.borrow().unit_cost(building.team),
+                            )
                 })
             }
             (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => false,

@@ -1646,26 +1646,22 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             }) {
                 return Ok(());
             }
-            let item = match params[0].obj() {
-                Some(LogicObject::Item(reference)) => Some(Some(reference.clone())),
-                None => Some(None),
-                _ => None,
-            };
-            if let Some(item) = item {
-                use crate::world::blocks::distribution::{runtime::LogisticsState, state_refs};
-                let position = self.world.resolve_building_ref(self.units, reference, None).tile;
-                let mut units = crate::entities::UnitCombatAccess::new(self.units);
-                let state = state_refs::state_mut(self.world, &mut units, reference, None, None);
-                match state {
-                    Some(LogisticsState::Sorter(state)) => state.configure(item),
-                    Some(LogisticsState::DuctRouter(state)) => state.configure(item),
-                    Some(LogisticsState::StackRouter(state)) => state.router.configure(item),
-                    Some(LogisticsState::Unloader(state)) => state.sort_item = item,
-                    Some(LogisticsState::DirectionalUnloader(state)) => state.unload_item = item,
-                    _ => return Ok(()),
-                }
-                self.world.tile_changes = self.world.tile_changes.wrapping_add(1);
-                self.world.events.push(crate::core::WorldEvent::TileChanged(position));
+            if let Some(value) = configuration_value(params[0].obj()) {
+                // Building.control(config, Object) calls configured(null, value),
+                // not configureAny/Call.tileConfig. The shared dispatcher handles
+                // content selection and copying another building's configuration.
+                std::mem::swap(&mut self.world.processors, self.runtime);
+                let result = crate::world::building_configuration::configured_parts(
+                    self.world,
+                    self.units,
+                    self.combat,
+                    self.frame,
+                    reference,
+                    None,
+                    &value,
+                );
+                std::mem::swap(&mut self.world.processors, self.runtime);
+                result?;
             }
         }
         Ok(())
@@ -2440,6 +2436,34 @@ impl WorldLogicHost<'_, '_, '_> {
         output.setnum(numeric);
     }
 }
+/// Parameter classes registered by the original block configuration handlers.
+/// Non-configurable classes are ignored, not converted into a null/clear request.
+fn configuration_value(value: Option<&LogicObject>) -> Option<crate::io::type_io::Object> {
+    use crate::io::type_io::Object;
+    Some(match value {
+        None => Object::Null,
+        Some(LogicObject::Building(reference)) => Object::Building(reference.clone()),
+        Some(LogicObject::Item(reference)) => Object::Item(reference.clone()),
+        Some(LogicObject::Liquid(reference)) => Object::Liquid(reference.clone()),
+        Some(LogicObject::Block(reference)) => Object::Block(reference.clone()),
+        Some(LogicObject::UnitType(reference)) => Object::UnitType(reference.clone()),
+        Some(LogicObject::String(text)) => Object::from_utf16(text.to_vec()),
+        Some(LogicObject::Boolean(value)) => Object::Boolean(*value),
+        Some(LogicObject::Content { kind, id })
+            if *kind == ContentType::UnitCommand as u8 => Object::UnitCommand(*id as u16),
+        Some(LogicObject::Data(data)) => match &data.0 {
+            Object::Integer(value) => Object::Integer(*value),
+            Object::Point2(value) => Object::Point2(value.clone()),
+            Object::Point2Array(value) => Object::Point2Array(value.clone()),
+            Object::Ints(value) => Object::Ints(value.clone()),
+            Object::Bytes(value) => Object::Bytes(value.clone()),
+            Object::UnitCommand(value) => Object::UnitCommand(*value),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
 fn sense_content(
     content: &impl Senseable,
     property: &LogicObject,

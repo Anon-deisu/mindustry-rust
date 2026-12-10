@@ -2,7 +2,7 @@
 //! Bullet definition state and projectile algorithms. Visual effects, unit spawning,
 //! homing, splash/status application and polymorphic hit hooks are supplied by BulletContext.
 use crate::arc::graphics::Color;
-use crate::entities::comp::bullet_comp::Bullet;
+use crate::entities::comp::bullet_comp::{Bullet, BulletContext, BulletPositionData};
 use crate::graphics::{Pal, Trail, draw::DrawList, layer::Layer};
 use crate::{
     ContentId,
@@ -72,6 +72,10 @@ pub struct BulletType {
     pub weave_scale: f32,
     pub weave_random: bool,
     pub rotate_speed: f32,
+    pub circle_shooter: bool,
+    pub circle_shooter_radius: f32,
+    pub circle_shooter_radius_smooth: f32,
+    pub circle_shooter_rotate_speed: f32,
     pub angle_offset: f32,
     pub random_angle_offset: f32,
     pub create_chance: f32,
@@ -250,6 +254,10 @@ impl BulletType {
             weave_scale: 1.0,
             weave_random: true,
             rotate_speed: 0.0,
+            circle_shooter: false,
+            circle_shooter_radius: 13.0,
+            circle_shooter_radius_smooth: 10.0,
+            circle_shooter_rotate_speed: 0.3,
             angle_offset: 0.0,
             random_angle_offset: 0.0,
             create_chance: 1.0,
@@ -470,7 +478,12 @@ impl BulletType {
             }
         }
     }
-    pub fn update_weaving(&self, bullet: &mut Bullet, delta: f32) {
+    pub fn update_weaving(
+        &self,
+        bullet: &mut Bullet,
+        delta: f32,
+        context: &impl BulletContext,
+    ) {
         if self.weave_mag != 0.0 {
             let sign = if self.weave_random && Mathf::random_seed_int(bullet.id as i64, 0, 1) == 1 {
                 -1.0
@@ -489,6 +502,39 @@ impl BulletType {
         }
         if self.rotate_speed != 0.0 {
             bullet.vel.rotate(self.rotate_speed * delta);
+        }
+        if self.circle_shooter {
+            // Healthc owners are the original unit/building objects, including
+            // detached owners. Resolve their current position and validity.
+            let owner = bullet
+                .owner_unit
+                .as_ref()
+                .map(|reference| BulletPositionData::Unit(reference.clone()))
+                .or_else(|| {
+                    bullet
+                        .owner_building
+                        .as_ref()
+                        .map(|reference| BulletPositionData::Building(reference.clone()))
+                });
+            if let Some(owner) = owner {
+                let owner = context.resolve_target(&owner);
+                if owner.valid {
+                    let mut steering = owner.position;
+                    steering.sub_xy(bullet.x, bullet.y);
+                    let angle = 90.0
+                        * Mathf::lerp(
+                            0.0,
+                            1.0,
+                            1.0 - Mathf::clamp(
+                                (steering.len() - self.circle_shooter_radius)
+                                    / self.circle_shooter_radius_smooth,
+                            ),
+                        );
+                    steering.rotate(angle);
+                    steering.limit(self.speed * self.circle_shooter_rotate_speed * delta);
+                    bullet.vel.add(steering).limit(self.speed);
+                }
+            }
         }
     }
     pub fn building_damage(&self, bullet: &Bullet) -> f32 {

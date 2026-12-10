@@ -158,6 +158,7 @@ impl ServerRuntime {
         mindustry::core::simulation_events::register_logic_block_destroyed_ghost(&simulation_events);
         mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
+        mindustry::core::simulation_events::register_logic_wave(&simulation_events);
         mindustry::core::simulation_events::register_logic_game_over(&simulation_events);
         mindustry::core::campaign_capture::register(&simulation_events);
         mindustry::game::team_cleanup_events::register(&simulation_events);
@@ -1001,17 +1002,6 @@ impl ServerRuntime {
             })
         })?;
         self.with_runtime_services(|logic, services| logic.play(services))?;
-        self.apply_global_rules()?;
-        Ok(())
-    }
-    pub fn apply_global_rules(&mut self) -> io::Result<()> {
-        let json = mindustry::io::json_reader::parse_hjson(&fs::read_to_string(
-            self.data_directory.join("rules.hjson"),
-        )?)
-        .map_err(io::Error::other)?;
-        mindustry::io::json_io::ContextJson::read_fields(
-            &mut *self.logic.state.rules.borrow_mut(), &json, &self.content, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless, unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal })
-                .map_err(io::Error::other)?;
         Ok(())
     }
     pub fn save_game(

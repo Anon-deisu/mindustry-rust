@@ -1,0 +1,10 @@
+{
+  "snapshot": "ONE154b",
+  "verified_utc": "2026-12-10T04:08:54.454319+00:00",
+  "source_files": 1980,
+  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE154b-final.json",
+  "source_manifest_sha256": "ecf5358b3a00ed48a68ae4702ac95800ff2715fd4e4a5995000a540b3376d51c",
+  "desktop_sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
+  "build_evidence": "desktop-20261210T115854-evidence.json",
+  "status": "EXACT_COMPILED_SOURCE_VERIFIED_BEFORE_NATIVE_RUN"
+}

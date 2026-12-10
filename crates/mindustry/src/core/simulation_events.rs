@@ -1462,6 +1462,22 @@ pub fn register_block_renderer(events: &SimulationEventBus) {
     ));
 }
 
+// Source: Logic.java WaveEvent campaign-stat listener.
+// Runs synchronously on the shared event bus before Control's high-score listener.
+pub fn register_logic_wave(events: &SimulationEventBus) {
+    events.on(&EventListener::<SimulationEvents, crate::game::event_type::WaveEvent>::new(
+        |_, context, _| {
+            if context.state.is_campaign() && !context.net.client() {
+                let planet = context.state.get_planet() as usize;
+                let stats = context.planets[planet].stat_parent.map_or(planet, |id| id as usize);
+                let stats = &mut context.planets[stats].campaign_stats;
+                stats.waves_lasted = stats.waves_lasted.wrapping_add(1);
+            }
+            Ok(())
+        },
+    ));
+}
+
 // Source: Logic.java GameOverEvent campaign-stat listener.
 pub fn register_logic_game_over(events: &SimulationEventBus) {
     events.on(&EventListener::<SimulationEvents, crate::game::event_type::GameOverEvent>::new(

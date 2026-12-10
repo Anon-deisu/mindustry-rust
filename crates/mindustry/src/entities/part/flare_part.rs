@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/entities/part/FlarePart.java
 use super::{DrawPart, PartParams, PartProgress};
 use crate::{
-    arc::{graphics::Color, math::Mathf},
+    arc::{graphics::Color, math::Vec2},
     graphics::{draw::DrawList, drawf::Drawf, layer::Layer, pal::Pal},
 };
 #[derive(Clone, Debug)]
@@ -60,12 +60,9 @@ impl FlarePart {
             p.side_override
         };
         let sign = if i == 0 { 1.0 } else { -1.0 } * p.side_multiplier as f32;
-        let cos = Mathf::cos_deg(p.rotation - 90.0);
-        let sin = Mathf::sin_deg(p.rotation - 90.0);
-        let (x, y) = (
-            p.x + self.x * sign * cos - self.y * sin,
-            p.y + self.x * sign * sin + self.y * cos,
-        );
+        let mut offset = Vec2::new(self.x * sign, self.y);
+        offset.rotate(p.rotation - 90.0);
+        let (x, y) = (p.x + offset.x, p.y + offset.y);
         let rotation = (if self.follow_rotation {
             p.rotation
         } else {

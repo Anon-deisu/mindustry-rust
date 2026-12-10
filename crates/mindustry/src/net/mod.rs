@@ -37,3 +37,7 @@ pub mod logic_calls;
 pub mod weather_calls;
 
 pub mod logic_media_calls;
+pub mod rule_calls;
+pub mod effect_calls;
+pub mod audio_calls;
+pub mod hud_calls;

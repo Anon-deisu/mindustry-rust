@@ -1745,12 +1745,33 @@ impl CombatWorld {
         units: &mut super::UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
+        self.remove_captured_bullet_internal(world, handle, units.reborrow(), frame, None)
+    }
+    pub fn remove_captured_bullet_with_owner(
+        &mut self,
+        world: &mut World,
+        handle: &super::entity_pool::EntityHandle,
+        units: &mut super::UnitCombatAccess<'_>,
+        owner: &mut super::Unit,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
+        self.remove_captured_bullet_internal(world, handle, units.reborrow(), frame, Some(owner))
+    }
+    fn remove_captured_bullet_internal<'u>(
+        &mut self,
+        world: &mut World,
+        handle: &super::entity_pool::EntityHandle,
+        units: super::UnitCombatAccess<'u>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        detached: Option<&'u mut super::Unit>,
+    ) -> io::Result<()> {
         if !self.captured_bullet_ref(handle).added {
             return Ok(());
         }
         let mut bullet = self.take_captured_bullet(handle);
         let definition = self.bullet_types[bullet.type_id as usize].clone();
-        let mut context = CombatContext::new(self, world, units.reborrow(), frame);
+        let mut context = CombatContext::new(self, world, units, frame);
+        context.detached = detached;
         let result = bullet.remove(&definition, &mut context);
         self.store_bullet(bullet);
         result

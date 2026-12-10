@@ -1,0 +1,13 @@
+[Audio] CPAL output: UGREEN (5- NVIDIA High Definition Audio) / 48000 Hz / 2 channels; 16 music, 205 sounds
+[GL] Total available VRAM: 11.5 GB
+[Desktop] OpenGL window, original fonts, sprites and menu cache initialized; visible=false
+Total time to load: 4262ms
+[Desktop] First native frame rendered: 1350x1050
+[InputTrace] label="join154b-initial" frame=10 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]
+[UiTrace] label="join154b-initial" frame=10 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false
+[InputTrace] label="join154b-play" frame=50 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]
+[UiTrace] label="join154b-play" frame=50 state=Menu menu_visible=true menu_group=Some(1) database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false
+[InputTrace] label="join154b-open" frame=120 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]
+[UiTrace] label="join154b-open" frame=120 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false
+[InputTrace] label="join154b-returned" frame=220 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]
+[UiTrace] label="join154b-returned" frame=220 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false

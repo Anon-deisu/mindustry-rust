@@ -227,6 +227,8 @@ impl UnitWorld {
                 units: self,
                 world: context.world,
                 detached: detached.as_deref_mut(),
+                local_player: context.frame.services.local_player_id
+                    .map(|id| &context.frame.players.player(id).reference),
                 network_client: context.frame.services.net.client(),
             },
         );

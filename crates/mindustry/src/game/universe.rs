@@ -419,7 +419,8 @@ impl Universe {
                         })
                         .count();
                     if count > 0
-                        && world.rng.chance(
+                        && Mathf::chance(
+                            &mut world.rng,
                             (Self::BASE_INVASION_CHANCE * (0.8 + (count - 1) as f32 * 0.3)) as f64,
                         )
                     {

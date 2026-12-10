@@ -829,6 +829,9 @@ impl Fonts {
             if starts.peek() == Some(&index) {
                 run_start = output.len();
                 run_x = pen;
+                // GlyphLayout.wrap trims whitespace only inside the current
+                // color run. A later run retains its own leading spaces.
+                trim_leading = false;
                 starts.next();
             }
             if ch == '\n' {

@@ -51,6 +51,8 @@ mod native_file_dialog;
 mod native_network;
 mod native_minimap;
 mod native_control;
+mod native_lifecycle;
+mod loading_launch;
 mod native_draw_group;
 mod native_markers;
 mod native_text;
@@ -120,6 +122,7 @@ struct Application {
     draw_list: DrawList,
     error: Option<String>,
     logic: Logic,
+    control_lifecycle: std::rc::Rc<std::cell::RefCell<mindustry::core::control_lifecycle::ControlLifecycle>>,
     content: ContentRegistry,
     planets: mindustry::content::Planets,
     planet_renderer: mindustry::graphics::g3d::PlanetRenderer,
@@ -192,7 +195,6 @@ struct Application {
 
 impl Application {
     async fn new(config: DesktopConfig, loading: &mut startup_launcher::StartupLoader) -> Result<Box<Self>, Box<dyn Error>> {
-        loading.stage("settings").await?;
         let mut bundle = Bundle::parse(&fs::read_to_string(
             config.assets.join("bundles/bundle.properties"),
         )?)?;
@@ -202,6 +204,7 @@ impl Application {
             settings.settings.set_data_directory(directory);
         }
         settings.settings.load()?;
+        loading.stage_settings("settings", &mut settings.settings).await?;
         loading.stage_settings("bundles", &mut settings.settings).await?;
         let system_locale = system_locale();
         let locale = config
@@ -272,6 +275,7 @@ impl Application {
         if !failed_to_launch {
             fs::write(&launch_id_file, "go away")?;
         }
+        loading.launch.marker_created(&launch_id_file);
         fs::create_dir_all(data_directory.join("assetCache"))?;
         let mut asset_cache = mindustry::modding::data_asset_cache::DataAssetCache::new(
             data_directory.join("assetCache"),
@@ -408,6 +412,7 @@ impl Application {
         mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
         mindustry::core::simulation_events::register_logic_play(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
+        mindustry::core::simulation_events::register_logic_wave(&simulation_events);
         mindustry::core::simulation_events::register_logic_game_over(&simulation_events);
         mindustry::core::campaign_capture::register(&simulation_events);
         mindustry::game::team_cleanup_events::register(&simulation_events);
@@ -580,6 +585,7 @@ impl Application {
             plan_config_touch: None,
             error: None,
             logic,
+            control_lifecycle: std::rc::Rc::new(std::cell::RefCell::new(Default::default())),
             content: loader.registry,
             planets,
             planet_renderer: mindustry::graphics::g3d::PlanetRenderer::new(),
@@ -2220,19 +2226,6 @@ impl Application {
             || self.desktop_input.handler.plan_config.borrow().has_keyboard_focus() || self.ui.chat.shown;
         let scene_has_dialog = self.ui.has_dialog() || overlay_captured;
         self.update_native_hud_bindings(scene_has_field, scene_has_dialog)?;
-        // Control.update's pause binding is distinct from DesktopInput.pauseBuilding.
-        if !self.net.client() && self.input.tap(&self.bindings, mindustry::input::Binding::Pause)
-            && !(self.logic.state.is_campaign() && self.logic.state.after_game_over)
-            && !self.native_launch.renderer.is_cutscene() && !scene_has_dialog
-            && !scene_has_field && !self.ui.restart.shown
-            && matches!(self.logic.state.get_state(), State::Playing | State::Paused)
-        {
-            self.toggle_control_pause()?;
-        }
-        // Control.update keeps a lost campaign paused until a new sector is entered.
-        if self.logic.state.is_campaign() && self.logic.state.after_game_over {
-            self.with_simulation(|logic, services| logic.set_state(State::Paused, services))?;
-        }
         let mut position = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
         let locked = self.desktop_input.update_camera(
             &self.input, &self.bindings, scene_has_field, scene_has_dialog, mouse_captured,
@@ -2398,6 +2391,24 @@ impl Application {
         self.dispatch_ui_actions(config_actions, event_loop);
         if !self.logic.state.is_paused() {
             self.native_minimap.update_indicators(delta * 60.0);
+        }
+        self.flush_native_unlock_events()?;
+        self.update_control_background_pause()?;
+        let scene_has_field = self.native_text_focus() || self.ui.config.has_keyboard_focus()
+            || self.desktop_input.handler.plan_config.borrow().has_keyboard_focus() || self.ui.chat.shown;
+        let scene_has_dialog = self.ui.has_dialog() || overlay_captured;
+        // Control.update's pause binding is distinct from DesktopInput.pauseBuilding.
+        if !self.net.client() && self.input.tap(&self.bindings, mindustry::input::Binding::Pause)
+            && !(self.logic.state.is_campaign() && self.logic.state.after_game_over)
+            && !self.native_launch.renderer.is_cutscene() && !scene_has_dialog
+            && !scene_has_field && !self.ui.restart.shown
+            && matches!(self.logic.state.get_state(), State::Playing | State::Paused)
+        {
+            self.toggle_control_pause()?;
+        }
+        // Control.update keeps a lost campaign paused until a new sector is entered.
+        if self.logic.state.is_campaign() && self.logic.state.after_game_over {
+            self.with_simulation(|logic, services| logic.set_state(State::Paused, services))?;
         }
         Ok(())
     }

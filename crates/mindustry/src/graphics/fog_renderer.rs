@@ -108,7 +108,10 @@ impl FogRenderer {
                 );
             }
         }
-        for unit in units.units.values() {
+        // TeamData.units is populated from Groups.unit, not its ID lookup.
+        // Resolve each group reference so reused IDs keep their own reveal.
+        for reference in units.unit_group.copy() {
+            let unit = units.resolve_ref(world, &reference, None);
             if unit.team == team {
                 poly(
                     &mut dynamic,

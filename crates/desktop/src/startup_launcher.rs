@@ -59,13 +59,14 @@ pub(crate) struct StartupLoader {
     last_render: Option<Instant>,
     next_frame: Rc<Cell<Instant>>,
     cancelled: Rc<Cell<bool>>,
+    pub(crate) launch: Rc<crate::loading_launch::LoadingLaunch>,
     assets: std::path::PathBuf,
     tech_scale: Option<f32>,
     pub(crate) application_ready: bool,
     pub(crate) capture_loading: Option<std::path::PathBuf>,
 }
 impl StartupLoader {
-    pub(crate) fn new(display: Rc<dyn ClientSurface>, gl: Rc<glow::Context>, assets: &Path, native_only: bool, next_frame: Rc<Cell<Instant>>, cancelled: Rc<Cell<bool>>) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn new(display: Rc<dyn ClientSurface>, gl: Rc<glow::Context>, assets: &Path, native_only: bool, next_frame: Rc<Cell<Instant>>, cancelled: Rc<Cell<bool>>, launch: Rc<crate::loading_launch::LoadingLaunch>) -> Result<Self, Box<dyn Error>> {
         let version = GameVersion::current();
         let gl_version = gl.version();
         let (gles, gl_major, gl_minor) = (gl_version.is_embedded, gl_version.major as i32, gl_version.minor as i32);
@@ -76,7 +77,7 @@ impl StartupLoader {
             mods_count: None, save_slots: None,
             username: std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" })?,
             version_string: version.build_string(), version, cores: std::thread::available_parallelism()?.get(),
-            gles, gl_major, gl_minor, began: Instant::now(), last_render: None, next_frame, cancelled, assets: assets.to_owned(), tech_scale: None, application_ready: false, capture_loading: None,
+            gles, gl_major, gl_minor, began: Instant::now(), last_render: None, next_frame, cancelled, launch, assets: assets.to_owned(), tech_scale: None, application_ready: false, capture_loading: None,
         })
     }
     pub async fn stage(&mut self, name: &str) -> Result<(), Box<dyn Error>> {
@@ -94,7 +95,21 @@ impl StartupLoader {
     }
     pub async fn stage_settings(&mut self, name: &str, settings: &mut mindustry::arc::settings::Settings) -> Result<(), Box<dyn Error>> {
         self.settings_keys = settings.key_size();
-        match self.stage(name).await {
+        let result = {
+            let launch = self.launch.clone();
+            let mut stage = std::pin::pin!(self.stage(name));
+            std::future::poll_fn(|cx| {
+                // This future still owns the one canonical mutable Settings.
+                // A pause request must not advance the asset queue.
+                match launch.finish_requested(settings) {
+                    Err(error) => return Poll::Ready(Err(Box::new(error) as Box<dyn Error>)),
+                    Ok(true) => return Poll::Pending,
+                    Ok(false) => {},
+                }
+                stage.as_mut().poll(cx)
+            }).await
+        };
+        match result {
             Err(error) if error.is::<LoadingCancelled>() => {
                 if !self.application_ready {
                     let path = settings.get_data_directory().join("launchid.dat");
@@ -269,10 +284,12 @@ impl ClientLauncher {
 }
 impl winit::application::ApplicationHandler for ClientLauncher {
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        if self.runtime.resume() == crate::client_runtime::ClientOutcome::Exit { event_loop.exit(); return; }
         if self.runtime.surface().is_some() { return; }
         if let Err(error) = self.start(event_loop) { self.runtime.error = Some(error.to_string()); event_loop.exit(); }
     }
-    fn suspended(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
+    fn suspended(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        if self.runtime.pause(false) == crate::client_runtime::ClientOutcome::Exit { event_loop.exit(); }
         if self.runtime.is_loaded() {
             self.runtime.detach_surface();
             self.desktop.take();

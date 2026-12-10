@@ -1020,6 +1020,28 @@ pub fn read_rules<R: Read>(
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
+/// Source rejects exactly 60,000 bytes as well as larger objective payloads.
+pub fn read_objectives<R: Read>(
+    input: &mut Reads<R>,
+    registry: &crate::content::ContentRegistry,
+    read: &crate::io::json_io::JsonReadContext<'_>,
+) -> io::Result<crate::game::MapObjectives> {
+    let length = array_length(input.read_i32()?)?;
+    if length >= 60_000 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Objectives bytes too long: {length}"),
+        ));
+    }
+    let bytes = input.read_bytes(length)?;
+    // Java's String(byte[], UTF_8) replaces malformed sequences at this boundary.
+    let text = String::from_utf8_lossy(&bytes).replace("io.anuke.", "");
+    let value = super::json_reader::parse(&text)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    crate::game::MapObjectives::from_json(&value, registry, read)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
 pub fn read_plan<R: Read>(
     input: &mut Reads<R>,
     world: &crate::core::World,

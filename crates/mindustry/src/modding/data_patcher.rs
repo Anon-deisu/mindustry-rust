@@ -736,7 +736,7 @@ impl DataPatcher {
             } else {
                 match field {
                     field @ (Field::EffectName(_) | Field::OptionalEffectName(_)
-                        | Field::SoundName(_) | Field::SoundChoice(_) | Field::BlockDestroySound(_, _) | Field::Weapons(_)
+                        | Field::SoundName(_) | Field::NullableSoundName(_) | Field::SoundChoice(_) | Field::BlockDestroySound(_, _) | Field::Weapons(_)
                         | Field::Consumers(_, _) | Field::Shared(_)) => {
                         assets.assign(field, value, registry, &mut asset_warnings).map(|()| None)
                     }

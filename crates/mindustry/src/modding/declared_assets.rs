@@ -53,11 +53,12 @@ impl DeclaredReadAssets<'_> {
     ) -> Result<(), String> {
         match field {
             Field::Shared(reference) => {
-                enum Read { Effect, OptionalEffect, Sound, SoundChoice, DestroySound, Weapon, Plain }
+                enum Read { Effect, OptionalEffect, Sound, NullableSound, SoundChoice, DestroySound, Weapon, Plain }
                 let reader = reference.with_field(|field| Ok(match field {
                     Field::EffectName(_) => Read::Effect,
                     Field::OptionalEffectName(_) => Read::OptionalEffect,
                     Field::SoundName(_) => Read::Sound,
+                    Field::NullableSoundName(_) => Read::NullableSound,
                     Field::SoundChoice(_) => Read::SoundChoice,
                     Field::BlockDestroySound(..) => Read::DestroySound,
                     Field::WeaponRef(_) => Read::Weapon,
@@ -67,6 +68,7 @@ impl DeclaredReadAssets<'_> {
                     Read::Effect => Stored::Text(self.read_effect(value, warnings)?),
                     Read::OptionalEffect => Stored::OptionalText(Some(self.read_effect(value, warnings)?)),
                     Read::Sound => Stored::Text(self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?),
+                    Read::NullableSound => Stored::OptionalText(Some(self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?)),
                     Read::SoundChoice => Stored::SoundChoice(crate::audio::SoundChoice::Named(self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?)),
                     Read::DestroySound => Stored::BlockDestroySound(self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?, Vec::new().into()),
                     Read::Weapon => Stored::WeaponRef(super::patch_fields::weapon_with_assets(value, registry, self, warnings)?),
@@ -85,6 +87,9 @@ impl DeclaredReadAssets<'_> {
             }
             Field::SoundName(target) => {
                 *target = self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?;
+            }
+            Field::NullableSoundName(target) => {
+                *target = Some(self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?);
             }
             Field::BlockDestroySound(target, choices) => {
                 let binding = self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?;

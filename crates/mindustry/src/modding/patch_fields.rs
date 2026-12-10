@@ -39,6 +39,7 @@ pub(crate) enum Field<'a> {
     AiController(&'a mut Option<ControllerFactory>),
     Text(&'a mut String),
     SoundName(&'a mut String),
+    NullableSoundName(&'a mut Option<String>),
     SoundChoice(&'a mut crate::audio::SoundChoice),
     BlockDestroySound(&'a mut String, &'a mut std::rc::Rc<[String]>),
     EffectName(&'a mut String),
@@ -293,6 +294,16 @@ impl<'a> Field<'a> {
                     }
                     *target = name;
                 }
+            }
+            Self::NullableSoundName(target) => {
+                // JSON still uses the ContentParser Sound class parser. Null
+                // references from direct field writes are retained separately.
+                let mut binding = String::new();
+                let warning = Field::SoundName(&mut binding).assign_with_assets(
+                    value, registry, bullets, sound_assets, headless,
+                )?;
+                *target = Some(binding);
+                return Ok(warning);
             }
             Self::BlockDestroySound(target, choices) => {
                 let mut name = String::new();
@@ -674,6 +685,7 @@ impl<'a> Field<'a> {
             Self::AiController(v) => Stored::AiController(**v),
             Self::Text(v) => Stored::Text((**v).clone()),
             Self::SoundName(v) => Stored::Text((**v).clone()),
+            Self::NullableSoundName(v) => Stored::OptionalText((**v).clone()),
             Self::SoundChoice(v) => Stored::SoundChoice((**v).clone()),
             Self::BlockDestroySound(name, choices) => Stored::BlockDestroySound((**name).clone(), (**choices).clone()),
             Self::EffectName(v) => Stored::Text((**v).clone()),
@@ -770,6 +782,7 @@ impl<'a> Field<'a> {
             (Self::AiController(v), Stored::AiController(p)) => *v = p,
             (Self::Text(v), Stored::Text(p)) => *v = p,
             (Self::SoundName(v), Stored::Text(p)) => *v = p,
+            (Self::NullableSoundName(v), Stored::OptionalText(p)) => *v = p,
             (Self::SoundChoice(v), Stored::SoundChoice(p)) => *v = p,
             (Self::BlockDestroySound(name, choices), Stored::BlockDestroySound(previous, array)) => {
                 *name = previous;
@@ -912,6 +925,11 @@ impl<'a> Field<'a> {
                     }
                     Ok(name)
                 })?;
+            }
+            Self::NullableSoundName(v) => {
+                let mut binding = String::new();
+                Field::SoundName(&mut binding).assign(value, registry)?;
+                *v = Some(binding);
             }
             Self::SoundName(v) => {
                 let name = string(value)?;

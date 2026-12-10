@@ -82,10 +82,16 @@ fn payload_deposit(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRende
 fn drop_item(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
     let length = 20.0 * e.finpow();
     let size = 7.0 * e.fout();
-    let Some(data) = e.data::<ItemEffectData>() else {
+    let item = if let Some(data) = e.data::<ItemEffectData>() {
+        &e.world.items[data.item as usize]
+    } else if let Some(crate::io::type_io::Object::Item(reference)) =
+        e.data::<crate::io::type_io::Object>()
+    {
+        e.world.items.resolve(reference)
+    } else {
         return;
     };
-    let region = e.world.items[data.item as usize]
+    let region = item
         .unlockable
         .full_icon
         .as_ref()
@@ -126,18 +132,29 @@ fn leg_destroy(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer,
     );
 }
 fn debug_line(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
-    let Some(points) = e.data::<Vec<Vec2>>() else {
+    // Only render coordinates are materialized; the network's mutable Vec2[]
+    // and its elements remain the same objects held by EffectState.data.
+    let points: Vec<[f32; 2]> = if let Some(points) = e.data::<Vec<Vec2>>() {
+        points.iter().map(|point| [point.x, point.y]).collect()
+    } else if let Some(crate::io::type_io::Object::Vec2Array(points)) =
+        e.data::<crate::io::type_io::Object>()
+    {
+        points.borrow().iter().map(|point| {
+            let point = point.borrow();
+            [point.x, point.y]
+        }).collect()
+    } else {
         return;
     };
     d.color = e.color;
     d.stroke = 2.0;
     if points.len() == 2 {
         crate::entities::effect::lines::line(
-            d, points[0].x, points[0].y, points[1].x, points[1].y, true,
+            d, points[0][0], points[0][1], points[1][0], points[1][1], true,
         );
     } else {
         d.push(crate::graphics::draw::Primitive::Polyline {
-            points: points.iter().map(|p| [p.x, p.y]).collect(),
+            points,
             stroke: d.stroke,
             closed: false,
         });

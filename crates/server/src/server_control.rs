@@ -77,9 +77,33 @@ impl ServerControl {
                         .ok_or_else(|| io::Error::other("Global rules must be an object"))?
                         .clone(),
                 );
-            fs::write(rules_file, serde_json::to_vec_pretty(&rules)?)?;
+            fs::write(&rules_file, serde_json::to_vec_pretty(&rules)?)?;
             control.runtime.settings.remove("globalrules");
         }
+        // ServerControl's PlayEvent runs before Logic::play seeds core inventories.
+        // Read the file each round and mutate the live RulesRef shared by the world.
+        control.runtime.simulation_events.on(
+            &mindustry::arc::events::EventListener::<
+                mindustry::core::simulation_events::SimulationEvents,
+                mindustry::game::event_type::PlayEvent,
+            >::new(move |_, context, _| {
+                let json = mindustry::io::json_reader::parse_hjson(&fs::read_to_string(
+                    &rules_file,
+                )?)
+                .map_err(io::Error::other)?;
+                mindustry::io::json_io::ContextJson::read_fields(
+                    &mut *context.state.rules.borrow_mut(),
+                    &json,
+                    context.scripts.registry,
+                    &mindustry::io::json_io::JsonReadContext {
+                        building: &|position| context.world.current_build_ref(position),
+                        marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless,
+                        unit_internal: &|reference| context.units.resolve_unit_type(reference).internal,
+                    },
+                )
+                .map_err(io::Error::other)
+            }),
+        );
         control.toggle_socket()?;
         for message in std::mem::take(&mut control.runtime.initial_messages) {
             control.log(&message)?;

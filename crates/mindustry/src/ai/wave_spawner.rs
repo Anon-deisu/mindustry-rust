@@ -189,54 +189,67 @@ impl WaveSpawner {
                 if filter != -1 && filter != core.tile {
                     continue;
                 }
-                if let Some(command) = core_command(core) {
-                    // eachGroundSpawn reads the two scalar arguments at the
-                    // original cons.accept(commandPos.x, commandPos.y) point.
-                    let command = command.borrow();
-                    result.push(GroundSpawn {
-                        x: command.x,
-                        y: command.y,
-                        shockwave: false,
-                    });
-                } else {
-                    let mut vector = Vec2::new(first.x - core.x, first.y - core.y);
-                    vector.limit(
-                        TILE_SIZE * 2.0
-                            + world.resolve_block(&core.block).size as f32 * TILE_SIZE / 2.0
-                                * std::f32::consts::SQRT_2,
-                    );
-                    let mut valid = false;
-                    for _ in 0..30 {
-                        let (tx, ty) = (
-                            World::to_tile(core.x + vector.x),
-                            World::to_tile(core.y + vector.y),
-                        );
-                        let mut any = false;
-                        for x in (tx - 3).max(0)..=(tx + 3).min(world.width() - 1) {
-                            for y in (ty - 3).max(0)..=(ty + 3).min(world.height() - 1) {
-                                let (dx, dy) = (x - tx, y - ty);
-                                if dx * dx + dy * dy < 9 && world.solid(x, y) {
-                                    any = true;
-                                }
-                            }
-                        }
-                        if !any {
-                            valid = true;
-                            break;
-                        }
-                        vector.set_length(vector.len() + TILE_SIZE * 1.1);
-                    }
-                    if valid {
-                        result.push(GroundSpawn {
-                            x: core.x + vector.x,
-                            y: core.y + vector.y,
-                            shockwave: false,
-                        });
-                    }
+                if let Some(spawn) = Self::ground_core_spawn(world, first, core, core_command(core)) {
+                    result.push(spawn);
                 }
             }
         }
         result
+    }
+
+    fn ground_core_spawn(
+        world: &World,
+        first: &Building,
+        core: &Building,
+        command: Option<CommandPositionRef>,
+    ) -> Option<GroundSpawn> {
+        if let Some(command) = command {
+            // eachGroundSpawn reads the two scalar arguments at the
+            // original cons.accept(commandPos.x, commandPos.y) point.
+            let command = command.borrow();
+            Some(GroundSpawn {
+                x: command.x,
+                y: command.y,
+                shockwave: false,
+            })
+        } else {
+            let mut vector = Vec2::new(first.x - core.x, first.y - core.y);
+            vector.limit(
+                TILE_SIZE * 2.0
+                    + world.resolve_block(&core.block).size as f32 * TILE_SIZE / 2.0
+                        * std::f32::consts::SQRT_2,
+            );
+            let mut valid = false;
+            for _ in 0..30 {
+                let (tx, ty) = (
+                    World::to_tile(core.x + vector.x),
+                    World::to_tile(core.y + vector.y),
+                );
+                let mut any = false;
+                for x in (tx - 3).max(0)..=(tx + 3).min(world.width() - 1) {
+                    for y in (ty - 3).max(0)..=(ty + 3).min(world.height() - 1) {
+                        let (dx, dy) = (x - tx, y - ty);
+                        if dx * dx + dy * dy < 9 && world.solid(x, y) {
+                            any = true;
+                        }
+                    }
+                }
+                if !any {
+                    valid = true;
+                    break;
+                }
+                vector.set_length(vector.len() + TILE_SIZE * 1.1);
+            }
+            if valid {
+                Some(GroundSpawn {
+                    x: core.x + vector.x,
+                    y: core.y + vector.y,
+                    shockwave: false,
+                })
+            } else {
+                None
+            }
+        }
     }
 
     pub fn flyer_spawns(
@@ -252,23 +265,11 @@ impl WaveSpawner {
                 continue;
             }
             let tile = world.resolve_tile(reference);
-            if !state.rules.borrow().air_use_spawns {
-                let angle = Angles::angle_between(
-                    world.width() as f32 / 2.0,
-                    world.height() as f32 / 2.0,
-                    tile.x as f32,
-                    tile.y as f32,
-                );
-                let length =
-                    world.width().max(world.height()) as f32 * std::f32::consts::SQRT_2 * TILE_SIZE;
-                let x = (world.width() as f32 * TILE_SIZE / 2.0 + Angles::trnsx(angle, length))
-                    .clamp(-0.0, world.width() as f32 * TILE_SIZE);
-                let y = (world.height() as f32 * TILE_SIZE / 2.0 + Angles::trnsy(angle, length))
-                    .clamp(-0.0, world.height() as f32 * TILE_SIZE);
-                result.push(Vec2::new(x, y));
-            } else {
-                result.push(Vec2::new(tile.worldx(), tile.worldy()));
-            }
+            result.push(Self::flyer_spawn(
+                world,
+                tile,
+                state.rules.borrow().air_use_spawns,
+            ));
         }
         if state.rules.borrow().waves_spawn_at_cores
             && state.rules.borrow().attack_mode
@@ -284,6 +285,26 @@ impl WaveSpawner {
             }
         }
         result
+    }
+
+    fn flyer_spawn(world: &World, tile: &Tile, air_use_spawns: bool) -> Vec2 {
+        if !air_use_spawns {
+            let angle = Angles::angle_between(
+                world.width() as f32 / 2.0,
+                world.height() as f32 / 2.0,
+                tile.x as f32,
+                tile.y as f32,
+            );
+            let length =
+                world.width().max(world.height()) as f32 * std::f32::consts::SQRT_2 * TILE_SIZE;
+            let x = (world.width() as f32 * TILE_SIZE / 2.0 + Angles::trnsx(angle, length))
+                .clamp(-0.0, world.width() as f32 * TILE_SIZE);
+            let y = (world.height() as f32 * TILE_SIZE / 2.0 + Angles::trnsy(angle, length))
+                .clamp(-0.0, world.height() as f32 * TILE_SIZE);
+            Vec2::new(x, y)
+        } else {
+            Vec2::new(tile.worldx(), tile.worldy())
+        }
     }
 
     /// Upstream assigns on every iteration: despite its name this returns the
@@ -358,35 +379,65 @@ impl WaveSpawner {
                 host.unit_flying(&unit_type)
             };
             let spawn_filter = group.borrow().spawn;
-            if flying {
-                for point in self.flyer_spawns(world, state, spawn_filter, host.unit_world()) {
-                    for _ in 0..spawned {
-                        // margin is zero, but the two RNG draws are observable.
-                        let x = point.x + world.rng.random(-0.0, 0.0);
-                        let y = point.y + world.rng.random(-0.0, 0.0);
-                        self.spawn_unit(world, state, &group, x, y, host)?;
+            // Resolve one spawn at a time: createUnit fires synchronous listeners
+            // that can change overlays, core commands, and the next spawn's terrain.
+            if flying || state.has_spawns() {
+                let mut index = 0;
+                while index < self.spawns.len() {
+                    let reference = &self.spawns[index];
+                    index += 1;
+                    if spawn_filter != -1 && spawn_filter != reference.pos() {
+                        continue;
                     }
+                    let tile = world.resolve_tile(reference);
+                    let point = if flying {
+                        Self::flyer_spawn(world, tile, state.rules.borrow().air_use_spawns)
+                    } else {
+                        Vec2::new(tile.worldx(), tile.worldy())
+                    };
+                    self.spawn_group_at(world, state, &group, point, spawned, flying, host)?;
                 }
-            } else {
-                let points = self.ground_spawns(
-                    world,
-                    state,
-                    spawn_filter,
-                    |core| host.core_command_position(world, core),
-                    host.unit_world(),
-                );
-                for point in points {
-                    for _ in 0..spawned {
-                        let mut vector = Vec2::ZERO;
-                        vector.rnd(&mut world.rng, TILE_SIZE * 2.0);
-                        self.spawn_unit(
+            }
+
+            // The original eachGroundSpawn/eachFlyerSpawn enters the core phase
+            // only after all overlay-spawn callbacks have completed.
+            if state.rules.borrow().waves_spawn_at_cores
+                && state.rules.borrow().attack_mode
+                && state.teams.is_active(state.rules.borrow().wave_team, &state.rules.borrow())
+                && (flying || !state.teams.player_cores(&state.rules.borrow()).is_empty())
+            {
+                let first = if flying {
+                    None
+                } else {
+                    Some(state.teams.player_cores(&state.rules.borrow())[0].clone())
+                };
+                let wave_team = state.rules.borrow().wave_team;
+                let mut index = 0;
+                while index < state.teams.cores(wave_team).len() {
+                    let reference = &state.teams.cores(wave_team)[index];
+                    index += 1;
+                    let core = world.resolve_building_ref(host.unit_world(), reference, None);
+                    if spawn_filter != -1 && spawn_filter != core.tile {
+                        continue;
+                    }
+                    let point = if flying {
+                        Some(Vec2::new(core.x, core.y))
+                    } else {
+                        let first = world.resolve_building_ref(
+                            host.unit_world(),
+                            first.as_ref().unwrap(),
+                            None,
+                        );
+                        Self::ground_core_spawn(
                             world,
-                            state,
-                            &group,
-                            point.x + vector.x,
-                            point.y + vector.y,
-                            host,
-                        )?;
+                            first,
+                            core,
+                            host.core_command_position(world, core),
+                        )
+                        .map(|spawn| Vec2::new(spawn.x, spawn.y))
+                    };
+                    if let Some(point) = point {
+                        self.spawn_group_at(world, state, &group, point, spawned, flying, host)?;
                     }
                 }
             }
@@ -394,6 +445,33 @@ impl WaveSpawner {
         world
             .timers
             .run(121.0, SimulationTask::Wave(WaveTask::FinishSpawning));
+        Ok(())
+    }
+
+    fn spawn_group_at<H: WaveSpawnHost>(
+        &mut self,
+        world: &mut World,
+        state: &mut GameState,
+        group: &SpawnGroupRef,
+        point: Vec2,
+        spawned: i32,
+        flying: bool,
+        host: &mut H,
+    ) -> std::io::Result<()> {
+        for _ in 0..spawned {
+            let (x, y) = if flying {
+                // margin is zero, but both range draws must still advance RNG.
+                (
+                    point.x + world.rng.random(-0.0, 0.0),
+                    point.y + world.rng.random(-0.0, 0.0),
+                )
+            } else {
+                let mut vector = Vec2::ZERO;
+                vector.rnd(&mut world.rng, TILE_SIZE * 2.0);
+                (point.x + vector.x, point.y + vector.y)
+            };
+            self.spawn_unit(world, state, group, x, y, host)?;
+        }
         Ok(())
     }
 

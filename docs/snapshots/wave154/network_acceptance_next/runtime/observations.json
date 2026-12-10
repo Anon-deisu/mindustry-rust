@@ -1,0 +1,72 @@
+{
+  "status": "OBSERVED_NOT_ACCEPTED",
+  "ui_trace_lines": [
+    "[UiTrace] label=\"java154b-early\" frame=220 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[UiTrace] label=\"java154b-world\" frame=500 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[UiTrace] label=\"java154b-retained\" frame=540 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+  ],
+  "input_trace_lines": [
+    "[InputTrace] label=\"java154b-early\" frame=220 tick=511.7298942748457 player=Some(212) selected=None carried=Some((888.0, 672.1612, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(212, 35, 1, 888.0, 672.1612, 150.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]",
+    "[InputTrace] label=\"java154b-world\" frame=500 tick=781.9322089497 player=Some(212) selected=None carried=Some((888.0, 672.16895, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(212, 35, 1, 888.0, 672.16895, 150.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]",
+    "[InputTrace] label=\"java154b-retained\" frame=540 tick=822.4057250563055 player=Some(212) selected=None carried=Some((888.0, 672.16895, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(212, 35, 1, 888.0, 672.16895, 150.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+  ],
+  "desktop_lines": [
+    "[Desktop] OpenGL window, original fonts, sprites and menu cache initialized; visible=false",
+    "[Desktop] First native frame rendered: 1350x1050"
+  ],
+  "server_response_lines_ansi_stripped": [
+    "[12-10-2026 12:20:31] [I] Server loaded. Type 'help' for help.",
+    "[12-10-2026 12:20:31] [I] Found 2 command-line arguments to parse.",
+    "[12-10-2026 12:20:31] [I] port set to 16578.",
+    "[12-10-2026 12:20:32] [I] Loading map...",
+    "[12-10-2026 12:20:32] [I] Map loaded.",
+    "[12-10-2026 12:20:32] [I] Opened a server on port 16578.",
+    "[12-10-2026 12:20:32] [I] Version: Mindustry 8-release official / build 160",
+    "[12-10-2026 12:20:32] [I] Java Version: 17.0.8",
+    "[12-10-2026 12:20:38] [I] Native138Java has connected. [Kf1GZeEPnMQAAAAAKgNOng==]",
+    "[12-10-2026 12:20:44] [I] Players: 1",
+    "[12-10-2026 12:20:44] [I]  [P] Native138Java / ID: Kf1GZeEPnMQAAAAAKgNOng== / IP: 127.0.0.1",
+    "[12-10-2026 12:20:44] [I] Status:",
+    "[12-10-2026 12:20:44] [I]   Playing on map Maze / Wave 1",
+    "[12-10-2026 12:20:44] [I]   240 seconds until next wave.",
+    "[12-10-2026 12:20:44] [I]   1 units / 0 enemies",
+    "[12-10-2026 12:20:44] [I]   60 FPS, 39 MB used.",
+    "[12-10-2026 12:20:44] [I]   Players: 1",
+    "[12-10-2026 12:20:44] [I]     [P] Native138Java / Kf1GZeEPnMQAAAAAKgNOng==",
+    "[12-10-2026 12:20:45] [I] Native138Java has disconnected. [Kf1GZeEPnMQAAAAAKgNOng==] (closed)",
+    "[12-10-2026 12:20:45] [I] No players are currently in the server.",
+    "[12-10-2026 12:20:45] [I] Status:",
+    "[12-10-2026 12:20:45] [I]   Playing on map Maze / Wave 1",
+    "[12-10-2026 12:20:45] [I]   240 seconds until next wave.",
+    "[12-10-2026 12:20:45] [I]   0 units / 0 enemies",
+    "[12-10-2026 12:20:45] [I]   61 FPS, 40 MB used.",
+    "[12-10-2026 12:20:45] [I]   No players connected.",
+    "[12-10-2026 12:20:45] [I] Shutting down server."
+  ],
+  "client_error_lines": [],
+  "missing_captures": [],
+  "capture_dimensions": {
+    "address.png": [
+      1350,
+      1050
+    ],
+    "join-early.png": [
+      1350,
+      1050
+    ],
+    "join-page.png": [
+      1350,
+      1050
+    ],
+    "join-world.png": [
+      1350,
+      1050
+    ],
+    "remote-card.png": [
+      1350,
+      1050
+    ]
+  },
+  "required_review": "Actual Playing/player/core trace + live Java players/status + root image review; not command echo or exit0 alone.",
+  "read_full_raw_logs": true
+}

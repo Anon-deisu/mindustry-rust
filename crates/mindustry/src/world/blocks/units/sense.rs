@@ -28,8 +28,8 @@ impl UnitDefinition {
                 Some(Mathf::clamp(state.fraction(config)) as f64)
             }
             (Self::Factory(_) | Self::Reconstructor(_), _, LAccess::ItemCapacity) => Some(
-                (block.item_capacity as f32 * game.rules.borrow().unit_cost(building.team) + 0.5).floor()
-                    as i32 as f64,
+                Mathf::round(block.item_capacity as f32 * game.rules.borrow().unit_cost(building.team))
+                    as f64,
             ),
             (Self::Assembler(_), UnitState::Assembler(state), LAccess::Progress) => {
                 Some(state.progress as f64)

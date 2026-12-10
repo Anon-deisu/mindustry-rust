@@ -1470,6 +1470,9 @@ impl NativeAudio {
         let pitch = if pitch.is_finite() { pitch } else { 1.0 };
         asset.last_volume = volume;
         asset.last_played = Some(now);
+        // Sound.play records the mixer result even when concurrency rejects it.
+        // Only the frame-limit branch above keeps the previous voice to boost.
+        asset.last_voice = -1;
         let group = asset.concurrent_group;
         let max_concurrent = asset.max_concurrent;
         let priority = asset.priority;

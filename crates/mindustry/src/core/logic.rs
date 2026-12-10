@@ -233,6 +233,7 @@ impl Logic {
             units: &mut self.units,
             world: &mut self.world,
             detached: None,
+            local_player: None,
             network_client: self.network_client,
         });
         self.fog
@@ -740,6 +741,8 @@ impl Logic {
                 units: &mut self.units,
                 world: &mut self.world,
                 detached: None,
+                local_player: services.local_player_id
+                    .map(|id| &self.players.player(id).reference),
                 network_client: self.network_client,
             };
             self.physics.begin(&mut context);

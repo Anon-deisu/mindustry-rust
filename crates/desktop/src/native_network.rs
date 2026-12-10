@@ -1228,6 +1228,9 @@ impl super::Application {
                             })
                         },
                     )?;
+                    if self.net.client() {
+                        self.ui.join.connected();
+                    }
                     self.ui.chat.clear_messages();
                     self.ui.loading.hide();
                     self.ui.loading.show("@connecting.establish");
@@ -2325,6 +2328,89 @@ fn receive_client_rpc(
             .map(ClientUiAction::Menu),
     );
     match packet.id {
+        RpcId::Effect | RpcId::Effect2 | RpcId::EffectReliable => {
+            context.with_services(client, logic, net, |logic, services| {
+                let (effect, x, y, rotation, color, data) = packet.read(|input| {
+                    let effect = input.read_u16()?;
+                    let x = input.read_f32()?;
+                    let y = input.read_f32()?;
+                    let rotation = input.read_f32()?;
+                    let color = type_io::read_color(input)?;
+                    let data = if packet.id == RpcId::Effect2 {
+                        type_io::read_object_net(
+                            input, &logic.world, &logic.units, services.registry,
+                            &|key| mindustry::content::runtime_context::read_tech_node(
+                                &logic.world, &logic.units, &logic.weather.definitions,
+                                services.planets, services.presets, key,
+                            ),
+                        )?
+                    } else {
+                        Object::Null
+                    };
+                    Ok((effect, x, y, rotation, color, data))
+                })?;
+                mindustry::net::effect_calls::receive_effect(
+                    logic, services, effect, x, y, rotation, color, data,
+                );
+                Ok(())
+            })?;
+        }
+        RpcId::Sound => {
+            context.with_services(client, logic, net, |logic, services| {
+                let (sound, volume, pitch, pan) = packet.read(|input| {
+                    let sound = services.logic_sound_id(i32::from(input.read_i16()?));
+                    Ok((sound, input.read_f32()?, input.read_f32()?, input.read_f32()?))
+                })?;
+                mindustry::net::audio_calls::sound(
+                    &mut logic.world.rng, services, sound, volume, pitch, pan,
+                );
+                Ok(())
+            })?;
+        }
+        RpcId::SoundAt => {
+            context.with_services(client, logic, net, |logic, services| {
+                let (sound, x, y, volume, pitch) = packet.read(|input| {
+                    let sound = services.logic_sound_id(i32::from(input.read_i16()?));
+                    Ok((sound, input.read_f32()?, input.read_f32()?, input.read_f32()?, input.read_f32()?))
+                })?;
+                mindustry::net::audio_calls::sound_at(
+                    &mut logic.world.rng, services, sound, x, y, volume, pitch,
+                );
+                Ok(())
+            })?;
+        }
+        RpcId::PlayMusic => {
+            let (music_name, interrupt) = packet.read(|input| {
+                Ok((type_io::read_string_utf16(input)?, input.read_bool()?))
+            })?;
+            context.with_services(client, logic, net, |logic, services| {
+                let rule_music_volume = logic.state.rules.borrow().music_volume;
+                mindustry::net::audio_calls::play_music(
+                    &mut logic.world.rng, services, music_name.as_deref(),
+                    interrupt, rule_music_volume,
+                );
+                Ok(())
+            })?;
+        }
+        RpcId::SetHudText | RpcId::SetHudTextReliable => {
+            let message = packet.read(|read| type_io::read_string(read))?;
+            mindustry::net::hud_calls::set_hud_text(&mut context.ui.hud, message);
+        }
+        RpcId::HideHudText => {
+            packet.read(|_| Ok(()))?;
+            mindustry::net::hud_calls::hide_hud_text(&mut context.ui.hud);
+        }
+        RpcId::Announce => {
+            let message = packet.read(|read| type_io::read_string(read))?;
+            context.native.as_deref_mut().unwrap().renderer.with_marker_resources(|resources| {
+                mindustry::net::hud_calls::announce(
+                    &context.ui.announcements, message,
+                    mindustry::ui::announcements::AnnouncementText {
+                        bundle: &context.ui.bundle, layout: resources.layout, icons: resources.icons,
+                    },
+                );
+            });
+        }
         RpcId::SyncVariable => {
             context.with_services(client, logic, net, |logic, services| {
                 mindustry::net::logic_media_calls::read_sync_variable(logic, services, &packet)
@@ -2652,6 +2738,43 @@ fn receive_client_rpc(
             client.client_plan_snapshot_received(logic, &packet, context.registry)?
         }
         RpcId::SetRules => client.apply_rules(logic, &packet, context.registry, mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&context.native.as_ref().unwrap().renderer))?,
+        RpcId::SetRule => {
+            let (rule, json_data) = packet.read(|input| {
+                Ok((type_io::read_string(input)?, type_io::read_string(input)?))
+            })?;
+            let result = match (rule.as_deref(), json_data.as_deref()) {
+                (Some(rule), Some(json_data)) => mindustry::net::rule_calls::set_rule(
+                    &mut logic.state.rules.borrow_mut(), rule, json_data, context.registry,
+                    &mindustry::io::json_io::JsonReadContext {
+                        building: &|position| logic.world.current_build_ref(position),
+                        marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(
+                            &context.native.as_ref().unwrap().renderer,
+                        ),
+                        unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal,
+                    },
+                ),
+                _ => Err(io::Error::new(io::ErrorKind::InvalidData, "Null SetRule argument")),
+            };
+            // NetClient.setRule catches field/JSON errors and reports them locally.
+            if let Err(error) = result {
+                eprintln!("Failed to read rule: {error}");
+            }
+        }
+        RpcId::SetObjectives => {
+            let objectives = packet.read(|input| type_io::read_objectives(
+                input, context.registry,
+                &mindustry::io::json_io::JsonReadContext {
+                    building: &|position| logic.world.current_build_ref(position),
+                    marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(
+                        &context.native.as_ref().unwrap().renderer,
+                    ),
+                    unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal,
+                },
+            ))?;
+            mindustry::net::rule_calls::set_objectives(
+                &mut logic.state.rules.borrow_mut(), objectives,
+            );
+        }
         RpcId::GameOver => {
             let winner = packet.read(|input| input.read_u8())?;
             client.game_over(logic, *context.local_player, winner, |delay, winner| {

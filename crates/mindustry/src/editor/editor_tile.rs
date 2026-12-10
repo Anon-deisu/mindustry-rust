@@ -220,11 +220,15 @@ impl EditorTile {
         team: TeamId,
         in_game: bool,
         access: &mut UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
+        _frame: &mut UnitFrameContext<'_, '_>,
     ) {
         let tile = world.tiles.getn(x, y);
-        let previous = world.build(x, y).map_or(0, |building| building.team);
-        if !(in_game || editor.is_loading() || world.is_generating()) {
+        let building = tile.build.clone();
+        let previous = building.as_ref().map_or(0, |reference| {
+            world.resolve_building_ref(access.world, reference, None).team
+        });
+        let editing = !(in_game || editor.is_loading() || world.is_generating());
+        if editing {
             if previous == team || !world.resolve_block(&tile.block).synthetic() {
                 return;
             }
@@ -235,10 +239,13 @@ impl EditorTile {
                 previous as i8 as i32,
             ));
         }
-        if let Some(building) = world.build_mut(x, y) {
-            building.team = team;
+        // Tile.setTeam assigns Building.team directly, without changeTeam's
+        // indexing, power or proximity callbacks. Undo uses the same assignment.
+        if let Some(reference) = building {
+            world.resolve_building_ref_mut(access.world, &reference, None).team = team;
         }
-        world.rebuild_proximity(access, frame);
-        editor.invalidations.invalidate_linked(world, x, y);
+        if editing {
+            editor.invalidations.invalidate_linked(world, x, y);
+        }
     }
 }

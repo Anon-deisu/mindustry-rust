@@ -93,7 +93,9 @@ impl UnitFactory {
     }
 
     pub fn maximum_accepted(&self, item: &ContentRef, team: TeamId, rules: &Rules, item_store: &crate::type_::ItemStore) -> i32 {
-        (self.capacities[item_store.resolve(item).id() as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
+        Mathf::round(
+            self.capacities[item_store.resolve(item).id() as usize] as f32 * rules.unit_cost(team),
+        )
     }
 }
 

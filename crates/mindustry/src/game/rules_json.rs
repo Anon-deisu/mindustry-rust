@@ -298,6 +298,37 @@ impl Rules {
         rules.read_json_fields_with_attributes(value, registry, attributes, read)?;
         Ok(rules)
     }
+    /// Json.readField differs from readFields: an unknown requested field is an
+    /// error. Only the selected field is decoded; untouched runtime references
+    /// remain in this same Rules allocation.
+    pub(crate) fn read_named_json_field(
+        &mut self,
+        name: &str,
+        value: &Value,
+        registry: &ContentRegistry,
+        read: &crate::io::json_io::JsonReadContext<'_>,
+    ) -> Result<(), String> {
+        macro_rules! named_scalar {
+            ($rules:ident, $name:ident, $($field:ident => $json:literal,)*) => {
+                if matches!($name, $($json)|*) {
+                    return self.read_json_field(
+                        name, value, registry, &AttributeRegistry::default(), read,
+                    );
+                }
+            };
+        }
+        scalar_fields!(named_scalar, rules, name);
+        match name {
+            "defaultTeam" | "waveTeam" | "planet" | "sector" | "spawns"
+            | "loadout" | "weather" | "bannedBlocks" | "revealedBlocks"
+            | "bannedUnits" | "researched" | "objectiveFlags" | "blockLimits"
+            | "attributes" | "planetBackground" | "objectives" => self.read_json_field(
+                name, value, registry, &AttributeRegistry::default(), read,
+            ),
+            _ => Err(format!("Unknown Rules field: {name}")),
+        }
+    }
+
     pub(crate) fn read_json_fields(
         &mut self,
         value: &Value,

@@ -108,9 +108,10 @@ impl ParticleWeather {
     }
     pub fn wind(&self, intensity: f32, wind_vector: Vec2) -> Vec2 {
         if self.use_wind_vector {
+            let speed = self.base_speed * intensity;
             Vec2::new(
-                wind_vector.x * self.base_speed * intensity,
-                wind_vector.y * self.base_speed * intensity,
+                wind_vector.x * speed,
+                wind_vector.y * speed,
             )
         } else {
             Vec2::new(self.xspeed, self.yspeed)

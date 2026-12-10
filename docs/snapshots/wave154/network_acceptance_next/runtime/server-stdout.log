@@ -1,0 +1,27 @@
+[1m[90m[12-10-2026 12:20:31] [0m[94m[1m[I][0m Server loaded. Type [1m[94m'help'[0m for help.[0m
+[1m[90m[12-10-2026 12:20:31] [0m[94m[1m[I][0m Found [1m[94m2[0m command-line arguments to parse.[0m
+[1m[90m[12-10-2026 12:20:31] [0m[94m[1m[I][0m [1m[94mport[0m set to [1m[94m16578[0m.[0m
+[1m[90m[12-10-2026 12:20:32] [0m[94m[1m[I][0m Loading map...[0m
+[1m[90m[12-10-2026 12:20:32] [0m[94m[1m[I][0m Map loaded.[0m
+[1m[90m[12-10-2026 12:20:32] [0m[94m[1m[I][0m Opened a server on port [1m[94m16578[0m.[0m
+[1m[90m[12-10-2026 12:20:32] [0m[94m[1m[I][0m Version: Mindustry [1m[94m8[0m-[1m[94mrelease[0m [1m[94mofficial[0m / build [1m[94m160[0m[0m
+[1m[90m[12-10-2026 12:20:32] [0m[94m[1m[I][0m Java Version: [1m[94m17.0.8[0m[0m
+[1m[90m[12-10-2026 12:20:38] [0m[94m[1m[I][0m [94mNative138Java[3m[90m has connected. [3m[90m[[94mKf1GZeEPnMQAAAAAKgNOng==[3m[90m][0m
+[1m[90m[12-10-2026 12:20:44] [0m[94m[1m[I][0m Players: [1m[94m1[0m[0m
+[1m[90m[12-10-2026 12:20:44] [0m[94m[1m[I][0m  [1m[94m[34m[P][36m[0m[95m [1m[94mNative138Java[0m / ID: [1m[94mKf1GZeEPnMQAAAAAKgNOng==[0m / IP: [1m[94m127.0.0.1[0m[0m
+[1m[90m[12-10-2026 12:20:44] [0m[94m[1m[I][0m Status:[0m
+[1m[90m[12-10-2026 12:20:44] [0m[94m[1m[I][0m   Playing on map [3m[1m[94mMaze[0m / Wave [1m[94m1[0m[0m
+[1m[90m[12-10-2026 12:20:44] [0m[94m[1m[I][0m   [1m[94m240[0m seconds until next wave.[0m
+[1m[90m[12-10-2026 12:20:44] [0m[94m[1m[I][0m   [1m[94m1[0m units / [1m[94m0[0m enemies[0m
+[1m[90m[12-10-2026 12:20:44] [0m[94m[1m[I][0m   [1m[94m60[0m FPS, [1m[94m39[0m MB used.[0m
+[1m[90m[12-10-2026 12:20:44] [0m[94m[1m[I][0m   Players: [1m[94m1[0m[0m
+[1m[90m[12-10-2026 12:20:44] [0m[94m[1m[I][0m     [1m[94m[34m[P][36m[0m [1m[94mNative138Java[0m / [1m[94mKf1GZeEPnMQAAAAAKgNOng==[0m[0m
+[1m[90m[12-10-2026 12:20:45] [0m[94m[1m[I][0m [94mNative138Java[3m[90m has disconnected. [[94mKf1GZeEPnMQAAAAAKgNOng==[3m[90m] (closed)[0m
+[1m[90m[12-10-2026 12:20:45] [0m[94m[1m[I][0m No players are currently in the server.[0m
+[1m[90m[12-10-2026 12:20:45] [0m[94m[1m[I][0m Status:[0m
+[1m[90m[12-10-2026 12:20:45] [0m[94m[1m[I][0m   Playing on map [3m[1m[94mMaze[0m / Wave [1m[94m1[0m[0m
+[1m[90m[12-10-2026 12:20:45] [0m[94m[1m[I][0m   [1m[94m240[0m seconds until next wave.[0m
+[1m[90m[12-10-2026 12:20:45] [0m[94m[1m[I][0m   [1m[94m0[0m units / [1m[94m0[0m enemies[0m
+[1m[90m[12-10-2026 12:20:45] [0m[94m[1m[I][0m   [1m[94m61[0m FPS, [1m[94m40[0m MB used.[0m
+[1m[90m[12-10-2026 12:20:45] [0m[94m[1m[I][0m   No players connected.[0m
+[1m[90m[12-10-2026 12:20:45] [0m[94m[1m[I][0m Shutting down server.[0m

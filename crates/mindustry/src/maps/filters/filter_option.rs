@@ -417,7 +417,8 @@ impl Filter {
                 value: filter.amount as f32,
                 min: 1.0,
                 max: 10.0,
-                step: 1.00000,
+                // The original uses the default fine step, then truncates in the setter.
+                step: 0.00001,
             }],
             FilterKind::SpawnPath(filter) => vec![
                 FilterOption::Slider {

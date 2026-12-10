@@ -231,6 +231,8 @@ pub enum ProductionState {
         warmup: f32,
         total_progress: f32,
         cons_timer: f32,
+        /// PumpBuild's proximity-owned, non-serialized floor multiplier sum.
+        amount: f32,
         liquid_drop: Option<ContentRef>,
     },
     Separator {
@@ -733,6 +735,7 @@ impl ProductionRuntime {
         match &mut payload.state {
             ProductionState::Drill { dominant_item, .. }
             | ProductionState::BurstDrill { dominant_item, .. } => *dominant_item = None,
+            ProductionState::Pump { amount, .. } => *amount = 0.0,
             ProductionState::SolidPump { boost, valid_tiles, .. }
             | ProductionState::Fracker { boost, valid_tiles, .. } => {
                 *boost = 0.0;
@@ -1099,7 +1102,7 @@ impl ProductionRuntime {
         enum Update {
             Attribute(f32),
             Drill(Option<(OreSample, i32)>),
-            Pump(Option<ContentRef>),
+            Pump { amount: f32, liquid_drop: Option<ContentRef> },
             SolidPump { boost: f32, valid_tiles: f32 },
             Beam(super::beam_drill::BeamFacing),
         }
@@ -1119,10 +1122,18 @@ impl ProductionRuntime {
             | ProductionBlock::BurstDrill(BurstDrill { drill, .. }) => {
                 Update::Drill(drill.count_ore(drill_samples(world, building, drill)))
             }
-            ProductionBlock::Pump(pump) => Update::Pump(
-                linked_tiles(world, building, base).into_iter()
-                    .filter_map(|tile| world.floor(&tile.floor).unwrap().liquid_drop.clone()).last(),
-            ),
+            ProductionBlock::Pump(_) => {
+                let mut amount = 0.0;
+                let mut liquid_drop = None;
+                for tile in linked_tiles(world, building, base) {
+                    let floor = world.floor(&tile.floor).unwrap();
+                    if let Some(liquid) = &floor.liquid_drop {
+                        liquid_drop = Some(liquid.clone());
+                        amount += floor.liquid_multiplier;
+                    }
+                }
+                Update::Pump { amount, liquid_drop }
+            }
             ProductionBlock::SolidPump(pump)
             | ProductionBlock::Fracker(Fracker { pump, .. }) => {
                 let boost = attribute_sum(world, building, base, pump.attribute)
@@ -1157,7 +1168,11 @@ impl ProductionRuntime {
                 *dominant_item = ore.as_ref().map(|(ore, _)| ore.item.clone());
                 *dominant_items = ore.map_or(0, |(_, count)| count);
             },
-            (Update::Pump(drop), ProductionState::Pump { liquid_drop, .. }) => *liquid_drop = drop,
+            (Update::Pump { amount: value, liquid_drop: drop },
+                ProductionState::Pump { amount, liquid_drop, .. }) => {
+                *amount = value;
+                *liquid_drop = drop;
+            }
             (Update::SolidPump { boost: value, valid_tiles: valid },
                 ProductionState::SolidPump { boost, valid_tiles, .. }
                 | ProductionState::Fracker { boost, valid_tiles, .. }) => {
@@ -1369,9 +1384,6 @@ impl ProductionRuntime {
     }
     pub fn update_one(world: &mut World, combat: &mut CombatWorld, access: &mut UnitCombatAccess<'_>, frame: &mut UnitFrameContext<'_, '_>, id: EntityId, delta: f32) -> io::Result<()> {
         if world.buildings[&id].sleeping { return Ok(()); }
-        if world.buildings[&id].enabled && matches!(&*world.production.blocks[&world.buildings[&id].block.object_id()].borrow(), ProductionBlock::HeatConductor(_)) {
-            crate::world::blocks::heat::runtime::update_conductor(world, access, id);
-        }
         let placed = world.tile_at(world.buildings[&id].tile).is_some_and(|tile| tile.build.as_ref() == Some(&world.buildings[&id].reference));
         let base = world.buildings.remove(&id).unwrap();
         let previous = world.production.states.remove(&id).unwrap();
@@ -1573,33 +1585,20 @@ impl ProductionRuntime {
                 let config = definition.borrow();
                 let ProductionBlock::Pump(block) = &*config else { unreachable!() };
                 let canonical = world.resolve_block(&content);
-                let mut floors = Vec::new();
-                let offset = -(canonical.size - 1) / 2;
-                for dx in 0..canonical.size {
-                    for dy in 0..canonical.size {
-                        if let Some(tile) =
-                            world.tile(base.tile_x() + offset + dx, base.tile_y() + offset + dy)
-                        {
-                            let floor = &world.floor(&tile.floor).unwrap();
-                            floors.push((floor.liquid_drop.clone(), floor.liquid_multiplier));
-                        }
-                    }
-                }
                 let mut build = PumpBuild::new(base);
                 if let Some(ProductionState::Pump {
                     warmup,
                     total_progress,
                     cons_timer,
+                    amount,
                     liquid_drop,
                 }) = previous
                 {
                     build.warmup = warmup;
                     build.total_progress = total_progress;
                     build.cons_timer = cons_timer;
+                    build.amount = amount;
                     build.liquid_drop = liquid_drop;
-                }
-                if placed {
-                    build.on_proximity_update(floors);
                 }
                 let mut consumption = ConsumptionState::base(&build.base);
                 consumption.cheating = frame.state.rules.borrow().teams.get(build.base.team).cheat;
@@ -1621,8 +1620,8 @@ impl ProductionRuntime {
                     warmup,
                     total_progress,
                     cons_timer,
+                    amount,
                     liquid_drop,
-                    ..
                 } = build;
                 (
                     base.into_building(),
@@ -1630,6 +1629,7 @@ impl ProductionRuntime {
                         warmup,
                         total_progress,
                         cons_timer,
+                        amount,
                         liquid_drop,
                     },
                 )
@@ -1820,7 +1820,12 @@ impl ProductionRuntime {
                 );
                 (base, ProductionState::ItemIncinerator)
             }
-            ProductionKind::HeatConductor => (base, ProductionState::HeatConductor),
+            ProductionKind::HeatConductor => {
+                crate::world::blocks::heat::runtime::update_conductor(
+                    world, access, &base, detached_unit.as_deref_mut(),
+                );
+                (base, ProductionState::HeatConductor)
+            }
             ProductionKind::BeamDrill => {
                 let config = definition.borrow();
                 let ProductionBlock::BeamDrill(block) = &*config else { unreachable!() };
@@ -2217,6 +2222,7 @@ fn initial_state(definition: &ProductionBlock) -> ProductionState {
             warmup: 0.0,
             total_progress: 0.0,
             cons_timer: 0.0,
+            amount: 0.0,
             liquid_drop: None,
         },
         ProductionBlock::Separator(_) => ProductionState::Separator {

@@ -330,11 +330,12 @@ pub fn draw_splashes(
                     draw.color.a = Mathf::slope(life) * state.opacity;
                     for sign in [-1.0, 1.0] {
                         let angle = 90.0 + sign * 45.0;
-                        let distance = 1.0 + 5.0 * life;
+                        let mut offset = Vec2::ZERO;
+                        offset.trns(angle, 1.0 + 5.0 * life);
                         line_angle(
                             draw,
-                            x + Mathf::cos_deg(angle) * distance,
-                            y + Mathf::sin_deg(angle) * distance,
+                            x + offset.x,
+                            y + offset.y,
                             angle,
                             3.0 * (1.0 - life),
                         );

@@ -101,7 +101,7 @@ impl PointDefenseWeapon {
     }
     pub fn shoot(
         base: &WeaponRef,
-        unit: &Unit,
+        unit: &mut Unit,
         mount: &WeaponMountRef,
         world: &mut World,
         combat: &mut CombatWorld,
@@ -123,7 +123,8 @@ impl PointDefenseWeapon {
         if target.damage > damage {
             target.damage -= damage;
         } else {
-            combat.remove_captured_bullet(world, &reference, units, frame)?;
+            // Bullet.remove runs despawn damage/fragments while the defender is detached.
+            combat.remove_captured_bullet_with_owner(world, &reference, units, unit, frame)?;
         }
         // remove and each effect may patch the same Weapon or mutate its mount.
         // Read each subsequent source expression from that original receiver.

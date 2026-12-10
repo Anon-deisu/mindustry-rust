@@ -507,7 +507,9 @@ impl JoinDialog {
         self.reconnect_generation += 1;
         self.reconnect_elapsed = 0.0;
     }
-    /// Only call after the real connection callback. TCP registration is not a world ACK.
+    /// Hide Join/add on the successful client socket callback and again on
+    /// world-load completion, as JoinDialog.connect/NetClient.finishConnecting do.
+    /// The separate loading fragment retains its progress and cancel callback.
     pub fn connected(&mut self) {
         self.cancel_reconnect_timer();
         self.connecting = false;

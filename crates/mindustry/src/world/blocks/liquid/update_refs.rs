@@ -94,10 +94,9 @@ pub fn direction_bridge(
             .current_amount()
             > 0.0001
     {
-        let timer_flow = world
-            .resolve_block(&resolve_building(world, access, receiver, None, None).block)
-            .timers as usize
-            - 1;
+        // timerFlow is allocated by the constructor, not by the current timers capacity.
+        let timer_flow =
+            crate::world::blocks::distribution::DirectionLiquidBridge::TIMER_FLOW;
         let time = world.time;
         if resolve_building_mut(world, access, receiver, None, None).timer(timer_flow, 1.0, time) {
             let current = resolve_building(world, access, receiver, None, None)

@@ -345,7 +345,9 @@ fn fill(
             return Ok(());
         }
     }
-    let origin_team = world.build(x, y).map_or(0, |build| build.team);
+    let origin_team = world.tiles.getn(x, y).build.as_ref().map_or(0, |reference| {
+        world.resolve_building_ref(access.world, reference, None).team
+    });
     if mode == 1
         && (!world.resolve_block(&origin_block).synthetic() || origin_team == editor.draw_team)
     {
@@ -361,13 +363,12 @@ fn fill(
     {
         return Ok(());
     }
-    let matches = |world: &World, tile: &Tile| match mode {
+    let matches = |world: &World, tile: &Tile, access: &UnitCombatAccess<'_>| match mode {
         1 => {
             world.resolve_block(&tile.block).synthetic()
-                && world
-                    .build(tile.x as i32, tile.y as i32)
-                    .map_or(0, |build| build.team)
-                    == origin_team
+                && tile.build.as_ref().map_or(0, |reference| {
+                    world.resolve_building_ref(access.world, reference, None).team
+                }) == origin_team
         }
         2 => {
             if origin_block != air {
@@ -401,8 +402,9 @@ fn fill(
         y,
         mode == 0 || mode == 1,
         mode == 4,
+        access,
         matches,
-        |editor, world, x, y| {
+        |editor, world, x, y, access| {
             match mode {
                 1 => EditorTile::set_team(editor, world, x, y, team, false, access, frame),
                 2 => {
@@ -543,16 +545,19 @@ fn fill_tiles(
     y: i32,
     replace: bool,
     track_visited: bool,
-    mut tester: impl FnMut(&World, &Tile) -> bool,
-    mut filler: impl FnMut(&mut MapEditor, &mut World, i32, i32) -> std::io::Result<()>,
+    access: &mut UnitCombatAccess<'_>,
+    mut tester: impl FnMut(&World, &Tile, &UnitCombatAccess<'_>) -> bool,
+    mut filler: impl FnMut(
+        &mut MapEditor, &mut World, i32, i32, &mut UnitCombatAccess<'_>,
+    ) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let width = world.width();
     let height = world.height();
     if replace {
         for x in 0..width {
             for y in 0..height {
-                if tester(world, world.tiles.getn(x, y)) {
-                    filler(editor, world, x, y)?;
+                if tester(world, world.tiles.getn(x, y), access) {
+                    filler(editor, world, x, y, access)?;
                 }
             }
         }
@@ -565,38 +570,38 @@ fn fill_tiles(
     while !stack.is_empty() && stack.len() < area {
         let (x, y) = stack.pop().unwrap();
         let mut x1 = x;
-        while x1 >= 0 && fill_matches(world, x1, y, visited.as_deref(), &mut tester) {
+        while x1 >= 0 && fill_matches(world, x1, y, visited.as_deref(), access, &mut tester) {
             x1 -= 1;
         }
         x1 += 1;
         let mut span_above = false;
         let mut span_below = false;
-        while x1 < width && fill_matches(world, x1, y, visited.as_deref(), &mut tester) {
+        while x1 < width && fill_matches(world, x1, y, visited.as_deref(), access, &mut tester) {
             if let Some(visited) = &mut visited {
                 visited[world.tiles.getn(x1, y).array(width)] = true;
             }
-            filler(editor, world, x1, y)?;
+            filler(editor, world, x1, y, access)?;
 
             if !span_above
                 && y > 0
-                && fill_matches(world, x1, y - 1, visited.as_deref(), &mut tester)
+                && fill_matches(world, x1, y - 1, visited.as_deref(), access, &mut tester)
             {
                 stack.push((x1, y - 1));
                 span_above = true;
             } else if span_above
-                && !fill_matches(world, x1, y - 1, visited.as_deref(), &mut tester)
+                && !fill_matches(world, x1, y - 1, visited.as_deref(), access, &mut tester)
             {
                 span_above = false;
             }
             if !span_below
                 && y < height - 1
-                && fill_matches(world, x1, y + 1, visited.as_deref(), &mut tester)
+                && fill_matches(world, x1, y + 1, visited.as_deref(), access, &mut tester)
             {
                 stack.push((x1, y + 1));
                 span_below = true;
             } else if span_below
                 && y < height - 1
-                && !fill_matches(world, x1, y + 1, visited.as_deref(), &mut tester)
+                && !fill_matches(world, x1, y + 1, visited.as_deref(), access, &mut tester)
             {
                 span_below = false;
             }
@@ -611,8 +616,9 @@ fn fill_matches(
     x: i32,
     y: i32,
     visited: Option<&[bool]>,
-    tester: &mut impl FnMut(&World, &Tile) -> bool,
+    access: &UnitCombatAccess<'_>,
+    tester: &mut impl FnMut(&World, &Tile, &UnitCombatAccess<'_>) -> bool,
 ) -> bool {
     let tile = world.tiles.getn(x, y);
-    visited.is_none_or(|visited| !visited[tile.array(world.width())]) && tester(world, tile)
+    visited.is_none_or(|visited| !visited[tile.array(world.width())]) && tester(world, tile, access)
 }

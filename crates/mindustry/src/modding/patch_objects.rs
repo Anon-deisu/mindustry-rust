@@ -352,7 +352,7 @@ impl PatchObject for Block {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
             "ambientSound" => Field::SoundName(&mut self.ambient_sound),
-            "configureSound" => Field::SoundName(&mut self.configure_sound),
+            "configureSound" => Field::NullableSoundName(&mut self.configure_sound),
             "placeSound" => Field::SoundName(&mut self.place_sound),
             "breakSound" => Field::SoundName(&mut self.break_sound),
             "destroySound" => Field::BlockDestroySound(&mut self.destroy_sound, &mut self.destroy_sound_choices),

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/entities/part/HoverPart.java
 use super::{DrawPart, PartParams};
 use crate::{
-    arc::{graphics::Color, math::Mathf},
+    arc::{graphics::Color, math::Vec2},
     graphics::draw::DrawList,
     world::draw::polygon,
 };
@@ -66,12 +66,12 @@ impl HoverPart {
                     p.side_override
                 };
                 let sign = if i == 0 { 1.0 } else { -1.0 } * p.side_multiplier as f32;
-                let cos = Mathf::cos_deg(p.rotation - 90.0);
-                let sin = Mathf::sin_deg(p.rotation - 90.0);
+                let mut offset = Vec2::new(self.x * sign, self.y);
+                offset.rotate(p.rotation - 90.0);
                 polygon(
                     d,
-                    p.x + self.x * sign * cos - self.y * sin,
-                    p.y + self.x * sign * sin + self.y * cos,
+                    p.x + offset.x,
+                    p.y + offset.y,
                     self.sides,
                     self.radius * fin,
                     p.rotation + self.rotation * sign,

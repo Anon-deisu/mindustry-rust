@@ -375,6 +375,17 @@ impl Default for SchematicsDialog {
 }
 
 impl SchematicsDialog {
+    pub(crate) fn base_dialog_visibility(&self) -> [bool; 5] {
+        let contains = |test: fn(&Screen) -> bool| {
+            self.shown && (test(&self.screen) || self.history.iter().any(test))
+        };
+        [self.shown && self.captured.is_none(),
+            contains(|screen| matches!(screen, Screen::Info(_))),
+            contains(|screen| matches!(screen, Screen::Import)),
+            contains(|screen| matches!(screen, Screen::Export(_))),
+            contains(|screen| matches!(screen, Screen::Edit { .. }))]
+    }
+
     pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
         self.field_style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.ui.scale);
         self.area_style = TextFieldStyle::from_style(styles.get("areaField"), assets, self.ui.scale);
@@ -1085,11 +1096,12 @@ impl SchematicsDialog {
         if let Screen::Info(index) | Screen::Edit { index, .. } = &self.screen {
             let pane = self.label_bounds();
             let schematic = catalog.schematics[*index].borrow();
-            let schematic_labels = schematic.labels.borrow();
-            let mut labels = schematic_labels.iter().collect::<Vec<_>>();
-            labels.sort_by_key(|tag| catalog.tags.iter().position(|candidate| candidate == *tag));
+            // buildTags sorts the shared Schematic.labels sequence itself: subsequent
+            // saves/exports and existing aliases must observe the displayed tag order.
+            let mut labels = schematic.labels.borrow_mut();
+            labels.sort_by_key(|tag| catalog.tags.iter().position(|candidate| candidate == tag));
             let mut x = pane.x - self.label_scroll;
-            for tag in labels {
+            for tag in labels.iter() {
                 let width = metrics.width(tag, FontKind::Default, s) + 52.0 * s;
                 add(
                     Bounds::new(x, pane.y, width, 42.0 * s),

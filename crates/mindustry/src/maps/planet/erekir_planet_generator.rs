@@ -8,6 +8,7 @@ use crate::{
     },
     content::Blocks,
     core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess},
     maps::generators::{BasicGenerator, PlanetGenerator},
     type_::SectorId,
@@ -18,6 +19,7 @@ use crate::{
     },
 };
 use std::{
+    collections::BTreeMap,
     io,
     sync::{OnceLock, RwLock},
 };
@@ -37,7 +39,7 @@ pub struct ErekirPlanetGenerator {
 pub struct ErekirVisualSnapshot {
     generator: ErekirPlanetGenerator,
     parameters: ErekirParameters,
-    colors: Vec<(Color, f32)>,
+    colors: BTreeMap<ContentId, (Color, f32)>,
 }
 
 impl ErekirVisualSnapshot {
@@ -47,7 +49,7 @@ impl ErekirVisualSnapshot {
 
     pub fn get_color(&self, position: Vec3, output: &mut Color) {
         let block = self.generator.color_block(position, &self.parameters);
-        let (color, albedo) = self.colors[block as usize];
+        let (color, albedo) = self.colors[&block];
         output.set(color).a(1.0 - albedo);
     }
 }
@@ -112,6 +114,11 @@ pub fn parameters() -> &'static RwLock<ErekirParameters> {
 }
 
 impl ErekirPlanetGenerator {
+    // Java Blocks fields retain the original objects when loader membership changes.
+    fn builtin_block(world: &World, id: ContentId) -> ContentRef {
+        world.processors.registry.block_builtin_reference(id)
+    }
+
     pub const DEFAULT_LOADOUT: &'static str = "basicBastion";
 
     pub fn new() -> Self {
@@ -124,7 +131,7 @@ impl ErekirPlanetGenerator {
 
     pub fn get_color(&self, position: Vec3, world: &World, output: &mut Color) {
         let block = self.color_block(position, &parameters().read().unwrap());
-        let block = world.block(block);
+        let block = world.resolve_block(&Self::builtin_block(world, block));
         output.set(block.map_color).a(1.0 - block.albedo);
     }
 
@@ -139,11 +146,22 @@ impl ErekirPlanetGenerator {
         ErekirVisualSnapshot {
             generator: self.clone(),
             parameters: *parameters().read().unwrap(),
-            colors: world
-                .blocks
-                .iter()
-                .map(|block| (block.map_color, block.albedo))
-                .collect(),
+            // color_block returns these built-in choices, not current loader slots.
+            colors: [
+                Blocks::REGOLITH,
+                Blocks::YELLOW_STONE,
+                Blocks::RHYOLITE,
+                Blocks::CARBON_STONE,
+                Blocks::CRYSTAL_FLOOR,
+                Blocks::BERYLLIC_STONE,
+                Blocks::RED_STONE,
+            ]
+            .into_iter()
+            .map(|id| {
+                let block = world.resolve_block(&Self::builtin_block(world, id));
+                (id, (block.map_color, block.albedo))
+            })
+            .collect(),
         }
     }
 
@@ -249,9 +267,9 @@ impl ErekirPlanetGenerator {
         world: &World,
         parameters: &ErekirParameters,
     ) {
-        tile.floor = world.block_ref(self.get_block_with(position, parameters));
-        if tile.floor == world.block_ref(Blocks::RHYOLITE) && self.base.rand.chance(0.01) {
-            tile.floor = world.block_ref(Blocks::RHYOLITE_CRATER);
+        tile.floor = Self::builtin_block(world, self.get_block_with(position, parameters));
+        if tile.floor == Self::builtin_block(world, Blocks::RHYOLITE) && self.base.rand.chance(0.01) {
+            tile.floor = Self::builtin_block(world, Blocks::RHYOLITE_CRATER);
         }
         tile.block = world.floor(&tile.floor).unwrap().wall.clone().unwrap();
         if Ridged::noise3d(
@@ -263,7 +281,7 @@ impl ErekirPlanetGenerator {
             parameters.air_scl,
         ) > parameters.air_thresh
         {
-            tile.block = world.block_ref(Blocks::AIR);
+            tile.block = Self::builtin_block(world, Blocks::AIR);
         }
         if (Ridged::noise3d(
             self.base.seed.wrapping_add(2),
@@ -276,7 +294,7 @@ impl ErekirPlanetGenerator {
             > 0.6
         {
             // The existing wall intentionally remains from the previous floor.
-            tile.floor = world.block_ref(Blocks::CARBON_STONE);
+            tile.floor = Self::builtin_block(world, Blocks::CARBON_STONE);
         }
     }
 
@@ -301,42 +319,43 @@ impl ErekirPlanetGenerator {
         ) -> io::Result<()>,
     ) -> io::Result<()> {
         // Bind the generator's original built-in choices before any tile callbacks.
-        let air = world.block_ref(Blocks::AIR);
-        let arkycite_floor = world.block_ref(Blocks::ARKYCITE_FLOOR);
-        let arkyic_stone = world.block_ref(Blocks::ARKYIC_STONE);
-        let arkyic_vent = world.block_ref(Blocks::ARKYIC_VENT);
-        let arkyic_wall = world.block_ref(Blocks::ARKYIC_WALL);
-        let beryllic_stone = world.block_ref(Blocks::BERYLLIC_STONE);
-        let carbon_stone = world.block_ref(Blocks::CARBON_STONE);
-        let carbon_vent = world.block_ref(Blocks::CARBON_VENT);
-        let carbon_wall = world.block_ref(Blocks::CARBON_WALL);
-        let crystalline_stone = world.block_ref(Blocks::CRYSTALLINE_STONE);
-        let crystal_blocks = world.block_ref(Blocks::CRYSTAL_BLOCKS);
-        let crystal_cluster = world.block_ref(Blocks::CRYSTAL_CLUSTER);
-        let crystal_floor = world.block_ref(Blocks::CRYSTAL_FLOOR);
-        let crystal_orbs = world.block_ref(Blocks::CRYSTAL_ORBS);
-        let dense_red_stone = world.block_ref(Blocks::DENSE_RED_STONE);
-        let graphitic_wall = world.block_ref(Blocks::GRAPHITIC_WALL);
-        let ore_crystal_thorium = world.block_ref(Blocks::ORE_CRYSTAL_THORIUM);
-        let ore_tungsten = world.block_ref(Blocks::ORE_TUNGSTEN);
-        let red_ice = world.block_ref(Blocks::RED_ICE);
-        let red_stone = world.block_ref(Blocks::RED_STONE);
-        let red_stone_vent = world.block_ref(Blocks::RED_STONE_VENT);
-        let red_stone_wall = world.block_ref(Blocks::RED_STONE_WALL);
-        let regolith = world.block_ref(Blocks::REGOLITH);
-        let regolith_wall = world.block_ref(Blocks::REGOLITH_WALL);
-        let rhyolite = world.block_ref(Blocks::RHYOLITE);
-        let rhyolite_crater = world.block_ref(Blocks::RHYOLITE_CRATER);
-        let rhyolite_vent = world.block_ref(Blocks::RHYOLITE_VENT);
-        let rough_rhyolite = world.block_ref(Blocks::ROUGH_RHYOLITE);
-        let slag = world.block_ref(Blocks::SLAG);
-        let spawn = world.block_ref(Blocks::SPAWN);
-        let vibrant_crystal_cluster = world.block_ref(Blocks::VIBRANT_CRYSTAL_CLUSTER);
-        let wall_ore_beryllium = world.block_ref(Blocks::WALL_ORE_BERYLLIUM);
-        let yellow_stone = world.block_ref(Blocks::YELLOW_STONE);
-        let yellow_stone_plates = world.block_ref(Blocks::YELLOW_STONE_PLATES);
-        let yellow_stone_vent = world.block_ref(Blocks::YELLOW_STONE_VENT);
-        let yellow_stone_wall = world.block_ref(Blocks::YELLOW_STONE_WALL);
+        let air = Self::builtin_block(world, Blocks::AIR);
+        let stone = Self::builtin_block(world, Blocks::STONE);
+        let arkycite_floor = Self::builtin_block(world, Blocks::ARKYCITE_FLOOR);
+        let arkyic_stone = Self::builtin_block(world, Blocks::ARKYIC_STONE);
+        let arkyic_vent = Self::builtin_block(world, Blocks::ARKYIC_VENT);
+        let arkyic_wall = Self::builtin_block(world, Blocks::ARKYIC_WALL);
+        let beryllic_stone = Self::builtin_block(world, Blocks::BERYLLIC_STONE);
+        let carbon_stone = Self::builtin_block(world, Blocks::CARBON_STONE);
+        let carbon_vent = Self::builtin_block(world, Blocks::CARBON_VENT);
+        let carbon_wall = Self::builtin_block(world, Blocks::CARBON_WALL);
+        let crystalline_stone = Self::builtin_block(world, Blocks::CRYSTALLINE_STONE);
+        let crystal_blocks = Self::builtin_block(world, Blocks::CRYSTAL_BLOCKS);
+        let crystal_cluster = Self::builtin_block(world, Blocks::CRYSTAL_CLUSTER);
+        let crystal_floor = Self::builtin_block(world, Blocks::CRYSTAL_FLOOR);
+        let crystal_orbs = Self::builtin_block(world, Blocks::CRYSTAL_ORBS);
+        let dense_red_stone = Self::builtin_block(world, Blocks::DENSE_RED_STONE);
+        let graphitic_wall = Self::builtin_block(world, Blocks::GRAPHITIC_WALL);
+        let ore_crystal_thorium = Self::builtin_block(world, Blocks::ORE_CRYSTAL_THORIUM);
+        let ore_tungsten = Self::builtin_block(world, Blocks::ORE_TUNGSTEN);
+        let red_ice = Self::builtin_block(world, Blocks::RED_ICE);
+        let red_stone = Self::builtin_block(world, Blocks::RED_STONE);
+        let red_stone_vent = Self::builtin_block(world, Blocks::RED_STONE_VENT);
+        let red_stone_wall = Self::builtin_block(world, Blocks::RED_STONE_WALL);
+        let regolith = Self::builtin_block(world, Blocks::REGOLITH);
+        let regolith_wall = Self::builtin_block(world, Blocks::REGOLITH_WALL);
+        let rhyolite = Self::builtin_block(world, Blocks::RHYOLITE);
+        let rhyolite_crater = Self::builtin_block(world, Blocks::RHYOLITE_CRATER);
+        let rhyolite_vent = Self::builtin_block(world, Blocks::RHYOLITE_VENT);
+        let rough_rhyolite = Self::builtin_block(world, Blocks::ROUGH_RHYOLITE);
+        let slag = Self::builtin_block(world, Blocks::SLAG);
+        let spawn = Self::builtin_block(world, Blocks::SPAWN);
+        let vibrant_crystal_cluster = Self::builtin_block(world, Blocks::VIBRANT_CRYSTAL_CLUSTER);
+        let wall_ore_beryllium = Self::builtin_block(world, Blocks::WALL_ORE_BERYLLIUM);
+        let yellow_stone = Self::builtin_block(world, Blocks::YELLOW_STONE);
+        let yellow_stone_plates = Self::builtin_block(world, Blocks::YELLOW_STONE_PLATES);
+        let yellow_stone_vent = Self::builtin_block(world, Blocks::YELLOW_STONE_VENT);
+        let yellow_stone_wall = Self::builtin_block(world, Blocks::YELLOW_STONE_WALL);
         let sector_borrow = frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow();
         let sector = &*sector_borrow;
         self.base.prepare(sector, params);
@@ -347,7 +366,11 @@ impl ErekirPlanetGenerator {
         drop(sector_borrow);
         for y in 0..height {
             for x in 0..width {
-                let mut generated = TileGen::new(&world.blocks);
+                let mut generated = TileGen {
+                    floor: stone.clone(),
+                    block: air.clone(),
+                    overlay: air.clone(),
+                };
                 let position = rect.project(x as f32 / width as f32, y as f32 / height as f32);
                 self.gen_tile_with(position, &mut generated, world, &parameters);
                 world.tiles.set(

@@ -1,0 +1,14 @@
+[
+  {
+    "path": "crates/mindustry/src/ai/wave_spawner.rs",
+    "reason": "E0308: borrow canonical SpawnGroupRef at both new spawn_group_at calls.",
+    "before_sha256": "1c6f2afbe2bb0400675c88d372299020902ba028de58445665f64810d9032c9e",
+    "after_sha256": "64260ea6747f8692619a8363d166e0c4544ef35c641fc805451a048d01073745"
+  },
+  {
+    "path": "crates/desktop/src/native_network.rs",
+    "reason": "FnOnce HRTB inference: use a read closure at two String RPC decodes.",
+    "before_sha256": "5f8a45a88b27dc9d5be2d0d05d76176a3c473cb0fe557df757edd48c4c2e2071",
+    "after_sha256": "a36e0c8d239398e563f1289b93259e09311b4f4f1ae218daaf639a24f7acf710"
+  }
+]

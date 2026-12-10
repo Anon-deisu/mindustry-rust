@@ -1,5 +1,12 @@
 // Source: core/src/mindustry/world/blocks/environment/Prop.java
-use crate::world::Block;
+use super::wobble_prop::variant_region;
+use crate::{
+    graphics::{
+        draw::{DrawList, RegionSource},
+        layer::Layer,
+    },
+    world::{Block, Tile, draw::sprite},
+};
 
 #[derive(Debug)]
 pub struct Prop {
@@ -13,6 +20,22 @@ impl Prop {
         block.unit_move_breakable = true;
         block.break_effect = "breakProp".into();
         block.break_sound = "rockBreak".into();
-        Self { layer: 32.0 }
+        Self { layer: Layer::BLOCK_PROP }
+    }
+    pub fn draw_base(
+        &self,
+        block: &Block,
+        tile: &Tile,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
+        draw.z = self.layer;
+        sprite(
+            draw,
+            &variant_region(block, tile, regions),
+            tile.worldx(),
+            tile.worldy(),
+            0.0,
+        );
     }
 }
