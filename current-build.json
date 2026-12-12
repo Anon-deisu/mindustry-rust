@@ -1,5 +1,5 @@
 {
-  "snapshot": "ONE162a",
+  "snapshot": "ONE163a",
   "display_version": "release build 160 (Rust port)",
   "game_version": {
     "kind": "official",
@@ -10,33 +10,33 @@
     "distribution_label": "Rust port"
   },
   "executable": "Mindustry.exe",
-  "sha256": "46655cdd48f8692f2e8ea05594d6f880e7af057889c4c5530352a9e98f8f430f",
+  "sha256": "c380b6243a82a9ec009291e4f1e902867d7849433ccfc9b47b1a9138627db442",
   "server_executable": "mindustry-server.exe",
-  "server_sha256": "8bb5d3e4d48ba7d30b78bde740b73516dabf2c696194a9d3b779289be4a957ca",
-  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE162a",
-  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE162a-final.json",
-  "source_manifest_sha256": "37e171d35e4a430d448bb04a28f57278e2cf98d5b52ebda1181f518f7647648c",
+  "server_sha256": "938a3abe3a49f495bef884fc9104adc59a165a71058f4a9b4a2f75f2a9fc2112",
+  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE163a",
+  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE163a-final.json",
+  "source_manifest_sha256": "73b080ec42e71e844f33e5847134bdaf0d87ec3061e194ec0a534a5cdcc344eb",
   "source_files": 2020,
-  "previous_snapshot": "ONE161a",
-  "previous_sha256": "481f5b30721920eafb455124b35e0f2339473173c519ac702e425f2ca5c38c58",
-  "published_source_parent": "0c747734b7ed5ed3f54b815cad1d88ef6c9151be",
+  "previous_snapshot": "ONE162a",
+  "previous_sha256": "46655cdd48f8692f2e8ea05594d6f880e7af057889c4c5530352a9e98f8f430f",
+  "published_source_parent": "7a8e975ef056ff4ec60c9a951d629a902f492361",
   "launcher": "Play-Mindustry.cmd",
   "assets": "target/assets",
-  "root_acceptance_record": "target/verification/wave154/root-native162a-acceptance.json",
-  "root_acceptance_record_sha256": "023d8adae86ba45e38514953dd1a5c570d933b79c484eed8a0f6345d6d7565d1",
+  "root_acceptance_record": "target/verification/wave154/root-native163a-acceptance.json",
+  "root_acceptance_record_sha256": "ad420827526715d4d1b49c6b9f28c2646eef1b1174111d07ff0b8b0a942a9bcb",
   "versioned_native_acceptance": {
-    "snapshot": "ONE162a",
-    "accepted_utc": "2026-12-12T11:45:56.867356+00:00",
-    "desktop_sha256": "46655cdd48f8692f2e8ea05594d6f880e7af057889c4c5530352a9e98f8f430f",
-    "source_manifest_sha256": "37e171d35e4a430d448bb04a28f57278e2cf98d5b52ebda1181f518f7647648c",
-    "bundle_sha256": "1fb0ee902b855a76f49b72e684f8180ca9adb6e2478d2024a39cec6a2e7b72e1",
+    "snapshot": "ONE163a",
+    "accepted_utc": "2026-12-12T12:15:02.399007+00:00",
+    "desktop_sha256": "c380b6243a82a9ec009291e4f1e902867d7849433ccfc9b47b1a9138627db442",
+    "source_manifest_sha256": "73b080ec42e71e844f33e5847134bdaf0d87ec3061e194ec0a534a5cdcc344eb",
+    "bundle_sha256": "b7393fe4a6197c975088baf09556c02de7dfaafc4cf22cb9c43864d1da7b4ea3",
     "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
     "display_version": "release build 160 (Rust port)",
-    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE162a",
-    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE162a-final.json",
+    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE163a",
+    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE163a-final.json",
     "source_files_verified": 2020,
-    "server_sha256": "8bb5d3e4d48ba7d30b78bde740b73516dabf2c696194a9d3b779289be4a957ca",
-    "changed_paths": 6,
+    "server_sha256": "938a3abe3a49f495bef884fc9104adc59a165a71058f4a9b4a2f75f2a9fc2112",
+    "changed_paths": 10,
     "builds": {
       "check": 0,
       "desktop": 0,
@@ -44,66 +44,72 @@
     },
     "evidence": [
       {
-        "path": "target\\verification\\wave154\\root-build162a-verification.json",
-        "sha256": "f60603628331cced43e1eb972760c01fc16ed2210f0faaeff7a1d83dac95f615"
+        "path": "target\\verification\\wave154\\root-build163a-verification.json",
+        "sha256": "b9363cc91579b42b7863bd63bacc4f40301711ce90f626af56ea758f731d28cc"
       },
       {
-        "path": "target\\verification\\wave154\\root-loadout162a-acceptance.json",
-        "sha256": "8b7c58c3381f8c6ff42c63bcd5245e71409a43edd87c43c623429ad81c68c5e1"
+        "path": "target\\verification\\wave154\\root-patch163a-acceptance.json",
+        "sha256": "f8cecadeef0dcdeeabd4e0b789df9b803fe07046e385c870e35ac876cf078cb3"
       },
       {
-        "path": "target\\verification\\wave154\\root-bundle162a-acceptance.json",
-        "sha256": "6f9c92c5319e4476435eef7158ca502a8b9fbd3c37bf2fc7738c3f4c508b7cb3"
+        "path": "target\\verification\\wave154\\root-bundle163a-acceptance.json",
+        "sha256": "c852643106d17b51ce9b4ae2ec8ddb6dc4e749f2f9460f632ffa07a6228fc81b"
       }
     ],
     "verified": [
-      "分别用两份全新进度登陆两颗小行星。内联蓝图在 Vesper Inline 放置 core-shard，文件蓝图在 Harbor File 放置 core-foundation。两次都在地图中心 (250, 250) 找到了指定核心，运行记录与各自存档一致。",
-      "内置资源版首次解压后能显示中文主菜单，版本号为 160。桌面版和服务端均已编译通过。"
+      "给地图中的小型太阳能板增加一件铜输入后，详情页显示铜图标、数量 1 和 10 件物品容量。返回主菜单时，方块已恢复原来的物品输入设置。进入原版 Maze 后，铜输入和容量行都已消失。",
+      "两张地图使用了同一个太阳能板定义。第一份存档保留了补丁，第二份存档的补丁区为空。",
+      "桌面版和服务端均已编译通过。内置资源版首次解压后显示中文主菜单和版本号 160。"
     ],
     "scope_limits": [
-      "首次尝试连续登陆时，验收脚本误用了快捷键 E，第二颗星球没有打开。改用独立进度直接登陆后通过，尚未验证连续切换星球。",
-      "取消系统文件选择器和逻辑变量编号已核对源码，尚未实测系统对话框取消操作、联机变量同步或独立服务端运行。完整玩法和界面仍在移植中。"
+      "本次验收核对了物品输入配置和卸载还原，未验证实际扣料、持续时间倍率、桥类载荷运输或动态耗电。",
+      "编辑器错误提示与列表位置、服务端内嵌天气和联机行为仍待实机验收。完整玩法和界面仍在移植中。"
     ],
     "root_visual_approval": true,
-    "root_visual_approval_scope": "已查看两颗星球的选择和登陆画面，核对两组世界记录、分区存档以及内置资源版首次启动画面。",
+    "root_visual_approval_scope": "已核对同一进程内两张地图的太阳能板详情页、存档与菜单中的方块定义，以及内置资源版的启动界面。",
     "delivery_authorized": true,
-    "authorization": "允许安装本记录对应的桌面版、服务端、内置资源版和源码包。审核中文提交和说明后，允许从 0c747734b7ed5ed3f54b815cad1d88ef6c9151be 快进更新 Anon-deisu/mindustry-rust 的 main 分支。保留用户资料、工作区源码、默认索引和本地引用。"
+    "authorization": "允许安装本记录对应的桌面版、服务端、内置资源版和源码包。审核中文提交和说明后，允许从 7a8e975ef056ff4ec60c9a951d629a902f492361 快进更新 Anon-deisu/mindustry-rust 的 main 分支。保留用户资料、工作区源码、默认索引和本地引用。"
   },
   "verified": [
-    "分别用两份全新进度登陆两颗小行星。内联蓝图在 Vesper Inline 放置 core-shard，文件蓝图在 Harbor File 放置 core-foundation。两次都在地图中心 (250, 250) 找到了指定核心，运行记录与各自存档一致。",
-    "内置资源版首次解压后能显示中文主菜单，版本号为 160。桌面版和服务端均已编译通过。"
+    "给地图中的小型太阳能板增加一件铜输入后，详情页显示铜图标、数量 1 和 10 件物品容量。返回主菜单时，方块已恢复原来的物品输入设置。进入原版 Maze 后，铜输入和容量行都已消失。",
+    "两张地图使用了同一个太阳能板定义。第一份存档保留了补丁，第二份存档的补丁区为空。",
+    "桌面版和服务端均已编译通过。内置资源版首次解压后显示中文主菜单和版本号 160。"
   ],
   "scope_limits": [
-    "首次尝试连续登陆时，验收脚本误用了快捷键 E，第二颗星球没有打开。改用独立进度直接登陆后通过，尚未验证连续切换星球。",
-    "取消系统文件选择器和逻辑变量编号已核对源码，尚未实测系统对话框取消操作、联机变量同步或独立服务端运行。完整玩法和界面仍在移植中。"
+    "本次验收核对了物品输入配置和卸载还原，未验证实际扣料、持续时间倍率、桥类载荷运输或动态耗电。",
+    "编辑器错误提示与列表位置、服务端内嵌天气和联机行为仍待实机验收。完整玩法和界面仍在移植中。"
   ],
   "root_visual_approval": true,
-  "root_visual_approval_scope": "已查看两颗星球的选择和登陆画面，核对两组世界记录、分区存档以及内置资源版首次启动画面。",
+  "root_visual_approval_scope": "已核对同一进程内两张地图的太阳能板详情页、存档与菜单中的方块定义，以及内置资源版的启动界面。",
   "vendor_license_review": {
     "record": "target/verification/delivery126c/license-review/review.json",
     "sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933",
     "unchanged_vendor_source": true
   },
   "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
-  "updated_utc": "2026-12-12T11:46:34.502677+00:00",
+  "updated_utc": "2026-12-12T12:15:55.718707+00:00",
   "release_zh": {
-    "subject": "支持小行星自定义开局蓝图，取消选文件时保留表单，修复逻辑变量同步错位",
+    "subject": "改进地图编辑器提示并保留列表位置，修复桥类载荷更新、消耗器配置和服务端内嵌天气",
     "changes": [
-      "小行星生成器的 defaultLoadout 支持两种自定义蓝图配置。可以直接粘贴以 bXNjaA 开头的完整 Base64 蓝图字符串，也可以填写不带扩展名的文件名。例如填入 \"starter\" 时，游戏会读取 schematics/starter.msch。原有四种预设仍可用。",
-      "地图编辑器在选中文件后才关闭对应的导入窗口。例如添加内容时选择单位类型并填入 scout，取消系统文件选择器后，名称和类型都会保留。添加补丁或替换内容、补丁和语言包时，取消选文件也会回到原来的导入窗口。",
-      "将 read、write、sensor、set、op、getblock、setblock 和 fetch 八条指令首次注册变量的顺序与原版对齐。变量编号由首次注册顺序决定，sync 按编号同步，编号错位会把值写入另一个变量。"
+      "地图编辑器把嵌套字段的警告显示在对应的补丁旁。通过文件或剪贴板导入补丁时，如果解析或重载失败，提示会同时说明导入失败和具体原因。从补丁或内容的详情、警告页点击返回或按 Esc，列表会恢复到离开前的滚动位置。",
+      "已有语言包解析出错时，列表仍显示成功读取的条目数，并继续显示后面的语言包。缺失文件的提示改用弹窗，关闭后保留搜索条件和滚动位置。",
+      "物品桥、液体桥等方块作为载荷被搬运时，沿用这些桥放置在地图上时的更新逻辑。载荷装载机可以继续判断桥是否接收物品或液体，不再因桥类载荷更新报错而中断。",
+      "消耗器配置支持用 item 指定单个物品，并补上易燃、爆炸性和放射性物品的持续时间倍率。补丁用 remove: powerDynamic 移除载荷装载机的动态耗电时，不会误删已换上的固定或缓冲耗电配置。撤销补丁时恢复原有耗电方式。",
+      "服务端首次开图和回合换图时，先注册新地图的内嵌内容，再解析最终规则。这样规则就能按名称找到这张地图自带的天气，避免常驻雨天因找不到定义而被移除。"
     ],
     "impact": [
-      "模组作者可以直接把开局蓝图写入星球配置，或随模组分发蓝图文件。地图作者取消选文件后可以继续填写，无需重新输入名称或选择类型。",
-      "以新建的特权处理器为例。按源码中的编号规则，@counter 占用编号 0，首条指令 set dst src 先注册 src（编号 1），再注册 dst（编号 2）。原版执行 sync src 时发来的编号 1 就能对应到 src，避免误改 dst。"
+      "地图作者能从补丁列表定位出错的配置，查看原因后可以从原位置继续排查。语言包出错也不会挡住后续条目。",
+      "例如，没有有效连接的液体桥作为载荷进入装载机时，桥仍会拒收液体，装载机不会扣除这部分液体。",
+      "地图作者可以用 item: copper 给方块配置数量为 1 的铜输入。服务器轮换地图时，天气规则使用当前地图的定义。"
     ],
     "verified": [
-      "分别用两份全新进度登陆两颗小行星。内联蓝图在 Vesper Inline 放置 core-shard，文件蓝图在 Harbor File 放置 core-foundation。两次都在地图中心 (250, 250) 找到了指定核心，运行记录与各自存档一致。",
-      "内置资源版首次解压后能显示中文主菜单，版本号为 160。桌面版和服务端均已编译通过。"
+      "给地图中的小型太阳能板增加一件铜输入后，详情页显示铜图标、数量 1 和 10 件物品容量。返回主菜单时，方块已恢复原来的物品输入设置。进入原版 Maze 后，铜输入和容量行都已消失。",
+      "两张地图使用了同一个太阳能板定义。第一份存档保留了补丁，第二份存档的补丁区为空。",
+      "桌面版和服务端均已编译通过。内置资源版首次解压后显示中文主菜单和版本号 160。"
     ],
     "scope_limits": [
-      "首次尝试连续登陆时，验收脚本误用了快捷键 E，第二颗星球没有打开。改用独立进度直接登陆后通过，尚未验证连续切换星球。",
-      "取消系统文件选择器和逻辑变量编号已核对源码，尚未实测系统对话框取消操作、联机变量同步或独立服务端运行。完整玩法和界面仍在移植中。"
+      "本次验收核对了物品输入配置和卸载还原，未验证实际扣料、持续时间倍率、桥类载荷运输或动态耗电。",
+      "编辑器错误提示与列表位置、服务端内嵌天气和联机行为仍待实机验收。完整玩法和界面仍在移植中。"
     ]
   }
 }

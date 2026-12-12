@@ -21,7 +21,7 @@ use super::super::{
 use crate::{
     core::{World, runtime_context::UnitFrameContext},
     ctype::ContentRef,
-    entities::{CombatWorld, UnitCombatAccess},
+    entities::{CombatWorld, Unit, UnitCombatAccess},
     world::{Building, BuildingRef, Definition, blocks::defense::block_unit_world},
 };
 use std::{cell::Ref, io};
@@ -854,6 +854,7 @@ pub fn item_bridge(
     source: &BuildingRef,
     definition: &Definition<LogisticsBlock>,
     delta: f32,
+    mut detached_unit: Option<&mut Unit>,
 ) -> io::Result<()> {
     let config = || Ref::map(definition.borrow(), |value| match value {
             LogisticsBlock::ItemBridge(config) => config,
@@ -893,7 +894,7 @@ pub fn item_bridge(
     while index < bridge_state(world, access, source).incoming.len() {
         let incoming = bridge_state(world, access, source).incoming[index];
         let valid = {
-            let view = transfer_refs::TransferView::new(world, access, None, None);
+            let view = transfer_refs::TransferView::new(world, access, detached_unit.as_deref(), None);
             config().link_valid_view(&view, view.capture(source), incoming, false)
                 && bridge_state(world, access, &world.current_build_ref(incoming).unwrap()).link
                     == position
@@ -908,7 +909,7 @@ pub fn item_bridge(
     }
     let link = bridge_state(world, access, source).link;
     let valid = {
-        let view = transfer_refs::TransferView::new(world, access, None, None);
+        let view = transfer_refs::TransferView::new(world, access, detached_unit.as_deref(), None);
         config().link_valid_view(&view, view.capture(source), link, true)
     };
     bridge_state_mut(world, access, source).had_valid_link = valid;
@@ -919,13 +920,15 @@ pub fn item_bridge(
         ) {
             let liquid = building(world, access, source).liquids.as_ref().unwrap().current().clone();
             crate::world::blocks::liquid::transfer_refs::dump_liquid_ref(
-                world, combat, access, frame, source, &liquid, 1.0, -1, None, None,
+                world, combat, access, frame, source, &liquid, 1.0, -1, detached_unit, None,
             )?;
         } else if buffered {
-            transfer_refs::dump_item_ref(world, combat, access, frame, source, None, None, None)?;
+            transfer_refs::dump_item_ref(
+                world, combat, access, frame, source, None, detached_unit, None,
+            )?;
         } else {
             transfer_refs::dump_accumulate_ref(
-                world, combat, access, frame, source, None, delta, None, None,
+                world, combat, access, frame, source, None, delta, detached_unit, None,
             )?;
         }
         // Source doDump precedes the warmup reset, including synchronous callbacks.
@@ -951,7 +954,7 @@ pub fn item_bridge(
             let moved = bridge_state(world, access, source).moved;
             let liquid = building(world, access, source).liquids.as_ref().unwrap().current().clone();
             let amount = crate::world::blocks::liquid::transfer_refs::move_liquid_ref(
-                world, combat, access, frame, source, &other, &liquid, delta, None, None,
+                world, combat, access, frame, source, &other, &liquid, delta, detached_unit, None,
             )?;
             bridge_state_mut(world, access, source).moved = moved | (amount > 0.05);
         }
@@ -981,12 +984,12 @@ pub fn item_bridge(
             time,
         ) && let Some(item) = item
             && transfer_refs::accept_item_ref(
-                world, access, frame, &other, source, &item, None, None,
+                world, access, frame, &other, source, &item, detached_unit.as_deref(), None,
             )
         {
             bridge_state_mut(world, access, source).moved = true;
             transfer_refs::handle_item_ref(
-                world, combat, access, frame, &other, source, &item, None, None,
+                world, combat, access, frame, &other, source, &item, detached_unit.as_deref_mut(), None,
             )?;
             buffered_state_mut(world, access, source).buffer.remove();
         }
@@ -997,10 +1000,10 @@ pub fn item_bridge(
             let item = take_item(world, access, source);
             if let Some(item) = item {
                 if transfer_refs::accept_item_ref(
-                    world, access, frame, &other, source, &item, None, None,
+                    world, access, frame, &other, source, &item, detached_unit.as_deref(), None,
                 ) {
                     transfer_refs::handle_item_ref(
-                        world, combat, access, frame, &other, source, &item, None, None,
+                        world, combat, access, frame, &other, source, &item, detached_unit.as_deref_mut(), None,
                     )?;
                     bridge_state_mut(world, access, source).moved = true;
                 } else {
@@ -1051,6 +1054,7 @@ pub fn duct_bridge(
     source: &BuildingRef,
     definition: &Definition<LogisticsBlock>,
     delta: f32,
+    mut detached_unit: Option<&mut Unit>,
 ) -> io::Result<()> {
     let config = || Ref::map(definition.borrow(), |value| match value {
             LogisticsBlock::DuctBridge(config) => config,
@@ -1085,7 +1089,7 @@ pub fn duct_bridge(
                         < world.resolve_block(&target.block).item_capacity
                     {
                         transfer_refs::handle_item_ref(
-                            world, combat, access, frame, other, source, &item, None, None,
+                            world, combat, access, frame, other, source, &item, detached_unit.as_deref_mut(), None,
                         )?;
                     }
                 }
@@ -1102,11 +1106,11 @@ pub fn duct_bridge(
         if let Some(other) = nearby(world, access, source, rotation).filter(|other| {
             building(world, access, other).team == building(world, access, source).team
                 && transfer_refs::accept_item_ref(
-                    world, access, frame, other, source, &item, None, None,
+                    world, access, frame, other, source, &item, detached_unit.as_deref(), None,
                 )
         }) {
             transfer_refs::handle_item_ref(
-                world, combat, access, frame, &other, source, &item, None, None,
+                world, combat, access, frame, &other, source, &item, detached_unit.as_deref_mut(), None,
             )?;
             block_unit_world::resolve_building_mut(world, access, source, None, None)
                 .items

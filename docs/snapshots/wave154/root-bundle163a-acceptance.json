@@ -1,0 +1,22 @@
+{
+  "snapshot": "ONE163a",
+  "accepted_utc": "2026-12-12T12:15:02.399007+00:00",
+  "desktop_sha256": "c380b6243a82a9ec009291e4f1e902867d7849433ccfc9b47b1a9138627db442",
+  "source_manifest_sha256": "73b080ec42e71e844f33e5847134bdaf0d87ec3061e194ec0a534a5cdcc344eb",
+  "bundle_sha256": "b7393fe4a6197c975088baf09556c02de7dfaafc4cf22cb9c43864d1da7b4ea3",
+  "status": "PASS_SCOPED_BUNDLED_LAUNCH",
+  "extracted_game_sha256": "c380b6243a82a9ec009291e4f1e902867d7849433ccfc9b47b1a9138627db442",
+  "frames": 38,
+  "launch_count": 1,
+  "exit_code": 0,
+  "assets_override": false,
+  "canonical_profile_access": false,
+  "evidence": {
+    "input.events": "a1c6fa0accce4bb8dad06fe44d6ec59098b4211c6a2dace4e113e49f2033b75d",
+    "menu.png": "66058f0d13e04db403da89f70a9778dcc1ae8f5c76ce04600341628079237192",
+    "stderr.log": "333e1b1b362c386cb932b25e885ca029d56405e4bcaaf8f52560ebc2efc891dc",
+    "stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "run.json": "866661dff90c5a416ab1d6ff26e0372e38a6c52a6f1a2e5528fda9a58fc266e3"
+  },
+  "root_visual_observation": "首次解压后出现中文主菜单，图标和 release build 160 清晰可见。"
+}

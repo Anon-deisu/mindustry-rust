@@ -1,15 +1,14 @@
 // Source: core/src/mindustry/world/blocks/payloads/BuildPayload.java
 // Source: core/src/mindustry/entities/comp/PayloadComp.java
 // Source: core/src/mindustry/world/blocks/payloads/PayloadBlock.java
-use super::{Payload, PayloadRef};
 use crate::{
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess},
     world::{
-        BuildingRef,
+        BuildingRef, consumers::ConsumptionState,
         blocks::{
             defense::block_unit_world,
-            distribution::runtime::{LogisticsBlock, LogisticsBlockKind},
+            distribution::runtime::LogisticsBlockKind,
             power::{consume_runtime, reactor_runtime, variable_runtime},
         },
     },
@@ -18,24 +17,20 @@ use std::io;
 
 /// These updates invoke synchronous lifecycle callbacks. Keep the full payload
 /// in its original holder rather than taking its Building away from its state.
-pub(crate) fn needs_reference_update(
-    payload: &PayloadRef, world: &World, units: &crate::entities::UnitWorld,
-    detached: Option<&Unit>,
-) -> Option<BuildingRef> {
-    let reference = match &*payload.borrow() {
-        Payload::Build(payload) => payload.build.clone(),
-        Payload::Unit(_) => return None,
-    };
-    let building = world.resolve_building_ref_with_detached(units, &reference, &[], detached.as_slice(), &[]);
-    world.logistics.definitions.get(&building.block.object_id())
-        .is_some_and(|definition| matches!(&*definition.borrow(),
-            LogisticsBlock::VariableReactor(_) | LogisticsBlock::NuclearReactor(_)
-            | LogisticsBlock::ImpactReactor(_) | LogisticsBlock::ConsumeGenerator(_)
-            | LogisticsBlock::HeaterGenerator(_) | LogisticsBlock::ThermalGenerator(_)))
-        .then_some(reference)
+pub(crate) fn needs_reference_update(kind: LogisticsBlockKind) -> bool {
+    kind.is_bridge()
+        || matches!(
+            kind,
+            LogisticsBlockKind::VariableReactor
+                | LogisticsBlockKind::NuclearReactor
+                | LogisticsBlockKind::ImpactReactor
+                | LogisticsBlockKind::ConsumeGenerator
+                | LogisticsBlockKind::HeaterGenerator
+                | LogisticsBlockKind::ThermalGenerator
+        )
 }
 
-pub(crate) fn update_power_payload_ref(
+pub(crate) fn update_payload_ref(
     world: &mut World,
     combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
@@ -69,6 +64,30 @@ pub(crate) fn update_power_payload_ref(
     // synchronous update. The family helper reborrows its original receiver.
     let kind = definition.borrow().kind();
     match kind {
+        kind if kind.is_bridge() => {
+            // PayloadBlock updates the carried bridge before PayloadLoader asks
+            // it to accept its own input. Never look up the bridge by emptyTile.
+            let update_tile = reactor_runtime::with_reactor_detached(
+                world,
+                access,
+                receiver,
+                detached_unit.as_deref_mut(),
+                |building, state, block, _, content, _, _| {
+                    building.update_time_scale(delta);
+                    let mut consumption = ConsumptionState::base(building);
+                    consumption.should_consume = state.should_consume(building);
+                    consumption.cheating = frame.state.rules.borrow().teams.get(building.team).cheat;
+                    building.update_consumption(block, delta, consumption, content);
+                    building.enabled || !block.no_update_disabled
+                },
+            );
+            if update_tile {
+                kind.update_bridge_ref(
+                    world, combat, access, frame, receiver, &definition, delta, detached_unit,
+                )?;
+            }
+            Ok(())
+        }
         LogisticsBlockKind::NuclearReactor => reactor_runtime::update_nuclear_payload_ref(
             world,
             combat,

@@ -10,12 +10,14 @@ use crate::{
     core::World,
     ctype::{ContentRef, ContentType},
     io::json_reader::Jval,
-    world::{Block, consumers::*},
+    type_::{ItemStackArrayRef, ItemStackRef},
+    world::{Block, blocks::payloads::PayloadDefinition, consumers::*},
 };
 
 #[derive(Clone)]
 pub(crate) struct Snapshot {
     consumers: Vec<ConsumerRef>,
+    dynamic_power: Option<ConsumerRef>,
     has_items: bool,
     has_liquids: bool,
     has_power: bool,
@@ -24,20 +26,28 @@ pub(crate) struct Snapshot {
 
 pub(crate) fn snapshot(world: &World, reference: &ContentRef) -> Snapshot {
     let block = world.resolve_block(reference);
+    // PayloadLoader.init stores its dynamic consumer as Power; the payload
+    // definition dispatches requestedPower. Retain its identity, not its usage.
+    let dynamic_power = world.payloads.definitions.get(&reference.object_id())
+        .and_then(|definition| match &*definition.borrow() {
+            PayloadDefinition::Loader(loader) if loader.load_power_dynamic => block.cons_power.clone(),
+            _ => None,
+        });
     Snapshot {
         consumers: block.consume_builder.clone(),
+        dynamic_power,
         has_items: block.has_items,
         has_liquids: block.has_liquids,
         has_power: block.has_power,
         accepts_items: block.accepts_items,
     }
 }
-pub(crate) fn restore(world: &mut World, reference: &ContentRef, snapshot: Snapshot, registry: &ContentRegistry) {
+pub(crate) fn restore(world: &mut World, reference: &ContentRef, snapshot: Snapshot, _registry: &ContentRegistry) {
     let block = world.blocks.resolve_mut(reference);
     // DataPatcher.java resetCons deliberately leaves data-patch content unchanged.
     if block.content.is_patch_content() { return; }
     block.consume_builder = snapshot.consumers;
-    reinitialize(world, reference, registry);
+    reinitialize(world, reference, snapshot.dynamic_power.as_ref());
     let block = world.blocks.resolve_mut(reference);
     block.has_items = snapshot.has_items;
     block.has_liquids = snapshot.has_liquids;
@@ -75,19 +85,19 @@ fn apply_using(
     // DataPatcher's special consumes branch resets only this capability before
     // parsing. Consumer.apply or outputsPower restore it in reinitialization.
     block.has_power = false;
-    if let Err(error) = read_using(block, value, registry, reader) {
+    if let Err(error) = read_using(block, value, registry, reader, Some(&previous)) {
         // This restoration is the original DataPatcher resetCons exception path.
         restore(world, reference, previous, registry);
         return Err(error);
     }
-    reinitialize(world, reference, registry);
+    reinitialize(world, reference, previous.dynamic_power.as_ref());
     Ok(())
 }
 
 /// Preserve BaseTurret's virtual reinitializeConsumers before the base arrays
 /// are rebuilt. Coolant is the same original consumer, even after a patch has
 /// removed it from consumeBuilder.
-fn reinitialize(world: &mut World, reference: &ContentRef, registry: &ContentRegistry) {
+fn reinitialize(world: &mut World, reference: &ContentRef, dynamic_power: Option<&ConsumerRef>) {
     let block = world.blocks.resolve_mut(reference);
     let turrets = &world.defense.turrets;
     if let Some(config) = turrets.blocks.get(&reference.object_id()) {
@@ -105,6 +115,11 @@ fn reinitialize(world: &mut World, reference: &ContentRef, registry: &ContentReg
         &world.items,
         &world.liquids,
     );
+    if let Some(power) = dynamic_power {
+        let mut definition = world.payloads.definitions[&reference.object_id()].borrow_mut();
+        let PayloadDefinition::Loader(loader) = &mut *definition else { unreachable!() };
+        loader.load_power_dynamic = block.has_consumer(power);
+    }
 }
 
 pub(crate) fn read(
@@ -112,7 +127,7 @@ pub(crate) fn read(
     value: &Jval,
     registry: &ContentRegistry,
 ) -> Result<(), String> {
-    read_using(block, value, registry, &mut ScalarFields)
+    read_using(block, value, registry, &mut ScalarFields, None)
 }
 
 pub(crate) fn read_with_assets(
@@ -121,7 +136,7 @@ pub(crate) fn read_with_assets(
     registry: &ContentRegistry,
     assets: &mut DeclaredReadAssets<'_>,
 ) -> Result<(), String> {
-    read_using(block, value, registry, assets)
+    read_using(block, value, registry, assets, None)
 }
 
 fn read_using(
@@ -129,8 +144,9 @@ fn read_using(
     value: &Jval,
     registry: &ContentRegistry,
     reader: &mut impl ConsumerFields,
+    patch: Option<&Snapshot>,
 ) -> Result<(), String> {
-    for warning in read_declared_using(block, value, registry, reader)? {
+    for warning in read_declared_using(block, value, registry, reader, patch)? {
         eprintln!("{warning}");
     }
     Ok(())
@@ -141,7 +157,7 @@ pub(crate) fn read_declared(
     value: &Jval,
     registry: &ContentRegistry,
 ) -> Result<Vec<String>, String> {
-    read_declared_using(block, value, registry, &mut ScalarFields)
+    read_declared_using(block, value, registry, &mut ScalarFields, None)
 }
 
 pub(crate) fn read_declared_with_assets(
@@ -150,7 +166,7 @@ pub(crate) fn read_declared_with_assets(
     registry: &ContentRegistry,
     assets: &mut DeclaredReadAssets<'_>,
 ) -> Result<Vec<String>, String> {
-    read_declared_using(block, value, registry, assets)
+    read_declared_using(block, value, registry, assets, None)
 }
 
 /// Both entry points execute the same constructor and source-order mutations.
@@ -196,6 +212,7 @@ fn read_declared_using(
     value: &Jval,
     registry: &ContentRegistry,
     reader: &mut impl ConsumerFields,
+    patch: Option<&Snapshot>,
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
     let Jval::Object(entries) = value else {
@@ -203,36 +220,56 @@ fn read_declared_using(
     };
     for (name, value) in entries {
         if name == "remove" {
-            let kinds: Vec<String> = match value {
-                Jval::Array(values) => values.iter().map(string).collect::<Result<_, _>>()?,
-                value => vec![string(value)?],
+            let kinds = match value {
+                Jval::String(_) => std::slice::from_ref(value),
+                Jval::Array(values) => values.as_slice(),
+                _ => return Err("Consumer removal requires a class name or an array".into()),
             };
-            for kind in kinds {
+            for kind in kinds.iter().map(string).collect::<Result<Vec<_>, _>>()? {
+                if kind == "all" {
+                    block.remove_consumers(|_| true);
+                    continue;
+                }
                 let mut chars = kind.chars();
                 let normalized = match chars.next() {
                     Some(first) => first.to_lowercase().collect::<String>() + chars.as_str(),
                     None => String::new(),
                 };
-                let family = match remove_family(if kind == "all" || normalized != "all" { &normalized } else { &kind }) {
-                    Ok(family) => family,
-                    Err(error) => {
-                        let mut chars = kind.chars();
-                        let class = format!("Consume{}", match chars.next() {
-                            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                            None => String::new(),
-                        });
-                        if super::block_class_map::CLASSES.iter().any(|(simple, _)| *simple == class) && class != "Consume" {
-                            return Err(error);
-                        }
-                        warnings.push(format!("Unknown consumer type '{kind}' (Class: {class}) in consume: remove."));
-                        continue;
+                if normalized == "powerDynamic" {
+                    // A preceding power or powerBuffered entry may have replaced this
+                    // particular consumer already. Never match a static zero-use one.
+                    if patch.and_then(|s| s.dynamic_power.as_ref()).is_some_and(|p| block.has_consumer(p)) {
+                        block.remove_consumers(Consumer::is_power);
                     }
-                };
-                block.remove_consumers(family);
+                } else if let Some(family) = remove_family(&normalized) {
+                    block.remove_consumers(family);
+                } else {
+                    let mut chars = kind.chars();
+                    let class = format!("Consume{}", match chars.next() {
+                        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                        None => String::new(),
+                    });
+                    // ClassMap also contains ConsumeGenerator and its build class;
+                    // neither is assignable from a Consume instance.
+                    if class == "Consume" || !super::block_class_map::CLASSES.iter().any(|(simple, _)| *simple == class) {
+                        warnings.push(format!("Unknown consumer type '{kind}' (Class: {class}) in consume: remove."));
+                    }
+                }
             }
             continue;
         }
         let consumer = match name.as_str() {
+            "item" => {
+                // ContentParser.find checks the literal name first. During a patch
+                // finishParsing has cleared currentMod; declarations still have it.
+                let name = string(value)?;
+                let id = registry.id(ContentType::Item, &name).or_else(|| {
+                    if patch.is_some() { return None; }
+                    registry.id(ContentType::Item, &registry.transform_name(&name))
+                }).ok_or_else(|| format!("No item found with name '{name}'"))?;
+                let stack = ItemStackRef::from_item(registry.item_reference(id), 1);
+                Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![stack])))
+            }
             "power" if matches!(value, Jval::Number(_)) => {
                 Consumer::Power(ConsumePower::new(number(value)? as f32, 0.0, false))
             }
@@ -243,7 +280,7 @@ fn read_declared_using(
                 value_out
             }
             "items" | "itemsBoost" => {
-                let mut out = Consumer::Items(ConsumeItems::new(crate::type_::ItemStackArrayRef::empty()));
+                let mut out = Consumer::Items(ConsumeItems::new(ItemStackArrayRef::empty()));
                 if matches!(value, Jval::Array(_)) {
                     let Consumer::Items(items) = &mut out else {
                         unreachable!()
@@ -332,6 +369,25 @@ fn read_declared_using(
             }
             name => return Err(format!("Unknown consumption type '{name}'")),
         };
+        // ContentParser checks required references before the consumer is applied.
+        // Return through resetCons rather than entering apply with a null stack.
+        match &consumer {
+            Consumer::Liquid(c) if c.liquid.is_none() => {
+                return Err("'liquid' in ConsumeLiquid is missing!".into());
+            }
+            Consumer::Items(c) => {
+                if c.items.is_null() {
+                    return Err("'items' in ConsumeItems is missing!".into());
+                }
+                for stack in c.items.borrow().iter() {
+                    let stack = stack.as_ref().ok_or("Null stack in ConsumeItems.items")?;
+                    if stack.borrow().item.is_none() {
+                        return Err("'item' in ItemStack is missing!".into());
+                    }
+                }
+            }
+            _ => {}
+        }
         let consumer = block.add_consumer(consumer);
         if name == "itemsBoost" || name == "liquidsBoost" {
             let mut base = consumer.base_mut();
@@ -344,9 +400,8 @@ fn read_declared_using(
 
 // Dynamic, payload, and conditional-power classes participate in Java's
 // isAssignableFrom removal; readBlockConsumers adds no constructor keys for them.
-fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {
-    Ok(match name {
-        "all" => |_| true,
+fn remove_family(name: &str) -> Option<fn(&Consumer) -> bool> {
+    Some(match name {
         "power" => |value| matches!(value, Consumer::Power(_) | Consumer::PowerCondition(_)),
         "powerCondition" => |value| matches!(value, Consumer::PowerCondition(_)),
         "items" => |value| matches!(value, Consumer::Items(_)),
@@ -404,12 +459,21 @@ fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {
         },
         "liquidFlammable" => |value| matches!(value, Consumer::LiquidFlammable(_)),
         "coolant" => |value| matches!(value, Consumer::Coolant(_)),
-        name => {
-            return Err(format!(
-                "Consume class '{name}' typed removal is not implemented"
-            ));
-        }
+        _ => return None,
     })
+}
+
+fn duration_multipliers(
+    consumer: &mut Consumer,
+) -> Option<&mut Option<crate::type_::item::ItemMultiplierMap>> {
+    match consumer {
+        Consumer::ItemEfficiency(c) => Some(&mut c.item_duration_multipliers),
+        Consumer::ItemCharged(c) => Some(&mut c.item_duration_multipliers),
+        Consumer::ItemFlammable(c) => Some(&mut c.item_duration_multipliers),
+        Consumer::ItemExplosive(c) => Some(&mut c.item_duration_multipliers),
+        Consumer::ItemRadioactive(c) => Some(&mut c.item_duration_multipliers),
+        _ => None,
+    }
 }
 
 fn fields(
@@ -423,12 +487,12 @@ fn fields(
         return Err("Consumer constructor requires an object".into());
     };
     for (name, value) in fields {
-        if let Consumer::ItemCharged(charged) = &mut *consumer {
-            if name == "itemDurationMultipliers" {
-                charged.item_duration_multipliers = if matches!(value, Jval::Null) {
+        if name == "itemDurationMultipliers" {
+            if let Some(slot) = duration_multipliers(consumer) {
+                *slot = if matches!(value, Jval::Null) {
                     None
                 } else {
-                    let mut multipliers = std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::new()));
+                    let mut multipliers = crate::type_::item::ItemMultiplierMap::default();
                     reader.assign(
                         Field::ItemMultiplierMap(&mut multipliers),
                         value,
@@ -501,10 +565,10 @@ impl PatchObject for Consumer {
                 Field::F32(&mut value.min_radioactivity)
             }
             (Self::ItemCharged(value), "minCharge") => Field::F32(&mut value.min_charge),
-            (Self::ItemCharged(value), "itemDurationMultipliers") => Field::ItemMultiplierMap(
-                value.item_duration_multipliers.as_mut().ok_or(
-                    "ConsumeItemCharged.itemDurationMultipliers is null",
-                )?,
+            (consumer, "itemDurationMultipliers") => Field::ItemMultiplierMap(
+                duration_multipliers(consumer)
+                    .ok_or("Consumer has no itemDurationMultipliers field")?
+                    .as_mut().ok_or("ConsumeItemEfficiency.itemDurationMultipliers is null")?,
             ),
             (Self::ItemList(value), "itemMultipliers") => {
                 Field::ItemMultiplierMap(&mut value.item_multipliers)

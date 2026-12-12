@@ -142,6 +142,7 @@ impl super::Application {
                 self.map_render_dirty = true;
             }
             MapAssetsCommand::Rebuild => self.refresh_editor_assets()?,
+            MapAssetsCommand::BrokenBundle => self.ui.show_info("@asset.broken"),
             MapAssetsCommand::SelectType(kind) => {
                 self.stop_editor_audio();
                 if kind == DataAssetType::Content {
@@ -276,6 +277,12 @@ impl super::Application {
         }
         Ok(())
     }
+    fn patch_import_error(&self, error: impl Error) -> io::Error {
+        io::Error::other(format!(
+            "{}\n[lightgray]({error})",
+            self.ui.bundle.resolve("@patch.importerror")
+        ))
+    }
     fn import_editor_asset_text(
         &mut self,
         request: MapAssetImport,
@@ -283,7 +290,10 @@ impl super::Application {
     ) -> io::Result<()> {
         match request.kind {
             DataAssetType::Patch => {
-                let patch = AssetRef::new(Asset::Patch(map_assets_io::parse_patch(text).map_err(io::Error::other)?));
+                let patch = AssetRef::new(Asset::Patch(
+                    map_assets_io::parse_patch(text)
+                        .map_err(|error| self.patch_import_error(error))?,
+                ));
                 let mut patches = take_patches(&mut self.logic.state.data.borrow_mut());
                 let new_path = patch.base().path.clone();
                 let previous = if let Some(key) = &request.replace {
@@ -314,7 +324,7 @@ impl super::Application {
                         }
                         data.assets.extend(patches);
                         data.rebuild_ordered_assets();
-                        return Err(error);
+                        return Err(self.patch_import_error(error));
                     }
                 }
             }

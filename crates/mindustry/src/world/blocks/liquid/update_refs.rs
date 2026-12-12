@@ -3,7 +3,7 @@
 use crate::{
     arc::math::Mathf,
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, UnitCombatAccess},
+    entities::{CombatWorld, Unit, UnitCombatAccess},
     world::{
         BuildingRef,
         blocks::{
@@ -67,6 +67,7 @@ pub fn direction_bridge(
     receiver: &BuildingRef,
     range: i32,
     delta: f32,
+    mut detached_unit: Option<&mut Unit>,
 ) -> io::Result<()> {
     let link = crate::world::blocks::distribution::direction_bridge::DirectionBridge::find_link_ref(
         world, access, receiver, range,
@@ -79,7 +80,7 @@ pub fn direction_bridge(
             .unwrap()
             .current().clone();
         super::transfer_refs::move_liquid_ref(
-            world, combat, access, frame, receiver, target, &current, delta, None, None,
+            world, combat, access, frame, receiver, target, &current, delta, detached_unit.as_deref_mut(), None,
         )?;
         // Source evaluates rotation after the synchronous moveLiquid call.
         let rotation = resolve_building(world, access, receiver, None, None).rotation;
@@ -105,7 +106,7 @@ pub fn direction_bridge(
                 .unwrap()
                 .current().clone();
             super::transfer_refs::move_liquid_forward_ref(
-                world, combat, access, frame, receiver, false, &current, delta, None, None,
+                world, combat, access, frame, receiver, false, &current, delta, detached_unit, None,
             )?;
         }
     }

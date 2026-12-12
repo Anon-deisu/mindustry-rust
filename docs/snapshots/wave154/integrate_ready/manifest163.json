@@ -1,0 +1,190 @@
+{
+  "task": "integrate_ready",
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_PASSED_PENDING_PARENT_ACCEPTANCE",
+  "snapshot": "ONE163a",
+  "baseline": "ONE162a",
+  "source_manifest": "ONE163a-final.json",
+  "source_manifest_sha256": "73b080ec42e71e844f33e5847134bdaf0d87ec3061e194ec0a534a5cdcc344eb",
+  "files": [
+    {
+      "path": "crates/desktop/src/map_assets_editor.rs",
+      "base_sha256": "c275167e405c8cffd2a1530152e5360fcb5967973ee60be2ccecd6b3c0599684",
+      "overlay_sha256": "caa8c2e654a4ecebd34bf1f4664bd7f8db720c288a2a4d14ac8988ce5c243079"
+    },
+    {
+      "path": "crates/mindustry/src/editor/map_assets_dialog.rs",
+      "base_sha256": "d1b6c588cbc2673c312dadbc049cacb5b6f7406902eb566f0fa09de1a901e5be",
+      "overlay_sha256": "387035034d1e4b53e022b91d55c434ab34486fd8faa5829a15b98fba86109773"
+    },
+    {
+      "path": "crates/mindustry/src/modding/data_patcher.rs",
+      "base_sha256": "34229e91f673ff3c8f9d4f2e332040f05ef4a1902e68b1a151234f91e1ffef99",
+      "overlay_sha256": "5515e2035cfd24aea88df69b7bec57d2b2b390710a2f010929649e13166063fa"
+    },
+    {
+      "path": "crates/mindustry/src/modding/patch_consumers.rs",
+      "base_sha256": "c6ed9819e283fa0ec0bb5f7e01118e245c4e5e03f9d2fc6ce13444d330c13837",
+      "overlay_sha256": "7ab67f08fd59687ed70fa73cb9800940fe003647944c7019ce364070c1b3e931"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/distribution/runtime.rs",
+      "base_sha256": "03cbb04b029181de8851f1d0b947fb71ca5da0f23ce7eb62db875297b07232d4",
+      "overlay_sha256": "a13b96f43d89ad005d0fd51f8ac3c432222393cba78915ae80f9118ee3276ec0"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/distribution/transport_update_refs.rs",
+      "base_sha256": "c6f5e36aa2e0a3ae8c77da83d7493e30e72367fd97537afd3b1268666c593dfd",
+      "overlay_sha256": "abf76365eff38f1ec1da350b5ac1fe6e2aad5c2027b76478a69a6c0d70edb0ee"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/liquid/update_refs.rs",
+      "base_sha256": "d09345fe5475744fb8f603b065761fc0ec0f3113dd34117d978df1cfb0ae5739",
+      "overlay_sha256": "fe4165ef7997b2ce3a4153edce4aa20bc0c66f690170d978a110474bc766c65b"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/payloads/payload_ref_build_update.rs",
+      "base_sha256": "53987c96aa6e9054dbc354ade443ce6eb56f185c43c47c1b08bda3121f07ae21",
+      "overlay_sha256": "75ac522a8337e6c7ce27c9c6cd4bcad1c74dc9957667d47be4b9035ac751dc22"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/payloads/reference_update.rs",
+      "base_sha256": "d3240e7d720f3f719fed54453decc437300b228a6963898caad5417adc3c077a",
+      "overlay_sha256": "c52e3eeb7bf759c57a12f9a569531b262248b4b2774514c62cd1b83b561b74f3"
+    },
+    {
+      "path": "crates/server/src/runtime.rs",
+      "base_sha256": "db5dfe6bb8de36be9983b423e4b7ea0c8e9adec27bd701aae2838838c7995d66",
+      "overlay_sha256": "bc361550141de264dea8b7c05da89840d51edc1f138ffe65323f86f2747ba972"
+    }
+  ],
+  "patch": {
+    "path": "changes163.patch",
+    "sha256": "b58c7c0456a63fa86db677a858f526c7cde3fc908bbf128391255880ef19b981"
+  },
+  "selected": [
+    {
+      "package": "payload_bridges162",
+      "manifest_sha256": "0b7a545435dd4ce1d2f93b924d3640a0893b80e187623828ba36f6583ee2fb2b",
+      "patch_sha256": "1f1f702b4cbfa664fa46fb13f2c9cdc75365901cb427f8f20395c4af45ba4f59",
+      "paths": [
+        "crates/mindustry/src/world/blocks/distribution/runtime.rs",
+        "crates/mindustry/src/world/blocks/distribution/transport_update_refs.rs",
+        "crates/mindustry/src/world/blocks/liquid/update_refs.rs",
+        "crates/mindustry/src/world/blocks/payloads/payload_ref_build_update.rs",
+        "crates/mindustry/src/world/blocks/payloads/reference_update.rs"
+      ]
+    },
+    {
+      "package": "weather_apply163",
+      "manifest_sha256": "178287b332cdfb00cfae1033a4539d0fa2116d82b640ee0f0a47298e74b936cf",
+      "patch_sha256": "061e403bf8acaa94b3c9ac89b9621e5c7b57371c6c2ef1472891a4f05a5ea99b",
+      "paths": [
+        "crates/server/src/runtime.rs"
+      ]
+    },
+    {
+      "package": "patch_consumers163",
+      "manifest_sha256": "4af513a8d06e61a025e5db4efb63a394eb8c3a8b9b054691393848fe8afd1218",
+      "patch_sha256": "e853d51e963ee3c26a6e439bb8125a02bfb96ff33224b927fd82e07c822dc10f",
+      "paths": [
+        "crates/mindustry/src/modding/patch_consumers.rs"
+      ]
+    },
+    {
+      "package": "editor_asset_feedback163",
+      "manifest_sha256": "846eea6c9fbf78ee4125ef80b8ee59fede55eb8a2d13b4288138d6046ebdbfcd",
+      "patch_sha256": "bdc86c39a6b76720950cf2d5d6b983d394266bef21410aa39afb3a4b3ce30dea",
+      "paths": [
+        "crates/desktop/src/map_assets_editor.rs",
+        "crates/mindustry/src/editor/map_assets_dialog.rs"
+      ]
+    },
+    {
+      "package": "editor_import163",
+      "manifest_sha256": "3f6affdc469279371f9c722703423a103b472ea7a07cb8f981cc331da870b469",
+      "patch_sha256": "ec2a2b8e7aed5ae6c3d71033c52465435ff07defbd576e9002b934cdb811654b",
+      "paths": [
+        "crates/desktop/src/map_assets_editor.rs",
+        "crates/mindustry/src/editor/map_assets_dialog.rs",
+        "crates/mindustry/src/modding/data_patcher.rs"
+      ]
+    }
+  ],
+  "compile_changes": [],
+  "compilation": {
+    "check": {
+      "evidence": "163-check-20261212T200023-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "check",
+        "--workspace",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE163a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": []
+    },
+    "desktop": {
+      "evidence": "163-desktop-20261212T200100-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-desktop",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE163a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin163\\mindustry-desktop.exe",
+          "sha256": "c380b6243a82a9ec009291e4f1e902867d7849433ccfc9b47b1a9138627db442"
+        }
+      ]
+    },
+    "server": {
+      "evidence": "163-server-20261212T200435-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-server",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE163a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin163\\mindustry-server.exe",
+          "sha256": "938a3abe3a49f495bef884fc9104adc59a165a71058f4a9b4a2f75f2a9fc2112"
+        }
+      ]
+    }
+  },
+  "prior_source_unchanged": true,
+  "donor_manifests_patches_unchanged": true,
+  "patch_replay_verified": true,
+  "root_source_drift": [],
+  "freeze_sha256": "73b080ec42e71e844f33e5847134bdaf0d87ec3061e194ec0a534a5cdcc344eb",
+  "no_default_repeated": false,
+  "excluded": {
+    "patch_effect163": "Withdrawn: leave Effect.all and unapply behavior unchanged.",
+    "entity_read163": "No source delta.",
+    "save_regions163": "No source delta.",
+    "acceptance packages": "Not integration source.",
+    "patch_attribute163": "No finalized READY manifest or handoff at start of freeze; deferred to 164."
+  },
+  "tests_run": false,
+  "gui_run": false,
+  "native_target_builds": false,
+  "release_authorized": false
+}

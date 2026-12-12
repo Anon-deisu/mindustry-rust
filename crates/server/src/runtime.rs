@@ -989,9 +989,6 @@ impl ServerRuntime {
         self.network.send_rpc(&packet)
     }
     pub fn load_map(&mut self, map: Map, mode: Gamemode) -> io::Result<()> {
-        let rules = map
-            .apply_rules(mode, &self.content, &mut self.waves, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless, unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal })
-            .map_err(io::Error::other)?;
         self.with_save_runtime(true, |runtime| {
             runtime
                 .load_with_filter(&map.file, &mut apply_map_filters)
@@ -1014,6 +1011,18 @@ impl ServerRuntime {
                 self.logic.state.map.plain_name()
             )));
         }
+        // ServerControl.host and play resolve the final rules after loadMap,
+        // once this map's embedded content names are in the live registry.
+        let rules = self.logic.state.map.apply_rules(
+            mode,
+            &self.content,
+            &mut self.waves,
+            &mindustry::io::json_io::JsonReadContext {
+                building: &|position| self.logic.world.current_build_ref(position),
+                marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless,
+                unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal,
+            },
+        ).map_err(io::Error::other)?;
         self.logic.state.rules = mindustry::game::RulesRef::new(rules);
         self.logic.units.rules = self.logic.state.rules.clone();
         self.logic.world.processors.rules = self.logic.state.rules.clone();

@@ -63,6 +63,7 @@ pub enum MapAssetsCommand {
     Closed,
     SelectType(DataAssetType),
     Rebuild,
+    BrokenBundle,
     ImportFiles(MapAssetImport),
     ImportClipboard(MapAssetImport),
     Copy(MapAssetKey),
@@ -108,7 +109,7 @@ enum Page {
     Rename(MapAssetKey),
     ConfirmRemove(MapAssetKey),
     ConfirmClear(bool),
-    Text { title: String, text: String },
+    Text { title: String, text: String, list_scroll: f32 },
     Image { asset: MapAssetKey, text: String },
 }
 #[derive(Clone, PartialEq)]
@@ -264,7 +265,11 @@ impl MapAssetsDialog {
                 && asset.base().name.to_lowercase().contains(&self.search_text);
             let bundle_lines = if let Asset::Bundle(bundle) = &mut *asset {
                 if visible_bundle {
-                    bundle.try_load_cache(cache)?;
+                    // BundleAsset.tryLoadCache logs errors and keeps entries read
+                    // before a malformed property. Finish building every row.
+                    if let Err(error) = bundle.try_load_cache(cache) {
+                        eprintln!("[MapBundlesView] {}: {error}", bundle.base.path);
+                    }
                 }
                 bundle.cached_bundle.as_ref().map(|b| b.entries().len())
             } else {
@@ -301,6 +306,7 @@ impl MapAssetsDialog {
         self.page = Page::Text {
             title: title.into(),
             text: text.into().replace('\t', "  "),
+            list_scroll: self.scroll,
         };
         self.focus_field(None);
         self.scroll = 0.0;
@@ -932,6 +938,12 @@ impl MapAssetsDialog {
             .map(|c| c.hit)
     }
     fn back(&mut self, out: &mut Vec<MapAssetsCommand>) {
+        self.scroll = match (&self.page, self.current_type) {
+            (Page::Text { list_scroll, .. }, DataAssetType::Patch | DataAssetType::Content) => {
+                *list_scroll
+            }
+            _ => 0.0,
+        };
         if self.page == Page::Main {
             self.shown = false;
             out.push(MapAssetsCommand::StopAudio);
@@ -940,7 +952,6 @@ impl MapAssetsDialog {
             self.page = Page::Main;
         }
         self.focus_field(None);
-        self.scroll = 0.0;
         self.dragging_audio = None;
     }
     fn seek_at_pointer(&self, key: &MapAssetKey) -> MapAssetsCommand {
@@ -1076,7 +1087,10 @@ impl MapAssetsDialog {
     ) -> io::Result<()> {
         let previous_page = self.page.clone();
         match hit {
-            Hit::Back => self.back(out),
+            Hit::Back => {
+                self.back(out);
+                return Ok(());
+            }
             Hit::Menu(images) => {
                 self.page = Page::Menu(images);
                 self.focus_field(None);
@@ -1163,6 +1177,9 @@ impl MapAssetsDialog {
             }
             Hit::CopyPatch(key) => out.push(MapAssetsCommand::Copy(key)),
             Hit::Details(key) => out.push(MapAssetsCommand::Inspect(key)),
+            Hit::Warnings(key) if key.kind == DataAssetType::Bundle => {
+                out.push(MapAssetsCommand::BrokenBundle);
+            }
             Hit::Warnings(key) => {
                 let (title, text) = {
                     let data = self.data.as_ref().unwrap().borrow();

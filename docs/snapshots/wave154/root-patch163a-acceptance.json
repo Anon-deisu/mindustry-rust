@@ -1,0 +1,71 @@
+{
+  "snapshot": "ONE163a",
+  "status": "PASS_SINGLE_ITEM_MAP_PATCH_AND_RESTORE",
+  "accepted_utc": "2026-12-12T12:10:30.316154+00:00",
+  "desktop_sha256": "c380b6243a82a9ec009291e4f1e902867d7849433ccfc9b47b1a9138627db442",
+  "source_manifest_sha256": "73b080ec42e71e844f33e5847134bdaf0d87ec3061e194ec0a534a5cdcc344eb",
+  "checks": {
+    "natural_exit": true,
+    "hidden": true,
+    "observed_states": true,
+    "same_solar_panel": true,
+    "item_support_applied_then_restored": true,
+    "capacity_value_unchanged": true,
+    "both_maps": true,
+    "saved_patch_then_empty": true,
+    "detail_images": true,
+    "no_reported_errors": true
+  },
+  "observations": [
+    {
+      "frame": 100,
+      "id": 313,
+      "object": 475,
+      "has_items": true,
+      "capacity": 10
+    },
+    {
+      "frame": 266,
+      "id": 313,
+      "object": 475,
+      "has_items": false,
+      "capacity": 10
+    },
+    {
+      "frame": 451,
+      "id": 313,
+      "object": 475,
+      "has_items": false,
+      "capacity": 10
+    }
+  ],
+  "exit_code": 0,
+  "saves": [
+    {
+      "save": "0.msav",
+      "map": "MazePort64aLoad",
+      "sha256": "d8e178186d352d2d162dd22420a57585822db1ef46481f1082359c10d550b69c",
+      "patches_sha256": "63f7e3f505e8bc815df02a3184f83461ee2ea5a01822c91ec7b0a10b833c4bfe"
+    },
+    {
+      "save": "1.msav",
+      "map": "Maze",
+      "sha256": "0996dbfa433cfc46eb7de030dc5e4a8f97622b5198812a2f2fe5437abb81a5fe",
+      "patches_sha256": "9ee50aea7e52f17dc807488bbd631e368da3a3ad3d5a31ad4b0f049581366c4d"
+    }
+  ],
+  "evidence": {
+    "target\\verification\\wave154\\patch_acceptance163\\runtime\\run.json": "61feec16a8b38e0add0283150bff64a6be23ac0bf947b82c446b1c85b3826198",
+    "target\\verification\\wave154\\patch_acceptance163\\runtime\\observations.json": "b7f88f006fcd91bbe5830c97a443ba6fe885c6e08477fe7b44dacec72e80d1ed",
+    "target\\verification\\wave154\\patch_acceptance163\\runtime\\stderr.log": "fe2a947849b51193743c152eb1991da8a7087a60de23893f2adce5c36228d350",
+    "target\\verification\\wave154\\patch_acceptance163\\runtime\\stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "target\\verification\\wave154\\patch_acceptance163\\runtime\\manifest.json": "071ae4629cfaf7a84152f076022cd9218552ef0242e3cab73c4c84c4f3018503",
+    "target\\verification\\wave154\\patch_acceptance163\\runtime\\input.events": "a7d2f10df7873382af5aa7bce09ed95caabf490510326411d2a6577140e0cc6b",
+    "target\\verification\\wave154\\patch_acceptance163\\runtime\\patched.png": "266d3d219b1b47a24999958a0230aa3439b36748192221780cdb64a8be5d1c9e",
+    "target\\verification\\wave154\\patch_acceptance163\\runtime\\restored.png": "439c91c09920d7f9185e5a4a054de4fbc8a68a7e9f58c4661ac0e112e0de06e0"
+  },
+  "visual": "补丁地图的小型太阳能板详情显示一件铜输入和 10 件物品容量。切换到原版 Maze 后，两行消失，基础发电量仍为每秒 7.2。",
+  "limits": [
+    "没有运行实际的生产扣料、载荷运输、编辑器错误提示和服务端开图场景。"
+  ]
+}

@@ -691,6 +691,8 @@ impl DataPatcher {
             };
             asset.json = Jval::Object(value.clone());
             drop(asset);
+            // DataPatcher.warnContext attributes nested assignment warnings to the active patch.
+            let warning_start = report.warnings.len();
             for (field, value) in value {
                 if let Err(error) = self.assign_root(
                     context,
@@ -699,10 +701,13 @@ impl DataPatcher {
                     &value,
                     &mut report,
                 ) {
-                    reference.patch_mut().warnings.push(error.clone());
                     report.warnings.push(error);
                 }
             }
+            reference
+                .patch_mut()
+                .warnings
+                .extend_from_slice(&report.warnings[warning_start..]);
             report.applied_assets += 1;
             index += 1;
         }

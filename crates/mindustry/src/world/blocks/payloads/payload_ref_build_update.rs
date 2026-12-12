@@ -5,7 +5,7 @@ use super::{BuildingOwnedState, Payload, PayloadRef, runtime::PayloadRuntimeErro
 use crate::{
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess, UnitRef, UnitWorld},
-    world::{BuildingRef, blocks::distribution::runtime::LogisticsBlock},
+    world::BuildingRef,
 };
 
 impl PayloadRef {
@@ -41,22 +41,14 @@ impl PayloadRef {
                 .definitions
                 .get(&building.block.object_id())
                 .is_some_and(|definition| {
-                    matches!(
-                        &*definition.borrow(),
-                        LogisticsBlock::VariableReactor(_)
-                            | LogisticsBlock::NuclearReactor(_)
-                            | LogisticsBlock::ImpactReactor(_)
-                            | LogisticsBlock::ConsumeGenerator(_)
-                            | LogisticsBlock::HeaterGenerator(_)
-                            | LogisticsBlock::ThermalGenerator(_)
-                    )
+                    super::reference_update::needs_reference_update(definition.borrow().kind())
                 });
             (reference_update, building.block.id())
         };
         if reference_update {
             // These families execute synchronous lifecycle callbacks and must
             // keep the receiver's canonical state visible throughout the call.
-            let result = super::reference_update::update_power_payload_ref(
+            let result = super::reference_update::update_payload_ref(
                 world,
                 combat,
                 &mut UnitCombatAccess::new(units),

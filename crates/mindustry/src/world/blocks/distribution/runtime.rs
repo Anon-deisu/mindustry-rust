@@ -40,8 +40,8 @@ use crate::world::blocks::{
 use crate::{
     ContentId, TeamId, TilePosition,
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, UnitCombatAccess},
-    world::{Block, Building, Definition, edges, meta::BlockGroup},
+    entities::{CombatWorld, Unit, UnitCombatAccess},
+    world::{Block, Building, BuildingRef, Definition, edges, meta::BlockGroup},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
@@ -149,6 +149,48 @@ pub(crate) enum LogisticsBlockKind {
     DirectionalUnloader,
 }
 
+impl LogisticsBlockKind {
+    pub(crate) fn is_bridge(self) -> bool {
+        matches!(
+            self,
+            Self::DuctBridge | Self::DirectionLiquidBridge
+                | Self::ItemBridge | Self::BufferedItemBridge | Self::LiquidBridge
+        )
+    }
+
+    pub(crate) fn update_bridge_ref(
+        self,
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        receiver: &BuildingRef,
+        definition: &Definition<LogisticsBlock>,
+        delta: f32,
+        detached_unit: Option<&mut Unit>,
+    ) -> io::Result<()> {
+        match self {
+            Self::DuctBridge => transport_update_refs::duct_bridge(
+                world, combat, access, frame, receiver, definition, delta, detached_unit,
+            ),
+            Self::ItemBridge | Self::LiquidBridge | Self::BufferedItemBridge => {
+                transport_update_refs::item_bridge(
+                    world, combat, access, frame, receiver, definition, delta, detached_unit,
+                )
+            }
+            Self::DirectionLiquidBridge => {
+                let range = match &*definition.borrow() {
+                    LogisticsBlock::DirectionLiquidBridge(config) => config.bridge.range,
+                    _ => unreachable!(),
+                };
+                crate::world::blocks::liquid::update_refs::direction_bridge(
+                    world, combat, access, frame, receiver, range, delta, detached_unit,
+                )
+            }
+            _ => unreachable!("bridge dispatch requires a bridge definition"),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum LogisticsState {
@@ -934,20 +976,15 @@ impl World {
             LogisticsBlockKind::Conveyor | LogisticsBlockKind::ArmoredConveyor => return transport_update_refs::conveyor(self, combat, access, frame, &receiver, &definition, delta),
             LogisticsBlockKind::DuctJunction => return transport_update_refs::duct_junction(self, combat, access, frame, &receiver, &definition, delta),
             LogisticsBlockKind::StackConveyor => return transport_update_refs::stack_conveyor(self, combat, access, frame, &receiver, &definition, delta),
-            LogisticsBlockKind::DuctBridge => return transport_update_refs::duct_bridge(self, combat, access, frame, &receiver, &definition, delta),
+            kind if kind.is_bridge() => {
+                return kind.update_bridge_ref(self, combat, access, frame, &receiver, &definition, delta, None);
+            }
             LogisticsBlockKind::Unloader => return transport_update_refs::unloader(self, combat, access, frame, &receiver, &definition, delta),
             LogisticsBlockKind::DirectionalUnloader => return transport_update_refs::directional_unloader(self, combat, access, frame, &receiver, &definition, delta),
             LogisticsBlockKind::Junction => return transport_update_refs::junction(self, combat, access, frame, &receiver, &definition),
             LogisticsBlockKind::StackRouter => return transport_update_refs::stack_router(self, combat, access, frame, &receiver, &definition),
-            LogisticsBlockKind::ItemBridge | LogisticsBlockKind::LiquidBridge | LogisticsBlockKind::BufferedItemBridge => {
-                return transport_update_refs::item_bridge(self, combat, access, frame, &receiver, &definition, delta);
-            }
             LogisticsBlockKind::DuctRouter | LogisticsBlockKind::OverflowDuct => {
                 return transport_update_refs::routing_duct(self, combat, access, frame, &receiver, &definition, delta);
-            }
-            LogisticsBlockKind::DirectionLiquidBridge => {
-                let range = match &*definition.borrow() { LogisticsBlock::DirectionLiquidBridge(config) => config.bridge.range, _ => unreachable!() };
-                return crate::world::blocks::liquid::update_refs::direction_bridge(self, combat, access, frame, &receiver, range, delta);
             }
             LogisticsBlockKind::Conduit | LogisticsBlockKind::ArmoredConduit => {
                 let leaks = match &*definition.borrow() { LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config) => config.leaks, _ => unreachable!() };

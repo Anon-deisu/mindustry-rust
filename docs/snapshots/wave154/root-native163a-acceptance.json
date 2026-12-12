@@ -1,0 +1,46 @@
+{
+  "snapshot": "ONE163a",
+  "accepted_utc": "2026-12-12T12:15:02.399007+00:00",
+  "desktop_sha256": "c380b6243a82a9ec009291e4f1e902867d7849433ccfc9b47b1a9138627db442",
+  "source_manifest_sha256": "73b080ec42e71e844f33e5847134bdaf0d87ec3061e194ec0a534a5cdcc344eb",
+  "bundle_sha256": "b7393fe4a6197c975088baf09556c02de7dfaafc4cf22cb9c43864d1da7b4ea3",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "display_version": "release build 160 (Rust port)",
+  "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE163a",
+  "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE163a-final.json",
+  "source_files_verified": 2020,
+  "server_sha256": "938a3abe3a49f495bef884fc9104adc59a165a71058f4a9b4a2f75f2a9fc2112",
+  "changed_paths": 10,
+  "builds": {
+    "check": 0,
+    "desktop": 0,
+    "server": 0
+  },
+  "evidence": [
+    {
+      "path": "target\\verification\\wave154\\root-build163a-verification.json",
+      "sha256": "b9363cc91579b42b7863bd63bacc4f40301711ce90f626af56ea758f731d28cc"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-patch163a-acceptance.json",
+      "sha256": "f8cecadeef0dcdeeabd4e0b789df9b803fe07046e385c870e35ac876cf078cb3"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-bundle163a-acceptance.json",
+      "sha256": "c852643106d17b51ce9b4ae2ec8ddb6dc4e749f2f9460f632ffa07a6228fc81b"
+    }
+  ],
+  "verified": [
+    "给地图中的小型太阳能板增加一件铜输入后，详情页显示铜图标、数量 1 和 10 件物品容量。返回主菜单时，方块已恢复原来的物品输入设置。进入原版 Maze 后，铜输入和容量行都已消失。",
+    "两张地图使用了同一个太阳能板定义。第一份存档保留了补丁，第二份存档的补丁区为空。",
+    "桌面版和服务端均已编译通过。内置资源版首次解压后显示中文主菜单和版本号 160。"
+  ],
+  "scope_limits": [
+    "本次验收核对了物品输入配置和卸载还原，未验证实际扣料、持续时间倍率、桥类载荷运输或动态耗电。",
+    "编辑器错误提示与列表位置、服务端内嵌天气和联机行为仍待实机验收。完整玩法和界面仍在移植中。"
+  ],
+  "root_visual_approval": true,
+  "root_visual_approval_scope": "已核对同一进程内两张地图的太阳能板详情页、存档与菜单中的方块定义，以及内置资源版的启动界面。",
+  "delivery_authorized": true,
+  "authorization": "允许安装本记录对应的桌面版、服务端、内置资源版和源码包。审核中文提交和说明后，允许从 7a8e975ef056ff4ec60c9a951d629a902f492361 快进更新 Anon-deisu/mindustry-rust 的 main 分支。保留用户资料、工作区源码、默认索引和本地引用。"
+}
