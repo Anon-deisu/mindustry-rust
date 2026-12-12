@@ -352,7 +352,7 @@ impl Renderer {
                 }
             }
             let operations = state.display_mut().unwrap().process_commands(config);
-            self.render_display_operations(world, key, operations, &images)?;
+            self.render_display_operations(world, units, key, operations, &images)?;
             processing.remove(reference);
             Ok(Some(key))
         })

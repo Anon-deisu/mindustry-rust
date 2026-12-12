@@ -43,7 +43,6 @@ pub struct DesktopInput {
     pub last_schematic: Option<SchematicHandle>,
     pub(crate) schematic_save_pressed: bool,
     pub selected_plan: Option<BuildPlanRef>,
-    pub conveyor_pathfinding: bool,
     pub double_tap_mine: bool,
     pub detached_camera: bool,
     pub panning: bool,
@@ -80,7 +79,6 @@ impl Default for DesktopInput {
             last_schematic: None,
             schematic_save_pressed: false,
             selected_plan: None,
-            conveyor_pathfinding: true,
             double_tap_mine: false,
             detached_camera: false,
             panning: false,
@@ -427,7 +425,6 @@ impl DesktopInput {
             sun_id,
         };
         let environment = &build_environment;
-        let block_replace = frame.services.settings.get_bool("blockreplace");
         let build_auto_pause = frame.services.settings.get_bool("buildautopause");
         let unlock_context = RuntimeUnlockContext {
             state: frame.state,
@@ -608,7 +605,7 @@ impl DesktopInput {
                 self.select_x = self.cursor_x;
                 self.select_y = self.cursor_y;
                 self.mode = PlaceMode::Placing;
-                self.update_line(world, units, environment, player.team, input, bindings, block_replace);
+                self.update_line(world, units, environment, player.team, input, bindings, unlocks.settings);
             } else if plan.as_ref().is_some_and(|plan| {
                 let plan = plan.borrow();
                 !plan.breaking && !plan.initialized && plan.progress <= 0.0
@@ -704,7 +701,7 @@ impl DesktopInput {
                 || input.tap(bindings, Binding::DiagonalPlacement)
                 || Self::release(input, bindings, Binding::DiagonalPlacement))
         {
-            self.update_line(world, units, environment, player.team, input, bindings, block_replace);
+            self.update_line(world, units, environment, player.team, input, bindings, unlocks.settings);
         }
         // DesktopInput captures the drag direction before adding this tick's
         // manual rotation. The override remains active until leaving placement.
@@ -882,7 +879,7 @@ impl DesktopInput {
                         sun_id,
                     };
                     let team = frame.players.resolve_handle(player_handle).team;
-                    self.update_line(world, units, &environment, team, input, bindings, block_replace);
+                    self.update_line(world, units, &environment, team, input, bindings, frame.services.settings);
                 } else if !self.handler.select_plans.is_empty() {
                     self.rotate_schematic(world, rotation.signum())?;
                 }
@@ -1089,7 +1086,16 @@ impl DesktopInput {
         });
         Ok(true)
     }
-    fn update_line(&mut self, world: &World, units: &UnitWorld, environment: &BuildEnvironment<'_>, team: crate::TeamId, input: &InputState, bindings: &KeyBindings, block_replace: bool) {
+    fn update_line(
+        &mut self,
+        world: &World,
+        units: &UnitWorld,
+        environment: &BuildEnvironment<'_>,
+        team: crate::TeamId,
+        input: &InputState,
+        bindings: &KeyBindings,
+        settings: &crate::arc::settings::Settings,
+    ) {
         self.handler.update_line(
             world,
             units,
@@ -1102,8 +1108,8 @@ impl DesktopInput {
             input.down(bindings, Binding::DiagonalPlacement),
             false, // DesktopInput is not the mobile input handler.
             false, // The swapdiagonal preference is consulted only on mobile.
-            self.conveyor_pathfinding,
-            block_replace,
+            settings.get_bool("conveyorpathfinding"),
+            settings.get_bool("blockreplace"),
         );
         self.last_line_x = self.cursor_x;
         self.last_line_y = self.cursor_y;

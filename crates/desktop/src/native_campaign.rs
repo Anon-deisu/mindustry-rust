@@ -233,38 +233,56 @@ impl super::Application {
                 ResearchCommand::Closed => self.ui.planet_dialog.setup(),
                 ResearchCommand::Spend(node) => {
                     let outcome = research_dialog::spend(
+                        &mut self.ui.research_dialog,
                         node,
-                        &mut self.tech_tree,
+                        &self.tech_tree,
                         &mut self.logic,
-                        &mut self.planets,
+                        &self.planets,
                         &self.sector_presets,
                         &mut self.ui.settings.settings,
                         &self.content,
                         &self.ui.bundle,
                     )?;
-                    for mut event in outcome.unlocks {
-                        self.fire_campaign_event(&mut event)?;
-                    }
-                    let completed = outcome.research.is_some();
-                    if completed {
-                        self.ui.research_dialog.hover_node = None;
-                    }
-                    self.ui.research_dialog.refresh(
-                        &CampaignView {
+                    let researched = self.tech_tree.reference(node);
+                    if outcome.complete {
+                        let mut next = Some(researched.clone());
+                        while let Some(current) = next {
+                            if let Some(mut event) = research_dialog::unlock_node(
+                                &current,
+                                &self.logic,
+                                &self.planets,
+                                &self.sector_presets,
+                                &mut self.ui.settings.settings,
+                            ) {
+                                self.fire_campaign_event(&mut event)?;
+                            }
+                            next = current.borrow().parent.map(|id| self.tech_tree.reference(id));
+                        }
+                        self.ui.research_dialog.rebuild_after_unlock(&CampaignView {
                             logic: &self.logic,
                             planets: &self.planets,
                             presets: &self.sector_presets,
                             tree: &self.tech_tree,
                             bundle: &self.ui.bundle,
-                        },
-                        Some(&outcome.used_items),
-                    );
-                    if let Some(mut event) = outcome.research {
+                        });
                         if let Some(audio) = &mut self.audio {
                             audio.play_ui("uiUnlock");
                         }
+                        let mut event = mindustry::game::event_type::ResearchEvent::new(
+                            researched.borrow().content.clone(),
+                        );
                         self.fire_campaign_event(&mut event)?;
                     }
+                    // View.spend saves the original node after synchronous unlock/research listeners.
+                    researched.save(&mut mindustry::content::runtime_context::RuntimeTechSaveContext {
+                        world: &self.logic.world,
+                        units: &self.logic.units,
+                        weathers: &self.logic.weather.definitions,
+                        planets: &self.planets.all,
+                        presets: &self.sector_presets.all,
+                        settings: &mut self.ui.settings.settings,
+                    });
+                    self.ui.research_dialog.refresh(&self.logic, &self.tech_tree, Some(&outcome.used_items));
                 }
             },
             UiAction::LaunchLoadoutCommand(command) => match command {

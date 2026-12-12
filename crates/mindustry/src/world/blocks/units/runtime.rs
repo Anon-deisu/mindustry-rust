@@ -403,16 +403,7 @@ impl UnitDefinition {
         match (self, state) {
             (Self::Factory(_), UnitState::Factory(_)) => false,
             (Self::Reconstructor(config), UnitState::Reconstructor(state)) => {
-                if state.unit.payload.payload.is_some()
-                    || (!building.enabled && building.reference != source.reference)
-                    || crate::world::Tile::relative(
-                        building.tile_x(),
-                        building.tile_y(),
-                        source.tile_x(),
-                        source.tile_y(),
-                    ) as i32
-                        == building.rotation
-                {
+                if !state.can_receive_from(building, source) {
                     return false;
                 }
                 let Some(upgrade) = config.upgrade(unit.type_ref()) else {

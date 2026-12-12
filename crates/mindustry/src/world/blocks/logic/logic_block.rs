@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/world/blocks/logic/LogicBlock.java
 use crate::{
     EntityId,
+    arc::math::Mathf,
     core::World,
     game::Rules,
     logic::{
@@ -11,7 +12,11 @@ use crate::{
         meta::{BlockGroup, env},
     },
 };
-use std::{collections::HashSet, io};
+use std::{
+    cell::OnceCell,
+    collections::{HashMap, HashSet},
+    io,
+};
 
 #[derive(Clone, Debug)]
 pub struct LogicBlock {
@@ -118,13 +123,11 @@ impl LogicBlock {
         let own = world.resolve_block(&base.block);
         let block = world.resolve_block(&other.block);
         let range = self.range + block.size as f32 * 4.0;
-        let dx = other.x - base.x;
-        let dy = other.y - base.y;
         world.building_is_valid(other)
             && (own.privileged
                 || !block.privileged
                     && other.team == base.team
-                    && dx * dx + dy * dy <= range * range)
+                    && Mathf::within(other.x, other.y, base.x, base.y, range))
             && !(own.privileged
                 && !rules.world_processor_player_link
                 && other.team == rules.default_team)
@@ -163,11 +166,35 @@ impl LogicLink {
         Self::new(self.x, self.y, self.name.clone(), self.valid)
     }
 }
+
+/// LogicBuild.optionalLink caches list positions, not Building objects.
+/// Only updateCode resets the map; updateLinks changes the entries it addresses.
+#[derive(Default)]
+pub(super) struct LogicLinkMap(OnceCell<HashMap<String, usize>>);
+
+impl LogicLinkMap {
+    pub(super) fn optional_link(&self, links: &[LogicLink], name: &str) -> Option<BuildingRef> {
+        if !name.as_bytes().last().is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        let indices = self.0.get_or_init(|| {
+            let mut indices = HashMap::new();
+            for (index, link) in links.iter().enumerate() {
+                indices.insert(link.name.clone(), index);
+            }
+            indices
+        });
+        let link = links.get(*indices.get(name)?)?;
+        if link.valid { link.last_build.clone() } else { None }
+    }
+}
+
 pub struct LogicBuild {
     pub code: String,
     pub executor: LExecutor,
     pub accumulator: f32,
     pub links: Vec<LogicLink>,
+    pub(super) link_map: LogicLinkMap,
     pub checked_duplicates: bool,
     pub ipt: i32,
     pub tag: Option<String>,
@@ -197,6 +224,7 @@ impl LogicBuild {
             ),
             accumulator: 0.0,
             links: Vec::new(),
+            link_map: LogicLinkMap::default(),
             checked_duplicates: false,
             ipt: definition.instructions_per_tick,
             tag: None,
@@ -244,9 +272,8 @@ impl LogicBuild {
             globals,
             &self.executor,
             &mut self.links,
-        )?;
-        self.apply_code(prepared);
-        Ok(())
+        );
+        self.apply_code(prepared)
     }
     pub(super) fn prepare_code(
         code: &str,
@@ -312,7 +339,11 @@ impl LogicBuild {
             team: base.team,
         })
     }
-    pub(super) fn apply_code(&mut self, prepared: PreparedLogicCode) {
+    pub(super) fn apply_code(
+        &mut self,
+        prepared: Result<PreparedLogicCode, AssembleError>,
+    ) -> Result<(), AssembleError> {
+        self.link_map = LogicLinkMap::default();
         let PreparedLogicCode {
             assembler,
             connections,
@@ -320,7 +351,7 @@ impl LogicBuild {
             old_unit,
             code,
             team,
-        } = prepared;
+        } = prepared?;
         let binds = std::mem::take(&mut self.executor.binds);
         let yielded = self.executor.yield_now;
         let processor = assembler.get_var("@this").unwrap().borrow().building();
@@ -333,6 +364,7 @@ impl LogicBuild {
         self.executor.unit.borrow_mut().setconst(old_unit);
         self.links_var = Some(links_var);
         self.code = code;
+        Ok(())
     }
     pub fn refresh_links(
         &mut self,
@@ -435,10 +467,8 @@ impl LogicBuild {
                 }
             } else {
                 output.setobj(
-                    self.links
-                        .iter()
-                        .find(|link| link.name == name && link.valid)
-                        .and_then(|link| link.last_build.clone())
+                    self.link_map
+                        .optional_link(&self.links, &name)
                         .map(LogicObject::Building),
                 );
             }
@@ -626,7 +656,9 @@ impl LogicBuild {
                     .name
                     .starts_with(LogicBlock::link_name(block))
                 {
-                    self.links[index].name = self.find_link_name(block);
+                    // readCompressed names each link before appending it. Later
+                    // entries must not reserve suffixes during saved-link repair.
+                    self.links[index].name = Self::find_link_name_in(&self.links[..index], block);
                 }
             }
         }

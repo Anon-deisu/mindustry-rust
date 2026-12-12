@@ -235,8 +235,24 @@ impl NetServer {
         message: &str,
         settings: &Settings,
         sync_world: impl FnMut(&mut Net, &mut Logic, ConnectionId) -> io::Result<()>,
-        local_message: impl FnMut(crate::net::client_commands::LocalCommandMessage),
+        mut local_message: impl FnMut(crate::net::client_commands::LocalCommandMessage),
     ) -> io::Result<bool> {
+        // Arc posts VoteSession's timer independently of incoming packets.
+        // A late ballot or cancellation can arrive before the poll loop ends.
+        if self.client_commands.currently_kicking.is_some()
+            && matches!(
+                self.client_commands.commands.parse(message).run_command,
+                Some("vote" | "votekick")
+            )
+        {
+            self.update_client_commands(net, logic, &mut local_message)?;
+            // Expiry can pass with a smaller player group and kick this sender.
+            if self.client_commands.currently_kicking.is_none()
+                && net.connections.values().any(|con| con.player == Some(player) && con.kicked)
+            {
+                return Ok(true);
+            }
+        }
         self.client_commands.execute(
             &mut self.admins,
             net,

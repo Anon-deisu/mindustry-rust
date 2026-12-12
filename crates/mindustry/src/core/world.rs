@@ -1046,7 +1046,7 @@ impl World {
             );
             if !target.enabled && target.last_disabler == Some(position) { target.enabled = true; }
         }
-        let logistics = self.logistics_removed_after_core(&reference);
+        let logistics = self.logistics_removed_after_core(&reference, combat.environment.delta);
         if let Some(logistics) = logistics {
             self.logistics.states.restore_ref(&reference, logistics);
             if self.tile_at(position).is_some_and(|tile| tile.object_ref() == original_center
@@ -1329,7 +1329,7 @@ impl World {
             );
             if !target.enabled && target.last_disabler == Some(position) { target.enabled = true; }
         }
-        let logistics = self.logistics_removed_detached_after_core(building);
+        let logistics = self.logistics_removed_detached_after_core(building, combat.environment.delta);
         if let Some(logistics) = logistics {
             self.logistics.states.restore_ref(&reference, logistics);
             if self.tile_at(position).is_some_and(|tile| tile.object_ref() == *building.tile_ref()

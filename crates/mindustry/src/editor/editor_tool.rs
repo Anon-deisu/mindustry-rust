@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/editor/EditorTool.java
-use super::{EditorTile, MapEditor, OperationType, TileOp, TileOpData};
+use super::{EditorTile, MapEditor};
 use crate::{
     content::Blocks,
     core::World,
@@ -233,6 +233,7 @@ impl EditorTool {
     }
 }
 
+// Arc Bresenham2.line(Intc2) uses strict comparisons on half-step ties.
 pub fn line_tiles(mut from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
     let (dx, dy) = ((to.0 - from.0).abs(), -(to.1 - from.1).abs());
     let (sx, sy) = (
@@ -247,11 +248,11 @@ pub fn line_tiles(mut from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
             break;
         }
         let twice = 2 * error;
-        if twice >= dy {
+        if twice > dy {
             error += dy;
             from.0 += sx;
         }
-        if twice <= dx {
+        if twice < dx {
             error += dx;
             from.1 += sy;
         }
@@ -477,20 +478,12 @@ fn fill(
                     }
                 }
                 _ => {
-                    if world.resolve_block(&editor.draw_block).save_data {
-                        let tile = world.tiles.getn(x, y);
-                        editor.add_tile_op(TileOp::get(
-                            x,
-                            y,
-                            OperationType::Data,
-                            TileOpData::get(tile.data, tile.floor_data, tile.overlay_data),
-                        ));
-                        editor.add_tile_op(TileOp::get(
-                            x,
-                            y,
-                            OperationType::DataExtra,
-                            tile.extra_data,
-                        ));
+                    let drawn_block = world.resolve_block(&editor.draw_block);
+                    let tile = world.tiles.getn(x, y);
+                    if drawn_block.save_data
+                        || (drawn_block.has_building() && world.resolve_block(&tile.block).save_data)
+                    {
+                        editor.record_tile_data(tile);
                     }
                     let drawn = editor.draw_block.clone();
                     if is_overlay {

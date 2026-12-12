@@ -116,6 +116,11 @@ impl super::Application {
         workshop_schematics: &[PathBuf],
     ) -> io::Result<()> {
         self.bindings.load(&self.ui.settings.settings)?;
+        if let Err(error) = mindustry::ui::dialogs::join_dialog::SavedServer::import_legacy(
+            &mut self.ui.settings.settings,
+        ) {
+            eprintln!("Error importing server-list: {error}");
+        }
         self.ui
             .join
             .load(&self.ui.settings.settings, &Version::current());
@@ -1275,15 +1280,11 @@ impl super::Application {
                 }
             }
             JoinCommand::Connect { ip, port } => {
-                let player = self.logic.players.player_mut(self.local_player_id);
-                player.name = Some(self.ui.join.name.clone());
-                player.color = self.ui.join.color;
                 let result = u16::try_from(port)
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
                     .and_then(|port| self.begin_native_connect(ip, port));
                 if let Err(error) = result {
-                    self.ui.join.connection_failed(error.to_string());
-                    return Err(error.into());
+                    self.native_connect_failed(error);
                 }
             }
             JoinCommand::CancelConnect => {
@@ -1750,7 +1751,12 @@ impl super::Application {
 
     fn chat_command(&mut self, command: ChatCommand) -> Result<(), Box<dyn Error>> {
         let result = match command {
-            ChatCommand::SendMessage(message) => self.submit_chat_message(&message),
+            ChatCommand::SendMessage(message) => {
+                self.fire_native_ui_event(
+                    &mut mindustry::game::event_type::ClientChatEvent::new(message.clone()),
+                )?;
+                self.submit_chat_message(&message)
+            }
             ChatCommand::PingLocation { x, y, text } => self.submit_location_ping(x, y, &text),
         };
         if let Err(error) = &result {
@@ -1923,6 +1929,10 @@ impl super::Application {
     }
 
     pub(super) fn poll_native_ui(&mut self) {
+        // LoadingFragment receives input before this frame's ping replies and timers.
+        if let Err(error) = self.poll_network_loading() {
+            self.ui.show_error_message(error.to_string());
+        }
         self.poll_mod_catalog();
         let community =
             self.ui_actions
@@ -2032,7 +2042,7 @@ impl super::Application {
                             .reconnect_ping_result(generation, result, &self.ui.bundle)
                     {
                         if let Err(error) = self.join_command(command) {
-                            self.ui.join.connection_failed(error.to_string());
+                            self.ui.show_error_message(error.to_string());
                         }
                     }
                 }

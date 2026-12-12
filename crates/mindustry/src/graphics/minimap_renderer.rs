@@ -41,6 +41,17 @@ pub struct MinimapWorld<'a> {
 pub trait MinimapMutation {
     fn tile_pre_change(&mut self, world: &World, tile: &Tile);
     fn update_tile(&mut self, world: &World, tile: &Tile, is_game: bool);
+    // TileChangeEvent runs after BlockRenderer has set the building's visibility.
+    fn tile_changed(&mut self, world: &World, tile: &Tile, center: bool, is_game: bool) {
+        self.update_tile(world, tile, is_game);
+        if world.resolve_block(&tile.block).solid && tile.y > 0 && center {
+            linked_tiles(world, tile, |other| {
+                if let Some(low) = world.tile(other.x as i32, other.y as i32 - 1) {
+                    if world.resolve_block(&low.block).is_air() { self.update_tile(world, low, is_game); }
+                }
+            });
+        }
+    }
     fn update_pixel(&mut self, tile: &Tile);
     fn update_all(&mut self, context: &MinimapWorld<'_>);
 }
@@ -170,17 +181,6 @@ impl MinimapRenderer {
         }
         self.update_pixel(tile);
     }
-    pub fn tile_changed(&mut self, world: &World, tile: &Tile, editor_shown: bool, is_game: bool) {
-        if editor_shown { return; }
-        self.update_tile(world, tile, is_game);
-        if world.resolve_block(&tile.block).solid && tile.y > 0 && is_center(world, tile) {
-            linked_tiles(world, tile, |other| {
-                if let Some(low) = world.tile(other.x as i32, other.y as i32 - 1) {
-                    if world.resolve_block(&low.block).is_air() { self.update_tile(world, low, is_game); }
-                }
-            });
-        }
-    }
     pub fn tile_pre_change(&mut self, world: &World, tile: &Tile) {
         if world.resolve_block(&tile.block).solid && tile.y > 0 {
             let low = world.tiles.getn(tile.x as i32, tile.y as i32 - 1);
@@ -217,14 +217,17 @@ impl MinimapRenderer {
 }
 
 fn is_center(world: &World, tile: &Tile) -> bool {
-    tile.build_id().is_none_or(|id| world.buildings[&id].tile == tile.pos())
+    tile.build_id().is_none_or(|id| world.buildings[&id].tile_ref() == &tile.object_ref())
 }
 fn linked_tiles(world: &World, tile: &Tile, mut each: impl FnMut(&Tile)) {
-    let center = tile.build_id().map_or(tile, |id| world.tile_at(world.buildings[&id].tile).unwrap());
-    let block = world.resolve_block(&center.block);
+    let block = world.resolve_block(&tile.block);
+    if !block.is_multiblock() {
+        each(tile);
+        return;
+    }
     for dx in 0..block.size {
         for dy in 0..block.size {
-            if let Some(other) = world.tile(center.x as i32 + dx + block.size_offset, center.y as i32 + dy + block.size_offset) {
+            if let Some(other) = world.tile(tile.x as i32 + dx + block.size_offset, tile.y as i32 + dy + block.size_offset) {
                 each(other);
             }
         }

@@ -158,6 +158,7 @@ impl ServerRuntime {
         mindustry::core::simulation_events::register_logic_block_destroyed_ghost(&simulation_events);
         mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
+        mindustry::core::simulation_events::register_logic_unlock(&simulation_events);
         mindustry::core::simulation_events::register_logic_wave(&simulation_events);
         mindustry::core::simulation_events::register_logic_game_over(&simulation_events);
         mindustry::core::campaign_capture::register(&simulation_events);

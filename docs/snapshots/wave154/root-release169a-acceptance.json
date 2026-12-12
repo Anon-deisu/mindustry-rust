@@ -1,0 +1,37 @@
+{
+  "snapshot": "ONE169a",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "accepted_utc": "2026-12-12T18:37:27.711413+00:00",
+  "display_version": "release build 160.8 (Rust port)",
+  "desktop_sha256": "86f0c1b2376161dea6ebbb82c61f2a624b84373d3117600155bf1fddd3452760",
+  "source_manifest_sha256": "2a411ce1562d0644ed99270b90e50637d076d9a74cd32b37ce5140d8e911e1bb",
+  "bundle_sha256": "67c66022c9de18b7898808a0bcb3c18b7c49a5bc2c0dec043c17c620f8e259f9",
+  "server_sha256": "5536c2727d3b9cb5628f082904ba296f4b6e45f5b3a798c80e9ca1fe73dacdd2",
+  "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE169a",
+  "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE169a-final.json",
+  "source_files_verified": 2021,
+  "changed_paths": 26,
+  "published_changed_paths": 46,
+  "builds": {
+    "check": 0,
+    "desktop": 0,
+    "server": 0
+  },
+  "evidence": [
+    {
+      "path": "target/verification/wave154/root-bundle169a-acceptance.json",
+      "sha256": "a8053c85238d53c943f35f56eeb330e1d8947699a3340ef5145665157c759852"
+    }
+  ],
+  "verified": [
+    "内置资源版首次解压后进入中文主菜单，显示 release build 160.8 (Rust port)。解压出的游戏程序与当前桌面构建一致，程序正常退出。"
+  ],
+  "scope_limits": [
+    "本次正式版只检查了内置资源版启动和主菜单，没有逐项实测 25 项改动。",
+    "战役、多人联机、编辑器和模组功能仍在移植中，尚未完成整局游玩和长期数据同步验收。"
+  ],
+  "root_visual_approval": true,
+  "root_visual_approval_scope": "内置资源版首次解压后进入中文主菜单，显示 release build 160.8 (Rust port)。解压出的游戏程序与当前桌面构建一致，程序正常退出。",
+  "delivery_authorized": true,
+  "authorization": "允许安装本次内置资源版、桌面版、服务端和对应源码包。审阅中文稿后，从 4b761b27bc8e78edc9e4155a5deb072af4cb09f2 快进更新 Anon-deisu/mindustry-rust 的 main 分支，保留用户资料、工作区源码、默认索引和本地引用。"
+}

@@ -571,8 +571,8 @@ impl SchematicTags {
             })
             .map(|control| control.hit)
     }
-    fn accept(&self, catalog: &SchematicCatalog<'_>) -> Option<TagAction> {
-        match self.page.as_ref()? {
+    fn accept(&mut self, catalog: &SchematicCatalog<'_>) -> Option<TagAction> {
+        let action = match self.page.as_ref()? {
             Page::New { schematic, text } if !text.is_empty() => {
                 Some(if catalog.tags.contains(text) {
                     TagAction::Duplicate
@@ -595,7 +595,12 @@ impl SchematicTags {
             }
             Page::Delete(tag) => Some(TagAction::Command(SchematicTagCommand::Delete(tag.clone()))),
             _ => None,
+        };
+        if matches!(action, Some(TagAction::Duplicate)) {
+            // UI.showTextInput closes after the callback even when the tag already exists.
+            self.back();
         }
+        action
     }
     pub(super) fn input(
         &mut self,

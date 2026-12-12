@@ -99,9 +99,11 @@ fn duct_router_target(
         body.proximity.len(),
     );
     for i in 0..count {
-        let other = building(world, access, source).proximity[(i + dump) % count].clone();
-        let view = transfer_refs::TransferView::new(world, access, None, None);
-        let relative = view.facing_direction(view.capture(source), view.capture(&other));
+        let router = building(world, access, source);
+        let other = router.proximity[(i + dump) % count].clone();
+        let target = building(world, access, &other);
+        // DuctRouter.target uses relativeTo(Building), including multiblock centers.
+        let relative = crate::world::Tile::relative_float(router.x, router.y, target.x, target.y) as i32;
         let sort_item = match state_refs::state(world, access, source, None, None).unwrap() {
             LogisticsState::DuctRouter(state) => state.sort_item.clone(),
             LogisticsState::StackRouter(state) => state.router.sort_item.clone(),
@@ -110,7 +112,7 @@ fn duct_router_target(
         let accepted = !(sort_item.is_some()
             && (Some(item) == sort_item.as_ref()) != (relative == rotation))
             && relative != (rotation + 2) % 4
-            && building(world, access, &other).team == team
+            && target.team == team
             && transfer_refs::accept_item_ref(
                 world, access, frame, &other, source, item, None, None,
             );
@@ -1168,9 +1170,15 @@ pub fn directional_unloader(
         return Ok(());
     }
     let body = building(world, access, source);
-    let (rotation, team) = (body.rotation, body.team);
-    let front = nearby(world, access, source, rotation);
-    let back = nearby(world, access, source, (rotation + 2) % 4);
+    let team = body.team;
+    // Building.front() and back() use the same anchor stride on both axes.
+    let step = world.resolve_block(&body.block).size / 2 + 1;
+    let dir = crate::arc::math::geom::Geometry::d4(body.rotation);
+    let (dx, dy) = (dir.x * step, dir.y * step);
+    let front = world.tile(body.tile_x() + dx, body.tile_y() + dy)
+        .and_then(|tile| tile.build.clone());
+    let back = world.tile(body.tile_x() - dx, body.tile_y() - dy)
+        .and_then(|tile| tile.build.clone());
     if let (Some(front), Some(back)) = (front, back) {
         if building(world, access, &back).items.is_some()
             && building(world, access, &front).team == team

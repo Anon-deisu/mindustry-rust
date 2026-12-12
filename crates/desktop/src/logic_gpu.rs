@@ -1,16 +1,20 @@
 // Source: core/src/mindustry/world/blocks/logic/LogicDisplay.java
 // Source: core/src/mindustry/world/blocks/logic/TileableLogicDisplay.java
+// Source: core/src/mindustry/ctype/UnlockableContent.java
+// Source: core/src/mindustry/type/SectorPreset.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/SpriteBatch.java
 // Source: core/src/mindustry/world/blocks/logic/CanvasBlock.java
 // Source: core/src/mindustry/world/blocks/power/LightBlock.java
 use super::{Region, RegionIdentity, Renderer, Texture, rect, upload};
 use glow::HasContext;
 use mindustry::{
     EntityId,
-    arc::graphics::Color,
+    arc::{graphics::Color, math::Mathf},
+    ctype::ContentType,
     core::World,
     graphics::{
         Layer,
-        draw::{BlendMode, DrawList, FontKind, RegionSource},
+        draw::{BlendMode, DrawList, FontKind, Primitive, RegionSource, TextureRegion},
     },
     world::blocks::logic::{
         logic_display::{DisplayImage, DisplayRenderOp, LogicDisplayBuffer},
@@ -171,9 +175,55 @@ impl Renderer {
         Ok(())
     }
 
+    // The packed ID is an ordinal, looked up when the display consumes the command.
+    fn display_content_icon(
+        &self,
+        world: &World,
+        units: &mindustry::entities::UnitWorld,
+        kind: ContentType,
+        id: i16,
+    ) -> Option<TextureRegion> {
+        let index = id as usize;
+        let full_icon = match kind {
+            ContentType::Item => &world.items.get(index)?.full_icon,
+            ContentType::Block => &world.blocks.get(index)?.full_icon,
+            ContentType::Liquid => &world.liquids.get(index)?.full_icon,
+            ContentType::Status => &units.status_effects.get(index)?.full_icon,
+            ContentType::Unit => &units.unit_types.get(&id)?.full_icon,
+            ContentType::Team => &world.team_entries.resolve(&world.team_entries.current(id)?).full_icon,
+            // These definitions live outside World and UnitWorld. Follow their atlas load order.
+            ContentType::Sector => {
+                let name = world.processors.registry.name(kind, id)?;
+                let region = format!("sector-{name}");
+                return Some(if self.has_region(&region) {
+                    RegionSource::region(self, &region)
+                } else {
+                    self.icon_region("terrain")
+                });
+            }
+            ContentType::Weather | ContentType::Planet => {
+                let name = world.processors.registry.name(kind, id)?;
+                let type_name = kind.name();
+                let region = [
+                    format!("{type_name}-{name}-full"),
+                    format!("{name}-full"),
+                    name.into(),
+                    format!("{type_name}-{name}"),
+                ]
+                .into_iter()
+                .find(|name| self.has_region(name))
+                .unwrap_or_else(|| format!("{name}1"));
+                return Some(RegionSource::region(self, &region));
+            }
+            _ => return None,
+        };
+        Some(full_icon.as_ref().unwrap().clone())
+    }
+
     fn render_display_operations(
         &mut self,
         world: &World,
+        units: &mindustry::entities::UnitWorld,
         key: BufferKey,
         operations: Vec<DisplayRenderOp>,
         image_keys: &HashMap<i32, BufferKey>,
@@ -206,65 +256,48 @@ impl Renderer {
                     color,
                     transform,
                 } => {
-                    if let DisplayImage::Content { kind, id } = source
-                        && kind == mindustry::ctype::ContentType::Team as u8
-                    {
-                        if let Some(reference) = world.team_entries.current(id as i16) {
-                            let icon = world.team_entries.resolve(&reference).full_icon.as_ref().unwrap();
-                            let native = icon.native.as_ref().unwrap();
-                            let [u, v, u2, v2] = native.uv;
-                            let (cos, sin) = (mindustry::arc::math::Mathf::cos_deg(rotation), mindustry::arc::math::Mathf::sin_deg(rotation));
-                            let (w, h) = (size / 2.0, size * icon.height / icon.width / 2.0);
-                            let mut vertices = Vec::with_capacity(24);
-                            for ([x, y], [u, v]) in [([-w, -h], [u, v2]), ([w, -h], [u2, v2]), ([w, h], [u2, v]), ([-w, h], [u, v])] {
-                                vertices.extend_from_slice(&[position[0] + x * cos - y * sin, position[1] + x * sin + y * cos, color.to_float_bits(), u, v, Color::CLEAR.to_float_bits()]);
-                            }
-                            let mut list = DrawList::new();
-                            list.push(mindustry::graphics::draw::Primitive::RawTextureVertices { texture: native.texture.clone(), vertices });
-                            apply_outer(&mut list, transform.as_ref());
-                            self.render_commands_to_fbo(viewport, &list)?;
-                        }
-                        continue;
-                    }
-                    let name = match source {
+                    let icon = match source {
                         DisplayImage::Display(index) => {
                             let source = image_keys.get(&index).copied();
                             source.filter(|source_key| {
                                 *source_key != key && self.logic_gpu.buffers.contains_key(source_key)
-                            }).map(BufferKey::region_name)
-                        },
+                            }).map(|source_key| RegionSource::region(self, &source_key.region_name()))
+                        }
                         DisplayImage::Content { kind, id } => {
-                            mindustry::ctype::ContentType::from_ordinal(kind).and_then(|kind| {
-                                world.processors.registry.name(kind, id as i16).map(|name| {
-                                    let type_name = kind.name();
-                                    [
-                                        format!("{type_name}-{name}-full"),
-                                        format!("{name}-full"),
-                                        format!("{type_name}-{name}"),
-                                        name.into(),
-                                    ]
-                                    .into_iter()
-                                    .find(|name| self.has_region(name))
-                                    .unwrap_or_else(|| "error".into())
-                                })
-                            })
+                            self.display_content_icon(world, units, kind, id as i16)
                         }
                     };
-                    if let Some(name) = name {
-                        let metadata = RegionSource::region(self, &name);
-                        let mut list = DrawList::new();
-                        list.color = color;
-                        list.sprite(
-                            name,
-                            position[0],
-                            position[1],
-                            size,
-                            size * metadata.height / metadata.width,
-                            rotation,
-                        );
-                        apply_outer(&mut list, transform.as_ref());
-                        self.render_commands_to_fbo(viewport, &list)?;
+                    let Some(icon) = icon else { continue };
+                    let native = icon.native.unwrap();
+                    let [u, v, u2, v2] = native.uv;
+                    // Draw.rect centers the region; SpriteBatch rotates around that center.
+                    let height = size / (icon.width / icon.height);
+                    let (ox, oy) = (size / 2.0, height / 2.0);
+                    let (x, y) = (position[0] - ox, position[1] - oy);
+                    let points = if Mathf::zero(rotation) {
+                        [[x, y], [x, y + height], [x + size, y + height], [x + size, y]]
+                    } else {
+                        let (cos, sin) = (Mathf::cos_deg(rotation), Mathf::sin_deg(rotation));
+                        let point = |fx: f32, fy: f32| [
+                            cos * fx - sin * fy + (x + ox),
+                            sin * fx + cos * fy + (y + oy),
+                        ];
+                        let a = point(-ox, -oy);
+                        let b = point(-ox, height - oy);
+                        let c = point(size - ox, height - oy);
+                        [a, b, c, [a[0] + (c[0] - b[0]), c[1] - (b[1] - a[1])]]
+                    };
+                    let mut vertices = Vec::with_capacity(24);
+                    let uv = [[u, v2], [u, v], [u2, v], [u2, v2]];
+                    for ([x, y], [u, v]) in points.into_iter().zip(uv) {
+                        vertices.extend_from_slice(&[
+                            x, y, color.to_float_bits(), u, v, Color::CLEAR.to_float_bits(),
+                        ]);
                     }
+                    let mut list = DrawList::new();
+                    list.push(Primitive::RawTextureVertices { texture: native.texture, vertices });
+                    apply_outer(&mut list, transform.as_ref());
+                    self.render_commands_to_fbo(viewport, &list)?;
                 }
                 DisplayRenderOp::Glyph {
                     character,

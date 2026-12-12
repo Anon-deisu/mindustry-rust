@@ -457,6 +457,7 @@ impl Application {
         mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
         mindustry::core::simulation_events::register_logic_play(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
+        mindustry::core::simulation_events::register_logic_unlock(&simulation_events);
         mindustry::core::simulation_events::register_logic_wave(&simulation_events);
         mindustry::core::simulation_events::register_logic_game_over(&simulation_events);
         mindustry::core::campaign_capture::register(&simulation_events);
@@ -960,6 +961,7 @@ impl Application {
         }
         loading.stage_settings("uiicons", &mut self.ui.settings.settings).await?;
         renderer.load_content_icons(&self.config.assets)?;
+        self.ui.chat.set_icons(renderer.content_icons());
         renderer.prepare_icons(&["warning", "cancel", "adminSmall", "download", "upload", "units"])?;
         renderer.prepare_effect_regions()?;
         renderer.prepare_large_icons(
@@ -1069,7 +1071,12 @@ impl Application {
             Some(event) => self.input_performance_overlay(event),
             None => self.performance_overlay.captures_pointer(self.input.pointer),
         };
+        let config_release = button == MouseButton::Left && state == ElementState::Released
+            && self.input_controller.as_desktop().is_some() && self.ui.config.has_touch_focus();
         if overlay_handled || owned_release {
+            if config_release {
+                self.ui.config.cancel_touch_focus();
+            }
             if state == ElementState::Pressed {
                 self.performance_overlay_buttons.insert(button);
             }
@@ -1102,6 +1109,11 @@ impl Application {
         self.button_native_tooltips(state, button);
         if let Some(event) = event {
             self.ui_input_unhandled(event, event_loop);
+        }
+        // A higher scene actor can consume the up. Its hit cannot click the
+        // config button that accepted the down, but releases that focus too.
+        if config_release && self.ui.config.has_touch_focus() {
+            self.ui.config.cancel_touch_focus();
         }
         if let Some(key) = mouse_key(button) {
             if let Err(error) = self.native_command_pointer_button(state, key, scene_handled) {
@@ -1682,7 +1694,13 @@ impl Application {
                 continue;
             }
             if let Some(audio) = &mut self.audio {
-                audio.play_ui("uiButton");
+                // Arc volume sliders fire ChangeEvent on drag and release, without a button click.
+                let desktop_volume_change = !self.input_controller.is_mobile()
+                    && matches!(&action, UiAction::SettingsChanged(change)
+                        if matches!(change.name.as_str(), "musicvol" | "sfxvol" | "ambientvol"));
+                if !desktop_volume_change {
+                    audio.play_ui("uiButton");
+                }
             }
             let action = match self.handle_native_ui_action(action) {
                 Ok(Some(action)) => action,
@@ -2263,7 +2281,6 @@ impl Application {
             Ok(())
         })?;
         let minimap_has_mouse = self.native_minimap_has_mouse();
-        let camera = &self.camera;
         let cursor = self
             .camera
             .world_point(self.input.pointer, size.width, size.height);
@@ -2283,30 +2300,6 @@ impl Application {
                 settings: &mut self.ui.settings.settings,
                 unlocked_event: |key| self.unlock_events.push(key),
             };
-            self.ui.config.update(
-                delta,
-                &self.logic.world,
-                &unlock,
-                &mindustry::ui::fragments::block_config_fragment::BuildingConfigContext {
-                    units: &self.logic.units,
-                    game: &self.logic.state,
-                    visibility: &visibility,
-                    advanced_launch_pad_unlocked: advanced,
-                    planet: self.logic.state.get_planet(),
-                    sun: mindustry::content::Planets::SUN,
-                },
-                self.ui_scale,
-                [
-                    self.ui.menu.platform.margin_left,
-                    self.ui.menu.platform.margin_bottom,
-                ],
-                |x, y| {
-                    [
-                        (x - camera.x) * camera.scale + size.width as f32 * 0.5,
-                        (y - camera.y) * camera.scale + size.height as f32 * 0.5,
-                    ]
-                },
-            );
             let core = self
                 .logic
                 .players
@@ -2711,6 +2704,7 @@ impl Application {
         self.update_native_ui();
         self.sync_native_modal_pause()?;
         self.update_native_console();
+        self.update_native_chat();
         self.sync_native_text_focus();
         if self.native_text_focus() {
             self.ui_input(UiInput::TextField(
@@ -3227,6 +3221,35 @@ impl Application {
         }
         PerfCounter::Render.end_part();
         PerfCounter::Ui.begin_part();
+        // Scene.act follows Renderer.draw. Camera.project still uses the matrix
+        // that drew the world, even after restoring shake and Pixelator position.
+        if self.input_controller.as_desktop().is_some() && self.logic.state.is_game() && self.ui.config.visible {
+            let visibility = visibility(&self.logic);
+            let unlock = mindustry::ctype::RuntimeUnlockContext {
+                state: &self.logic.state,
+                network_client: self.logic.network_client,
+                settings: &mut self.ui.settings.settings,
+                unlocked_event: |key| self.unlock_events.push(key),
+            };
+            self.ui.config.update(
+                delta, &self.logic.world, &unlock,
+                &mindustry::ui::fragments::block_config_fragment::BuildingConfigContext {
+                    units: &self.logic.units,
+                    game: &self.logic.state,
+                    visibility: &visibility,
+                    advanced_launch_pad_unlocked: advanced_launch_unlocked(&self.logic),
+                    planet: self.logic.state.get_planet(),
+                    sun: mindustry::content::Planets::SUN,
+                },
+                self.ui_scale,
+                [self.ui.menu.platform.margin_left, self.ui.menu.platform.margin_bottom],
+                |x, y| [
+                    ((x - world_view.x) / world_view.width + 0.5) * size.width as f32,
+                    ((y - world_view.y) / world_view.height + 0.5) * size.height as f32,
+                ],
+            );
+            self.ui.config.sync_pointer(self.input.pointer);
+        }
         let planet_presented = self.draw_context_ui(delta * 60.0);
         PerfCounter::Ui.end_part();
         let planet_presented = planet_presented?;
@@ -3591,6 +3614,9 @@ impl Application {
                 self.cancel_mobile_input();
                 self.cancel_performance_overlay_pointer();
                 self.cancel_plan_config_pointer();
+                if self.input_controller.as_desktop().is_some() {
+                    self.ui.config.cancel_touch_focus();
+                }
                 self.ui.cancel_menu_pointer();
                 self.leave_native_tooltips();
                 if self.native_text_focus() {

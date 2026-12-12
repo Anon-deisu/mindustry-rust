@@ -1,0 +1,44 @@
+{
+  "published_baseline": "ONE167a",
+  "build_baseline": "ONE168a",
+  "direct_changed_paths": 26,
+  "published_changed_paths": 46,
+  "source_lineage_sha256": "3d89062fd60eeacc6112437e19e8f69f4f14eb45ec6794e7a89fb06a0a81b29f",
+  "display_version": "release build 160.8 (Rust port)",
+  "game_version": {
+    "kind": "official",
+    "modifier": "release",
+    "number": 8,
+    "build": 160,
+    "revision": 8,
+    "distribution_label": "Rust port"
+  },
+  "network_build": 160,
+  "version_projection_sha256": "057ee4f23ed30981d0a7ae217774ca0c51706ce7de8315f013eb2e9f7e4d1c37",
+  "bundle_acceptance_sha256": "a8053c85238d53c943f35f56eeb330e1d8947699a3340ef5145665157c759852",
+  "snapshot": "ONE169a",
+  "executable_sha256": "67c66022c9de18b7898808a0bcb3c18b7c49a5bc2c0dec043c17c620f8e259f9",
+  "executable_bytes": 76018688,
+  "embedded_archive_sha256": "98291b7cfe23b673d66c5bbe545369538ecfdb5d787c97c2dc3d1cf8db4ee3d7",
+  "embedded_files_read_back": 2926,
+  "desktop_sha256": "86f0c1b2376161dea6ebbb82c61f2a624b84373d3117600155bf1fddd3452760",
+  "server_sha256": "5536c2727d3b9cb5628f082904ba296f4b6e45f5b3a798c80e9ca1fe73dacdd2",
+  "source_manifest_sha256": "2a411ce1562d0644ed99270b90e50637d076d9a74cd32b37ce5140d8e911e1bb",
+  "source_files": 2021,
+  "wrapper_build_evidence_sha256": "87f366ac3aeec1ed11057052297da1b5b4e557e070844c0473d679ae76996cec",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "executable": "Mindustry-Bundled.exe",
+  "source_archive_sha256": "18c3c984babb5c52ca84cef35fd96262a90e1c99b3eafbb2bfe81529938df0fe",
+  "source_archive_bytes": 6642494,
+  "source_archive_entries_readback": 2083,
+  "acceptance_sha256": "bb9d1f4340b8a7ad617450eb4846184af272e48e1119c61fd90d995186135e41",
+  "acceptance": "target/verification/wave154/root-release169a-acceptance.json",
+  "verified": [
+    "内置资源版首次解压后进入中文主菜单，显示 release build 160.8 (Rust port)。解压出的游戏程序与当前桌面构建一致，程序正常退出。"
+  ],
+  "scope_limits": [
+    "本次正式版只检查了内置资源版启动和主菜单，没有逐项实测 25 项改动。",
+    "战役、多人联机、编辑器和模组功能仍在移植中，尚未完成整局游玩和长期数据同步验收。"
+  ],
+  "release_notes_sha256": "f36c3785da41d9245f74418345f3d1eeb54f7de3e6f806376fcc1647c8dd3efb"
+}

@@ -420,6 +420,54 @@ impl MapEditor {
         false
     }
 
+    pub(super) fn record_tile_data(&mut self, tile: &Tile) {
+        let (x, y) = (tile.x as i32, tile.y as i32);
+        let data = TileOpData::get(tile.data, tile.floor_data, tile.overlay_data);
+        self.add_tile_op(TileOp::get(x, y, OperationType::Data, data));
+        self.add_tile_op(TileOp::get(x, y, OperationType::DataExtra, tile.extra_data));
+    }
+
+    // Java's Tile.setBlock clears occupied neighbors through EditorTile.setBlock.
+    // Record those cells before the center so undo removes the footprint first
+    // and redo places the new block last, at its original center.
+    fn record_covered_blocks(
+        &mut self,
+        world: &World,
+        x: i32,
+        y: i32,
+        access: &UnitCombatAccess<'_>,
+    ) {
+        // has_overlap admits an existing multiblock only for same-size replacement.
+        // Its proxies share the old building recorded by the center setter.
+        if world.resolve_block(&world.tiles.getn(x, y).block).is_multiblock() {
+            return;
+        }
+        let block = world.resolve_block(&self.draw_block);
+        let offset = -(block.size - 1) / 2;
+        for dx in 0..block.size {
+            for dy in 0..block.size {
+                let (wx, wy) = (x + offset + dx, y + offset + dy);
+                let tile = world.tiles.getn(wx, wy);
+                let previous = world.resolve_block(&tile.block);
+                if previous.is_air() {
+                    continue;
+                }
+                // Detaching a building in World clears tile.data, including cliff masks.
+                if block.has_building() && previous.save_data {
+                    self.record_tile_data(tile);
+                }
+                if (wx, wy) != (x, y) {
+                    let building = tile.build.as_ref().map(|reference| {
+                        world.resolve_building_ref(access.world, reference, None)
+                    });
+                    EditorTile::record_block(
+                        self, &tile.object_ref(), previous.id(), building,
+                    );
+                }
+            }
+        }
+    }
+
     /// Paints with the selected block. The content-specific `placeEnded` callback
     /// receives the same tile/rotation when a block has saveConfig enabled.
     pub fn draw_blocks(
@@ -451,6 +499,7 @@ impl MapEditor {
             x = x.clamp((block.size - 1) / 2, world.width() - block.size / 2 - 1);
             y = y.clamp((block.size - 1) / 2, world.height() - block.size / 2 - 1);
             if !self.has_overlap(world, x, y) {
+                self.record_covered_blocks(world, x, y, access);
                 let reference = self.draw_block.clone();
                 EditorTile::set_block(
                     self, world, x, y, reference, team, rotation, false, combat, access, frame,
@@ -483,13 +532,7 @@ impl MapEditor {
                     || world.resolve_block(&tile.overlay).save_data
                     || world.resolve_block(&tile.block).save_data;
                 if record_data {
-                    self.add_tile_op(TileOp::get(wx, wy, OperationType::Data, old_data));
-                    self.add_tile_op(TileOp::get(
-                        wx,
-                        wy,
-                        OperationType::DataExtra,
-                        old_extra_data,
-                    ));
+                    self.record_tile_data(tile);
                 }
                 let before = self.ops();
                 let mut changed = false;

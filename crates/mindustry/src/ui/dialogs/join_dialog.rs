@@ -5,10 +5,11 @@ use crate::{
         graphics::Color,
         scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
         settings::{SettingValue, Settings},
-        util::strings::strip_colors,
+        util::strings::{parse_long, strip_colors},
     },
     core::Version,
     graphics::draw::{DrawList, FontKind, align},
+    io::data::Reads,
     net::{Host, host::HostRef, server_group::ServerGroup},
     ui::{
         Bundle, Styles, UiInput,
@@ -22,34 +23,55 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedServer {
     pub ip: String,
+    // Arc Json omits fields equal to the Server() prototype, including port 0.
+    #[serde(default, skip_serializing_if = "SavedServer::zero_port")]
     pub port: i32,
 }
 impl SavedServer {
-    pub fn parse(text: &str) -> Self {
-        let ipv6 = text.matches(':').count() > 1;
-        let parts = if ipv6 {
-            text.strip_prefix('[')
-                .and_then(|address| address.split_once("]:"))
-        } else {
-            text.rsplit_once(':').filter(|(_, port)| !port.is_empty())
+    fn zero_port(port: &i32) -> bool {
+        *port == 0
+    }
+
+    // LegacyIO.readServers uses DataInputStream's modified UTF and signed ints.
+    // Desktop reloads "servers" on each show, so persist before retiring the old key.
+    pub fn import_legacy(settings: &mut Settings) -> std::io::Result<()> {
+        let Some(bytes) = settings.get_bytes("server-list") else {
+            return Ok(());
         };
-        match parts {
-            Some((ip, port)) => match port.parse() {
-                Ok(port) => Self {
-                    ip: ip.into(),
-                    port,
-                },
-                // Upstream setIP keeps the complete user text on a malformed port.
-                Err(_) => Self {
-                    ip: text.into(),
-                    port: 6567,
-                },
-            },
-            None => Self {
-                ip: text.into(),
-                port: 6567,
-            },
+        let mut input = Reads::new(bytes);
+        let count = input.read_i32()?;
+        let mut servers = Vec::new();
+        if count > 0 {
+            input.read_utf()?; // Serialized type name.
+            for _ in 0..count {
+                servers.push(Self { ip: input.read_utf()?, port: input.read_i32()? });
+            }
         }
+        settings.put_json("servers", &servers)?;
+        settings.remove("server-list");
+        Ok(())
+    }
+
+    pub fn parse(text: &str) -> Self {
+        let parts = if text.matches(':').count() > 1 {
+            // Server.setIP takes substring(1, indexOf("]:")) for an IPv6 endpoint.
+            text.split_once("]:").and_then(|(prefix, port)| {
+                let mut host = prefix.chars();
+                host.next()?;
+                Some((host.as_str(), port))
+            })
+        } else {
+            text.rsplit_once(':')
+        };
+        // Java Integer.parseInt accepts Character.digit and signed decimal ints.
+        // The wider parser keeps every i32, including MIN, distinct from bad input.
+        if let Some((ip, suffix)) = parts
+            && let Ok(port) = i32::try_from(parse_long(suffix, i64::MIN))
+        {
+            return Self { ip: ip.into(), port };
+        }
+        // Missing or malformed ports keep the complete text, including a trailing colon.
+        Self { ip: text.into(), port: 6567 }
     }
     pub fn display_ip(&self) -> String {
         if self.port == 6567 {
@@ -121,7 +143,7 @@ struct CommunityGroup {
     hosts: Vec<HostRef>,
 }
 enum Popup {
-    Address { index: Option<usize>, value: String },
+    Address { index: Option<usize> },
     Delete(usize),
     Info(String),
 }
@@ -245,8 +267,7 @@ impl JoinDialog {
     }
     fn prepare_text(&mut self, bundle: &Bundle, metrics: &impl TextMetrics) {
         let name_bounds = self.name_field();
-        let address_bounds = self.frame.center(320.0, 54.0);
-        let search_bounds = self.rows().0.into_iter()
+        let search_bounds = self.rows(metrics).0.into_iter()
             .find(|row| matches!(row.kind, RowKind::Search)).map(|row| row.bounds);
         if self.popup.is_none() {
             let name = self.name_editor.get_or_insert_with(|| {
@@ -262,16 +283,13 @@ impl JoinDialog {
                 search.message_text = Some(bundle.resolve("@search").to_owned());
             }
         }
-        if let Some(Popup::Address { value, .. }) = &self.popup {
-            let address = self.address_editor.get_or_insert_with(|| {
-                let mut editor = TextField::new(value, metrics);
-                editor.max_length = 100;
-                editor.set_cursor_position(value.encode_utf16().count());
-                editor
-            });
-            address.set_bounds(address_bounds, metrics);
-        } else {
-            self.address_editor = None;
+        if matches!(self.popup, Some(Popup::Address { .. })) {
+            let s = self.frame.scale;
+            let label = metrics.width(bundle.resolve("@joingame.ip"), FontKind::Default, s) + 5.0 * s;
+            let mut bounds = self.frame.center(320.0 + label / s, 54.0);
+            bounds.x += label;
+            bounds.width -= label;
+            self.address_editor.as_mut().unwrap().set_bounds(bounds, metrics);
         }
         let active = self.shown && !self.connecting;
         for (id, editor) in [(1, &mut self.name_editor), (15, &mut self.search_editor), (22, &mut self.address_editor)] {
@@ -316,10 +334,8 @@ impl JoinDialog {
                         .join(" ").to_lowercase();
                 }
                 22 => {
-                    let Some(Popup::Address { value, .. }) = &mut self.popup else { unreachable!() };
-                    *value = text;
-                    self.address_draft = value.clone();
-                    commands.push(JoinCommand::AddressDraft(value.clone()));
+                    self.address_draft = text.clone();
+                    commands.push(JoinCommand::AddressDraft(text));
                 }
                 _ => unreachable!(),
             }
@@ -342,7 +358,6 @@ impl JoinDialog {
     pub fn load(&mut self, settings: &Settings, version: &Version) {
         self.name = settings.get_string_or("name", "").into();
         self.name_editor = None;
-        self.address_editor = None;
         self.color = Color::rgba8888(settings.get_int_or("color-0", -1) as u32);
         self.version = version.clone();
         self.steam = version.is_steam;
@@ -517,21 +532,16 @@ impl JoinDialog {
         }
     }
     /// Source Timer.schedule(1, 1): probe once per second until a real reply.
-    pub fn reconnect(&mut self) -> Vec<JoinCommand> {
-        if self
-            .last_address
-            .as_ref()
-            .is_none_or(|address| address.ip.is_empty())
-        {
-            return Vec::new();
+    pub fn reconnect(&mut self) -> bool {
+        if self.last_address.as_ref().is_none_or(|address| address.ip.is_empty()) {
+            return false;
         }
         self.reconnect_generation += 1;
         self.reconnect_elapsed = 0.0;
         self.reconnecting = true;
         self.connecting = true;
-        self.shown = true;
         self.error = None;
-        Vec::new()
+        true
     }
     pub fn update(&mut self, delta_ticks: f32) -> Vec<JoinCommand> {
         if !self.reconnecting {
@@ -570,6 +580,11 @@ impl JoinDialog {
         self.reconnecting = false;
         self.reconnect_generation += 1;
         self.reconnect_elapsed = 0.0;
+    }
+    pub fn begin_connecting(&mut self) {
+        self.cancel_reconnect_timer();
+        self.connecting = true;
+        self.error = None;
     }
     /// Hide Join/add on the successful client socket callback and again on
     /// world-load completion, as JoinDialog.connect/NetClient.finishConnecting do.
@@ -651,7 +666,12 @@ impl JoinDialog {
             .into_iter()
             .any(|text| strip_colors(&text.to_lowercase()).contains(&self.search))
     }
-    fn rows(&self) -> (Vec<Row>, f32) {
+    // The address wraps in the space left by the five controls. Keep the
+    // remote row's content height below the tallest header in each column group.
+    fn address_width(&self) -> f32 {
+        self.target_width() - (6.0 + 10.0 + 5.0 * 34.0) * self.frame.scale
+    }
+    fn rows(&self, metrics: &impl TextMetrics) -> (Vec<Row>, f32) {
         let p = self.pane();
         let s = self.frame.scale;
         let mut y = p.y + p.height + self.scroll;
@@ -695,16 +715,26 @@ impl JoinDialog {
                         ),
                     });
                 }
+                let mut height = 206.0 * s;
                 for index in 0..count {
                     if index % columns == 0 {
-                        y -= 212.0 * s;
+                        if section == 1 {
+                            let header = self.remote[index..(index + columns).min(count)]
+                                .iter()
+                                .map(|server| metrics.wrapped_height(
+                                    &server.address.display_ip(), FontKind::Outline, s, self.address_width(),
+                                ))
+                                .fold(36.0 * s, f32::max);
+                            height = 170.0 * s + header;
+                        }
+                        y -= height + 6.0 * s;
                     }
                     rows.push(Row {
                         bounds: Bounds::new(
                             p.x + (index % columns) as f32 * width,
                             y,
                             width - 6.0 * s,
-                            206.0 * s,
+                            height,
                         ),
                         kind: if section == 0 {
                             RowKind::Local(index)
@@ -760,18 +790,35 @@ impl JoinDialog {
     fn search_button(field: Bounds) -> Bounds {
         Bounds::new(field.x + field.width, field.y, field.height, field.height)
     }
-    fn buttons(&self) -> Vec<(usize, Bounds, bool)> {
+    // The add dialog owns one TextField. Editing sets its display text, while
+    // Add reuses the live draft, selection and caret left by the last close.
+    fn open_address(&mut self, index: Option<usize>, metrics: &impl TextMetrics) {
+        let editor = self.address_editor.get_or_insert_with(|| {
+            let mut field = TextField::new(&self.address_draft, metrics);
+            field.max_length = 100;
+            field
+        });
+        if let Some(index) = index {
+            editor.set_text(&self.remote[index].address.display_ip(), metrics);
+        }
+        self.popup = Some(Popup::Address { index });
+    }
+    fn can_save_address(&self) -> bool {
+        !self.address_editor.as_ref().unwrap().text_utf16().is_empty() && !self.network_active
+    }
+    fn address_button(&self, ok: bool) -> Bounds {
+        let s = self.frame.scale;
+        let offset = if ok { 4.0 } else { -144.0 };
+        Bounds::new(self.frame.width / 2.0 + offset * s, 8.0 * s, 140.0 * s, 60.0 * s)
+    }
+    fn buttons(&self, metrics: &impl TextMetrics) -> Vec<(usize, Bounds, bool)> {
         if let Some(popup) = &self.popup {
             return match popup {
                 Popup::Info(_) => vec![(20, self.frame.footer(0, 1), true)],
-                Popup::Address { value, .. } => vec![
-                    (20, self.frame.footer(0, 2), true),
-                    (
-                        21,
-                        self.frame.footer(1, 2),
-                        !value.is_empty() && !self.network_active,
-                    ),
-                    (22, self.frame.center(320.0, 54.0), true),
+                Popup::Address { .. } => vec![
+                    (20, self.address_button(false), true),
+                    (21, self.address_button(true), self.can_save_address()),
+                    (22, self.address_editor.as_ref().unwrap().bounds, true),
                 ],
                 Popup::Delete(_) => vec![
                     (20, self.frame.footer(0, 2), true),
@@ -780,7 +827,7 @@ impl JoinDialog {
             };
         }
         if self.connecting {
-            return vec![(5, self.frame.footer(0, 1), true)];
+            return Vec::new();
         }
         let mut buttons = vec![
             (0, self.frame.footer(0, 2), true),
@@ -793,7 +840,7 @@ impl JoinDialog {
         }
         let p = self.pane();
         let s = self.frame.scale;
-        for row in self.rows().0 {
+        for row in self.rows(metrics).0 {
             let b = row.bounds;
             if b.y + b.height <= p.y || b.y >= p.y + p.height {
                 continue;
@@ -907,10 +954,6 @@ impl JoinDialog {
         version: Option<i32>,
         bundle: &Bundle,
     ) -> Vec<JoinCommand> {
-        if self.name.trim().is_empty() {
-            self.popup = Some(Popup::Info(bundle.resolve("@noname").into()));
-            return Vec::new();
-        }
         if let Some(version) = version.filter(|version| {
             *version != self.version.build && *version != -1 && self.version.build != -1
         }) {
@@ -929,9 +972,6 @@ impl JoinDialog {
             )));
             return Vec::new();
         }
-        self.last_address = Some(address.clone());
-        self.connecting = true;
-        self.error = None;
         vec![JoinCommand::Connect {
             ip: address.ip,
             port: address.port,
@@ -950,11 +990,18 @@ impl JoinDialog {
     pub fn connect_to(&mut self, ip: String, port: i32, bundle: &Bundle) -> Vec<JoinCommand> {
         self.connect(SavedServer { ip, port }, None, bundle)
     }
-    fn accept_popup(&mut self) -> Vec<JoinCommand> {
+    fn accept_popup(&mut self, metrics: &impl TextMetrics) -> Vec<JoinCommand> {
         let popup = self.popup.take().unwrap();
+        let mut commands = Vec::new();
         match popup {
-            Popup::Address { index, value } => {
+            Popup::Address { index } => {
+                let value = self.address_editor.as_ref().unwrap().text().unwrap();
                 let address = SavedServer::parse(&value);
+                // Programmatic setText does not emit the user's changed callback.
+                if self.address_draft != value {
+                    self.address_draft = value.clone();
+                    commands.push(JoinCommand::AddressDraft(value));
+                }
                 match index {
                     Some(index) => {
                         let server = &mut self.remote[index];
@@ -971,24 +1018,18 @@ impl JoinDialog {
             }
             Popup::Info(_) => return Vec::new(),
         }
-        self.save_remote(false)
+        // Editing a wrapped address or removing a row can shorten the scroll pane.
+        self.scroll = self.scroll.min((self.rows(metrics).1 - self.pane().height).max(0.0));
+        commands.extend(self.save_remote(false));
+        commands
     }
-    fn activate(&mut self, id: usize, bundle: &Bundle) -> Vec<JoinCommand> {
+    fn activate(&mut self, id: usize, bundle: &Bundle, metrics: &impl TextMetrics) -> Vec<JoinCommand> {
         match id {
             0 => self.shown = false,
             1 | 15 => self.focused = id,
             2 => return vec![JoinCommand::ChooseColor],
-            3 => {
-                self.popup = Some(Popup::Address {
-                    index: None,
-                    value: self.address_draft.clone(),
-                })
-            }
+            3 => self.open_address(None, metrics),
             4 => return self.refresh_local(),
-            5 => {
-                self.cancel_reconnect_timer();
-                return vec![JoinCommand::CancelConnect];
-            }
             6 => self.popup = Some(Popup::Info("@join.info".into())),
             10..=12 => {
                 let section = id - 10;
@@ -1014,7 +1055,7 @@ impl JoinDialog {
             }
             16 => return vec![self.refresh_community()],
             20 => self.popup = None,
-            21 => return self.accept_popup(),
+            21 => return self.accept_popup(metrics),
             22 => {}
             1000..=99_999 => {
                 let index = (id - 1000) / 8;
@@ -1036,12 +1077,7 @@ impl JoinDialog {
                         return self.save_remote(true);
                     }
                     3 => return vec![self.refresh_server(index)],
-                    4 => {
-                        self.popup = Some(Popup::Address {
-                            index: Some(index),
-                            value: self.remote[index].address.display_ip(),
-                        })
-                    }
+                    4 => self.open_address(Some(index), metrics),
                     5 => self.popup = Some(Popup::Delete(index)),
                     _ => unreachable!(),
                 }
@@ -1095,14 +1131,14 @@ impl JoinDialog {
             self.frame.pointer = [*x, *y];
         }
         if matches!(event, UiInput::PointerDown) && self.popup.is_none() && !self.connecting {
-            if let Some(id @ (1 | 15)) = self.frame.hits(self.buttons()) {
+            if let Some(id @ (1 | 15)) = self.frame.hits(self.buttons(metrics)) {
                 self.focused = id;
             }
         }
         self.prepare_text(bundle, metrics);
         let enter = matches!(event, UiInput::KeyEnter | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }));
         let field_pointer = !matches!(event, UiInput::PointerDown)
-            || matches!(self.frame.hits(self.buttons()), Some(1 | 15 | 22));
+            || matches!(self.frame.hits(self.buttons(metrics)), Some(1 | 15 | 22));
         if !enter && !matches!(event, UiInput::KeyEscape) && field_pointer {
             let (handled, commands) = self.input_text(&event, metrics);
             if handled {
@@ -1112,16 +1148,15 @@ impl JoinDialog {
         }
         let mut commands = Vec::new();
         match event {
-            UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons()),
+            UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons(metrics)),
             UiInput::PointerUp => {
                 let pressed = self.frame.pressed.take();
-                if let Some(id) = self.frame.hits(self.buttons()).filter(|id| Some(*id) == pressed) {
-                    commands = self.activate(id, bundle);
+                if let Some(id) = self.frame.hits(self.buttons(metrics)).filter(|id| Some(*id) == pressed) {
+                    commands = self.activate(id, bundle, metrics);
                 }
             }
             UiInput::KeyEscape => {
                 if self.connecting {
-                    self.cancel_reconnect_timer();
                     commands.push(JoinCommand::CancelConnect);
                 } else if self.popup.take().is_none() {
                     self.shown = false;
@@ -1129,17 +1164,17 @@ impl JoinDialog {
             }
             UiInput::KeyF5 if self.popup.is_none() && !self.connecting => commands = self.refresh(),
             _ if enter && !self.connecting => {
-                if matches!(&self.popup, Some(Popup::Address { value, .. }) if !value.is_empty() && !self.network_active)
+                if matches!(&self.popup, Some(Popup::Address { .. }) if self.can_save_address())
                     || matches!(self.popup, Some(Popup::Delete(_)))
                 {
-                    commands = self.accept_popup();
+                    commands = self.accept_popup(metrics);
                 } else if self.focused == 15 && self.community_enabled && self.popup.is_none() {
                     commands.push(self.refresh_community());
                 }
             }
             UiInput::Scroll { amount } if self.popup.is_none() => {
                 self.scroll = (self.scroll + amount * 48.0 * self.frame.scale)
-                    .clamp(0.0, (self.rows().1 - self.pane().height).max(0.0));
+                    .clamp(0.0, (self.rows(metrics).1 - self.pane().height).max(0.0));
             }
             _ => {}
         }
@@ -1250,32 +1285,29 @@ impl JoinDialog {
     pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl TextMetrics) {
         self.prepare_text(bundle, metrics);
         let title = match &self.popup {
-            Some(Popup::Address { index: Some(_), .. }) => "@server.edit",
-            Some(Popup::Address { index: None, .. }) => "@server.add",
+            Some(Popup::Address { index: Some(_) }) => "@server.edit",
+            Some(Popup::Address { index: None }) => "@server.add",
             _ => "@joingame",
         };
         self.frame.background(list, bundle, styles, title);
         if let Some(popup) = &self.popup {
             match popup {
-                Popup::Address { value, .. } => {
-                    self.address_editor.as_mut().unwrap().draw(list, metrics, 1.0);
+                Popup::Address { .. } => {
+                    let s = self.frame.scale;
+                    let editor = self.address_editor.as_mut().unwrap();
+                    let bounds = editor.bounds;
+                    list.color = WHITE;
+                    list.text(
+                        bundle.resolve("@joingame.ip"),
+                        [bounds.x - 5.0 * s, bounds.y + bounds.height / 2.0],
+                        s, 0.0, align::RIGHT, FontKind::Default,
+                    );
+                    editor.draw(list, metrics, 1.0);
                     self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        20,
-                        self.frame.footer(0, 2),
-                        "@cancel",
-                        true,
+                        list, bundle, styles, 20, self.address_button(false), "@cancel", true,
                     );
                     self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        21,
-                        self.frame.footer(1, 2),
-                        "@ok",
-                        !value.is_empty() && !self.network_active,
+                        list, bundle, styles, 21, self.address_button(true), "@ok", self.can_save_address(),
                     );
                 }
                 Popup::Delete(_) => {
@@ -1321,29 +1353,6 @@ impl JoinDialog {
             list.reset();
             return;
         }
-        if self.connecting {
-            self.frame.label(
-                list,
-                bundle,
-                if self.reconnecting {
-                    "@reconnecting"
-                } else {
-                    "@connecting"
-                },
-                self.frame.center(400.0, 100.0),
-            );
-            self.frame.button(
-                list,
-                bundle,
-                styles,
-                5,
-                self.frame.footer(0, 1),
-                "@cancel",
-                true,
-            );
-            list.reset();
-            return;
-        }
         let name = self.name_field();
         let s = self.frame.scale;
         self.frame.label(
@@ -1358,7 +1367,7 @@ impl JoinDialog {
         list.rect(color.x, color.y, color.width, color.height);
         let p = self.pane();
         list.push_clip(p.rect());
-        for row in self.rows().0 {
+        for row in self.rows(metrics).0 {
             let b = row.bounds;
             match row.kind {
                 RowKind::Section(section) => {
@@ -1472,34 +1481,23 @@ impl JoinDialog {
                 }
                 RowKind::Remote(index) => {
                     let remote = &self.remote[index];
-                    let body = Bounds::new(b.x, b.y, b.width, b.height - 36.0 * s);
+                    let body = Bounds::new(b.x, b.y, b.width, 170.0 * s);
                     if remote.pending_ping.is_some() {
                         self.frame.label(list, bundle, "@server.refreshing", body);
-                    } else if let Some(error) = &remote.error {
-                        self.frame.label(list, bundle, error, body);
-                    } else if let Some(host) = &remote.host {
+                    } else if let Some(host) = remote.host.as_ref().filter(|_| remote.error.is_none()) {
                         self.draw_host(list, bundle, &host.borrow(), body, 0.0);
                     } else {
                         self.frame.label(list, bundle, "@host.invalid", body);
                     }
+                    let header = Bounds::new(b.x, b.y + body.height, b.width, b.height - body.height);
                     list.color = rgba(0x454545ff);
-                    list.rect(b.x, b.y + b.height - 36.0 * s, b.width, 36.0 * s);
-                    list.color = WHITE;
-                    list.push_clip([
-                        b.x,
-                        b.y + b.height - 36.0 * s,
-                        b.width - 170.0 * s,
-                        36.0 * s,
-                    ]);
-                    list.text(
+                    list.rect(header.x, header.y, header.width, header.height);
+                    list.color = rgba(0xffd37fff);
+                    list.text_wrapped(
                         remote.address.display_ip(),
-                        [b.x + 8.0 * s, b.y + b.height - 18.0 * s],
-                        s,
-                        0.0,
-                        align::LEFT,
-                        FontKind::Default,
+                        [header.x + 10.0 * s, header.y + header.height / 2.0],
+                        self.address_width(), s, align::LEFT, FontKind::Outline,
                     );
-                    list.pop_clip();
                     for (op, icon) in ["upOpen", "downOpen", "refresh", "pencil", "trash"]
                         .into_iter()
                         .enumerate()

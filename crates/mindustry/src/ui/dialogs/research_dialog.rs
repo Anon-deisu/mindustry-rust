@@ -1,20 +1,20 @@
 // Source: core/src/mindustry/ui/dialogs/ResearchDialog.java
 use crate::{
     ContentId,
-    arc::{graphics::Color, events::EventListener, settings::{SettingValue, Settings}},
+    arc::{
+        events::EventListener, graphics::Color, settings::Settings,
+        structs::{JavaHash, ObjectMap},
+    },
     content::{
         ContentRegistry, Planets, SectorPresets,
-        tech_tree::{TechNodeId, TechNodeSaveContext, TechTree},
+        tech_tree::{TechNodeId, TechNodeRef, TechTree},
     },
     core::{Logic, World, simulation_events::SimulationEvents},
     ctype::{ContentType, ContentValue, RuntimeUnlockContext, UnlockableContent},
     entities::{UnitWorld, application_tasks::ApplicationTask},
-    game::{
-        ObjectiveContext,
-        event_type::{ResearchEvent, UnlockEvent},
-    },
+    game::{ObjectiveContext, event_type::UnlockEvent},
     graphics::draw::{DrawList, FontKind, align},
-    type_::{ItemSeq, Sector, SectorId},
+    type_::{ItemSeq, Sector, SectorId, SectorRef},
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, WHITE, lerp_color, rgba},
@@ -105,7 +105,7 @@ impl CampaignView<'_> {
             self.live_core(),
         )
     }
-    pub fn research_inventory(&self, root: TechNodeId) -> Vec<(SectorId, ItemSeq)> {
+    fn research_inventory(&self, root: TechNodeId) -> ResearchInventory {
         let node_planet = self.tree.get(root).planet;
         let mut roots: Vec<_> = self
             .planets
@@ -117,22 +117,24 @@ impl CampaignView<'_> {
         if roots.is_empty() {
             roots.push(&self.planets.all[Planets::SERPULO as usize]);
         }
-        roots
-            .into_iter()
-            .flat_map(|planet| planet.sectors.iter().map(crate::type_::SectorRef::borrow))
-            .filter(|sector| {
-                sector.has_base(&self.logic.state)
-                    && !sector.is_frozen(&self.logic.state, self.logic.network_client)
-            })
-            .map(|sector| (sector.key, self.sector_items(&sector)))
-            .collect()
-    }
-    pub fn research_items(&self, root: TechNodeId) -> ItemSeq {
-        let mut result = ItemSeq::new(self.logic.world.items.len());
-        for (_, inventory) in self.research_inventory(root) {
-            inventory.each(&self.logic.world.items, |item, amount| result.add(self.logic.world.items.resolve(&item).id(), amount.max(0)));
+        let logic = self.logic;
+        let live_core = research_core(logic)
+            .and_then(|core| logic.world.resolve_building_ref(&logic.units, core, None).items.as_ref());
+        let mut cache = ObjectMap::new();
+        let mut total = ItemSeq::new(logic.world.items.len());
+        for planet in roots {
+            for reference in &planet.sectors {
+                let sector = reference.borrow();
+                if sector.has_base(&logic.state) && !sector.is_frozen(&logic.state, logic.network_client) {
+                    let items = sector.items(&logic.state, logic.network_client, &logic.world.items, live_core);
+                    items.each(&logic.world.items, |item, amount| {
+                        total.add(logic.world.items.resolve(&item).id(), amount.max(0));
+                    });
+                    cache.put(reference.clone(), items);
+                }
+            }
         }
-        result
+        ResearchInventory { cache, total }
     }
     pub fn node_unlocked(&self, node: TechNodeId) -> bool {
         let content = self.tree.get(node).content.clone();
@@ -209,37 +211,97 @@ pub enum ResearchCommand {
     Closed,
 }
 pub struct ResearchOutcome {
-    pub unlocks: Vec<UnlockEvent>,
-    pub research: Option<ResearchEvent>,
+    pub complete: bool,
     pub used_items: Vec<bool>,
 }
 
-struct ResearchSaveContext<'a> {
-    view: CampaignView<'a>,
-    settings: &'a mut Settings,
+/// Publish each unlock before reading the next parent. Listeners may change the tree.
+pub fn unlock_node(
+    node: &TechNodeRef,
+    logic: &Logic,
+    planets: &Planets,
+    presets: &SectorPresets,
+    settings: &mut Settings,
+) -> Option<UnlockEvent> {
+    let content = campaign_content(
+        &logic.world,
+        &logic.units,
+        &logic.weather.definitions,
+        planets,
+        presets,
+        &node.borrow().content,
+    );
+    let mut event = None;
+    content.unlock(&mut RuntimeUnlockContext {
+        state: &logic.state,
+        network_client: logic.network_client,
+        settings,
+        unlocked_event: |content| event = Some(UnlockEvent::new(content)),
+    });
+    event
 }
-impl TechNodeSaveContext for ResearchSaveContext<'_> {
-    fn save_content_name(&self, content: &ContentValue) -> &str {
-        &self.view.content(content).name
-    }
-    fn save_item_name(&self, item: ContentId) -> &str {
-        &self.view.logic.world.items[item as usize].name
-    }
-    fn save_setting_int(&self, key: &str) -> Option<i32> {
-        Some(self.settings.get_int_or(key, 0))
-    }
-    fn save_set_setting_int(&mut self, key: &str, value: i32) {
-        self.settings.put(key, SettingValue::Int(value));
+
+// Sector.items and Sector.addItems both use rules.defaultTeam, not the local player.
+fn research_core(logic: &Logic) -> Option<&crate::world::BuildingRef> {
+    logic.state.teams.get(logic.state.rules.borrow().default_team)?.core()
+}
+
+impl JavaHash for SectorRef {
+    fn java_hash_code(&self) -> i32 { self.allocation_id() as i32 }
+}
+
+// ResearchDialog.rebuildItems retains both balances until the tree is opened or switched.
+struct ResearchInventory {
+    cache: ObjectMap<SectorRef, ItemSeq>,
+    total: ItemSeq,
+}
+impl ResearchInventory {
+    fn remove(
+        &mut self,
+        item: ContentId,
+        amount: i32,
+        current: Option<&SectorRef>,
+        mut withdraw: impl FnMut(&SectorRef, i32) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let local = current.and_then(|sector| self.cache.get(sector)).map_or(0, |seq| seq.get(item));
+        let percentage = amount as f64 / (self.total.get(item) - local).max(1) as f64;
+        let mut remaining = amount;
+        // Arc table order matters when rounding up exhausts the remainder before the last sector.
+        let mut entries = self.cache.entries();
+        while remaining > 0 && entries.has_next() {
+            let entry = entries.next_entry_mut();
+            if Some(entry.key) == current {
+                continue;
+            }
+            let seq = entry.value.unwrap();
+            let available = seq.get(item);
+            if available <= 0 {
+                continue;
+            }
+            let take = remaining.min(available).min((percentage * available as f64).ceil() as i32);
+            withdraw(entry.key, take)?;
+            seq.remove(item, take);
+            remaining -= take;
+        }
+        if let Some(sector) = current.filter(|_| remaining > 0) {
+            if let Some(seq) = self.cache.get_mut(sector) {
+                let take = seq.get(item).min(remaining);
+                withdraw(sector, take)?;
+                seq.remove(item, take);
+            }
+        }
+        self.total.remove(item, amount);
+        Ok(())
     }
 }
 
 /// Executes the original proportional withdrawal against canonical sectors and the live core.
-/// Callers publish the returned events after this operation succeeds.
 pub fn spend(
+    dialog: &mut ResearchDialog,
     node_id: TechNodeId,
-    tree: &mut TechTree,
+    tree: &TechTree,
     logic: &mut Logic,
-    planets: &mut Planets,
+    planets: &Planets,
     presets: &SectorPresets,
     settings: &mut Settings,
     registry: &ContentRegistry,
@@ -261,144 +323,59 @@ pub fn spend(
             "Research is not available for this node",
         ));
     }
-    let root = tree.get(node_id).root_node.unwrap_or(node_id);
-    let mut cache = view.research_inventory(root);
-    let mut total = view.research_items(root);
-    let current = logic
-        .state
-        .is_campaign()
-        .then_some(logic.state.rules.borrow().sector)
-        .flatten();
-    let core_reference = logic
-        .state
-        .teams
-        .get(logic.player_team)
-        .and_then(|team| team.core())
-        .cloned();
-    let core_capacity = core_reference.as_ref().map(|reference| {
-        let state = logic
-            .world
-            .logistics
-            .states
-            .get_ref(reference)
-            .or_else(|| {
-                logic
-                    .world
-                    .building_ref_parts(&logic.units)
-                    .find_payload(reference)
-                    .and_then(|payload| payload.logistics.as_deref())
-            })
-            .expect("Registered core retains its canonical storage state");
-        match state {
-            crate::world::blocks::distribution::runtime::LogisticsState::Core(core) => {
-                core.storage_capacity
-            }
-            _ => unreachable!("Registered core has canonical CoreBuild storage state"),
-        }
+    let inventory = dialog.inventory.as_mut().unwrap();
+    let current = logic.state.rules.borrow().sector
+        .map(|key| planets.all[key.planet as usize].sector_ref(key.id));
+    let core = research_core(logic).map(|reference| {
+        let capacity = crate::game::sector_info::core_storage_capacity(&logic.world, &logic.units, reference);
+        (reference.clone(), capacity)
     });
     let mut used_items = vec![false; logic.world.items.len()];
     let requirements = tree.get(node_id).requirements.clone();
     for (index, requirement) in requirements.iter().enumerate() {
         let item_reference = requirement.borrow().item.as_ref().unwrap().clone();
         let item_id = logic.world.items.resolve(&item_reference).id();
-        let used = (requirement.amount() - tree.get(node_id).finished_requirements.get(index).unwrap().amount())
-            .min(total.get(item_id))
-            .max(0);
-        let current_amount = cache
-            .iter()
-            .find(|(key, _)| Some(*key) == current)
-            .map_or(0, |(_, items)| items.get(item_id));
-        let percentage = used as f64 / (total.get(item_id) - current_amount).max(1) as f64;
-        let mut remaining = used;
-        // Source visits inactive sectors first and the active sector last.
-        for active in [false, true] {
-            for (key, inventory) in &mut cache {
-                if remaining == 0 || (Some(*key) == current) != active {
-                    continue;
-                }
-                let available = inventory.get(item_id);
-                if available <= 0 {
-                    continue;
-                }
-                let take = remaining.min(available).min(if active {
-                    remaining
-                } else {
-                    (percentage * available as f64).ceil() as i32
-                });
-                let planet = &mut planets.all[key.planet as usize];
-                let mut sector_borrow = planet.sectors[key.id as usize].borrow_mut();
-                let sector = &mut *sector_borrow;
-                let live = core_reference
-                    .as_ref()
-                    .map(|reference| {
-                        crate::world::building_ref::BuildingRefPartsMut {
-                            buildings: &mut logic.world.buildings,
-                            retired_buildings: &mut logic.world.retired_buildings,
-                            payloads: &mut logic.world.payloads.states,
-                            units: &mut logic.units.units,
-                            block_units: &mut logic.units.block_units,
-                            retired_units: &mut logic.units.retired_units,
-                        }.resolve(reference, None)
-                    })
-                    .and_then(|core| core.items.as_mut())
-                    .map(|items| (items, core_capacity.unwrap()));
-                sector.remove_item(
-                    &item_reference,
-                    take,
-                    &logic.state,
-                    logic.network_client,
-                    live,
-                    &planet.unlockable.mappable.name,
-                    settings,
-                    registry,
-                    &logic.world.blocks,
-                    &logic.world.items,
-                )?;
-                inventory.remove(item_id, take);
-                remaining -= take;
-                tree.get(node_id).finished_requirements.get(index).unwrap().borrow_mut().amount += take;
-            }
+        let finished = tree.get(node_id).finished_requirements.get(index).unwrap();
+        let used = (requirement.amount() - finished.amount()).min(inventory.total.get(item_id)).max(0);
+        if used == 0 {
+            continue;
         }
-        total.remove(item_id, used);
-        used_items[item_id as usize] |= used > 0;
+        inventory.remove(item_id, used, current.as_ref(), |sector, take| {
+            let planet = &planets.all[sector.key().planet as usize];
+            let live = core.as_ref().filter(|_| Some(sector) == current.as_ref())
+                .and_then(|(reference, capacity)| {
+                    crate::world::building_ref::BuildingRefPartsMut {
+                        buildings: &mut logic.world.buildings,
+                        retired_buildings: &mut logic.world.retired_buildings,
+                        payloads: &mut logic.world.payloads.states,
+                        units: &mut logic.units.units,
+                        block_units: &mut logic.units.block_units,
+                        retired_units: &mut logic.units.retired_units,
+                    }.resolve(reference, None).items.as_mut().map(|items| (items, *capacity))
+                });
+            sector.borrow_mut().remove_item(
+                &item_reference,
+                take,
+                &logic.state,
+                logic.network_client,
+                live,
+                &planet.unlockable.mappable.name,
+                settings,
+                registry,
+                &logic.world.blocks,
+                &logic.world.items,
+            )
+        })?;
+        finished.borrow_mut().amount += used;
+        used_items[item_id as usize] = true;
     }
-    let content_value = tree.get(node_id).content.clone();
     let complete = tree
         .get(node_id)
         .requirements
         .iter()
         .zip(&tree.get(node_id).finished_requirements)
         .all(|(required, finished)| finished.amount() >= required.amount());
-    let mut unlocks = Vec::new();
-    if complete {
-        let mut node = Some(node_id);
-        while let Some(id) = node {
-            let content = campaign_content(
-                &logic.world,
-                &logic.units,
-                &logic.weather.definitions,
-                planets,
-                presets,
-                &tree.get(id).content,
-            );
-            content.unlock(&mut RuntimeUnlockContext {
-                state: &logic.state,
-                network_client: logic.network_client,
-                settings,
-                unlocked_event: |content| unlocks.push(UnlockEvent::new(content)),
-            });
-            node = tree.get(id).parent;
-        }
-    }
-    tree.reference(node_id).save(&mut ResearchSaveContext {
-        view: CampaignView { logic, planets, presets, tree, bundle },
-        settings,
-    });
-    Ok(ResearchOutcome {
-        unlocks,
-        research: complete.then_some(ResearchEvent::new(content_value)),
-        used_items,
-    })
+    Ok(ResearchOutcome { complete, used_items })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -429,6 +406,7 @@ pub struct ResearchDialog {
     pub pan: [f32; 2],
     pub select_tree: bool,
     pub item_display: crate::ui::items_display::ItemsDisplay,
+    inventory: Option<ResearchInventory>,
     item_header: Bounds,
     preferred_root: Option<TechNodeId>,
     pending_requirements: Option<(TechNodeId, Vec<i32>)>,
@@ -460,6 +438,7 @@ impl Default for ResearchDialog {
             pan: [0.0, -200.0],
             select_tree: false,
             item_display: Default::default(),
+            inventory: None,
             item_header: Bounds::default(),
             preferred_root: None,
             pending_requirements: None,
@@ -496,10 +475,13 @@ impl ResearchDialog {
     pub fn apply_pending_unlock(&mut self, view: &CampaignView<'_>) {
         if self.rebuild_ready.replace(false) {
             self.needs_rebuild.set(false);
-            self.hover_node = None;
-            self.reveal_mobile_info = None;
-            self.rebuild_tree(view);
+            self.rebuild_after_unlock(view);
         }
+    }
+    pub fn rebuild_after_unlock(&mut self, view: &CampaignView<'_>) {
+        self.hover_node = None;
+        self.reveal_mobile_info = None;
+        self.rebuild_tree(view);
     }
     pub fn update(&mut self, delta_seconds: f32) {
         if self.shown {
@@ -536,29 +518,32 @@ impl ResearchDialog {
         // shown() switches trees without resetting View pan/scale; only selector clicks reset them.
         self.pending_requirements = None;
         self.requirement_shine = None;
-        self.last_node = Some(root);
-        self.refresh(view, None);
+        self.switch_tree(view, root);
     }
-    pub fn refresh(&mut self, view: &CampaignView<'_>, shine: Option<&[bool]>) {
+    fn switch_tree(&mut self, view: &CampaignView<'_>, root: TechNodeId) {
+        self.last_node = Some(root);
+        self.inventory = Some(view.research_inventory(root));
+        self.rebuild_tree(view);
+        self.refresh(view.logic, view.tree, None);
+    }
+    pub fn refresh(&mut self, logic: &Logic, tree: &TechTree, shine: Option<&[bool]>) {
         self.requirement_shine = self.pending_requirements.take().and_then(|(id, before)| {
             // The existing command handler refreshes after spending. Compare actual canonical
             // stack progress, not item flags: duplicate item requirements can spend differently.
             (shine.is_some() && self.hover_node == Some(id)).then(|| {
-                let node = view.tree.get(id);
+                let node = tree.get(id);
                 let flags = before.iter().enumerate().map(|(index, amount)| {
                     node.finished_requirements.get(index).unwrap().amount() > *amount
                 }).collect();
                 (id, flags, 0.0)
             })
         });
-        let root = self.last_node.unwrap();
-        let items = view.research_items(root);
+        let items = &self.inventory.as_ref().unwrap().total;
         self.item_display.rebuild(
-            &view.logic.world.items,
-            (!view.logic.network_client).then_some(&items),
+            &logic.world.items,
+            (!logic.network_client).then_some(items),
             shine,
         );
-        self.rebuild_tree(view);
     }
     fn rebuild_tree(&mut self, view: &CampaignView<'_>) {
         let root = *self.last_node.get_or_insert(view.tree.roots[0]);
@@ -914,13 +899,12 @@ impl ResearchDialog {
                             if self.last_node == Some(id) {
                                 return None;
                             }
-                            self.last_node = Some(id);
                             self.select_tree = false;
                             self.hover_node = None;
                             self.pan = [0.0, -200.0];
                             self.zoom = 1.0;
                             self.mobile_pans.clear();
-                            self.refresh(view, None);
+                            self.switch_tree(view, id);
                         }
                         Some(Hit::Info(id)) => {
                             return Some(ResearchCommand::ContentInfo(view.tree.get(id).content.clone()));

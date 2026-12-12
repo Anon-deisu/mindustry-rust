@@ -1015,7 +1015,7 @@ impl Ui {
         self.database.resize(width, height, scale);
         self.about.resize(width, height, scale);
         self.custom.resize(width, height, scale);
-        self.editor.resize(width, height, scale);
+        self.editor.resize(width, height, scale, self.menu.platform.mobile);
         self.editor_maps.resize(width, height, scale);
         self.wave_info.resize(width, height, scale);
         self.logic_dialog.resize(width, height, scale);
@@ -1774,10 +1774,11 @@ impl Ui {
         actions.extend(commands.into_iter().map(UiAction::ChatCommand));
         actions
     }
-    pub fn draw_chat(&mut self, list: &mut DrawList, metrics: &impl element::TextMetrics) {
+    pub fn draw_chat(&mut self, list: &mut DrawList, metrics: &impl element::TextMetrics, delta_ticks: f32) {
         list.z = crate::graphics::Layer::MAX + 1.0;
         if self.hud.shown() {
-            self.chat.draw(list, &self.bundle, &self.styles, metrics);
+            self.chat.opacity = self.settings.settings.get_int("chatopacity") as f32 / 100.0;
+            self.chat.draw(list, &self.bundle, &self.styles, metrics, delta_ticks);
         }
     }
     pub fn update_menus(&mut self, network_active: bool, client: bool, in_game: bool) {

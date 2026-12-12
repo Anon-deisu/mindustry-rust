@@ -3,8 +3,9 @@
 // Source: core/src/mindustry/world/blocks/logic/MessageBlock.java
 // Source: core/src/mindustry/world/blocks/logic/LogicDisplay.java
 use super::{
-    CanvasBlock, CanvasBuild, LogicBlock, LogicBuild, LogicDisplay, LogicDisplayBuild, MemoryBlock,
-    MemoryBuild, MessageBlock, MessageBuild, TileableLogicDisplay, TileableLogicDisplayBuild,
+    CanvasBlock, CanvasBuild, LogicBlock, LogicBuild, LogicDisplay, LogicDisplayBuild, LogicLink,
+    MemoryBlock, MemoryBuild, MessageBlock, MessageBuild, TileableLogicDisplay,
+    TileableLogicDisplayBuild, logic_block::LogicLinkMap,
 };
 use crate::{
     ContentId, EntityId,
@@ -560,7 +561,18 @@ impl LogicRuntime {
             let LogicDefinition::Processor(definition) = &*definition else { unreachable!() };
             processor.refresh_links(definition, base, world, units, &frame.state.rules.borrow());
             (
-                ProcessorView::from_processor(building_reference.clone(), &processor, definition, world.resolve_block(&base.block).privileged),
+                ProcessorView {
+                    reference: building_reference.clone(),
+                    vars: processor.executor.vars.clone(),
+                    links: processor.executor.links.clone(),
+                    logic_links: &processor.links,
+                    link_map: &processor.link_map,
+                    max_instruction_rate: if world.resolve_block(&base.block).privileged {
+                        definition.max_instructions_per_tick
+                    } else {
+                        definition.instructions_per_tick
+                    },
+                },
                 definition.max_instruction_scale,
             )
         };
@@ -614,37 +626,15 @@ impl LogicRuntime {
         result
     }
 }
-pub struct ProcessorView {
+pub struct ProcessorView<'a> {
     pub reference: BuildingRef,
     pub vars: Vec<VarRef>,
     pub links: Vec<Option<BuildingRef>>,
-    pub named_links: HashMap<String, BuildingRef>,
+    logic_links: &'a [LogicLink],
+    link_map: &'a LogicLinkMap,
     pub max_instruction_rate: i32,
 }
-impl ProcessorView {
-    fn from_processor(
-        reference: BuildingRef,
-        processor: &LogicBuild,
-        definition: &LogicBlock,
-        privileged: bool,
-    ) -> Self {
-        Self {
-            reference,
-            vars: processor.executor.vars.clone(),
-            links: processor.executor.links.clone(),
-            named_links: processor
-                .links
-                .iter()
-                .filter(|l| l.valid)
-                .filter_map(|l| l.last_build.clone().map(|reference| (l.name.clone(), reference)))
-                .collect(),
-            max_instruction_rate: if privileged {
-                definition.max_instructions_per_tick
-            } else {
-                definition.instructions_per_tick
-            },
-        }
-    }
+impl ProcessorView<'_> {
     fn read(&self, position: &LVar, output: &mut LVar) {
         if let Some(LogicObject::String(name)) = position.obj() {
             let name = String::from_utf16_lossy(name);
@@ -654,9 +644,8 @@ impl ProcessorView {
                 }
             } else {
                 output.setobj(
-                    self.named_links
-                        .get(name.as_str())
-                        .cloned()
+                    self.link_map
+                        .optional_link(self.logic_links, &name)
                         .map(LogicObject::Building),
                 );
             }
@@ -691,7 +680,7 @@ pub struct WorldLogicHost<'a, 'frame, 'services> {
     pub frame: &'a mut UnitFrameContext<'frame, 'services>,
     pub runtime: &'a mut LogicRuntime,
     pub globals: &'a GlobalVars,
-    pub current: Option<ProcessorView>,
+    pub current: Option<ProcessorView<'a>>,
 }
 impl LogicHost for WorldLogicHost<'_, '_, '_> {
     fn cutscene(&mut self, action: crate::logic::CutsceneAction, params: &[VarRef; 4]) {

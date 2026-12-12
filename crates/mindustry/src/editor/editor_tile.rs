@@ -6,7 +6,7 @@ use crate::{
     core::runtime_context::UnitFrameContext,
     ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess},
-    world::BlockKind,
+    world::{BlockKind, Building, TileRef},
 };
 
 /// Editor-specific setters operating on the shared world tile arena. EditorTile
@@ -181,6 +181,24 @@ impl EditorTile {
         }
         let center =
             building.map_or_else(|| tile_ref.clone(), |building| building.tile_ref().clone());
+        Self::record_block(editor, &center, world.resolve_block(previous).id(), building);
+        editor.invalidations.invalidate_linked_ref(world, &center);
+        world.set_block_editor_on_tile(tile_ref, block, team, rotation, combat, access, frame)?;
+        if let Some(reference) = world.resolve_tile(tile_ref).build.clone() {
+            world
+                .resolve_building_ref_mut(access.world, &reference, None)
+                .was_visible = true;
+        }
+        editor.invalidations.invalidate_linked_ref(world, tile_ref);
+        Ok(())
+    }
+
+    pub(super) fn record_block(
+        editor: &mut MapEditor,
+        center: &TileRef,
+        previous: crate::ContentId,
+        building: Option<&Building>,
+    ) {
         if let Some(building) = building {
             editor.add_tile_op(TileOp::get(
                 center.x(),
@@ -199,17 +217,8 @@ impl EditorTile {
             center.x(),
             center.y(),
             OperationType::Block,
-            world.resolve_block(previous).id() as i32,
+            previous as i32,
         ));
-        editor.invalidations.invalidate_linked_ref(world, &center);
-        world.set_block_editor_on_tile(tile_ref, block, team, rotation, combat, access, frame)?;
-        if let Some(reference) = world.resolve_tile(tile_ref).build.clone() {
-            world
-                .resolve_building_ref_mut(access.world, &reference, None)
-                .was_visible = true;
-        }
-        editor.invalidations.invalidate_linked_ref(world, tile_ref);
-        Ok(())
     }
 
     pub fn set_team(

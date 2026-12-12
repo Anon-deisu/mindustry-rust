@@ -497,7 +497,7 @@ fn configure_compressed(
                 unreachable!()
             };
             processor.links = links;
-            processor.apply_code(prepared?);
+            processor.apply_code(prepared)?;
         }
         // LogicBuild.readCompressed ignores malformed input, including the
         // partial links read before an IOException. Assembly errors above remain

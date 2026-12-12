@@ -359,7 +359,7 @@ impl FogControl {
         }
     }
     /// Runs the source queues against the canonical world and entity stores.
-    /// Returns newly discovered buildings for shadow/minimap/cache invalidation.
+    /// BuildingComp.updateFogVisibility notifies the renderer before the next building.
     pub fn update_world(
         &mut self,
         world: &mut crate::core::World,
@@ -368,7 +368,8 @@ impl FogControl {
         now_ms: i64,
         player_team: Option<TeamId>,
         mut render_event: impl FnMut(FogEvent),
-    ) -> Vec<crate::EntityId> {
+        mut on_visible: impl FnMut(&crate::core::World, &crate::world::Building),
+    ) {
         use crate::world::meta::BlockFlag;
         let campaign = state.is_campaign();
         let current_buildings = current_building_events(world);
@@ -441,7 +442,6 @@ impl FogControl {
             .map(|unit| (unit.id, unit.team))
             .collect();
 
-        let mut discovered = Vec::new();
         if let Some(viewer) = player_team {
             let ids = world.building_group.copy();
             let mut indices = Vec::new();
@@ -450,12 +450,14 @@ impl FogControl {
                 let id = ids[index];
                 let build = &world.buildings[&id];
                 if !build.was_visible
-                    && !self.building_in_fog(build, viewer, world, &state.rules.borrow(), campaign)
+                    && !world.defense.in_fog_to(build, viewer).unwrap_or_else(|| {
+                        self.building_in_fog(build, viewer, world, &state.rules.borrow(), campaign)
+                    })
                 {
                     let build = world.buildings.get_mut(&id).unwrap();
                     build.visible_flags |= 1i64.wrapping_shl(u32::from(viewer));
                     build.was_visible = true;
-                    discovered.push(id);
+                    on_visible(world, &world.buildings[&id]);
                 }
             }
         }
@@ -510,7 +512,6 @@ impl FogControl {
         if state.rules.borrow().static_fog {
             self.update_static();
         }
-        discovered
     }
     pub fn building_in_fog(
         &self,

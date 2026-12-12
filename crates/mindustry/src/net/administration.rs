@@ -156,12 +156,7 @@ impl Administration {
         for pattern in settings.get_json::<Vec<String>>("banned-names", Vec::new) {
             match name_ban::compile(&pattern) {
                 Ok(_) => result.banned_names.push(pattern),
-                // Administration.load skips malformed entries individually. An
-                // unsupported Java feature is not evidence of a bad saved rule.
-                Err(error) if error.kind() == io::ErrorKind::InvalidInput => continue,
-                Err(error) => {
-                    return Err(io::Error::new(error.kind(), format!("banned-names {pattern:?}: {error}")));
-                }
+                Err(error) => eprintln!("Skipping banned-names rule {pattern:?}: {error}"),
             }
         }
         Ok(result)

@@ -90,6 +90,21 @@ impl LogisticsRuntime {
     }
 }
 
+/// ConsumePower.requestedPower calls the receiver's virtual shouldConsume().
+/// A full crafter can still have all required inputs and shouldConsumePower set.
+pub(crate) fn crafter_requested_power(world: &World, building: &Building) -> Option<f32> {
+    use crate::world::blocks::production::{CrafterModifiers, GenericCrafterBuild, ProductionBlock};
+
+    let definition = world.production.blocks.get(&building.block.object_id())?.borrow();
+    let ProductionBlock::Crafter(crafter) = &*definition else { return None; };
+    let block = world.resolve_block(&building.block);
+    let should_consume = GenericCrafterBuild::should_consume_base(
+        building, crafter, block, CrafterModifiers::default(),
+    );
+    drop(definition);
+    Some(block.cons_power.as_ref().unwrap().requested_power(building, should_consume))
+}
+
 /// Original-reference graph access for synchronous building lifecycle callbacks.
 /// The same canonical UnitWorld is borrowed, so carried/retired graph members
 /// are resolved without publishing temporary live buildings.
@@ -124,6 +139,9 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
     }
     fn requested_power(&self, reference: &BuildingRef) -> f32 {
         let building = self.building(reference);
+        if let Some(requested) = crafter_requested_power(self.world, building) {
+            return requested;
+        }
         if self.world.defense.blocks.get(&building.block.object_id()).is_some_and(|definition|
             matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(_))) {
             let payload = self.world.building_owned_state(reference);

@@ -105,6 +105,7 @@ impl super::Application {
         &mut self,
         action: impl FnOnce(&mut DesktopSaveRuntime<'_, '_, '_>) -> io::Result<R>,
     ) -> io::Result<R> {
+        let was_game = self.logic.state.is_game();
         let script_mouse_world = self.script_mouse_world();
         let mods = self.mods.mod_strings();
         let directory = self.ui.settings.settings.get_data_directory().join("maps");
@@ -121,10 +122,10 @@ impl super::Application {
             self.camera.view(size.width, size.height)
         });
         let mut camera_position = Vec2::new(self.camera.x, self.camera.y);
-        let audio = crate::native_audio_host::NativeAudioAccess::new(&mut self.audio, &self.disabled_music);
-        let declared_sounds = self.logic.declared_sounds.clone();
-        let tech_tree = std::cell::RefCell::new(&mut self.tech_tree);
         let result = {
+            let audio = crate::native_audio_host::NativeAudioAccess::new(&mut self.audio, &self.disabled_music);
+            let declared_sounds = self.logic.declared_sounds.clone();
+            let tech_tree = std::cell::RefCell::new(&mut self.tech_tree);
             let native = self.native.as_mut().unwrap();
             let mut native_assets = NativeAssetRuntime {
                 system_language: self.ui.system_locale.split('_').next().unwrap(),
@@ -207,6 +208,10 @@ impl super::Application {
         };
         self.camera.x = camera_position.x;
         self.camera.y = camera_position.y;
+        if was_game && self.logic.state.is_menu() {
+            // The outgoing minimap is still live until the next world refresh.
+            self.write_pending_save_previews();
+        }
         result
     }
 
@@ -604,7 +609,7 @@ impl super::Application {
 
     /// Saves.update: playtime first, then autosave using scalar settings snapshots.
     /// No Settings/World/Logic owner is copied to get around the backend borrow.
-    pub(super) fn update_save_controller(&mut self, delta_ticks: f32) -> io::Result<()> {
+    pub(super) fn update_save_controller(&mut self, _delta_ticks: f32) -> io::Result<()> {
         self.update_save_tasks()?;
         self.poll_native_files()?;
         let mods = self.mods.mod_strings();
@@ -632,11 +637,13 @@ impl super::Application {
             .saves
             .get_current()
             .is_some_and(|slot| slot.is_autosave(&self.ui.settings.settings));
+        // PausedDialog uses this same slot preference for both the label and exit command.
+        self.ui.paused_dialog.save_autosave = autosave;
         let interval = self.ui.settings.settings.get_int("saveinterval");
         let disable = self.ui.paused_dialog.disable_save;
         if let Some(request) =
             self.saves
-                .begin_autosave(delta_ticks, frame, autosave, interval, disable)
+                .begin_autosave(self.logic.time.delta, frame, autosave, interval, disable)
         {
             let result = self
                 .with_save_runtime(|runtime| runtime.save(&request.file, &SaveOptions::default()));
@@ -653,10 +660,7 @@ impl super::Application {
                 eprintln!("{error}");
             }
         }
-        // Preview tasks log their exception independently of the completed save.
-        if let Err(error) = self.flush_save_previews() {
-            eprintln!("{error}");
-        }
+        self.write_pending_save_previews();
         Ok(())
     }
 
@@ -670,8 +674,12 @@ impl super::Application {
         action(&mut self.saves, &mut previews)
     }
 
-    pub(super) fn flush_save_previews(&mut self) -> io::Result<()> {
-        self.with_save_previews(|saves, previews| saves.flush_previews(previews))
+    fn write_pending_save_previews(&mut self) {
+        // A preview error is logged independently of the completed save.
+        let result = self.with_save_previews(|saves, previews| saves.flush_previews(previews));
+        if let Err(error) = result {
+            eprintln!("{error}");
+        }
     }
 
     pub(super) fn save_preview_regions(

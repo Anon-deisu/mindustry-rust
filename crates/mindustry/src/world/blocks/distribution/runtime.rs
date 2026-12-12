@@ -285,6 +285,9 @@ pub struct LogisticsRuntime {
     pub power_events: Vec<PowerEvent>,
     pub pending_power_autolinks: BTreeSet<TilePosition>,
     pub allow_core_unloaders: bool,
+    /// Arc's ContainerStat pool retains lastUsed across proximity rebuilds.
+    /// The next item scan overwrites all other sort keys before comparing them.
+    unloader_free_ages: Vec<i32>,
     /// CoreBlock.itemTaken requires the campaign SectorInfo service; its
     /// synchronous consumer is part of the campaign runtime context wiring.
     pub item_taken_events: Vec<(TilePosition, crate::ctype::ContentRef)>,
@@ -752,13 +755,14 @@ impl World {
     pub fn logistics_removed_after_core(
         &mut self,
         reference: &crate::world::BuildingRef,
+        delta: f32,
     ) -> Option<LogisticsState> {
         let building = self.buildings.values().find(|building| building.object_ref() == *reference).unwrap();
         let position = building.tile;
         if let Some(power) = building.power.as_ref() {
             let id = power.graph;
             let mut graph = self.logistics.graphs.remove(&id).unwrap();
-            for branch in graph.remove(self, reference, 1.0) {
+            for branch in graph.remove(self, reference, delta) {
                 self.logistics.graphs.insert(branch.id(), branch);
             }
             self.logistics.retired_graphs.insert(id, graph);
@@ -770,6 +774,7 @@ impl World {
     pub fn logistics_removed_detached_after_core(
         &mut self,
         building: &mut Building,
+        delta: f32,
     ) -> Option<LogisticsState> {
         let position = building.tile;
         if let Some(power) = building.power.as_ref() {
@@ -782,7 +787,7 @@ impl World {
                     building,
                 },
                 &reference,
-                1.0,
+                delta,
             );
             for branch in branches {
                 self.logistics.graphs.insert(branch.id(), branch);
@@ -819,27 +824,37 @@ impl World {
     ) {
         use super::state_refs;
         use crate::world::blocks::defense::block_unit_world::resolve_building;
-        state_refs::with_build_state(self, access, receiver, None, None, |building, state| {
+        let previous = state_refs::with_build_state(self, access, receiver, None, None, |building, state| {
             building.no_sleep();
             let LogisticsState::Unloader(state) = state.unwrap() else {
                 unreachable!("UnloaderBuild owns its original subtype state");
             };
-            state.possible_blocks.clear();
+            std::mem::take(&mut state.possible_blocks)
         });
+        // Pools.freeAll visits the current sorted sequence in order. Pool.free
+        // resets the building reference and keeps up to 5000 entries per type.
+        let ages = &mut self.logistics.unloader_free_ages;
+        let remaining = 5000 - ages.len();
+        ages.extend(previous.into_iter().take(remaining).map(|entry| entry.last_used));
         let building = resolve_building(self, access, receiver, None, None);
         let definition = self.logistics.definitions[&building.block.object_id()].clone();
         let definition_body = definition.borrow();
         let LogisticsBlock::Unloader(config) = &*definition_body else {
             unreachable!("UnloaderBuild belongs to Unloader");
         };
-        let candidates = UnloaderBuild::proximity_candidates(
+        let mut candidates = UnloaderBuild::proximity_candidates(
             config, self, access, frame, receiver, None, None,
         );
         drop(definition_body);
+        // Only eligible neighbors obtain a slot, in proximity order (Pool.obtain).
+        for candidate in &mut candidates {
+            let Some(age) = self.logistics.unloader_free_ages.pop() else { break };
+            candidate.last_used = age;
+        }
         let LogisticsState::Unloader(state) = state_refs::state_mut(self, access, receiver, None, None).unwrap() else {
             unreachable!("UnloaderBuild owns its original subtype state");
         };
-        state.possible_blocks.extend(candidates);
+        state.possible_blocks = candidates;
     }
     pub fn building_proximity_updated_ref_dispatch(
         &mut self,
@@ -1397,6 +1412,9 @@ pub(crate) fn power_production_of(world: &World, building: &Building) -> f32 {
 }
 
 pub(crate) fn requested_power_of(world: &World, building: &Building) -> f32 {
+    if let Some(requested) = crate::world::blocks::power::runtime::crafter_requested_power(world, building) {
+        return requested;
+    }
     if matches!(world.defense.blocks.get(&building.block.object_id()).map(Definition::borrow).as_deref(), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(_))) {
         let state = world_power_payload(world, &building.reference)
             .and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())

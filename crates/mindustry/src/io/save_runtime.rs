@@ -624,8 +624,14 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                     finish(resources)
                 })
     }
-    fn load_primary(&mut self, file: &Path) -> io::Result<SaveMeta> {
-        self.load_primary_with_filter(file, None)
+    fn load_slot_stream(&mut self, file: &Path, mut input: Reads<impl Read>) -> io::Result<()> {
+        let result = (|| {
+            self.reset_game()?;
+            let document = save_io::read_document(&mut input)?;
+            self.install_current_document(file, &document)
+        })();
+        self.logic.world.set_generating(false);
+        result
     }
     fn load_primary_with_filter(
         &mut self,
@@ -978,17 +984,30 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
 
 impl<H: SaveRuntimeHooks> SaveBackend for SaveRuntime<'_, H> {
     fn load(&mut self, file: &Path) -> io::Result<SaveMeta> {
-        match self.load_primary(file) {
-            Ok(meta) => Ok(meta),
-            Err(error) => {
-                let backup = save_io::backup_file_for(file);
-                if backup.exists() {
-                    self.load_primary(&backup)
-                } else {
-                    Err(error)
-                }
+        // SaveIO.load(Fi) opens the file before entering the stream's SaveException boundary.
+        let input = save_io::get_stream(file)?;
+        if let Err(error) = self.load_slot_stream(file, input) {
+            eprintln!("[SaveIO] {error}");
+            let backup = save_io::backup_file_for(file);
+            if !backup.exists() {
+                return Err(error);
             }
+            self.load_slot_stream(&backup, save_io::get_stream(&backup)?)?;
         }
+        // SaveSlot.load reads metadata from the original slot after SaveIO.load returns.
+        // A metadata failure can select backup tags without replacing the loaded world.
+        self.asset_runtime.with_marker_read(&mut |resources| {
+            save_io::get_meta_file(
+                file,
+                self.registry,
+                Some(self.maps),
+                &crate::io::json_io::JsonReadContext {
+                    building: &|position| self.logic.world.current_build_ref(position),
+                    marker_textures: resources.marker_textures,
+                    unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal,
+                },
+            )
+        })
     }
     fn save(&mut self, file: &Path, options: &SaveOptions) -> io::Result<SaveMeta> {
         save_file_with(file, || self.write(file, options))?;

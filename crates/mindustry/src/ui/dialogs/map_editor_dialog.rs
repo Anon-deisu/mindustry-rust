@@ -79,6 +79,7 @@ enum Hit {
     Terrain,
     Buildings,
     Rotate,
+    Center,
     Color,
     Search,
 }
@@ -106,6 +107,7 @@ pub struct MapEditorDialog {
     pub color_picker: ColorPicker,
     pub zoom: f32,
     pub offset: [f32; 2],
+    center_button: Option<Bounds>,
     pub grid: bool,
     brush_polygons: [Vec<Vec2>; MapEditor::BRUSH_SIZES.len()],
     width: f32,
@@ -154,6 +156,7 @@ impl MapEditorDialog {
             color_picker: ColorPicker::default(),
             zoom: 1.0,
             offset: [0.0; 2],
+            center_button: None,
             grid: false,
             brush_polygons: std::array::from_fn(|index| {
                 let size = MapEditor::BRUSH_SIZES[index];
@@ -261,6 +264,14 @@ impl MapEditorDialog {
     }
     pub fn center(&mut self) {
         self.offset = [0.0; 2];
+    }
+    pub fn resume_after_resize(&mut self, pointer: [f32; 2]) {
+        self.pointer = pointer;
+        let view = self.view_bounds();
+        if view.contains(pointer[0], pointer[1]) {
+            self.view_mouse = [pointer[0] - view.x, pointer[1] - view.y];
+            self.view_scroll_focus = true;
+        }
     }
     pub fn set_tool(&mut self, tool: EditorTool) {
         self.tool = tool;
@@ -417,7 +428,10 @@ impl MapEditorDialog {
         }
         Ok(())
     }
-    pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+    pub fn resize(&mut self, width: f32, height: f32, scale: f32, mobile: bool) {
+        self.center_button = (!mobile).then(|| {
+            Bounds::new(0.0, 200.0 * scale, 118.0 * scale, 40.0 * scale)
+        });
         self.width = width;
         self.height = height;
         self.scale = scale;
@@ -567,6 +581,9 @@ impl MapEditorDialog {
                 ),
                 format!("{size}"),
             ));
+        }
+        if let Some(bounds) = self.center_button {
+            out.push((Hit::Center, bounds, "@editor.center".into()));
         }
         for (index, (hit, label)) in [
             (Hit::Menu, "@menu"),
@@ -959,6 +976,7 @@ impl MapEditorDialog {
                         self.editor.show_buildings = !self.editor.show_buildings
                     }
                     Some(Hit::Rotate) => self.editor.rotation = (self.editor.rotation + 1) % 4,
+                    Some(Hit::Center) => self.center(),
                     Some(Hit::Color) => {
                         let block = self.editor.draw_block.clone();
                         let Some(Object::Integer(color)) =
@@ -1212,6 +1230,20 @@ impl MapEditorDialog {
                 );
         }
         for (hit, bounds, label) in self.controls(world) {
+            if hit == Hit::Center {
+                let state = if self.pressed == Some(Hit::Center) { "down" }
+                    else if bounds.contains(self.pointer[0], self.pointer[1]) { "over" } else { "up" };
+                styles.get("flatt").drawable(state).unwrap().draw(list, bounds, self.scale, 1.0);
+                let y = bounds.y + bounds.height / 2.0;
+                list.color = WHITE;
+                crate::ui::icon_draw::centered(list, icon_code("move").unwrap(),
+                    [bounds.x + 21.0 * self.scale, y]);
+                list.push_clip(bounds.rect());
+                list.text(bundle.resolve(&label), [bounds.x + 40.0 * self.scale, y],
+                    self.scale * 0.85, 0.0, align::LEFT, FontKind::Default);
+                list.pop_clip();
+                continue;
+            }
             let checked = match &hit {
                 Hit::Tool(tool) => self.tool == *tool,
                 Hit::Brush(index) => self.editor.brush_size == MapEditor::BRUSH_SIZES[*index],

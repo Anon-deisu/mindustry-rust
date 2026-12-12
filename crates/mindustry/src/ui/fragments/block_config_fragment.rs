@@ -888,9 +888,13 @@ impl BlockConfigFragment {
         }
         self.display_holder = self.holder(world, context.units);
         self.scale = scale;
-        let point = world_to_screen(build.x, build.y - block.size as f32 * TILE_SIZE / 2.0 - 1.0);
+        // Building.updateTableAlign anchors the table's top below the block.
+        // MessageBuild puts the pencil above it, opposite the message text.
+        let above = self.panel == Some(Panel::Message);
+        let offset = block.size as f32 * TILE_SIZE / 2.0 + 1.0;
+        let point = world_to_screen(build.x, if above { build.y + offset } else { build.y - offset });
         let center = point[0] - margins[0];
-        let top = point[1] - margins[1];
+        let anchor_y = point[1] - margins[1];
         let (commands, _, columns, cell) = self.commands(world, context);
         let command_height = commands.len().div_ceil(columns) as f32 * cell * scale;
         let contents = self.contents(world, context);
@@ -917,7 +921,7 @@ impl BlockConfigFragment {
             _ => {
                 let selector = self.selector.as_mut().unwrap();
                 let width = selector.columns as f32 * 40.0 * scale;
-                selector.set_bounds(center - width / 2.0, top, scale, count);
+                selector.set_bounds(center - width / 2.0, anchor_y, scale, count);
                 (
                     width,
                     selector.bounds().height
@@ -935,7 +939,28 @@ impl BlockConfigFragment {
                 )
             }
         };
-        self.bounds = Bounds::new(center - width / 2.0, top - height, width, height);
+        let bottom = if above { anchor_y } else { anchor_y - height };
+        self.bounds = Bounds::new(center - width / 2.0, bottom, width, height);
+    }
+    /// Scene.act updates hover even when a moving table passes under a stationary mouse.
+    pub fn sync_pointer(&mut self, pointer: [f32; 2]) {
+        self.pointer = pointer;
+        if self.scale_x != 0.0 {
+            let point = self.actor_point(pointer);
+            if let Some(selector) = &mut self.selector {
+                selector.sync_pointer(point);
+            }
+        }
+    }
+    pub fn has_touch_focus(&self) -> bool {
+        self.pressed.is_some() || self.selector.as_ref().is_some_and(ItemSelection::has_touch_focus)
+    }
+    pub fn cancel_touch_focus(&mut self) {
+        self.pressed = None;
+        self.dummy_dragging = false;
+        if let Some(selector) = &mut self.selector {
+            selector.cancel_touch_focus();
+        }
     }
     pub fn has_config_mouse(&self, point: [f32; 2]) -> bool {
         self.visible && self.scale_x != 0.0 && {
@@ -1071,7 +1096,9 @@ impl BlockConfigFragment {
                 | UiInput::KeyEnter
                 | UiInput::KeyShiftEnter
         );
-        let captured = if keyboard {
+        let captured = if event == UiInput::PointerUp && self.has_touch_focus() {
+            true
+        } else if keyboard {
             self.has_keyboard_focus()
         } else {
             matches!(
@@ -1099,17 +1126,7 @@ impl BlockConfigFragment {
             let holder = self.holder(world, context.units);
             let items = self.contents(world, context);
             let selector = self.selector.as_mut().unwrap();
-            selector.input(
-                UiInput::PointerMoved {
-                    x: point[0],
-                    y: point[1],
-                },
-                holder.as_ref(),
-                &items,
-                unlocks,
-                context.planet,
-                context.sun,
-            );
+            selector.sync_pointer(point);
             let forwarded = if matches!(event, UiInput::PointerMoved { .. }) {
                 UiInput::PointerMoved {
                     x: point[0],

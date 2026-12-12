@@ -19,8 +19,9 @@ use crate::{
     entities::UnitWorld,
     type_::{ItemStack, ItemStackArrayRef, Planet, SectorPreset, UnitProductionRecipe, UnitRequirementSource, UnitType, Weather},
     ui::Bundle,
-    world::blocks::{
-        defense::turrets::TurretDefinition, distribution::runtime::LogisticsBlock, units::content,
+    world::{
+        blocks::{defense::turrets::TurretDefinition, units::content},
+        meta::BlockFlag,
     },
 };
 use std::{collections::HashSet, io};
@@ -597,17 +598,10 @@ pub fn prepare_campaign_parts(
     let preset_name = sector
         .preset
         .map(|id| presets[id as usize].name.as_str());
-    let team_buildings = state
-        .teams
-        .get(state.rules.borrow().default_team)
-        .unwrap()
-        .buildings();
-    let launch_pad_efficiencies = team_buildings.iter().filter_map(|id| {
-        let building = &world.buildings[id];
-        world.logistics.definitions.get(&building.block.object_id())
-            .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::LaunchPad(_)))
-            .then_some(building.efficiency)
-    });
+    let launch_pad_efficiencies = world.block_indexer
+        .flagged(state.rules.borrow().default_team, BlockFlag::LaunchPad)
+        .iter()
+        .map(|id| world.buildings[id].efficiency);
     sector.info.borrow_mut().prepare(
         state,
         world,

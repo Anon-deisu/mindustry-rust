@@ -1092,6 +1092,24 @@ pub fn register_logic_world_loaded(events: &SimulationEventBus) {
     ));
 }
 
+/// Logic.java:128-132. The server broadcasts each unlock before Control can unlock descendants.
+pub fn register_logic_unlock(events: &SimulationEventBus) {
+    use crate::game::event_type::UnlockEvent;
+    use crate::net::{rpc::RpcPacket, rpc_schema::RpcId};
+
+    events.on(&EventListener::<SimulationEvents, UnlockEvent>::new(
+        |_, context, event| {
+            if context.net.server() {
+                let content = event.content().public_key();
+                context.net.send_rpc(&RpcPacket::new(RpcId::Researched, |out| {
+                    crate::io::type_io::write_content(out, content.content_type, content.id)
+                })?)?;
+            }
+            Ok(())
+        },
+    ));
+}
+
 pub fn register_logic_play(events: &SimulationEventBus) {
     events.on(&EventListener::<SimulationEvents, PlayEvent>::new(
         |_, context, _| {
@@ -1462,11 +1480,11 @@ pub fn register_block_renderer(events: &SimulationEventBus) {
                 visible,
                 center,
             );
-            // Tile.remove and Building.killed fire this for each cleared cell.
-            let cleared = context.world.resolve_tile(tile);
-            if context.world.resolve_block(&cleared.block).is_air() {
-                render.minimap.update_tile(context.world, cleared, context.state.is_game());
-            }
+            // EditorTile suppresses the event outside play. Replacements need
+            // the same minimap update as cleared cells, including linked tiles.
+            render.minimap.tile_changed(
+                context.world, context.world.resolve_tile(tile), center, context.state.is_game(),
+            );
             Ok(())
         },
     ));

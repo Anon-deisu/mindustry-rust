@@ -264,7 +264,10 @@ pub fn draw_rain(config: &RainWeather, intensity: f32, view: WeatherView, draw: 
     let camera = view.bounds();
     let total = (bounds.width * bounds.height / config.density * intensity) as i32;
     draw.stroke = config.stroke;
-    let alpha = draw.color.a;
+    // Weather.drawRain reads Draw.getColorAlpha() after WeatherStateComp's
+    // Draw.alpha. The packed batch value scales each drop.
+    let packed = Color { a: Mathf::clamp(draw.color.a), ..draw.color }.to_float_bits();
+    let alpha = (Color::float_to_int_color(packed) >> 24) as f32 / 255.0;
     draw.color = config.color;
     for _ in 0..total {
         let scale = rand.random(0.5, 1.0);

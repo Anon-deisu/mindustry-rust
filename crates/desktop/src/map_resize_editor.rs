@@ -6,7 +6,8 @@ use std::io;
 impl super::Application {
     pub(super) fn show_map_resize(&mut self) {
         self.ui.editor.resize_dialog.show(self.logic.world.width(), self.logic.world.height(),
-            self.native.as_ref().unwrap().renderer.font_metrics());
+            self.input.pointer, self.native.as_ref().unwrap().renderer.font_metrics());
+        self.ui.editor.menu_shown = false;
     }
     pub(super) fn map_resize_command(&mut self, command: MapResizeCommand) {
         let MapResizeCommand::Resize(size) = command else {

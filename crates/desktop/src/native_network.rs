@@ -56,7 +56,8 @@ use mindustry::{
     },
     ui::{
         Ui, UiAction,
-        dialogs::join_dialog::JoinCommand,
+        dialogs::join_dialog::{JoinCommand, SavedServer},
+        fragments::loading_fragment::LoadingFragment,
         menu_builder::{MenuBuilder, MenuResult, NodeBuilder},
         menus::MenuCommand,
     },
@@ -76,9 +77,65 @@ enum ClientUiAction {
     Menu(MenuCommand),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoadingAction {
+    Cancel,
+    WorldLoaded,
+    HideAt(Instant),
+}
+
+#[derive(Clone, Default)]
+struct NetworkLoading(Rc<Cell<Option<LoadingAction>>>);
+
+impl NetworkLoading {
+    fn show(&self, loading: &LoadingFragment, label: &str) {
+        // A redirect, restart or new world owns the fragment from this point on.
+        self.0.set(None);
+        loading.show(label);
+        let action = self.0.clone();
+        loading.set_button(move || action.set(Some(LoadingAction::Cancel)));
+    }
+
+    fn hide_after_disconnect(&self, loading: &LoadingFragment) {
+        if loading.captures_input() {
+            self.0.set(Some(LoadingAction::HideAt(Instant::now() + run_task_delay(3.0))));
+        }
+    }
+
+    fn poll_cancel(&self, loading: &LoadingFragment) -> bool {
+        match self.0.get() {
+            Some(LoadingAction::Cancel) => {
+                self.0.set(None);
+                true
+            }
+            Some(LoadingAction::HideAt(due)) if due <= Instant::now() => {
+                self.0.set(None);
+                loading.hide();
+                false
+            }
+            _ => false,
+        }
+    }
+
+    // App tasks run after the entire network poll. A later packet in the same
+    // poll may already have replaced this world's transfer with a new one.
+    fn post_world_hide(&self, logic: &mut Logic, loading: LoadingFragment) {
+        let action = self.0.clone();
+        action.set(Some(LoadingAction::WorldLoaded));
+        logic.world.app_tasks.post(
+            mindustry::entities::application_tasks::ApplicationTask::Runnable(Rc::new(move || {
+                if action.get() == Some(LoadingAction::WorldLoaded) {
+                    action.set(None);
+                    loading.hide();
+                }
+            })),
+        );
+    }
+}
+
 pub struct NativeNetworkState {
-    cancel_loading: Rc<Cell<bool>>,
-    connect_tasks: Vec<(Instant, ConnectAttempt)>,
+    loading: NetworkLoading,
+    connect_task: Option<(Instant, ConnectAttempt)>,
     host_tasks: Vec<(Instant, u16)>,
     restart_tasks: mindustry::arc::util::time::DelayQueue<TeamId>,
     fps_start: Instant,
@@ -88,8 +145,8 @@ pub struct NativeNetworkState {
 impl Default for NativeNetworkState {
     fn default() -> Self {
         Self {
-            cancel_loading: Rc::new(Cell::new(false)),
-            connect_tasks: Default::default(),
+            loading: NetworkLoading::default(),
+            connect_task: None,
             host_tasks: Default::default(),
             restart_tasks: Default::default(),
             fps_start: Instant::now(),
@@ -284,7 +341,7 @@ struct DesktopClientContext<'a> {
     universe: &'a mut Universe,
     schematics: &'a mut mindustry::game::SchematicsLibrary,
     pending_actions: &'a mut Vec<ClientUiAction>,
-    cancel_loading: Rc<Cell<bool>>,
+    loading: NetworkLoading,
     restart_tasks: mindustry::arc::util::time::DelayQueue<TeamId>,
     server: &'a mut NetServer,
     planets: &'a mut Planets,
@@ -1008,11 +1065,19 @@ impl super::Application {
     }
 
     pub(super) fn begin_native_connect(&mut self, host: String, port: u16) -> io::Result<()> {
-        self.ui.loading.show("@connecting");
-        let cancel = self.network_state.cancel_loading.clone();
-        self.ui.loading.set_button(move || cancel.set(true));
+        let player = self.logic.players.player(self.local_player_id);
+        if player.name.as_deref().is_none_or(|name| name.trim().is_empty()) {
+            self.ui.join.connection_cancelled();
+            if self.ui.loading.captures_input() {
+                self.ui.loading.hide();
+            }
+            self.ui.show_info("@noname");
+            return Ok(());
+        }
+        self.ui.join.begin_connecting();
+        self.network_state.loading.show(&self.ui.loading, "@connecting");
         self.ui.editor.hide_completed();
-        self.network_state.connect_tasks.push((
+        self.network_state.connect_task = Some((
             Instant::now() + run_task_delay(2.0),
             ConnectAttempt { host, port },
         ));
@@ -1051,11 +1116,43 @@ impl super::Application {
         self.ui.host.hosted();
     }
 
-    pub(super) fn cancel_native_connect(&mut self) -> io::Result<()> {
-        self.net_client.disconnect_quietly(&mut self.net)?;
-        self.ui.loading.hide();
-        self.ui.join.connection_cancelled();
+    pub(super) fn poll_network_loading(&mut self) -> io::Result<()> {
+        if self.network_state.loading.poll_cancel(&self.ui.loading) {
+            self.cancel_native_connect()?;
+        }
         Ok(())
+    }
+
+    pub(super) fn cancel_native_connect(&mut self) -> io::Result<()> {
+        self.network_state.connect_task = None;
+        self.ui.loading.hide();
+        let probing = self.ui.join.reconnecting;
+        self.ui.join.connection_cancelled();
+        if !probing {
+            self.net_client.disconnect_quietly(&mut self.net)?;
+        }
+        Ok(())
+    }
+
+    // Net.showError: known connection failures are localized; retain the
+    // original exception and its details for an unclassified failure.
+    pub(super) fn native_connect_failed(&mut self, error: io::Error) {
+        self.ui.join.connection_cancelled();
+        let key = match error.kind() {
+            io::ErrorKind::InvalidInput | io::ErrorKind::AddrNotAvailable => "@error.invalidaddress",
+            io::ErrorKind::ConnectionRefused | io::ErrorKind::HostUnreachable
+            | io::ErrorKind::NetworkUnreachable | io::ErrorKind::NotFound => "@error.unreachable",
+            io::ErrorKind::TimedOut => "@error.timedout",
+            io::ErrorKind::AlreadyExists => "@error.alreadyconnected",
+            io::ErrorKind::UnexpectedEof => "@error.io",
+            _ => {
+                self.ui.show_exception("@error.any", &error);
+                return;
+            }
+        };
+        self.ui.loading.hide();
+        let message = self.ui.bundle.format("connectfail", &[self.ui.bundle.resolve(key)]);
+        self.ui.show_info(message);
     }
 
     fn start_native_connect(&mut self, attempt: ConnectAttempt) -> io::Result<()> {
@@ -1065,14 +1162,15 @@ impl super::Application {
         }
         self.net_client.disconnect_no_reset(&mut self.net)?;
         self.net_client.begin_connecting();
-        self.fire_network_event(&mut mindustry::game::event_type::ClientServerConnectEvent::new(attempt.host.clone(), i32::from(attempt.port)))?;
-        if let Err(error) = self.net.connect_host(attempt.host, attempt.port) {
-            self.net_client.disconnect_quietly(&mut self.net)?;
-            self.ui.join.connection_failed(error.to_string());
-            self.ui.loading.hide();
-            return Err(error);
-        }
-        Ok(())
+        // Keep the requested hostname/port, including redirects, before DNS resolution.
+        self.ui.join.last_address = Some(SavedServer {
+            ip: attempt.host.clone(),
+            port: i32::from(attempt.port),
+        });
+        self.fire_network_event(&mut mindustry::game::event_type::ClientServerConnectEvent::new(
+            attempt.host.clone(), i32::from(attempt.port),
+        ))?;
+        self.net.connect_host(attempt.host, attempt.port)
     }
 
     fn pump_network_textures(&mut self) -> io::Result<()> {
@@ -1126,18 +1224,12 @@ impl super::Application {
                 })?)?;
             }
         }
-        if self.network_state.cancel_loading.replace(false) {
-            self.cancel_native_connect()?;
-        }
         let now = Instant::now();
-        while self
-            .network_state
-            .connect_tasks
-            .first()
-            .is_some_and(|(due, _)| *due <= now)
+        if let Some((_, attempt)) = self.network_state.connect_task.take_if(|(due, _)| *due <= now)
+            && let Err(error) = self.start_native_connect(attempt)
         {
-            let (_, attempt) = self.network_state.connect_tasks.remove(0);
-            self.start_native_connect(attempt)?;
+            self.net_client.disconnect_quietly(&mut self.net)?;
+            self.native_connect_failed(error);
         }
         while self
             .network_state
@@ -1189,9 +1281,7 @@ impl super::Application {
                 }
                 NetEvent::ConnectFailed { error, .. } => {
                     self.net_client.disconnect_quietly(&mut self.net)?;
-                    self.ui.loading.hide();
-                    self.ui.join.connection_failed(error.to_string());
-                    self.ui.show_error_message(error.to_string());
+                    self.native_connect_failed(error);
                 }
                 NetEvent::Connected {
                     connection,
@@ -1272,14 +1362,15 @@ impl super::Application {
                             })
                         },
                     )?;
-                    if self.net.client() {
-                        self.ui.join.connected();
+                    if !self.net.client() {
+                        self.ui.join.connection_cancelled();
+                        self.ui.loading.hide();
+                        continue;
                     }
+                    self.ui.join.connected();
                     self.ui.chat.clear_messages();
                     self.ui.loading.hide();
-                    self.ui.loading.show("@connecting.establish");
-                    let cancel = self.network_state.cancel_loading.clone();
-                    self.ui.loading.set_button(move || cancel.set(true));
+                    self.network_state.loading.show(&self.ui.loading, "@connecting.establish");
                 }
                 NetEvent::ConnectPacket { connection, packet } => {
                     let mods = self.mods.mod_strings();
@@ -1455,7 +1546,7 @@ impl super::Application {
                 universe: &mut self.universe,
                 schematics: &mut self.schematics,
                 pending_actions: &mut pending_actions,
-                cancel_loading: self.network_state.cancel_loading.clone(),
+                loading: self.network_state.loading.clone(),
                 restart_tasks: self.network_state.restart_tasks.clone(),
                 server: &mut self.net_server,
                 planets: &mut self.planets,
@@ -1513,12 +1604,7 @@ impl super::Application {
                             logic.world.app_tasks.post(
                                 mindustry::entities::application_tasks::ApplicationTask::ClientConnectConfirm,
                             );
-                            let loading = context.ui.loading.clone();
-                            logic.world.app_tasks.post(
-                                mindustry::entities::application_tasks::ApplicationTask::Runnable(
-                                    Rc::new(move || loading.hide()),
-                                ),
-                            );
+                            context.loading.post_world_hide(logic, context.ui.loading.clone());
                         },
                     )
                 })?;
@@ -1629,6 +1715,17 @@ impl super::Application {
 
     fn network_disconnected(&mut self, reason: DisconnectReason) -> io::Result<()> {
         if self.net_client.quiet_reset() {
+            // disconnect_no_reset also covers the interval before Arc registration.
+            // A prior socket's close leaves the new provider attempt alive.
+            if self.net.client() && !self.net.provider.is_client() {
+                self.net_client.disconnect_quietly(&mut self.net)?;
+                let kind = match reason {
+                    DisconnectReason::Timeout => io::ErrorKind::TimedOut,
+                    DisconnectReason::Closed => io::ErrorKind::UnexpectedEof,
+                    DisconnectReason::Error => io::ErrorKind::ConnectionAborted,
+                };
+                self.native_connect_failed(io::Error::from(kind));
+            }
             return Ok(());
         }
         let quiet = self.net_client.quiet();
@@ -1637,14 +1734,21 @@ impl super::Application {
         let player = self.logic.players.player_mut(self.local_player_id);
         player.name = Some(self.ui.settings.settings.get_string_or("name", "").into());
         player.color = Color::rgba8888(self.ui.settings.settings.get_int("color-0") as u32);
-        self.ui.loading.hide();
+        // A quiet close still restores the player, but the replacement connection
+        // or restart probe already owns the loading fragment and its Cancel button.
         if !quiet {
             self.ui.join.connection_cancelled();
-            self.ui.show_error_message(match reason {
+            self.network_state.loading.hide_after_disconnect(&self.ui.loading);
+            let title = match reason {
                 DisconnectReason::Closed => "@disconnect.closed",
                 DisconnectReason::Timeout => "@disconnect.timeout",
                 DisconnectReason::Error => "@disconnect.error",
-            });
+            };
+            self.ui.show_info(format!(
+                "[accent]{}[]\n{}",
+                self.ui.bundle.resolve(title),
+                self.ui.bundle.resolve("@disconnect.closed"),
+            ));
         }
         Ok(())
     }
@@ -3239,9 +3343,8 @@ fn receive_client_rpc(
             context.reset_world(client, logic, net)?;
             context.ui.loading.hide();
             context.ui.join.connection_cancelled();
-            context
-                .ui
-                .show_error_message(reason.unwrap_or_else(|| "null".into()));
+            // Arc Label.setTextInternal treats a null string as empty.
+            context.ui.full_text.show("@disconnect", reason.unwrap_or_default());
         }
         RpcId::Kick2 => {
             let reason = packet.read(|input| {
@@ -3255,25 +3358,20 @@ fn receive_client_rpc(
             })?;
             client.disconnect_quietly(net)?;
             context.reset_world(client, logic, net)?;
-            context.ui.loading.hide();
-            context.ui.join.connection_cancelled();
             if reason == KickReason::ServerRestarting {
-                context.pending_actions.extend(
-                    context
-                        .ui
-                        .join
-                        .reconnect()
-                        .into_iter()
-                        .map(ClientUiAction::Join),
-                );
-            } else if !reason.quiet() {
-                let key = reason.extra_text_key();
-                if let Some(text) = context.ui.bundle.get(&key) {
-                    context.ui.show_info(text.to_owned());
+                if context.ui.join.reconnect() {
+                    context.loading.show(&context.ui.loading, "@reconnecting");
+                }
+                return Ok(());
+            }
+            context.ui.join.connection_cancelled();
+            context.ui.loading.hide();
+            if !reason.quiet() {
+                let title = format!("@{}", reason.text_key());
+                if let Some(text) = context.ui.bundle.get(&reason.extra_text_key()) {
+                    context.ui.full_text.show(title, text);
                 } else {
-                    context
-                        .ui
-                        .show_error_message(format!("@{}", reason.text_key()));
+                    context.ui.full_text.show("@disconnect", title);
                 }
             }
         }
@@ -3284,9 +3382,7 @@ fn receive_client_rpc(
             })?;
             context.reset_world(client, logic, net)?;
             client.world_data_begin(net);
-            context.ui.loading.show("@connecting.establish");
-            let cancel = context.cancel_loading.clone();
-            context.ui.loading.set_button(move || cancel.set(true));
+            context.loading.show(&context.ui.loading, "@connecting.establish");
         }
         _ => return Err(unhandled_rpc(&packet)),
     }

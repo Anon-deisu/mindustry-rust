@@ -137,6 +137,24 @@ impl Application {
         );
     }
 
+    pub(super) fn update_native_chat(&mut self) {
+        let other_focus = self.ui.has_dialog()
+            || self.ui.minimapfrag.shown()
+            || (!self.ui.chat.shown && self.native_text_focus())
+            || self.ui.config.has_keyboard_focus()
+            || self.input_controller.handler().plan_config.borrow().has_keyboard_focus();
+        if self.ui.chat.shown {
+            self.ui.chat.set_world_size(self.logic.world.width(), self.logic.world.height());
+        }
+        self.ui.chat.update_bindings(
+            &self.input,
+            &self.bindings,
+            other_focus,
+            self.ui.console.shown(),
+            self.native.as_ref().unwrap().renderer.font_metrics(),
+        );
+    }
+
     pub(super) fn input_context_ui(&mut self, event: UiInput) -> io::Result<Option<ContextInput>> {
         if self.ui.custom.list.shown {
             self.ui.custom.sync_pointer(self.input.pointer);
@@ -459,6 +477,9 @@ impl Application {
             if self.ui.editor.resize_dialog.shown {
                 let commands = self.ui.editor.resize_dialog.input(event,
                     self.native.as_ref().unwrap().renderer.font_metrics());
+                if !self.ui.editor.resize_dialog.shown {
+                    self.ui.editor.resume_after_resize(self.input.pointer);
+                }
                 let actions = commands.into_iter().map(|command| match command {
                     mindustry::editor::map_resize_dialog::MapResizeCommand::Text(command) => UiAction::TextFieldCommand(command),
                     command => UiAction::MapResizeCommand(command),
@@ -620,14 +641,7 @@ impl Application {
         }
         // Keep the context-backed dialogs above and the original simple-dialog
         // priority ahead of ChatFragment, without passing text through twice.
-        // A closed chat has no text-field focus yet. Only its opening key may
-        // enter this route before ChatFragment::show establishes that focus.
-        let open_chat = !self.ui.chat.shown
-            && matches!(&event, UiInput::KeyEnter | UiInput::KeyShiftEnter)
-            && self.net.active() && !self.ui.has_dialog() && !self.native_text_focus()
-            && !self.ui.minimapfrag.shown() && !self.ui.config.has_keyboard_focus()
-            && !self.input_controller.handler().plan_config.borrow().has_keyboard_focus();
-        if self.native_chat_input_ready() || open_chat {
+        if self.ui.chat.network_active && self.ui.chat.hud_shown && self.native_chat_input_ready() {
             let renderer = &self.native.as_ref().unwrap().renderer;
             self.ui.chat.set_text_styles(&self.ui.styles, renderer);
             return Ok(Some((self.ui.input_chat(event, renderer.font_metrics()), Vec::new())));
@@ -1042,7 +1056,7 @@ impl Application {
             .draw_text_dialogs(&mut self.draw_list, native.renderer.font_metrics());
         if !self.ui.minimapfrag.shown() {
             self.ui.chat.set_text_styles(&self.ui.styles, &native.renderer);
-            self.ui.draw_chat(&mut self.draw_list, native.renderer.font_metrics());
+            self.ui.draw_chat(&mut self.draw_list, native.renderer.font_metrics(), delta_ticks);
         }
         self.ui.draw_menus(
             &mut self.draw_list,

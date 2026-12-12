@@ -83,6 +83,7 @@ impl Application {
         let center=if player.dead(&self.logic.world,&self.logic.units) {[self.camera.x,self.camera.y]} else {[player.x,player.y]};
         let available=self.native.as_ref().unwrap().renderer.minimap_texture().is_some();
         self.ui.minimapfrag.toggle(available,screen,scale,world,center);
+        self.ui.minimapfrag.pointer_position(self.input.pointer);
     }
     fn minimap_pan_camera(&mut self,position:Vec2) {
         if let Some(position)=self.input_controller.pan_camera(position,self.native_launch.renderer.is_cutscene()) {
@@ -113,11 +114,28 @@ impl Application {
         if !self.logic.state.is_game() || self.ui.has_dialog() {return Ok(false);}
         let (screen,scale,world,margins)=self.minimap_screen();
         if self.ui.minimapfrag.shown() {
-            if matches!(event,UiInput::KeyEscape) && (self.ui.chat.shown || self.native_text_focus()) {return Ok(false);}
-            if let Some(action)=self.ui.minimapfrag.input(event,screen,scale,world,margins) {
-                match action {FullAction::PanCamera(p)=>self.minimap_pan_camera(p)}
+            match event {
+                // Binding::Menu handles closing in update_native_minimap_input.
+                // Raw Escape must not also reach the pause dialog.
+                UiInput::KeyEscape => return Ok(!self.ui.chat.shown && !self.native_text_focus()),
+                UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown
+                | UiInput::PointerUp | UiInput::PointerRightUp | UiInput::PointerMiddleUp => {
+                    // Unlike Scene's touch events, these button events carry no coordinates.
+                    self.ui.minimapfrag.pointer_position(self.input.pointer);
+                }
+                UiInput::PointerMoved { .. } => {
+                    // A release captured by another actor leaves only hover, not a drag.
+                    if self.ui.minimapfrag.pressed_button().is_some_and(|key| !self.input.pressed(key)) {
+                        self.ui.minimapfrag.cancel_pointer();
+                    }
+                }
+                UiInput::Scroll { .. } => {}
+                _ => return Ok(false),
             }
-            return Ok(matches!(event,UiInput::PointerMoved{..}|UiInput::PointerDown|UiInput::PointerUp|UiInput::PointerRightDown|UiInput::PointerRightUp|UiInput::Scroll{..}|UiInput::KeyEscape));
+            if let Some(FullAction::PanCamera(p)) = self.ui.minimapfrag.input(event,screen,scale,world,margins) {
+                self.minimap_pan_camera(p);
+            }
+            return Ok(true);
         }
         if !self.mini_visible() {return Ok(false);}
         let screen=self.mini_screen();

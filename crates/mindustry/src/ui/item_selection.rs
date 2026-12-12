@@ -99,6 +99,9 @@ impl ItemSelection {
     pub fn has_keyboard_focus(&self) -> bool {
         self.search_focused
     }
+    pub(super) fn sync_pointer(&mut self, point: [f32; 2]) {
+        self.pointer = point;
+    }
     fn search_field(&self) -> Bounds {
         Bounds::new(
             self.bounds.x + 32.0 * self.scale,

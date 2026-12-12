@@ -46,7 +46,7 @@ impl MapResizeDialog {
     pub const MAX_SIZE: i32 = 800;
     pub const INCREMENT: i32 = 50;
 
-    pub fn show(&mut self, width: i32, height: i32, metrics: &impl TextMetrics) {
+    pub fn show(&mut self, width: i32, height: i32, pointer: [f32; 2], metrics: &impl TextMetrics) {
         self.values.width = width;
         self.values.height = height;
         // shiftX/Y belong to the dialog, unlike width/height they survive shown().
@@ -64,6 +64,7 @@ impl MapResizeDialog {
             field
         });
         self.focused = None;
+        self.move_pointer(pointer, metrics);
         self.frame.pressed = None;
         self.shown = true;
     }
@@ -109,6 +110,13 @@ impl MapResizeDialog {
         (0..2).find(|&index| self.button(index).contains(self.frame.pointer[0], self.frame.pointer[1]))
     }
 
+    fn move_pointer(&mut self, [x, y]: [f32; 2], metrics: &impl TextMetrics) {
+        self.frame.pointer = [x, y];
+        for field in &mut self.fields {
+            field.input(&UiInput::PointerMoved { x, y }, metrics);
+        }
+    }
+
     pub fn input(&mut self, event: UiInput, metrics: &impl TextMetrics) -> Vec<MapResizeCommand> {
         let mut commands = Vec::new();
         for index in 0..4 {
@@ -116,8 +124,8 @@ impl MapResizeDialog {
             self.fields[index].set_bounds(bounds, metrics);
         }
         if let UiInput::PointerMoved { x, y } = &event {
-            self.frame.pointer = [*x, *y];
-            for field in &mut self.fields { field.input(&event, metrics); }
+            self.move_pointer([*x, *y], metrics);
+            return commands;
         }
         if matches!(event, UiInput::PointerDown) {
             self.focus((0..4).find(|&index| self.field_bounds(index).contains(self.frame.pointer[0], self.frame.pointer[1])));

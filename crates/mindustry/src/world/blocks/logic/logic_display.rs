@@ -1,8 +1,11 @@
 // Source: core/src/mindustry/world/blocks/logic/LogicDisplay.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/{Lines,SpriteBatch}.java
+// Source: Arc/arc-core/src/arc/graphics/Color.java
 use crate::arc::math::{Angles, Mat};
 use crate::graphics::draw::{DrawList, Primitive};
 use crate::{
     arc::graphics::Color,
+    ctype::ContentType,
     logic::{LExecutor, LogicAccess},
     world::{
         Block, Building, BuildingRef,
@@ -66,7 +69,7 @@ impl std::ops::Deref for LogicDisplayBuffer {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DisplayImage {
-    Content { kind: u8, id: i32 },
+    Content { kind: ContentType, id: i32 },
     Display(i32),
 }
 #[derive(Clone, Debug)]
@@ -203,27 +206,27 @@ impl LogicDisplayBuild {
                     1.0,
                 ))),
                 1 => {
-                    self.color = Color::new(
-                        x as f32 / 255.0,
-                        y as f32 / 255.0,
-                        p1 as f32 / 255.0,
-                        p2 as f32 / 255.0,
-                    )
+                    // Color.toFloatBits(int, int, int, int) packs before masking.
+                    // DrawList carries floats, so apply SpriteBatch's alpha expansion here.
+                    let abgr = (p2 as u32) << 24 | (p1 as u32) << 16 | (y as u32) << 8 | x as u32;
+                    let packed = Color::int_to_float_color(abgr).to_bits();
+                    self.color = Color::rgba8888(packed.swap_bytes());
+                    self.color.a *= 255.0 / 254.0;
                 }
                 3 => self.stroke = x as f32,
-                4 => list.line([x as f32, y as f32], [p1 as f32, p2 as f32]),
+                4 => crate::entities::effect::lines::line(
+                    &mut list, x as f32, y as f32, p1 as f32, p2 as f32, true,
+                ),
                 5 => list.rect(x as f32, y as f32, p1 as f32, p2 as f32),
-                6 => list.push(Primitive::Polyline {
-                    points: vec![
-                        [x as f32, y as f32],
-                        [(x + p1) as f32, y as f32],
-                        [(x + p1) as f32, (y + p2) as f32],
-                        [x as f32, (y + p2) as f32],
-                    ],
-                    stroke: self.stroke,
-                    closed: true,
-                }),
-                7 | 8 => {
+                6 => {
+                    // Lines.rect uses four inward strips, including their corner overlap.
+                    let (x, y, w, h) = (x as f32, y as f32, p1 as f32, p2 as f32);
+                    list.rect(x, y, w, self.stroke);
+                    list.rect(x, y + h, w, -self.stroke);
+                    list.rect(x + w, y, -self.stroke, h);
+                    list.rect(x, y, self.stroke, h);
+                }
+                7 => {
                     let sides = p1.min(definition.max_sides);
                     let step = 360.0 / sides as f32;
                     let points = (0..sides)
@@ -234,16 +237,11 @@ impl LogicDisplayBuild {
                             ]
                         })
                         .collect();
-                    if kind == 7 {
-                        list.push(Primitive::Polygon(points));
-                    } else {
-                        list.push(Primitive::Polyline {
-                            points,
-                            stroke: self.stroke,
-                            closed: true,
-                        });
-                    }
+                    list.push(Primitive::Polygon(points));
                 }
+                8 => crate::graphics::drawf::line_poly(
+                    &mut list, x as f32, y as f32, p1.min(definition.max_sides), p2 as f32, p3 as f32,
+                ),
                 9 => list.triangle([
                     [x as f32, y as f32],
                     [p1 as f32, p2 as f32],
@@ -258,11 +256,8 @@ impl LogicDisplayBuild {
                             continue;
                         }
                         DisplayImage::Display(id)
-                    } else if content_type < 18 {
-                        DisplayImage::Content {
-                            kind: content_type as u8,
-                            id,
-                        }
+                    } else if let Some(kind) = ContentType::from_ordinal(content_type as u8) {
+                        DisplayImage::Content { kind, id }
                     } else {
                         continue;
                     };

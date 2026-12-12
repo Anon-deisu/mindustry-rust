@@ -2,6 +2,7 @@
 use crate::{
     arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
     graphics::draw::{DrawList, FontKind, align},
+    input::{Binding, InputState, KeyBindings},
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
@@ -58,6 +59,7 @@ pub struct ChatFragment {
     messages: Vec<String>,
     history: Vec<String>,
     history_pos: usize,
+    last_frame_had_focus: bool,
     scroll_pos: usize,
     fade_time: f32,
     send_delay: Option<f32>,
@@ -84,6 +86,7 @@ impl Default for ChatFragment {
             messages: Vec::new(),
             history: vec![String::new()],
             history_pos: 0,
+            last_frame_had_focus: false,
             scroll_pos: 0,
             fade_time: 0.0,
             send_delay: None,
@@ -118,6 +121,8 @@ impl ChatFragment {
         if self.replace_field_text {
             self.field.set_text(&self.input_text, metrics);
             self.field.set_cursor_position(self.field.text_utf16().len());
+            // A prefix plus a history entry can exceed the field's UTF-16 limit.
+            self.input_text = String::from_utf16_lossy(self.field.text_utf16());
             self.replace_field_text = false;
         }
         let s = self.scale;
@@ -146,9 +151,11 @@ impl ChatFragment {
         self.network_active = network_active;
         self.hud_shown = hud_shown;
         self.admin = admin;
-        if !network_active {
+        if !network_active && !self.messages.is_empty() {
             self.clear_messages();
-            self.hide();
+            if self.shown {
+                self.hide();
+            }
         }
     }
     pub fn messages(&self) -> &[String] {
@@ -159,8 +166,6 @@ impl ChatFragment {
         self.history.clear();
         self.history.push(String::new());
         self.history_pos = 0;
-        self.scroll_pos = 0;
-        self.fade_time = 0.0;
     }
     /// Call for a received server chat RPC, never as an optimistic send receipt.
     pub fn add_message(&mut self, message: String) {
@@ -247,7 +252,8 @@ impl ChatFragment {
         let text = self.field.text_utf16();
         if let Some(start) = text[..cursor - 1].iter().rposition(|&c| c == b':' as u16) {
             let name = String::from_utf16_lossy(&text[start + 1..cursor - 1]);
-            if let Some(icon) = self.icons.unicode(&name).or_else(|| icon_code(&name)) {
+            let icon = self.icons.unicode_str(&name).chars().next().or_else(|| icon_code(&name));
+            if let Some(icon) = icon {
                 let mut replacement = text[..start].to_vec();
                 let mut code = [0; 2];
                 let icon = icon.encode_utf16(&mut code);
@@ -274,19 +280,19 @@ impl ChatFragment {
         let (x, rest) = message.split_once(',')?;
         let rest = rest.strip_prefix(' ').unwrap_or(rest);
         let (y, text) = rest.split_once(' ')?;
-        let x = x.parse::<i32>().ok()?;
-        let y = y.parse::<i32>().ok()?;
+        let x = crate::arc::util::strings::parse_int(x, -1);
+        let y = crate::arc::util::strings::parse_int(y, -1);
         if x < 0 || y < 0 || x >= self.world_size[0] || y >= self.world_size[1] {
             return None;
         }
         Some(ChatCommand::PingLocation {
             x: (x * 8) as f32,
             y: (y * 8) as f32,
-            text: text.trim().into(),
+            text: text.trim_matches(|c: char| c <= ' ').into(),
         })
     }
     pub fn send_message(&mut self) -> Vec<ChatCommand> {
-        let message = self.input_text.trim().to_owned();
+        let message = self.input_text.trim_matches(|c: char| c <= ' ').to_owned();
         self.clear_input();
         if message.is_empty() || message == self.mode.prefix() {
             return Vec::new();
@@ -305,10 +311,45 @@ impl ChatFragment {
     pub fn send_failed(&mut self, error: String) {
         self.error = Some(error);
     }
-    pub fn update(&mut self, delta_ticks: f32) -> Vec<ChatCommand> {
-        if self.fade_time > 0.0 && !self.shown {
-            self.fade_time -= delta_ticks / 180.0;
+    /// ChatFragment.update polls each binding once, separately from TextField events.
+    pub fn update_bindings(
+        &mut self,
+        input: &InputState,
+        bindings: &KeyBindings,
+        other_focus: bool,
+        console_shown: bool,
+        metrics: &impl TextMetrics,
+    ) {
+        if !self.network_active || !self.hud_shown {
+            return;
         }
+        if self.shown && !other_focus && input.tap(bindings, Binding::Menu) {
+            self.hide();
+        }
+        if input.tap(bindings, Binding::Chat)
+            && !other_focus && !self.last_frame_had_focus && !console_shown
+        {
+            self.toggle();
+        }
+        self.last_frame_had_focus = other_focus;
+        if self.shown {
+            if input.tap(bindings, Binding::ChatHistoryPrev) {
+                self.history_previous();
+            }
+            if input.tap(bindings, Binding::ChatHistoryNext) {
+                self.history_next();
+            }
+            if input.tap(bindings, Binding::ChatMode) {
+                self.next_mode();
+            }
+            self.scroll_pos = (self.scroll_pos as f32 + input.axis(bindings, Binding::ChatScroll))
+                .clamp(0.0, self.messages.len().saturating_sub(MESSAGES_SHOWN) as f32) as usize;
+            if self.replace_field_text {
+                self.prepare(metrics);
+            }
+        }
+    }
+    pub fn update(&mut self, delta_ticks: f32) -> Vec<ChatCommand> {
         if let Some(delay) = &mut self.send_delay {
             *delay -= delta_ticks;
             if *delay <= 0.0 {
@@ -324,36 +365,25 @@ impl ChatFragment {
     pub fn input(&mut self, event: UiInput, _bundle: &Bundle, metrics: &impl TextMetrics) -> Vec<ChatCommand> {
         self.prepare(metrics);
         match event {
-            UiInput::KeyEnter | UiInput::KeyShiftEnter
-            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }) => self.toggle(),
-            UiInput::KeyEscape if self.shown => self.hide(),
-            UiInput::KeyUp
-            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Up, .. }) if self.shown => self.history_previous(),
-            UiInput::KeyDown
-            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Down, .. }) if self.shown => self.history_next(),
-            UiInput::KeyTab
-            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Tab, .. }) if self.shown => self.next_mode(),
-            UiInput::Scroll { amount } if self.shown => {
-                // Chat uses the polled wheel axis, opposite the Arc scene scroll event.
-                self.scroll_pos = (self.scroll_pos as f32 - amount).clamp(
-                    0.0,
-                    self.messages.len().saturating_sub(MESSAGES_SHOWN) as f32,
-                ) as usize;
-            }
-            UiInput::Text(text) if self.shown && self.send_delay.is_none() => {
+            // The scene's Enter/Tab events can repeat independently of Binding taps.
+            UiInput::KeyEnter | UiInput::KeyShiftEnter | UiInput::KeyTab
+            | UiInput::TextField(TextFieldInput::KeyDown {
+                key: TextFieldKey::Enter | TextFieldKey::Tab, ..
+            }) => {}
+            UiInput::Text(text) if self.shown => {
                 // typed listeners run after each inserted character, not after
                 // a batch: closing :icon: must not consume following text.
                 for character in text.chars() {
                     self.edit_field(&UiInput::Text(character.to_string()), metrics);
                 }
             }
-            UiInput::TextField(TextFieldInput::ImeCommit(text)) if self.shown && self.send_delay.is_none() => {
+            UiInput::TextField(TextFieldInput::ImeCommit(text)) if self.shown => {
                 for character in text.chars() {
                     self.edit_field(&UiInput::Text(character.to_string()), metrics);
                 }
                 self.edit_field(&UiInput::TextField(TextFieldInput::ImeCancel), metrics);
             }
-            event if self.shown && self.send_delay.is_none() => self.edit_field(&event, metrics),
+            event if self.shown => self.edit_field(&event, metrics),
             _ => {}
         }
         self.prepare(metrics);
@@ -366,6 +396,7 @@ impl ChatFragment {
         _bundle: &Bundle,
         _styles: &Styles,
         metrics: &impl TextMetrics,
+        delta_ticks: f32,
     ) {
         if !self.network_active || !self.hud_shown {
             return;
@@ -445,5 +476,8 @@ impl ChatFragment {
             );
         }
         list.reset();
+        if self.fade_time > 0.0 && !self.shown {
+            self.fade_time -= delta_ticks / 180.0;
+        }
     }
 }

@@ -109,7 +109,6 @@ pub struct Logic {
     pub weather: WeatherWorld,
     pub fog: FogControl,
     pub fog_render_events: Vec<FogEvent>,
-    pub fog_discovered_buildings: Vec<EntityId>,
     pub physics: PhysicsProcess,
     pub events: Vec<LogicEvent>,
     pub logic_errors: Vec<(EntityId, crate::logic::LogicExecutionError)>,
@@ -180,7 +179,6 @@ impl Logic {
             weather: WeatherWorld::default(),
             fog: FogControl::default(),
             fog_render_events: Vec::new(),
-            fog_discovered_buildings: Vec::new(),
             physics,
             events: Vec::new(),
             logic_errors: Vec::new(),
@@ -558,7 +556,6 @@ impl Logic {
         self.spawner = WaveSpawner::new();
         self.fog.stop();
         self.fog_render_events.clear();
-        self.fog_discovered_buildings.clear();
         unload(self).map_err(LogicResetError::Unload)?;
         let previous = self.state.get_state();
         self.state = GameState::default();
@@ -775,14 +772,29 @@ impl Logic {
             self.refresh_team_stats();
             if self.state.rules.borrow().fog {
                 let events = &mut self.fog_render_events;
-                self.fog_discovered_buildings.extend(self.fog.update_world(
+                let viewer = (!services.headless).then(|| {
+                    self.players.player(services.local_player_id.unwrap()).team
+                });
+                self.fog.update_world(
                     &mut self.world,
                     &mut self.units,
                     &self.state,
                     now_millis() as i64,
-                    Some(self.player_team),
+                    viewer,
                     |event| events.push(event),
-                ));
+                    |world, build| {
+                        let blocks = services.blocks.as_deref_mut().unwrap();
+                        let tile = build.tile_ref();
+                        blocks.update_shadow(world, build);
+                        services.minimap.as_deref_mut().unwrap().update_tile(
+                            world, world.resolve_tile(tile), self.state.is_game(),
+                        );
+                        let block = world.resolve_block(&build.block);
+                        if block.draw_cached {
+                            blocks.recache_building(block.building_cache_layer, tile);
+                        }
+                    },
+                );
             }
             let current_sector = self.state.rules.borrow().sector;
             if let Some(sector) = current_sector {

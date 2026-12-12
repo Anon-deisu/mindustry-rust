@@ -326,6 +326,8 @@ pub struct SchematicsDialog {
     history: Vec<Screen>,
     search: String,
     search_editor: Option<TextField>,
+    search_right_down: bool,
+    library_scroll: f32,
     name_editor: Option<TextField>,
     description_editor: Option<TextArea>,
     field_style: TextFieldStyle,
@@ -358,6 +360,8 @@ impl Default for SchematicsDialog {
             history: Vec::new(),
             search: String::new(),
             search_editor: None,
+            search_right_down: false,
+            library_scroll: 0.0,
             name_editor: None,
             description_editor: None,
             field_style: TextFieldStyle::default(),
@@ -482,7 +486,6 @@ impl SchematicsDialog {
                 match field {
                     Field::Search => {
                         self.search = self.search_editor.as_ref().unwrap().text().unwrap();
-                        self.scroll = 0.0;
                     }
                     Field::Name => {
                         let value = self.name_editor.as_ref().unwrap().text().unwrap();
@@ -516,6 +519,7 @@ impl SchematicsDialog {
         self.ui.width = width;
         self.ui.height = height;
         self.ui.scale = scale;
+        self.library_scroll = 0.0;
         self.scroll = 0.0;
         self.tag_scroll = 0.0;
         self.label_scroll = 0.0;
@@ -529,6 +533,8 @@ impl SchematicsDialog {
         self.tags.hide();
         self.search.clear();
         self.search_editor = None;
+        self.search_right_down = false;
+        self.library_scroll = 0.0;
         self.reset_editors();
         self.focus = Some(Field::Search);
         self.scroll = 0.0;
@@ -552,16 +558,9 @@ impl SchematicsDialog {
     pub fn selected_tags(&self) -> &[String] {
         &self.selected_tags
     }
-    pub fn clear_search(&mut self) {
-        if matches!(self.screen, Screen::Library)
-            && self
-                .search_bounds()
-                .contains(self.ui.pointer[0], self.ui.pointer[1])
-        {
-            self.search.clear();
-            self.search_editor = None;
-            self.scroll = 0.0;
-        }
+    fn over_search(&self) -> bool {
+        matches!(self.screen, Screen::Library)
+            && self.search_bounds().contains(self.ui.pointer[0], self.ui.pointer[1])
     }
     /// Retains InputHandler.last's exact object while the name/replace dialogs are open.
     pub fn show_capture_save(&mut self, schematic: SchematicHandle) {
@@ -629,6 +628,7 @@ impl SchematicsDialog {
         self.shown = true;
         self.screen = Screen::Info(index);
         self.history = vec![Screen::Library];
+        self.library_scroll = 0.0;
         self.scroll = 0.0;
         self.focus = None;
         self.tags.hide();
@@ -639,8 +639,6 @@ impl SchematicsDialog {
         drop(self.back());
         if let Screen::Info(selected) = &mut self.screen {
             *selected = index;
-        } else {
-            self.focus = Some(Field::Search);
         }
     }
     /// Call only after the platform command completed, including its disk write.
@@ -648,10 +646,8 @@ impl SchematicsDialog {
         match command {
             SchematicCommand::Use(_) => self.hide(),
             SchematicCommand::Delete(_) => {
-                self.screen = Screen::Library;
-                self.history.clear();
-                self.focus = Some(Field::Search);
-                self.scroll = 0.0;
+                // Close only the confirmation. Rebuilding the list does not focus search.
+                drop(self.back());
             }
             SchematicCommand::SetLabel { .. } => {
                 self.label_scroll = 0.0;
@@ -769,13 +765,22 @@ impl SchematicsDialog {
             .sum::<f32>();
         (width - pane.width).max(0.0)
     }
+    // rebuildPane replaces the cards, not the library ScrollPane. Drawing and
+    // hit testing must agree on its range after a filter, rename or deletion.
+    fn library_rows(&mut self, schematics: &[SchematicHandle], delta: f32) -> Vec<usize> {
+        let visible = self.visible_indices(schematics);
+        let height = visible.len().div_ceil(self.columns()) as f32 * 258.0 * self.ui.scale;
+        self.library_scroll = (self.library_scroll + delta)
+            .clamp(0.0, (height - self.pane().height).max(0.0));
+        visible
+    }
     fn card(&self, position: usize) -> Bounds {
         let s = self.ui.scale;
         let cols = self.columns();
         let pane = self.pane();
         Bounds::new(
             (self.ui.width - cols as f32 * 208.0 * s) / 2.0 + (position % cols) as f32 * 208.0 * s,
-            pane.y + pane.height + self.scroll - (position / cols + 1) as f32 * 258.0 * s,
+            pane.y + pane.height + self.library_scroll - (position / cols + 1) as f32 * 258.0 * s,
             200.0 * s,
             250.0 * s,
         )
@@ -911,7 +916,7 @@ impl SchematicsDialog {
                     x += width + 4.0 * s;
                 }
                 for (position, index) in self
-                    .visible_indices(catalog.schematics)
+                    .library_rows(catalog.schematics, 0.0)
                     .into_iter()
                     .enumerate()
                 {
@@ -1263,7 +1268,6 @@ impl SchematicsDialog {
                 }),
                 Some(TagAction::Filter(tag)) => {
                     self.selected_tags = vec![tag];
-                    self.scroll = 0.0;
                     None
                 }
                 Some(TagAction::Duplicate) => {
@@ -1293,7 +1297,17 @@ impl SchematicsDialog {
             return None;
         }
         match event {
-            UiInput::PointerRightDown => self.clear_search(),
+            UiInput::PointerRightDown => self.search_right_down = self.over_search(),
+            UiInput::PointerRightUp => {
+                if std::mem::take(&mut self.search_right_down)
+                    && self.over_search() && !self.search.is_empty()
+                {
+                    self.search.clear();
+                    let editor = self.search_editor.as_mut().unwrap();
+                    editor.clear_text(metrics);
+                    editor.composition = None;
+                }
+            }
             UiInput::KeyEscape => return self.back(),
             UiInput::Scroll { amount } => {
                 let s = self.ui.scale;
@@ -1321,17 +1335,13 @@ impl SchematicsDialog {
                     self.label_scroll = (self.label_scroll + amount * 40.0 * s)
                         .clamp(0.0, (width - self.label_bounds().width + 46.0 * s).max(0.0));
                 } else if self.pane().contains(self.ui.pointer[0], self.ui.pointer[1]) {
-                    let height = if matches!(self.screen, Screen::Library) {
-                        self.visible_indices(catalog.schematics)
-                            .len()
-                            .div_ceil(self.columns()) as f32
-                            * 258.0
-                            * s
+                    let delta = amount * 40.0 * s;
+                    if matches!(self.screen, Screen::Library) {
+                        self.library_rows(catalog.schematics, delta);
                     } else {
-                        self.content_height
-                    };
-                    self.scroll = (self.scroll + amount * 40.0 * s)
-                        .clamp(0.0, (height - self.pane().height).max(0.0));
+                        self.scroll = (self.scroll + delta)
+                            .clamp(0.0, (self.content_height - self.pane().height).max(0.0));
+                    }
                 }
             }
             UiInput::PointerDown => self.pressed = self.hit(catalog, context, metrics, bundle),
@@ -1349,7 +1359,6 @@ impl SchematicsDialog {
                             } else {
                                 self.selected_tags.push(tag);
                             }
-                            self.scroll = 0.0;
                         }
                         Some(Hit::Select(index)) => {
                             if context.menu {
@@ -1465,7 +1474,7 @@ impl SchematicsDialog {
                     align::LEFT,
                     FontKind::Default,
                 );
-                let visible = self.visible_indices(catalog.schematics);
+                let visible = self.library_rows(catalog.schematics, 0.0);
                 list.push_clip(self.pane().rect());
                 for (position, index) in visible.iter().copied().enumerate() {
                     let card = self.card(position);

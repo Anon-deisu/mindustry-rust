@@ -220,6 +220,13 @@ impl ReconstructorBuild {
             && building.enabled
             && tick >= f64::from(rules.unit_activation_delay(building.team))
     }
+    pub(super) fn can_receive_from(&self, building: &Building, source: &Building) -> bool {
+        // Building.relativeTo(Building) compares centers, including multiblock offsets.
+        self.unit.payload.payload.is_none()
+            && (building.enabled || source.reference == building.reference)
+            && crate::world::Tile::relative_float(building.x, building.y, source.x, source.y) as i32
+                != building.rotation
+    }
     /// AcceptPayload changes the incoming UnitPayload overlay immediately.
     /// The event callback is the original Trigger.cannotUpgrade, not a replacement store.
     pub fn accept_payload(
@@ -266,16 +273,7 @@ impl ReconstructorBuild {
         mut show_overlay: impl FnMut(&'static str),
         mut cannot_upgrade: impl FnMut(),
     ) -> bool {
-        let relative = crate::world::Tile::relative(
-            building.tile_x(),
-            building.tile_y(),
-            source.tile_x(),
-            source.tile_y(),
-        ) as i32;
-        if self.unit.payload.payload.is_some()
-            || (!building.enabled && source.reference != building.reference)
-            || relative == building.rotation
-        {
+        if !self.can_receive_from(building, source) {
             return false;
         }
         let upgrade = config.upgrade(units.resolve_ref(world, payload, None).type_ref());
