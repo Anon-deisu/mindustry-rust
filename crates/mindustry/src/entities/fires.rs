@@ -92,6 +92,24 @@ impl Fires {
             self.retained.insert(previous.identity.clone(), previous);
         }
     }
+    /// Own the original save object during afterRead, before generated add.
+    /// Its saved ID does not replace an existing live lookup until add.
+    pub fn retain_unadded(&mut self, fire: Fire) -> EntityHandle {
+        let reference = fire.identity.clone();
+        self.retained.insert(reference.clone(), fire);
+        reference
+    }
+    /// SaveVersion adds the same afterRead object, possibly after changing its ID.
+    /// Tile registration belongs to afterRead, not this generated add.
+    pub fn add_retained(world: &mut World, reference: &EntityHandle) {
+        if world.fires.resolve(reference).added {
+            return;
+        }
+        let fire = world.fires.retained.remove(reference).unwrap();
+        let id = fire.id;
+        world.fires.store_unadded(fire);
+        Self::add_existing(world, id);
+    }
     pub fn collect_unreferenced(&mut self) {
         // One reference belongs to the HashMap key and one to the Fire body.
         self.retained

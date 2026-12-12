@@ -204,7 +204,6 @@ pub fn install_entities(
 
     let mut used = HashSet::new();
     let mut reassign = Vec::new();
-    let mut tile_registrations = BTreeMap::new();
     for record in decoded.records {
         let bytes = record.data;
         let mut chunk = Reads::new(bytes.as_slice());
@@ -282,11 +281,6 @@ pub fn install_entities(
                 bytes.len()
             )));
         }
-        if let DecodedEntity::World(entity) = &entity {
-            if let Some((class, tile, identity)) = entity.tile_registration() {
-                tile_registrations.insert((class, tile), identity);
-            }
-        }
         let id = entity.id();
         // ShortChunkSaveVersion adds every object with its saved ID; only
         // SaveVersion defers duplicate IDs for reassignment.
@@ -297,21 +291,8 @@ pub fn install_entities(
         }
     }
     for mut entity in reassign {
-        entity.set_id(entity_group::next_id());
+        entity.set_id(entity_group::next_id(), &mut logic.world);
         install_entity(logic, entity, services)?;
-    }
-    // add() occurs later for duplicate IDs; the tile index follows read order,
-    // not that deferred installation order. Handles track the reassigned IDs.
-    for ((class, _tile), identity) in tile_registrations {
-        match class {
-            world_entity_save::FIRE_CLASS => {
-                crate::entities::Fires::register_ref(&mut logic.world, &identity)
-            }
-            world_entity_save::PUDDLE_CLASS => {
-                crate::entities::Puddles::register_ref(&mut logic.world, &identity)
-            }
-            _ => unreachable!(),
-        }
     }
     if decoded.after_read_all {
         let group = logic.units.unit_group.clone();
@@ -452,10 +433,10 @@ impl DecodedEntity {
             Self::World(entity) => entity.id(),
         }
     }
-    fn set_id(&mut self, id: EntityId) {
+    fn set_id(&mut self, id: EntityId, world: &mut crate::core::World) {
         match self {
             Self::Unit(unit, _) => unit.set_id(id),
-            Self::World(entity) => entity.set_id(id),
+            Self::World(entity) => entity.set_id(id, world),
         }
     }
 }

@@ -1,0 +1,40 @@
+{
+  "snapshot": "ONE157a",
+  "status": "STAGED_FOR_ROOT_COMBINED_ACCEPTANCE",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\delivery157\\candidate\\Mindustry-Bundled.exe",
+  "executable_sha256": "17b207956c62a265196e049ad5abf10f46c46b1e0dc640f935a22babc8edde2f",
+  "executable_bytes": 75768832,
+  "embedded_archive_offset": 197018,
+  "embedded_archive_sha256": "f98ef21fde16886f293657f33c8614fc752f5edaf71ef6bcb5f76751a51e6332",
+  "embedded_payload_matches_exact_bytes": true,
+  "embedded_files_read_back": 2926,
+  "desktop_sha256": "06e8355cf5fba539e00cd7677d39dc0af175c8b0b8916d8b3dacbb3b2badca7a",
+  "server_sha256": "d679eb885e59e67b28b601cd6d34194fc3bf27bce66775d340c1555b3fff1e23",
+  "source_manifest_sha256": "57496d7fc73b8ffff05d0f905cf90d2ef12107ce07283fdeb6833df9d8f51cde",
+  "source_files": 2015,
+  "source_zip_base_sha256": "2edc9820981c150254bca2513adbaffede64f91eaa29ad54d078bee7c5327fc1",
+  "source_zip_entries_read_back": 2078,
+  "wrapper_build_evidence_sha256": "7d7d306f6d9de506528b401ecec9a8899ad1b0632ffacd2c8c832a1ed69fd66f",
+  "unchanged_wrapper_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "default_index_unchanged": true,
+  "root_source_files_unchanged": 1766,
+  "prior_delivery_files_unchanged": 479,
+  "game_rebuilt_by_delivery": false,
+  "delivery_native_executions": 0,
+  "installed": false,
+  "published": false,
+  "pending": [
+    "root combined acceptance including wrapper extraction",
+    "accepted metadata and final source ZIP receipt"
+  ],
+  "scope_limits": [
+    "ONE157a process memory and bundled startup await root measurement.",
+    "Full original parity remains incomplete.",
+    "No Android/iOS native-target build or runtime acceptance."
+  ]
+}

@@ -44,6 +44,8 @@ impl PayloadRef {
                     matches!(
                         &*definition.borrow(),
                         LogisticsBlock::VariableReactor(_)
+                            | LogisticsBlock::NuclearReactor(_)
+                            | LogisticsBlock::ImpactReactor(_)
                             | LogisticsBlock::ConsumeGenerator(_)
                             | LogisticsBlock::HeaterGenerator(_)
                             | LogisticsBlock::ThermalGenerator(_)

@@ -267,34 +267,28 @@ impl ContentParser {
             return Err("Content must be a JSON object".into());
         };
         if content_type == ContentType::Team { required_team(&fields)?; }
-        let block = content_type == ContentType::Block;
-        let existing_block_reference = if block {
-            existing.map(|id| registry.block_reference(id))
-        } else {
-            None
-        };
+        let existing_target = existing.map(|id| registry.value(ContentKey { content_type, id }));
         for field in ["name", "description"] {
             if let Some((_, value)) = fields.iter().find(|(key, _)| key == field) {
                 let key = format!("{prefix}{field}");
-                let text = string(value)?;
                 if bundle.get(&key).is_none() {
+                    let text = string(value)?;
                     put_base_bundle(bundle, key, text.clone());
-                    // readBundle mutates the existing content before an explicit
-                    // type can select a distinct new mod-prefixed Block.
-                    if block {
-                        if let Some(reference) = &existing_block_reference {
-                            let content = &mut world.resolve_block_mut(reference).content;
-                            if field == "name" { content.localized_name = text; }
-                            else { content.description = Some(text); }
-                        }
+                    // readBundle updates the located object only when it inserts
+                    // a missing bundle key, even when Block's explicit type will
+                    // subsequently construct a different mod-prefixed object.
+                    if let Some(target) = &existing_target {
+                        let content = unlockable_mut(world, units.as_deref_mut(), target)?;
+                        if field == "name" { content.localized_name = text; }
+                        else { content.description = Some(text); }
                     }
                 }
             }
         }
-        let json = if block {
-            fields.retain(|(key, _)| key != "name" && key != "description");
-            Jval::Object(fields).to_plain()
-        } else { json };
+        // readBundle consumes these properties for every content type. An
+        // existing localization must neither be overwritten nor parsed again.
+        fields.retain(|(key, _)| key != "name" && key != "description");
+        let json = Jval::Object(fields).to_plain();
         let pending = Self::declare_mod(
             loaded,
             file,
@@ -304,22 +298,17 @@ impl ContentParser {
             units.as_deref_mut(),
             registry,
         )?;
-        // Existing Block metadata was handled by readBundle above. Merely
-        // changing speed must not reset a prior mod's localizedName.
-        let existing_block = matches!((&existing_block_reference, &pending.target),
-            (Some(existing), PatchTarget::Block(reference)) if existing == reference
-        );
-        if !existing_block {
+        // Only newly constructed objects read constructor localization. Existing
+        // objects retain metadata assigned by earlier mods/deferred field reads.
+        if existing_target.as_ref() != Some(&pending.target) {
             let value = unlockable_mut(world, units, &pending.target)?;
-            let localized_prefix = if block {
-                format!("{content_type}.{}.", value.name)
-            } else { prefix };
+            let localized_prefix = format!("{content_type}.{}.", value.name);
             if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
                 value.localized_name = name.into();
             }
-            if let Some(description) = bundle.get(&format!("{localized_prefix}description")) {
-                value.description = Some(description.into());
-            }
+            value.description = bundle.get(&format!("{localized_prefix}description")).map(str::to_owned);
+            value.details = bundle.get(&format!("{localized_prefix}details")).map(str::to_owned);
+            value.credit = bundle.get(&format!("{localized_prefix}credit")).map(str::to_owned);
         }
         Ok(pending)
     }

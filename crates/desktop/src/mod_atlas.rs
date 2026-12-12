@@ -271,6 +271,28 @@ pub(crate) fn create_block_icons(
         }
         packer.add(IconPage::Main, format!("block-{}-full", block.name), image)?;
     }
+    // Floor.createIcons runs after Block.createIcons, while packed pixels live.
+    if let Some(floor) = world.floor(reference) {
+        let edge_name = format!("{}-edge", block.name);
+        if floor.blend_group == *reference && !packer.has_region(&edge_name) {
+            let image = packer.pixels(&icons[0].name)?;
+            let custom_stencil = format!("{}-edge-stencil", block.name);
+            let stencil_name = if packer.has_region(&custom_stencil) {
+                custom_stencil.as_str()
+            } else {
+                "edge-stencil"
+            };
+            let stencil = packer.region(stencil_name);
+            let edge = packer.pixels(&stencil.name)?;
+            let pixels = mindustry::graphics::floor_renderer::FloorRenderer::create_edge_pixels(
+                &image.pixels, image.width, image.height,
+                &edge.pixels, edge.width, edge.height,
+            );
+            packer.add(IconPage::Environment, edge_name, RgbaImage {
+                width: edge.width, height: edge.height, pixels,
+            })?;
+        }
+    }
     Ok(())
 }
 
@@ -411,6 +433,9 @@ impl Renderer {
             for missing in self.prepare_base_blocks(world, assets)? {
                 eprintln!("[Icons] {missing}");
             }
+            // Complete the standalone build-time Floor edge pass before old
+            // CPU sources are replaced by the mod atlas. Mod floors run below.
+            self.prepare_world(world)?;
             let mut generated: Vec<_> = self
                 .regions
                 .keys()
@@ -438,6 +463,10 @@ impl Renderer {
         let mut entries: [Vec<(String, RgbaImage, PatchAtlasRegion)>; 4] =
             std::array::from_fn(|_| Vec::new());
         let mut source_pages = HashMap::new();
+        let floor_edges: HashSet<_> = world.blocks.active()
+            .filter(|block| world.floor(&block.reference()).is_some())
+            .map(|block| format!("{}-edge", block.name))
+            .collect();
         for name in &self.atlas_order {
             let region = &self.regions[name];
             let page = if self.packed_atlas {
@@ -445,6 +474,10 @@ impl Renderer {
                     .iter()
                     .find(|(image, _)| *image == region.image)
                     .map_or(IconPage::Main, |(_, p)| *p)
+            } else if region.image.to_string_lossy().starts_with("generated:")
+                && floor_edges.contains(name)
+            {
+                IconPage::Environment
             } else if region.image.to_string_lossy().starts_with("generated:")
                 && ((name.ends_with("-ui")
                     && ["block-", "unit-", "item-", "liquid-", "status-"]
@@ -507,6 +540,9 @@ impl Renderer {
                     .map_err(io::Error::other)?;
             }
         }
+        // Mods.loadAsync disposes the old atlas before createIcons. Packed
+        // pages now own their pixels; the decoded source-page cache is done.
+        drop(source_pages);
         // Supported data constructors execute their actual createIcons overrides.
         for reference in world.items.snapshot_membership() {
             let item = world.items.resolve_mut(&reference);
@@ -621,7 +657,11 @@ impl Renderer {
             }
         }
         self.mod_region_scales.clear();
-        for (page_index, (page_image, regions)) in packers.iter().flat_map(PatchPacker::pages).enumerate() {
+        self.mod_pixmap_lifetimes.clear();
+        for (page_index, (kind, page_image, regions)) in packers.iter().enumerate()
+            .flat_map(|(kind, packer)| packer.pages().map(move |(image, regions)| (kind, image, regions)))
+            .enumerate()
+        {
             let mut texture = unsafe {
                 upload(
                     &self.gl,
@@ -635,13 +675,17 @@ impl Renderer {
             let path = PathBuf::from(format!("mod-atlas://{page_index}"));
             self.textures.insert(path.clone(), texture.clone());
             for rect in regions {
+                let identity = RegionIdentity::fresh();
+                if kind != IconPage::Ui.index() {
+                    self.mod_pixmap_lifetimes.insert(identity, ModPixmapLifetime::Retained);
+                }
                 let image = page_image.crop(rect.x as i32, rect.y as i32, rect.width, rect.height);
                 self.source_images.insert(rect.name.clone(), image);
                 self.atlas_order.push(rect.name.clone());
                 self.regions.insert(
                     rect.name.clone(),
                     Region {
-                        identity: RegionIdentity::fresh(),
+                        identity,
                         image: path.clone(),
                         uv: [
                             rect.x as f32 / texture.width as f32,

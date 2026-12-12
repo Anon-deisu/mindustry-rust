@@ -149,25 +149,104 @@ fn chain(e: &EffectContainer, d: &mut DrawList, to: Vec2, stroke: f32) {
     let spacing = distance / links as f32;
     d.stroke = stroke * e.fout();
     d.color = lerp(Color::WHITE, e.color, e.fin());
-    let mut points = vec![[e.x, e.y]];
+    let mut points = vec![Vec2::new(e.x, e.y)];
     let mut rand = Rand::new(e.id as i64);
     let mut offset = Vec2::ZERO;
     for i in 0..links {
         let point = if i == links - 1 {
-            [to.x, to.y]
+            to
         } else {
             let length = (i + 1) as f32 * spacing;
             offset.set_to_random_direction(&mut rand).scl(range / 2.0);
-            [
+            Vec2::new(
                 e.x + normal.x * length + offset.x,
                 e.y + normal.y * length + offset.y,
-            ]
+            )
         };
         points.push(point);
     }
-    d.push(crate::graphics::draw::Primitive::Polyline {
-        points,
-        stroke: d.stroke,
-        closed: false,
-    });
+    chain_polyline(d, &points);
+}
+
+// Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java,
+// endLine(false, false), polyline, preparePointyJoin and prepareFlatEndpoint.
+// Emit the joined strip here: the world renderer's Polyline draws independent
+// segments and cannot represent the original miter/bevel geometry.
+fn chain_polyline(d: &mut DrawList, points: &[Vec2]) {
+    if points.len() < 2 {
+        return;
+    }
+    let half = d.stroke * 0.5;
+    let ends = chain_endpoint(points[1], points[0], half);
+    let mut start = [ends[1], ends[0]];
+    for triple in points.windows(3) {
+        let join = chain_join(d, triple[0], triple[1], triple[2], half);
+        d.quad([start[0], start[1], join[0], join[1]].map(|p| [p.x, p.y]));
+        start = [join[3], join[2]];
+    }
+    let ends = chain_endpoint(points[points.len() - 2], points[points.len() - 1], half);
+    d.quad([start[0], start[1], ends[1], ends[0]].map(|p| [p.x, p.y]));
+}
+
+fn chain_endpoint(path: Vec2, end: Vec2, half: f32) -> [Vec2; 2] {
+    let mut v = end;
+    v.sub(path).set_length(half);
+    let mut right = Vec2::new(v.y, -v.x);
+    let mut left = Vec2::new(-v.y, v.x);
+    right.add(end);
+    left.add(end);
+    [right, left]
+}
+
+fn chain_join(d: &mut DrawList, a: Vec2, b: Vec2, c: Vec2, half: f32) -> [Vec2; 4] {
+    let mut ab = b;
+    ab.sub(a);
+    let mut bc = c;
+    bc.sub(b);
+    let cross = bc.x * ab.y - bc.y * ab.x;
+    let dot = ab.x * bc.x + ab.y * bc.y;
+    let angle = (cross as f64).atan2(dot as f64) as f32;
+    if Mathf::equal(angle, 0.0) || Mathf::equal(angle, crate::arc::math::mathf::PI2) {
+        ab.set_length(half);
+        let mut left = Vec2::new(-ab.y, ab.x);
+        let mut right = Vec2::new(ab.y, -ab.x);
+        left.add(b);
+        right.add(b);
+        return [left, right, left, right];
+    }
+    let bends_left = angle < 0.0;
+    let sin = (angle as f64).sin() as f32;
+    if 1.0 / sin.abs() <= 4.0 {
+        ab.set_length(half / sin);
+        bc.set_length(half / sin);
+        let mut inside = b;
+        inside.sub(ab).add(bc);
+        let mut outside = b;
+        outside.add(ab).sub(bc);
+        let (left, right) = if bends_left {
+            (inside, outside)
+        } else {
+            (outside, inside)
+        };
+        [left, right, left, right]
+    } else {
+        ab.set_length(half);
+        bc.set_length(half);
+        let mut left = Vec2::new(-ab.y, ab.x);
+        let mut right = Vec2::new(ab.y, -ab.x);
+        let mut next_left = Vec2::new(-bc.y, bc.x);
+        let mut next_right = Vec2::new(bc.y, -bc.x);
+        left.add(b);
+        right.add(b);
+        next_left.add(b);
+        next_right.add(b);
+        let (p, q) = if bends_left {
+            (right, next_right)
+        } else {
+            (left, next_left)
+        };
+        // Arc emits this bevel fill before the segment arriving at the joint.
+        d.quad([p, b, b, q].map(|v| [v.x, v.y]));
+        [left, right, next_left, next_right]
+    }
 }

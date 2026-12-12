@@ -138,6 +138,23 @@ impl Puddles {
         identity
     }
 
+    /// Own the original save object during afterRead without replacing a live ID slot.
+    pub fn retain_unadded(&mut self, puddle: Puddle) -> EntityHandle {
+        let reference = puddle.identity.clone();
+        self.retained.push(puddle);
+        reference
+    }
+
+    /// Promote the original afterRead object; do not register its tile again.
+    pub fn add_retained(world: &mut World, reference: &EntityHandle) {
+        if world.puddles.resolve(reference).added {
+            return;
+        }
+        let puddle = world.puddles.take_live(reference);
+        Self::store_unadded(world, puddle);
+        Self::add_existing_ref(world, reference);
+    }
+
     pub fn discard_unadded(world: &mut World, identity: &EntityHandle) {
         let puddle = world.puddles.take_live(identity);
         world.puddles.retained.push(puddle);

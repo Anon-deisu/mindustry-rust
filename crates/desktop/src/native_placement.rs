@@ -1,10 +1,11 @@
 // Source: core/src/mindustry/input/DesktopInput.java (selected block drawPlace)
+// Source: core/src/mindustry/input/InputHandler.java (drawOverlapCheck)
 // Source: core/src/mindustry/world/Block.java and the drawPlace overrides below.
 use crate::renderer::Renderer;
 use mindustry::{
     EntityId,
     ai::block_indexer::BuildingIndexContext,
-    arc::{graphics::Color, math::{Mathf, Rect}},
+    arc::{graphics::Color, math::{Mathf, Rect, Vec2}},
     core::{Logic, World},
     ctype::ContentRef,
     entities::{UnitCombatAccess, UnitWorld},
@@ -22,7 +23,7 @@ use mindustry::{
             power::beam_placement,
             units::UnitDefinition,
         },
-        build::BuildEnvironment,
+        build::{Build, BuildEnvironment},
     },
 };
 
@@ -46,23 +47,76 @@ pub fn draw_place(
         return;
     }
     let Some(reference) = &input.handler.block else { return; };
+    let block = logic.world.resolve_block(reference);
+    let rotation = if !block.rotate && block.lock_rotation { 0 } else { input.handler.rotation };
     let visibility = logic.build_visibility();
     let environment = BuildEnvironment {
         state: &logic.state, fog: &logic.fog, visibility: &visibility,
         advanced_launch_pad_unlocked: logic.advanced_launch_pad_unlocked(),
         sun_id: mindustry::content::Planets::SUN,
     };
-    let assembler = logic.world.payloads.definitions.get(&reference.object_id())
-        .is_some_and(|definition| matches!(&*definition.borrow(), PayloadDefinition::Units(UnitDefinition::Assembler(_))));
-    let valid = assembler && input.handler.valid_place(
+    let valid = input.handler.valid_place(
         &environment.context(&logic.world, &logic.units), player,
-        input.cursor_x, input.cursor_y, reference, input.handler.rotation, false,
+        input.cursor_x, input.cursor_y, reference, rotation, false,
     );
     draw.z = Layer::PLANS;
     draw_place_at(
-        logic, reference, input.cursor_x, input.cursor_y, input.handler.rotation,
+        logic, reference, input.cursor_x, input.cursor_y, rotation,
         valid, player_id, config_ui, renderer, lod, laser_opacity, draw,
     );
+    draw_overlap_check(
+        logic, reference, input.cursor_x, input.cursor_y, valid, player_id, renderer, draw,
+    );
+}
+
+/// DesktopInput.drawBottom calls InputHandler.drawOverlapCheck after drawPlace.
+/// Use the placement validator's blocker, and never reveal an unseen building.
+fn draw_overlap_check(
+    logic: &Logic,
+    reference: &ContentRef,
+    x: i32,
+    y: i32,
+    valid: bool,
+    player_id: EntityId,
+    renderer: &Renderer,
+    draw: &mut DrawList,
+) {
+    if valid || !logic.state.rules.borrow().place_range_check {
+        return;
+    }
+    let world = &logic.world;
+    let block = world.resolve_block(reference);
+    let player = logic.players.player(player_id);
+    let visibility = logic.build_visibility();
+    let environment = BuildEnvironment {
+        state: &logic.state, fog: &logic.fog, visibility: &visibility,
+        advanced_launch_pad_unlocked: logic.advanced_launch_pad_unlocked(),
+        sun_id: mindustry::content::Planets::SUN,
+    };
+    let Some(id) = Build::enemy_overlap(
+        &environment.context(world, &logic.units), block, player.team, x, y,
+    ) else { return; };
+    let blocker = &world.buildings[&id];
+    if !blocker.was_visible {
+        return;
+    }
+    let tile = world.resolve_tile(blocker.tile_ref());
+    let tile_block = world.resolve_block(&tile.block);
+    Drawf::selected(
+        draw, tile.x as i32, tile.y as i32, tile_block.size, tile_block.offset,
+        Pal::REMOVE, &renderer.region("block-select"),
+    );
+    let (wx, wy) = (x as f32 * TILE_SIZE + block.offset, y as f32 * TILE_SIZE + block.offset);
+    let mut direction = Vec2::new(wx, wy);
+    direction.sub(Vec2::new(blocker.x, blocker.y)).scl(-1.0).nor();
+    let own_radius = block.size as f32 * TILE_SIZE / 2.0;
+    let other_radius = world.resolve_block(&blocker.block).size as f32 * TILE_SIZE / 2.0;
+    Drawf::dash_line_dst(
+        draw, Pal::REMOVE,
+        wx + direction.x * own_radius, wy + direction.y * own_radius,
+        blocker.x - direction.x * other_radius, blocker.y - direction.y * other_radius,
+    );
+    draw.reset();
 }
 
 /// The original block-specific drawPlace dispatch, shared by held desktop

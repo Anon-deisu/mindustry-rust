@@ -68,7 +68,9 @@ fn inspect_audio_duration(path: &Path) -> std::io::Result<f32> {
 
 #[derive(Clone)]
 struct Clip {
+    // Retain source channels; stereo expansion belongs to each playing voice.
     samples: Arc<[f32]>,
+    channels: u16,
     sample_rate: u32,
     duration: f32,
 }
@@ -198,7 +200,7 @@ impl Source for ClipSamples {
         None
     }
     fn channels(&self) -> u16 {
-        2
+        self.clip.channels
     }
     fn sample_rate(&self) -> u32 {
         self.clip.sample_rate
@@ -213,12 +215,14 @@ impl Source for ClipSamples {
 }
 
 fn decode_clip(path: &Path) -> AudioResult<Clip> {
-    let decoder = decode_stream(path)?;
+    let decoder = Decoder::new(BufReader::new(fs::File::open(path)?))?;
+    let channels = decoder.channels();
     let sample_rate = decoder.sample_rate();
-    let samples: Arc<[f32]> = decoder.collect::<Vec<_>>().into();
-    let duration = samples.len() as f32 / (sample_rate as f32 * 2.0);
+    let samples: Arc<[f32]> = decoder.convert_samples::<f32>().collect::<Vec<_>>().into();
+    let duration = samples.len() as f32 / (sample_rate as f32 * channels as f32);
     Ok(Clip {
         samples,
+        channels,
         sample_rate,
         duration,
     })
@@ -1125,12 +1129,10 @@ impl NativeAudio {
     fn register_sound(&mut self, path: &Path, logical: &str) -> AudioResult<SoundId> {
         let bytes: Arc<[u8]> = fs::read(path)?.into();
         let decoder = Decoder::new(Cursor::new(bytes))?;
+        let channels = decoder.channels();
         let sample_rate = decoder.sample_rate();
-        let samples: Arc<[f32]> =
-            UniformSourceIterator::new(decoder.convert_samples::<f32>(), 2, sample_rate)
-                .collect::<Vec<_>>()
-                .into();
-        let duration = samples.len() as f32 / (sample_rate as f32 * 2.0);
+        let samples: Arc<[f32]> = decoder.convert_samples::<f32>().collect::<Vec<_>>().into();
+        let duration = samples.len() as f32 / (sample_rate as f32 * channels as f32);
         let wire = self.next_sound;
         self.next_sound += 1;
         let name = Path::new(logical).file_stem().unwrap().to_string_lossy();
@@ -1141,6 +1143,7 @@ impl NativeAudio {
                 inspected_duration: Some(duration),
                 data: SoundAssetData::Decoded(Clip {
                     samples,
+                    channels,
                     sample_rate,
                     duration,
                 }),
@@ -1510,11 +1513,17 @@ impl NativeAudio {
         sink.set_speed((pitch * self.global_pitch).clamp(0.0001, 10.0));
         let pan_control = Arc::new(PanControl::new(pan));
         let samples: Box<dyn Source<Item = f32> + Send> = match &asset.data {
-            SoundAssetData::Decoded(clip) => Box::new(ClipSamples {
-                clip: clip.clone(),
-                cursor: 0,
-                looping,
-            }),
+            // The same channel conversion previously ran while loading the bank.
+            // Keep its stereo output for pan/filter without copying the shared clip.
+            SoundAssetData::Decoded(clip) => Box::new(UniformSourceIterator::new(
+                ClipSamples {
+                    clip: clip.clone(),
+                    cursor: 0,
+                    looping,
+                },
+                2,
+                clip.sample_rate,
+            )),
             SoundAssetData::Stream(path) => Box::new(StreamSoundSamples {
                 path: path.clone(),
                 decoder: decode_stream(path).expect("registered sound stream must decode"),

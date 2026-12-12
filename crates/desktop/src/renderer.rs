@@ -214,6 +214,12 @@ struct Glyph {
     advance: f32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModPixmapLifetime {
+    Retained,
+    Disposed,
+}
+
 pub struct Renderer {
     screen_target: Option<glow::Framebuffer>,
     gl: std::rc::Rc<glow::Context>,
@@ -228,6 +234,8 @@ pub struct Renderer {
     regions: HashMap<String, Region>,
     error_region: Option<(String, Region)>,
     source_images: HashMap<String, mindustry::graphics::unit_icons::RgbaImage>,
+    // Non-UI published identities; patch regions sharing a page own other pixels.
+    mod_pixmap_lifetimes: HashMap<RegionIdentity, ModPixmapLifetime>,
     packed_atlas: bool,
     base_generated: bool,
     atlas_order: Vec<String>,
@@ -302,8 +310,9 @@ enum RenderStage<T> {
 }
 
 impl Renderer {
-    /// Observe the published atlas allocation and its retained CPU crop. This
-    /// never resolves a missing name to the error region or reloads a source file.
+    /// Observe the published atlas allocation. Disposed mod pixmaps are inspected
+    /// directly on the GPU; this diagnostic never reloads source files or revives
+    /// disposed gameplay pixmaps.
     pub fn inspect_atlas(
         &self,
         name: &str,
@@ -316,16 +325,17 @@ impl Renderer {
         let texture = self.textures.get(&region.image).ok_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::NotFound, format!("Atlas page not resident: {:?}", region.image))
         })?;
-        let pixels = self.source_images.get(name).ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::NotFound, format!("Atlas CPU crop not retained: {name}"))
-        })?;
+        let gpu_readback = self.mod_pixmap_lifetimes.get(&region.identity)
+            == Some(&ModPixmapLifetime::Disposed);
+        let pixels = self.region_source_pixels(name)?;
+        let pixel_source = if gpu_readback { "published_gpu_region" } else { "published_cpu_crop" };
         let digest = mindustry::modding::data_asset_cache::DataAssetCache::hash(&pixels.pixels);
         let mut hash = String::with_capacity(64);
         for byte in digest { write!(&mut hash, "{byte:02x}")?; }
         let mut scale = TextureRegion::with_identity(name, region.width, region.height, region.identity).scale;
         if let Some(multiplier) = self.mod_region_scales.get(name) { scale *= *multiplier; }
         let observation = format!(
-            "name={name:?} identity={:?} page={:?} texture={:?} page_size={:?} uv={:?} size={:?} original={:?} offset={:?} splits={:?} pads={:?} raw_nine={} scale={scale:?} fixed_linear={:?} cpu_size={:?} rgba_bytes={} rgba_sha256={hash} pixel_source=published_cpu_crop gpu_readback=false",
+            "name={name:?} identity={:?} page={:?} texture={:?} page_size={:?} uv={:?} size={:?} original={:?} offset={:?} splits={:?} pads={:?} raw_nine={} scale={scale:?} fixed_linear={:?} cpu_size={:?} rgba_bytes={} rgba_sha256={hash} pixel_source={pixel_source} gpu_readback={gpu_readback}",
             region.identity, region.image, texture.allocation.handle(), [texture.width, texture.height],
             region.uv, [region.width, region.height], region.original, region.offset,
             region.splits, region.pads, region.raw_nine, texture.fixed_linear,
@@ -339,6 +349,82 @@ impl Renderer {
             std::fs::write(path.with_extension("atlas.txt"), &observation)?;
         }
         Ok(observation)
+    }
+
+    /// Read the authoritative source selected by this exact region's lifetime.
+    /// GPU-only published regions are not reloaded or reinserted into the CPU map.
+    fn region_source_pixels(
+        &self,
+        name: &str,
+    ) -> Result<std::borrow::Cow<'_, mindustry::graphics::unit_icons::RgbaImage>, Box<dyn Error>> {
+        let region = &self.regions[name];
+        if self.mod_pixmap_lifetimes.get(&region.identity) == Some(&ModPixmapLifetime::Disposed) {
+            let texture = &self.textures[&region.image];
+            Ok(std::borrow::Cow::Owned(self.read_gpu_region(region, texture)?))
+        } else {
+            Ok(std::borrow::Cow::Borrowed(self.source_images.get(name).ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, format!("Atlas CPU crop not retained: {name}"))
+            })?))
+        }
+    }
+
+    /// Read of the currently published RGBA8 texture region for inspection or
+    /// late DataPatch consumers, not revival of disposed Mod createIcons pages.
+    /// Framebuffer readback works on desktop GL and GLES; texture row order is
+    /// retained, unlike screenshots. The borrowed atlas texture is not modified.
+    fn read_gpu_region(
+        &self,
+        region: &Region,
+        texture: &Texture,
+    ) -> Result<mindustry::graphics::unit_icons::RgbaImage, Box<dyn Error>> {
+        let mut pixels = mindustry::graphics::unit_icons::RgbaImage::new(
+            region.width as u32, region.height as u32,
+        );
+        let x = (region.uv[0].min(region.uv[2]) * texture.width as f32).round() as i32;
+        let y = (region.uv[1].min(region.uv[3]) * texture.height as f32).round() as i32;
+        unsafe {
+            let previous = self.gl.get_parameter_framebuffer(glow::READ_FRAMEBUFFER_BINDING);
+            let framebuffer = self.gl.create_framebuffer()?;
+            self.gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(framebuffer));
+            self.gl.framebuffer_texture_2d(glow::READ_FRAMEBUFFER, glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D, texture.binding(), 0);
+            let status = self.gl.check_framebuffer_status(glow::READ_FRAMEBUFFER);
+            if status == glow::FRAMEBUFFER_COMPLETE {
+                let alignment = self.gl.get_parameter_i32(glow::PACK_ALIGNMENT);
+                self.gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+                self.gl.read_buffer(glow::COLOR_ATTACHMENT0);
+                self.gl.read_pixels(x, y, pixels.width as i32, pixels.height as i32,
+                    glow::RGBA, glow::UNSIGNED_BYTE,
+                    glow::PixelPackData::Slice(Some(&mut pixels.pixels)));
+                self.gl.pixel_store_i32(glow::PACK_ALIGNMENT, alignment);
+            }
+            self.gl.bind_framebuffer(glow::READ_FRAMEBUFFER, previous);
+            self.gl.delete_framebuffer(framebuffer);
+            if status != glow::FRAMEBUFFER_COMPLETE {
+                return Err(format!("Atlas pixel read framebuffer incomplete: {status:#x}").into());
+            }
+        }
+        Ok(pixels)
+    }
+
+    /// Mods disposes non-UI pixmaps only after the synchronous AtlasPackEvent.
+    /// Keep actual patch-owned pixels, while ending every view of these pages.
+    pub fn finish_mod_atlas_pixels(&mut self) {
+        for lifetime in self.mod_pixmap_lifetimes.values_mut() {
+            *lifetime = ModPixmapLifetime::Disposed;
+        }
+        let originals = &self.mod_pixmap_lifetimes;
+        let regions = &self.regions;
+        self.source_images.retain(|name, _| {
+            !regions.get(name).is_some_and(|region| originals.contains_key(&region.identity))
+        });
+        for states in self.patch_regions.values_mut() {
+            for state in states {
+                if state.region.as_ref().is_some_and(|region| originals.contains_key(&region.identity)) {
+                    state.source_image = None;
+                }
+            }
+        }
     }
 
     pub fn runtime_region_parts(&mut self) -> (RuntimeRegionView<'_>, &mut mindustry::graphics::minimap_renderer::MinimapRenderer) {
@@ -545,6 +631,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             regions,
             error_region,
             source_images: HashMap::new(),
+            mod_pixmap_lifetimes: HashMap::new(),
             atlas_order,
             mod_region_scales: HashMap::new(),
             packed_atlas: assets.join("sprites/sprites.aatls").is_file(),
@@ -1797,7 +1884,12 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         use mindustry::graphics::unit_icons::{self, RgbaImage};
         let mut images = self.source_images.clone();
         for (name, region) in &self.regions {
-            if self.patch_regions.contains_key(name) || region.image.to_string_lossy().starts_with("stream-texture:") || region.image.to_string_lossy().starts_with("mod-atlas:") {
+            // Mod createIcons already ran against the live packer. Do not
+            // reconstruct its disposed pixmaps during later content binding.
+            if region.image.to_string_lossy().starts_with("mod-atlas:") {
+                continue;
+            }
+            if self.patch_regions.contains_key(name) || region.image.to_string_lossy().starts_with("stream-texture:") {
                 images.insert(name.clone(), self.source_images[name].clone());
                 continue;
             }
@@ -1971,6 +2063,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
     pub fn prepare_world(&mut self, world: &mindustry::core::World) -> Result<(), Box<dyn Error>> {
         for block in world.blocks.active() {
             let Some(floor) = world.floor(&block.reference()) else { continue; };
+            // Mod Floor.createIcons owns these edges before atlas disposal.
+            // Raw vanilla and DataPatch floors still use their live sources.
+            if matches!(&block.minfo.origin, Some(mindustry::ctype::ModOrigin::Mod { .. })) {
+                continue;
+            }
             let name = &block.name;
             let edge_name = format!("{name}-edge");
             if floor.blend_group != block.reference()
@@ -1993,17 +2090,16 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             };
             let stencil_name = format!("{name}-edge-stencil");
             let stencil = if self.regions.contains_key(&stencil_name) { &stencil_name } else { "edge-stencil" };
-            let base = &self.source_images[&icon];
-            let stencil = &self.source_images[stencil];
-            let pixels = mindustry::graphics::floor_renderer::FloorRenderer::create_edge_pixels(
-                &base.pixels,
-                base.width,
-                base.height,
-                &stencil.pixels,
-                stencil.width,
-                stencil.height,
-            );
-            self.register_rgba(&edge_name, stencil.width, stencil.height, &pixels)?;
+            let (pixels, width, height) = {
+                let base = self.region_source_pixels(&icon)?;
+                let stencil = self.region_source_pixels(stencil)?;
+                let pixels = mindustry::graphics::floor_renderer::FloorRenderer::create_edge_pixels(
+                    &base.pixels, base.width, base.height,
+                    &stencil.pixels, stencil.width, stencil.height,
+                );
+                (pixels, stencil.width, stencil.height)
+            };
+            self.register_rgba(&edge_name, width, height, &pixels)?;
         }
         Ok(())
     }

@@ -303,6 +303,19 @@ impl winit::application::ApplicationHandler for ClientLauncher {
     fn window_event(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, id: winit::window::WindowId, event: winit::event::WindowEvent) {
         let Some(desktop) = &self.desktop else { return; };
         if id != desktop.window().id() { return; }
+        // SDL_EVENT_DROP_FILE calls ClientLauncher.fileDropped, not input.
+        // Queue before the loaded gate so the retained runtime posts imports
+        // received during startup/reattachment to its canonical application.
+        if let winit::event::WindowEvent::DroppedFile(path) = event {
+            let file = mindustry::arc::files::Fi::new(path);
+            if file.ext_equals("msav") || file.ext_equals("msch") {
+                if let Err(error) = self.runtime.import_file(file.path()) {
+                    self.runtime.error = Some(error.to_string());
+                    event_loop.exit();
+                }
+            }
+            return;
+        }
         // SDL dispatches focus changes to ApplicationListener pause/resume.
         // Keep forwarding Focused(false) below for the original input cleanup.
         if let winit::event::WindowEvent::Focused(focused) = &event {

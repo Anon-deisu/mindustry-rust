@@ -1,0 +1,64 @@
+{
+  "snapshot": "ONE157a",
+  "source_manifest_sha256": "57496d7fc73b8ffff05d0f905cf90d2ef12107ce07283fdeb6833df9d8f51cde",
+  "compilation_records": {
+    "check": {
+      "path": "157-check-20261212T163304-evidence.json",
+      "sha256": "e45f7cb4e3a30da065154c44009069e69d703a318209e22d056af4bf10ea33bf",
+      "exit_code": 0
+    },
+    "desktop": {
+      "path": "157-desktop-20261212T163337-evidence.json",
+      "sha256": "338a42b2dc14b644918d7cd147f09859d359d4e71775822d00ec556d76b05388",
+      "exit_code": 0
+    },
+    "server": {
+      "path": "157-server-20261212T163736-evidence.json",
+      "sha256": "ed870207151467b59ee8ca1b92f96f3604b39a5babb03738815c72ce86982bad",
+      "exit_code": 0
+    }
+  },
+  "published_parent": "cc91bba33128d7bb8e4d01774453ce9bebf850bc",
+  "published_parent_tree": "6cab589c77c13d5000f8b20b68bce2f52a998f27",
+  "parent_manifest_sha256": "713fca77136a146d06180bae6aef4522f4ee1be76ef89cf0a852088941ac77d7",
+  "parent_receipt_sha256": "2b92119754a6324409b27728bc99e838c4204388d7c4b80f92528e08e810aaa3",
+  "source_diff_vs_published_parent": {
+    "added": [],
+    "modified": [
+      "crates/desktop/src/audio_backend.rs",
+      "crates/desktop/src/lib.rs",
+      "crates/desktop/src/mod_atlas.rs",
+      "crates/desktop/src/native_placement.rs",
+      "crates/desktop/src/renderer.rs",
+      "crates/desktop/src/startup_launcher.rs",
+      "crates/mindustry/src/ai/types/missile_ai.rs",
+      "crates/mindustry/src/arc/math/geom/intersector.rs",
+      "crates/mindustry/src/arc/scene/ui/text_field.rs",
+      "crates/mindustry/src/content/fx/positional.rs",
+      "crates/mindustry/src/entities/fires.rs",
+      "crates/mindustry/src/entities/puddles.rs",
+      "crates/mindustry/src/io/world_entity_io.rs",
+      "crates/mindustry/src/io/world_entity_save.rs",
+      "crates/mindustry/src/modding/content_parser.rs",
+      "crates/mindustry/src/world/blocks/payloads/payload_ref_build_update.rs",
+      "crates/mindustry/src/world/blocks/payloads/reference_update.rs",
+      "crates/mindustry/src/world/blocks/power/power_node.rs",
+      "crates/mindustry/src/world/blocks/power/reactor_runtime.rs",
+      "crates/mindustry/src/world/build.rs"
+    ],
+    "removed": []
+  },
+  "unchanged_wrapper_source_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "asset_manifest_sha256": "fd7a64dddf157e5ee6586758bd74e14e839c8c0b7326ef2b06263813112e4a0d",
+  "license_and_notice_files": 43,
+  "standalone_source_156_staged": false,
+  "game_rebuild": false,
+  "root_runtime_approval": "pending",
+  "install_authorized": false,
+  "publication_authorized": false
+}

@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/world/Build.java
 use crate::{
     ContentId, EntityId, TeamId,
+    ai::block_indexer::BuildingIndexContext,
     arc::math::geom::Rect,
     core::World,
     core::runtime_context::UnitFrameContext,
@@ -368,27 +369,23 @@ impl Build {
         x: i32,
         y: i32,
     ) -> Option<EntityId> {
-        if team == DERELICT {
-            return None;
-        }
-        let px = x as f32 * TILE_SIZE + block.size as f32;
-        let py = y as f32 * TILE_SIZE + block.size as f32;
-        let radius = block.place_overlap_range + 4.0;
-        context
-            .world
-            .buildings
-            .values()
-            .filter(|b| {
-                b.team != team
-                    && b.team != DERELICT
-                    && context.state.rules.borrow().teams.get(b.team).check_placement
-            })
-            .filter(|b| (b.x - px).powi(2) + (b.y - py).powi(2) <= radius * radius)
-            .min_by(|a, b| {
-                ((a.x - px).powi(2) + (a.y - py).powi(2))
-                    .total_cmp(&((b.x - px).powi(2) + (b.y - py).powi(2)))
-            })
-            .map(|b| b.id)
+        let world = context.world;
+        let rules = context.state.rules.borrow();
+        world.block_indexer.find_enemy_tile(
+            world,
+            &BuildingIndexContext::new(world, context.units),
+            team,
+            x as f32 * TILE_SIZE + block.size as f32,
+            y as f32 * TILE_SIZE + block.size as f32,
+            block.place_overlap_range + 4.0,
+            rules.core_capture,
+            |building| world.resolve_block(&building.block).priority,
+            |building| rules.teams.get(building.team).check_placement,
+            |building| context.fog.building_is_discovered(
+                building, Some(team), world, &rules, context.state.is_campaign(),
+            ),
+            None,
+        )
     }
     pub fn contacts_ground(world: &World, x: i32, y: i32, block: &Block) -> bool {
         edges::get_edges(block.size).iter().any(|point| {

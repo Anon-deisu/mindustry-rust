@@ -1,0 +1,49 @@
+{
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "snapshot": "ONE157a",
+  "display_version": "release build 160 (Rust port)",
+  "accepted_utc": "2026-12-12T08:55:10.404374+00:00",
+  "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE157a",
+  "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE157a-final.json",
+  "source_manifest_sha256": "57496d7fc73b8ffff05d0f905cf90d2ef12107ce07283fdeb6833df9d8f51cde",
+  "source_files_verified": 2015,
+  "desktop_sha256": "06e8355cf5fba539e00cd7677d39dc0af175c8b0b8916d8b3dacbb3b2badca7a",
+  "server_sha256": "d679eb885e59e67b28b601cd6d34194fc3bf27bce66775d340c1555b3fff1e23",
+  "bundle_sha256": "17b207956c62a265196e049ad5abf10f46c46b1e0dc640f935a22babc8edde2f",
+  "changed_paths_vs156a": 11,
+  "builds": {
+    "check": 0,
+    "desktop": 0,
+    "server": 0
+  },
+  "evidence": [
+    {
+      "path": "target\\verification\\wave154\\root-build157a-verification.json",
+      "sha256": "963a6e2cf631d2311c98898b0ec8c2e3e1b603d403258fbbb8f44b06b04adf00"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-bundle157a-acceptance.json",
+      "sha256": "ded14fbf6bcd323ad361641054819295367b35e0dd0679f9dd3d8bd57d21ce95"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-network157a-acceptance.json",
+      "sha256": "07c229a09dd2f1cbed5ae7d66288cac468444d9ff792b52baf9c2bfc80282ab6"
+    }
+  ],
+  "verified": [
+    "Fresh offline extraction launched the matched executable. Rebind Keys search displayed aZb after editing, then the menu returned.",
+    "The Rust client entered Maze on an official Java 160 local server. The server reported one player while the client remained in Playing.",
+    "Held power node range and link previews appeared. Two built nodes connected. Removing the second removed the line and the first remained through frame 915."
+  ],
+  "scope_limits": [
+    "Full feature, multiplayer and visual parity remain incomplete.",
+    "The run did not cover OS drop events, multiline caret behavior, enemy placement checks or reactor payloads.",
+    "Mobile work and startup memory investigation are deferred.",
+    "The Rust server compiled. The multiplayer run used an official Java 160 server.",
+    "The mod extensions in 158 and subsequent protocol changes are outside this release."
+  ],
+  "root_visual_approval": true,
+  "root_visual_approval_scope": "Reviewed menu, editing, power radius, link preview, constructed pair and removal.",
+  "delivery_authorized": true,
+  "authorization": "Install the matched 157 desktop and server, dist bundle and source archive. Publish matching Rust source and progress from cc91bba via a fast-forward update of main. Preserve user data, working sources, local refs and default index."
+}

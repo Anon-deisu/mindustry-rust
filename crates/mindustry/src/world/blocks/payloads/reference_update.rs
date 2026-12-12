@@ -10,7 +10,7 @@ use crate::{
         blocks::{
             defense::block_unit_world,
             distribution::runtime::{LogisticsBlock, LogisticsBlockKind},
-            power::{consume_runtime, variable_runtime},
+            power::{consume_runtime, reactor_runtime, variable_runtime},
         },
     },
 };
@@ -29,7 +29,8 @@ pub(crate) fn needs_reference_update(
     let building = world.resolve_building_ref_with_detached(units, &reference, &[], detached.as_slice(), &[]);
     world.logistics.definitions.get(&building.block.object_id())
         .is_some_and(|definition| matches!(&*definition.borrow(),
-            LogisticsBlock::VariableReactor(_) | LogisticsBlock::ConsumeGenerator(_)
+            LogisticsBlock::VariableReactor(_) | LogisticsBlock::NuclearReactor(_)
+            | LogisticsBlock::ImpactReactor(_) | LogisticsBlock::ConsumeGenerator(_)
             | LogisticsBlock::HeaterGenerator(_) | LogisticsBlock::ThermalGenerator(_)))
         .then_some(reference)
 }
@@ -68,6 +69,24 @@ pub(crate) fn update_power_payload_ref(
     // synchronous update. The family helper reborrows its original receiver.
     let kind = definition.borrow().kind();
     match kind {
+        LogisticsBlockKind::NuclearReactor => reactor_runtime::update_nuclear_payload_ref(
+            world,
+            combat,
+            access,
+            frame,
+            receiver,
+            delta,
+            detached_unit,
+        ),
+        LogisticsBlockKind::ImpactReactor => reactor_runtime::update_impact_payload_ref(
+            world,
+            combat,
+            access,
+            frame,
+            receiver,
+            delta,
+            detached_unit,
+        ),
         LogisticsBlockKind::VariableReactor => variable_runtime::update_payload_ref(
             world,
             combat,

@@ -1,9 +1,29 @@
 // Source: Arc/arc-core/src/arc/math/geom/Intersector.java
 // Original authors: badlogicgames@gmail.com, jan.stria, Nathan Sweet.
-//! Polygon containment operations. Other Intersector collision routines remain to port.
+//! Polygon containment and collision operations. Other Intersector routines remain to port.
 use super::{Rect, Vec2};
 pub struct Intersector;
 impl Intersector {
+    /// Source: Intersector.overlaps(Circle, Rect). Tangency is not overlap.
+    pub fn overlaps_circle_rectangle(x: f32, y: f32, radius: f32, rect: Rect) -> bool {
+        let mut closest_x = x;
+        let mut closest_y = y;
+        if x < rect.x {
+            closest_x = rect.x;
+        } else if x > rect.x + rect.width {
+            closest_x = rect.x + rect.width;
+        }
+        if y < rect.y {
+            closest_y = rect.y;
+        } else if y > rect.y + rect.height {
+            closest_y = rect.y + rect.height;
+        }
+        closest_x -= x;
+        closest_x *= closest_x;
+        closest_y -= y;
+        closest_y *= closest_y;
+        closest_x + closest_y < radius * radius
+    }
     /// Distance to the infinite line, not to the finite segment.
     pub fn distance_line_point(start: Vec2, end: Vec2, point: Vec2) -> f32 {
         let dx = end.x - start.x;

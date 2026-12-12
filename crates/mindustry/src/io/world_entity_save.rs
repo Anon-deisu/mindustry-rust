@@ -24,45 +24,29 @@ pub const PUDDLE_CLASS: u8 = 13;
 pub const WEATHER_CLASS: u8 = 14;
 pub const LAUNCH_PAYLOAD_CLASS: u8 = 15;
 
-/// A decoded original entity before SaveVersion's duplicate-ID pass installs
-/// it. These are the runtime objects themselves, not a second entity model.
+/// SaveVersion's pending add retains Fire/Puddle handles: afterRead has already
+/// registered their original bodies in the canonical owner and tile index.
+/// Other classes stay by value until add; no second entity store is created.
 pub enum DecodedWorldEntity {
-    Fire(Fire),
-    Puddle(Puddle),
+    Fire(EntityHandle),
+    Puddle(EntityHandle),
     Weather(WeatherState),
     LaunchPayload(LaunchPayload),
 }
 
 impl DecodedWorldEntity {
-    /// Fire/Puddle.afterRead registers the object before duplicate IDs are reassigned.
-    pub fn tile_registration(
-        &self,
-    ) -> Option<(
-        u8,
-        crate::TilePosition,
-        crate::entities::entity_pool::EntityHandle,
-    )> {
-        match self {
-            Self::Fire(entity) => entity
-                .tile
-                .map(|tile| (FIRE_CLASS, tile, entity.identity.clone())),
-            Self::Puddle(entity) => Some((PUDDLE_CLASS, entity.tile, entity.identity.clone())),
-            Self::Weather(_) | Self::LaunchPayload(_) => None,
-        }
-    }
     pub fn id(&self) -> EntityId {
         match self {
-            Self::Fire(entity) => entity.id,
-            Self::Puddle(entity) => entity.id,
+            Self::Fire(reference) | Self::Puddle(reference) => reference.id(),
             Self::Weather(entity) => entity.id,
             Self::LaunchPayload(entity) => entity.id,
         }
     }
 
-    pub fn set_id(&mut self, id: EntityId) {
+    pub fn set_id(&mut self, id: EntityId, world: &mut World) {
         match self {
-            Self::Fire(entity) => entity.set_id(id),
-            Self::Puddle(entity) => entity.set_id(id),
+            Self::Fire(reference) => world.fires.resolve_mut(reference).set_id(id),
+            Self::Puddle(reference) => world.puddles.resolve_mut(reference).set_id(id),
             Self::Weather(entity) => entity.set_id(id),
             Self::LaunchPayload(entity) => entity.set_id(id),
         }
@@ -70,8 +54,8 @@ impl DecodedWorldEntity {
 
     pub fn install(self, world: &mut World, weather: &mut WeatherWorld) {
         match self {
-            Self::Fire(entity) => Fires::add(world, entity),
-            Self::Puddle(entity) => Puddles::add(world, entity),
+            Self::Fire(reference) => Fires::add_retained(world, &reference),
+            Self::Puddle(reference) => Puddles::add_retained(world, &reference),
             Self::Weather(entity) => weather.add(world, entity),
             Self::LaunchPayload(entity) => world.add_launch_payload(entity),
         }
@@ -199,7 +183,10 @@ pub fn read_entity_with_id<R: Read>(
             entity.time = input.read_f32()?;
             entity.x = input.read_f32()?;
             entity.y = input.read_f32()?;
-            Ok(DecodedWorldEntity::Fire(entity))
+            // EntityComp.read invokes afterRead before SaveVersion checks duplicate IDs.
+            let reference = world.fires.retain_unadded(entity);
+            Fires::register_ref(world, &reference);
+            Ok(DecodedWorldEntity::Fire(reference))
         }
         PUDDLE_CLASS => {
             let mut entity = Puddle::new(
@@ -231,7 +218,9 @@ pub fn read_entity_with_id<R: Read>(
             entity.tile = input.read_i32()?;
             entity.x = input.read_f32()?;
             entity.y = input.read_f32()?;
-            Ok(DecodedWorldEntity::Puddle(entity))
+            let reference = world.puddles.retain_unadded(entity);
+            Puddles::register_ref(world, &reference);
+            Ok(DecodedWorldEntity::Puddle(reference))
         }
         WEATHER_CLASS => {
             let mut entity = WeatherState::new(&mut world.rng);

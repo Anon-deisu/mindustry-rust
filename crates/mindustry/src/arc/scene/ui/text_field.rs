@@ -61,6 +61,10 @@ pub enum TextFieldInput {
         key: TextFieldKey,
         modifiers: TextModifiers,
     },
+    /// An unmapped physical keyDown; it does not edit text or start key repeat.
+    KeyDownOther {
+        modifiers: TextModifiers,
+    },
     KeyUp(TextFieldKey),
     /// Native key release without a TextField editing-key mapping. Arc cancels
     /// its repeat task on every keyUp, including modifiers and printable keys.
@@ -819,6 +823,11 @@ impl TextField {
         self.last_blink = 0;
         self.cursor_on = false;
     }
+    fn reset_area_move_offset(&mut self) {
+        if let Some(area) = &mut self.area {
+            area.move_offset = None;
+        }
+    }
     pub fn cursor_visible(&self) -> bool {
         self.focused && !self.disabled && (!self.continuous_rendering || self.cursor_on)
     }
@@ -995,6 +1004,18 @@ impl TextField {
         }
         match event {
             TextFieldInput::KeyDown { key, modifiers } => self.key_down(*key, *modifiers, metrics),
+            TextFieldInput::KeyDownOther { modifiers } => {
+                if self.composition.is_none() {
+                    self.reset_blink();
+                    self.modifiers = *modifiers;
+                }
+                self.reset_area_move_offset();
+                self.show_cursor();
+                TextFieldResponse {
+                    handled: true,
+                    ..Default::default()
+                }
+            }
             TextFieldInput::Modifiers(modifiers) => {
                 self.modifiers = *modifiers;
                 TextFieldResponse::default()
@@ -1201,6 +1222,11 @@ impl TextField {
         }
         self.reset_blink();
         self.modifiers = modifiers;
+        // TextAreaListener resets the remembered column for every non-vertical
+        // key, including shortcuts that return early from TextField's listener.
+        if !matches!(key, TextFieldKey::Up | TextFieldKey::Down) {
+            self.reset_area_move_offset();
+        }
         let control = (modifiers.control || (self.mac && modifiers.command)) && !modifiers.alt;
         let jump = control && !self.password_mode;
         let mut repeat = false;
@@ -1279,11 +1305,6 @@ impl TextField {
                 }
             } else {
                 self.clear_selection();
-            }
-        }
-        if let Some(area) = &mut self.area {
-            if !matches!(key, TextFieldKey::Up | TextFieldKey::Down) {
-                area.move_offset = None;
             }
         }
         if repeat && self.repeat.is_none_or(|(old, _)| old != key) {

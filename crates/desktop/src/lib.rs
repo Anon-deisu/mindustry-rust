@@ -796,6 +796,7 @@ impl Application {
                 )
             })?;
             packer.borrow_mut().dispose();
+            renderer.finish_mod_atlas_pixels();
         }
         loading.stage_settings("mod-icons", &mut self.ui.settings.settings).await?;
         renderer.load_mod_icons(&self.mods)?;
@@ -862,27 +863,31 @@ impl Application {
         loading.stage_settings("contenticons", &mut self.ui.settings.settings).await?;
         renderer.prepare_units(&mut self.logic.units.unit_types)?;
         renderer.prepare_content_icons(&self.logic.world, &self.logic.units.status_effects)?;
+        // load_tech_tree initialized builtin localization from the merged bundles
+        // before scripts; ContentParser initialized new declarations before fields.
+        // Icon loading (including surface reattachment) must retain that metadata.
+        // Refresh only persisted unlock state here, including newly declared content.
         for reference in self.logic.world.items.snapshot_membership() {
             let item = self.logic.world.items.resolve_mut(&reference);
-            item.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            item.load_unlock_settings(&self.ui.settings.settings);
             item.load_icon(&renderer);
         }
         for reference in self.logic.world.liquids.snapshot_membership() {
             let liquid = self.logic.world.liquids.resolve_mut(&reference);
-            liquid.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            liquid.load_unlock_settings(&self.ui.settings.settings);
             liquid.load_icon(&renderer);
         }
         for reference in self.logic.units.status_effects.snapshot_membership() {
             let status = self.logic.units.status_effects.resolve_mut(&reference);
-            status.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            status.load_unlock_settings(&self.ui.settings.settings);
             status.load_icon(&renderer);
         }
         self.logic.world.blocks.for_each_active_mut(|block| {
-            block.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            block.load_unlock_settings(&self.ui.settings.settings);
             block.load_icon(&renderer);
         });
         for weather in &mut self.logic.weather.definitions {
-            weather.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            weather.load_unlock_settings(&self.ui.settings.settings);
             weather.load_icon(&renderer);
             match &mut weather.kind {
                 mindustry::type_::weather::WeatherKind::Base => {}
@@ -895,21 +900,21 @@ impl Application {
             }
         }
         for planet in &mut self.planets.all {
-            planet.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            planet.load_unlock_settings(&self.ui.settings.settings);
             planet.load_icon(&renderer);
         }
         renderer.prepare_icons(&["terrain"])?;
         let terrain_icon = renderer.icon_region("terrain");
         for preset in &mut self.sector_presets.all {
-            preset.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            preset.load_unlock_settings(&self.ui.settings.settings);
             preset.load_icon(&renderer, Some(&terrain_icon));
         }
         self.logic.world.team_entries.for_each_active_mut(|entry| {
-            entry.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            entry.load_unlock_settings(&self.ui.settings.settings);
             entry.load_icon(&renderer);
         });
         self.logic.units.unit_types.for_each_active_mut(|unit| {
-            unit.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            unit.load_unlock_settings(&self.ui.settings.settings);
         });
         loading.stage_settings("contentload", &mut self.ui.settings.settings).await?;
         mindustry::world::blocks::production::runtime::ProductionRuntime::load(
@@ -1317,6 +1322,10 @@ impl Application {
             } else if state == ElementState::Released {
                 self.ui_input(UiInput::TextField(
                     mindustry::arc::scene::ui::text_field::TextFieldInput::KeyUpOther,
+                ), event_loop);
+            } else if !repeat {
+                self.ui_input(UiInput::TextField(
+                    mindustry::arc::scene::ui::text_field::TextFieldInput::KeyDownOther { modifiers },
                 ), event_loop);
             }
         }

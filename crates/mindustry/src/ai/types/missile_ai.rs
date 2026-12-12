@@ -50,7 +50,8 @@ impl MissileAI {
         definition: &UnitType,
         context: &AiContext<'_>,
     ) -> bool {
-        let time = if definition.constructor == UnitEntityKind::TimedKill {
+        // TimedKillc belongs to the entity allocation, not its current type constructor.
+        let time = if unit.entity_kind == UnitEntityKind::TimedKill {
             unit.time
         } else {
             1_000_000.0
@@ -122,9 +123,9 @@ impl AITargeting for MissileTargeting {
             x,
             y,
             range,
-            |target, definition| {
+            |target, _definition| {
                 target.check_target(air, ground)
-                    && definition.constructor != UnitEntityKind::TimedKill
+                    && target.entity_kind != UnitEntityKind::TimedKill
             },
             |building| {
                 ground
