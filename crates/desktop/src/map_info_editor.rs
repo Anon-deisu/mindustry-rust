@@ -97,7 +97,16 @@ impl super::Application {
             );
             dialog.open_content_child_parts(&mut self.logic.state.rules.borrow_mut(), &self.logic.world.items);
             if let Some(id) = dialog.take_planet_choice() {
-                dialog.apply_planet(&mut self.logic.state.rules.borrow_mut(), &self.planets.all[id as usize]);
+                dialog.apply_planet(
+                    &mut self.logic.state.rules.borrow_mut(),
+                    &self.planets.all[id as usize],
+                    &self.content,
+                    &mindustry::io::json_io::JsonReadContext {
+                        building: &|position| self.logic.world.current_build_ref(position),
+                        marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(renderer),
+                        unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal,
+                    },
+                );
             }
             if let Some(command) = dialog.take_clipboard_command() {
                 self.editor_info_rules_clipboard(command)?;

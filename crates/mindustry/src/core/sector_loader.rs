@@ -9,7 +9,7 @@ use crate::{
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
     game::{GameState, Schematics, Universe},
     io::{
-        save_runtime::{MapRuntimeResources, SaveMapFilter, SaveRuntime, SaveRuntimeHooks},
+        save_runtime::{MapRuntimeAssets, MapRuntimeResources, SaveMapFilter, SaveRuntime, SaveRuntimeHooks},
         type_io::Object,
     },
     maps::{
@@ -102,6 +102,7 @@ impl SectorLoader {
                 &runtime.logic.weather.definitions,
                 resources.settings,
                 runtime.custom_map_directory,
+                &mut runtime.asset_runtime,
             )?;
             let planet = &resources.planets[planet_index];
             let sector_borrow = planet.sectors[sector_index].borrow();
@@ -178,7 +179,21 @@ impl SectorLoader {
                 },
             )?;
             let resources = runtime.hooks.campaign_resources();
-            resources.presets[preset_id as usize].apply_rules(&mut runtime.logic.state.rules.borrow_mut());
+            let preset = &resources.presets[preset_id as usize];
+            let logic = &mut *runtime.logic;
+            let registry = &*runtime.registry;
+            runtime.asset_runtime.with_map_resources(&mut |resources| {
+                preset.apply_rules(
+                    &mut logic.state.rules.borrow_mut(),
+                    registry,
+                    &crate::io::json_io::JsonReadContext {
+                        building: &|position| logic.world.current_build_ref(position),
+                        marker_textures: resources.marker_textures,
+                        unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal,
+                    },
+                );
+                Ok(())
+            })?;
         } else {
             with_frame(runtime, |world, combat, access, frame| {
                 let generation_environment = GenerationEnvironment {
@@ -254,6 +269,7 @@ impl SectorLoader {
             &runtime.logic.weather.definitions,
             resources.settings,
             runtime.custom_map_directory,
+            &mut runtime.asset_runtime,
         )?;
         if let Some(core) = runtime
             .logic
@@ -343,6 +359,7 @@ impl SectorLoader {
         weathers: &[Weather],
         settings: &mut Settings,
         custom_map_directory: &Path,
+        assets: &mut MapRuntimeAssets<'_>,
     ) -> io::Result<()> {
         let planet = &planets[key.planet as usize];
         let sector_borrow = planet.sectors[key.id as usize].borrow();
@@ -418,9 +435,21 @@ impl SectorLoader {
         state.rules.borrow_mut().planet = planet.id();
         let is_game = state.is_game();
         let mut reset_team = None;
-        planet.apply_rules(&mut state.rules.borrow_mut(), !save_info, is_game, |team| {
-            reset_team = Some(team)
-        });
+        assets.with_map_resources(&mut |map| {
+            planet.apply_rules(
+                &mut state.rules.borrow_mut(),
+                registry,
+                &crate::io::json_io::JsonReadContext {
+                    building: &|position| world.current_build_ref(position),
+                    marker_textures: map.marker_textures,
+                    unit_internal: &|reference| units.resolve_unit_type(reference).internal,
+                },
+                !save_info,
+                is_game,
+                |team| reset_team = Some(team),
+            );
+            Ok(())
+        })?;
         if let Some(team) = reset_team {
             let group = units.unit_group.clone();
             group.begin_update();

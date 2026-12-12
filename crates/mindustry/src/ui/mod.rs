@@ -1071,13 +1071,19 @@ impl Ui {
         self.custom.play.custom_rules.set_planets(planets);
         self.game_rules.set_planets(planets);
     }
-    pub fn apply_rules_planet(&mut self, id: crate::ContentId, planets: &crate::content::Planets) {
+    pub fn apply_rules_planet(
+        &mut self,
+        id: crate::ContentId,
+        planets: &crate::content::Planets,
+        registry: &crate::content::ContentRegistry,
+        read: &crate::io::json_io::JsonReadContext<'_>,
+    ) {
         let planet = &planets.all[id as usize];
         if self.game_rules.shown {
             self.game_rules
-                .apply_planet(self.game_rules_value.as_mut().unwrap(), planet);
+                .apply_planet(self.game_rules_value.as_mut().unwrap(), planet, registry, read);
         } else {
-            self.custom.play.apply_rules_planet(planet);
+            self.custom.play.apply_rules_planet(planet, registry, read);
         }
     }
     pub fn set_rules_clipboard_available(&mut self, text: Option<&str>) {

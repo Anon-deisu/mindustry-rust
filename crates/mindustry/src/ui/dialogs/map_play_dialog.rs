@@ -336,9 +336,14 @@ impl MapPlayDialog {
         }
         Vec::new()
     }
-    pub fn apply_rules_planet(&mut self, planet: &crate::type_::Planet) {
+    pub fn apply_rules_planet(
+        &mut self,
+        planet: &crate::type_::Planet,
+        registry: &crate::content::ContentRegistry,
+        read: &crate::io::json_io::JsonReadContext<'_>,
+    ) {
         self.custom_rules
-            .apply_planet(self.prepared_rules.as_mut().unwrap(), planet);
+            .apply_planet(self.prepared_rules.as_mut().unwrap(), planet, registry, read);
     }
     pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl crate::ui::element::TextMetrics) {
         list.color = crate::arc::graphics::Color {

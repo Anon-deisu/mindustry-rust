@@ -36,8 +36,26 @@ pub enum PlanetGeneratorKind {
     },
 }
 
+/// ContentParser's recursive GenericMesh factories, consumed by PlanetMeshJob.
+#[derive(Clone, Debug)]
+pub enum ParsedMeshSpec {
+    Noise {
+        seed: i32, divisions: i32, radius: f32, octaves: i32,
+        persistence: f32, scale: f32, mag: f32, color1: Color, color2: Color,
+        color_octaves: i32, color_persistence: f32, color_scale: f32, color_threshold: f32,
+    },
+    Sun {
+        divisions: i32, octaves: f64, persistence: f64, scale: f64, power: f64,
+        mag: f64, color_scale: f32, colors: Vec<Color>,
+    },
+    Sky(CloudMeshSpec),
+    Multi(Vec<ParsedMeshSpec>),
+    Mat { mesh: Box<ParsedMeshSpec>, matrix: crate::graphics::g3d::camera::Matrix4 },
+}
+
 #[derive(Clone, Debug)]
 pub enum PlanetMeshSpec {
+    Declared(crate::io::json_reader::Jval),
     Sphere {
         divisions: i32,
     },
@@ -91,6 +109,7 @@ pub struct Planet {
     pub generator: Option<PlanetGeneratorKind>,
     pub mesh_loader: PlanetMeshSpec,
     pub cloud_mesh_loader: Vec<CloudMeshSpec>,
+    pub cloud_mesh_definition: Option<crate::io::json_reader::Jval>,
     pub sectors: Vec<SectorRef>,
     pub orbit_spacing: f32,
     pub radius: f32,
@@ -160,6 +179,7 @@ pub struct Planet {
     pub campaign_rules: CampaignRules,
     pub campaign_rule_defaults: CampaignRules,
     pub rule_setter: fn(&mut Rules),
+    pub rules_json: Option<serde_json::Value>,
     pub sector_capture_replacements: HashMap<ContentRef, ContentRef>,
     pub data: Option<PlanetData>,
     pub campaign_stats: CampaignStats,
@@ -197,6 +217,7 @@ impl Planet {
             generator: None,
             mesh_loader: PlanetMeshSpec::Sphere { divisions: 2 },
             cloud_mesh_loader: Vec::new(),
+            cloud_mesh_definition: None,
             sectors: Vec::new(),
             orbit_spacing: 12.0,
             radius: 0.0,
@@ -270,6 +291,7 @@ impl Planet {
             campaign_rules: CampaignRules::default(),
             campaign_rule_defaults: CampaignRules::default(),
             rule_setter: |_| {},
+            rules_json: None,
             sector_capture_replacements: HashMap::new(),
             data: None,
             campaign_stats: CampaignStats::default(),
@@ -403,19 +425,33 @@ impl Planet {
     pub fn apply_rules(
         &self,
         rules: &mut Rules,
+        registry: &ContentRegistry,
+        read: &crate::io::json_io::JsonReadContext<'_>,
         custom_game: bool,
         is_game: bool,
         reset_controllers: impl FnMut(TeamId),
     ) {
-        self.apply_custom_rules(rules);
+        self.apply_custom_rules(rules, registry, read);
         if !custom_game {
             self.campaign_rules
                 .apply(self.show_rts_ai_rule, rules, is_game, reset_controllers);
         }
     }
     /// The source's customGame branch does not apply campaign rules or reset controllers.
-    pub fn apply_custom_rules(&self, rules: &mut Rules) {
-        (self.rule_setter)(rules);
+    pub fn apply_custom_rules(
+        &self,
+        rules: &mut Rules,
+        registry: &ContentRegistry,
+        read: &crate::io::json_io::JsonReadContext<'_>,
+    ) {
+        if let Some(fields) = &self.rules_json {
+            // ContentParser replaces ruleSetter. A read error keeps fields already applied.
+            if let Err(error) = rules.read_json_fields(fields, registry, read) {
+                eprintln!("[Planet] {error}");
+            }
+        } else {
+            (self.rule_setter)(rules);
+        }
         rules.attributes.clear();
         rules.attributes.add(&self.default_attributes);
         rules.env = self.default_env;

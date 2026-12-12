@@ -27,6 +27,29 @@ impl FileMapGenerator {
         let Some(assets) = assets else {
             return Ok(Self { map: None, preset });
         };
+        Self::load(map_name, preset, planet_name, mod_name, build, |path| assets.join(path))
+    }
+
+    /// The same candidate lookup used by Vars.tree, including installed mod overrides.
+    pub fn from_file_tree(
+        map_name: &str,
+        preset: ContentId,
+        planet_name: &str,
+        mod_name: Option<&str>,
+        tree: &crate::core::FileTree,
+        build: i32,
+    ) -> io::Result<Self> {
+        Self::load(map_name, preset, planet_name, mod_name, build, |path| tree.get(path))
+    }
+
+    fn load(
+        map_name: &str,
+        preset: ContentId,
+        planet_name: &str,
+        mod_name: Option<&str>,
+        build: i32,
+        resolve: impl Fn(&str) -> std::path::PathBuf,
+    ) -> io::Result<Self> {
         let mut candidates = vec![format!("{planet_name}/{map_name}"), map_name.to_owned()];
         if let Some(mod_name) = mod_name {
             let base = &map_name[mod_name.len() + 1..];
@@ -35,10 +58,10 @@ impl FileMapGenerator {
         }
         let chosen = candidates
             .iter()
-            .find(|name| assets.join("maps").join(format!("{name}.msav")).exists())
+            .find(|name| resolve(&format!("maps/{name}.msav")).exists())
             .unwrap_or(&candidates[0]);
         let map = crate::io::map_io::create_map(
-            &assets.join("maps").join(format!("{chosen}.msav")),
+            &resolve(&format!("maps/{chosen}.msav")),
             false,
             build,
         )?;

@@ -11,11 +11,14 @@ use crate::{
     content::ContentRegistry,
     core::World,
     ctype::{ContentKey, ContentType, ModOrigin, UnlockableContent},
-    entities::UnitWorld,
+    entities::{UnitWorld, WeatherWorld},
     io::json_reader::{Jval, parse_hjson_document},
     type_::{CellLiquid, Item, Liquid, StatusEffect},
 };
 use std::path::Path;
+
+mod unit_content;
+mod weather_content;
 
 pub struct PendingContent {
     pub key: ContentKey,
@@ -127,6 +130,12 @@ impl ContentParser {
                 metadata(&mut value.unlockable, asset, asset_reference, origin, &mut fields)?;
                 fields.retain(|(key, _)| key != "type");
             }
+            ContentType::Unit if matches!(&origin, ModOrigin::Mod { .. }) => {
+                let units = units.ok_or("New UnitType requires the canonical UnitWorld")?;
+                let reference = unit_content::declare(name, &mut fields, units, registry)?;
+                asset.content = Some(PatchTarget::Unit(reference.clone()));
+                metadata(&mut units.resolve_unit_type_mut(&reference).unlockable, asset, asset_reference, origin, &mut fields)?;
+            }
             ContentType::Team => {
                 let team = read_team_field(&mut fields)?;
                 let id = registry.register(ContentType::Team, name).map_err(|error| error.to_string())?;
@@ -175,6 +184,7 @@ impl ContentParser {
         json: String,
         world: &mut World,
         units: Option<&mut UnitWorld>,
+        weather: &mut WeatherWorld,
         registry: &mut ContentRegistry,
     ) -> Result<PendingContent, String> {
         let name = file.file_stem().unwrap().to_string_lossy();
@@ -207,7 +217,7 @@ impl ContentParser {
                 ContentType::Unit => PatchTarget::Unit(registry.unit_reference(id)),
                 _ => PatchTarget::Other(key),
             };
-            let value = unlockable_mut(world, units, &target)?;
+            let value = mod_unlockable_mut(world, units, weather, &target)?;
             // Replacements preserve the definition's original mod ownership.
             value.minfo.source_file = Some(file.to_owned());
             read_metadata(value, &mut fields)?;
@@ -219,15 +229,40 @@ impl ContentParser {
                 warnings: Vec::new(),
             });
         }
+        let origin = ModOrigin::Mod {
+            name: loaded.name.clone(),
+            display_name: loaded.meta.display_name.clone().unwrap(),
+        };
+        if content_type == ContentType::Weather {
+            let mut fields = declaration_fields;
+            for (name, value) in &fields {
+                if name == "name" || name == "description" { string(value)?; }
+            }
+            let mut warnings = Vec::new();
+            let reference = weather_content::declare(
+                &full_name, &mut fields, weather, registry, &mut warnings,
+            )?;
+            metadata(
+                &mut weather.definition_mut(&reference).unlockable,
+                &asset,
+                None,
+                origin,
+                &mut fields,
+            )?;
+            return Ok(PendingContent {
+                key: reference.key(),
+                target: PatchTarget::Weather(reference),
+                asset_index: 0,
+                fields,
+                warnings,
+            });
+        }
         let mut pending = Self::declare_named(
             &mut asset,
             None,
             0,
             &full_name,
-            ModOrigin::Mod {
-                name: loaded.name.clone(),
-                display_name: loaded.meta.display_name.clone().unwrap(),
-            },
+            origin,
             world,
             units,
             registry,
@@ -245,11 +280,12 @@ impl ContentParser {
         json: String,
         world: &mut World,
         mut units: Option<&mut UnitWorld>,
+        weather: &mut WeatherWorld,
         registry: &mut ContentRegistry,
         bundle: Option<&mut crate::ui::Bundle>,
     ) -> Result<PendingContent, String> {
         let Some(bundle) = bundle else {
-            return Self::declare_mod(loaded, file, content_type, json, world, units, registry);
+            return Self::declare_mod(loaded, file, content_type, json, world, units, weather, registry);
         };
         let name = file.file_stem().unwrap().to_string_lossy();
         let full_name = format!("{}-{name}", loaded.name);
@@ -278,7 +314,7 @@ impl ContentParser {
                     // a missing bundle key, even when Block's explicit type will
                     // subsequently construct a different mod-prefixed object.
                     if let Some(target) = &existing_target {
-                        let content = unlockable_mut(world, units.as_deref_mut(), target)?;
+                        let content = mod_unlockable_mut(world, units.as_deref_mut(), weather, target)?;
                         if field == "name" { content.localized_name = text; }
                         else { content.description = Some(text); }
                     }
@@ -296,12 +332,13 @@ impl ContentParser {
             json,
             world,
             units.as_deref_mut(),
+            weather,
             registry,
         )?;
         // Only newly constructed objects read constructor localization. Existing
         // objects retain metadata assigned by earlier mods/deferred field reads.
         if existing_target.as_ref() != Some(&pending.target) {
-            let value = unlockable_mut(world, units, &pending.target)?;
+            let value = mod_unlockable_mut(world, units, weather, &pending.target)?;
             let localized_prefix = format!("{content_type}.{}.", value.name);
             if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
                 value.localized_name = name.into();
@@ -318,11 +355,17 @@ impl ContentParser {
         mod_name: &str,
         world: &mut World,
         units: Option<&mut UnitWorld>,
+        weather: &mut WeatherWorld,
         registry: &mut ContentRegistry,
         assets: &mut super::declared_assets::DeclaredReadAssets<'_>,
     ) -> Result<Vec<String>, String> {
         registry.set_current_mod(Some(mod_name.into()));
-        let result = Self::read_definition_fields(world, units, &pending.target, &pending.fields, registry, assets);
+        let result = match &pending.target {
+            PatchTarget::Weather(reference) => weather_content::read_fields(
+                weather.definition_mut(reference), &pending.fields, registry, assets,
+            ),
+            _ => Self::read_definition_fields(world, units, &pending.target, &pending.fields, registry, assets),
+        };
         registry.set_current_mod(None);
         result
     }
@@ -341,9 +384,7 @@ impl ContentParser {
             }
             PatchTarget::Unit(reference) => {
                 let units = units.ok_or("Missing unit owner")?;
-                let mut warnings = Vec::new();
-                Self::read_fields(units.resolve_unit_type_mut(reference), fields, registry, assets, &mut warnings)?;
-                Ok(warnings)
+                unit_content::read_fields(units.resolve_unit_type_mut(reference), fields, registry, assets)
             }
             PatchTarget::TeamEntry(reference) => {
                 let mut warnings = Vec::new();
@@ -408,6 +449,19 @@ fn read_metadata(
         value.description = Some(string(&fields.remove(index).1)?);
     }
     Ok(())
+}
+
+/// Mod parsing borrows the actual weather owner; data-patch owner APIs stay separate.
+pub(crate) fn mod_unlockable_mut<'a>(
+    world: &'a mut World,
+    units: Option<&'a mut UnitWorld>,
+    weather: &'a mut WeatherWorld,
+    target: &PatchTarget,
+) -> Result<&'a mut UnlockableContent, String> {
+    match target {
+        PatchTarget::Weather(reference) => Ok(&mut weather.definition_mut(reference).unlockable),
+        _ => unlockable_mut(world, units, target),
+    }
 }
 
 pub(crate) fn unlockable_mut<'a>(

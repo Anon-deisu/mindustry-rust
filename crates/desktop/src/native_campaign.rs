@@ -1092,6 +1092,9 @@ impl super::Application {
             &self.sector_presets,
             &mut self.ui.settings.settings,
             true,
+            mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(
+                &self.native.as_ref().unwrap().renderer,
+            ),
         )?;
         self.campaign_rules_loaded(false)?;
         self.with_simulation(|logic, services| logic.play(services))?;

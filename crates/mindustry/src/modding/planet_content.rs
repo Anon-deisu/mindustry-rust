@@ -1,0 +1,297 @@
+// Source: core/src/mindustry/mod/ContentParser.java (planet, readBundle, PlanetGenerator)
+use super::{
+    content_parser::{ContentParser, PendingContent},
+    data_patcher::PatchTarget,
+    declared_assets::DeclaredReadAssets,
+    mods::LoadedMod,
+    patch_fields::{Field, PatchObject, array, integer, number, string, unlockable, unlockable_field},
+};
+use crate::{
+    content::{Blocks, ContentRegistry, Planets, SectorPresets},
+    core::{FileTree, World},
+    ctype::{ContentKey, ContentType, ModOrigin, UnlockableContent},
+    graphics::g3d::{PlanetGrid, Ptile},
+    io::json_reader::{Jval, parse_hjson_document},
+    maps::planet::AsteroidGenerator,
+    type_::{Planet, PlanetGeneratorKind, Sector, SectorRef, planet::PlanetMeshSpec},
+    ui::Bundle,
+};
+use std::path::Path;
+
+pub(crate) mod mesh;
+
+/// The same campaign owners used by research, progression, and map loading.
+pub struct ModCampaignContent<'a> {
+    pub planets: &'a mut Planets,
+    pub presets: &'a mut SectorPresets,
+    pub tree: &'a FileTree,
+    pub build: i32,
+}
+
+fn pending(id: crate::ContentId, fields: Vec<(String, Jval)>) -> PendingContent {
+    let key = ContentKey { content_type: ContentType::Planet, id };
+    PendingContent {
+        key, target: PatchTarget::Other(key), asset_index: 0, fields, warnings: Vec::new(),
+    }
+}
+
+pub(crate) fn metadata<'a>(
+    context: &'a mut ModCampaignContent<'_>,
+    key: ContentKey,
+) -> &'a mut UnlockableContent {
+    &mut context.planets.all[key.id as usize].unlockable
+}
+
+fn put_base_bundle(bundle: &mut Bundle, key: String, text: String) {
+    if let Some(parent) = bundle.parent_mut() {
+        put_base_bundle(parent, key, text);
+    } else {
+        bundle.put(key, text);
+    }
+}
+
+fn take(fields: &mut Vec<(String, Jval)>, name: &str) -> Option<Jval> {
+    fields.iter().position(|(key, _)| key == name).map(|index| fields.remove(index).1)
+}
+
+pub(crate) fn declare_mod(
+    loaded: &LoadedMod,
+    file: &Path,
+    json: String,
+    world: &mut World,
+    registry: &mut ContentRegistry,
+    context: &mut ModCampaignContent<'_>,
+    mut bundle: Option<&mut Bundle>,
+) -> Result<PendingContent, String> {
+    let name = file.file_stem().unwrap().to_string_lossy();
+    let full_name = format!("{}-{name}", loaded.name);
+    let locate = |name: &str| registry.id(ContentType::Planet, name)
+        .or_else(|| registry.id(ContentType::Planet, &format!("{}-{name}", loaded.name)));
+    let existing = locate(&name);
+    let mut fields = match parse_hjson_document(&json).map_err(|error| error.to_string())? {
+        Jval::Object(fields) => fields,
+        Jval::String(_) => {
+            let id = existing.ok_or_else(|| format!("Planet '{name}' not found."))?;
+            return Ok(pending(id, Vec::new()));
+        }
+        _ => return Err("Planet must be an object or a content reference".into()),
+    };
+    // readBundle locates the unprefixed object first, even for a new declaration.
+    let entry = existing.map_or(full_name.as_str(), |id| registry.name(ContentType::Planet, id).unwrap());
+    for field in ["name", "description"] {
+        if let Some(value) = take(&mut fields, field) {
+            if let Some(bundle) = bundle.as_deref_mut() {
+                let key = format!("planet.{entry}.{field}");
+                if bundle.get(&key).is_none() {
+                    let text = string(&value)?;
+                    put_base_bundle(bundle, key, text.clone());
+                    if let Some(id) = existing {
+                        let planet = &mut context.planets.all[id as usize];
+                        if field == "name" { planet.localized_name = text; }
+                        else { planet.description = Some(text); }
+                    }
+                }
+            }
+        }
+    }
+    let parent = fields.iter().find(|(field, _)| field == "parent")
+        .map(|(_, value)| string(value)).transpose()?.unwrap_or_default();
+    let parent = locate(&parent);
+    let radius = fields.iter().find(|(field, _)| field == "radius")
+        .map(|(_, value)| number(value)).transpose()?.unwrap_or(1.0) as f32;
+    let sector_size = take(&mut fields, "sectorSize").as_ref().map(integer).transpose()?.unwrap_or(0);
+    let id = registry.register(ContentType::Planet, &full_name).map_err(|e| e.to_string())?;
+    let core = registry.block_builtin_reference(Blocks::CORE_SHARD);
+    let mut planet = Planet::new(id, full_name, parent, radius, &mut context.planets.all, core.clone());
+    planet.minfo.origin = Some(ModOrigin::Mod {
+        name: loaded.name.clone(), display_name: loaded.meta.display_name.clone().unwrap(),
+    });
+    planet.minfo.source_file = Some(file.to_owned());
+    planet.allow_campaign_rules = planet.is_vanilla();
+    if let Some(bundle) = bundle {
+        planet.load_services(bundle, None);
+    }
+    let item_count = world.items.len();
+    if sector_size > 0 {
+        planet.set_sector_grid(sector_size as usize, item_count, core.clone());
+    }
+    context.planets.all.push(planet);
+    let planet = &mut context.planets.all[id as usize];
+    for key in ["mesh", "cloudMesh"] {
+        if let Some(value) = take(&mut fields, key) {
+            if !matches!(value, Jval::Object(_) | Jval::Array(_)) {
+                return Err("Meshes must be objects.".into());
+            }
+            if key == "mesh" {
+                planet.mesh_loader = PlanetMeshSpec::Declared(value);
+            } else {
+                planet.cloud_mesh_definition = Some(value);
+            }
+        }
+    }
+    // ContentParser appends Ptile.empty even after the grid constructor.
+    planet.sectors.push(SectorRef::new(Sector::new(
+        id, radius, Ptile::empty(), &PlanetGrid::create(0), item_count, core,
+    )));
+    Ok(pending(id, fields))
+}
+
+pub(crate) fn finish_mod(
+    pending: &PendingContent,
+    mod_name: &str,
+    _world: &mut World,
+    registry: &mut ContentRegistry,
+    assets: &mut DeclaredReadAssets<'_>,
+    context: &mut ModCampaignContent<'_>,
+) -> Result<Vec<String>, String> {
+    let planet = &mut context.planets.all[pending.key.id as usize];
+    if let Some((_, value)) = pending.fields.iter().find(|(name, _)| name == "rules") {
+        if !matches!(value, Jval::Object(_)) {
+            return Err("Rules must be an object!".into());
+        }
+        planet.rules_json = Some(value.clone().into_serde());
+    }
+    registry.set_current_mod(Some(mod_name.into()));
+    let result = read_fields(planet, &pending.fields, registry, assets);
+    registry.set_current_mod(None);
+    result
+}
+
+fn read_fields(
+    planet: &mut Planet,
+    fields: &[(String, Jval)],
+    registry: &ContentRegistry,
+    assets: &mut DeclaredReadAssets<'_>,
+) -> Result<Vec<String>, String> {
+    let mut warnings = Vec::new();
+    for pair in fields {
+        let (name, value) = pair;
+        match name.as_str() {
+            "rules" => continue,
+            "defaultEnv" if matches!(value, Jval::Array(_)) => {
+                let mut bits = 0;
+                for flag in array(value)? {
+                    let Jval::String(flag) = flag else {
+                        return Err("Integer bitfield values must all be strings".into());
+                    };
+                    bits |= super::block_content_fields::env_bits(flag)?;
+                }
+                planet.default_env = bits;
+            }
+            "launchCandidates" | "updateGroup" | "shownPlanets" if matches!(value, Jval::Object(_)) => {
+                let Jval::Object(fields) = value else { unreachable!() };
+                let (_, add) = fields.iter().find(|(key, _)| key == "add")
+                    .ok_or_else(|| format!("Expected an array or add operation for '{name}'"))?;
+                planet.field(name)?.append(add, registry)?;
+            }
+            "generator" => {
+                // The PlanetGenerator class parser constructs an AsteroidGenerator.
+                let mut generator = AsteroidGenerator::new();
+                if let Jval::Object(fields) = value {
+                    for (name, value) in fields {
+                        match name.as_str() {
+                            "min" => generator.min = integer(value)?,
+                            "max" => generator.max = integer(value)?,
+                            "carbonChance" => generator.carbon_chance = number(value)? as f32,
+                            "iceChance" => generator.ice_chance = number(value)? as f32,
+                            "berylChance" => generator.beryl_chance = number(value)? as f32,
+                            "ferricChance" => generator.ferric_chance = number(value)? as f32,
+                            _ => return Err(format!("Unsupported asteroid generator field '{name}'")),
+                        }
+                    }
+                }
+                planet.generator = Some(PlanetGeneratorKind::Asteroid {
+                    min: generator.min, max: generator.max, carbon_chance: generator.carbon_chance,
+                    ice_chance: generator.ice_chance, beryl_chance: generator.beryl_chance,
+                    ferric_chance: generator.ferric_chance,
+                });
+            }
+            "unlockedOnLand" => {
+                let add = match value {
+                    Jval::Object(fields) => fields.iter().find(|(key, _)| key == "add").map(|(_, value)| value),
+                    _ => None,
+                };
+                let values = array(add.unwrap_or(value))?.iter().map(|item| {
+                    let key = unlockable(&string(item)?, registry)?;
+                    Ok(registry.value(key))
+                }).collect::<Result<Vec<_>, String>>()?;
+                if add.is_some() {
+                    planet.unlocked_on_land.extend(values);
+                } else {
+                    planet.unlocked_on_land = values;
+                }
+            }
+            _ => ContentParser::read_fields(
+                planet, std::slice::from_ref(pair), registry, assets, &mut warnings,
+            )?,
+        }
+    }
+    Ok(warnings)
+}
+
+impl PatchObject for Planet {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "orbitSpacing" => Field::F32(&mut self.orbit_spacing),
+            "radius" => Field::F32(&mut self.radius),
+            "camRadius" => Field::F32(&mut self.cam_radius),
+            "minZoom" => Field::F32(&mut self.min_zoom),
+            "maxZoom" => Field::F32(&mut self.max_zoom),
+            "drawOrbit" => Field::Bool(&mut self.draw_orbit),
+            "atmosphereRadIn" => Field::F32(&mut self.atmosphere_rad_in),
+            "atmosphereRadOut" => Field::F32(&mut self.atmosphere_rad_out),
+            "clipRadius" => Field::F32(&mut self.clip_radius),
+            "orbitRadius" => Field::F32(&mut self.orbit_radius),
+            "totalRadius" => Field::F32(&mut self.total_radius),
+            "orbitTime" => Field::F32(&mut self.orbit_time),
+            "rotateTime" => Field::F32(&mut self.rotate_time),
+            "orbitOffset" => Field::F32(&mut self.orbit_offset),
+            "sectorApproxRadius" => Field::F32(&mut self.sector_approx_radius),
+            "tidalLock" => Field::Bool(&mut self.tidal_lock),
+            "accessible" => Field::Bool(&mut self.accessible),
+            "defaultEnv" => Field::I32(&mut self.default_env),
+            "updateLighting" => Field::Bool(&mut self.update_lighting),
+            "lightSrcFrom" => Field::F32(&mut self.light_src_from),
+            "lightSrcTo" => Field::F32(&mut self.light_src_to),
+            "lightDstFrom" => Field::F32(&mut self.light_dst_from),
+            "lightDstTo" => Field::F32(&mut self.light_dst_to),
+            "startSector" => Field::I32(&mut self.start_sector),
+            "sectorSeed" => Field::I32(&mut self.sector_seed),
+            "launchCapacityMultiplier" => Field::F32(&mut self.launch_capacity_multiplier),
+            "bloom" => Field::Bool(&mut self.bloom),
+            "visible" => Field::Bool(&mut self.visible),
+            "hasAtmosphere" => Field::Bool(&mut self.has_atmosphere),
+            "allowLaunchSchematics" => Field::Bool(&mut self.allow_launch_schematics),
+            "allowLaunchLoadout" => Field::Bool(&mut self.allow_launch_loadout),
+            "allowSectorInvasion" => Field::Bool(&mut self.allow_sector_invasion),
+            "allowLegacyLaunchPads" => Field::Bool(&mut self.allow_legacy_launch_pads),
+            "clearSectorOnLose" => Field::Bool(&mut self.clear_sector_on_lose),
+            "enemyBuildSpeedMultiplier" => Field::F32(&mut self.enemy_build_speed_multiplier),
+            "enemyFactoryActivationDelay" => Field::F32(&mut self.enemy_factory_activation_delay),
+            "enemyInfiniteItems" => Field::Bool(&mut self.enemy_infinite_items),
+            "enemyCoreSpawnReplace" => Field::Bool(&mut self.enemy_core_spawn_replace),
+            "prebuildBase" => Field::Bool(&mut self.prebuild_base),
+            "allowWaves" => Field::Bool(&mut self.allow_waves),
+            "allowLaunchToNumbered" => Field::Bool(&mut self.allow_launch_to_numbered),
+            "allowCampaignRules" => Field::Bool(&mut self.allow_campaign_rules),
+            "alwaysPlayMusic" => Field::Bool(&mut self.always_play_music),
+            "allowSelfSectorLaunch" => Field::Bool(&mut self.allow_self_sector_launch),
+            "autoAssignPlanet" => Field::Bool(&mut self.auto_assign_planet),
+            "showRtsAIRule" => Field::Bool(&mut self.show_rts_ai_rule),
+            "loadPlanetData" => Field::Bool(&mut self.load_planet_data),
+            "defaultAttributes" => Field::Attributes(&mut self.default_attributes),
+            "landCloudColor" => Field::Color(&mut self.land_cloud_color),
+            "lightColor" => Field::Color(&mut self.light_color),
+            "atmosphereColor" => Field::Color(&mut self.atmosphere_color),
+            "iconColor" => Field::Color(&mut self.icon_color),
+            "icon" => Field::Text(&mut self.icon),
+            "defaultCore" => Field::Block(&mut self.default_core),
+            "parent" => Field::OptionalContent(&mut self.parent, ContentType::Planet),
+            "solarSystem" => Field::Content(&mut self.solar_system, ContentType::Planet),
+            "statParent" => Field::OptionalContent(&mut self.stat_parent, ContentType::Planet),
+            "launchCandidates" => Field::ContentVec(&mut self.launch_candidates, ContentType::Planet),
+            "updateGroup" => Field::ContentSet(&mut self.update_group, ContentType::Planet),
+            _ => return unlockable_field(&mut self.unlockable, name),
+        })
+    }
+}

@@ -161,7 +161,13 @@ pub trait SaveRuntimeHooks: MetaWriteHooks {
         from_save: bool,
         resources: MapRuntimeResources<'_>,
     ) -> io::Result<()>;
-    fn apply_planet_rules(&mut self, sector: SectorId, rules: &mut Rules) -> io::Result<()>;
+    fn apply_planet_rules(
+        &mut self,
+        sector: SectorId,
+        rules: &mut Rules,
+        registry: &ContentRegistry,
+        read: &crate::io::json_io::JsonReadContext<'_>,
+    ) -> io::Result<()>;
     fn random_uuid(&mut self) -> String;
 }
 /// SaveVersion.readDataPatches fires on the application's canonical bus while
@@ -703,7 +709,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                 &read_context,
                 client,
                 self.waves,
-                |sector, rules| self.hooks.apply_planet_rules(sector, rules),
+                |sector, rules, registry, read| self.hooks.apply_planet_rules(sector, rules, registry, read),
                 &mut self.logic.world, &mut self.logic.units,
             resources.marker_textures,
     )?;
@@ -794,7 +800,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                     self.registry,
                     self.waves,
                     self.context_sector,
-                    |sector, rules| self.hooks.apply_planet_rules(sector, rules),
+                    |sector, rules, registry, read| self.hooks.apply_planet_rules(sector, rules, registry, read),
                     &crate::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: resources.marker_textures, unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal },
                 )?;
                 Ok(())

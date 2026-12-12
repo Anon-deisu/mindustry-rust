@@ -380,6 +380,7 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
             self.presets,
             self.settings,
             is_map,
+            resources.marker_textures,
         )?;
         if let Some(client) = client {
             let player = logic.players.player(client.player_id).reference.clone();
@@ -446,9 +447,15 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
         logic.world.processors.rules = logic.state.rules.clone();
         result
     }
-    fn apply_planet_rules(&mut self, sector: SectorId, rules: &mut Rules) -> io::Result<()> {
+    fn apply_planet_rules(
+        &mut self,
+        sector: SectorId,
+        rules: &mut Rules,
+        registry: &ContentRegistry,
+        read: &mindustry::io::json_io::JsonReadContext<'_>,
+    ) -> io::Result<()> {
         // PendingRules.apply runs after Logic.reset and before entities are read: state is menu.
-        self.planets.all[sector.planet as usize].apply_rules(rules, false, false, |_| {});
+        self.planets.all[sector.planet as usize].apply_rules(rules, registry, read, false, false, |_| {});
         Ok(())
     }
     fn random_uuid(&mut self) -> String {

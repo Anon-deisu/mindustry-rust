@@ -995,24 +995,26 @@ impl Mods {
         &mut self,
         world: &mut crate::core::World,
         units: Option<&mut crate::entities::UnitWorld>,
+        weather: &mut crate::entities::WeatherWorld,
         registry: &mut crate::content::ContentRegistry,
         effects: &mut crate::entities::effect::EffectSystem,
         sounds: &super::declared_sounds::DeclaredSounds,
         headless: bool,
     ) -> io::Result<ModLoadReport> {
-        self.load_content_with_bundle(world, units, registry, None, effects, sounds, headless)
+        self.load_content_with_bundle(world, units, weather, registry, None, effects, sounds, headless)
     }
     pub fn load_content_with_bundle(
         &mut self,
         world: &mut crate::core::World,
         mut units: Option<&mut crate::entities::UnitWorld>,
+        weather: &mut crate::entities::WeatherWorld,
         registry: &mut crate::content::ContentRegistry,
         bundle: Option<&mut crate::ui::Bundle>,
         effects: &mut crate::entities::effect::EffectSystem,
         sounds: &super::declared_sounds::DeclaredSounds,
         headless: bool,
     ) -> io::Result<ModLoadReport> {
-        let mut report = self.prepare_content_with_bundle(world, units.as_deref_mut(), registry, bundle, effects, sounds, headless)?;
+        let mut report = self.prepare_content_with_bundle(world, units.as_deref_mut(), weather, registry, bundle, effects, sounds, headless)?;
         let initialized = self.initialize_content(world, units)?;
         report.failures.extend(initialized.failures);
         report.warnings.extend(initialized.warnings);
@@ -1022,14 +1024,32 @@ impl Mods {
     pub fn prepare_content_with_bundle(
         &mut self,
         world: &mut crate::core::World,
+        units: Option<&mut crate::entities::UnitWorld>,
+        weather: &mut crate::entities::WeatherWorld,
+        registry: &mut crate::content::ContentRegistry,
+        bundle: Option<&mut crate::ui::Bundle>,
+        effects: &mut crate::entities::effect::EffectSystem,
+        sounds: &super::declared_sounds::DeclaredSounds,
+        headless: bool,
+    ) -> io::Result<ModLoadReport> {
+        self.prepare_campaign_content_with_bundle(
+            world, units, weather, None, registry, bundle, effects, sounds, headless,
+        )
+    }
+
+    pub fn prepare_campaign_content_with_bundle(
+        &mut self,
+        world: &mut crate::core::World,
         mut units: Option<&mut crate::entities::UnitWorld>,
+        weather: &mut crate::entities::WeatherWorld,
+        mut campaign: Option<&mut super::planet_content::ModCampaignContent<'_>>,
         registry: &mut crate::content::ContentRegistry,
         mut bundle: Option<&mut crate::ui::Bundle>,
         effects: &mut crate::entities::effect::EffectSystem,
         sounds: &super::declared_sounds::DeclaredSounds,
         headless: bool,
     ) -> io::Result<ModLoadReport> {
-        use super::content_parser::{ContentParser, unlockable_mut};
+        use super::content_parser::{ContentParser, mod_unlockable_mut};
         let effects = std::cell::RefCell::new(effects);
         let effect_reader = |value: &crate::io::json_reader::Jval, sounds: &crate::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
             ContentParser::read_effect(value, &mut effects.borrow_mut(), sounds, warnings, true)
@@ -1049,13 +1069,28 @@ impl Mods {
             let result = fs::read_to_string(&run.file)
                 .map_err(|e| e.to_string())
                 .and_then(|json| {
+                    let loaded = self.get_mod(&run.mod_name).unwrap();
+                    match run.content_type {
+                        ContentType::Planet => return super::planet_content::declare_mod(
+                            loaded, &run.file, json, world, registry,
+                            campaign.as_deref_mut().ok_or("Planet requires the campaign content owner")?,
+                            bundle.as_deref_mut(),
+                        ),
+                        ContentType::Sector => return super::sector_content::declare_mod(
+                            loaded, &run.file, json, world, registry,
+                            campaign.as_deref_mut().ok_or("SectorPreset requires the campaign content owner")?,
+                            bundle.as_deref_mut(),
+                        ),
+                        _ => {}
+                    }
                     ContentParser::declare_mod_with_bundle(
-                        self.get_mod(&run.mod_name).unwrap(),
+                        loaded,
                         &run.file,
                         run.content_type,
                         json,
                         world,
                         units.as_deref_mut(),
+                        weather,
                         registry,
                         bundle.as_deref_mut(),
                     )
@@ -1081,14 +1116,18 @@ impl Mods {
                 .iter()
                 .position(|(key, _)| key == "research")
                 .map(|index| content.fields.remove(index).1);
-            match ContentParser::finish_mod_content(
-                &content,
-                &run.mod_name,
-                world,
-                units.as_deref_mut(),
-                registry,
-                &mut assets,
-            ) {
+            let result = match content.key.content_type {
+                ContentType::Planet => super::planet_content::finish_mod(
+                    &content, &run.mod_name, world, registry, &mut assets, campaign.as_deref_mut().unwrap(),
+                ),
+                ContentType::Sector => super::sector_content::finish_mod(
+                    &content, &run.mod_name, world, registry, &mut assets, campaign.as_deref_mut().unwrap(),
+                ),
+                _ => ContentParser::finish_mod_content(
+                    &content, &run.mod_name, world, units.as_deref_mut(), weather, registry, &mut assets,
+                ),
+            };
+            match result {
                 Ok(warnings) => {
                     report.warnings.extend(warnings.into_iter().map(|warning| format!("{}: {warning}", run.file.display())));
                     if let Some(value) = research {
@@ -1102,8 +1141,12 @@ impl Mods {
                     initialized.push((run, content));
                 }
                 Err(message) => {
-                    let value = unlockable_mut(world, units.as_deref_mut(), &content.target)
-                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                    let value = match content.key.content_type {
+                        ContentType::Planet => super::planet_content::metadata(campaign.as_deref_mut().unwrap(), content.key),
+                        ContentType::Sector => super::sector_content::metadata(campaign.as_deref_mut().unwrap(), content.key),
+                        _ => mod_unlockable_mut(world, units.as_deref_mut(), weather, &content.target)
+                            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
+                    };
                     value.minfo.error = Some(format!("{}: {message}", run.file.display()));
                     value.minfo.base_error = Some(message.clone());
                     self.content_error(&run, Some(content.key), message.clone());
@@ -1146,6 +1189,10 @@ impl Mods {
     ) -> io::Result<ModLoadReport> {
         let mut pending: Vec<_> = std::mem::take(&mut self.pending_initialization)
             .into_iter()
+            // The canonical unit, weather and campaign owners run initialize_progression.
+            .filter(|(_, target)| !matches!(target.key().content_type,
+                ContentType::Unit | ContentType::Weather | ContentType::Planet | ContentType::Sector
+            ))
             .map(|(run, target)| (Some(run), target))
             .collect();
         // These built-in transport/campaign objects have not run Block.init yet. Merge

@@ -1,0 +1,679 @@
+{
+  "status": "FROZEN",
+  "prior_manifest_sha256": "57496d7fc73b8ffff05d0f905cf90d2ef12107ce07283fdeb6833df9d8f51cde",
+  "selected": [
+    {
+      "package": "mod_unit_next",
+      "manifest_sha256": "d140366f3ec64bebc8a62ec8a6d3e394c1b62ba96bf8b79db7d4a604afe764eb",
+      "patch_sha256": "3ad4f6165ee90d8c284fbec02181d457c9aa2fdaf738b354a5b507f1562a9a49",
+      "paths": [
+        "crates/mindustry/src/modding/content_parser/unit_content.rs",
+        "crates/mindustry/src/modding/content_parser.rs",
+        "crates/mindustry/src/modding/mods.rs"
+      ]
+    },
+    {
+      "package": "mod_weather_next",
+      "manifest_sha256": "a1e48b87f1219ba9488ea85ebaa68b3d6c1b1be16264748e6022c4dc2ca94e31",
+      "patch_sha256": "6795997e0d8b07258f89f9cbe629ad68a90faa2fe3949dca9541b906f87080d4",
+      "paths": [
+        "crates/mindustry/src/modding/content_parser/weather_content.rs",
+        "crates/mindustry/src/modding/content_parser.rs",
+        "crates/mindustry/src/modding/mods.rs",
+        "crates/desktop/src/lib.rs",
+        "crates/server/src/runtime.rs"
+      ]
+    },
+    {
+      "package": "mod_planet_next",
+      "manifest_sha256": "6d17186e257054ea2e37dd886420255a6d217dbe994afd1a33ab1b8e352c3b37",
+      "patch_sha256": "0ec64aac5ab76f82d520bbcfc4ff88e7dacf076d63372d2cd2735a60d6585239",
+      "paths": [
+        "crates/desktop/src/lib.rs",
+        "crates/mindustry/src/graphics/g3d/planet_mesh.rs",
+        "crates/mindustry/src/graphics/g3d/planet_renderer.rs",
+        "crates/mindustry/src/modding/mod.rs",
+        "crates/mindustry/src/modding/mods.rs",
+        "crates/mindustry/src/modding/planet_content/mesh.rs",
+        "crates/mindustry/src/modding/planet_content.rs",
+        "crates/mindustry/src/type_/planet.rs"
+      ]
+    },
+    {
+      "package": "mod_sector_next",
+      "manifest_sha256": "7fa01b7ccd67fbd09a853d37ed059de30ccdbf04c3cc41905a6297095499619a",
+      "patch_sha256": "ba9c845a0e930ce8fbdecfd38e7546a8f412fc560a0293c1f27f69839f5d8e80",
+      "paths": [
+        "crates/mindustry/src/core/sector_loader.rs",
+        "crates/mindustry/src/maps/generators/file_map_generator.rs",
+        "crates/mindustry/src/modding/mod.rs",
+        "crates/mindustry/src/modding/sector_content.rs",
+        "crates/mindustry/src/type_/sector_preset.rs"
+      ]
+    },
+    {
+      "package": "planet_rules157",
+      "manifest_sha256": "71c8287bf156a1c41fc3327abcb78380c0b373880b8444a1bbc34fdc2a347c68",
+      "patch_sha256": "d74c2e4668d8ab6a16316606bd2dacb06a428794e136af2258ccc290d9cb8040",
+      "paths": [
+        "crates/desktop/src/campaign_context.rs",
+        "crates/desktop/src/map_info_editor.rs",
+        "crates/desktop/src/native_campaign.rs",
+        "crates/desktop/src/ui_actions.rs",
+        "crates/mindustry/src/content/runtime_context.rs",
+        "crates/mindustry/src/core/sector_loader.rs",
+        "crates/mindustry/src/io/save_runtime.rs",
+        "crates/mindustry/src/io/save_runtime_meta.rs",
+        "crates/mindustry/src/type_/planet.rs",
+        "crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/map_play_dialog.rs",
+        "crates/mindustry/src/ui/mod.rs",
+        "crates/server/src/save_hooks.rs"
+      ]
+    },
+    {
+      "package": "server_campaign157",
+      "manifest_sha256": "5238dcfcb5b9cff75123cf59d4a924f650b31eed192202f5e442721545a4fdb0",
+      "patch_sha256": "3e8a8beeb8bbdce7c785f9c92b34bb06d3911c37c059d33f62b7ea0ff11349c3",
+      "paths": [
+        "crates/server/src/runtime.rs"
+      ]
+    }
+  ],
+  "audit": [
+    {
+      "package": "mod_unit_next",
+      "path": "crates/mindustry/src/modding/content_parser/unit_content.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mod_unit_next",
+      "path": "crates/mindustry/src/modding/content_parser.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mod_unit_next",
+      "path": "crates/mindustry/src/modding/mods.rs",
+      "combined_in": "mod_planet_next combined progression filter"
+    },
+    {
+      "package": "mod_weather_next",
+      "path": "crates/mindustry/src/modding/content_parser/weather_content.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mod_weather_next",
+      "path": "crates/mindustry/src/modding/content_parser.rs",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              14,
+              14
+            ],
+            "current_lines": [
+              14,
+              14
+            ],
+            "old_sha256_lf": "b128ae7c865e1a0cf98b4ad672c1a17fd0f9e2e4b2c401ae754fa1e0be04ca6a",
+            "new_sha256_lf": "014e59f653740f26e9dba7adea35d9e13ecc30d4ebd073b7d3b703f1c607661a"
+          },
+          {
+            "base_lines": [
+              19,
+              18
+            ],
+            "current_lines": [
+              19,
+              18
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "56efd586923d87dd4b2804fb99a9321800b07c75d6d918d2cfbf71a82788f365"
+          },
+          {
+            "base_lines": [
+              178,
+              177
+            ],
+            "current_lines": [
+              184,
+              183
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "ba3bddbbd72af470e164ed0376a44bb9da181020f503a86e9d3b5f9d4e43bfe8"
+          },
+          {
+            "base_lines": [
+              210,
+              210
+            ],
+            "current_lines": [
+              216,
+              216
+            ],
+            "old_sha256_lf": "23fcaea195150b463572974b9de8bf3ab9d22e7bf46aeacd272261c26ebf225c",
+            "new_sha256_lf": "8fe31d1aeac350120130010ec700b01c255cd7d6d7a2a6670533f6e37d9e3f3a"
+          },
+          {
+            "base_lines": [
+              222,
+              221
+            ],
+            "current_lines": [
+              228,
+              227
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "31cdefa8fcb1dee7696933a2dbc1b6835114ad5443fafc575de6d31eb7b07d0e"
+          },
+          {
+            "base_lines": [
+              227,
+              230
+            ],
+            "current_lines": [
+              233,
+              236
+            ],
+            "old_sha256_lf": "497123424c162fdae63570e39a0b552fcbc99977641d3f585046a39f9f3a36d5",
+            "new_sha256_lf": "0efd16ce710de3ace55a1071597818e00bab33f29cccf554797d50e491064b70"
+          },
+          {
+            "base_lines": [
+              248,
+              247
+            ],
+            "current_lines": [
+              254,
+              253
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "ba3bddbbd72af470e164ed0376a44bb9da181020f503a86e9d3b5f9d4e43bfe8"
+          },
+          {
+            "base_lines": [
+              252,
+              252
+            ],
+            "current_lines": [
+              258,
+              258
+            ],
+            "old_sha256_lf": "0ecb1256c08ec33a9bdc10872198a0e26a7e819380772da9c4489a55ac7c9748",
+            "new_sha256_lf": "d52e5006cfc330a97403673c10893374176022321ae7587404e5584d200037ec"
+          },
+          {
+            "base_lines": [
+              281,
+              281
+            ],
+            "current_lines": [
+              287,
+              287
+            ],
+            "old_sha256_lf": "78c493b84a73d4e0b674072c82ef5c08f132b60ac5b1fa3609a78c472737d78a",
+            "new_sha256_lf": "a6d476557b872ed3331d7e53cf63ff7927adb30694b73709155986940b14d943"
+          },
+          {
+            "base_lines": [
+              299,
+              298
+            ],
+            "current_lines": [
+              305,
+              304
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "63f10df337b63352628d92e00864814bc5940e4f38559ae34e2fc468a6976b8f"
+          },
+          {
+            "base_lines": [
+              304,
+              304
+            ],
+            "current_lines": [
+              310,
+              310
+            ],
+            "old_sha256_lf": "db54afff702acfa42db7542183f71fdb26a595865e68c48fd42b71053f0c7942",
+            "new_sha256_lf": "15d3a2a59a88ac2ae2877dc5130bda626ff5964fb609b2f79d13040c25a5c864"
+          },
+          {
+            "base_lines": [
+              321,
+              320
+            ],
+            "current_lines": [
+              327,
+              326
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "ba3bddbbd72af470e164ed0376a44bb9da181020f503a86e9d3b5f9d4e43bfe8"
+          },
+          {
+            "base_lines": [
+              325,
+              325
+            ],
+            "current_lines": [
+              331,
+              331
+            ],
+            "old_sha256_lf": "142a50ed81852498631ef481165bc3c67ce38e3da20bc0c46a4067dfb5829a86",
+            "new_sha256_lf": "c8e4b0917037dec965964edbf94184295765bf495d7f32e3f834e85e6149e2d3"
+          },
+          {
+            "base_lines": [
+              411,
+              410
+            ],
+            "current_lines": [
+              415,
+              414
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "b67e5e2e1abfb8dfb20c6dee203af2f38850791e003492d50a294a8654638cd3"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true,
+        "registration": "unit_content and weather_content share module insertion"
+      }
+    },
+    {
+      "package": "mod_weather_next",
+      "path": "crates/mindustry/src/modding/mods.rs",
+      "combined_in": "mod_planet_next combined weather forwarding and progression filter"
+    },
+    {
+      "package": "mod_weather_next",
+      "path": "crates/desktop/src/lib.rs",
+      "combined_in": "mod_planet_next combined desktop caller"
+    },
+    {
+      "package": "mod_weather_next",
+      "path": "crates/server/src/runtime.rs",
+      "combined_in": "server_campaign157 combined headless caller"
+    },
+    {
+      "package": "mod_planet_next",
+      "path": "crates/desktop/src/lib.rs",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              560,
+              561
+            ],
+            "current_lines": [
+              560,
+              561
+            ],
+            "old_sha256_lf": "751ddcc7b0cf6521cfeeae46c9211b35d2f7b1e6b1fc1705fddfb8897aea42d1",
+            "new_sha256_lf": "2da5be8ed53c1c5e63fa9e6db5c400103f94f92292856464eedb9c62607d2c6b"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "package": "mod_planet_next",
+      "path": "crates/mindustry/src/graphics/g3d/planet_mesh.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mod_planet_next",
+      "path": "crates/mindustry/src/graphics/g3d/planet_renderer.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mod_planet_next",
+      "path": "crates/mindustry/src/modding/mod.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mod_planet_next",
+      "path": "crates/mindustry/src/modding/mods.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mod_planet_next",
+      "path": "crates/mindustry/src/modding/planet_content/mesh.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mod_planet_next",
+      "path": "crates/mindustry/src/modding/planet_content.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mod_planet_next",
+      "path": "crates/mindustry/src/type_/planet.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mod_sector_next",
+      "path": "crates/mindustry/src/core/sector_loader.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mod_sector_next",
+      "path": "crates/mindustry/src/maps/generators/file_map_generator.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mod_sector_next",
+      "path": "crates/mindustry/src/modding/mod.rs",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              8,
+              7
+            ],
+            "current_lines": [
+              8,
+              7
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "dec3e8da5380130e59f7b2f7286e824dc9c4dde7833e51b9aaafebeb8e6cbe11"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "package": "mod_sector_next",
+      "path": "crates/mindustry/src/modding/sector_content.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mod_sector_next",
+      "path": "crates/mindustry/src/type_/sector_preset.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_rules157",
+      "path": "crates/desktop/src/campaign_context.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_rules157",
+      "path": "crates/desktop/src/map_info_editor.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_rules157",
+      "path": "crates/desktop/src/native_campaign.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_rules157",
+      "path": "crates/desktop/src/ui_actions.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_rules157",
+      "path": "crates/mindustry/src/content/runtime_context.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_rules157",
+      "path": "crates/mindustry/src/core/sector_loader.rs",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              12,
+              12
+            ],
+            "current_lines": [
+              12,
+              12
+            ],
+            "old_sha256_lf": "c0f623d587b2a34bbef0a36071b9c3c9d438d5d25f6ccd5a13e7248331d25cf8",
+            "new_sha256_lf": "46e1002e05c76753aa8d1f29ea9c39ae4918d72a44307747718d1c41fe1ba0ef"
+          },
+          {
+            "base_lines": [
+              105,
+              104
+            ],
+            "current_lines": [
+              105,
+              104
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "e677f45cc1d37661b1901d24a57138b327aaac3b8af67c636b8ced5e5f0d06a3"
+          },
+          {
+            "base_lines": [
+              257,
+              256
+            ],
+            "current_lines": [
+              271,
+              270
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "3c074de749d5964cc2e05d3668cba4fa7bb749b4086cb4b272ae1ce7ce9994cc"
+          },
+          {
+            "base_lines": [
+              346,
+              345
+            ],
+            "current_lines": [
+              360,
+              359
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "21d9a890676e626044d9e8989445efdef33b904303c5f7eca79e9c291671f0d1"
+          },
+          {
+            "base_lines": [
+              421,
+              423
+            ],
+            "current_lines": [
+              435,
+              437
+            ],
+            "old_sha256_lf": "1fdc49f9ae585905c73609ed3c64e33c6821e8a39f17e8a9859f8dd1c72f7006",
+            "new_sha256_lf": "5fa935b1ae3709b0148eb58db91fdab03030eec5ce279e9f5c35b2e62fc5733a"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "package": "planet_rules157",
+      "path": "crates/mindustry/src/io/save_runtime.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_rules157",
+      "path": "crates/mindustry/src/io/save_runtime_meta.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_rules157",
+      "path": "crates/mindustry/src/type_/planet.rs",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              163,
+              162
+            ],
+            "current_lines": [
+              182,
+              181
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "3e7646bd7c35bbe15e416b634ba11f81eea1f938d2bccec65b29497cb1e5ebf6"
+          },
+          {
+            "base_lines": [
+              273,
+              272
+            ],
+            "current_lines": [
+              293,
+              292
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "3fd0559903018fe70b6212e5e151e142a2e084346832f6cfdb179f5afc4af570"
+          },
+          {
+            "base_lines": [
+              406,
+              405
+            ],
+            "current_lines": [
+              426,
+              425
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "0e3aa31b7c6f2b10716f265fd9b48fbf2205e8a3162e2eca91a8aeac6d64a2be"
+          },
+          {
+            "base_lines": [
+              410,
+              410
+            ],
+            "current_lines": [
+              430,
+              430
+            ],
+            "old_sha256_lf": "ede2c0221d44ec6bddbe6e1ba7c10d3a39975ae4df037a442c5a9594fee7372d",
+            "new_sha256_lf": "465146115cf6d4c5b38deab18b93cfd205743d69f90cddc0b8098fdae30ea37b"
+          },
+          {
+            "base_lines": [
+              417,
+              418
+            ],
+            "current_lines": [
+              437,
+              438
+            ],
+            "old_sha256_lf": "aeede81da89e77d1d769af1d6959ac011293141df374288b3be007647e66ced8",
+            "new_sha256_lf": "a5f9d48d29d68e02296f43e5e5c6c5dfc80996c99bae6205b48d16cf9d279c06"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "package": "planet_rules157",
+      "path": "crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_rules157",
+      "path": "crates/mindustry/src/ui/dialogs/map_play_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_rules157",
+      "path": "crates/mindustry/src/ui/mod.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_rules157",
+      "path": "crates/server/src/save_hooks.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "server_campaign157",
+      "path": "crates/server/src/runtime.rs",
+      "proof": {
+        "direct": true
+      }
+    }
+  ],
+  "changed_paths": [
+    "crates/desktop/src/campaign_context.rs",
+    "crates/desktop/src/lib.rs",
+    "crates/desktop/src/map_info_editor.rs",
+    "crates/desktop/src/native_campaign.rs",
+    "crates/desktop/src/ui_actions.rs",
+    "crates/mindustry/src/content/runtime_context.rs",
+    "crates/mindustry/src/core/sector_loader.rs",
+    "crates/mindustry/src/graphics/g3d/planet_mesh.rs",
+    "crates/mindustry/src/graphics/g3d/planet_renderer.rs",
+    "crates/mindustry/src/io/save_runtime.rs",
+    "crates/mindustry/src/io/save_runtime_meta.rs",
+    "crates/mindustry/src/maps/generators/file_map_generator.rs",
+    "crates/mindustry/src/modding/content_parser.rs",
+    "crates/mindustry/src/modding/mod.rs",
+    "crates/mindustry/src/modding/mods.rs",
+    "crates/mindustry/src/type_/planet.rs",
+    "crates/mindustry/src/type_/sector_preset.rs",
+    "crates/mindustry/src/ui/mod.rs",
+    "crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_play_dialog.rs",
+    "crates/server/src/runtime.rs",
+    "crates/server/src/save_hooks.rs",
+    "crates/mindustry/src/modding/content_parser/unit_content.rs",
+    "crates/mindustry/src/modding/content_parser/weather_content.rs",
+    "crates/mindustry/src/modding/planet_content/mesh.rs",
+    "crates/mindustry/src/modding/planet_content.rs",
+    "crates/mindustry/src/modding/sector_content.rs"
+  ]
+}

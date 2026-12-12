@@ -2,6 +2,7 @@
 // Source: core/src/mindustry/io/SaveReadState.java
 use super::{
     data::{Reads, Writes},
+    json_io::JsonReadContext,
     json_reader,
     save_file_reader::{read_string_map, write_string_map},
 };
@@ -192,7 +193,7 @@ impl PendingRules {
         registry: &ContentRegistry,
         waves: &mut Waves,
         context_sector: Option<SectorId>,
-        mut apply_planet_rules: impl FnMut(SectorId, &mut Rules) -> io::Result<()>,
+        mut apply_planet_rules: impl FnMut(SectorId, &mut Rules, &ContentRegistry, &JsonReadContext<'_>) -> io::Result<()>,
         read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> io::Result<()> {
         let Some(text) = &self.rule_string else {
@@ -204,7 +205,7 @@ impl PendingRules {
         }
         if let Some(sector) = context_sector {
             state.rules.borrow_mut().sector = Some(sector);
-            apply_planet_rules(sector, &mut state.rules.borrow_mut())?;
+            apply_planet_rules(sector, &mut state.rules.borrow_mut(), registry, read)?;
         }
         if state.rules.borrow().planet == Planets::SERPULO && state.rules.borrow().has_env(env::SCORCHING) {
             state.rules.borrow_mut().planet = Planets::EREKIR;
@@ -221,7 +222,7 @@ pub fn read_metadata<R: Read>(
     context: &MetaReadContext<'_>,
     client: Option<MetaReadClient<'_>>,
     waves: &mut Waves,
-    apply_planet_rules: impl FnMut(SectorId, &mut Rules) -> io::Result<()>,
+    apply_planet_rules: impl FnMut(SectorId, &mut Rules, &ContentRegistry, &JsonReadContext<'_>) -> io::Result<()>,
     world: &mut crate::core::World, units: &mut UnitWorld,
 textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
 ) -> io::Result<(BTreeMap<String, String>, PendingRules)> {
@@ -246,7 +247,7 @@ pub fn apply_metadata(
     context: &MetaReadContext<'_>,
     client: Option<MetaReadClient<'_>>,
     waves: &mut Waves,
-    apply_planet_rules: impl FnMut(SectorId, &mut Rules) -> io::Result<()>,
+    apply_planet_rules: impl FnMut(SectorId, &mut Rules, &ContentRegistry, &JsonReadContext<'_>) -> io::Result<()>,
     world: &mut crate::core::World, units: &mut UnitWorld,
 textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
 ) -> io::Result<PendingRules> {

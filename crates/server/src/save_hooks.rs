@@ -49,6 +49,7 @@ pub fn event_bus() -> mindustry::arc::events::Events<ServerSaveEventContext> {
                 context.presets,
                 context.settings,
                 event.is_map(),
+                mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless,
             )
         }),
     );
@@ -310,10 +311,16 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         logic.world.processors.rules = logic.state.rules.clone();
         result
     }
-    fn apply_planet_rules(&mut self, sector: SectorId, rules: &mut Rules) -> io::Result<()> {
+    fn apply_planet_rules(
+        &mut self,
+        sector: SectorId,
+        rules: &mut Rules,
+        registry: &ContentRegistry,
+        read: &mindustry::io::json_io::JsonReadContext<'_>,
+    ) -> io::Result<()> {
         // SaveVersion metadata follows Logic.reset and precedes entity loading;
         // CampaignRules' controller-reset branch is gated by state.isGame().
-        self.planets.all[sector.planet as usize].apply_rules(rules, false, false, |_| {
+        self.planets.all[sector.planet as usize].apply_rules(rules, registry, read, false, false, |_| {
             unreachable!("Save metadata is applied while the reset game is in Menu")
         });
         Ok(())

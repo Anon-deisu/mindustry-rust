@@ -627,6 +627,7 @@ pub fn restore_campaign(
     presets: &SectorPresets,
     settings: &mut Settings,
     is_map: bool,
+    marker_textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
 ) -> io::Result<()> {
     let Some(key) = logic.state.rules.borrow().sector else {
         logic.campaign = None;
@@ -657,9 +658,18 @@ pub fn restore_campaign(
         );
         let mut reset_team = None;
         let is_game = logic.state.is_game();
-        planet.apply_rules(&mut logic.state.rules.borrow_mut(), false, is_game, |team| {
-            reset_team = Some(team)
-        });
+        planet.apply_rules(
+            &mut logic.state.rules.borrow_mut(),
+            registry,
+            &crate::io::json_io::JsonReadContext {
+                building: &|position| logic.world.current_build_ref(position),
+                marker_textures,
+                unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal,
+            },
+            false,
+            is_game,
+            |team| reset_team = Some(team),
+        );
         if let Some(team) = reset_team {
             let group = logic.units.unit_group.clone();
             group.begin_update();

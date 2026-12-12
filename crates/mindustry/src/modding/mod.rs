@@ -5,6 +5,7 @@ mod block_content_init;
 mod conveyor_content;
 mod liquid_content;
 pub mod content_parser;
+mod sector_content;
 pub mod declared_assets;
 pub mod declared_sounds;
 mod content_research;
@@ -63,3 +64,5 @@ mod console_schematic_collections;
 mod console_item_seq_iterator;
 mod console_json_value;
 mod console_json_host;
+
+pub mod planet_content;

@@ -7,7 +7,10 @@
 // Source: core/src/mindustry/graphics/g3d/MultiMesh.java
 // Source: core/src/mindustry/graphics/g3d/ShaderSphereMesh.java
 // Source: core/src/mindustry/content/Planets.java
-use super::mesh_builder::{HexMesher, MeshData, build_hex, build_planet_grid};
+use super::{
+    camera::{Matrix4, transform},
+    mesh_builder::{HexMesher, MeshData, build_hex, build_planet_grid},
+};
 use std::sync::Arc;
 use crate::{
     ContentId,
@@ -22,7 +25,7 @@ use crate::{
     maps::planet::{ErekirPlanetGenerator, SerpuloPlanetGenerator, TantrosPlanetGenerator},
     type_::{
         Planet, SectorPreset,
-        planet::{CloudMeshSpec, PlanetGeneratorKind, PlanetMeshSpec},
+        planet::{CloudMeshSpec, ParsedMeshSpec, PlanetGeneratorKind, PlanetMeshSpec},
     },
 };
 
@@ -38,7 +41,7 @@ pub enum PlanetMaterial {
 #[derive(Clone, Debug)]
 pub struct PlanetMeshPart {
     pub mesh: MeshData,
-    pub offset: Vec3,
+    pub transforms: Vec<Matrix4>,
     pub material: PlanetMaterial,
     pub speed: f32,
 }
@@ -125,7 +128,7 @@ impl HexMesher for CloudMesher {
     }
     fn skip(&self, p: Vec3) -> bool {
         Simplex::noise3d(
-            7 + self.0.seed,
+            self.0.seed.wrapping_add(7),
             self.0.octaves as f64,
             self.0.persistence as f64,
             self.0.scale as f64,
@@ -137,6 +140,10 @@ impl HexMesher for CloudMesher {
 }
 struct NoiseMesher {
     seed: i32,
+    octaves: i32,
+    color_octaves: i32,
+    color_persistence: f32,
+    color_scale: f32,
     persistence: f32,
     scale: f32,
     mag: f32,
@@ -147,8 +154,8 @@ struct NoiseMesher {
 impl HexMesher for NoiseMesher {
     fn height(&self, p: Vec3) -> f32 {
         Simplex::noise3d(
-            7 + self.seed,
-            2.0,
+            self.seed.wrapping_add(7),
+            self.octaves as f64,
             self.persistence as f64,
             self.scale as f64,
             (5.0 + p.x) as f64,
@@ -158,10 +165,10 @@ impl HexMesher for NoiseMesher {
     }
     fn color(&self, p: Vec3) -> Color {
         if Simplex::noise3d(
-            8 + self.seed,
-            3.0,
-            0.6f32 as f64,
-            0.38f32 as f64,
+            self.seed.wrapping_add(8),
+            self.color_octaves as f64,
+            self.color_persistence as f64,
+            self.color_scale as f64,
             (5.0 + p.x) as f64,
             (5.0 + p.y) as f64,
             (5.0 + p.z) as f64,
@@ -183,12 +190,14 @@ pub struct PlanetMeshJob {
     generator: Option<GeneratorMesher>,
     asteroid_colors: Option<(Color, Color)>,
     clouds: Vec<CloudMeshSpec>,
+    cloud_definition: Option<crate::io::json_reader::Jval>,
     radius: f32,
     grid: Option<std::sync::Arc<super::PlanetGrid>>,
 }
 impl PlanetMeshJob {
     pub fn surface_only(mut self) -> Self {
         self.clouds.clear();
+        self.cloud_definition = None;
         self.grid = None;
         self
     }
@@ -237,21 +246,38 @@ impl PlanetMeshJob {
             generator,
             asteroid_colors,
             clouds: planet.cloud_mesh_loader.clone(),
+            cloud_definition: planet.cloud_mesh_definition.clone(),
             radius: planet.radius,
             grid: planet.grid.clone(),
         }
     }
     pub fn build(self, revision: u64) -> PlanetMeshes {
         let mut surface = Vec::new();
-        let mut add = |mesh, offset, material| {
+        let add = |surface: &mut Vec<PlanetMeshPart>, mesh, offset, material| {
             surface.push(PlanetMeshPart {
                 mesh,
-                offset,
+                transforms: vec![transform(offset, 0.0)],
                 material,
                 speed: 0.0,
             })
         };
         match self.factory {
+            PlanetMeshSpec::Declared(value) => {
+                // ContentParser's two lazy factories have different error behavior:
+                // a failed surface becomes the unlit division-2 sphere, clouds are absent.
+                match crate::modding::planet_content::mesh::parse(&value) {
+                    Ok(spec) => build_declared(spec, self.radius, &mut Vec::new(), &mut surface),
+                    Err(message) => {
+                        eprintln!("Planet {} mesh: {message}", self.planet);
+                        add(
+                            &mut surface,
+                            super::mesh_builder::build_icosphere(2, self.radius),
+                            Vec3::ZERO,
+                            PlanetMaterial::Unlit,
+                        );
+                    }
+                }
+            }
             PlanetMeshSpec::Hex { divisions } => {
                 let mesher = self.generator.unwrap();
                 let material = if matches!(mesher, GeneratorMesher::Serpulo(_)) {
@@ -260,6 +286,7 @@ impl PlanetMeshJob {
                     PlanetMaterial::Lit
                 };
                 add(
+                    &mut surface,
                     build_hex(&mesher, divisions as usize, self.radius, 0.2),
                     Vec3::ZERO,
                     material,
@@ -285,6 +312,7 @@ impl PlanetMeshJob {
                     colors,
                 };
                 add(
+                    &mut surface,
                     build_hex(&mesher, divisions as usize, self.radius, 0.2),
                     Vec3::ZERO,
                     PlanetMaterial::Unlit,
@@ -304,6 +332,10 @@ impl PlanetMeshJob {
                 };
                 let mut mesher = NoiseMesher {
                     seed,
+                    octaves: 2,
+                    color_octaves: 3,
+                    color_persistence: 0.6,
+                    color_scale: 0.38,
                     persistence: 0.55,
                     scale: 0.45,
                     mag: 14.0,
@@ -312,6 +344,7 @@ impl PlanetMeshJob {
                     threshold: tint_threshold,
                 };
                 add(
+                    &mut surface,
                     build_hex(&mesher, 2, self.radius, 0.2),
                     Vec3::ZERO,
                     PlanetMaterial::Lit,
@@ -328,6 +361,7 @@ impl PlanetMeshJob {
                         .set_to_random_direction(&mut random)
                         .set_length(random.random(0.44, 1.4) * scale);
                     add(
+                        &mut surface,
                         build_hex(&mesher, 1, radius, 0.2),
                         offset,
                         PlanetMaterial::Lit,
@@ -335,6 +369,7 @@ impl PlanetMeshJob {
                 }
             }
             PlanetMeshSpec::Sphere { divisions } => add(
+                &mut surface,
                 super::mesh_builder::build_icosphere(divisions as usize, self.radius),
                 Vec3::ZERO,
                 PlanetMaterial::Unlit,
@@ -345,27 +380,67 @@ impl PlanetMeshJob {
             revision,
             auxiliary_revision: revision,
             surface: Arc::new(surface),
-            clouds: self
-                .clouds
-                .into_iter()
-                .map(|spec| {
-                    let (divisions, radius, speed) = (spec.divisions, spec.radius, spec.speed);
-                    PlanetMeshPart {
-                        mesh: build_hex(
-                            &CloudMesher(spec),
-                            divisions as usize,
-                            self.radius,
-                            radius,
-                        ),
-                        offset: Vec3::ZERO,
-                        material: PlanetMaterial::Cloud,
-                        speed,
+            clouds: {
+                let mut clouds = Vec::new();
+                for spec in self.clouds {
+                    build_declared(ParsedMeshSpec::Sky(spec), self.radius, &mut Vec::new(), &mut clouds);
+                }
+                if let Some(value) = self.cloud_definition {
+                    match crate::modding::planet_content::mesh::parse(&value) {
+                        Ok(spec) => build_declared(spec, self.radius, &mut Vec::new(), &mut clouds),
+                        Err(message) => eprintln!("Planet {} cloudMesh: {message}", self.planet),
                     }
-                })
-                .collect(),
+                }
+                clouds
+            },
             grid: self
                 .grid
                 .map(|grid| build_planet_grid(&grid, Pal::ACCENT, 1.17 * self.radius)),
         }
     }
+}
+
+/// MultiMesh draws children in declaration order. Keep the MatMesh stack so
+/// each draw multiplies the live planet transform in the original order.
+fn build_declared(
+    spec: ParsedMeshSpec,
+    planet_radius: f32,
+    transforms: &mut Vec<Matrix4>,
+    parts: &mut Vec<PlanetMeshPart>,
+) {
+    let (mesh, material, speed) = match spec {
+        ParsedMeshSpec::Noise {
+            seed, divisions, radius, octaves, persistence, scale, mag, color1, color2,
+            color_octaves, color_persistence, color_scale, color_threshold,
+        } => {
+            let mesher = NoiseMesher {
+                seed, octaves, persistence, scale, mag, base: color1, tint: color2,
+                color_octaves, color_persistence, color_scale, threshold: color_threshold,
+            };
+            (build_hex(&mesher, divisions as usize, radius, 0.2), PlanetMaterial::Lit, 0.0)
+        }
+        ParsedMeshSpec::Sun {
+            divisions, octaves, persistence, scale, power, mag, color_scale, colors,
+        } => {
+            let mesher = SunMesher { octaves, persistence, scale, power, mag, color_scale, colors };
+            (build_hex(&mesher, divisions as usize, planet_radius, 0.2), PlanetMaterial::Unlit, 0.0)
+        }
+        ParsedMeshSpec::Sky(spec) => {
+            let (divisions, radius, speed) = (spec.divisions, spec.radius, spec.speed);
+            (build_hex(&CloudMesher(spec), divisions as usize, planet_radius, radius), PlanetMaterial::Cloud, speed)
+        }
+        ParsedMeshSpec::Multi(children) => {
+            for child in children {
+                build_declared(child, planet_radius, transforms, parts);
+            }
+            return;
+        }
+        ParsedMeshSpec::Mat { mesh, matrix } => {
+            transforms.push(matrix);
+            build_declared(*mesh, planet_radius, transforms, parts);
+            transforms.pop();
+            return;
+        }
+    };
+    parts.push(PlanetMeshPart { mesh, transforms: transforms.clone(), material, speed });
 }

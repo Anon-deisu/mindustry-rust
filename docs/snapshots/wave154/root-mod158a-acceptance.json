@@ -1,0 +1,80 @@
+{
+  "snapshot": "ONE158a",
+  "status": "PASS_SCOPED_MOD_DATABASE_AND_HEADLESS_LOAD",
+  "accepted_utc": "2026-12-12T09:04:00.824825+00:00",
+  "source_manifest_sha256": "c83199bf89d75facf96752c54cf6312e277896cb3823a9f25735d647433109c7",
+  "desktop_sha256": "c4b5b187bf77b8dccc614d93287a39902e545e8aa1e127a1a5e2c70e3b000aa5",
+  "server_sha256": "404b70c487247e1ed9376ecef46d42e5a98875335f84ed1c3377c2ac1f341a04",
+  "desktop_exit_code": 0,
+  "server_exit_code": 0,
+  "desktop_pid": 46064,
+  "server_pid": 20296,
+  "identical_mod_input_files": 11,
+  "evidence": {
+    "target\\verification\\wave154\\mod_acceptance158\\runtime\\run.json": "5c2f83cc0db5435ad1f4b7d77c831a8b4a533e41e4a7e17f8f5563b9182ce8c3",
+    "target\\verification\\wave154\\mod_acceptance158\\runtime\\observations.json": "de0782cf234208a49139fceda92f84d783d21ac3da3f859f5be654315f4e9127",
+    "target\\verification\\wave154\\mod_acceptance158\\runtime\\stderr.log": "c62fa00ba734264da2f23ef5071e7f127e130f9aaa5ffcef0f9dcc4607f90aa7",
+    "target\\verification\\wave154\\server_acceptance158\\runtime\\run.json": "6bfcd7abed6adf4540fccf31b936ed3ea38931bfaebaacaf3af712953d5b4162",
+    "target\\verification\\wave154\\server_acceptance158\\runtime\\stdout.log": "fe7301786ba4a17c04a97367d0cbd9b3a5608f8164c7d81121cf88cf9dc0404f",
+    "target\\verification\\wave154\\server_acceptance158\\runtime\\stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "visible_content": {
+    "item": "Survey ore 158",
+    "unit": "Field courier 158",
+    "health": 815,
+    "armor": 3,
+    "movement_tiles_per_second": 9,
+    "capacity": 50,
+    "planet": "Vesper",
+    "sector": "Vesper landing site 158"
+  },
+  "screens": {
+    "all.png": {
+      "sha256": "3d2d096a12ed233bcdcfa404ac94be6e13d6511ba126912311734b510e9559c6",
+      "dimensions": [
+        1350,
+        1050
+      ]
+    },
+    "item.png": {
+      "sha256": "00f4f51bba05df72b2cd91dfa1eb8af0ec42fe928a4de8d8cf54fb56fe4b6492",
+      "dimensions": [
+        1350,
+        1050
+      ]
+    },
+    "unit.png": {
+      "sha256": "a6da5d600b374434f892e2cc2312e6097cc409c906f1715a0ba1efe1ba716970",
+      "dimensions": [
+        1350,
+        1050
+      ]
+    },
+    "planet.png": {
+      "sha256": "e55e0b553b873eba4fbb15e5a6ab1cdf92c15e7152a64b2e874eccb5290c0f3c",
+      "dimensions": [
+        1350,
+        1050
+      ]
+    },
+    "sector-only.png": {
+      "sha256": "f66e1239860850de84048af7eb03b9f62dd5f12359b40d52829e715a00b76881",
+      "dimensions": [
+        1350,
+        1050
+      ]
+    },
+    "sector.png": {
+      "sha256": "3c41276910fc07cc71766fbb6e6389db12a2057a36fcb8b747af14c7853860d0",
+      "dimensions": [
+        1350,
+        1050
+      ]
+    }
+  },
+  "root_visual_review": "All six captured views showed the expected Chinese titles and the custom planet star. Only the Harbor sector appeared after filtering. Headless server reported Field Survey 158 enabled.",
+  "scope_limits": [
+    "No landing, map generation, weather animation, world rules, spawned units, or multiplayer with this mod.",
+    "The custom unit uses the internal declaration path with an existing local sprite."
+  ]
+}

@@ -557,8 +557,15 @@ impl Application {
             }
         }
         loading.stage_settings("modcontent", &mut ui.settings.settings).await?;
-        mod_messages.extend(mod_load_messages(mods.prepare_content_with_bundle(
-            &mut logic.world, Some(&mut logic.units), &mut loader.registry, Some(&mut ui.bundle),
+        let mut campaign = mindustry::modding::planet_content::ModCampaignContent {
+            planets: &mut planets,
+            presets: &mut sector_presets,
+            tree: &file_tree,
+            build: version.build,
+        };
+        mod_messages.extend(mod_load_messages(mods.prepare_campaign_content_with_bundle(
+            &mut logic.world, Some(&mut logic.units), &mut logic.weather, Some(&mut campaign),
+            &mut loader.registry, Some(&mut ui.bundle),
             &mut logic.effects, &logic.declared_sounds, false,
         )?));
         loading.stage_settings("research", &mut ui.settings.settings).await?;

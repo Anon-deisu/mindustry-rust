@@ -348,7 +348,18 @@ impl super::Application {
                 self.run_exit_save(true)?
             }
             UiAction::GameDataCommand(command) => self.game_data_command(command)?,
-            UiAction::RulesPlanet(id) => self.ui.apply_rules_planet(id, &self.planets),
+            UiAction::RulesPlanet(id) => self.ui.apply_rules_planet(
+                id,
+                &self.planets,
+                &self.content,
+                &mindustry::io::json_io::JsonReadContext {
+                    building: &|position| self.logic.world.current_build_ref(position),
+                    marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(
+                        &self.native.as_ref().unwrap().renderer,
+                    ),
+                    unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal,
+                },
+            ),
             UiAction::RulesReset => self.ui.reset_rules(
                 &self.logic.state, &self.content, &self.logic.world.blocks, &mut self.waves,
                 &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,

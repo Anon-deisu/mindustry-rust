@@ -20,6 +20,8 @@ pub struct SectorPreset {
     pub planet: Option<ContentId>,
     pub sector: Option<SectorId>,
     pub capture_wave: i32,
+    /// ContentParser's captured Rules field consumer; None is the default winWave setter.
+    pub rules_json: Option<serde_json::Value>,
     pub difficulty: f32,
     pub start_wave_time_multiplier: f32,
     pub add_starting_items: bool,
@@ -47,6 +49,7 @@ impl SectorPreset {
             planet: None,
             sector: None,
             capture_wave: 0,
+            rules_json: None,
             difficulty: 0.0,
             start_wave_time_multiplier: 2.0,
             add_starting_items: false,
@@ -71,10 +74,36 @@ impl SectorPreset {
         &mut self,
         planets: &mut [Planet],
         planet: ContentId,
-        mut sector: i32,
+        sector: i32,
         override_position: bool,
         assets: Option<&Path>,
         build: i32,
+    ) -> io::Result<()> {
+        self.initialize_with(planets, planet, sector, override_position, assets,
+            |name, id, planet, owner| FileMapGenerator::new(name, id, planet, owner, assets, build))
+    }
+
+    /// ContentParser attaches the preset after declarations with override=true.
+    pub fn initialize_from_file_tree(
+        &mut self,
+        planets: &mut [Planet],
+        planet: ContentId,
+        sector: i32,
+        tree: &crate::core::FileTree,
+        build: i32,
+    ) -> io::Result<()> {
+        self.initialize_with(planets, planet, sector, true, tree.asset_root.as_deref(),
+            |name, id, planet, owner| FileMapGenerator::from_file_tree(name, id, planet, owner, tree, build))
+    }
+
+    fn initialize_with(
+        &mut self,
+        planets: &mut [Planet],
+        planet: ContentId,
+        mut sector: i32,
+        override_position: bool,
+        assets: Option<&Path>,
+        load: impl FnOnce(&str, ContentId, &str, Option<&str>) -> io::Result<FileMapGenerator>,
     ) -> io::Result<()> {
         self.planet = Some(planet);
         let planet = &mut planets[planet as usize];
@@ -84,14 +113,7 @@ impl SectorPreset {
                 Some(ModOrigin::Mod { name, .. }) => Some(name.as_str()),
                 _ => None,
             };
-            self.generator = Some(FileMapGenerator::new(
-                map_name,
-                self.id(),
-                &planet.name,
-                mod_name,
-                assets,
-                build,
-            )?);
+            self.generator = Some(load(map_name, self.id(), &planet.name, mod_name)?);
         }
         self.original_position = sector;
         if !override_position {
@@ -115,8 +137,22 @@ impl SectorPreset {
         }
         Ok(())
     }
-    pub fn apply_rules(&self, rules: &mut Rules) {
-        rules.win_wave = self.capture_wave;
+
+    pub fn apply_rules(
+        &self,
+        rules: &mut Rules,
+        registry: &crate::content::ContentRegistry,
+        read: &crate::io::json_io::JsonReadContext<'_>,
+    ) {
+        if let Some(fields) = &self.rules_json {
+            // The original captured consumer logs readFields errors and keeps
+            // mutations already applied to the live Rules; it does not reset it.
+            if let Err(error) = rules.read_json_fields(fields, registry, read) {
+                eprintln!("[SectorPreset] {error}");
+            }
+        } else {
+            rules.win_wave = self.capture_wave;
+        }
     }
     pub fn init(&self, planets: &mut [Planet]) {
         for key in &self.shield_sectors {

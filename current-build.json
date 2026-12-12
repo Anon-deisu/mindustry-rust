@@ -1,5 +1,5 @@
 {
-  "snapshot": "ONE157a",
+  "snapshot": "ONE158a",
   "display_version": "release build 160 (Rust port)",
   "game_version": {
     "kind": "official",
@@ -10,33 +10,33 @@
     "distribution_label": "Rust port"
   },
   "executable": "Mindustry.exe",
-  "sha256": "06e8355cf5fba539e00cd7677d39dc0af175c8b0b8916d8b3dacbb3b2badca7a",
+  "sha256": "c4b5b187bf77b8dccc614d93287a39902e545e8aa1e127a1a5e2c70e3b000aa5",
   "server_executable": "mindustry-server.exe",
-  "server_sha256": "d679eb885e59e67b28b601cd6d34194fc3bf27bce66775d340c1555b3fff1e23",
-  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE157a",
-  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE157a-final.json",
-  "source_manifest_sha256": "57496d7fc73b8ffff05d0f905cf90d2ef12107ce07283fdeb6833df9d8f51cde",
-  "source_files": 2015,
-  "previous_snapshot": "ONE155a",
-  "previous_sha256": "0368427dcfb7f3c23bfe875fbccef50655d7dbfdac904374257983e372fd56a5",
-  "published_source_parent": "cc91bba33128d7bb8e4d01774453ce9bebf850bc",
+  "server_sha256": "404b70c487247e1ed9376ecef46d42e5a98875335f84ed1c3377c2ac1f341a04",
+  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE158a",
+  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE158a-final.json",
+  "source_manifest_sha256": "c83199bf89d75facf96752c54cf6312e277896cb3823a9f25735d647433109c7",
+  "source_files": 2020,
+  "previous_snapshot": "ONE157a",
+  "previous_sha256": "06e8355cf5fba539e00cd7677d39dc0af175c8b0b8916d8b3dacbb3b2badca7a",
+  "published_source_parent": "c6c3100235d413c0f792c010db78f392a69e00d9",
   "launcher": "Play-Mindustry.cmd",
   "assets": "target/assets",
-  "root_acceptance_record": "target/verification/wave154/root-native157a-acceptance.json",
-  "root_acceptance_record_sha256": "afb363bd335bd9d7e8d0173018673b7e89171f319d3fb628b2f0113cacd08de3",
+  "root_acceptance_record": "target/verification/wave154/root-native158a-acceptance.json",
+  "root_acceptance_record_sha256": "40bc6e691cc551a85fed1f2d6cdaf4a19f7ebadcae7170451a2d56e7042c04d2",
   "versioned_native_acceptance": {
     "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
-    "snapshot": "ONE157a",
+    "snapshot": "ONE158a",
     "display_version": "release build 160 (Rust port)",
-    "accepted_utc": "2026-12-12T08:55:10.404374+00:00",
-    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE157a",
-    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE157a-final.json",
-    "source_manifest_sha256": "57496d7fc73b8ffff05d0f905cf90d2ef12107ce07283fdeb6833df9d8f51cde",
-    "source_files_verified": 2015,
-    "desktop_sha256": "06e8355cf5fba539e00cd7677d39dc0af175c8b0b8916d8b3dacbb3b2badca7a",
-    "server_sha256": "d679eb885e59e67b28b601cd6d34194fc3bf27bce66775d340c1555b3fff1e23",
-    "bundle_sha256": "17b207956c62a265196e049ad5abf10f46c46b1e0dc640f935a22babc8edde2f",
-    "changed_paths_vs156a": 11,
+    "accepted_utc": "2026-12-12T09:08:27.160498+00:00",
+    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE158a",
+    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE158a-final.json",
+    "source_manifest_sha256": "c83199bf89d75facf96752c54cf6312e277896cb3823a9f25735d647433109c7",
+    "source_files_verified": 2020,
+    "desktop_sha256": "c4b5b187bf77b8dccc614d93287a39902e545e8aa1e127a1a5e2c70e3b000aa5",
+    "server_sha256": "404b70c487247e1ed9376ecef46d42e5a98875335f84ed1c3377c2ac1f341a04",
+    "bundle_sha256": "bdac41768b684d8d4d406a1ef6c6c3c884b2d505616afa7b358a3c10edc504b2",
+    "changed_paths_vs157a": 27,
     "builds": {
       "check": 0,
       "desktop": 0,
@@ -44,54 +44,54 @@
     },
     "evidence": [
       {
-        "path": "target\\verification\\wave154\\root-build157a-verification.json",
-        "sha256": "963a6e2cf631d2311c98898b0ec8c2e3e1b603d403258fbbb8f44b06b04adf00"
+        "path": "target\\verification\\wave154\\root-build158a-verification.json",
+        "sha256": "3d33dabd458a2260323782f37efee472b1b193372bbb939df1fdcf1815087c55"
       },
       {
-        "path": "target\\verification\\wave154\\root-bundle157a-acceptance.json",
-        "sha256": "ded14fbf6bcd323ad361641054819295367b35e0dd0679f9dd3d8bd57d21ce95"
+        "path": "target\\verification\\wave154\\root-mod158a-acceptance.json",
+        "sha256": "016869e1804060bd415affdf0c7d3cff432564202f8d9b8ce97a90b84483065c"
       },
       {
-        "path": "target\\verification\\wave154\\root-network157a-acceptance.json",
-        "sha256": "07c229a09dd2f1cbed5ae7d66288cac468444d9ff792b52baf9c2bfc80282ab6"
+        "path": "target\\verification\\wave154\\root-bundle158a-acceptance.json",
+        "sha256": "440115f6f84f558b93342f7d512717fa37c79bfce5d9630bbaf5e4606a533bf4"
       }
     ],
     "verified": [
-      "Fresh offline extraction launched the matched executable. Rebind Keys search displayed aZb after editing, then the menu returned.",
-      "The Rust client entered Maze on an official Java 160 local server. The server reported one player while the client remained in Playing.",
-      "Held power node range and link previews appeared. Two built nodes connected. Removing the second removed the line and the first remained through frame 915."
+      "Desktop and dedicated server both initialized Field Survey 158 from identical unmodified mod inputs. The Rust server listed the mod as enabled and exited normally.",
+      "The Chinese database displayed localized item, flying unit, planet and sector content. The planet filter selected the expected sector. The unit had health 815, armor 3, speed 9 and capacity 50.",
+      "Fresh bundled extraction launched the matching Rust executable. The mod icon, Chinese unit name and calculated capacity appeared in the packaged database."
     ],
     "scope_limits": [
-      "Full feature, multiplayer and visual parity remain incomplete.",
-      "The run did not cover OS drop events, multiline caret behavior, enemy placement checks or reactor payloads.",
-      "Mobile work and startup memory investigation are deferred.",
-      "The Rust server compiled. The multiplayer run used an official Java 160 server.",
-      "The mod extensions in 158 and subsequent protocol changes are outside this release."
+      "Gameplay, multiplayer and UI parity remain incomplete.",
+      "The scoped mod run covered content startup and the database. Planet landing, live weather, modded multiplayer and unit spawning remain unverified.",
+      "The unit used an existing local sprite with internal=true. Other unit icon generation paths need verification.",
+      "Mobile development and startup memory work are deferred.",
+      "Subsequent RPC work is outside this snapshot."
     ],
     "root_visual_approval": true,
-    "root_visual_approval_scope": "Reviewed menu, editing, power radius, link preview, constructed pair and removal.",
+    "root_visual_approval_scope": "Reviewed all six desktop captures and the packaged database and unit views.",
     "delivery_authorized": true,
-    "authorization": "Install the matched 157 desktop and server, dist bundle and source archive. Publish matching Rust source and progress from cc91bba via a fast-forward update of main. Preserve user data, working sources, local refs and default index."
+    "authorization": "Install accepted 158 products and publish matching Rust source from c6c3100 using a fast-forward update of main. Preserve user data, working sources, local refs and default index."
   },
   "verified": [
-    "Fresh offline extraction launched the matched executable. Rebind Keys search displayed aZb after editing, then the menu returned.",
-    "The Rust client entered Maze on an official Java 160 local server. The server reported one player while the client remained in Playing.",
-    "Held power node range and link previews appeared. Two built nodes connected. Removing the second removed the line and the first remained through frame 915."
+    "Desktop and dedicated server both initialized Field Survey 158 from identical unmodified mod inputs. The Rust server listed the mod as enabled and exited normally.",
+    "The Chinese database displayed localized item, flying unit, planet and sector content. The planet filter selected the expected sector. The unit had health 815, armor 3, speed 9 and capacity 50.",
+    "Fresh bundled extraction launched the matching Rust executable. The mod icon, Chinese unit name and calculated capacity appeared in the packaged database."
   ],
   "scope_limits": [
-    "Full feature, multiplayer and visual parity remain incomplete.",
-    "The run did not cover OS drop events, multiline caret behavior, enemy placement checks or reactor payloads.",
-    "Mobile work and startup memory investigation are deferred.",
-    "The Rust server compiled. The multiplayer run used an official Java 160 server.",
-    "The mod extensions in 158 and subsequent protocol changes are outside this release."
+    "Gameplay, multiplayer and UI parity remain incomplete.",
+    "The scoped mod run covered content startup and the database. Planet landing, live weather, modded multiplayer and unit spawning remain unverified.",
+    "The unit used an existing local sprite with internal=true. Other unit icon generation paths need verification.",
+    "Mobile development and startup memory work are deferred.",
+    "Subsequent RPC work is outside this snapshot."
   ],
   "root_visual_approval": true,
-  "root_visual_approval_scope": "Reviewed menu, editing, power radius, link preview, constructed pair and removal.",
+  "root_visual_approval_scope": "Reviewed all six desktop captures and the packaged database and unit views.",
   "vendor_license_review": {
     "record": "target/verification/delivery126c/license-review/review.json",
     "sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933",
     "unchanged_vendor_source": true
   },
   "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
-  "updated_utc": "2026-12-12T08:57:34.520031+00:00"
+  "updated_utc": "2026-12-12T09:10:26.820986+00:00"
 }

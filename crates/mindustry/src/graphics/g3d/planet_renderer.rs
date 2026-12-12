@@ -4,7 +4,7 @@ use super::{
     PlanetParams,
     camera::{Camera3D, Matrix4, transform, transform_point},
     mesh_builder::{MeshData, MeshPrimitive, MeshVertex},
-    planet_mesh::{PlanetMaterial, PlanetMeshJob, PlanetMeshes},
+    planet_mesh::{PlanetMaterial, PlanetMeshJob, PlanetMeshPart, PlanetMeshes},
 };
 use crate::{
     ContentId,
@@ -362,7 +362,7 @@ impl PlanetRenderer {
         scene.draws.clear();
         scene.overlays.clear();
         let solar_system = planets[params.planet as usize].solar_system;
-        self.surface(solar_system, planets, seconds, scene);
+        self.surface(solar_system, planets, params, seconds, global_time, scene);
         self.transparent(
             solar_system, planets, params, seconds, global_time, atmosphere, scene,
         );
@@ -388,7 +388,41 @@ impl PlanetRenderer {
             .min_by(|a, b| a.tile.v.dst2(hit).total_cmp(&b.tile.v.dst2(hit)))
             .map(|s| s.key)
     }
-    fn surface(&self, id: ContentId, planets: &[Planet], seconds: f32, scene: &mut PlanetScene) {
+    fn mesh_draw(
+        planet: &Planet,
+        planets: &[Planet],
+        params: &PlanetParams,
+        seconds: f32,
+        global_time: f32,
+        geometry: PlanetGeometry,
+        part: &PlanetMeshPart,
+    ) -> Option<PlanetDraw> {
+        // HexSkyMesh.render builds its own moving transform instead of using
+        // the supplied transform, even when nested in a MatMesh or MultiMesh.
+        if part.material == PlanetMaterial::Cloud {
+            let selected = planet.declaration_key().id == params.planet;
+            if selected && (1.0 - params.ui_alpha).abs() <= 0.01 {
+                return None;
+            }
+            let mut draw = Self::draw(
+                planet, planets, seconds, global_time * part.speed / 40.0, geometry, part.material,
+            );
+            if selected {
+                draw.alpha = 1.0 - params.ui_alpha;
+            }
+            Some(draw)
+        } else {
+            let mut draw = Self::draw(planet, planets, seconds, 0.0, geometry, part.material);
+            for matrix in &part.transforms {
+                draw.transform = super::camera::multiply(&draw.transform, matrix);
+            }
+            Some(draw)
+        }
+    }
+    fn surface(
+        &self, id: ContentId, planets: &[Planet], params: &PlanetParams,
+        seconds: f32, global_time: f32, scene: &mut PlanetScene,
+    ) {
         let planet = &planets[id as usize];
         if !planet.visible {
             return;
@@ -400,21 +434,15 @@ impl PlanetRenderer {
             let store = self.meshes.lock().unwrap();
             let meshes = store[&id].mesh.lock().unwrap();
             for (index, mesh) in meshes.surface.iter().enumerate() {
-                let mut draw = Self::draw(
-                    planet,
-                    planets,
-                    seconds,
-                    0.0,
-                    PlanetGeometry::Surface(index),
-                    mesh.material,
-                );
-                draw.transform =
-                    super::camera::multiply(&draw.transform, &transform(mesh.offset, 0.0));
-                scene.draws.push(draw);
+                if let Some(draw) = Self::mesh_draw(
+                    planet, planets, params, seconds, global_time, PlanetGeometry::Surface(index), mesh,
+                ) {
+                    scene.draws.push(draw);
+                }
             }
         }
         for &child in &planet.children {
-            self.surface(child, planets, seconds, scene);
+            self.surface(child, planets, params, seconds, global_time, scene);
         }
     }
     fn transparent(
@@ -431,24 +459,15 @@ impl PlanetRenderer {
         if !planet.visible {
             return;
         }
-        if id != params.planet || (1.0 - params.ui_alpha).abs() > 0.01 {
+        {
             let store = self.meshes.lock().unwrap();
             let meshes = store[&id].mesh.lock().unwrap();
             for (index, cloud) in meshes.clouds.iter().enumerate() {
-                let mut draw = Self::draw(
-                    planet,
-                    planets,
-                    seconds,
-                    global_time * cloud.speed / 40.0,
-                    PlanetGeometry::Cloud(index),
-                    PlanetMaterial::Cloud,
-                );
-                draw.alpha = if id == params.planet {
-                    1.0 - params.ui_alpha
-                } else {
-                    1.0
-                };
-                scene.draws.push(draw);
+                if let Some(draw) = Self::mesh_draw(
+                    planet, planets, params, seconds, global_time, PlanetGeometry::Cloud(index), cloud,
+                ) {
+                    scene.draws.push(draw);
+                }
             }
         }
         if planet.has_grid() && id == params.planet && params.draw_ui && params.ui_alpha > 0.02 {

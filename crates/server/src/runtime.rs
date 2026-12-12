@@ -225,14 +225,27 @@ impl ServerRuntime {
             };
             initial_messages.extend(report_mod_load(scripts.load_mods_with_runtime(&mods, &mut host)?));
         }
-        initial_messages.extend(report_mod_load(mods.load_content(
+        let mut campaign = mindustry::modding::planet_content::ModCampaignContent {
+            planets: &mut planets,
+            presets: &mut sector_presets,
+            tree: &file_tree,
+            build: version.build,
+        };
+        let mut content_report = mods.prepare_campaign_content_with_bundle(
             &mut logic.world,
             Some(&mut logic.units),
+            &mut logic.weather,
+            Some(&mut campaign),
             &mut loader.registry,
+            None,
             &mut logic.effects,
             &logic.declared_sounds,
             true,
-        )?));
+        )?;
+        let initialized = mods.initialize_content(&mut logic.world, Some(&mut logic.units))?;
+        content_report.failures.extend(initialized.failures);
+        content_report.warnings.extend(initialized.warnings);
+        initial_messages.extend(report_mod_load(content_report));
         if mods.has_content_errors() {
             return Err(format!(
                 "Error loading mod content:\n{}\nThe server will now exit.",
