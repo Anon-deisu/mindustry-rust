@@ -47,17 +47,45 @@ pub(crate) fn resolve_class(
     };
     match simple {
         "Block" => Ok(BlockClass::Block),
+        "GenericCrafter" => Ok(BlockClass::GenericCrafter),
+        "AttributeCrafter" => Ok(BlockClass::AttributeCrafter),
+        "HeatCrafter" => Ok(BlockClass::HeatCrafter),
+        "StorageBlock" => Ok(BlockClass::StorageBlock),
+        "Unloader" => Ok(BlockClass::Unloader),
+        "DirectionalUnloader" => Ok(BlockClass::DirectionalUnloader),
+        "Drill" => Ok(BlockClass::Drill),
+        "BurstDrill" => Ok(BlockClass::BurstDrill),
+        "BeamDrill" => Ok(BlockClass::BeamDrill),
         "Router" => Ok(BlockClass::Router),
         "Junction" => Ok(BlockClass::Junction),
+        "Duct" => Ok(BlockClass::Duct),
+        "DuctRouter" => Ok(BlockClass::DuctRouter),
+        "DuctJunction" => Ok(BlockClass::DuctJunction),
+        "OverflowDuct" => Ok(BlockClass::OverflowDuct),
         "Sorter" => Ok(BlockClass::Sorter),
         "OverflowGate" => Ok(BlockClass::OverflowGate),
         "Conveyor" => Ok(BlockClass::Conveyor),
         "ArmoredConveyor" => Ok(BlockClass::ArmoredConveyor),
+        "Pump" => Ok(BlockClass::Pump),
+        "SolidPump" => Ok(BlockClass::SolidPump),
+        "Fracker" => Ok(BlockClass::Fracker),
         "LiquidBlock" => Ok(BlockClass::LiquidBlock),
         "Conduit" => Ok(BlockClass::Conduit),
         "ArmoredConduit" => Ok(BlockClass::ArmoredConduit),
         "LiquidRouter" => Ok(BlockClass::LiquidRouter),
+        "ItemSource" => Ok(BlockClass::ItemSource),
+        "LiquidSource" => Ok(BlockClass::LiquidSource),
+        "ItemVoid" => Ok(BlockClass::ItemVoid),
+        "LiquidVoid" => Ok(BlockClass::LiquidVoid),
+        "ItemBridge" => Ok(BlockClass::ItemBridge),
+        "BufferedItemBridge" => Ok(BlockClass::BufferedItemBridge),
+        "LiquidBridge" => Ok(BlockClass::LiquidBridge),
+        "DuctBridge" => Ok(BlockClass::DuctBridge),
+        "DirectionLiquidBridge" => Ok(BlockClass::DirectionLiquidBridge),
         "LiquidJunction" => Ok(BlockClass::LiquidJunction),
+        "PowerNode" => Ok(BlockClass::PowerNode),
+        "Battery" => Ok(BlockClass::Battery),
+        "SolarGenerator" => Ok(BlockClass::SolarGenerator),
         "LongPowerNode" => Ok(BlockClass::LongPowerNode),
         "HeaterGenerator" => Ok(BlockClass::HeaterGenerator),
         "LaunchPad" => Ok(BlockClass::LaunchPad),
@@ -71,6 +99,15 @@ pub(crate) fn resolve_class(
 
 /// Move constructor output into the one canonical base/subclass owner pair.
 pub(crate) fn install(world: &mut World, class: BlockClass, id: ContentId, name: &str) -> ContentRef {
+    if matches!(class, BlockClass::Drill | BlockClass::BurstDrill | BlockClass::BeamDrill) {
+        return super::drill_content::construct(world, class, id, name);
+    }
+    if matches!(class, BlockClass::GenericCrafter | BlockClass::AttributeCrafter | BlockClass::HeatCrafter) {
+        return super::crafter_content::construct(world, class, id, name);
+    }
+    if matches!(class, BlockClass::Pump | BlockClass::SolidPump | BlockClass::Fracker) {
+        return super::pump_content::construct(world, class, id, name);
+    }
     let (base, logistics) = super::block_content_init::construct(class, id, name, world);
     let reference = world.blocks.declare(base, class);
     if let Some(definition) = logistics {

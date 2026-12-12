@@ -639,7 +639,6 @@ pub fn restore_campaign(
         enemy_spawn_multiplier: planet.campaign_rules.difficulty.enemy_spawn_multiplier(),
         allow_launch_loadout: planet.allow_launch_loadout,
         preset_add_starting_items: preset.is_some_and(|preset| preset.add_starting_items),
-        attack_after_waves: preset.is_some_and(|preset| preset.attack_after_waves),
         legacy_launch_pads: planet.campaign_rules.legacy_launch_pads,
     });
     if !is_map {

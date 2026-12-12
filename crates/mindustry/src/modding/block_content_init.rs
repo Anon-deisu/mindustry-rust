@@ -56,15 +56,54 @@ pub(crate) fn construct(
             crate::world::blocks::legacy::LegacyDefinition::CommandCenter.apply(&mut base);
             return (base, None);
         }
+        BlockClass::StorageBlock => ("StorageBlock", Some(LogisticsBlock::Storage(Default::default()))),
+        BlockClass::Unloader => ("Unloader", Some(LogisticsBlock::Unloader(Default::default()))),
+        BlockClass::DirectionalUnloader => (
+            "DirectionalUnloader",
+            Some(LogisticsBlock::DirectionalUnloader(Default::default())),
+        ),
         BlockClass::Router => ("Router", Some(LogisticsBlock::Router(Router::default()))),
         BlockClass::Junction => (
             "Junction",
             Some(LogisticsBlock::Junction(Junction::default())),
         ),
+        BlockClass::Duct => ("Duct", Some(LogisticsBlock::Duct(Default::default()))),
+        BlockClass::DuctRouter => ("DuctRouter", Some(LogisticsBlock::DuctRouter(Default::default()))),
+        BlockClass::DuctJunction => ("DuctJunction", Some(LogisticsBlock::DuctJunction(Default::default()))),
+        BlockClass::OverflowDuct => ("OverflowDuct", Some(LogisticsBlock::OverflowDuct(Default::default()))),
         BlockClass::Sorter => ("Sorter", Some(LogisticsBlock::Sorter(Sorter::default()))),
         BlockClass::OverflowGate => (
             "OverflowGate",
             Some(LogisticsBlock::OverflowGate(OverflowGate::default())),
+        ),
+        BlockClass::ItemSource | BlockClass::LiquidSource | BlockClass::ItemVoid | BlockClass::LiquidVoid => {
+            let (name, definition) = super::sandbox_content::construct(class);
+            (name, Some(definition))
+        }
+        BlockClass::ItemBridge => (
+            "ItemBridge",
+            Some(LogisticsBlock::ItemBridge(Default::default())),
+        ),
+        BlockClass::BufferedItemBridge => (
+            "BufferedItemBridge",
+            Some(LogisticsBlock::BufferedItemBridge(Default::default())),
+        ),
+        BlockClass::LiquidBridge => (
+            "LiquidBridge",
+            Some(LogisticsBlock::LiquidBridge(Default::default())),
+        ),
+        BlockClass::DuctBridge => (
+            "DuctBridge",
+            Some(LogisticsBlock::DuctBridge(Default::default())),
+        ),
+        BlockClass::DirectionLiquidBridge => (
+            "DirectionLiquidBridge",
+            Some(LogisticsBlock::DirectionLiquidBridge(Default::default())),
+        ),
+        BlockClass::PowerNode => ("PowerNode", Some(LogisticsBlock::PowerNode(Default::default()))),
+        BlockClass::Battery => ("Battery", Some(LogisticsBlock::Battery(Default::default()))),
+        BlockClass::SolarGenerator => (
+            "SolarGenerator", Some(LogisticsBlock::SolarGenerator(Default::default())),
         ),
         BlockClass::LongPowerNode => (
             "LongPowerNode",
@@ -116,16 +155,64 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
         world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
         return Ok(());
     }
+    if world.production.blocks.get(&reference.object_id()).is_some_and(|definition| {
+        super::pump_content::is_pump(&definition.borrow())
+    }) {
+        // Pump, SolidPump and Fracker inherit Block.init unchanged.
+        world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
+        return Ok(());
+    }
+    if let Some(definition) = world.production.blocks.get(&reference.object_id()) {
+        if let Some(crafter) = super::crafter_content::base_mut(&mut definition.borrow_mut()) {
+            let base = world.blocks.resolve_mut(reference);
+            crafter.init(base, None, None);
+            base.initialize_content(&world.items, &world.liquids, false);
+            return Ok(());
+        }
+    }
+    if super::drill_content::initialize(world, reference) {
+        return Ok(());
+    }
     // A built-in anonymous subclass still runs its concrete parent's virtual
     // initializer. Read the actual subtype owner, not the mutable subclass name
     // or an equality test against its distinct anonymous class identity.
     let class = if let Some(definition) = world.logistics.definitions.get(&reference.object_id()) {
+        if definition.borrow().kind().is_bridge() {
+            // DirectionBridge expands clipSize before Block.init derives lightClipSize.
+            // ItemBridge and its subclasses expand it after super.init().
+            let mut bridge = definition.borrow_mut();
+            let base = world.blocks.resolve_mut(reference);
+            if matches!(
+                &*bridge,
+                LogisticsBlock::DuctBridge(_) | LogisticsBlock::DirectionLiquidBridge(_)
+            ) {
+                bridge.init(base);
+                base.initialize_content(&world.items, &world.liquids, false);
+            } else {
+                base.initialize_content(&world.items, &world.liquids, false);
+                bridge.init(base);
+            }
+            return Ok(());
+        }
         match &*definition.borrow() {
             LogisticsBlock::HeaterGenerator(_) => BlockClass::HeaterGenerator,
             LogisticsBlock::LaunchPad(_) => BlockClass::LaunchPad,
             LogisticsBlock::LandingPad(_) => BlockClass::LandingPad,
             LogisticsBlock::Accelerator(_) => BlockClass::Accelerator,
+            LogisticsBlock::PowerNode(_) => BlockClass::PowerNode,
+            LogisticsBlock::Battery(_) => BlockClass::Battery,
+            LogisticsBlock::SolarGenerator(_) => BlockClass::SolarGenerator,
+            LogisticsBlock::Storage(_) => BlockClass::StorageBlock,
+            LogisticsBlock::Unloader(_) => BlockClass::Unloader,
+            LogisticsBlock::DirectionalUnloader(_) => BlockClass::DirectionalUnloader,
             LogisticsBlock::LongPowerNode(_) => BlockClass::LongPowerNode,
+            sandbox @ (LogisticsBlock::ItemSource(_) | LogisticsBlock::LiquidSource(_)
+                | LogisticsBlock::ItemVoid(_) | LogisticsBlock::LiquidVoid(_)) => {
+                super::sandbox_content::initialize(
+                    world.blocks.resolve_mut(reference), sandbox, &world.items, &world.liquids,
+                );
+                return Ok(());
+            }
             LogisticsBlock::LiquidBlock => BlockClass::LiquidBlock,
             LogisticsBlock::Conduit(_) => BlockClass::Conduit,
             LogisticsBlock::ArmoredConduit(_) => BlockClass::ArmoredConduit,
@@ -134,6 +221,9 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             LogisticsBlock::Conveyor(_) => BlockClass::Conveyor,
             LogisticsBlock::ArmoredConveyor(_) => BlockClass::ArmoredConveyor,
             LogisticsBlock::Duct(_) => BlockClass::Duct,
+            LogisticsBlock::DuctRouter(_) => BlockClass::DuctRouter,
+            LogisticsBlock::DuctJunction(_) => BlockClass::DuctJunction,
+            LogisticsBlock::OverflowDuct(_) => BlockClass::OverflowDuct,
             LogisticsBlock::Router(_) => BlockClass::Router,
             LogisticsBlock::Junction(_) => BlockClass::Junction,
             LogisticsBlock::Sorter(_) => BlockClass::Sorter,
@@ -161,6 +251,21 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
         base.initialize_content(&world.items, &world.liquids, false);
         return Ok(());
     }
+    if matches!(class, BlockClass::PowerNode | BlockClass::Battery | BlockClass::SolarGenerator) {
+        let base = world.blocks.resolve_mut(reference);
+        // PowerNode and Battery run super.init() before their own clip/drawer setup.
+        // SolarGenerator inherits Block.init. Neither node configuration is unlockable.
+        base.initialize_content(&world.items, &world.liquids, false);
+        world.logistics.definitions[&reference.object_id()].borrow_mut().init(base);
+        return Ok(());
+    }
+    if matches!(class, BlockClass::StorageBlock | BlockClass::Unloader | BlockClass::DirectionalUnloader) {
+        // Both unloaders register Item configuration. Unloader's item scan
+        // already reads the final content list from the world at update time.
+        let item_config = matches!(class, BlockClass::Unloader | BlockClass::DirectionalUnloader);
+        world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, item_config);
+        return Ok(());
+    }
     if class == BlockClass::LongPowerNode {
         let definition = world.logistics.definitions[&reference.object_id()].clone();
         let definition = definition.borrow();
@@ -181,6 +286,16 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
     }
     if class == BlockClass::Duct {
         crate::world::blocks::distribution::transport_init::initialize(world, reference);
+        return Ok(());
+    }
+    if matches!(class, BlockClass::DuctJunction | BlockClass::DuctRouter | BlockClass::OverflowDuct) {
+        let base = world.blocks.resolve_mut(reference);
+        if class == BlockClass::DuctJunction {
+            // DuctJunction.init sets itemCapacity after readFields, before super.init().
+            world.logistics.definitions[&reference.object_id()].borrow_mut().init(base);
+        }
+        // DuctRouter registers config(Item.class) and configClear in its constructor.
+        base.initialize_content(&world.items, &world.liquids, class == BlockClass::DuctRouter);
         return Ok(());
     }
     let configuration = class == BlockClass::Sorter;

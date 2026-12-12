@@ -100,10 +100,18 @@ impl SpawnGroup {
             ("shieldScaling", self.shield_scaling, 0.0),
         ] {
             if value != default {
-                out.insert(
-                    name.into(),
-                    serde_json::to_value(value).map_err(|e| e.to_string())?,
-                );
+                // A zero per-wave increment gives scaling = 1 / 0. Arc reads
+                // Infinity through JsonValue.asFloat, while JSON numbers cannot hold it.
+                let encoded = if value.is_finite() {
+                    Value::from(value)
+                } else if value.is_nan() {
+                    Value::String("NaN".into())
+                } else if value.is_sign_positive() {
+                    Value::String("Infinity".into())
+                } else {
+                    Value::String("-Infinity".into())
+                };
+                out.insert(name.into(), encoded);
             }
         }
         if let Some(effect) = &self.effect {
@@ -156,9 +164,17 @@ impl SpawnGroup {
         out.end = read(object, "end", Self::NEVER)?;
         out.spacing = read(object, "spacing", 1)?;
         out.max = read(object, "max", 40)?;
-        out.unit_scaling = read(object, "scaling", Self::NEVER as f32)?;
-        out.shields = read(object, "shields", 0.0)?;
-        out.shield_scaling = read(object, "shieldScaling", 0.0)?;
+        let read_float = |name: &str, default: f32| -> Result<f32, String> {
+            match object.get(name) {
+                None | Some(Value::Null | Value::Array(_) | Value::Object(_)) => Ok(default),
+                Some(Value::String(text)) => text.trim().parse::<f32>().map_err(|e| e.to_string()),
+                Some(Value::Number(number)) => Ok(number.as_f64().unwrap() as f32),
+                Some(Value::Bool(value)) => Ok(if *value { 1.0 } else { 0.0 }),
+            }
+        };
+        out.unit_scaling = read_float("scaling", Self::NEVER as f32)?;
+        out.shields = read_float("shields", 0.0)?;
+        out.shield_scaling = read_float("shieldScaling", 0.0)?;
         out.unit_amount = read(object, "amount", 1)?;
         out.spawn = read(object, "spawn", -1)?;
         if let Some(payloads) = object.get("payloads") {

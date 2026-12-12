@@ -29,7 +29,6 @@ use mindustry::{
         dialogs::{
             load_dialog::{SaveDialogCommand, SaveDialogKind},
             research_dialog::CampaignView,
-            restart_dialog::RestartView,
             schematic_tags::SchematicIconTag,
             schematics_dialog::{SchematicCatalog, SchematicContext, SchematicDetails},
         },
@@ -113,6 +112,19 @@ impl mindustry::graphics::g3d::UniverseDrawHost for NativeUniverseDrawHost<'_, '
 }
 
 impl Application {
+    fn resume_content_pointer(&mut self) {
+        // Re-enter the image under the current pointer when its covering
+        // ContentInfoDialog is removed, including a posted keyboard close.
+        if self.ui.mod_content.shown {
+            self.ui.mod_content.resume_pointer(self.input.pointer);
+        } else if self.ui.database.shown {
+            self.ui.database.resume_pointer(self.input.pointer);
+        } else {
+            return;
+        }
+        self.refresh_native_content_cursor();
+    }
+
     fn refresh_native_content_cursor(&self) {
         let visibility = super::visibility(&self.logic);
         let context = mindustry::ui::dialogs::database_context::DatabaseContext {
@@ -138,8 +150,8 @@ impl Application {
     }
 
     pub(super) fn update_native_chat(&mut self) {
+        // MinimapFragment requests keyboard focus until ChatFragment takes it.
         let other_focus = self.ui.has_dialog()
-            || self.ui.minimapfrag.shown()
             || (!self.ui.chat.shown && self.native_text_focus())
             || self.ui.config.has_keyboard_focus()
             || self.input_controller.handler().plan_config.borrow().has_keyboard_focus();
@@ -150,9 +162,32 @@ impl Application {
             &self.input,
             &self.bindings,
             other_focus,
+            self.ui.minimapfrag.shown(),
             self.ui.console.shown(),
             self.native.as_ref().unwrap().renderer.font_metrics(),
         );
+    }
+
+    // DesktopInput.update and PlayerListFragment.build share the live desktop binding.
+    pub(super) fn update_native_player_list(&mut self) {
+        let toggle = self.input_controller.as_desktop().is_some()
+            && self.net.active() && self.logic.state.is_game()
+            && self.input.tap(&self.bindings, mindustry::input::Binding::PlayerList)
+            && self.ui.player_list_binding_available()
+            && !self.native_text_focus() && !self.ui.chat.shown && !self.ui.console.shown()
+            && !self.ui.config.has_keyboard_focus()
+            && !self.input_controller.handler().plan_config.borrow().has_keyboard_focus();
+        if toggle {
+            self.ui.players.toggle();
+        }
+        self.sync_native_player_list(toggle);
+    }
+
+    fn sync_native_player_list(&mut self, force: bool) {
+        let logic = &self.logic;
+        self.ui.players.sync(logic, self.local_player_id, &self.net, force, |id| {
+            hud_player_display(logic, id).icon.clone()
+        });
     }
 
     pub(super) fn input_context_ui(&mut self, event: UiInput) -> io::Result<Option<ContextInput>> {
@@ -199,6 +234,7 @@ impl Application {
             return Ok(Some((
                 self.ui.input_difficulty_guide(
                     event,
+                    self.input.pointer,
                     self.native.as_ref().unwrap().renderer.font_metrics(),
                 ),
                 Vec::new(),
@@ -277,17 +313,11 @@ impl Application {
             } else {
                 self.ui.input_game_with_saves(event, &mut self.logic, &self.saves)
             };
-            if content_was_shown && !self.ui.content_info.shown
-                && (self.ui.database.shown || self.ui.mod_content.shown)
-            {
-                // The covering dialog was removed: Arc's scene hit test re-enters
-                // the underlying image at the current pointer, not its old hover.
-                if self.ui.mod_content.shown {
-                    self.ui.mod_content.resume_pointer(self.input.pointer);
-                } else {
-                    self.ui.database.resume_pointer(self.input.pointer);
+            if content_was_shown {
+                self.ui.content_info.post_binding_hide(&self.bindings, &self.logic.world);
+                if !self.ui.content_info.shown {
+                    self.resume_content_pointer();
                 }
-                self.refresh_native_content_cursor();
             }
             return Ok(Some(result));
         }
@@ -334,19 +364,10 @@ impl Application {
             return Ok(Some((actions, Vec::new())));
         }
         if self.ui.restart.shown {
-            let high_score = self.campaign_high_score();
-            let view = RestartView {
-                state: &self.logic.state,
-                saves: &self.saves,
-                planets: &self.planets,
-                presets: &self.sector_presets,
-                network_client: self.net.client(),
-                high_score,
-            };
             return Ok(Some((
                 self.ui.input_restart(
                     event,
-                    &view,
+                    self.input.pointer,
                     self.native.as_ref().unwrap().renderer.font_metrics(),
                 ),
                 Vec::new(),
@@ -624,7 +645,13 @@ impl Application {
                 Vec::new(),
             )));
         }
-        if self.input_native_minimap(&event)? { return Ok(Some((Vec::new(), Vec::new()))); }
+        let chat_pointer = self.ui.minimapfrag.shown()
+            && self.ui.chat.focused_text_field_id().is_some()
+            && self.native_chat_input_ready()
+            && self.ui.chat.captures_pointer(&event, self.input.pointer);
+        if !chat_pointer && self.input_native_minimap(&event)? {
+            return Ok(Some((Vec::new(), Vec::new())));
+        }
         // These former simple-dialog fields now need the same live metrics as
         // ChatFragment. Preserve their position below rules and above chat.
         let rules_input = self.ui.game_rules.shown || self.ui.custom.play.custom_rules.has_content_child();
@@ -639,12 +666,33 @@ impl Application {
             self.ui.mods.set_text_styles(&self.ui.styles, renderer);
             return Ok(Some((self.ui.input_mods(event, renderer.font_metrics()), Vec::new())));
         }
+        if self.ui.players.shown && !self.ui.traces.shown && !self.ui.admins.shown && !self.ui.bans.shown {
+            // A network poll can remove or replace the pressed player between frames.
+            if self.ui.players.needs_live_target(&event) {
+                self.sync_native_player_list(true);
+                if !self.ui.players.shown {
+                    return Ok(Some((Vec::new(), Vec::new())));
+                }
+            }
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            let actions = self.ui.players.input(
+                event, &self.ui.bundle, &self.ui.styles, renderer.font_metrics(), renderer,
+            );
+            return Ok(Some((actions, Vec::new())));
+        }
         // Keep the context-backed dialogs above and the original simple-dialog
         // priority ahead of ChatFragment, without passing text through twice.
         if self.ui.chat.network_active && self.ui.chat.hud_shown && self.native_chat_input_ready() {
             let renderer = &self.native.as_ref().unwrap().renderer;
             self.ui.chat.set_text_styles(&self.ui.styles, renderer);
-            return Ok(Some((self.ui.input_chat(event, renderer.font_metrics()), Vec::new())));
+            let mut actions = Vec::new();
+            if chat_pointer && matches!(event, UiInput::PointerDown) {
+                // The full map received hover. Give the field the actual press position.
+                let [x, y] = self.input.pointer;
+                actions.extend(self.ui.input_chat(UiInput::PointerMoved { x, y }, renderer.font_metrics()));
+            }
+            actions.extend(self.ui.input_chat(event, renderer.font_metrics()));
+            return Ok(Some((actions, Vec::new())));
         }
         if !rules_input && self.ui.host.shown
             && !self.ui.traces.shown && !self.ui.players.shown && !self.ui.admins.shown
@@ -793,7 +841,6 @@ impl Application {
                 result.add_module(items, &self.logic.world.items);
                 result
             });
-        let high_score = self.campaign_high_score();
         let native = self.native.as_mut().unwrap();
         self.ui.prepare(native.renderer.font_metrics());
         self.draw_list.z = Layer::MAX + 1.0;
@@ -1037,14 +1084,6 @@ impl Application {
         );
         self.ui.draw_restart(
             &mut self.draw_list,
-            &RestartView {
-                state: &self.logic.state,
-                saves: &self.saves,
-                planets: &self.planets,
-                presets: &self.sector_presets,
-                network_client: self.net.client(),
-                high_score,
-            },
             native.renderer.font_metrics(),
         );
         self.ui.draw_message(
@@ -1054,10 +1093,8 @@ impl Application {
         );
         self.ui
             .draw_text_dialogs(&mut self.draw_list, native.renderer.font_metrics());
-        if !self.ui.minimapfrag.shown() {
-            self.ui.chat.set_text_styles(&self.ui.styles, &native.renderer);
-            self.ui.draw_chat(&mut self.draw_list, native.renderer.font_metrics(), delta_ticks);
-        }
+        self.ui.chat.set_text_styles(&self.ui.styles, &native.renderer);
+        self.ui.draw_chat(&mut self.draw_list, native.renderer.font_metrics(), delta_ticks);
         self.ui.draw_menus(
             &mut self.draw_list,
             &native.renderer,
@@ -1318,6 +1355,9 @@ impl Application {
                 }
                 task => self.with_campaign_control(|logic, services, host| logic.run_app_task(task, services, Some(host)))?,
             }
+            if self.ui.content_info.apply_posted_hide() {
+                self.resume_content_pointer();
+            }
             self.ui.research_dialog.apply_pending_unlock(&CampaignView {
                 logic: &self.logic,
                 planets: &self.planets,
@@ -1388,6 +1428,7 @@ impl Application {
         SchematicContext {
             menu: self.logic.state.is_menu(),
             schematics_allowed: self.logic.state.rules.borrow().schematics_allowed,
+            poll_search_shortcut: self.logic.state.is_game() && self.input_controller.as_desktop().is_some(),
             clipboard_available,
             workshop: self.ui.menu.platform.steam,
         }
@@ -1443,13 +1484,21 @@ impl Application {
         let mobile = self.ui.menu.platform.mobile;
         self.ui.hud.mobile = mobile;
         self.ui.placement.set_mobile(mobile);
+        // UI.updateMargins adds equal side margins in landscape, leaving the
+        // top center unchanged. In portrait the HUD root ends below the top inset.
+        let core_top = if !mobile && size.height > size.width {
+            let padding = self.ui.settings.settings.get_int("uiEdgePadding");
+            size.height as f32 - (padding as f32 * self.ui_scale).trunc()
+        } else {
+            size.height as f32
+        };
         self.ui.hud.core_info.act(
             &self.logic, self.local_player_id, &self.ui.bundle,
             native.renderer.font_metrics(), self.ui.hud.shown(), mobile,
             self.ui.hud.waiting_for_players,
             self.ui.settings.settings.get_bool("coreitems"),
             self.ui.settings.settings.get_bool("macnotch"),
-            [size.width as f32, size.height as f32],
+            [size.width as f32, core_top],
             self.ui_scale, delta_seconds,
         );
         self.ui.hud_unit_info.update(

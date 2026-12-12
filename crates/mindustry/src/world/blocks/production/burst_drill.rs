@@ -41,6 +41,17 @@ impl BurstDrill {
             glow_color: crate::arc::graphics::Color::rgba8888(0xfeb380ff),
         }
     }
+
+    // BurstDrill overrides getDrillTime even if a declaration changes
+    // the inherited hardnessDrillMultiplier.
+    fn get_drill_time(&self, item: &crate::type_::ItemRef) -> f32 {
+        let multipliers = self.drill.drill_multipliers.borrow();
+        self.drill.drill_time / multipliers.get(item).copied().unwrap_or(1.0)
+    }
+
+    pub(crate) fn progress(&self, progress: f32, item: Option<&crate::type_::ItemRef>) -> f32 {
+        item.map_or(0.0, |item| (progress / self.get_drill_time(item)).clamp(0.0, 1.0))
+    }
 }
 pub struct BurstDrillBuild {
     pub drill: DrillBuild,
@@ -61,7 +72,8 @@ impl BurstDrillBuild {
             && self.drill.base.enabled
     }
     pub fn ambient_volume(&self, block: &BurstDrill, base: &Block) -> f32 {
-        self.drill.ambient_volume(base) * self.drill.progress(&block.drill).powi(4)
+        self.drill.ambient_volume(base)
+            * block.progress(self.drill.progress, self.drill.dominant_item.as_ref()).powi(4)
     }
     pub fn update_tile(
         &mut self,
@@ -96,7 +108,7 @@ impl BurstDrillBuild {
             let ProductionBlock::BurstDrill(block) = &*original else {
                 unreachable!()
             };
-            block.drill.get_drill_time(&item, 0)
+            block.get_drill_time(&item)
         };
         self.smooth_progress = lerp_delta(
             self.smooth_progress,

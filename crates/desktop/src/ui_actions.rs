@@ -482,7 +482,7 @@ impl super::Application {
                 self.ui.wave_info.set_clipboard_available(clipboard.as_deref());
                 self.ui.wave_info.show(
                     &self.logic.state.rules.borrow(), &mut self.waves, &self.content,
-                    &self.logic.units, self.native.as_ref().unwrap().renderer.font_metrics(),
+                    &self.logic.units, self.input.pointer, self.native.as_ref().unwrap().renderer.font_metrics(),
                 ).map_err(io::Error::other)?;
                 self.ui.editor.menu_shown = false;
                 self.sync_native_modal_pause()?;
@@ -1489,6 +1489,7 @@ impl super::Application {
 
     fn controls_command(&mut self, command: ControlsCommand) -> io::Result<()> {
         match command {
+            ControlsCommand::SaveBinding(binding) => self.bindings.queue_save(binding),
             ControlsCommand::SetBinding { binding, value } => self.bindings.set(binding, value),
             ControlsCommand::ResetBinding(binding) => self.bindings.reset(binding),
             ControlsCommand::ResetBindings => self.bindings.reset_all(),
@@ -1706,6 +1707,8 @@ impl super::Application {
                     let player = self.logic.players.player(id);
                     if !player.dead(&self.logic.world, &self.logic.units) {
                         let reference = player.unit.as_ref().unwrap().clone();
+                        let text = self.ui.bundle.format("viewplayer", &[player.name.as_deref().unwrap()]);
+                        self.ui.info_fades.push(mindustry::ui::notifications::InfoFade::new(text, 1.0));
                         let position = self.input_controller.spectate(reference, &self.logic.world, &self.logic.units);
                         self.camera.x = position.x;
                         self.camera.y = position.y;
@@ -1869,6 +1872,7 @@ impl super::Application {
 
     pub(super) fn update_native_ui(&mut self) {
         self.poll_native_ui();
+        self.update_native_player_list();
         let now = Instant::now();
         let mut index = 0;
         while index < self.ui_actions.editor_loads.len() {

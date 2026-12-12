@@ -77,10 +77,11 @@ impl ResearchNode {
             let Jval::Array(objectives) = objectives else {
                 return Err("Research objectives must be an array".into());
             };
-            for objective in objectives {
-                let objective = parse_objective(objective, prefix, registry)?;
-                tree.get_mut(self.node).objectives.push(objective);
-            }
+            // ContentParser reads the entire Objective[] before appending it to the node.
+            let parsed = objectives.iter()
+                .map(|value| parse_objective(value, prefix, registry, &mut warnings))
+                .collect::<Result<Vec<_>, _>>()?;
+            tree.get_mut(self.node).objectives.extend(parsed);
         }
         if matches!(
             self.pending.content.key().content_type,
@@ -193,9 +194,18 @@ fn find_unlockable(
         ) {
             continue;
         }
-        if let Some(id) = registry
-            .id(kind, name)
-            .or_else(|| registry.id(kind, &format!("{prefix}-{name}")))
+        // ContentLoader.getByName applies the mod rename table only to block lookups.
+        let lookup = |candidate: &str| {
+            let key = if kind == ContentType::Block {
+                crate::io::save_file_reader::MOD_CONTENT_NAME_MAP.iter()
+                    .find(|(old, _)| *old == candidate)
+                    .map_or(candidate, |(_, new)| *new)
+            } else {
+                candidate
+            };
+            registry.id(kind, key)
+        };
+        if let Some(id) = lookup(name).or_else(|| lookup(&format!("{prefix}-{name}")))
         {
             return Ok(registry.value(ContentKey { content_type: kind, id }));
         }
@@ -206,6 +216,7 @@ fn parse_objective(
     value: &Jval,
     prefix: &str,
     registry: &ContentRegistry,
+    warnings: &mut Vec<String>,
 ) -> Result<Objective, String> {
     if let Jval::String(name) = value {
         return Ok(Objective::Research {
@@ -215,10 +226,27 @@ fn parse_objective(
     let Jval::Object(_) = value else {
         return Err("Objective must be a content name or an object".into());
     };
-    let class = property(value, "type")
-        .map(string)
-        .transpose()?
-        .unwrap_or_else(|| "SectorComplete".into());
+    let name = match property(value, "type") {
+        Some(value @ (Jval::String(_) | Jval::Number(_) | Jval::Bool(_))) => string(value)?,
+        _ => String::new(),
+    };
+    let class = if name.is_empty() {
+        "SectorComplete"
+    } else {
+        let mut chars = name.chars();
+        let simple = chars.next().unwrap().to_uppercase().collect::<String>() + chars.as_str();
+        // Class.forName uses binary names for nested Java classes.
+        let binary = name.strip_prefix("mindustry.game.Objectives$");
+        match super::block_class_map::CLASSES.iter().find(|(key, full)| {
+            *key == simple || (binary == Some(*key) && full.starts_with("mindustry.game.Objectives."))
+        }) {
+            Some((key, _)) => *key,
+            None => {
+                warnings.push(format!("No type '{name}' found, defaulting to type 'SectorComplete'"));
+                "SectorComplete"
+            }
+        }
+    };
     let field = |name| {
         property(value, name)
             .ok_or_else(|| format!("{class}.{name} cannot be null"))
@@ -237,20 +265,20 @@ fn parse_objective(
             .or_else(|| registry.id(kind, name))
             .ok_or_else(|| format!("Unknown {kind} content '{name}'"))
     };
-    Ok(match class.as_str() {
-        "Research" | "research" => Objective::Research {
+    Ok(match class {
+        "Research" => Objective::Research {
             content: find_unlockable(&field("content")?, prefix, registry, &unlockable_types)?,
         },
-        "Produce" | "produce" => Objective::Produce {
+        "Produce" => Objective::Produce {
             content: find_unlockable(&field("content")?, prefix, registry, &unlockable_types)?,
         },
-        "SectorComplete" | "sectorComplete" => Objective::SectorComplete {
+        "SectorComplete" => Objective::SectorComplete {
             preset: typed_reference(ContentType::Sector, &field("preset")?)?,
         },
-        "OnSector" | "onSector" => Objective::OnSector {
+        "OnSector" => Objective::OnSector {
             preset: typed_reference(ContentType::Sector, &field("preset")?)?,
         },
-        "OnPlanet" | "onPlanet" => Objective::OnPlanet {
+        "OnPlanet" => Objective::OnPlanet {
             planet: typed_reference(ContentType::Planet, &field("planet")?)?,
         },
         _ => {

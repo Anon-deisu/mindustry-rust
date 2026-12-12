@@ -56,7 +56,7 @@ impl super::Application {
                 }
                 self.ui.editor.info_generate.filters = filters;
                 self.ui.editor.info_generate.selected = None;
-                self.ui.editor.info_generate.show(&self.logic.world);
+                self.ui.editor.info_generate.show(&self.logic.world, self.input.pointer);
                 self.ui.editor.info.hide();
             }
             MapInfoCommand::Locales => {
@@ -191,7 +191,7 @@ impl super::Application {
                         .copy_text(&self.content, &self.logic.world.blocks)
                         .map_err(io::Error::other)?;
                     self.ui.editor.editor.tags.insert("genfilters".into(), text);
-                    self.ui.editor.info_generate.shown = false;
+                    self.ui.editor.info_generate.finish_apply();
                     self.ui.editor.saved = false;
                 }
                 GenerateCommand::Reset => {

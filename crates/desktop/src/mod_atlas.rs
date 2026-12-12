@@ -576,9 +576,14 @@ impl Renderer {
                 continue;
             };
             let pregenerated = enabled.iter().find(|m| m.name == *name).unwrap().meta.pregenerated;
-            world.blocks[index].load_icon(&Shadow { packers: &*packers, atlas: self });
+            let reference = world.blocks.current_ref(index as mindustry::ContentId);
+            let shadow = Shadow { packers: &*packers, atlas: self };
+            mindustry::world::blocks::distribution::runtime::LogisticsRuntime::load_power_drawer(
+                world, &reference, &shadow,
+            );
+            world.blocks[index].load_icon(&shadow);
+            mindustry::world::blocks::production::ProductionRuntime::load_block(world, &reference, &shadow);
             if world.blocks[index].generate_icons && !pregenerated {
-                let reference = world.blocks.current_ref(index as mindustry::ContentId);
                 create_block_icons(
                     world,
                     &reference,

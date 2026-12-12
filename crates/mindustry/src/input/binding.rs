@@ -1214,6 +1214,9 @@ impl KeyBindings {
     }
     pub fn set(&mut self, binding: Binding, value: BindingValue) {
         self.values.insert(binding, value);
+        self.queue_save(binding);
+    }
+    pub fn queue_save(&mut self, binding: Binding) {
         self.pending.insert(binding, false);
     }
     pub fn reset(&mut self, binding: Binding) {
@@ -1256,7 +1259,7 @@ impl KeyBindings {
         }
         Ok(())
     }
-    /// Commit only explicitly changed bindings. Reset removes the four source keys.
+    /// Commit only queued bindings. Reset removes the four source keys.
     /// Persistence remains owned by Settings.autosave, as in Arc KeyBind.save.
     pub fn save(&mut self, settings: &mut crate::arc::settings::Settings) -> std::io::Result<()> {
         use crate::arc::settings::SettingValue;

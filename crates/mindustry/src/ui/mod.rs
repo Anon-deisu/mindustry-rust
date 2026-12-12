@@ -321,18 +321,18 @@ impl Ui {
     pub fn show_restart(
         &mut self,
         winner: crate::TeamId,
-        state: &mut crate::game::GameState,
         player_team: crate::TeamId,
+        view: dialogs::restart_dialog::RestartView<'_>,
     ) -> UiAction {
         UiAction::RestartCommand(
             self.restart
-                .show(winner, state, player_team, &mut self.hud.shown),
+                .show(winner, player_team, view, &self.bundle, &mut self.hud.shown),
         )
     }
     pub fn input_restart(
         &mut self,
         event: UiInput,
-        view: &dialogs::restart_dialog::RestartView<'_>,
+        pointer: [f32; 2],
         metrics: &impl element::TextMetrics,
     ) -> Vec<UiAction> {
         if let Some(actions) = self.input_overlay(&event) {
@@ -340,7 +340,7 @@ impl Ui {
         }
         let actions = self
             .restart
-            .input(event, view, &self.bundle, metrics)
+            .input(event, pointer, metrics)
             .into_iter()
             .map(UiAction::RestartCommand)
             .collect();
@@ -352,13 +352,12 @@ impl Ui {
     pub fn draw_restart(
         &self,
         list: &mut DrawList,
-        view: &dialogs::restart_dialog::RestartView<'_>,
         metrics: &impl element::TextMetrics,
     ) {
         if self.restart.shown {
             list.z = crate::graphics::Layer::MAX + 1.0;
             self.restart
-                .draw(list, &self.bundle, &self.styles, metrics, view);
+                .draw(list, &self.bundle, &self.styles, metrics);
         }
     }
     pub fn draw_text_dialogs(&self, list: &mut DrawList, metrics: &impl element::TextMetrics) {
@@ -379,12 +378,13 @@ impl Ui {
     pub fn input_difficulty_guide(
         &mut self,
         event: UiInput,
+        pointer: [f32; 2],
         metrics: &impl element::TextMetrics,
     ) -> Vec<UiAction> {
         if let Some(actions) = self.input_overlay(&event) {
             return actions;
         }
-        self.difficulty_guide.input(event, &self.bundle, metrics)
+        self.difficulty_guide.input(event, pointer, &self.bundle, metrics)
     }
     pub fn prepare(&mut self, metrics: &impl element::TextMetrics) {
         self.console.set_margin_bottom(self.menu.platform.margin_bottom);
@@ -829,7 +829,7 @@ impl Ui {
         }
         if self.research_dialog.shown {
             self.research_dialog
-                .draw(list, &view, &self.styles, metrics);
+                .draw(list, &view, &self.styles, metrics, content_icons);
         }
         if self.planet_dialog.campaign_rules.shown {
             let id = self.planet_dialog.campaign_rules.planet.unwrap();
@@ -1196,7 +1196,7 @@ impl Ui {
         self.set_game_state(state.is_menu(), state.is_paused());
         self.paused_dialog.sync(state);
     }
-    fn has_dialog_outside_editor(&self) -> bool {
+    fn has_dialog_outside_editor_and_players(&self) -> bool {
         self.content_info.shown
             || self.database.shown
             || self.loading.captures_input()
@@ -1227,7 +1227,6 @@ impl Ui {
             || self.mods.shown
             || self.mod_content.shown
             || self.mod_browser.shown
-            || self.players.shown
             || self.canvas.shown
             || self.restart.shown
             || self.campaign_complete.shown
@@ -1240,6 +1239,12 @@ impl Ui {
             || self.message_config.shown
             || self.planet_dialog.campaign_rules.shown
             || self.planet_dialog.loadouts.shown
+    }
+    fn has_dialog_outside_editor(&self) -> bool {
+        self.players.shown || self.has_dialog_outside_editor_and_players()
+    }
+    pub fn player_list_binding_available(&self) -> bool {
+        !self.editor.shown && !self.has_dialog_outside_editor_and_players() && !self.players.has_popup()
     }
     pub fn has_dialog(&self) -> bool {
         self.editor.shown || self.has_dialog_outside_editor()
@@ -1594,14 +1599,6 @@ impl Ui {
         if self.traces.shown {
             return self.traces.input(event, &self.bundle);
         }
-        if self.players.shown {
-            return self
-                .players
-                .input(event, &self.bundle)
-                .into_iter()
-                .map(UiAction::PlayerListCommand)
-                .collect();
-        }
         if self.admins.shown {
             return self
                 .admins
@@ -1701,12 +1698,7 @@ impl Ui {
         self.research_dialog.update(delta_seconds);
         self.loading.update(delta_seconds);
         self.logic_dialog.update(delta_seconds * 60.0);
-        self.pending_actions.extend(
-            self.chat
-                .update(delta_seconds * 60.0)
-                .into_iter()
-                .map(UiAction::ChatCommand),
-        );
+        self.pending_actions.extend(self.chat.update().into_iter().map(UiAction::ChatCommand));
         self.pending_actions.extend(
             self.join
                 .update(delta_seconds * 60.0)
@@ -2156,14 +2148,14 @@ impl Ui {
             self.host.set_text_styles(&self.styles, assets);
             self.host.draw(list, &self.bundle, &self.styles, metrics);
         }
+        if self.players.shown {
+            self.players.draw(list, &self.bundle, &self.styles, metrics, assets);
+        }
         if self.admins.shown {
             self.admins.draw(list, &self.bundle, &self.styles);
         }
         if self.bans.shown {
             self.bans.draw(list, &self.bundle, &self.styles);
-        }
-        if self.players.shown {
-            self.players.draw(list, &self.bundle, &self.styles);
         }
         if self.traces.shown {
             self.traces.draw(list, &self.bundle, &self.styles);

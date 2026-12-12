@@ -24,9 +24,13 @@ pub struct Drill {
     pub drill_time: f32,
     pub liquid_boost_intensity: f32,
     pub warmup_speed: f32,
+    pub blocked_item: Option<ItemRef>,
     pub blocked_items: Vec<ItemRef>,
+    // An explicitly empty Seq still takes precedence over blockedItem.
+    pub(crate) blocked_items_declared: bool,
     pub drill_multipliers: crate::type_::item::ItemMultiplierMap,
     pub drill_effect_rnd: f32,
+    pub(crate) effect_rnd_from_size: bool,
     pub drill_effect: String,
     pub update_effect: String,
     pub drill_effect_chance: f32,
@@ -55,9 +59,12 @@ impl Drill {
             drill_time: 300.0,
             liquid_boost_intensity: 1.6,
             warmup_speed: 0.015,
+            blocked_item: None,
             blocked_items: Vec::new(),
+            blocked_items_declared: false,
             drill_multipliers: Default::default(),
             drill_effect_rnd: -1.0,
+            effect_rnd_from_size: false,
             drill_effect: "mine".into(),
             update_effect: "pulverizeSmall".into(),
             drill_effect_chance: 0.02,
@@ -70,7 +77,11 @@ impl Drill {
         }
     }
     pub fn init(&mut self, block: &Block) {
+        if !self.blocked_items_declared {
+            self.blocked_items = self.blocked_item.iter().cloned().collect();
+        }
         if self.drill_effect_rnd < 0.0 {
+            self.effect_rnd_from_size = true;
             self.drill_effect_rnd = block.size as f32;
         }
     }

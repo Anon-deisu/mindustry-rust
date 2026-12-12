@@ -547,8 +547,21 @@ impl LogicRuntime {
             }
             _ => {}
         }
-        if !matches!(self.states.get(&id), Some(LogicState::Processor(_))) {
+        let Some(LogicState::Processor(processor)) = self.states.get(&id) else {
             return Ok(());
+        };
+        // LogicBuild.checkReadCode also runs at the start of updateTile. A read
+        // outside the afterReadAll pass leaves the program and waits pending.
+        if processor.pending_load.is_some() {
+            let reference = world.buildings[&id].object_ref();
+            let registry = frame.services.registry;
+            self.after_read_building_refs(
+                world,
+                units,
+                &frame.state.rules,
+                std::slice::from_ref(&reference),
+                &|kind, id| ((id as usize) < registry.count(kind)).then_some(id),
+            )?;
         }
         let LogicState::Processor(mut processor) = self.states.remove(&id).unwrap() else {
             unreachable!()
@@ -2136,6 +2149,18 @@ impl WorldLogicHost<'_, '_, '_> {
             output.setobj(None);
             return;
         };
+        if *access == LAccess::Heat && self.world.production.blocks.get(&base.block.object_id())
+            .is_some_and(|definition| matches!(&*definition.borrow(),
+                crate::world::blocks::production::ProductionBlock::HeatCrafter(_)))
+        {
+            // HeatCrafterBuild owns its heat even while carried as a payload.
+            let heat = match payload {
+                Some(payload) => payload.production.as_deref().unwrap().heat.as_ref().unwrap(),
+                None => &self.world.production.heat_states[&base.id],
+            };
+            output.setnum(heat.heat as f64);
+            return;
+        }
         if let Some(value) = self.world.production.sense_state(base, production_state, block, *access) {
             output.setnum(value);
             return;

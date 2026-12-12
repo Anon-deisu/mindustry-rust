@@ -2024,9 +2024,15 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
               }
         }
         world.color_mapper.load(&world.blocks);
+        let logistics = &world.logistics;
         world.blocks.for_each_active_mut(|block| {
             if !base_only || !matches!(block.minfo.origin, Some(mindustry::ctype::ModOrigin::Mod { .. })) {
                 block.load_icon(self);
+                // DuctJunction.load sets squareSprite after loading the base regions.
+                if matches!(logistics.definition(&block.reference()).as_deref(),
+                    Some(mindustry::world::blocks::distribution::runtime::LogisticsBlock::DuctJunction(_))) {
+                    block.square_sprite = true;
+                }
             }
         });
         // Original drawer load resolves newly packed outline/name regions.

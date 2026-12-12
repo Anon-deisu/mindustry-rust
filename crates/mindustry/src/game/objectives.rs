@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/game/Objectives.java
-use crate::{ContentId, ctype::ContentValue};
+use crate::{ContentId, ctype::ContentValue, ui::fonts::ContentIconSource};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Objective {
@@ -25,7 +25,11 @@ impl Objective {
             Self::OnPlanet { planet } => context.planet_has_base(*planet),
         }
     }
-    pub fn display(&self, context: &impl ObjectiveContext) -> String {
+    pub fn display(&self, context: &impl ObjectiveContext, icons: &dyn ContentIconSource) -> String {
+        let label = |content: &ContentValue| {
+            let icon = icons.unicode_str(context.content_name(content));
+            format!("{icon} {}", context.content_localized_name(content))
+        };
         match self {
             Self::Research { content } => {
                 let visible = context
@@ -34,7 +38,7 @@ impl Objective {
                 context.format(
                     "requirement.research",
                     &if visible {
-                        context.content_display(content)
+                        label(content)
                     } else {
                         "???".into()
                     },
@@ -43,7 +47,7 @@ impl Objective {
             Self::Produce { content } => context.format(
                 "requirement.produce",
                 &if context.unlocked_host(content) {
-                    context.content_display(content)
+                    label(content)
                 } else {
                     "???".into()
                 },
@@ -78,8 +82,7 @@ impl Objective {
 pub trait ObjectiveContext {
     fn unlocked_host(&self, content: &ContentValue) -> bool;
     fn research_parent(&self, content: &ContentValue) -> Option<ContentValue>;
-    /// The source's `emoji() + " " + localizedName`.
-    fn content_display(&self, content: &ContentValue) -> String;
+    fn content_localized_name(&self, content: &ContentValue) -> &str;
     fn content_name(&self, content: &ContentValue) -> &str;
     fn sector_has_save(&self, preset: ContentId) -> bool;
     fn sector_captured(&self, preset: ContentId) -> bool;

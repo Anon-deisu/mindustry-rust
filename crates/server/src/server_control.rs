@@ -7,20 +7,29 @@ use crate::{
     socket_input::SocketInput,
 };
 use mindustry::{
-    arc::settings::SettingValue,
+    arc::{settings::SettingValue, util::TimerTask},
     core::State,
+    entities::application_tasks::ApplicationTask,
     game::{Gamemode, Team},
     io::SaveOptions,
 };
 use std::{
+    cell::Cell,
     fs::{self, OpenOptions},
     io::{self, Write},
     path::PathBuf,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
 const DEFAULT_RULES: &str =
     "reactorExplosions: false\nlogicUnitBuild: false\nlogicUnitDeconstruct: false";
+struct NextGame {
+    map: mindustry::maps::Map,
+    task: TimerTask<ApplicationTask>,
+    ready: Rc<Cell<bool>>,
+}
+
 pub struct ServerControl {
     pub runtime: ServerRuntime,
     pub handler: mindustry::arc::util::command_handler::CommandHandler<&'static str>,
@@ -28,7 +37,7 @@ pub struct ServerControl {
     pub last_mode: Gamemode,
     pub in_game_over_wait: bool,
     suggested: Option<String>,
-    next_game: Option<(Instant, mindustry::maps::Map)>,
+    next_game: Option<NextGame>,
     next_settings_save: Instant,
     socket: Option<SocketInput>,
     current_log_file: Option<PathBuf>,
@@ -248,7 +257,7 @@ impl ServerControl {
             }
             "stop" => {
                 self.runtime.network.close_server()?;
-                self.next_game = None;
+                self.cancel_play_task();
                 self.runtime.set_state(State::Menu)?;
                 output.push("Stopped server.".into());
             }
@@ -258,7 +267,7 @@ impl ServerControl {
                         "Already hosting. Type 'stop' to stop hosting first.",
                     ));
                 }
-                self.next_game = None;
+                self.cancel_play_task();
                 let mode = if args.len() > 1 {
                     Gamemode::ALL
                         .into_iter()
@@ -270,20 +279,21 @@ impl ServerControl {
                     Gamemode::Survival
                 };
                 let map = if let Some(name) = args.first() {
-                    self.runtime.maps.find(name).cloned().ok_or_else(|| {
+                    Some(self.runtime.maps.find(name).cloned().ok_or_else(|| {
                         io::Error::other(format!("No map with name '{name}' found."))
-                    })?
+                    })?)
                 } else {
-                    self.runtime
-                        .maps
-                        .shuffled(
-                            mode,
-                            &self.runtime.logic.state.map,
-                            &mut self.runtime.map_random,
-                        )
-                        .ok_or_else(|| {
-                            io::Error::other("No map selected by the current shuffle mode.")
-                        })?
+                    self.runtime.maps.shuffled(
+                        mode,
+                        &self.runtime.logic.state.map,
+                        &mut self.runtime.map_random,
+                    )
+                };
+                // ServerControl.host resets after selection, even if shuffle returned no map.
+                self.log("Loading map...")?;
+                self.runtime.reset_game()?;
+                let Some(map) = map else {
+                    return Ok(output);
                 };
                 self.last_mode = mode;
                 self.runtime
@@ -646,10 +656,15 @@ impl ServerControl {
                 }
             }
             "gameover" => {
-                self.require_game()?;
+                if self.runtime.logic.state.is_menu() {
+                    return Err(io::Error::other("Not playing a map."));
+                }
+                self.log("Core destroyed.")?;
                 self.in_game_over_wait = false;
                 let wave_team = self.runtime.logic.state.rules.borrow().wave_team;
-                self.game_over(wave_team)?;
+                let mut event = mindustry::game::event_type::GameOverEvent::new(wave_team);
+                self.runtime.fire_round_event(&mut event)?;
+                self.game_over(event.winner())?;
             }
             "players" => {
                 for player in self.runtime.logic.players.iter_group() {
@@ -1090,16 +1105,51 @@ impl ServerControl {
         }
         Ok(result)
     }
+    fn cancel_play_task(&mut self) {
+        if let Some(next) = self.next_game.take() {
+            next.task.cancel();
+        }
+    }
+    fn schedule_map(&mut self, map: mindustry::maps::Map, delay: i32) -> io::Result<()> {
+        self.in_game_over_wait = true;
+        self.cancel_play_task();
+        let timers = &self.runtime.logic.world.wall_timers;
+        let timer = timers.instance()?;
+        // An already posted callback belongs only to the map it was scheduled for.
+        let ready = Rc::new(Cell::new(false));
+        let posted = Rc::clone(&ready);
+        let task = timers.task(ApplicationTask::Runnable(Rc::new(move || posted.set(true))));
+        let task = timer.schedule_task(task, delay as f32, 0.0, 0)?;
+        self.next_game = Some(NextGame { map, task, ready });
+        Ok(())
+    }
     fn game_over(&mut self, winner: mindustry::TeamId) -> io::Result<()> {
         if self.in_game_over_wait {
             return Ok(());
         }
+        let state = &self.runtime.logic.state;
+        let result = if state.rules.borrow().waves {
+            format!("Reached wave {}", state.wave)
+        } else {
+            format!("Team {} is victorious", Team::all()[winner as usize].name)
+        };
+        let online = self.runtime.logic.players.iter_group().count();
+        // Arc Strings.capitalize treats underscores and hyphens as word separators.
+        let map_name = state.map.plain_name().split(['_', '-']).map(|word| {
+            let mut chars = word.chars();
+            let Some(first) = chars.next() else { return String::new() };
+            let mut upper = first.to_uppercase();
+            let capital = upper.next().unwrap();
+            let first = if first.len_utf16() == 1 && upper.next().is_none() { capital } else { first };
+            format!("{first}{}", chars.as_str())
+        }).collect::<Vec<_>>().join(" ");
+        self.log(&format!("Game over! {result} with {online} players online on map {map_name}."))?;
         if let Some(map) = self.runtime.maps.next(
             self.last_mode,
             &self.runtime.logic.state.map,
             &mut self.runtime.map_random,
         ) {
-            self.log(&format!("Game over! Next map: {}.", map.plain_name()))?;
+            let delay = self.runtime.settings.get_int("roundExtraTime");
             let header = if self.runtime.logic.state.rules.borrow().pvp {
                 format!(
                     "[accent]The {} team is victorious![]\n",
@@ -1116,7 +1166,7 @@ impl ServerControl {
             let message = format!(
                 "{header}\nNext selected map: [accent]{}[white]{author}.\nNew game begins in {} seconds.",
                 map.name(),
-                self.runtime.settings.get_int("roundExtraTime")
+                delay
             );
             if self.runtime.network.server() {
                 self.runtime
@@ -1125,6 +1175,9 @@ impl ServerControl {
                         mindustry::net::rpc_schema::RpcId::InfoMessage,
                         |output| mindustry::io::type_io::write_string(output, Some(&message)),
                     )?)?;
+            }
+            self.runtime.logic.update_game_over(winner);
+            if self.runtime.network.server() {
                 self.runtime
                     .network
                     .send_rpc(&mindustry::net::rpc::RpcPacket::new(
@@ -1132,13 +1185,8 @@ impl ServerControl {
                         |output| output.write_u8(winner),
                     )?)?;
             }
-            self.runtime.logic.update_game_over(winner);
-            self.in_game_over_wait = true;
-            self.next_game = Some((
-                Instant::now()
-                    + Duration::from_secs(self.runtime.settings.get_int("roundExtraTime") as u64),
-                map,
-            ));
+            self.log(&format!("Selected next map to be {}.", map.plain_name()))?;
+            self.schedule_map(map, delay)?;
         } else {
             let connections: Vec<_> = self.runtime.network.connections.keys().copied().collect();
             for connection in connections {
@@ -1148,14 +1196,30 @@ impl ServerControl {
                     mindustry::net::packets::KickReason::Gameover,
                 )?;
             }
-            self.runtime.network.close_server()?;
             self.runtime.set_state(State::Menu)?;
+            self.runtime.network.close_server()?;
         }
         Ok(())
     }
     pub fn update(&mut self, delta: f32) -> io::Result<()> {
-        self.runtime
-            .with_runtime_services(|logic, services| logic.run_app_tasks(services))?;
+        // Reload at this runnable's position, before the next application task.
+        let queue = self.runtime.logic.world.app_tasks.clone();
+        queue.try_run(|task| -> io::Result<()> {
+            self.runtime.with_runtime_services(|logic, services| {
+                logic.run_app_task(task, services, None)
+            })?;
+            if self.next_game.as_ref().is_some_and(|next| next.ready.get()) {
+                let next = self.next_game.take().unwrap();
+                match self.runtime.reload_map(next.map, self.last_mode) {
+                    Ok(()) => self.in_game_over_wait = false,
+                    Err(error) => {
+                        self.log(&format!("Map load failed: {error}"))?;
+                        self.runtime.network.close_server()?;
+                    }
+                }
+            }
+            Ok(())
+        })?;
         if let Some(socket) = &mut self.socket {
             let commands = socket.poll()?;
             for command in commands {
@@ -1166,22 +1230,6 @@ impl ServerControl {
             self.log(&message)?;
         }
         let now = Instant::now();
-        if self
-            .next_game
-            .as_ref()
-            .is_some_and(|(deadline, _)| now >= *deadline)
-        {
-            let (_, map) = self.next_game.take().unwrap();
-            match self.runtime.reload_map(map, self.last_mode) {
-                Ok(()) => {
-                    self.in_game_over_wait = false;
-                }
-                Err(error) => {
-                    self.log(&format!("Map load failed: {error}"))?;
-                    self.runtime.network.close_server()?;
-                }
-            }
-        }
         if self.runtime.logic.state.is_playing()
             && self.runtime.settings.get_bool("autosave")
             && self.runtime.autosave_count.get_first(
@@ -1236,12 +1284,13 @@ impl ServerControl {
             }
         }
         self.runtime.update_logic(delta)?;
-        self.runtime.update_snapshots()?;
+        // ServerLauncher updates Logic (including GameOverEvent) before NetServer.
         for event in std::mem::take(&mut self.runtime.logic.events) {
             if let mindustry::core::logic::LogicEvent::GameOver { winner } = event {
                 self.game_over(winner)?;
             }
         }
+        self.runtime.update_snapshots()?;
         if let Some(error) = self.runtime.logic.logic_errors.first() {
             return Err(io::Error::other(format!(
                 "Logic processor error: {error:?}"

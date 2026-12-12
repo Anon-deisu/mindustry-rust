@@ -80,27 +80,31 @@ impl ProductionRuntime {
         )
     }
 
-    /// Drawer.load mutates the same original Block whose icons were loaded.
     pub fn load(world: &mut World, regions: &impl RegionSource) {
         for reference in world.blocks.snapshot_membership() {
-            let Some(handle) = world.production.blocks.get(&reference.object_id()) else {
-                continue;
-            };
-            let mut definition = handle.borrow_mut();
-            let drawer = match &mut *definition {
-                ProductionBlock::Crafter(block) => Some(&mut block.drawer),
-                ProductionBlock::AttributeCrafter(block) => Some(&mut block.crafter.drawer),
-                ProductionBlock::HeatCrafter(block) => Some(&mut block.crafter.drawer),
-                ProductionBlock::HeatProducer(block) => Some(&mut block.crafter.drawer),
-                ProductionBlock::Pump(block) => Some(&mut block.drawer),
-                ProductionBlock::Separator(block) => Some(&mut block.drawer),
-                ProductionBlock::HeatConductor(block) => Some(&mut block.drawer),
-                _ => None,
-            };
-            if let Some(drawer) = drawer {
-                drawer.load(world.blocks.resolve_mut(&reference), regions);
-            }
+            Self::load_block(world, &reference, regions);
         }
+    }
+
+    /// A mod or map declaration loads only this original block, after loadIcon.
+    pub fn load_block(world: &mut World, reference: &ContentRef, regions: &impl RegionSource) {
+        let Some(handle) = world.production.blocks.get(&reference.object_id()) else {
+            return;
+        };
+        let mut definition = handle.borrow_mut();
+        let drawer = match &mut *definition {
+            ProductionBlock::Crafter(block) => &mut block.drawer,
+            ProductionBlock::AttributeCrafter(block) => &mut block.crafter.drawer,
+            ProductionBlock::HeatCrafter(block) => &mut block.crafter.drawer,
+            ProductionBlock::HeatProducer(block) => &mut block.crafter.drawer,
+            ProductionBlock::Pump(block) => &mut block.drawer,
+            ProductionBlock::SolidPump(block) => &mut block.pump.drawer,
+            ProductionBlock::Fracker(block) => &mut block.pump.pump.drawer,
+            ProductionBlock::Separator(block) => &mut block.drawer,
+            ProductionBlock::HeatConductor(block) => &mut block.drawer,
+            _ => return,
+        };
+        drawer.load(world.blocks.resolve_mut(reference), regions);
     }
 
     fn drawer_context<'a>(

@@ -231,7 +231,7 @@ impl BlockInventoryFragment {
         );
     }
     /// Reproject the live table after the renderer has finalized this frame's camera.
-    /// This is layout only: inventory timers and withdrawal still run once in update.
+    /// This is layout only: timers and withdrawal run once in update_interaction.
     pub fn layout(
         &mut self,
         world: &World,
@@ -258,10 +258,31 @@ impl BlockInventoryFragment {
         margins: [f32; 2],
         world_to_screen: impl Fn(f32, f32) -> [f32; 2],
     ) {
+        self.update_interaction(
+            delta_ticks / 60.0, delta_ticks, frame, player_handle, handler, world, units,
+            accessible, can_withdraw,
+        );
+        self.refresh_items(world, units, delta_ticks);
+        self.layout(world, units, scale, margins, world_to_screen);
+    }
+    /// Arc advances scale actions in seconds, while BlockInventoryFragment's
+    /// hold and shrink timers use the game's Time.delta.
+    pub fn update_interaction(
+        &mut self,
+        delta_seconds: f32,
+        delta_ticks: f32,
+        frame: &mut UnitFrameContext<'_, '_>,
+        player_handle: &EntityHandle,
+        handler: &mut InputHandler,
+        world: &mut World,
+        units: &mut UnitWorld,
+        accessible: bool,
+        can_withdraw: bool,
+    ) {
         if !self.visible {
             return;
         }
-        self.elapsed += delta_ticks / 60.0;
+        self.elapsed += delta_seconds;
         let duration = if self.hiding { 0.06 } else { 0.07 };
         let progress = (self.elapsed / duration).clamp(0.0, 1.0);
         let interpolation = 1.0 - (1.0 - progress).powi(3);
@@ -297,7 +318,12 @@ impl BlockInventoryFragment {
                 self.take_item(1, can_withdraw, handler, world, units, player_handle, frame);
             }
         }
-        self.update_position(world, units, scale, margins, &world_to_screen);
+    }
+    /// Check membership after the host has dispatched the held withdrawal.
+    pub fn refresh_items(&mut self, world: &World, units: &UnitWorld, delta_ticks: f32) {
+        if !self.visible || self.hiding {
+            return;
+        }
         let build = world.resolve_building_ref(units, self.target_ref.as_ref().unwrap(), None);
         if world.resolve_block(&build.block).has_items {
             if self.shrink_hold_times.len() != world.items.len() {
@@ -319,23 +345,21 @@ impl BlockInventoryFragment {
             }
             if dirty {
                 self.rebuild(world, units, false);
-                self.update_position(world, units, scale, margins, &world_to_screen);
             }
         }
         if self.items.is_empty() {
+            self.bounds.width = 0.0;
+            self.bounds.height = 0.0;
             self.hide();
         }
     }
     fn cell(&self, index: usize) -> Bounds {
-        Bounds::new(
-            self.bounds.x + 8.0 * self.scale + (index % 3) as f32 * 48.0 * self.scale,
-            self.bounds.y + self.bounds.height
-                - 8.0 * self.scale
-                - (index / 3) as f32 * 48.0 * self.scale
-                - 40.0 * self.scale,
-            40.0 * self.scale,
-            40.0 * self.scale,
-        )
+        // Arc Table.layout rounds the child in table coordinates, before
+        // translating the table by the projected building position.
+        let size = (40.0 * self.scale).round();
+        let left = ((8.0 + (index % 3) as f32 * 48.0) * self.scale).round();
+        let top = ((8.0 + (index / 3) as f32 * 48.0) * self.scale).round();
+        Bounds::new(self.bounds.x + left, self.bounds.y + self.bounds.height - top - size, size, size)
     }
     fn hit(&self) -> Option<ItemRef> {
         self.hit_at(self.pointer)

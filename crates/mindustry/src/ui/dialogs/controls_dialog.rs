@@ -7,7 +7,7 @@ use super::network_widgets::DialogFrame;
 use crate::{
     arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldStyle},
     graphics::draw::{DrawList, FontKind, align},
-    input::binding::{Binding, BindingValue, Key, KeyBindings},
+    input::binding::{Binding, BindingValue, Key, KeyBindings, KeyType},
     ui::{
         Bundle, Styles, UiAction, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
@@ -22,6 +22,7 @@ const MODAL_ACCEPT: usize = usize::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlsCommand {
+    SaveBinding(Binding),
     SetBinding {
         binding: Binding,
         value: BindingValue,
@@ -279,6 +280,13 @@ impl ControlsDialog {
         )
     }
 
+    fn capture_button(&self) -> Option<usize> {
+        self.frame.hits([
+            (MODAL_CANCEL, self.modal_button(0, 2), true),
+            (MODAL_ACCEPT, self.modal_button(1, 2), true),
+        ])
+    }
+
     fn hit(&self, rows: &[Row], bindings: &KeyBindings) -> Option<usize> {
         if self.pending.is_some() {
             return None;
@@ -289,10 +297,7 @@ impl ControlsDialog {
                 .hits([(MODAL_ACCEPT, self.modal_button(0, 1), true)]);
         }
         if self.capture.is_some() {
-            return self.frame.hits([
-                (MODAL_CANCEL, self.modal_button(0, 2), true),
-                (MODAL_ACCEPT, self.modal_button(1, 2), true),
-            ]);
+            return self.capture_button();
         }
         if let Some(id) = self.frame.hits([
             (0, self.frame.footer(0, 1), true),
@@ -343,35 +348,9 @@ impl ControlsDialog {
         let Some(mut capture) = self.capture else {
             return Vec::new();
         };
-        // These buttons consume touchDown before the dialog's binding listener sees it.
-        if key == Key::MouseLeft {
-            if self
-                .modal_button(0, 2)
-                .contains(self.frame.pointer[0], self.frame.pointer[1])
-            {
-                self.finish_capture();
-                return Vec::new();
-            }
-            if self
-                .modal_button(1, 2)
-                .contains(self.frame.pointer[0], self.frame.pointer[1])
-            {
-                return self.dispatch(ControlsCommand::SetBinding {
-                    binding: capture.binding,
-                    value: BindingValue::Key(Key::Unset),
-                });
-            }
-        }
-        if self.android
-            && matches!(
-                key,
-                Key::MouseLeft
-                    | Key::MouseRight
-                    | Key::MouseMiddle
-                    | Key::MouseBack
-                    | Key::MouseForward
-            )
-        {
+        // Back and Unbind cancel every mouse touchDown before it reaches
+        // the binding listener. The normal click path activates the buttons.
+        if key.key_type() == KeyType::Mouse && (self.android || self.capture_button().is_some()) {
             return Vec::new();
         }
         if key == Key::Scroll && !capture.axis {
@@ -383,7 +362,9 @@ impl ControlsDialog {
             } else {
                 capture.min = Some(key);
                 self.capture = Some(capture);
-                return Vec::new();
+                // KeybindDialog saves the current value before prompting for max.
+                // The first key stays local until the pair is complete.
+                return self.dispatch(ControlsCommand::SaveBinding(capture.binding));
             }
         } else {
             BindingValue::Key(key)

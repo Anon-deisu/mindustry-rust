@@ -15,11 +15,15 @@ use std::{
 pub struct BeamDrill {
     pub drill_time: f32,
     pub range: i32,
+    pub(crate) pre_init_clip: Option<(f32, f32)>,
     pub tier: i32,
     pub laser_width: f32,
     pub optional_boost_intensity: f32,
     pub drill_multipliers: crate::type_::item::ItemMultiplierMap,
+    pub blocked_item: Option<ItemRef>,
     pub blocked_items: Vec<ItemRef>,
+    // An explicitly empty Seq still takes precedence over blockedItem.
+    pub(crate) blocked_items_declared: bool,
     pub glow_intensity: f32,
     pub pulse_intensity: f32,
     pub glow_scl: f32,
@@ -52,11 +56,14 @@ impl BeamDrill {
         Self {
             drill_time: 200.0,
             range: 5,
+            pre_init_clip: None,
             tier: 1,
             laser_width: 0.65,
             optional_boost_intensity: 2.5,
             drill_multipliers: Default::default(),
+            blocked_item: None,
             blocked_items: Vec::new(),
+            blocked_items_declared: false,
             glow_intensity: 0.2,
             pulse_intensity: 0.07,
             glow_scl: 3.0,
@@ -78,6 +85,12 @@ impl BeamDrill {
             ),
             heat_color: crate::arc::graphics::Color::new(1.0, 0.35, 0.35, 0.9),
         }
+    }
+    pub(crate) fn update_clip(&mut self, block: &mut Block) {
+        use crate::world::TILE_SIZE;
+        self.pre_init_clip = Some((block.clip_size, block.light_clip_size));
+        let radius = (self.range + 2) as f32 * TILE_SIZE;
+        block.clip_size = block.clip_size.max(block.size as f32 * TILE_SIZE + radius * 2.0);
     }
     pub fn get_drill_time(&self, item: Option<&ItemRef>) -> f32 {
         let multipliers = self.drill_multipliers.borrow();

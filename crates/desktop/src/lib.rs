@@ -895,6 +895,7 @@ impl Application {
             block.load_unlock_settings(&self.ui.settings.settings);
             block.load_icon(&renderer);
         });
+        renderer.prepare_rain_splashes()?;
         for weather in &mut self.logic.weather.definitions {
             weather.load_unlock_settings(&self.ui.settings.settings);
             if let Some(path) = map_assets_icons::load_weather_regions(weather, &renderer) {
@@ -1109,6 +1110,11 @@ impl Application {
         self.button_native_tooltips(state, button);
         if let Some(event) = event {
             self.ui_input_unhandled(event, event_loop);
+        } else if state == ElementState::Pressed && self.ui.wants_key_capture() {
+            // Side buttons have no scene click event, but are bindable like other buttons.
+            if let Some(key) = mouse_key(button) {
+                self.ui_input_unhandled(UiInput::KeyBindingEvent(key), event_loop);
+            }
         }
         // A higher scene actor can consume the up. Its hit cannot click the
         // config button that accepted the down, but releases that focus too.
@@ -1264,21 +1270,34 @@ impl Application {
         text: Option<&str>,
         event_loop: &ClientControl,
     ) {
+        // SdlInput emits keyDown only on a physical press. Repeated typing
+        // must not supply the second direction of a two-key axis.
+        let key = key_code(code);
+        if let Some(key) = key {
+            if state == ElementState::Released {
+                self.input.key_up(key);
+            } else if !repeat {
+                self.input.key_down(key);
+            }
+        }
         if state == ElementState::Pressed && self.ui.wants_key_capture() {
-            if let Some(key) = key_code(code) {
+            if let Some(key) = key.filter(|_| !repeat) {
                 self.ui_input(UiInput::KeyBindingEvent(key), event_loop);
             }
             return;
         }
-        if let Some(key) = key_code(code) {
-            if state == ElementState::Pressed {
-                self.input.key_down(key);
-            } else {
-                self.input.key_up(key);
+        if let Some(key) = key {
+            if self.native_console_key(key, state == ElementState::Pressed, repeat) {
+                return;
             }
         }
-        if let Some(key) = key_code(code) {
-            if self.native_console_key(key, state == ElementState::Pressed, repeat) {
+        // ContentInfoDialog listens for the current block-info binding on keyDown.
+        if self.ui.content_info.shown && state == ElementState::Pressed && !repeat {
+            use mindustry::input::{Binding, BindingValue};
+            if let Some(key) = key.filter(|&key| {
+                self.bindings.get(Binding::BlockInfo) == BindingValue::Key(key)
+            }) {
+                self.ui_input(UiInput::KeyBindingEvent(key), event_loop);
                 return;
             }
         }
@@ -1398,10 +1417,6 @@ impl Application {
                 KeyCode::ArrowDown => self.ui_input(UiInput::KeyDown, event_loop),
                 KeyCode::Tab => self.ui_input(UiInput::KeyTab, event_loop),
                 KeyCode::F5 => self.ui_input(UiInput::KeyF5, event_loop),
-                KeyCode::F11 => {
-                    let surface = &self.native.as_ref().unwrap().surface;
-                    surface.set_fullscreen(!surface.is_fullscreen());
-                }
                 _ => {}
             }
         }
@@ -2204,6 +2219,30 @@ impl Application {
             None => (false, false),
         }
     }
+    // BlockInventoryFragment's table acts after Logic and the input handler.
+    fn update_desktop_inventory(&mut self, delta_seconds: f32) -> std::io::Result<()> {
+        let (accessible, can_withdraw) = self.inventory_access();
+        let player = self.logic.players.player(self.local_player_id).reference.clone();
+        let ticks = self.logic.time.delta;
+        self.with_input_simulation(|controller, _, _, _, inventory, _, logic, services| {
+            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                detached_turrets: Vec::new(),
+                weather: &mut logic.weather,
+                state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
+                players: &mut logic.players, effects: &mut logic.effects,
+                spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
+            };
+            inventory.update_interaction(
+                delta_seconds, ticks, &mut frame, &player, controller.handler_mut(),
+                &mut logic.world, &mut logic.units, accessible, can_withdraw,
+            );
+            Ok(())
+        })?;
+        // with_input_simulation dispatches the request after releasing the UI borrow.
+        self.ui.inventory.refresh_items(&self.logic.world, &self.logic.units, ticks);
+        Ok(())
+    }
     fn refresh_minimap(&mut self) -> Result<(), Box<dyn Error>> {
         let world = &self.logic.world;
         let rules = &self.logic.state.rules.borrow();
@@ -2248,38 +2287,31 @@ impl Application {
             self.update_desktop_input(delta, event_loop)
         }
     }
+    fn desktop_keyboard_captured(&self) -> bool {
+        self.ui.has_dialog() || self.ui.config.has_keyboard_focus()
+            || self.input_controller.handler().plan_config.borrow().has_keyboard_focus()
+            || self.ui.minimapfrag.shown() || self.native_text_focus()
+            || self.ui.chat.shown || self.ui.console.shown()
+    }
     fn update_desktop_input(
         &mut self,
         delta: f32,
         event_loop: &ClientControl,
     ) -> Result<(), Box<dyn Error>> {
+        // Control.update polls these bindings in menus as well as in-game.
+        if self.input.tap(&self.bindings, mindustry::input::Binding::Fullscreen) {
+            self.ui.settings.settings.toggle("fullscreen");
+            self.apply_setting("fullscreen")?;
+        }
+        let keyboard_captured = self.desktop_keyboard_captured();
+        if !keyboard_captured && self.input.tap(&self.bindings, mindustry::input::Binding::PerformanceMetrics) {
+            self.ui.settings.settings.toggle("showperformance");
+        }
         if !self.logic.state.is_game() {
             return Ok(());
         }
         self.input_controller.as_desktop_mut().unwrap().double_tap_mine = self.ui.settings.settings.get_bool("doubletapmine");
         let size = self.native.as_ref().unwrap().surface.inner_size();
-        let (accessible, can_withdraw) = self.inventory_access();
-        let (camera_x, camera_y, camera_scale) = (self.camera.x, self.camera.y, self.camera.scale);
-        let player = self.logic.players.player(self.local_player_id).reference.clone();
-        let scale = self.ui_scale;
-        let margins = [self.ui.menu.platform.margin_left, self.ui.menu.platform.margin_bottom];
-        self.with_input_simulation(|controller, _, _, _, inventory, _, logic, services| {
-                let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                    event_owners: mindustry::core::simulation_events::EventOwners::default(),
-                    detached_turrets: Vec::new(),
-                    weather: &mut logic.weather,
-                    state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
-                    players: &mut logic.players, effects: &mut logic.effects,
-                    spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
-                };
-            inventory.update(
-                delta * 60.0, &mut frame, &player, controller.handler_mut(),
-                &mut logic.world, &mut logic.units, accessible, can_withdraw, scale, margins,
-                |x, y| [(x - camera_x) * camera_scale + size.width as f32 * 0.5,
-                        (y - camera_y) * camera_scale + size.height as f32 * 0.5],
-            );
-            Ok(())
-        })?;
         let minimap_has_mouse = self.native_minimap_has_mouse();
         let cursor = self
             .camera
@@ -2289,10 +2321,6 @@ impl Application {
         let overlay_captured = self.performance_overlay_input_captured
             || self.performance_overlay_touch.is_some()
             || self.performance_overlay.captures_pointer(self.input.pointer);
-        let keyboard_captured = self.ui.has_dialog() || self.ui.config.has_keyboard_focus()
-            || self.input_controller.handler().plan_config.borrow().has_keyboard_focus()
-            || self.ui.minimapfrag.shown() || self.native_text_focus()
-            || self.ui.chat.shown || self.ui.console.shown();
         let mouse_captured = {
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
@@ -2353,8 +2381,15 @@ impl Application {
         };
         let scene_has_field = self.native_text_focus() || self.ui.config.has_keyboard_focus()
             || self.input_controller.handler().plan_config.borrow().has_keyboard_focus() || self.ui.chat.shown;
-        let scene_has_dialog = self.ui.has_dialog() || overlay_captured;
+        let mut scene_has_dialog = self.ui.has_dialog() || overlay_captured;
         self.update_native_hud_bindings(scene_has_field, scene_has_dialog)?;
+        if !scene_has_dialog && !scene_has_field
+            && self.input.tap(&self.bindings, mindustry::input::Binding::SchematicMenu)
+        {
+            self.ui.schematics.show();
+            // DesktopInput returns before world selection on the opening tap.
+            scene_has_dialog = true;
+        }
         let mut position = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
         let renderer_is_cutscene = self.native_launch.renderer.is_cutscene();
         let locked = self.input_controller.as_desktop_mut().unwrap().update_camera(
@@ -2536,6 +2571,18 @@ impl Application {
             && matches!(self.logic.state.get_state(), State::Playing | State::Paused)
         {
             self.toggle_control_pause()?;
+        }
+        // Poll after the modal has owned this frame's world input. The same
+        // tap must not also place the selected schematic or open chat.
+        if self.ui.schematics.shown && self.input.tap(&self.bindings, mindustry::input::Binding::Chat)
+            && self.native_text_focused_field.is_some()
+            && self.native_text_focused_field == self.ui.schematics.focused_text_field_id()
+        {
+            let allowed = self.logic.state.rules.borrow().schematics_allowed;
+            if let Some(command) = self.ui.schematics.use_search_result(self.schematics.all(), allowed) {
+                self.dispatch_ui_actions(vec![UiAction::SchematicCommand(command)], event_loop);
+                self.sync_native_text_focus();
+            }
         }
         // Control.update keeps a lost campaign paused until a new sector is entered.
         if self.logic.state.is_campaign() && self.logic.state.after_game_over {
@@ -2776,8 +2823,17 @@ impl Application {
         self.update_audio(delta);
         PerfCounter::Ui.begin_part();
         self.update_native_hud_notifications()?;
+        if self.input_controller.as_desktop().is_some() && self.logic.state.is_game() && self.ui.inventory.visible {
+            self.update_desktop_inventory(delta)?;
+        }
         self.update_native_core_info(delta);
+        let chat_was_shown = self.ui.chat.shown;
         self.ui.update(delta, self.logic.state.is_menu());
+        if chat_was_shown && !self.ui.chat.shown {
+            // A delayed send can close the field after this frame's input pass.
+            self.logic.players.player_mut(self.local_player_id).typing = false;
+            self.sync_native_text_focus();
+        }
         self.update_editor_input()?;
         self.ui.effects.update(self.logic.time.delta);
         self.ui.update_canvas(&self.logic, delta * 60.0);
@@ -2861,10 +2917,17 @@ impl Application {
         // UI positions must use the same final projection as this frame's core,
         // after camera following, zoom, shake and pixelator snapping.
         if self.logic.state.is_game() {
+            // Arc offsets the root by the margins subtracted in updateTablePosition.
+            // The desktop DrawList and pointer already use absolute screen pixels.
+            let margins = if self.input_controller.as_desktop().is_some() {
+                [0.0; 2]
+            } else {
+                [self.ui.menu.platform.margin_left, self.ui.menu.platform.margin_bottom]
+            };
             self.ui.inventory.layout(
                 &self.logic.world, &self.logic.units,
                 self.ui_scale,
-                [self.ui.menu.platform.margin_left, self.ui.menu.platform.margin_bottom],
+                margins,
                 |x, y| [
                     ((x - world_view.x) / world_view.width + 0.5) * size.width as f32,
                     ((y - world_view.y) / world_view.height + 0.5) * size.height as f32,
@@ -3158,7 +3221,17 @@ impl Application {
                 view.x + (pointer[0] / size.width as f32 - 0.5) * view.width,
                 view.y + (pointer[1] / size.height as f32 - 0.5) * view.height,
             ];
-            if let Some(mobile) = self.input_controller.as_mobile() {
+            if let Some(desktop) = self.input_controller.as_desktop() {
+                if !self.desktop_keyboard_captured()
+                    && !self.logic.players.player(self.local_player_id).dead(&self.logic.world, &self.logic.units)
+                {
+                    desktop.draw_schematic_selection(
+                        &self.logic.world, &self.input, &self.bindings,
+                        mindustry::arc::math::Vec2::new(command_cursor[0], command_cursor[1]),
+                        self.camera.scale, &mut self.draw_list,
+                    );
+                }
+            } else if let Some(mobile) = self.input_controller.as_mobile() {
                 native_mobile_render::draw_top(
                     &self.logic, &mobile.controller, self.local_player_id,
                     &self.native.as_ref().unwrap().renderer,
@@ -3645,7 +3718,6 @@ impl Application {
             mobile.unregister(&self.simulation_events);
         }
         self.cancel_performance_overlay_pointer();
-        self.logic.world.wall_timers.dispose();
         if self.error.is_none() {
             if let Err(error) = mindustry::entities::application_tasks::finish_launch(
                 &mut self.ui.settings.settings, &self.launch_id_file, &Version::current(),
@@ -3653,9 +3725,15 @@ impl Application {
                 self.error = Some(error.to_string());
             }
         }
-        if let Err(error) = self.ui.settings.settings.force_save() {
+        let result = if !self.ui.menu.platform.mobile && self.native.is_some() {
+            self.dispose_desktop_saves()
+        } else {
+            self.ui.settings.settings.force_save()
+        };
+        if let Err(error) = result {
             self.error = Some(error.to_string());
         }
+        self.logic.world.wall_timers.dispose();
     }
 }
 
@@ -3681,14 +3759,17 @@ fn key_code(code: KeyCode) -> Option<Key> {
         KeyCode::KeyH => Key::H,
         KeyCode::KeyI => Key::I,
         KeyCode::KeyJ => Key::J,
+        KeyCode::KeyK => Key::K,
         KeyCode::KeyL => Key::L,
         KeyCode::KeyM => Key::M,
         KeyCode::KeyN => Key::N,
+        KeyCode::KeyO => Key::O,
         KeyCode::KeyP => Key::P,
         KeyCode::KeyQ => Key::Q,
         KeyCode::KeyR => Key::R,
         KeyCode::KeyS => Key::S,
         KeyCode::KeyT => Key::T,
+        KeyCode::KeyU => Key::U,
         KeyCode::KeyV => Key::V,
         KeyCode::KeyW => Key::W,
         KeyCode::KeyX => Key::X,
@@ -3712,10 +3793,34 @@ fn key_code(code: KeyCode) -> Option<Key> {
         KeyCode::BracketRight => Key::RightBracket,
         KeyCode::Comma => Key::Comma,
         KeyCode::Period => Key::Period,
+        KeyCode::Backquote => Key::Backtick,
+        KeyCode::Backslash => Key::Backslash,
+        KeyCode::Equal => Key::Equals,
+        KeyCode::Minus => Key::Minus,
+        KeyCode::NumpadAdd => Key::Plus,
+        KeyCode::NumpadMultiply => Key::Asterisk,
+        KeyCode::Quote => Key::Apostrophe,
+        KeyCode::Semicolon => Key::Semicolon,
+        KeyCode::Slash => Key::Slash,
+        KeyCode::AudioVolumeMute => Key::Mute,
+        KeyCode::CapsLock => Key::CapsLock,
+        KeyCode::ContextMenu => Key::Application,
+        KeyCode::PageDown => Key::PageDown,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::Pause => Key::Pause,
+        KeyCode::Power => Key::Power,
+        KeyCode::PrintScreen => Key::PrintScreen,
+        KeyCode::ScrollLock => Key::ScrollLock,
         KeyCode::F1 => Key::F1,
+        KeyCode::F2 => Key::F2,
+        KeyCode::F3 => Key::F3,
+        KeyCode::F4 => Key::F4,
         KeyCode::F5 => Key::F5,
         KeyCode::F6 => Key::F6,
+        KeyCode::F7 => Key::F7,
         KeyCode::F8 => Key::F8,
+        KeyCode::F9 => Key::F9,
+        KeyCode::F10 => Key::F10,
         KeyCode::F11 => Key::F11,
         KeyCode::F12 => Key::F12,
         KeyCode::ShiftLeft => Key::ShiftLeft,
@@ -3728,8 +3833,13 @@ fn key_code(code: KeyCode) -> Option<Key> {
         KeyCode::Escape => Key::Escape,
         KeyCode::Space => Key::Space,
         KeyCode::Tab => Key::Tab,
-        KeyCode::Enter => Key::Enter,
-        _ => return None,
+        KeyCode::Enter | KeyCode::NumpadEnter => Key::Enter,
+        KeyCode::Backspace => Key::Backspace,
+        KeyCode::Delete => Key::Del,
+        KeyCode::Home => Key::Home,
+        KeyCode::End => Key::End,
+        KeyCode::Insert => Key::Insert,
+        KeyCode::Unidentified => return None,
     })
 }
 fn map_files(directory: &Path) -> std::io::Result<Vec<PathBuf>> {

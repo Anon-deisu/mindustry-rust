@@ -215,9 +215,8 @@ impl ObjectiveContext for AutoUnlockView<'_, '_> {
             .and_then(|node| node.borrow().parent)
             .map(|parent| self.tree.get(parent).content.clone())
     }
-    fn content_display(&self, content: &ContentValue) -> String {
-        let content = self.content(content);
-        format!("{} {}", self.context.actions.announcement_text.as_ref().unwrap().icons.unicode_str(&content.name), content.localized_name)
+    fn content_localized_name(&self, content: &ContentValue) -> &str {
+        &self.content(content).localized_name
     }
     fn content_name(&self, content: &ContentValue) -> &str {
         &self.content(content).name

@@ -54,6 +54,7 @@ impl super::Application {
             if let Some(old) = self.native_text_focused_field {
                 self.ui.console.cancel_native_repeat(old);
                 self.ui.controls.cancel_native_repeat(old);
+                self.ui.players.cancel_native_repeat(old);
                 self.ui.database.cancel_native_repeat(old);
                 self.ui.mod_browser.cancel_native_repeat(old);
                 self.ui.wave_info.cancel_native_repeat(old);
@@ -127,13 +128,16 @@ impl super::Application {
         if ui.editor.shown && ui.editor.locales.active() { return ui.editor.locales.focused_text_field_id(); }
         if ui.editor.shown && ui.editor.info_rules.shown { return ui.editor.info_rules.focused_text_field_id(); }
         if ui.editor.shown && ui.custom.play.custom_rules.shown { return ui.custom.play.custom_rules.focused_text_field_id(); }
-        if ui.editor.shown || ui.minimapfrag.shown()
+        if ui.players.shown && !ui.traces.shown && !ui.admins.shown && !ui.bans.shown {
+            return ui.players.focused_text_field_id();
+        }
+        if ui.editor.shown || (ui.minimapfrag.shown() && !ui.chat.shown)
         { return None; }
         if ui.game_rules.shown { return ui.game_rules.focused_text_field_id(); }
         if ui.custom.play.custom_rules.has_content_child() { return ui.custom.play.custom_rules.focused_text_field_id(); }
         if ui.mods.shown { return ui.mods.focused_text_field_id(); }
         if self.native_chat_input_ready() { return ui.chat.focused_text_field_id(); }
-        if ui.traces.shown || ui.players.shown || ui.admins.shown || ui.bans.shown {
+        if ui.traces.shown || ui.admins.shown || ui.bans.shown {
             return None;
         }
         if ui.host.shown { return ui.host.focused_text_field_id(); }
@@ -147,7 +151,7 @@ impl super::Application {
     /// UI.input; later simple dialogs retain their original relative priority.
     pub(super) fn native_chat_input_ready(&self) -> bool {
         let ui = &self.ui;
-        ui.chat.shown && !ui.minimapfrag.shown()
+        ui.chat.shown
             && !ui.loading.captures_input() && ui.error_message.text.is_none()
             && !ui.menus.shown() && !ui.controls.shown && !ui.difficulty_guide.shown
             && !ui.effects.shown && !self.ui_actions.map_processors.icon_select.shown

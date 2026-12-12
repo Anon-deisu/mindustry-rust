@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
 use super::PayloadRef;
 use crate::{
-    arc::math::{Mathf, Vec2},
+    arc::math::{Interp, Mathf, Vec2},
     core::World,
     entities::{Unit, UnitWorld},
     world::{
@@ -33,13 +33,7 @@ impl PayloadConveyor {
         Self {
             move_time: 45.0,
             move_force: 201.0,
-            interp: |value| {
-                if value <= 0.5 {
-                    (value * 2.0).powi(5) / 2.0
-                } else {
-                    ((value - 1.0) * 2.0).powi(5) / 2.0 + 1.0
-                }
-            },
+            interp: |value| Interp::POW5.apply(value),
             payload_limit: 3.0,
             push_units: true,
         }
@@ -167,10 +161,12 @@ impl PayloadConveyorState {
                     (fraction - 0.5) * TILE_SIZE * base.size as f32,
                 )
             };
+            let mut offset = Vec2::ZERO;
+            offset.trns(angle, distance);
             Some((
                 self.item.as_ref().unwrap().clone(),
-                building.x + Mathf::cos_deg(angle) * distance,
-                building.y + Mathf::sin_deg(angle) * distance,
+                building.x + offset.x,
+                building.y + offset.y,
                 rotation,
             ))
         } else {

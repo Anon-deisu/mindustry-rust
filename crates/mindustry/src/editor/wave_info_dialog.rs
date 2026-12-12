@@ -6,6 +6,7 @@ use crate::{
     ai::WaveSpawner,
     arc::{
         math::{Mathf, Rand},
+        util::strings,
         scene::ui::text_field::{TextField, TextFieldCommand, TextFieldFilter, TextFieldStyle},
     },
     content::{Blocks, ContentRegistry},
@@ -115,6 +116,7 @@ pub struct WaveInfoDialog {
     popup: Option<Popup>,
     popup_scroll: f32,
     pressed: Option<Hit>,
+    middle_group: Option<SpawnGroupRef>,
     graph_down: Option<[f32; 2]>,
     graph_panning: bool,
 }
@@ -137,6 +139,7 @@ impl Default for WaveInfoDialog {
             popup: None,
             popup_scroll: 0.0,
             pressed: None,
+            middle_group: None,
             graph_down: None,
             graph_panning: false,
         }
@@ -149,6 +152,7 @@ impl WaveInfoDialog {
 
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
+        self.clamp_scroll();
         self.layout();
     }
     pub fn show(
@@ -157,9 +161,15 @@ impl WaveInfoDialog {
         waves: &mut Waves,
         registry: &ContentRegistry,
         units: &UnitWorld,
+        pointer: [f32; 2],
         metrics: &impl TextMetrics,
     ) -> Result<(), String> {
         self.shown = true;
+        self.frame.pointer = pointer;
+        self.pressed = None;
+        self.middle_group = None;
+        self.graph_down = None;
+        self.graph_panning = false;
         self.checked_spawns = false;
         self.popup = None;
         self.scroll = 0.0;
@@ -180,11 +190,11 @@ impl WaveInfoDialog {
         };
         let copies = if copies.is_null() { SpawnGroups::new() } else { copies };
         self.graph = WaveGraph::new();
+        self.graph.input(UiInput::PointerMoved { x: pointer[0], y: pointer[1] });
         self.fields.clear();
         self.replace_groups(copies);
         self.expanded = None;
         self.rebuild(units, metrics);
-        self.layout();
         Ok(())
     }
     fn replace_groups(&mut self, groups: SpawnGroups) {
@@ -326,8 +336,8 @@ impl WaveInfoDialog {
             }
         }
         self.graph.rebuild(units);
-        self.layout();
         self.clamp_scroll();
+        self.layout();
     }
     fn panel(&self) -> Bounds {
         let s = self.frame.scale;
@@ -542,6 +552,14 @@ impl WaveInfoDialog {
             })
             .map(|v| v.0)
     }
+    // The middle-button listener belongs to the whole group header, including its icons.
+    fn group_header(&self) -> Option<SpawnGroupRef> {
+        match self.hit() {
+            Some(Hit::Expand(group) | Hit::Copy(group) | Hit::Effect(group)
+                | Hit::Unit(group) | Hit::Remove(group)) => Some(group),
+            _ => None,
+        }
+    }
     fn popup_choices(&self, units: &UnitWorld, _world: &World) -> Vec<(String, bool)> {
         match self.popup.as_ref().unwrap() {
             Popup::Edit => vec![
@@ -550,7 +568,7 @@ impl WaveInfoDialog {
                 ("@clear".into(), true),
                 ("@settings.reset".into(), true),
             ],
-            Popup::Confirm(_) => vec![("@ok".into(), true), ("@cancel".into(), true)],
+            Popup::Confirm(_) => vec![("@cancel".into(), true), ("@ok".into(), true)],
             Popup::Sort => vec![
                 ("@waves.sort.begin".into(), true),
                 ("@waves.sort.health".into(), true),
@@ -585,6 +603,7 @@ impl WaveInfoDialog {
         }
     }
     fn close_popup(&mut self) {
+        self.pressed = None;
         if matches!(self.popup, Some(Popup::Confirm(_))) {
             self.open(Popup::Edit);
         } else {
@@ -623,17 +642,22 @@ impl WaveInfoDialog {
         }
     }
     fn popup_bounds(&self) -> Bounds {
-        self.frame.center(720.0, 500.0)
+        if matches!(self.popup, Some(Popup::Confirm(_))) {
+            self.frame.center(528.0, 240.0)
+        } else {
+            self.frame.center(720.0, 500.0)
+        }
     }
     fn choice_bounds(&self, index: usize) -> Bounds {
         let b = self.popup_bounds();
         let s = self.frame.scale;
-        let cols = match self.popup {
-            Some(Popup::Units(..) | Popup::Effects(..)) => 3,
-            Some(Popup::Spawn(..)) => 4,
-            Some(Popup::Team(_)) => 7,
-            _ => 1,
-        };
+        if matches!(self.popup, Some(Popup::Confirm(_))) {
+            return Bounds::new(
+                b.x + b.width / 2.0 + (index as f32 * 204.0 - 202.0) * s,
+                b.y + 8.0 * s, 200.0 * s, 54.0 * s,
+            );
+        }
+        let cols = self.popup_columns();
         let w = (b.width - 20.0 * s) / cols as f32;
         Bounds::new(
             b.x + 10.0 * s + (index % cols) as f32 * w,
@@ -645,6 +669,9 @@ impl WaveInfoDialog {
     fn popup_hit(&self, units: &UnitWorld, world: &World) -> Option<Hit> {
         let [x, y] = self.frame.pointer;
         let b = self.popup_bounds();
+        if matches!(self.popup, Some(Popup::Confirm(_))) {
+            return (0..2).find(|&i| self.choice_bounds(i).contains(x, y)).map(Hit::Choice);
+        }
         let close = Bounds::new(b.x, b.y, b.width, 46.0 * self.frame.scale);
         if close.contains(x, y) {
             return Some(Hit::PopupClose);
@@ -673,6 +700,8 @@ impl WaveInfoDialog {
         self.open(Popup::Units(choice, references));
     }
     fn open(&mut self, popup: Popup) {
+        self.pressed = None;
+        self.middle_group = None;
         self.popup = Some(popup);
         self.popup_scroll = 0.0;
         for f in &mut self.fields {
@@ -701,7 +730,8 @@ impl WaveInfoDialog {
         units: &UnitWorld,
         metrics: &impl TextMetrics,
     ) -> Result<(), String> {
-        let value = crate::io::json_reader::parse(&text.replace("io.anuke.", ""))
+        // Maps.readWaves passes clipboard contents straight to Json.fromJson.
+        let value = crate::io::json_reader::parse(text)
             .map_err(|e| e.to_string())?;
         let groups = value
             .as_array()
@@ -730,23 +760,29 @@ impl WaveInfoDialog {
         if let UiInput::PointerMoved { x, y } = event {
             let previous = self.frame.pointer;
             self.frame.pointer = [x, y];
-            if self.popup.is_none() {
-                if let Some(start) = self.graph_down {
-                    if self.graph_panning
-                        || (x - start[0]).abs() >= 20.0
-                        || (y - start[1]).abs() >= 20.0
-                    {
-                        self.graph_panning = true;
-                        self.graph.cancel_touch_focus();
-                        self.graph.pan(x - previous[0]);
-                    }
+            if self.popup.is_some() {
+                self.graph.input(UiInput::PointerMoved { x, y });
+            } else if let Some(start) = self.graph_down {
+                if self.graph_panning
+                    || (x - start[0]).abs() >= 20.0
+                    || (y - start[1]).abs() >= 20.0
+                {
+                    self.graph_panning = true;
+                    self.graph.cancel_touch_focus();
+                    self.graph.pan(x - previous[0]);
                 }
             }
         }
         if self.popup.is_some() {
             match event {
                 UiInput::KeyEscape => self.close_popup(),
-                UiInput::Scroll { amount } => {
+                UiInput::KeyEnter | UiInput::KeyShiftEnter
+                    if matches!(self.popup, Some(Popup::Confirm(_))) =>
+                {
+                    self.pressed = None;
+                    self.choose(1, units, registry, world, waves, metrics, &mut out)?;
+                }
+                UiInput::Scroll { amount } if !matches!(self.popup, Some(Popup::Confirm(_))) => {
                     let count = self.popup_choices(units, world).len();
                     let cols = self.popup_columns();
                     let height = ((count + cols - 1) / cols) as f32 * 52.0 * self.frame.scale
@@ -770,6 +806,8 @@ impl WaveInfoDialog {
             }
             return Ok(out);
         }
+        // Rebuilt fields may have missed the last pointer move while a picker had focus.
+        let [x, y] = self.frame.pointer;
         let list_contains_pointer = self
             .list_pane()
             .contains(self.frame.pointer[0], self.frame.pointer[1]);
@@ -783,6 +821,9 @@ impl WaveInfoDialog {
             {
                 f.field.set_focused(false);
                 continue;
+            }
+            if matches!(event, UiInput::PointerDown) {
+                f.field.input(&UiInput::PointerMoved { x, y }, metrics);
             }
             let response = f.field.input(&event, metrics);
             for c in response.commands {
@@ -833,60 +874,31 @@ impl WaveInfoDialog {
                 self.search = if self.graph.groups.is_empty() {
                     -1
                 } else {
-                    text.parse::<i32>().unwrap_or(0).wrapping_sub(1)
+                    strings::parse_int(&text, 0).wrapping_sub(1)
                 };
                 self.rebuild(units, metrics);
             } else {
                 let group = key.unwrap();
                 let mut g = group.borrow_mut();
-                let number = text.parse::<i32>().ok().filter(|&n| n >= 0);
+                let number = strings::parse_int(&text, i32::MIN);
                 match kind {
-                    FieldKind::Begin => {
-                        if let Some(n) = number {
-                            g.begin = n.wrapping_sub(1)
-                        }
-                    }
-                    FieldKind::End => {
-                        if text.is_empty() {
-                            g.end = SpawnGroup::NEVER
-                        } else if let Some(n) = number {
-                            g.end = n.wrapping_sub(1)
-                        }
-                    }
-                    FieldKind::Spacing => {
-                        if let Some(n) = number.filter(|&n| n > 0) {
-                            g.spacing = n
-                        }
-                    }
-                    FieldKind::Amount => {
-                        if let Some(n) = number {
-                            g.unit_amount = n
-                        }
-                    }
+                    FieldKind::Begin if number >= 0 => g.begin = number - 1,
+                    FieldKind::End if text.is_empty() => g.end = SpawnGroup::NEVER,
+                    FieldKind::End if number >= 0 => g.end = number - 1,
+                    FieldKind::Spacing if number > 0 => g.spacing = number,
+                    FieldKind::Amount if number >= 0 => g.unit_amount = number,
                     FieldKind::Scaling => {
-                        if let Ok(n) = text.parse::<f32>() {
-                            if n >= 0.0 {
-                                g.unit_scaling = 1.0 / n
-                            }
+                        let rate = strings::parse_float(&text, f32::NEG_INFINITY);
+                        if rate < 0.0 {
+                            continue;
                         }
+                        g.unit_scaling = 1.0 / rate;
                     }
-                    FieldKind::Max => {
-                        if let Some(n) = number {
-                            g.max = n
-                        }
-                    }
-                    FieldKind::Shields => {
-                        if let Some(n) = number {
-                            g.shields = n as f32
-                        }
-                    }
-                    FieldKind::ShieldScaling => {
-                        if let Some(n) = number {
-                            g.shield_scaling = n as f32
-                        }
-                    }
-                    FieldKind::Search => unreachable!(),
-                };
+                    FieldKind::Max if number >= 0 => g.max = number,
+                    FieldKind::Shields if number >= 0 => g.shields = number as f32,
+                    FieldKind::ShieldScaling if number >= 0 => g.shield_scaling = number as f32,
+                    _ => continue,
+                }
                 drop(g);
                 self.graph.rebuild(units);
             }
@@ -918,13 +930,12 @@ impl WaveInfoDialog {
                     }
                 }
             }
-            UiInput::PointerMiddleDown => {
-                if let Some(
-                    Hit::Expand(k) | Hit::Copy(k) | Hit::Effect(k) | Hit::Unit(k) | Hit::Remove(k),
-                ) = self.hit()
-                {
-                    self.copy_group(k, registry, units, metrics)
-                        .map_err(invalid)?;
+            UiInput::PointerMiddleDown => self.middle_group = self.group_header(),
+            UiInput::PointerMiddleUp => {
+                if let Some(group) = self.middle_group.take() {
+                    if self.group_header().as_ref() == Some(&group) {
+                        self.copy_group(group, registry, units, metrics).map_err(invalid)?;
+                    }
                 }
             }
             UiInput::PointerUp => {
@@ -1046,7 +1057,7 @@ impl WaveInfoDialog {
                 _ => unreachable!(),
             },
             Popup::Confirm(reset) => {
-                if index == 0 {
+                if index == 1 {
                     let groups = if reset {
                         waves
                             .get(registry)
@@ -1244,20 +1255,25 @@ impl WaveInfoDialog {
                 FontKind::Default,
             );
             if self.expanded.as_ref() == Some(key) {
-                for (text, dy) in [
-                    ("@waves.every", 137.0),
-                    ("@waves.perspawn", 181.0),
-                    ("@waves.max", 225.0),
-                    ("@waves.shields", 269.0),
-                    ("@waves.team", 339.0),
-                    ("@waves.spawn", 384.0),
+                // Match the field centers. The team and spawn labels precede their buttons.
+                for (text, dx, dy, alignment) in [
+                    ("@waves.to", 120.0, 73.0, align::CENTER),
+                    ("@waves.every", 8.0, 117.0, align::LEFT),
+                    ("@waves.waves", 240.0, 117.0, align::LEFT),
+                    ("+", 110.0, 161.0, align::CENTER),
+                    ("@waves.perspawn", 220.0, 161.0, align::LEFT),
+                    ("@waves.max", 96.0, 205.0, align::LEFT),
+                    ("+", 110.0, 249.0, align::CENTER),
+                    ("@waves.shields", 220.0, 249.0, align::LEFT),
+                    ("@waves.team", 8.0, 339.0, align::LEFT),
+                    ("@waves.spawn", 8.0, 384.0, align::LEFT),
                 ] {
                     list.text(
                         bundle.resolve(text),
-                        [b.x + 220.0 * s, b.y + b.height - dy * s],
+                        [b.x + dx * s, b.y + b.height - dy * s],
                         s * 0.8,
                         0.0,
-                        align::LEFT,
+                        alignment,
                         FontKind::Default,
                     );
                 }
@@ -1360,6 +1376,31 @@ impl WaveInfoDialog {
             let b = self.popup_bounds();
             list.color = rgba(0x202020ff);
             list.rect(b.x, b.y, b.width, b.height);
+            if matches!(self.popup, Some(Popup::Confirm(_))) {
+                let cx = b.x + b.width / 2.0;
+                list.color = crate::graphics::Pal::ACCENT;
+                list.text(bundle.resolve("@confirm"), [cx, b.y + b.height - 28.0 * s],
+                    s, 0.0, align::CENTER, FontKind::Default);
+                list.color = WHITE;
+                list.text_wrapped(bundle.resolve("@settings.clear.confirm"),
+                    [cx, b.y + b.height / 2.0 + 10.0 * s], b.width - 28.0 * s,
+                    s, align::CENTER, FontKind::Default);
+                for (i, (label, _)) in self.popup_choices(units, world).into_iter().enumerate() {
+                    let icon = if i == 0 { "cancel" } else { "ok" };
+                    let bounds = self.choice_bounds(i);
+                    let state = if self.pressed == Some(Hit::Choice(i)) { "down" }
+                        else if bounds.contains(self.frame.pointer[0], self.frame.pointer[1]) { "over" }
+                        else { "up" };
+                    styles.get("defaultt").drawable(state).unwrap().draw(list, bounds, s, 1.0);
+                    list.color = WHITE;
+                    let y = bounds.y + bounds.height / 2.0;
+                    crate::ui::icon_draw::centered(list, icon_code(icon).unwrap(), [bounds.x + 28.0 * s, y]);
+                    list.text(bundle.resolve(&label), [bounds.x + bounds.width / 2.0 + 16.0 * s, y],
+                        s, 0.0, align::CENTER, FontKind::Default);
+                }
+                list.reset();
+                return;
+            }
             list.push_clip(Bounds::new(b.x, b.y + 46.0 * s, b.width, b.height - 46.0 * s).rect());
             for (i, (label, enabled)) in self.popup_choices(units, world).into_iter().enumerate() {
                 let bounds = self.choice_bounds(i);
@@ -1433,17 +1474,6 @@ impl WaveInfoDialog {
                         FontKind::Default,
                     );
                 }
-            }
-            if matches!(self.popup, Some(Popup::Confirm(_))) {
-                list.color = WHITE;
-                list.text(
-                    bundle.resolve("@settings.clear.confirm"),
-                    [b.x + b.width / 2.0, b.y + b.height - 15.0 * s],
-                    s,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Default,
-                );
             }
             list.pop_clip();
             self.frame.button(

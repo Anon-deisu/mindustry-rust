@@ -56,7 +56,10 @@ use mindustry::{
     },
     ui::{
         Ui, UiAction,
-        dialogs::join_dialog::{JoinCommand, SavedServer},
+        dialogs::{
+            join_dialog::{JoinCommand, SavedServer},
+            restart_dialog::RestartView,
+        },
         fragments::loading_fragment::LoadingFragment,
         menu_builder::{MenuBuilder, MenuResult, NodeBuilder},
         menus::MenuCommand,
@@ -1248,9 +1251,17 @@ impl super::Application {
         ));
         while let Some(winner) = restarts.next_due() {
             let team = self.logic.players.player(self.local_player_id).team;
-            let UiAction::RestartCommand(command) =
-                self.ui.show_restart(winner, &mut self.logic.state, team)
-            else {
+            let high_score = self.campaign_high_score();
+            let view = RestartView {
+                state: &mut self.logic.state,
+                saves: &self.saves,
+                planets: &self.planets,
+                presets: &self.sector_presets,
+                network_client: self.net.client(),
+                high_score,
+                pointer: self.input.pointer,
+            };
+            let UiAction::RestartCommand(command) = self.ui.show_restart(winner, team, view) else {
                 unreachable!("RestartDialog.show produces its synchronous win/lose event");
             };
             let result = self.restart_command(command);

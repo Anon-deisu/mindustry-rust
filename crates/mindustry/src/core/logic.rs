@@ -91,7 +91,6 @@ pub struct CampaignSimulation {
     pub enemy_spawn_multiplier: f32,
     pub allow_launch_loadout: bool,
     pub preset_add_starting_items: bool,
-    pub attack_after_waves: bool,
     pub legacy_launch_pads: bool,
 }
 
@@ -1936,16 +1935,21 @@ impl Logic {
         Ok(())
     }
 
+    fn waves_won(&self) -> bool {
+        let rules = self.state.rules.borrow();
+        rules.waves
+            && self.state.enemies == 0
+            && rules.win_wave > 0
+            && self.state.wave >= rules.win_wave
+            && !self.spawner.is_spawning(self.network_client)
+    }
+
     fn check_game_state(
         &mut self,
         services: &mut RuntimeServices<'_>,
         mut capture_save: Option<&mut SectorCaptureSave<'_>>,
     ) -> io::Result<()> {
         let no_player_core = self.state.teams.player_cores(&self.state.rules.borrow()).is_empty();
-        let wave_complete = self.state.enemies == 0
-            && self.state.rules.borrow().win_wave > 0
-            && self.state.wave >= self.state.rules.borrow().win_wave
-            && !self.spawner.is_spawning(self.network_client);
         if self.state.is_campaign() {
             if no_player_core && !self.state.game_over {
                 let winner = self.state.rules.borrow().wave_team;
@@ -1958,7 +1962,8 @@ impl Logic {
             {
                 self.state.rules.borrow_mut().waves = false;
             }
-            if (self.state.rules.borrow().waves && wave_complete)
+            // GameOverEvent listeners can change the live rules before the capture check.
+            if self.waves_won()
                 || (self.state.rules.borrow().attack_mode
                     && self
                         .state
@@ -1966,7 +1971,9 @@ impl Logic {
                         .cores(self.state.rules.borrow().wave_team)
                         .is_empty())
             {
-                if self.campaign.as_ref().unwrap().attack_after_waves
+                let key = self.state.get_sector().unwrap();
+                let preset = services.planets[key.planet as usize].sectors[key.id as usize].borrow().preset;
+                if preset.is_some_and(|id| services.presets[id as usize].attack_after_waves)
                     && !self.state.rules.borrow().attack_mode
                 {
                     self.state.rules.borrow_mut().attack_mode = true;
@@ -2010,7 +2017,7 @@ impl Logic {
             if (alive.len() <= 1 || (!self.state.rules.borrow().pvp && no_player_core)) && !self.state.game_over {
                 self.announce_game_over(alive.first().copied().unwrap_or(0), services, capture_save.as_mut().map(|host| &mut **host as &mut SectorCaptureSave<'_>))?;
             }
-        } else if !self.state.game_over && self.state.rules.borrow().waves && wave_complete {
+        } else if !self.state.game_over && self.waves_won() {
             let winner = self.state.rules.borrow().default_team;
             self.announce_game_over(winner, services, capture_save.as_mut().map(|host| &mut **host as &mut SectorCaptureSave<'_>))?;
         }

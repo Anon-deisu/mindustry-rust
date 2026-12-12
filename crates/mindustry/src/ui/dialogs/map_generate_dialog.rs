@@ -7,7 +7,7 @@ use crate::{
     graphics::draw::{DrawList, FontKind, align},
     maps::filters::{
         BlockOption, Filter, FilterContentView, FilterKind, FilterOption, GenerateInput,
-        MirrorFilter,
+        MirrorFilter, PackTile,
     },
     ui::{
         Bundle, Styles, UiInput,
@@ -41,6 +41,9 @@ enum Hit {
     Edit,
     Add,
     Select(usize),
+    Reseed(usize),
+    Duplicate(usize),
+    DefaultOres,
     Remove(usize),
     Up(usize),
     Down(usize),
@@ -69,6 +72,7 @@ pub struct MapGenerateDialog {
     height: f32,
     scale: f32,
     scroll: f32,
+    selection_scroll: f32,
 }
 impl Default for MapGenerateDialog {
     fn default() -> Self {
@@ -97,10 +101,17 @@ impl MapGenerateDialog {
             height: 0.0,
             scale: 1.0,
             scroll: 0.0,
+            selection_scroll: 0.0,
         }
     }
-    pub fn show(&mut self, world: &World) {
+    pub fn show(&mut self, world: &World, pointer: [f32; 2]) {
         self.shown = true;
+        self.pointer = pointer;
+        self.scroll = 0.0;
+        self.selection_scroll = 0.0;
+        self.pressed = None;
+        self.dragging_mirror = None;
+        self.slider = None;
         self.edit_shown = false;
         self.edit_pressed = None;
         self.edit_scroll = 0.0;
@@ -108,10 +119,15 @@ impl MapGenerateDialog {
         self.picker = None;
         self.update_preview(world);
     }
+    pub fn finish_apply(&mut self) {
+        self.preview = None;
+        self.shown = false;
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
         self.height = height;
         self.scale = scale;
+        self.clamp_filter_scroll();
         self.edit_scroll = self.edit_scroll.clamp(
             0.0,
             (self.edit_panel().height - self.edit_pane().height).max(0.0),
@@ -137,14 +153,18 @@ impl MapGenerateDialog {
         Ok(())
     }
     pub fn update_preview(&mut self, world: &World) {
-        // Preview filter buffers contain values only; live Tile identities,
-        // occupants and entity lookup arrays must not be copied into them.
+        self.clamp_filter_scroll();
+        // MapGenerateDialog.update packs only the three block IDs. The real
+        // editor writeback has its own data buffer and synthetic-block policy.
+        if self.filters.is_empty() {
+            self.preview = None;
+            return;
+        }
         let mut tiles = Tiles::new(world.width(), world.height(), world.block_ref(Blocks::AIR));
         for (source, target) in world.tiles.iter().zip(tiles.iter_mut()) {
-            target.block = source.block.clone();
-            target.floor = source.floor.clone();
-            target.overlay = source.overlay.clone();
-            target.set_packed_data(source.get_packed_data());
+            target.block = world.block_ref(source.block.id());
+            target.floor = world.block_ref(source.floor.id());
+            target.overlay = world.block_ref(source.overlay.id());
         }
         let content = FilterContentView {
             blocks: &world.blocks,
@@ -152,49 +172,47 @@ impl MapGenerateDialog {
             air: world.block_ref(Blocks::AIR),
             spawn: world.block_ref(Blocks::SPAWN),
         };
-        for filter in &mut self.filters {
+        for mut filter in self.filters.iter().cloned() {
             let mut output = Vec::with_capacity(tiles.array.len());
             for tile in &tiles {
                 let mut input = GenerateInput::from_tile(tile, tiles.width, tiles.height);
                 filter.apply_tile(&mut input, &tiles, &content);
-                output.push(input);
+                output.push(PackTile::get(input.block.id(), input.floor.id(), input.overlay.id()));
             }
-            for (tile, input) in tiles.array.iter_mut().zip(output) {
-                tile.floor = input.floor;
-                tile.overlay = input.overlay;
-                if !world.resolve_block(&tile.block).synthetic()
-                    && !world.resolve_block(&input.block).synthetic()
-                {
-                    tile.block = input.block;
-                }
-                tile.set_packed_data(input.packed_data);
+            for (tile, packed) in tiles.iter_mut().zip(output) {
+                tile.block = world.block_ref(PackTile::block(packed));
+                tile.floor = world.block_ref(PackTile::floor(packed));
+                tile.overlay = world.block_ref(PackTile::overlay(packed));
             }
         }
         self.preview = Some(tiles);
     }
-    fn preview_bounds(&self) -> Option<Bounds> {
-        let tiles = self.preview.as_ref()?;
-        let available = Bounds::new(
+    fn preview_area(&self) -> Bounds {
+        Bounds::new(
             310.0 * self.scale,
             90.0 * self.scale,
             self.width - 680.0 * self.scale,
             self.height - 180.0 * self.scale,
-        );
+        )
+    }
+    fn preview_bounds(&self, tiles: &Tiles) -> Bounds {
+        let available = self.preview_area();
         let unit =
             (available.width / tiles.width as f32).min(available.height / tiles.height as f32);
-        Some(Bounds::new(
+        Bounds::new(
             available.x + (available.width - tiles.width as f32 * unit) / 2.0,
             available.y + (available.height - tiles.height as f32 * unit) / 2.0,
             tiles.width as f32 * unit,
             tiles.height as f32 * unit,
-        ))
+        )
     }
     fn hit_mirror(&self) -> Option<usize> {
         if self.adding || self.picker.is_some() {
             return None;
         }
-        let bounds = self.preview_bounds()?;
-        if bounds.width <= 0.0 || bounds.height <= 0.0 {
+        let bounds = self.preview_bounds(self.preview.as_ref()?);
+        // The original listener belongs to the preview image, not its extended axes.
+        if !self.preview_area().contains(self.pointer[0], self.pointer[1]) {
             return None;
         }
         let mut best = None;
@@ -233,7 +251,7 @@ impl MapGenerateDialog {
         }
     }
     fn drag_mirror(&mut self, index: usize, world: &World) {
-        let bounds = self.preview_bounds().unwrap();
+        let bounds = self.preview_bounds(self.preview.as_ref().unwrap());
         if bounds.width <= 0.0 || bounds.height <= 0.0 {
             return;
         }
@@ -262,6 +280,46 @@ impl MapGenerateDialog {
             40.0 * self.scale,
         )
     }
+    fn clamp_filter_scroll(&mut self) {
+        let height = (64.0 + self.filters.len() as f32 * 62.0 + 80.0) * self.scale;
+        self.scroll = self.scroll.clamp(0.0, (height - self.height).max(0.0));
+    }
+
+    fn scroll_filters(&mut self, world: &World, amount: f32) {
+        let delta = amount * 40.0 * self.scale;
+        let content_height = if self.adding {
+            (self.types().len() + 1).div_ceil(3) as f32 * 56.0 * self.scale
+        } else if let Some((_, selection)) = self.picker {
+            let air = world.block_ref(Blocks::AIR);
+            world.blocks.iter().filter(|block| selection.accepts(block, &air))
+                .count().div_ceil(10) as f32 * 50.0 * self.scale
+        } else {
+            if self.pointer[0] >= 16.0 * self.scale && self.pointer[0] < 296.0 * self.scale
+                && self.pointer[1] >= 80.0 * self.scale && self.pointer[1] < self.height - 65.0 * self.scale
+            {
+                self.scroll += delta;
+                self.clamp_filter_scroll();
+            }
+            return;
+        };
+        self.selection_scroll = (self.selection_scroll + delta)
+            .clamp(0.0, (content_height - self.selection_pane().height).max(0.0));
+    }
+
+    fn move_filter(&mut self, from: usize, to: usize, world: &World) {
+        self.filters.swap(from, to);
+        self.selected = self.selected.map(|index| {
+            if index == from { to } else if index == to { from } else { index }
+        });
+        self.update_preview(world);
+    }
+
+    fn selection_pane(&self) -> Bounds {
+        let width = (if self.adding { 585.0 } else { 500.0 }) * self.scale;
+        Bounds::new((self.width - width) / 2.0, 90.0 * self.scale,
+            width, self.height - 180.0 * self.scale)
+    }
+
     fn controls(&self, world: &World) -> Vec<(Hit, Bounds, String)> {
         let s = self.scale;
         let mut out = Vec::new();
@@ -272,46 +330,52 @@ impl MapGenerateDialog {
             (Hit::Edit, "@edit"),
             (Hit::Add, "@add"),
         ];
-        // Original footer cells are 180 x 64 with two pixels of padding.
-        let size = 184.0 * s;
-        let count = if self.applied { 5 } else { 4 };
-        let mut index = 0;
-        for (hit, text) in labels {
-            if hit == Hit::Apply && !self.applied {
-                continue;
+        if self.adding || self.picker.is_some() {
+            // Both selections are modal BaseDialogs with their own close button.
+            out.push((Hit::Back, Bounds::new((self.width - 210.0 * s) / 2.0,
+                8.0 * s, 210.0 * s, 64.0 * s), "@back".into()));
+        } else {
+            let size = 184.0 * s;
+            let count = if self.applied { 5 } else { 4 };
+            let mut index = 0;
+            for (hit, text) in labels {
+                if hit == Hit::Apply && !self.applied {
+                    continue;
+                }
+                out.push((
+                    hit,
+                    Bounds::new(
+                        self.width / 2.0 - count as f32 * size / 2.0 + index as f32 * size + 2.0 * s,
+                        8.0 * s,
+                        180.0 * s,
+                        64.0 * s,
+                    ),
+                    text.into(),
+                ));
+                index += 1;
             }
-            out.push((
-                hit,
-                Bounds::new(
-                    self.width / 2.0 - count as f32 * size / 2.0 + index as f32 * size + 2.0 * s,
-                    8.0 * s,
-                    180.0 * s,
-                    64.0 * s,
-                ),
-                text.into(),
-            ));
-            index += 1;
         }
         if self.adding {
-            for (index, class) in self.types().into_iter().enumerate() {
-                out.push((
-                    Hit::Type(index),
-                    Bounds::new(
-                        self.width / 2.0 - 270.0 * s + (index % 3) as f32 * 180.0 * s,
-                        self.height / 2.0 + 160.0 * s - (index / 3 + 1) as f32 * 60.0 * s,
-                        178.0 * s,
-                        58.0 * s,
-                    ),
-                    format!("@filter.{}", class.to_lowercase()),
-                ));
+            let pane = self.selection_pane();
+            let types = self.types();
+            let height = (types.len() + 1).div_ceil(3) as f32 * 56.0 * s;
+            let top = pane.y + pane.height - (pane.height - height).max(0.0) / 2.0
+                + self.selection_scroll;
+            let entries = types.into_iter().enumerate().map(|(index, class)| {
+                (Hit::Type(index), format!("@filter.{}", class.to_lowercase()))
+            }).chain(std::iter::once((Hit::DefaultOres, "@filter.defaultores".into())));
+            for (index, (hit, label)) in entries.enumerate() {
+                let bounds = Bounds::new(
+                    pane.x + (index % 3) as f32 * 195.0 * s,
+                    top - (index / 3 + 1) as f32 * 56.0 * s,
+                    195.0 * s, 56.0 * s,
+                );
+                if bounds.y >= pane.y && bounds.y + bounds.height <= pane.y + pane.height {
+                    out.push((hit, bounds, label));
+                }
             }
         } else if let Some((_, selection)) = self.picker {
-            let pane = Bounds::new(
-                self.width / 2.0 - 200.0 * s,
-                90.0 * s,
-                400.0 * s,
-                self.height - 180.0 * s,
-            );
+            let pane = self.selection_pane();
             let air = world.block_ref(Blocks::AIR);
             for (index, block) in world
                 .blocks
@@ -320,8 +384,8 @@ impl MapGenerateDialog {
                 .enumerate()
             {
                 let bounds = Bounds::new(
-                    pane.x + (index % 8) as f32 * 50.0 * s,
-                    pane.y + pane.height - (index / 8 + 1) as f32 * 50.0 * s + self.scroll,
+                    pane.x + (index % 10) as f32 * 50.0 * s,
+                    pane.y + pane.height - (index / 10 + 1) as f32 * 50.0 * s + self.selection_scroll,
                     50.0 * s,
                     50.0 * s,
                 );
@@ -337,25 +401,26 @@ impl MapGenerateDialog {
                 }
                 out.push((
                     Hit::Select(index),
-                    Bounds::new(16.0 * s, y, 188.0 * s, 60.0 * s),
+                    Bounds::new(16.0 * s, y, 142.0 * s, 60.0 * s),
                     format!("@filter.{}", filter.class_tag().to_lowercase()),
                 ));
-                out.push((
-                    Hit::Remove(index),
-                    Bounds::new(206.0 * s, y, 48.0 * s, 60.0 * s),
-                    String::new(),
-                ));
+                for (slot, hit) in [Hit::Reseed(index), Hit::Duplicate(index), Hit::Remove(index)]
+                    .into_iter().enumerate()
+                {
+                    out.push((hit, Bounds::new((160.0 + slot as f32 * 34.0) * s, y,
+                        34.0 * s, 60.0 * s), String::new()));
+                }
                 if index > 0 {
                     out.push((
                         Hit::Up(index),
-                        Bounds::new(256.0 * s, y + 30.0 * s, 40.0 * s, 30.0 * s),
+                        Bounds::new(262.0 * s, y + 30.0 * s, 34.0 * s, 30.0 * s),
                         String::new(),
                     ));
                 }
                 if index + 1 < self.filters.len() {
                     out.push((
                         Hit::Down(index),
-                        Bounds::new(256.0 * s, y, 40.0 * s, 30.0 * s),
+                        Bounds::new(262.0 * s, y, 34.0 * s, 30.0 * s),
                         String::new(),
                     ));
                 }
@@ -493,7 +558,7 @@ impl MapGenerateDialog {
         commands
     }
 
-    fn drag_slider(&mut self, index: usize, world: &World) {
+    fn drag_slider(&mut self, index: usize) {
         let FilterOption::Slider {
             name,
             min,
@@ -510,7 +575,7 @@ impl MapGenerateDialog {
                 / (bounds.width - 155.0 * self.scale))
                 .clamp(0.0, 1.0)
                 * (max - min);
-        let value = (value / step).round() * step;
+        let value = ((value / step).round() * step).clamp(min, max);
         self.filters[self.selected.unwrap()].set_option(
             name,
             FilterOption::Slider {
@@ -521,7 +586,6 @@ impl MapGenerateDialog {
                 step,
             },
         );
-        self.update_preview(world);
     }
     pub fn input(&mut self, event: UiInput, world: &mut World, registry: &ContentRegistry) -> Vec<GenerateCommand> {
         if self.edit_shown {
@@ -532,16 +596,17 @@ impl MapGenerateDialog {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
                 if let Some(index) = self.slider {
-                    self.drag_slider(index, world);
+                    self.drag_slider(index);
                 }
                 if let Some(index) = self.dragging_mirror {
                     self.drag_mirror(index, world);
                 }
             }
-            UiInput::Scroll { amount } => {
-                self.scroll = (self.scroll + amount * 40.0 * self.scale).max(0.0)
-            }
+            UiInput::Scroll { amount } => self.scroll_filters(world, amount),
             UiInput::KeyEscape => {
+                self.pressed = None;
+                self.slider = None;
+                self.dragging_mirror = None;
                 if self.adding || self.picker.is_some() {
                     self.adding = false;
                     self.picker = None;
@@ -562,12 +627,16 @@ impl MapGenerateDialog {
                 if let Some(Hit::Option(index)) = self.pressed {
                     if matches!(self.options()[index], FilterOption::Slider { .. }) {
                         self.slider = Some(index);
-                        self.drag_slider(index, world);
+                        self.drag_slider(index);
                     }
                 }
             }
             UiInput::PointerUp => {
-                self.slider = None;
+                // FilterOption.SliderOption updates the value while dragging
+                // and requests a preview on release, even outside the slider.
+                if self.slider.take().is_some() {
+                    self.update_preview(world);
+                }
                 if let Some(index) = self.dragging_mirror.take() {
                     self.drag_mirror(index, world);
                 }
@@ -599,8 +668,8 @@ impl MapGenerateDialog {
                         self.update_preview(world);
                     }
                     Some(Hit::Add) => {
-                        self.adding = !self.adding;
-                        self.picker = None;
+                        self.adding = true;
+                        self.selection_scroll = 0.0;
                     }
                     Some(Hit::Type(index)) => {
                         let mut filter = Filter::default_type(self.types()[index], registry);
@@ -610,26 +679,38 @@ impl MapGenerateDialog {
                         self.adding = false;
                         self.update_preview(world);
                     }
+                    Some(Hit::DefaultOres) => {
+                        crate::maps::maps::add_default_ores(&mut self.filters, world);
+                        self.adding = false;
+                        self.update_preview(world);
+                    }
                     Some(Hit::Select(index)) => self.selected = Some(index),
-                    Some(Hit::Remove(index)) => {
-                        self.filters.remove(index);
-                        self.selected = None;
+                    Some(Hit::Reseed(index)) => {
+                        self.filters[index].randomize(&mut world.rng);
                         self.update_preview(world);
                     }
-                    Some(Hit::Up(index)) => {
-                        self.filters.swap(index, index - 1);
-                        self.selected = Some(index - 1);
-                        self.update_preview(world);
-                    }
-                    Some(Hit::Down(index)) => {
-                        self.filters.swap(index, index + 1);
+                    Some(Hit::Duplicate(index)) => {
+                        let mut copy = self.filters[index].clone();
+                        copy.randomize(&mut world.rng);
+                        self.filters.insert(index + 1, copy);
                         self.selected = Some(index + 1);
                         self.update_preview(world);
                     }
+                    Some(Hit::Remove(index)) => {
+                        self.filters.remove(index);
+                        self.selected = match self.selected {
+                            Some(i) if i == index => None,
+                            Some(i) if i > index => Some(i - 1),
+                            other => other,
+                        };
+                        self.update_preview(world);
+                    }
+                    Some(Hit::Up(index)) => self.move_filter(index, index - 1, world),
+                    Some(Hit::Down(index)) => self.move_filter(index, index + 1, world),
                     Some(Hit::Option(index)) => match self.options().into_iter().nth(index).unwrap() {
                         FilterOption::Block { selection, .. } => {
                             self.picker = Some((index, selection));
-                            self.scroll = 0.0;
+                            self.selection_scroll = 0.0;
                         }
                         FilterOption::Toggle { name, value } => {
                             self.filters[self.selected.unwrap()].set_option(
@@ -654,7 +735,6 @@ impl MapGenerateDialog {
                                 selection,
                             },
                         );
-                        self.scroll = 0.0;
                         self.update_preview(world);
                     }
                     None => {}
@@ -676,8 +756,15 @@ impl MapGenerateDialog {
                 1.0,
             );
         list.color = rgba(0xffd37fff);
+        let title = if self.adding {
+            "@add".to_owned()
+        } else if let Some((index, _)) = self.picker {
+            format!("@filter.option.{}", self.options()[index].name())
+        } else {
+            "@editor.generate".to_owned()
+        };
         list.text(
-            bundle.resolve("@editor.generate"),
+            bundle.resolve(&title),
             [self.width / 2.0, self.height - 30.0 * self.scale],
             self.scale,
             0.0,
@@ -685,24 +772,26 @@ impl MapGenerateDialog {
             FontKind::Default,
         );
         if !self.adding && self.picker.is_none() {
-            if let Some(tiles) = &self.preview {
-                let bounds = self.preview_bounds().unwrap();
+            if self.filters.is_empty() {
+                list.color = WHITE;
+                list.text_wrapped(
+                    bundle.resolve("@filters.empty"),
+                    [56.0 * self.scale, self.height - 80.0 * self.scale],
+                    200.0 * self.scale, self.scale, align::TOP | align::LEFT, FontKind::Default,
+                );
+            }
+            let tiles = if self.filters.is_empty() {
+                &world.tiles
+            } else {
+                self.preview.as_ref().unwrap()
+            };
+            let bounds = self.preview_bounds(tiles);
+            if bounds.width > 0.0 && bounds.height > 0.0 {
                 let unit = bounds.width / tiles.width as f32;
-                let air = world.block_ref(Blocks::AIR);
                 for tile in tiles {
-                    let block = if tile.block != air {
-                        &tile.block
-                    } else if tile.overlay != air {
-                        &tile.overlay
-                    } else {
-                        &tile.floor
-                    };
-                    list.color = world
-                        .environment
-                        .minimap_color(tile, block)
-                        .map_or(world.resolve_block(block).map_color, |color| {
-                            rgba(color as u32)
-                        });
+                    list.color = rgba(crate::graphics::minimap_renderer::map_color_for(
+                        world, &tile.block, &tile.floor, &tile.overlay, crate::game::team::DERELICT,
+                    ));
                     list.rect(
                         bounds.x + tile.x as f32 * unit,
                         bounds.y + tile.y as f32 * unit,
@@ -806,11 +895,13 @@ impl MapGenerateDialog {
                         FontKind::Default,
                     );
                 }
-                Hit::Remove(_) | Hit::Up(_) | Hit::Down(_) => {
+                Hit::Reseed(_) | Hit::Duplicate(_) | Hit::Remove(_) | Hit::Up(_) | Hit::Down(_) => {
                     let icon = match hit {
+                        Hit::Reseed(_) => "refresh",
+                        Hit::Duplicate(_) => "copy",
                         Hit::Remove(_) => "cancel",
-                        Hit::Up(_) => "up",
-                        Hit::Down(_) => "down",
+                        Hit::Up(_) => "upOpen",
+                        Hit::Down(_) => "downOpen",
                         _ => unreachable!(),
                     };
                     crate::ui::icon_draw::centered(
@@ -822,8 +913,27 @@ impl MapGenerateDialog {
                         ],
                     );
                 }
+                Hit::Select(_) => {
+                    list.push_clip(bounds.rect());
+                    list.text_wrapped(
+                        bundle.resolve(&label),
+                        [bounds.x + 6.0 * self.scale, bounds.y + bounds.height / 2.0],
+                        bounds.width - 12.0 * self.scale, self.scale, align::LEFT, FontKind::Default,
+                    );
+                    list.pop_clip();
+                }
+                Hit::DefaultOres => {
+                    list.text(
+                        format!("{} {}", icon_code("refresh").unwrap(), bundle.resolve(&label)),
+                        [bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0],
+                        self.scale, 0.0, align::CENTER, FontKind::Default,
+                    );
+                }
                 Hit::Block(block) => {
-                    if let Some(icon) = &world.resolve_block(&block).content.full_icon {
+                    if block == world.block_ref(Blocks::AIR) {
+                        crate::ui::icon_draw::centered(list, icon_code("none").unwrap(),
+                            [bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0]);
+                    } else if let Some(icon) = &world.resolve_block(&block).content.ui_icon {
                         list.sprite(
                             &icon.name,
                             bounds.x + bounds.width / 2.0,
@@ -877,7 +987,10 @@ impl MapGenerateDialog {
                             );
                         }
                         FilterOption::Block { value, .. } => {
-                            if let Some(icon) = &world.resolve_block(&value).content.full_icon {
+                            if value == world.block_ref(Blocks::AIR) {
+                                crate::ui::icon_draw::centered(list, icon_code("none").unwrap(),
+                                    [bounds.x + bounds.width - 24.0 * self.scale, bounds.y + bounds.height / 2.0]);
+                            } else if let Some(icon) = &world.resolve_block(&value).content.ui_icon {
                                 list.sprite(
                                     &icon.name,
                                     bounds.x + bounds.width - 24.0 * self.scale,

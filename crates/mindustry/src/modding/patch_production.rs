@@ -120,6 +120,7 @@ impl BlockPatch for Drill {
             "drillTime" => Field::F32(&mut self.drill_time),
             "liquidBoostIntensity" => Field::F32(&mut self.liquid_boost_intensity),
             "warmupSpeed" => Field::F32(&mut self.warmup_speed),
+            "blockedItem" => Field::OptionalContentRef(&mut self.blocked_item, ContentType::Item),
             "blockedItems" => Field::ContentRefVec(&mut self.blocked_items, ContentType::Item),
             "drillMultipliers" => {
                 Field::ItemMultiplierMap(&mut self.drill_multipliers)
@@ -170,6 +171,7 @@ impl BlockPatch for BeamDrill {
             "drillMultipliers" => {
                 Field::ItemMultiplierMap(&mut self.drill_multipliers)
             }
+            "blockedItem" => Field::OptionalContentRef(&mut self.blocked_item, ContentType::Item),
             "blockedItems" => Field::ContentRefVec(&mut self.blocked_items, ContentType::Item),
             "glowIntensity" => Field::F32(&mut self.glow_intensity),
             "pulseIntensity" => Field::F32(&mut self.pulse_intensity),

@@ -543,8 +543,8 @@ impl AIController {
         vector.set_length(speed * length);
         if arrive && length > 0.0 {
             let mut arrival = Vec2::new(
-                -unit.vel.x / definition.accel * 2.0 + target.x - unit.x,
-                -unit.vel.y / definition.accel * 2.0 + target.y - unit.y,
+                -unit.vel.x / definition.accel * 2.0 + (target.x - unit.x),
+                -unit.vel.y / definition.accel * 2.0 + (target.y - unit.y),
             );
             if definition.omni_movement || definition.rotate_move_first {
                 vector.add(arrival).limit(speed * length);

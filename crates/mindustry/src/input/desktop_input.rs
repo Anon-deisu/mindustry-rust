@@ -244,8 +244,9 @@ impl DesktopInput {
         match bindings.get(binding) {
             BindingValue::Key(super::Key::Scroll) => input.scroll,
             BindingValue::Key(key) => input.tapped(key) as u8 as f32,
-            BindingValue::Axis(a, b) => {
-                input.tapped(b) as i32 as f32 - input.tapped(a) as i32 as f32
+            // Arc Input.axisTap checks min first, unlike the continuous axis.
+            BindingValue::Axis(min, max) => {
+                if input.tapped(min) { -1.0 } else if input.tapped(max) { 1.0 } else { 0.0 }
             }
         }
     }
@@ -549,21 +550,10 @@ impl DesktopInput {
             }
             events.push(DesktopInputEvent::BuildingPaused(!self.handler.is_building));
         }
-        let mut deselected = false;
 
-            if input.tap(bindings, Binding::Deselect) && self.handler.is_placing() {
-                self.handler.select_block(None);
-                self.mode = PlaceMode::None;
-                deselected = true;
-            } else if input.tap(bindings, Binding::Deselect)
-                && !self.handler.select_plans.is_empty()
-            {
-                self.clear_schematic();
-                deselected = true;
-            }
             if input.tap(bindings, Binding::Deselect)
                 && !minimap_shown
-                && !deselected
+                && !self.handler.is_placing()
                 && !self.handler.command_mode
                 && !player.dead(world, units)
             {
@@ -656,9 +646,12 @@ impl DesktopInput {
             }
             self.select_millis = now_millis;
             self.previous_selected = selected;
-        }
-        if !mouse_captured
-            && !deselected
+        } else if input.tap(bindings, Binding::Deselect) && self.handler.is_placing() {
+            self.handler.select_block(None);
+            self.mode = PlaceMode::None;
+        } else if input.tap(bindings, Binding::Deselect) && !self.handler.select_plans.is_empty() {
+            self.clear_schematic();
+        } else if !mouse_captured
             && input.tap(bindings, Binding::BreakBlock)
             && player.is_builder(world, units)
             && !self.handler.command_mode
@@ -756,7 +749,7 @@ impl DesktopInput {
                         units,
                         environment,
                         if input.down(bindings, Binding::SchematicSelect) {
-                            Self::MAX_SCHEMATIC_SIZE
+                            Self::SCHEMATIC_SELECTION_LIMIT
                         } else {
                             InputHandler::MAX_LENGTH
                         },

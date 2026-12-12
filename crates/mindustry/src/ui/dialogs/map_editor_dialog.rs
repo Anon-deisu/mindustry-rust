@@ -721,6 +721,9 @@ impl MapEditorDialog {
             return Ok(Vec::new());
         }
         if self.generate.shown {
+            if let UiInput::PointerMoved { x, y } = &event {
+                self.pointer = [*x, *y];
+            }
             let mut commands = Vec::new();
             for command in self.generate.input(event, world, frame.services.registry) {
                 match command {
@@ -732,7 +735,7 @@ impl MapEditorDialog {
                             access,
                             frame,
                         )?;
-                        self.generate.shown = false;
+                        self.generate.finish_apply();
                         self.saved = false;
                     }
                     GenerateCommand::Copy => commands.push(EditorCommand::CopyFilters),
@@ -931,7 +934,7 @@ impl MapEditorDialog {
                     Some(Hit::Resize) => commands.push(EditorCommand::Resize),
                     Some(Hit::SectorGenerate) => commands.push(EditorCommand::SectorGenerate),
                     Some(Hit::Generate) => {
-                        self.generate.show(world);
+                        self.generate.show(world, self.pointer);
                         self.menu_shown = false;
                     }
                     Some(Hit::Import) => commands.push(EditorCommand::Import),

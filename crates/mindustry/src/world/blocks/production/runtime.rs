@@ -326,6 +326,24 @@ impl ProductionRuntime {
         let definition = self.blocks.get(&building.block.object_id())?.borrow();
         match (&*definition, state?, access) {
             (
+                ProductionBlock::Crafter(_) | ProductionBlock::AttributeCrafter(_) | ProductionBlock::HeatCrafter(_),
+                ProductionState::Crafter { progress, .. },
+                LAccess::Progress,
+            ) => {
+                Some(progress.clamp(0.0, 1.0) as f64)
+            }
+            (
+                ProductionBlock::Crafter(crafter)
+                | ProductionBlock::AttributeCrafter(AttributeCrafter { crafter, .. })
+                | ProductionBlock::HeatCrafter(HeatCrafter { crafter, .. }),
+                ProductionState::Crafter { .. },
+                LAccess::TotalLiquids,
+            ) => {
+                crafter.output_liquid().map(|output| {
+                    building.liquids.as_ref().unwrap().get(&output.liquid) as f64
+                })
+            }
+            (
                 ProductionBlock::Pump(_),
                 ProductionState::Pump { liquid_drop, .. },
                 LAccess::Efficiency,
@@ -697,10 +715,7 @@ impl ProductionRuntime {
                     else {
                         unreachable!()
                     };
-                    let fraction = dominant_item.as_ref().map_or(0.0, |item| {
-                        (*progress / burst.drill.get_drill_time(item, world.items.resolve(item).hardness))
-                            .clamp(0.0, 1.0)
-                    });
+                    let fraction = burst.progress(*progress, dominant_item.as_ref());
                     scale *= crate::arc::math::Mathf::pow(fraction, 4.0);
                 }
                 building.efficiency > 0.01
@@ -2276,9 +2291,18 @@ impl ProductionBlock {
             Self::AttributeCrafter(value) => Some(&value.crafter),
             Self::HeatCrafter(value) => Some(&value.crafter),
             Self::HeatProducer(value) => Some(&value.crafter),
-            Self::Drill(value) => { for item in &value.blocked_items { visit(item); } None }
-            Self::BurstDrill(value) => { for item in &value.drill.blocked_items { visit(item); } None }
-            Self::BeamDrill(value) => { for item in &value.blocked_items { visit(item); } None }
+            Self::Drill(value) => {
+                for item in value.blocked_item.iter().chain(&value.blocked_items) { visit(item); }
+                None
+            }
+            Self::BurstDrill(value) => {
+                for item in value.drill.blocked_item.iter().chain(&value.drill.blocked_items) { visit(item); }
+                None
+            }
+            Self::BeamDrill(value) => {
+                for item in value.blocked_item.iter().chain(&value.blocked_items) { visit(item); }
+                None
+            }
             Self::WallCrafter(value) => { visit(&value.output); None }
             Self::SolidPump(value) => { visit(&value.result); None }
             Self::Fracker(value) => { visit(&value.pump.result); None }
@@ -2286,6 +2310,9 @@ impl ProductionBlock {
         };
         if let Some(crafter) = crafter {
             crafter.drawer.visit_resource_refs(visit);
+            if let Some(output) = &crafter.output_liquid {
+                visit(&output.liquid);
+            }
             if let Some(outputs) = &crafter.output_liquids {
                 for output in outputs { visit(&output.liquid); }
             }

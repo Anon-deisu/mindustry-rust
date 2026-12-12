@@ -97,6 +97,7 @@ impl CoreInfo {
         let actor = self.clone();
         events.on(&EventListener::<SimulationEvents, ResetEvent>::new(move |_, _, _| {
             let mut state = actor.0.borrow_mut();
+            state.core_items.reset_used();
             state.core_items.clear();
             state.core_size = state.core_items.empty_preferred_size(state.scale);
             state.targets.clear();

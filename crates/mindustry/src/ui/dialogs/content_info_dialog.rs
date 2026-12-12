@@ -59,6 +59,8 @@ impl DisplayedContent {
 
 pub struct ContentInfoDialog {
     pub shown: bool,
+    binding_event: Option<crate::input::Key>,
+    hide_ready: std::rc::Rc<std::cell::Cell<bool>>,
     pub content: Option<DisplayedContent>,
     pub stats: Stats,
     pub unlocked: bool,
@@ -89,6 +91,8 @@ impl Default for ContentInfoDialog {
     fn default() -> Self {
         Self {
             shown: false,
+            binding_event: None,
+            hide_ready: Default::default(),
             content: None,
             stats: Stats::default(),
             unlocked: false,
@@ -2067,6 +2071,26 @@ impl ContentInfoDialog {
         }
         None
     }
+    /// Only a keyDown delivered to this dialog by the modal input route can
+    /// post its hide. The dialog stays on top for the rest of input polling.
+    pub fn post_binding_hide(
+        &mut self,
+        bindings: &crate::input::KeyBindings,
+        world: &crate::core::World,
+    ) {
+        use crate::input::{Binding, BindingValue};
+        if let Some(key) = self.binding_event.take() {
+            if bindings.get(Binding::BlockInfo) == BindingValue::Key(key) {
+                let ready = self.hide_ready.clone();
+                world.app_tasks.post(crate::entities::application_tasks::ApplicationTask::Runnable(
+                    std::rc::Rc::new(move || ready.set(true)),
+                ));
+            }
+        }
+    }
+    pub fn apply_posted_hide(&mut self) -> bool {
+        self.hide_ready.replace(false) && std::mem::take(&mut self.shown)
+    }
     pub fn input(&mut self, input: UiInput) -> Vec<UiAction> {
         match input {
             UiInput::PointerMoved { x, y } => {
@@ -2075,6 +2099,7 @@ impl ContentInfoDialog {
                     self.drag_scrollbar(horizontal);
                 }
             }
+            UiInput::KeyBindingEvent(key) => self.binding_event = Some(key),
             UiInput::KeyEscape => self.shown = false,
             UiInput::Scroll { amount } => {
                 if self.content_width > self.pane().width

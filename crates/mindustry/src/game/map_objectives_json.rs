@@ -3,7 +3,7 @@
 use super::{MapObjective, MapObjectiveKind, MapObjectives, ObjectiveMarker, ObjectiveRef};
 use crate::{
     ContentId,
-    content::ContentRegistry,
+    content::{Blocks, ContentRegistry},
     ctype::{ContentRef, ContentType, ContentValue},
     world::BlockStore,
 };
@@ -240,7 +240,7 @@ fn objective_from_json(
             }
         }
         "BuildCount" => BuildCount {
-            block: block_content(object, "block", "conveyor", registry)?,
+            block: block_content(object, Blocks::CONVEYOR, registry)?,
             count: read(object, "count", 1)?,
         },
         "UnitCount" => UnitCount {
@@ -264,7 +264,7 @@ fn objective_from_json(
                 x,
                 y,
                 team: read::<i32>(object, "team", 2)? as u8,
-                block: block_content(object, "block", "router", registry)?,
+                block: block_content(object, Blocks::ROUTER, registry)?,
             }
         }
         "DestroyBlocks" => {
@@ -280,7 +280,7 @@ fn objective_from_json(
             DestroyBlocks {
                 positions,
                 team: read::<i32>(object, "team", 2)? as u8,
-                block: block_content(object, "block", "router", registry)?,
+                block: block_content(object, Blocks::ROUTER, registry)?,
             }
         }
         "DestroyCore" => DestroyCore,
@@ -341,14 +341,33 @@ fn content_name<'a>(
         ContentValue::Other(key) => name(registry, key.content_type, key.id),
     }
 }
+// MapObjective constructors supply the block only when the field is absent.
+// An explicit name follows JsonIO's Block serializer and ContentLoader.getByName.
 fn block_content(
     object: &Map<String, Value>,
-    key: &str,
-    default: &str,
+    default: ContentId,
     registry: &ContentRegistry,
 ) -> Result<ContentRef, String> {
-    content(object, key, ContentType::Block, default, registry)
-        .map(|id| registry.block_reference(id))
+    use crate::io::save_file_reader::{FALLBACK, MOD_CONTENT_NAME_MAP};
+
+    let Some(value) = object.get("block") else {
+        return Ok(registry.block_builtin_reference(default));
+    };
+    let name = value.as_str().ok_or("MapObjective.block must be a block name")?;
+    let lookup = |name: &str| {
+        let key = MOD_CONTENT_NAME_MAP.iter()
+            .find(|(old, _)| *old == name)
+            .map_or(name, |(_, new)| *new);
+        registry.id(ContentType::Block, key)
+    };
+    let id = lookup(name).or_else(|| {
+        FALLBACK.iter().find(|(old, _)| *old == name)
+            .and_then(|(_, new)| lookup(new))
+    });
+    Ok(match id {
+        Some(id) => registry.block_reference(id),
+        None => registry.block_builtin_reference(Blocks::AIR),
+    })
 }
 fn content(
     object: &Map<String, Value>,

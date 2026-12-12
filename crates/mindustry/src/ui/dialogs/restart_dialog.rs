@@ -18,14 +18,15 @@ use crate::{
     },
 };
 
-/// The live application-owned state used by the source game-over screen.
+/// Borrow the live owners only for GameOverDialog.shown -> rebuild.
 pub struct RestartView<'a> {
-    pub state: &'a GameState,
+    pub state: &'a mut GameState,
     pub saves: &'a Saves,
     pub planets: &'a Planets,
     pub presets: &'a SectorPresets,
     pub network_client: bool,
     pub high_score: bool,
+    pub pointer: [f32; 2],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +47,12 @@ pub enum RestartCommand {
 pub struct RestartDialog {
     pub shown: bool,
     pub winner: Option<TeamId>,
+    title: String,
+    rows: Vec<(&'static str, i32, f32)>,
+    playtime: Option<String>,
+    high_score: bool,
+    sector: Option<SectorId>,
+    waiting: bool,
     frame: DialogFrame,
     hud_before_show: Option<bool>,
     elapsed_seconds: f32,
@@ -61,14 +68,26 @@ impl RestartDialog {
     pub fn show(
         &mut self,
         winner: TeamId,
-        state: &mut GameState,
         player_team: TeamId,
+        view: RestartView<'_>,
+        bundle: &Bundle,
         hud_shown: &mut bool,
     ) -> RestartCommand {
         self.winner = Some(winner);
-        state.after_game_over = true;
+        view.state.after_game_over = true;
         self.hud_before_show = Some(*hud_shown);
         *hud_shown = false;
+        // The source constructs the labels and captures the campaign sector
+        // before firing WinEvent/LoseEvent. A normal match can keep ticking.
+        self.title = Self::title(winner, &view, bundle);
+        self.rows = Self::stats(view.state);
+        self.playtime = view.saves.get_current().map(|slot| {
+            slot.play_time(Some(slot.id), view.saves.get_total_playtime())
+        });
+        self.high_score = view.high_score;
+        self.sector = view.state.get_sector();
+        self.waiting = self.sector.is_some() && view.network_client;
+        self.frame.pointer = view.pointer;
         self.elapsed_seconds = 0.0;
         self.scroll_y = 0.0;
         self.scrollbar_drag = None;
@@ -108,9 +127,9 @@ impl RestartDialog {
         self.elapsed_seconds += delta_seconds;
     }
 
-    fn title(&self, view: &RestartView<'_>, bundle: &Bundle) -> String {
-        if view.state.rules.borrow().pvp && self.winner.is_some() {
-            let winner = Team::get(i32::from(self.winner.unwrap()));
+    fn title(winner: TeamId, view: &RestartView<'_>, bundle: &Bundle) -> String {
+        if view.state.rules.borrow().pvp {
+            let winner = Team::get(i32::from(winner));
             bundle.format(
                 "gameover.pvp",
                 &[&winner.colored_name(winner.localized(bundle))],
@@ -126,7 +145,7 @@ impl RestartDialog {
         }
     }
 
-    fn stats(&self, state: &GameState) -> Vec<(&'static str, i32, f32)> {
+    fn stats(state: &GameState) -> Vec<(&'static str, i32, f32)> {
         let mut rows = Vec::with_capacity(6);
         if state.rules.borrow().waves {
             rows.push(("@stats.wave", state.stats.waves_lasted, 0.0));
@@ -155,21 +174,21 @@ impl RestartDialog {
         panel
     }
 
-    fn pane(&self, view: &RestartView<'_>, bundle: &Bundle, metrics: &impl TextMetrics) -> Bounds {
+    fn pane(&self, metrics: &impl TextMetrics) -> Bounds {
         let panel = self.panel();
         let s = self.frame.scale;
         let title_height = metrics.wrapped_height(
-            &self.title(view, bundle),
+            &self.title,
             FontKind::Default,
             s,
             panel.width - 12.0 * s,
         ) + 12.0 * s;
-        let score_height = if view.high_score {
+        let score_height = if self.high_score {
             metrics.line_height(FontKind::Default, s) + 12.0 * s
         } else {
             0.0
         };
-        let waiting_height = if view.state.is_campaign() && view.network_client {
+        let waiting_height = if self.waiting {
             metrics.line_height(FontKind::Default, s) + 20.0 * s
         } else {
             0.0
@@ -182,20 +201,20 @@ impl RestartDialog {
         )
     }
 
-    fn scroll_max(&self, pane: Bounds, view: &RestartView<'_>, metrics: &impl TextMetrics) -> f32 {
+    fn scroll_max(&self, pane: Bounds, metrics: &impl TextMetrics) -> f32 {
         let s = self.frame.scale;
-        let playtime_height = if view.saves.get_current().is_some() {
+        let playtime_height = if self.playtime.is_some() {
             metrics.line_height(FontKind::Default, s) + 10.0 * s
         } else {
             0.0
         };
-        (self.stats(view.state).len() as f32 * 60.0 * s + playtime_height + 26.0 * s - pane.height)
+        (self.rows.len() as f32 * 60.0 * s + playtime_height + 26.0 * s - pane.height)
             .max(0.0)
     }
 
-    fn button(&self, view: &RestartView<'_>) -> Bounds {
+    fn button(&self) -> Bounds {
         let s = self.frame.scale;
-        let width = if view.state.is_campaign() {
+        let width = if self.sector.is_some() {
             170.0
         } else {
             140.0
@@ -222,15 +241,14 @@ impl RestartDialog {
     pub fn input(
         &mut self,
         event: UiInput,
-        view: &RestartView<'_>,
-        bundle: &Bundle,
+        pointer: [f32; 2],
         metrics: &impl TextMetrics,
     ) -> Vec<RestartCommand> {
+        self.frame.pointer = pointer;
         match event {
-            UiInput::PointerMoved { x, y } => {
-                self.frame.pointer = [x, y];
-                let pane = self.pane(view, bundle, metrics);
-                let maximum = self.scroll_max(pane, view, metrics);
+            UiInput::PointerMoved { y, .. } => {
+                let pane = self.pane(metrics);
+                let maximum = self.scroll_max(pane, metrics);
                 if let Some(offset) = self.scrollbar_drag {
                     let track = self.scroll_track(pane);
                     let knob = self.scroll_knob(pane, maximum);
@@ -244,9 +262,9 @@ impl RestartDialog {
                 }
             }
             UiInput::PointerDown => {
-                self.frame.pressed = self.frame.hits([(0, self.button(view), true)]);
-                let pane = self.pane(view, bundle, metrics);
-                let maximum = self.scroll_max(pane, view, metrics);
+                self.frame.pressed = self.frame.hits([(0, self.button(), true)]);
+                let pane = self.pane(metrics);
+                let maximum = self.scroll_max(pane, metrics);
                 if maximum > 0.0 && pane.contains(self.frame.pointer[0], self.frame.pointer[1]) {
                     let track = self.scroll_track(pane);
                     if track.contains(self.frame.pointer[0], self.frame.pointer[1]) {
@@ -271,10 +289,10 @@ impl RestartDialog {
                 self.scrollbar_drag = None;
                 self.pan_pointer = None;
                 let pressed = self.frame.pressed.take();
-                if pressed == Some(0) && self.frame.hits([(0, self.button(view), true)]) == Some(0)
+                if pressed == Some(0) && self.frame.hits([(0, self.button(), true)]) == Some(0)
                 {
-                    let command = match view.state.rules.borrow().sector {
-                        Some(_) if view.network_client => RestartCommand::Disconnect,
+                    let command = match self.sector {
+                        Some(_) if self.waiting => RestartCommand::Disconnect,
                         Some(sector) => RestartCommand::ContinueCampaign(sector),
                         None => RestartCommand::Menu,
                     };
@@ -285,10 +303,10 @@ impl RestartDialog {
                 }
             }
             UiInput::Scroll { amount } => {
-                let pane = self.pane(view, bundle, metrics);
+                let pane = self.pane(metrics);
                 if pane.contains(self.frame.pointer[0], self.frame.pointer[1]) {
                     self.scroll_y = (self.scroll_y + amount * 30.0 * self.frame.scale)
-                        .clamp(0.0, self.scroll_max(pane, view, metrics));
+                        .clamp(0.0, self.scroll_max(pane, metrics));
                 }
             }
             // GameOverDialog does not install BaseDialog's close-on-back listener.
@@ -303,7 +321,6 @@ impl RestartDialog {
         bundle: &Bundle,
         styles: &Styles,
         metrics: &impl TextMetrics,
-        view: &RestartView<'_>,
     ) {
         let s = self.frame.scale;
         styles
@@ -318,19 +335,19 @@ impl RestartDialog {
             );
         // GameOverDialog removes titleTable: no BaseDialog heading or accent rule.
         let panel = self.panel();
-        let title = self.title(view, bundle);
+        let title = self.title.as_str();
         list.color = WHITE;
         list.text_wrapped(
-            &title,
+            title,
             [self.frame.width / 2.0, panel.y + panel.height - 6.0 * s],
             panel.width - 12.0 * s,
             s,
             align::TOP | align::CENTER,
             FontKind::Default,
         );
-        if view.high_score {
+        if self.high_score {
             let title_height =
-                metrics.wrapped_height(&title, FontKind::Default, s, panel.width - 12.0 * s);
+                metrics.wrapped_height(title, FontKind::Default, s, panel.width - 12.0 * s);
             list.text(
                 bundle.resolve("@highscore"),
                 [
@@ -343,14 +360,14 @@ impl RestartDialog {
                 FontKind::Default,
             );
         }
-        let pane = self.pane(view, bundle, metrics);
+        let pane = self.pane(metrics);
         list.push_clip(pane.rect());
         list.color = rgba(0x0000004d); // Styles.black3
         list.rect(pane.x, pane.y, pane.width, pane.height);
-        let scroll = self.scroll_y.min(self.scroll_max(pane, view, metrics));
-        let rows = self.stats(view.state);
+        let maximum = self.scroll_max(pane, metrics);
+        let scroll = self.scroll_y.min(maximum);
         let mut y = pane.y + pane.height + scroll - 18.0 * s;
-        for (key, value, delay) in rows {
+        for &(key, value, delay) in &self.rows {
             let bounds = Bounds::new(
                 pane.x + 18.0 * s,
                 y - 50.0 * s,
@@ -402,8 +419,7 @@ impl RestartDialog {
             }
             y -= 60.0 * s;
         }
-        if let Some(slot) = view.saves.get_current() {
-            let playtime = slot.play_time(Some(slot.id), view.saves.get_total_playtime());
+        if let Some(playtime) = &self.playtime {
             let line_height = metrics.line_height(FontKind::Default, s);
             let y = y - 5.0 * s - line_height / 2.0;
             list.color = WHITE;
@@ -417,7 +433,7 @@ impl RestartDialog {
             );
             list.color = Pal::ACCENT;
             list.text(
-                typed_label(&playtime, self.elapsed_seconds),
+                typed_label(playtime, self.elapsed_seconds),
                 [pane.x + pane.width - 18.0 * s, y],
                 s,
                 0.0,
@@ -426,7 +442,6 @@ impl RestartDialog {
             );
         }
         list.pop_clip();
-        let maximum = self.scroll_max(pane, view, metrics);
         if maximum > 0.0 {
             let style = styles.get("defaultPane");
             style
@@ -440,7 +455,7 @@ impl RestartDialog {
                 1.0,
             );
         }
-        if view.state.is_campaign() && view.network_client {
+        if self.waiting {
             list.color = WHITE;
             list.text(
                 bundle.resolve("@gameover.waiting"),
@@ -451,13 +466,13 @@ impl RestartDialog {
                 FontKind::Default,
             );
         }
-        let text = match view.state.rules.borrow().sector {
-            Some(_) if view.network_client => "@gameover.disconnect",
+        let text = match self.sector {
+            Some(_) if self.waiting => "@gameover.disconnect",
             Some(_) => "@continue",
             None => "@menu",
         };
         self.frame
-            .button(list, bundle, styles, 0, self.button(view), text, true);
+            .button(list, bundle, styles, 0, self.button(), text, true);
         list.reset();
     }
 }
@@ -524,16 +539,17 @@ impl DifficultyGuideDialog {
     pub fn input(
         &mut self,
         event: UiInput,
+        pointer: [f32; 2],
         bundle: &Bundle,
         metrics: &impl TextMetrics,
     ) -> Vec<UiAction> {
+        self.frame.pointer = pointer;
         let panel = self.panel(bundle, metrics);
         let buttons = [
             (0, self.button(panel, 0), true),
             (1, self.button(panel, 1), true),
         ];
         match event {
-            UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
             UiInput::PointerDown => self.frame.pressed = self.frame.hits(buttons),
             UiInput::PointerUp => {
                 let pressed = self.frame.pressed.take();

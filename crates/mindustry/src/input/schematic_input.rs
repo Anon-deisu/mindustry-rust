@@ -20,6 +20,53 @@ use std::{collections::HashSet, io, rc::Rc};
 impl DesktopInput {
     pub const MAX_SCHEMATIC_SIZE: i32 = 128;
 
+    // Vars.maxSchematicSize limits the distance between desktop selection endpoints.
+    pub(super) const SCHEMATIC_SELECTION_LIMIT: i32 = 64;
+
+    /// DesktopInput.drawTop / InputHandler.drawSelection, before camera projection.
+    pub fn draw_schematic_selection(
+        &self, world: &World, input: &super::InputState, bindings: &super::KeyBindings,
+        cursor: Vec2, camera_scale: f32, draw: &mut crate::graphics::DrawList,
+    ) {
+        use crate::{content::Blocks, graphics::{Layer, Pal, draw::{FontKind, align}}};
+
+        if self.mode == PlaceMode::Breaking || self.schem_x == -1 || self.schem_y == -1
+            || !input.down(bindings, super::Binding::SchematicSelect)
+        {
+            return;
+        }
+        let (x, y) = self.handler.tile_position(world, cursor.x, cursor.y, false);
+        let area = Placement::normalize_draw_area(
+            world.resolve_block(&world.block_ref(Blocks::AIR)),
+            self.schem_x, self.schem_y, x, y, false, Self::SCHEMATIC_SELECTION_LIMIT, 1.0,
+        );
+        let (w, h) = (area.x2 - area.x, area.y2 - area.y);
+        let z = draw.z;
+        draw.reset();
+        draw.z = Layer::OVERLAY_UI;
+        // Arc Lines.rect draws its four strips inside the normalized bounds.
+        for (y, color) in [(area.y - 1.0, Pal::ACCENT_BACK), (area.y, Pal::ACCENT)] {
+            draw.color = color;
+            draw.rect(area.x, y, w, 2.0);
+            draw.rect(area.x, y + h, w, -2.0);
+            draw.rect(area.x2, y, -2.0, h);
+            draw.rect(area.x, y, 2.0, h);
+        }
+
+        let (width, height) = ((w / TILE_SIZE) as i32, (h / TILE_SIZE) as i32);
+        let offset = 5.0 / camera_scale * TILE_SIZE;
+        let ints = draw.text_integer_positions;
+        draw.z = Layer::END_PIXELED;
+        draw.text_integer_positions = false;
+        draw.text(format!("{width}x{height} ({})", width * height), [
+            cursor.x + if cursor.x > self.schem_x as f32 * TILE_SIZE { offset } else { -offset },
+            cursor.y + if cursor.y > self.schem_y as f32 * TILE_SIZE { offset } else { -offset },
+        ], 1.0 / camera_scale, 0.0, align::LEFT | align::TOP, FontKind::Outline);
+        draw.text_integer_positions = ints;
+        draw.z = z;
+        draw.reset();
+    }
+
     /// Select build plans; placement is committed through the player's builder queue.
     pub fn use_schematic(
         &mut self,
@@ -199,7 +246,7 @@ impl DesktopInput {
             self.schem_y,
             World::to_tile(cursor_world.x),
             World::to_tile(cursor_world.y),
-            Self::MAX_SCHEMATIC_SIZE,
+            Self::SCHEMATIC_SELECTION_LIMIT,
         )
         .map_err(io::Error::other)
     }

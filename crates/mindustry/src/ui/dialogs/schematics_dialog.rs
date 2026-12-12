@@ -66,6 +66,7 @@ pub struct SchematicCatalog<'a> {
 pub struct SchematicContext {
     pub menu: bool,
     pub schematics_allowed: bool,
+    pub poll_search_shortcut: bool,
     pub clipboard_available: bool,
     pub workshop: bool,
 }
@@ -1222,8 +1223,19 @@ impl SchematicsDialog {
             })
             .map(|control| control.hit)
     }
-    fn use_schematic(&self, index: usize, context: SchematicContext) -> SchematicCommand {
-        if context.schematics_allowed {
+    /// SchematicsDialog.setup uses the first filtered entry only while the
+    /// library search field owns keyboard focus, never a name or tag editor.
+    pub fn use_search_result(
+        &self, schematics: &[SchematicHandle], schematics_allowed: bool,
+    ) -> Option<SchematicCommand> {
+        if self.tags.shown() || !matches!(self.screen, Screen::Library) || self.focus != Some(Field::Search) {
+            return None;
+        }
+        self.visible_indices(schematics).first()
+            .map(|index| self.use_schematic(*index, schematics_allowed))
+    }
+    fn use_schematic(&self, index: usize, schematics_allowed: bool) -> SchematicCommand {
+        if schematics_allowed {
             SchematicCommand::Use(index)
         } else {
             SchematicCommand::Info("@schematic.disabled".into())
@@ -1286,9 +1298,10 @@ impl SchematicsDialog {
         if matches!(&event, UiInput::KeyEnter | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }))
             && self.focus != Some(Field::Description)
         {
-            if matches!(self.screen, Screen::Library) && self.focus == Some(Field::Search) {
-                return self.visible_indices(catalog.schematics).first()
-                    .map(|index| self.use_schematic(*index, context));
+            if matches!(self.screen, Screen::Library) {
+                // In-game desktop search polls Binding.chat once per frame.
+                if context.poll_search_shortcut { return None; }
+                return self.use_search_result(catalog.schematics, context.schematics_allowed);
             }
             return self.accept();
         }
@@ -1364,7 +1377,7 @@ impl SchematicsDialog {
                             if context.menu {
                                 self.show_info(index);
                             } else {
-                                return Some(self.use_schematic(index, context));
+                                return Some(self.use_schematic(index, context.schematics_allowed));
                             }
                         }
                         Some(Hit::Info(index)) => self.show_info(index),

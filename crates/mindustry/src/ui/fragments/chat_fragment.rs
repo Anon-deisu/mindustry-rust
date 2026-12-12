@@ -12,6 +12,8 @@ use crate::{
     },
 };
 
+use std::time::{Duration, Instant};
+
 pub const MESSAGES_SHOWN: usize = 10;
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChatCommand {
@@ -62,7 +64,8 @@ pub struct ChatFragment {
     last_frame_had_focus: bool,
     scroll_pos: usize,
     fade_time: f32,
-    send_delay: Option<f32>,
+    send_at: Option<Instant>,
+    field_pressed: bool,
     viewport: [f32; 2],
     world_size: [i32; 2],
     scale: f32,
@@ -89,7 +92,8 @@ impl Default for ChatFragment {
             last_frame_had_focus: false,
             scroll_pos: 0,
             fade_time: 0.0,
-            send_delay: None,
+            send_at: None,
+            field_pressed: false,
             viewport: [0.0; 2],
             world_size: [0; 2],
             scale: 1.0,
@@ -105,6 +109,15 @@ impl ChatFragment {
         (self.shown && self.network_active && self.hud_shown && self.field.focused())
             .then(|| self.field.instance_id())
     }
+    // The chat TextField is above the full minimap. Only a drag that began
+    // inside the field keeps touch focus after leaving it.
+    pub fn captures_pointer(&self, event: &UiInput, [x, y]: [f32; 2]) -> bool {
+        match event {
+            UiInput::PointerDown => self.field.bounds.contains(x, y),
+            UiInput::PointerMoved { .. } | UiInput::PointerUp => self.field_pressed,
+            _ => false,
+        }
+    }
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
         self.field.cancel_native_repeat(field_id);
     }
@@ -118,13 +131,7 @@ impl ChatFragment {
         self.field.mobile = self.mobile;
         self.field.max_length = 150;
         self.field.focus_traversal = false;
-        if self.replace_field_text {
-            self.field.set_text(&self.input_text, metrics);
-            self.field.set_cursor_position(self.field.text_utf16().len());
-            // A prefix plus a history entry can exceed the field's UTF-16 limit.
-            self.input_text = String::from_utf16_lossy(self.field.text_utf16());
-            self.replace_field_text = false;
-        }
+        self.apply_field_text(metrics);
         let s = self.scale;
         let bottom = if self.mobile { 105.0 * s } else { 4.0 * s };
         let left = 12.0 * s + metrics.width(">", FontKind::Default, s);
@@ -133,9 +140,18 @@ impl ChatFragment {
         self.field.prepare(metrics);
     }
     fn reset_field_text(&mut self) {
-        // History, mode changes and clearChatInput reset the cursor to the end.
-        // Apply through TextField once its actual font metrics are available.
+        // SdlInput invalidates a candidate after an external text change.
+        self.field.composition = None;
         self.replace_field_text = true;
+    }
+    fn apply_field_text(&mut self, metrics: &impl TextMetrics) {
+        if self.replace_field_text {
+            self.field.set_text(&self.input_text, metrics);
+            self.field.set_cursor_position(self.field.text_utf16().len());
+            // A prefix plus a history entry can exceed the field's UTF-16 limit.
+            self.input_text = String::from_utf16_lossy(self.field.text_utf16());
+            self.replace_field_text = false;
+        }
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.viewport = [width, height];
@@ -186,14 +202,20 @@ impl ChatFragment {
     pub fn toggle(&mut self) {
         if !self.shown {
             self.show();
-        } else if self.send_delay.is_none() {
-            self.send_delay = Some(2.0);
+        } else if self.send_at.is_none() {
+            // Arc Time.runTask(2f) measures from the tap and truncates to milliseconds.
+            let delay = Duration::from_millis((2.0_f32 / 60.0 * 1000.0) as u64);
+            self.send_at = Some(Instant::now() + delay);
         }
     }
-    pub fn hide(&mut self) {
+    fn release_input(&mut self) {
         self.shown = false;
         self.field.set_focused(false);
-        self.send_delay = None;
+        self.field_pressed = false;
+        self.send_at = None;
+    }
+    pub fn hide(&mut self) {
+        self.release_input();
         self.clear_input();
     }
     pub fn clear_input(&mut self) {
@@ -267,6 +289,13 @@ impl ChatFragment {
     }
     fn edit_field(&mut self, event: &UiInput, metrics: &impl TextMetrics) {
         let response = self.field.input(event, metrics);
+        match event {
+            UiInput::PointerDown => self.field_pressed = response.handled,
+            UiInput::PointerUp | UiInput::TextField(TextFieldInput::NativeFocusLost) => {
+                self.field_pressed = false;
+            }
+            _ => {}
+        }
         for command in response.commands {
             match command {
                 TextFieldCommand::Typed(character) => self.handle_type(character, metrics),
@@ -317,13 +346,15 @@ impl ChatFragment {
         input: &InputState,
         bindings: &KeyBindings,
         other_focus: bool,
+        minimap_shown: bool,
         console_shown: bool,
         metrics: &impl TextMetrics,
     ) {
         if !self.network_active || !self.hud_shown {
             return;
         }
-        if self.shown && !other_focus && input.tap(bindings, Binding::Menu) {
+        // Control.update leaves the first Menu tap to the full minimap.
+        if self.shown && !other_focus && !minimap_shown && input.tap(bindings, Binding::Menu) {
             self.hide();
         }
         if input.tap(bindings, Binding::Chat)
@@ -340,6 +371,9 @@ impl ChatFragment {
                 self.history_next();
             }
             if input.tap(bindings, Binding::ChatMode) {
+                // updateChat applies the field limit before nextMode reads the
+                // text, including when both bindings were tapped in one frame.
+                self.apply_field_text(metrics);
                 self.next_mode();
             }
             self.scroll_pos = (self.scroll_pos as f32 + input.axis(bindings, Binding::ChatScroll))
@@ -349,16 +383,11 @@ impl ChatFragment {
             }
         }
     }
-    pub fn update(&mut self, delta_ticks: f32) -> Vec<ChatCommand> {
-        if let Some(delay) = &mut self.send_delay {
-            *delay -= delta_ticks;
-            if *delay <= 0.0 {
-                self.send_delay = None;
-                self.shown = false;
-                self.field.set_focused(false);
-                self.scroll_pos = 0;
-                return self.send_message();
-            }
+    pub fn update(&mut self) -> Vec<ChatCommand> {
+        if self.send_at.is_some_and(|deadline| Instant::now() >= deadline) {
+            self.release_input();
+            self.scroll_pos = 0;
+            return self.send_message();
         }
         Vec::new()
     }

@@ -209,9 +209,17 @@ impl MapAtlas<'_> {
                 &item.unlockable
             }
             PatchTarget::Block(reference) => {
+                let junction = world.blocks.class(reference) == mindustry::world::BlockClass::DuctJunction;
                 let block = world.resolve_block_mut(reference);
                 block.load_icon(renderer);
-                &block.content
+                if junction {
+                    block.square_sprite = true;
+                }
+                mindustry::world::blocks::production::ProductionRuntime::load_block(world, reference, renderer);
+                mindustry::world::blocks::distribution::runtime::LogisticsRuntime::load_power_drawer(
+                    world, reference, renderer,
+                );
+                &world.resolve_block(reference).content
             }
             PatchTarget::Liquid(reference) => {
                 let liquid = world.liquids.resolve_mut(reference);

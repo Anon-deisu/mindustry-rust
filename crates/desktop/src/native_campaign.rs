@@ -27,7 +27,7 @@ use mindustry::{
         LaunchUiContext, UiAction,
         dialogs::{
             campaign_build_config::{self, CampaignBuildConfigCommand},
-            launch_loadout_dialog::LaunchLoadoutCommand,
+            launch_loadout_dialog::{LaunchLoadoutCommand, launch_core},
             paused_dialog::PauseCommand,
             planet_dialog::{PlanetCommand, PlanetMode},
             research_dialog::{self, CampaignView, ResearchCommand},
@@ -38,7 +38,8 @@ use mindustry::{
         BuildingRef, WorldParams,
         blocks::{
             campaign::{accelerator::AcceleratorTransition, accelerator_runtime, landing_pad},
-            distribution::runtime::{LogisticsBlock, LogisticsState},
+            distribution::runtime::LogisticsBlock,
+            storage::core_lifecycle::core_state_in_world,
         },
     },
 };
@@ -644,35 +645,20 @@ impl super::Application {
     }
 
     fn remove_campaign_launch_items(&mut self, from: SectorId, items: &ItemSeq) -> io::Result<()> {
-        let core = self.logic.state.teams.get(self.logic.player_team)
-            .and_then(|team| team.core()).cloned();
-        let capacity = core.as_ref().map(|reference| {
-            let state = self.logic.world.logistics.states.get_ref(reference)
-                .or_else(|| self.logic.world.building_ref_parts(&self.logic.units)
-                    .find_payload(reference).and_then(|payload| payload.logistics.as_deref()))
-                .expect("Registered core retains its original storage state");
-            match state {
-                LogisticsState::Core(core) => core.storage_capacity,
-                _ => unreachable!("Registered core owns CoreBuild storage"),
-            }
+        let planet = &self.planets.all[from.planet as usize];
+        let mut source = planet.sectors[from.id as usize].borrow_mut();
+        let mut live = launch_core(&self.logic, &source).map(|core| {
+            let world = &self.logic.world;
+            let units = &self.logic.units;
+            let capacity = core_state_in_world(world, units, core).storage_capacity;
+            let storage = world.resolve_building_ref(units, core, None).items.as_ref().unwrap().share();
+            (storage, capacity)
         });
-        let live = core.as_ref().map(|reference| {
-            mindustry::world::building_ref::BuildingRefPartsMut {
-                buildings: &mut self.logic.world.buildings,
-                retired_buildings: &mut self.logic.world.retired_buildings,
-                payloads: &mut self.logic.world.payloads.states,
-                units: &mut self.logic.units.units,
-                block_units: &mut self.logic.units.block_units,
-                retired_units: &mut self.logic.units.retired_units,
-            }.resolve(reference, None)
-        }).and_then(|building| building.items.as_mut())
-            .map(|items| (items, capacity.unwrap()));
-        let planet = &mut self.planets.all[from.planet as usize];
-        planet.sectors[from.id as usize].borrow_mut().remove_items(
+        source.remove_items(
             items,
             &self.logic.state,
             self.logic.network_client,
-            live,
+            live.as_mut().map(|(storage, capacity)| (storage, *capacity)),
             &planet.unlockable.mappable.name,
             &mut self.ui.settings.settings,
             &self.content,

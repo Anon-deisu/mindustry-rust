@@ -4,7 +4,8 @@
 // Source: core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
 // Source: core/src/mindustry/core/UI.java (loadAnd)
 // Source: core/src/mindustry/core/World.java (loadMap)
-// Source: core/src/mindustry/core/Control.java (playMap)
+// Source: core/src/mindustry/core/Logic.java (dispose)
+// Source: core/src/mindustry/core/Control.java (playMap, dispose)
 // Source: desktop/src/mindustry/desktop/DesktopLauncher.java
 //! Application-thread save commands. SaveRuntime alone borrows the canonical Logic.
 use crate::{
@@ -377,6 +378,37 @@ impl super::Application {
     pub(super) fn reset_saved_game(&mut self) -> io::Result<()> {
         self.with_save_runtime(|runtime| runtime.reset_game())?;
         self.map_render_dirty = true;
+        Ok(())
+    }
+
+    pub(super) fn dispose_desktop_saves(&mut self) -> io::Result<()> {
+        // SDL pauses the application before disposing Logic, then Control.
+        self.pause_control_lifecycle()?;
+        self.net_server.admins.force_save(&mut self.ui.settings.settings)?;
+        self.ui.settings.settings.manual_save()?;
+
+        let Some(slot) = self.saves.get_current() else {
+            return Ok(());
+        };
+        if !slot.is_autosave(&self.ui.settings.settings)
+            || self.net.client()
+            || self.logic.state.is_menu()
+            || self.logic.state.game_over
+        {
+            return Ok(());
+        }
+
+        // Control.dispose calls SaveIO.save directly, leaving the slot preview alone.
+        let file = slot.file.clone();
+        let result = self.with_save_runtime(|runtime| {
+            mindustry::io::save_runtime::save_file_with(&file, || {
+                runtime.write(&file, &SaveOptions::default())
+            })
+        });
+        match result.and_then(|()| self.ui.settings.settings.force_save()) {
+            Ok(()) => eprintln!("Saved on exit."),
+            Err(error) => eprintln!("[SaveIO] {error}"),
+        }
         Ok(())
     }
 

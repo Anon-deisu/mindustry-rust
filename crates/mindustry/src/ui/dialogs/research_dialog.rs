@@ -18,7 +18,7 @@ use crate::{
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, WHITE, lerp_color, rgba},
-        fonts::icon_code,
+        fonts::{ContentIconSource, icon_code},
         layout::{
             branch_tree_layout::{BranchTreeLayout, TreeLocation},
             tree_layout::{Tree, TreeLayout, TreeNode},
@@ -162,8 +162,8 @@ impl ObjectiveContext for CampaignView<'_> {
             .and_then(|node| node.borrow().parent)
             .map(|parent| self.tree.get(parent).content.clone())
     }
-    fn content_display(&self, content: &ContentValue) -> String {
-        self.content(content).localized_name.clone()
+    fn content_localized_name(&self, content: &ContentValue) -> &str {
+        &self.content(content).localized_name
     }
     fn content_name(&self, content: &ContentValue) -> &str {
         &self.content(content).name
@@ -946,6 +946,7 @@ impl ResearchDialog {
         view: &CampaignView<'_>,
         styles: &Styles,
         metrics: &impl crate::ui::element::TextMetrics,
+        content_icons: &dyn ContentIconSource,
     ) {
         if !self.shown {
             return;
@@ -1027,7 +1028,7 @@ impl ResearchDialog {
                 for index in 0..count {
                     let objective = view.tree.get(id).objectives[index].clone();
                     if !objective.complete(view) {
-                        body_width = body_width.max(width(&format!("> {}", objective.display(view))) + 27.0 * scale);
+                        body_width = body_width.max(width(&format!("> {}", objective.display(view, content_icons))) + 27.0 * scale);
                     }
                 }
             }
@@ -1149,7 +1150,7 @@ impl ResearchDialog {
             }
         }
         // The info table is a child of View, behind the stacked item pane and title.
-        self.draw_node_info(list, view, metrics);
+        self.draw_node_info(list, view, metrics, content_icons);
         let item_margin = if self.viewport[1] > self.viewport[0] && self.show_tech_select(view) {
             60.0 * self.scale
         } else {
@@ -1215,6 +1216,7 @@ impl ResearchDialog {
         list: &mut DrawList,
         view: &CampaignView<'_>,
         metrics: &impl crate::ui::element::TextMetrics,
+        content_icons: &dyn ContentIconSource,
     ) {
         if let Some(id) = self.hover_node {
             let b = self.info_bounds(view, id);
@@ -1320,7 +1322,7 @@ impl ResearchDialog {
                     if objective.complete(view) {
                         continue;
                     }
-                    let text = format!("> {}", objective.display(view));
+                    let text = format!("> {}", objective.display(view, content_icons));
                     let width = metrics.width(&text, FontKind::Default, scale);
                     list.color = rgba(0xbfbfbfff);
                     list.text(text, [text_x, y], scale, 0.0, align::LEFT, FontKind::Default);

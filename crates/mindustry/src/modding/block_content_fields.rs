@@ -25,6 +25,13 @@ pub(crate) fn read_fields(
             assets,
         )?);
     }
+    super::drill_content::begin_declaration(world, reference);
+    let crafter = world.production.blocks.get(&reference.object_id())
+        .filter(|definition| super::crafter_content::accepts(&definition.borrow()))
+        .cloned();
+    if let Some(definition) = &crafter {
+        super::crafter_content::begin_declaration(definition, fields);
+    }
     for (raw_name, value) in fields {
         if raw_name == "type"
             || raw_name == "research"
@@ -33,11 +40,32 @@ pub(crate) fn read_fields(
             continue;
         }
         let name = raw_name.replace(' ', "_");
+        if name == "drawer" && super::power_content::assign_drawer(
+            world, reference, value, registry, assets, &mut warnings,
+        )? {
+            continue;
+        }
+        if name == "drawer" && super::pump_content::assign_drawer(
+            world, reference, value, registry, &mut warnings,
+        )? {
+            continue;
+        }
         // LaunchPad declares its own lightColor, shadowing Block.lightColor.
         let launch_light_color = name == "lightColor"
             && world.logistics.definition(reference).is_some_and(|definition| {
                 matches!(&*definition, crate::world::blocks::distribution::runtime::LogisticsBlock::LaunchPad(_))
             });
+        if let Some(definition) = &crafter {
+            if super::crafter_content::read_field(
+                definition, &name, value, registry,
+                !world.resolve_block(reference).content.is_patch_content(), &mut warnings,
+            )? {
+                continue;
+            }
+        }
+        if super::drill_content::read_field(world, reference, &name, value, registry)? {
+            continue;
+        }
         let block = world.resolve_block_mut(reference);
         match name.as_str() {
             // A non-object consumes property is not consumed by the special
@@ -338,12 +366,49 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
         return true;
     }
     let object_id = reference.object_id();
+    if world.production.blocks.get(&object_id).is_some_and(|definition| {
+        super::drill_content::is_drill(&definition.borrow())
+    }) {
+        // Typed drill assignments still report their own errors.
+        return false;
+    }
+    if world.production.blocks.get(&object_id).is_some_and(|definition| {
+        super::crafter_content::accepts(&definition.borrow())
+    }) {
+        // All declared crafter fields have typed readers. The caller
+        // warns only for an unknown name, never for an assignment error.
+        return false;
+    }
+    if world.production.blocks.get(&object_id).is_some_and(|definition| {
+        super::pump_content::is_pump(&definition.borrow())
+    }) {
+        // The typed reader still reports conversion errors for recognized fields.
+        return false;
+    }
     if let Some(definition) = world.logistics.definitions.get(&object_id) {
         match &*definition.borrow() {
+            LogisticsBlock::Storage(_) => name == "coreMerge",
+            LogisticsBlock::Unloader(_) => matches!(name, "speed" | "allowCoreUnload" | "centerRegion"),
+            LogisticsBlock::DirectionalUnloader(_) => matches!(
+                name, "speed" | "allowCoreUnload" | "centerRegion" | "topRegion" | "arrowRegion"
+            ),
             LogisticsBlock::Router(_) => name == "speed",
             LogisticsBlock::Junction(_) => ["speed", "capacity", "displayedSpeed"].contains(&name),
+            LogisticsBlock::Duct(_) => matches!(name, "speed" | "armored" | "bridgeReplacement"
+                | "junctionReplacement" | "topRegions" | "botRegions" | "capRegion"),
+            LogisticsBlock::DuctRouter(_) => matches!(name, "speed" | "topRegion"),
+            LogisticsBlock::DuctJunction(_) => matches!(name, "speed" | "transparentColor" | "bottomRegion" | "topRegion"),
+            LogisticsBlock::OverflowDuct(_) => matches!(name, "speed" | "invert" | "topRegion"),
+            LogisticsBlock::ItemSource(_) => name == "itemsPerSecond",
+            LogisticsBlock::LiquidSource(_) => matches!(name, "crossRegion" | "bottomRegion"),
+            LogisticsBlock::ItemVoid(_) | LogisticsBlock::LiquidVoid(_) => false,
             LogisticsBlock::Sorter(_) => ["cross", "invert"].contains(&name),
             LogisticsBlock::OverflowGate(_) => ["speed", "invert"].contains(&name),
+            // The typed reader already assigns mapped fields. Keep unmapped Java
+            // members distinct from misspellings, which ContentParser warns about.
+            LogisticsBlock::PowerNode(_) => matches!(name, "laser" | "laserEnd"),
+            LogisticsBlock::Battery(_) => name == "drawer",
+            LogisticsBlock::SolarGenerator(_) => matches!(name, "drawer" | "generationType"),
             // Other concrete readers keep their own explicit field errors.
             _ => true,
         }

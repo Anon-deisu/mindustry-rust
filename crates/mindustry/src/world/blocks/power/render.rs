@@ -12,6 +12,7 @@ use crate::{
         math::{Mathf, Rand},
     },
     core::World,
+    ctype::ContentRef,
     graphics::{
         DrawList, Drawf, Layer, Lod,
         draw::RegionSource,
@@ -24,6 +25,23 @@ use crate::{
 };
 
 impl LogisticsRuntime {
+    pub fn load_power_drawer(world: &mut World, reference: &ContentRef, regions: &dyn RegionSource) {
+        let Some(handle) = world.logistics.definitions.get(&reference.object_id()) else {
+            return;
+        };
+        let mut definition = handle.borrow_mut();
+        let drawer = match &mut *definition {
+            LogisticsBlock::Battery(config) => {
+                // Battery.load checks the default drawer even before content.init in Mods.
+                config.init();
+                config.drawer.as_mut().unwrap()
+            }
+            LogisticsBlock::SolarGenerator(config) => &mut config.generator.drawer,
+            _ => return,
+        };
+        drawer.load(world.blocks.resolve_mut(reference), regions);
+    }
+
     /// Reactor draw mutates the original visual fields only when it is drawn.
     /// The main block pass invokes this before the immutable subclass dispatch.
     pub fn draw_reactor(

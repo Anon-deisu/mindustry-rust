@@ -8,7 +8,7 @@ use super::{
     PayloadRef, PayloadBlock, PayloadBlockState, PayloadDefinition, PayloadRuntime, PayloadState,
 };
 use crate::{
-    arc::{graphics::Color, math::Mathf},
+    arc::{graphics::Color, math::{Interp, Mathf, Vec2}},
     core::World,
     ctype::{ContentRef, ModOrigin},
     game::Team,
@@ -176,33 +176,10 @@ impl PayloadRuntime {
                 draw.mix.a = ((0.8 - (fraction - 0.5).abs() * 2.0) / 0.8).max(0.0);
                 let top = regions.region(&format!("{}-top", block.name));
                 let size = block.size as f32 * TILE_SIZE;
-                let next_width = top.width * (1.0 - fraction);
-                let next_x = (size - next_width * top.scale) * 0.5;
-                let height_offset = (size - top.height * top.scale) * 0.5;
-                slice(
-                    draw,
-                    &top,
-                    [0.0, 0.0, next_width, top.height],
-                    x,
-                    y,
-                    next_x,
-                    height_offset,
-                    rotation,
-                );
-                let previous_width = top.width * fraction;
-                let previous_x = (previous_width * top.scale - size) * 0.5;
-                let previous_y = (top.height * top.scale - size) * 0.5;
-                let previous_crop = [top.width - previous_width, 0.0, previous_width, top.height];
-                slice(
-                    draw,
-                    &top,
-                    previous_crop,
-                    x,
-                    y,
-                    previous_x,
-                    previous_y,
-                    rotation,
-                );
+                let next = conveyor_crop(&top, x, size, size * fraction);
+                let previous = conveyor_crop(&top, x, size, size * (fraction - 1.0));
+                slice(draw, &top, next, x, y, size, false, rotation);
+                slice(draw, &top, previous, x, y, size, true, rotation);
                 let blends = |direction| {
                     if direction == building.rotation {
                         !state.blocked || state.next.is_some()
@@ -212,15 +189,15 @@ impl PayloadRuntime {
                 };
                 for direction in 0..4 {
                     if blends(direction) && direction != building.rotation {
-                        draw.color.a = 1.0 - fraction.powi(5);
+                        draw.color.a = 1.0 - Interp::POW5_IN.apply(fraction);
                         slice(
                             draw,
                             &top,
-                            previous_crop,
+                            previous,
                             x,
                             y,
-                            previous_x,
-                            previous_y,
+                            size,
+                            true,
                             (direction * 90 + 180) as f32,
                         );
                     }
@@ -487,25 +464,44 @@ fn draw_loader(
         sprite(draw, &regions.region(&over), x, y, 0.0);
     }
 }
+// PayloadConveyor.clipRegion translates the tile hitbox along X before rotation.
+fn conveyor_crop(region: &TextureRegion, x: f32, size: f32, shift: f32) -> [f32; 4] {
+    let left = x - size / 2.0;
+    let sprite = left + shift;
+    let start = left.max(sprite);
+    let end = (left + size).min(sprite + size);
+    if end <= start {
+        return [0.0; 4];
+    }
+    [
+        (start - sprite) / size * region.width,
+        0.0,
+        (end - start) / size * region.width,
+        region.height,
+    ]
+}
+
 fn slice(
     draw: &mut DrawList,
     region: &TextureRegion,
     crop: [f32; 4],
     x: f32,
     y: f32,
-    offset_x: f32,
-    offset_y: f32,
+    size: f32,
+    previous: bool,
     rotation: f32,
 ) {
-    let (cos, sin) = (Mathf::cos_deg(rotation), Mathf::sin_deg(rotation));
+    // TextureRegion.set keeps fractional UVs but rounds the drawn dimensions to pixels.
+    let width = crop[2].round() * region.scale;
+    let height = crop[3].round() * region.scale;
+    let sign = if previous { -0.5 } else { 0.5 };
+    let mut offset = Vec2::new((size - width) * sign, (size - height) * sign);
+    offset.rotate(rotation);
     draw.sprite_slice(
         &region.name,
         crop,
-        [
-            x + offset_x * cos - offset_y * sin,
-            y + offset_x * sin + offset_y * cos,
-        ],
-        [crop[2] * region.scale, crop[3] * region.scale],
+        [x + offset.x, y + offset.y],
+        [width, height],
         rotation,
     );
 }

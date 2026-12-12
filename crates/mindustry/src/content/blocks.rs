@@ -5043,7 +5043,7 @@ impl Blocks {
             b.liquid_capacity = 36.0;
             b.light_liquid = Some(registry.liquid_builtin_reference(Liquids::CRYOFLUID));
             b.subclass = Some("GenericCrafter".into());
-            config.output_liquids = Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::CRYOFLUID), 12.0 / 60.0)]);
+            config.output_liquid = Some(LiquidStack::new(registry.liquid_builtin_reference(Liquids::CRYOFLUID), 12.0 / 60.0));
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
                 DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::WATER)).into(),
@@ -5188,7 +5188,7 @@ impl Blocks {
             b.has_liquids = true;
             b.has_power = true;
             b.subclass = Some("GenericCrafter".into());
-            config.output_liquids = Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::SLAG), 12.0 / 60.0)]);
+            config.output_liquid = Some(LiquidStack::new(registry.liquid_builtin_reference(Liquids::SLAG), 12.0 / 60.0));
             config.craft_time = 10.0;
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
@@ -5355,7 +5355,7 @@ impl Blocks {
             b.has_power = true;
             b.subclass = Some("GenericCrafter".into());
             config.craft_time = 20.0;
-            config.output_liquids = Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::OIL), 18.0 / 60.0)]);
+            config.output_liquid = Some(LiquidStack::new(registry.liquid_builtin_reference(Liquids::OIL), 18.0 / 60.0));
             config.craft_effect = "none".into();
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
@@ -5711,8 +5711,8 @@ impl Blocks {
             ]);
             config.max_efficiency = 1.0;
             config.heat_requirement = 24.0;
-            config.crafter.output_liquids =
-                Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::NITROGEN), 16.0 / 60.0)]);
+            config.crafter.output_liquid =
+                Some(LiquidStack::new(registry.liquid_builtin_reference(Liquids::NITROGEN), 16.0 / 60.0));
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = ItemStackArrayRef::from_stacks(vec![
@@ -6244,7 +6244,7 @@ impl Blocks {
                 DrawDefault::default().into(),
             ]);
             config.craft_time = 60.0 * 2.0;
-            config.output_liquids = Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::GALLIUM), 1.0 / 60.0)]);
+            config.output_liquid = Some(LiquidStack::new(registry.liquid_builtin_reference(Liquids::GALLIUM), 1.0 / 60.0));
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::DebugOnly;
             b.requirements = ItemStackArrayRef::from_stacks(vec![
@@ -6401,8 +6401,8 @@ impl Blocks {
                     draw.into()
                 },
             ]);
-            config.crafter.output_liquids =
-                Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::CYANOGEN), 12.0 / 60.0)]);
+            config.crafter.output_liquid =
+                Some(LiquidStack::new(registry.liquid_builtin_reference(Liquids::CYANOGEN), 12.0 / 60.0));
             config.crafter.craft_time = 80.0 / 4.0;
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
@@ -11289,8 +11289,8 @@ impl Blocks {
             ]);
             config.crafter.craft_time = 120.0;
             config.boost_scale = 1.0 / 9.0;
-            config.crafter.output_liquids =
-                Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::WATER), 30.0 / 60.0)]);
+            config.crafter.output_liquid =
+                Some(LiquidStack::new(registry.liquid_builtin_reference(Liquids::WATER), 30.0 / 60.0));
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = ItemStackArrayRef::from_stacks(vec![
@@ -11446,9 +11446,7 @@ impl Blocks {
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Liquid(c));
             }
-            b.clip_size = b
-                .clip_size
-                .max(b.size as f32 * 8.0 + (config.range + 2) as f32 * 8.0 * 2.0);
+            config.update_clip(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3057:22"));
             registry.bind_block(reference.clone());
@@ -11509,9 +11507,7 @@ impl Blocks {
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Liquid(c));
             }
-            b.clip_size = b
-                .clip_size
-                .max(b.size as f32 * 8.0 + (config.range + 2) as f32 * 8.0 * 2.0);
+            config.update_clip(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3071:27"));
             registry.bind_block(reference.clone());
@@ -11548,7 +11544,7 @@ impl Blocks {
             config.drill.tier = 6;
             config.drill.drill_effect = "block-effect-0631bc4e2b1b99ee".into();
             config.shake = 4.0;
-            config.drill.blocked_items = vec![registry.item_builtin_reference(Items::THORIUM)];
+            config.drill.blocked_item = Some(registry.item_builtin_reference(Items::THORIUM));
             config.drill.drill_multipliers.borrow_mut().insert(registry.item_builtin_reference(Items::BERYLLIUM), 2.0);
             config.drill.liquid_boost_intensity = 1.75;
             b.category = Category::Production;

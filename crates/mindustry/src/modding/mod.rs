@@ -1,10 +1,15 @@
 mod block_class_map;
+mod drill_content;
 mod block_content;
 mod block_content_fields;
+pub(crate) mod crafter_content;
 mod block_content_init;
 mod conveyor_content;
 mod liquid_content;
+mod pump_content;
+mod power_content;
 pub mod content_parser;
+mod sandbox_content;
 mod sector_content;
 pub mod declared_assets;
 pub mod declared_sounds;

@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/logic/LParser.java
 use super::{LStatement, l_statements};
+use crate::arc::util::strings;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -45,21 +46,14 @@ impl LParser {
                     continue;
                 }
                 if next == 117 {
-                    if self.pos + 5 >= self.chars.len() {
+                    let Some(value) = self.chars
+                        .get(self.pos + 2..self.pos + 6)
+                        .and_then(unicode_escape)
+                    else {
                         return Err(ParseError(
                             "Invalid \\u escape; expected 4 hex digits.".into(),
                         ));
-                    }
-                    let mut value = 0;
-                    for &c in &self.chars[self.pos + 2..self.pos + 6] {
-                        let Some(digit) = char::from_u32(c as u32).and_then(|c| c.to_digit(16))
-                        else {
-                            return Err(ParseError(
-                                "Invalid \\u escape; expected 4 hex digits.".into(),
-                            ));
-                        };
-                        value = value << 4 | digit as u16;
-                    }
+                    };
                     utf_len += utf16size(value);
                     self.pos += 6;
                     continue;
@@ -169,12 +163,16 @@ impl LParser {
                 }
                 continue;
             }
-            let label =
-                if tokens[0] == "jump" && tokens.len() > 1 && tokens[1].parse::<i32>().is_err() {
-                    Some(std::mem::replace(&mut tokens[1], "-1".into()))
+            let mut label = None;
+            if tokens[0] == "jump" && tokens.len() > 1 {
+                // Strings.canParseInt reserves Integer.MIN_VALUE for labels.
+                let address = strings::parse_int(&tokens[1], i32::MIN);
+                if address == i32::MIN {
+                    label = Some(std::mem::replace(&mut tokens[1], "-1".into()));
                 } else {
-                    None
-                };
+                    tokens[1] = address.to_string();
+                }
+            }
             for token in tokens.iter_mut().skip(1) {
                 if token == "@configure" {
                     *token = "@config".into();
@@ -201,6 +199,14 @@ impl LParser {
         Ok(statements)
     }
 }
+
+/// The parser validates the four UTF-16 units and retains their source spelling.
+pub(super) fn unicode_escape(digits: &[u16]) -> Option<u16> {
+    digits.iter().try_fold(0u16, |value, &unit| {
+        Some(value << 4 | strings::character_digit(unit, 16)? as u16)
+    })
+}
+
 pub const fn utf16size(c: u16) -> usize {
     if c != 0 && c < 0x80 {
         1

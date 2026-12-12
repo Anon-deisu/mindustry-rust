@@ -86,6 +86,10 @@ enum SectorIcon {
     Symbol(&'static str),
     Content(ContentValue),
 }
+enum SelectionLine {
+    Text(String),
+    Requirement(crate::game::Objective),
+}
 enum StatsRow {
     Text { top: f32, width: f32, text: String },
     Resources { top: f32 },
@@ -546,7 +550,7 @@ impl PlanetDialog {
             &view.logic.world,
             sector.preset.map(|id| &view.presets.all[id as usize]),
             self.required_loadouts.get(&sector.key),
-            |sector| view.sector_items(sector),
+            |sector| super::launch_loadout_dialog::launch_items(view.logic, sector),
             &view.logic.units,
         )
         .or_else(|| {
@@ -1192,32 +1196,33 @@ impl PlanetDialog {
             h,
         )
     }
-    fn selection_lines(&self, sector: &Sector, view: &CampaignView<'_>) -> Vec<String> {
+    fn selection_lines(&self, sector: &Sector, view: &CampaignView<'_>) -> Vec<SelectionLine> {
+        use SelectionLine::{Requirement, Text};
         let mut lines = Vec::new();
         let planet = &view.planets.all[sector.planet as usize];
         let preset = sector.preset.map(|id| &view.presets.all[id as usize]);
         if self.is_locked(sector, view) {
-            lines.push(view.bundle.resolve("@complete").into());
+            lines.push(Text(view.bundle.resolve("@complete").into()));
             let node = preset.unwrap().tech_node.as_ref().unwrap();
             let count = node.borrow().objectives.len();
             for index in 0..count {
                 let objective = node.borrow().objectives[index].clone();
                 if !objective.complete(view) {
-                    lines.push(format!("> {}", objective.display(view)));
+                    lines.push(Requirement(objective));
                 }
             }
         } else if !sector.has_base(&view.logic.state) {
-            lines.push(format!(
+            lines.push(Text(format!(
                 "{} {}",
                 view.bundle.resolve("@sectors.threat"),
                 sector.display_threat(preset, |key| view
                     .bundle
                     .resolve(&format!("@{key}"))
                     .to_owned())
-            ));
+            )));
         }
         if sector.is_attacked(&view.logic.state, view.logic.network_client) {
-            lines.push(view.bundle.resolve("@sectors.underattack").into());
+            lines.push(Text(view.bundle.resolve("@sectors.underattack").into()));
         } else if sector.has_base(&view.logic.state)
             && planet.campaign_rules.sector_invasion
             && sector.near().iter().any(|key| {
@@ -1227,11 +1232,11 @@ impl PlanetDialog {
                     && preset.is_none_or(|preset| !preset.require_unlock)
             })
         {
-            lines.push(view.bundle.resolve("@sectors.vulnerable").into());
+            lines.push(Text(view.bundle.resolve("@sectors.vulnerable").into()));
         } else if !sector.has_base(&view.logic.state)
             && sector.has_enemy_base(&view.logic.state, preset)
         {
-            lines.push(view.bundle.resolve("@sectors.enemybase").into());
+            lines.push(Text(view.bundle.resolve("@sectors.enemybase").into()));
         }
         lines
     }
@@ -1936,19 +1941,27 @@ impl PlanetDialog {
             }
             drop(info);
             let lines = self.selection_lines(sector, view);
-            for (index, label) in lines.iter().enumerate() {
-                list.color = WHITE;
-                list.text(
-                    label,
-                    [
-                        p.x + p.width / 2.0,
-                        p.y + p.height - (66.0 + index as f32 * 28.0) * self.scale,
-                    ],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Default,
-                );
+            for (index, line) in lines.iter().enumerate() {
+                let x = p.x + p.width / 2.0;
+                let y = p.y + p.height - (66.0 + index as f32 * 28.0) * self.scale;
+                match line {
+                    SelectionLine::Text(label) => {
+                        list.color = WHITE;
+                        list.text(label, [x, y], self.scale, 0.0, align::CENTER, FontKind::Default);
+                    }
+                    SelectionLine::Requirement(objective) => {
+                        let label = format!("> {}", objective.display(view, content_icons));
+                        let width = metrics.width(&label, FontKind::Default, self.scale);
+                        let left = x - (width + 27.0 * self.scale) / 2.0;
+                        list.color = rgba(0xbfbfbfff);
+                        list.text(label, [left, y], self.scale, 0.0, align::LEFT, FontKind::Default);
+                        list.color = rgba(0xff341cff);
+                        crate::ui::icon_draw::centered(
+                            list, icon_code("cancel").unwrap(), [left + width + 15.0 * self.scale, y],
+                        );
+                        list.color = WHITE;
+                    }
+                }
             }
             if sector.has_save() && !sector.info.borrow().resources.is_empty() {
                 let y = p.y + p.height - (68.0 + lines.len() as f32 * 28.0) * self.scale;

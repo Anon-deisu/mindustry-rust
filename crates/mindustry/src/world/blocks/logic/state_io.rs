@@ -81,13 +81,7 @@ impl LogicRuntime {
                                 &rules.borrow(),
                                 &self.globals,
                                 content,
-                                &|kind, id| content(kind, id).and_then(|id| match kind {
-                                    ContentType::Block => Some(world.block_ref(id)),
-                                    ContentType::Weather => Some(self.registry.weather_reference(id)),
-                                    ContentType::Unit => Some(self.registry.unit_reference(id)),
-                                    ContentType::Team => world.team_entries.current(id),
-                                    _ => None,
-                                }),
+                                &self.registry,
                                 &|id| units.unit_ref(id),
                             );
                             self.states.insert(id, state);
@@ -105,13 +99,7 @@ impl LogicRuntime {
                                 &rules.borrow(),
                                 &self.globals,
                                 content,
-                                &|kind, id| content(kind, id).and_then(|id| match kind {
-                                    ContentType::Block => Some(world.block_ref(id)),
-                                    ContentType::Weather => Some(self.registry.weather_reference(id)),
-                                    ContentType::Unit => Some(self.registry.unit_reference(id)),
-                                    ContentType::Team => world.team_entries.current(id),
-                                    _ => None,
-                                }),
+                                &self.registry,
                                 &|id| units.unit_ref(id),
                             )
                         }
@@ -194,9 +182,21 @@ impl LogicState {
         rules: &Rules,
         globals: &GlobalVars,
         content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
-        reference: &impl Fn(ContentType, ContentId) -> Option<crate::ctype::ContentRef>,
+        registry: &crate::content::ContentRegistry,
         unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> Result<(), AssembleError> {
+        let processor = matches!(self, Self::Processor(_));
+        let reference = |kind, id| content(kind, id).and_then(|id| match kind {
+            // WaitI reads a non-null content variable as one second after resuming.
+            ContentType::Item if processor => Some(registry.item_reference(id)),
+            ContentType::Liquid if processor => Some(registry.liquid_reference(id)),
+            ContentType::Status if processor => Some(registry.status_reference(id)),
+            ContentType::Block => Some(world.block_ref(id)),
+            ContentType::Weather => Some(registry.weather_reference(id)),
+            ContentType::Unit => Some(registry.unit_reference(id)),
+            ContentType::Team => world.team_entries.current(id),
+            _ => None,
+        });
         match (self, definition) {
             (Self::Processor(state), LogicDefinition::Processor(definition)) => state.finish_read(
                 definition,
@@ -205,13 +205,13 @@ impl LogicState {
                 rules,
                 globals,
                 content,
-                reference,
+                &reference,
                 unit_exists,
             ),
             (Self::Memory(state), LogicDefinition::Memory(_)) => {
                 state.finish_read(
                     content,
-                    reference,
+                    &reference,
                     &|position| world.build_at(position).map(Building::object_ref),
                     unit_exists,
                 );

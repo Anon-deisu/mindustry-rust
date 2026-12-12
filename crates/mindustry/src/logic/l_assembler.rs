@@ -3,7 +3,7 @@ use super::{
     ConditionOp, GlobalVars, LInstruction, LParser, LStatement, LVar, LogicObject, LogicOp,
     ParseError, VarRef,
 };
-use crate::arc::{graphics::Color, math::Rand};
+use crate::arc::{graphics::Color, math::Rand, util::strings};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -171,14 +171,8 @@ impl LAssembler {
         let code_units: Vec<u16> = symbol.encode_utf16().collect();
         if symbol.starts_with('%') && matches!(code_units.len(), 7 | 9) {
             let part = |offset: usize| {
-                let digits = &code_units[offset..offset + 2];
-                match (
-                    char::from_u32(digits[0] as u32).and_then(|c| c.to_digit(16)),
-                    char::from_u32(digits[1] as u32).and_then(|c| c.to_digit(16)),
-                ) {
-                    (Some(a), Some(b)) => a * 16 + b,
-                    _ => 0,
-                }
+                let digits = String::from_utf16_lossy(&code_units[offset..offset + 2]);
+                strings::parse_int_radix(&digits, 16, 0) as u32
             };
             return Color::rgba8888(
                 part(1) << 24
@@ -518,12 +512,12 @@ pub fn parse_hex_or_bin(negative: bool, symbol: &str, binary: bool, offset: usiz
     }
     let digits = symbol[offset..].trim_start_matches('0');
     let shift = if binary { 1 } else { 4 };
-    if digits.len() > 64 / shift {
+    if digits.encode_utf16().count() > 64 / shift {
         return f64::NAN;
     }
     let mut acc = 0i64;
-    for c in digits.chars() {
-        let Some(digit) = c.to_digit(1 << shift) else {
+    for unit in digits.encode_utf16() {
+        let Some(digit) = strings::character_digit(unit, 1 << shift) else {
             return f64::NAN;
         };
         acc = acc.wrapping_shl(shift as u32) | digit as i64;
@@ -553,12 +547,7 @@ pub fn unescape(value: &str) -> Vec<u16> {
                     continue;
                 }
                 117 if i + 5 < chars.len() => {
-                    let mut code = 0;
-                    for &digit in &chars[i + 2..i + 6] {
-                        code = code << 4
-                            | char::from_u32(digit as u32).unwrap().to_digit(16).unwrap() as u16;
-                    }
-                    out.push(code);
+                    out.push(super::l_parser::unicode_escape(&chars[i + 2..i + 6]).unwrap());
                     i += 6;
                     continue;
                 }
@@ -699,7 +688,7 @@ fn parse_long(chars: &[u16]) -> Option<i64> {
     let mut result = 0i64;
     let multmin = limit / 10;
     for &c in &chars[index..] {
-        let digit = char::from_u32(c as u32)?.to_digit(10)? as i64;
+        let digit = strings::character_digit(c, 10)? as i64;
         if result < multmin {
             return None;
         }

@@ -796,7 +796,9 @@ impl LExecutor {
                 host.radar(&mut instruction.borrow_mut(), bound.as_ref(), self.access());
             }
             LInstruction::SetRate { amount } => {
-                if let Some(rate) = host.instruction_rate(amount.borrow().numi(), self.access()) {
+                // In "setrate @ipt" the operand and destination are the same LVar.
+                let amount = amount.borrow().numi();
+                if let Some(rate) = host.instruction_rate(amount, self.access()) {
                     self.ipt.borrow_mut().numval = rate as f64;
                     self.rate_change = Some(rate);
                 }

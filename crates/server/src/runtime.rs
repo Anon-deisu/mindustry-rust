@@ -452,6 +452,15 @@ impl ServerRuntime {
                     messages.push(format!("Connection {connection} exceeded packetSpamLimit; blacklisted addresses: {}", addresses.join(", ")));
                 }
                 NetEvent::Disconnected { connection, .. } => {
+                    // NetServer.onDisconnect fires PlayerLeave before removal, even while paused.
+                    let leaving = {
+                        let session = self.network.connections.get(&connection).unwrap();
+                        session.player.filter(|_| session.has_connected && !session.has_disconnected)
+                    };
+                    if let Some(id) = leaving {
+                        let player = self.logic.players.player(id).reference.clone();
+                        self.fire_round_event(&mut mindustry::game::event_type::PlayerLeave::new(player))?;
+                    }
                     self.with_runtime_services(|logic, services| {
                         mindustry::core::net_server::NetServer::disconnected(logic, services, connection)
                     })?;
@@ -958,10 +967,32 @@ impl ServerRuntime {
             )
         })
     }
+    pub fn fire_round_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
+        self.with_runtime_services(|logic, services| {
+            mindustry::core::runtime_context::UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                detached_turrets: Vec::new(),
+                weather: &mut logic.weather,
+                state: &mut logic.state,
+                paths: &mut logic.pathfinder,
+                fog: &mut logic.fog,
+                players: &mut logic.players,
+                effects: &mut logic.effects,
+                spawner: &mut logic.spawner,
+                unit_physics: &mut logic.physics,
+                services,
+            }.fire_event(
+                &mut logic.world, &mut logic.units, &mut logic.combat, event, None, None,
+            )
+        })
+    }
+    pub fn reset_game(&mut self) -> io::Result<()> {
+        self.with_save_runtime(false, |runtime| runtime.reset_game())
+    }
     pub fn reload_map(&mut self, map: Map, mode: Gamemode) -> io::Result<()> {
         let mut reloader = mindustry::net::world_reloader::WorldReloader::new();
         if reloader.begin_pre_reset(&mut self.network, &mut self.logic)? {
-            self.with_save_runtime(false, |runtime| runtime.reset_game())?;
+            self.reset_game()?;
             reloader.begin_post_reset(&mut self.network)?;
         }
         self.load_map(map, mode)?;

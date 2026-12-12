@@ -123,10 +123,7 @@ fn ambient_volume(world: &World, building: &Building, payload: Option<&BuildingO
             }
             ProductionBlock::BurstDrill(config) => {
                 let ProductionState::BurstDrill { progress, dominant_item, .. } = production_state(world, building, payload) else { unreachable!() };
-                let fraction = match dominant_item {
-                    Some(item) => (*progress / config.drill.get_drill_time(item, world.items.resolve(item).hardness)).clamp(0.0, 1.0),
-                    None => 0.0,
-                };
+                let fraction = config.progress(*progress, dominant_item.as_ref());
                 let size = world.resolve_block(&building.block).size;
                 return building.efficiency * (size * size) as f32 / 4.0
                     * crate::arc::math::Mathf::pow(fraction, 4.0);

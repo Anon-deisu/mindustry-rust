@@ -10,20 +10,36 @@ use crate::{
         settings::{SettingValue, Settings},
     },
     content::{ContentRegistry, Loadouts},
+    core::Logic,
     ctype::ContentRef,
     game::{Schematic, SchematicHandle, SchematicsLibrary, Universe},
     graphics::{
         draw::{DrawList, FontKind, align},
         schematic_renderer::SchematicRenderer,
     },
-    type_::{ItemSeq, ItemStackSeqRef, SectorId},
+    type_::{ItemSeq, ItemStackSeqRef, Sector, SectorId},
     ui::{
         Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
     },
-    world::meta::BlockFlag,
+    world::{BuildingRef, meta::BlockFlag},
 };
 use std::{io, rc::Rc};
+
+/// Sector.items and Sector.addItems use the current sector's rules.defaultTeam core.
+pub fn launch_core<'a>(logic: &'a Logic, sector: &Sector) -> Option<&'a BuildingRef> {
+    if !sector.is_being_played(&logic.state, logic.network_client) {
+        return None;
+    }
+    logic.state.teams.player_cores(&logic.state.rules.borrow()).first()
+}
+
+pub(super) fn launch_items(logic: &Logic, sector: &Sector) -> ItemSeq {
+    let storage = launch_core(logic, sector).and_then(|core| {
+        logic.world.resolve_building_ref(&logic.units, core, None).items.as_ref()
+    });
+    sector.items(&logic.state, logic.network_client, &logic.world.items, storage)
+}
 
 pub struct LaunchLoadoutServices<'a> {
     pub universe: &'a mut Universe,
@@ -182,7 +198,7 @@ impl LaunchLoadoutDialog {
         self.loadout.shown = false;
         let source = &*view.sector(from);
         let planet = &view.planets.all[from.planet as usize];
-        self.available = view.sector_items(source);
+        self.available = launch_items(view.logic, source);
         let mut resources = services
             .universe
             .get_launch_resources(services.settings, &view.logic.world.items)

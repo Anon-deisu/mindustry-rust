@@ -10,6 +10,10 @@ pub struct GenericCrafter {
     pub drawer: crate::world::draw::Drawer,
     pub output_item: Option<ItemStackRef>,
     pub output_items: ItemStackArrayRef,
+    // An explicitly separate outputLiquid only when both fields were supplied.
+    // Otherwise the initialized singular field refers to the first array slot.
+    pub(crate) output_liquid: Option<LiquidStack>,
+    pub(crate) liquid_array_from_single: bool,
     pub output_liquids: Option<Vec<LiquidStack>>,
     pub liquid_output_directions: Vec<i32>,
     pub dump_extra_liquid: bool,
@@ -37,6 +41,8 @@ impl GenericCrafter {
             drawer: crate::world::draw::Drawer::default(),
             output_item: None,
             output_items: ItemStackArrayRef::null(),
+            output_liquid: None,
+            liquid_array_from_single: false,
             output_liquids: None,
             liquid_output_directions: vec![-1],
             dump_extra_liquid: true,
@@ -65,8 +71,14 @@ impl GenericCrafter {
                 self.output_items = ItemStackArrayRef::from_stacks(vec![stack.clone()]);
             }
         }
+        if output_liquid.is_some() {
+            self.output_liquid = output_liquid;
+        }
         if self.output_liquids.is_none() {
-            self.output_liquids = output_liquid.map(|s| vec![s]);
+            if let Some(stack) = self.output_liquid.take() {
+                self.output_liquids = Some(vec![stack]);
+                self.liquid_array_from_single = true;
+            }
         }
         if !self.output_items.is_null() {
             definition.has_items = true;
@@ -75,6 +87,10 @@ impl GenericCrafter {
             definition.has_liquids = true;
         }
         definition.outputs_liquid = self.output_liquids.is_some();
+    }
+
+    pub fn output_liquid(&self) -> Option<&LiquidStack> {
+        self.output_liquid.as_ref().or_else(|| self.output_liquids.as_deref()?.first())
     }
 
     pub fn outputs_items(&self) -> bool {
