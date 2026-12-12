@@ -65,15 +65,23 @@ pub fn show_hud_content_toast_event(
     let owner = context.actions.announcements.as_ref().unwrap().clone();
     let source = context.actions.announcement_text.unwrap();
     let task = HudToastTask::with_content_icon(
-        owner.clone(), content_icon(context, &content), size,
+        owner, content_icon(context, &content), size,
         source.bundle.get(bundle_key).unwrap().to_owned(),
     );
-    match owner.schedule_notification() {
+    schedule_hud_toast_event(context, task)
+}
+
+/// Reserve the shared HudFragment slot while the source event is being dispatched.
+pub fn schedule_hud_toast_event(
+    context: &mut SimulationEventContext<'_>, task: HudToastTask,
+) -> io::Result<()> {
+    match task.owner.schedule_notification() {
         ToastSchedule::Immediate => {
             notify_sound(context);
-            task.show(source);
+            task.show(context.actions.announcement_text.unwrap());
         }
         ToastSchedule::Delayed { delay_ticks } => {
+            let owner = task.owner.clone();
             let timer = context.world.wall_timers.instance()?;
             let task = context.world.wall_timers.task(ApplicationTask::HudToast(task));
             timer.schedule_task(task, delay_ticks / 60.0, 0.0, 0).map_err(io::Error::other)?;

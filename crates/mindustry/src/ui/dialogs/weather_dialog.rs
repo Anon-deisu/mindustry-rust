@@ -221,13 +221,18 @@ impl WeatherDialog {
         }
         None
     }
-    fn edit(&mut self, entries: &mut [WeatherEntry]) {
+    fn minutes(text: &str) -> Option<f32> {
+        let value = crate::arc::util::strings::parse_float(text, f32::NEG_INFINITY);
+        (value >= 0.0).then_some(value)
+    }
+    // Elem.newField only calls the setter for a valid text change.
+    fn commit(&self, entries: &mut [WeatherEntry]) -> bool {
         let (index, field) = self.focused.unwrap();
-        let value = crate::arc::util::strings::parse_float(
-            &self.buffers[&(index, field)],
-            f32::NEG_INFINITY,
-        );
+        let Some(value) = Self::minutes(&self.buffers[&(index, field)]) else {
+            return false;
+        };
         field.set(&mut entries[index], value);
+        true
     }
     pub fn input(
         &mut self,
@@ -289,17 +294,17 @@ impl WeatherDialog {
                 }
             }
             UiInput::Text(text) if self.focused.is_some() => {
-                self.buffers
-                    .get_mut(&self.focused.unwrap())
-                    .unwrap()
-                    .extend(text.chars().filter(|c| !c.is_control()));
-                self.edit(entries);
-                return true;
+                let key = self.focused.unwrap();
+                let mut changed = false;
+                for c in text.chars().filter(|c| !c.is_control()) {
+                    self.buffers.get_mut(&key).unwrap().push(c);
+                    changed |= self.commit(entries);
+                }
+                return changed;
             }
             UiInput::KeyBackspace if self.focused.is_some() => {
-                self.buffers.get_mut(&self.focused.unwrap()).unwrap().pop();
-                self.edit(entries);
-                return true;
+                let removed = self.buffers.get_mut(&self.focused.unwrap()).unwrap().pop();
+                return removed.is_some() && self.commit(entries);
             }
             UiInput::Scroll { amount } if !self.adding => {
                 let height = entries.len().div_ceil(self.columns()) as f32 * 198.0 * self.scale;
@@ -384,7 +389,7 @@ impl WeatherDialog {
             for field in Field::ALL {
                 let b = self.field(index, field);
                 let text = &self.buffers[&(index, field)];
-                let valid = crate::arc::util::strings::parse_float(text, f32::NEG_INFINITY) >= 0.0;
+                let valid = Self::minutes(text).is_some();
                 styles
                     .get("defaultField")
                     .drawable(if entry.always {

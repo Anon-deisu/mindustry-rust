@@ -3,6 +3,7 @@ use crate::{
     ContentId,
     arc::{
         events::EventListener, graphics::Color, settings::Settings,
+        scene::ui::scroll_pane::ScrollPane,
         structs::{JavaHash, ObjectMap},
     },
     content::{
@@ -392,6 +393,7 @@ enum Hit {
 }
 struct ViewNode {
     id: TechNodeId,
+    parent: Option<usize>,
     visible: bool,
     x: f32,
     y: f32,
@@ -417,7 +419,8 @@ pub struct ResearchDialog {
     scale: f32,
     pointer: [f32; 2],
     pressed: Option<Hit>,
-    dragging: bool,
+    drag_origin: Option<[f32; 2]>,
+    root_pane: ScrollPane,
     moved: bool,
     measured_description: Option<(TechNodeId, f32)>,
     measured_info_width: Option<(TechNodeId, f32)>,
@@ -449,7 +452,8 @@ impl Default for ResearchDialog {
             scale: 1.0,
             pointer: [0.0; 2],
             pressed: None,
-            dragging: false,
+            drag_origin: None,
+            root_pane: ScrollPane::default(),
             moved: false,
             measured_description: None,
             measured_info_width: None,
@@ -486,6 +490,9 @@ impl ResearchDialog {
     pub fn update(&mut self, delta_seconds: f32) {
         if self.shown {
             self.item_display.update(delta_seconds);
+            if self.select_tree {
+                self.root_pane.act(delta_seconds);
+            }
             if let Some((_, _, age)) = &mut self.requirement_shine {
                 *age += delta_seconds;
             }
@@ -513,6 +520,9 @@ impl ResearchDialog {
         let root = self.preferred_root.or(self.last_node).unwrap_or(view.tree.roots[0]);
         self.shown = true;
         self.select_tree = false;
+        self.drag_origin = None;
+        self.pressed = None;
+        self.moved = false;
         self.hover_node = None;
         self.reveal_mobile_info = None;
         // shown() switches trees without resetting View pan/scale; only selector clicks reset them.
@@ -555,11 +565,17 @@ impl ResearchDialog {
             view: &CampaignView<'_>,
             id: TechNodeId,
             parent: Option<usize>,
-            visible: bool,
+            parent_unlocked: bool,
         ) -> usize {
-            let layout_id = tree.add(TreeNode::new(60.0, 60.0));
+            let size = 60.0 * dialog.scale;
+            let layout_id = tree.add(TreeNode::new(size, size));
+            // checkNodes first exposes the children of an unlocked node, then
+            // exposes an already researched child if its parent is visible.
+            let unlocked = view.node_unlocked(id);
+            let visible = parent.is_none_or(|p| dialog.nodes[p].visible && (parent_unlocked || unlocked));
             dialog.nodes.push(ViewNode {
                 id,
+                parent,
                 visible,
                 x: 0.0,
                 y: 0.0,
@@ -576,7 +592,7 @@ impl ResearchDialog {
                     view,
                     child,
                     Some(layout_id),
-                    visible && view.node_unlocked(id),
+                    unlocked,
                 );
             }
             layout_id
@@ -609,51 +625,62 @@ impl ResearchDialog {
             }
         }
         let (mut min_x, mut min_y, mut max_x, mut max_y) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+        let half_size = 30.0 * self.scale;
         for (node, layout) in self.nodes.iter_mut().zip(&tree.nodes) {
             node.x = layout.x;
             node.y = layout.y;
             if node.visible {
-                min_x = min_x.min(node.x - 30.0);
-                min_y = min_y.min(node.y - 30.0);
-                max_x = max_x.max(node.x + 30.0);
-                max_y = max_y.max(node.y + 30.0);
+                min_x = min_x.min(node.x - half_size);
+                min_y = min_y.min(node.y - half_size);
+                max_x = max_x.max(node.x + half_size);
+                max_y = max_y.max(node.y + half_size);
             }
         }
-        self.bounds = Bounds::new(min_x, min_y + 90.0, max_x - min_x, max_y - min_y);
+        self.bounds = Bounds::new(min_x, min_y + 90.0 * self.scale, max_x - min_x, max_y - min_y);
         self.clamp();
     }
+    // Dialog pads cont, buttons and their children by 3. ResearchDialog moves
+    // its title into the stack, leaving only the footer outside the zoomed View.
+    fn view_bounds(&self) -> Bounds {
+        let pad = 6.0 * self.scale;
+        let bottom = (8.0 + 64.0) * self.scale + 3.0 * pad;
+        Bounds::new(pad, bottom, self.viewport[0] - 2.0 * pad, self.viewport[1] - pad - bottom)
+    }
     fn clamp(&mut self) {
-        let s = self.scale;
-        self.pan[0] = self.pan[0].clamp(
-            -self.bounds.width - self.bounds.x + 60.0 - self.viewport[0] / (2.0 * s),
-            self.viewport[0] / (2.0 * s) - 60.0 - self.bounds.x,
-        );
-        self.pan[1] = self.pan[1].clamp(
-            -self.bounds.height - self.bounds.y + 60.0 - self.viewport[1] / (2.0 * s),
-            self.viewport[1] / (2.0 * s) - 60.0 - self.bounds.y,
-        );
+        let view = self.view_bounds();
+        let pad = 60.0 * self.scale;
+        let x = self.bounds.x + view.width / 2.0;
+        let y = self.bounds.y + view.height / 2.0;
+        self.pan[0] = (self.pan[0] + x).clamp(pad - self.bounds.width, self.viewport[0] - pad) - x;
+        self.pan[1] = (self.pan[1] + y).clamp(pad - self.bounds.height, self.viewport[1] - pad) - y;
+    }
+    fn node_center(&self, node: &ViewNode) -> [f32; 2] {
+        let view = self.view_bounds();
+        [
+            view.x + view.width / 2.0 + (node.x + self.pan[0]) * self.zoom,
+            view.y + view.height / 2.0 + (node.y + self.pan[1]) * self.zoom,
+        ]
     }
     fn node_bounds(&self, node: &ViewNode) -> Bounds {
-        let s = self.scale * self.zoom;
-        Bounds::new(
-            self.viewport[0] / 2.0 + (node.x + self.pan[0] - 30.0) * s,
-            self.viewport[1] / 2.0 + (node.y + self.pan[1] - 30.0) * s,
-            60.0 * s,
-            60.0 * s,
-        )
+        let [x, y] = self.node_center(node);
+        let size = 60.0 * self.scale * self.zoom;
+        let offset = (self.viewport[1] % 2.0) / 2.0 * self.zoom;
+        Bounds::new(x - size / 2.0, y - size / 2.0 + offset, size, size)
     }
     fn footer(&self, right: bool) -> Bounds {
+        let s = self.scale;
+        let left = if right { 3.0 } else { -213.0 };
         Bounds::new(
-            self.viewport[0] / 2.0 + if right { 0.0 } else { -210.0 * self.scale },
-            8.0 * self.scale,
-            210.0 * self.scale,
-            64.0 * self.scale,
+            self.viewport[0] / 2.0 + left * s,
+            14.0 * s,
+            210.0 * s,
+            64.0 * s,
         )
     }
     fn title(&self) -> Bounds {
         Bounds::new(
             self.viewport[0] / 2.0 - 150.0 * self.scale,
-            self.viewport[1] - 60.0 * self.scale,
+            self.viewport[1] - 66.0 * self.scale,
             300.0 * self.scale,
             60.0 * self.scale,
         )
@@ -699,12 +726,27 @@ impl ResearchDialog {
         }
         target
     }
-    fn root_row(&self, index: usize) -> Bounds {
+    fn selector_back(&self) -> Bounds {
+        let s = self.scale;
+        Bounds::new(self.viewport[0] / 2.0 - 105.0 * s, 6.0 * s, 210.0 * s, 64.0 * s)
+    }
+    fn root_list(&self, count: usize) -> Bounds {
+        let s = self.scale;
+        let back = self.selector_back();
+        let bottom = back.y + back.height + 12.0 * s;
+        let height = (count as f32 * 60.0 * s).min(self.viewport[1] - 2.0 * bottom);
         Bounds::new(
-            self.viewport[0] / 2.0 - 150.0 * self.scale,
-            self.viewport[1] / 2.0 + 120.0 * self.scale - (index + 1) as f32 * 60.0 * self.scale,
-            300.0 * self.scale,
-            60.0 * self.scale,
+            self.viewport[0] / 2.0 - 150.0 * s,
+            (self.viewport[1] - height) / 2.0,
+            300.0 * s,
+            height,
+        )
+    }
+    fn root_row(&self, pane: Bounds, index: usize) -> Bounds {
+        let height = 60.0 * self.scale;
+        Bounds::new(
+            pane.x, pane.y + pane.height - (index + 1) as f32 * height + self.root_pane.visual_scroll(1),
+            pane.width, height,
         )
     }
     fn info_bounds(&self, view: &CampaignView<'_>, id: TechNodeId) -> Bounds {
@@ -780,14 +822,17 @@ impl ResearchDialog {
     fn hit(&self, view: &CampaignView<'_>) -> Option<Hit> {
         let [x, y] = self.pointer;
         if self.select_tree {
-            if self.footer(false).contains(x, y) {
+            if self.selector_back().contains(x, y) {
                 return Some(Hit::Back);
             }
-            return self
-                .roots(view)
-                .iter()
+            let roots = self.roots(view);
+            let pane = self.root_list(roots.len());
+            if !pane.contains(x, y) {
+                return None;
+            }
+            return roots.iter()
                 .enumerate()
-                .find(|(i, _)| self.root_row(*i).contains(x, y))
+                .find(|(i, _)| self.root_row(pane, *i).contains(x, y))
                 .map(|(_, id)| Hit::Root(*id));
         }
         if self.footer(false).contains(x, y) {
@@ -824,6 +869,22 @@ impl ResearchDialog {
             .find(|node| node.visible && self.node_bounds(node).contains(x, y))
             .map(|node| Hit::Node(node.id))
     }
+    fn update_hover(&mut self, view: &CampaignView<'_>) {
+        if self.mobile || self.drag_origin.is_some() || self.select_tree {
+            return;
+        }
+        let previous = self.hover_node;
+        let [x, y] = self.pointer;
+        match self.hit(view) {
+            Some(Hit::Node(id)) => self.hover_node = Some(id),
+            Some(Hit::Info(_)) => {}
+            None if previous.is_some_and(|id| self.info_bounds(view, id).contains(x, y)) => {}
+            _ => self.hover_node = None,
+        }
+        if self.hover_node != previous {
+            self.requirement_shine = None;
+        }
+    }
     /// The tree selector is a separate child dialog with its own keyboard focus.
     pub fn close_from_binding(&mut self) -> Option<ResearchCommand> {
         if self.select_tree { return None; }
@@ -843,26 +904,16 @@ impl ResearchDialog {
             UiInput::PointerMoved { x, y } => {
                 let delta = [x - self.pointer[0], y - self.pointer[1]];
                 self.pointer = [x, y];
-                if self.dragging {
-                    self.pan[0] += delta[0] / (self.scale * self.zoom);
-                    self.pan[1] += delta[1] / (self.scale * self.zoom);
-                    self.moved |= delta[0].abs() + delta[1].abs() > 2.0;
-                    self.clamp();
-                }
-                if !self.mobile && !self.dragging && !self.select_tree {
-                    let previous = self.hover_node;
-                    match self.hit(view) {
-                        Some(Hit::Node(id)) => self.hover_node = Some(id),
-                        Some(Hit::Items | Hit::ItemPane) => self.hover_node = None,
-                        _ if self
-                            .hover_node
-                            .is_some_and(|id| self.info_bounds(view, id).contains(x, y)) => {}
-                        _ => self.hover_node = None,
-                    }
-                    if self.hover_node != previous {
-                        self.requirement_shine = None;
+                if let Some(origin) = self.drag_origin {
+                    // ElementGestureListener uses a 20-pixel half tap square, not per-event speed.
+                    self.moved |= (x - origin[0]).abs() >= 20.0 || (y - origin[1]).abs() >= 20.0;
+                    if self.moved {
+                        self.pan[0] += delta[0] / self.zoom;
+                        self.pan[1] += delta[1] / self.zoom;
+                        self.clamp();
                     }
                 }
+                self.update_hover(view);
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit(view);
@@ -873,12 +924,16 @@ impl ResearchDialog {
                 {
                     self.hover_node = None;
                 }
-                self.dragging =
-                    self.pressed.is_none() || matches!(self.pressed, Some(Hit::Node(_)));
+                self.drag_origin = (!self.select_tree
+                    && (self.pressed.is_none() || matches!(self.pressed, Some(Hit::Node(_)))))
+                    .then_some(self.pointer);
                 self.moved = false;
             }
             UiInput::PointerUp => {
-                self.dragging = false;
+                self.drag_origin = None;
+                if self.moved {
+                    self.update_hover(view);
+                }
                 let hit = self.hit(view);
                 if self.pressed.take() == hit && !self.moved {
                     match hit {
@@ -894,7 +949,11 @@ impl ResearchDialog {
                             self.shown = false;
                             return Some(ResearchCommand::Database);
                         }
-                        Some(Hit::RootSelect) => self.select_tree = true,
+                        Some(Hit::RootSelect) => {
+                            self.select_tree = true;
+                            self.hover_node = None;
+                            self.root_pane = ScrollPane::default();
+                        }
                         Some(Hit::Root(id)) => {
                             if self.last_node == Some(id) {
                                 return None;
@@ -930,11 +989,16 @@ impl ResearchDialog {
                 }
             }
             UiInput::Scroll { amount } => {
+                if self.select_tree {
+                    self.root_pane.wheel(0.0, amount);
+                    return None;
+                }
                 if self.hit(view) == Some(Hit::ItemPane) && self.item_display.scroll_rows(amount) {
                     return None;
                 }
                 self.zoom = (self.zoom - amount / 10.0 * self.zoom).clamp(0.25, 1.0);
                 self.clamp();
+                self.update_hover(view);
             }
             _ => {}
         }
@@ -1046,7 +1110,7 @@ impl ResearchDialog {
             let right = (info.x + info.width - self.viewport[0] / 2.0) / self.zoom
                 + self.viewport[0] / 2.0;
             if right > self.viewport[0] {
-                self.mobile_pans.push(((right - self.viewport[0]) / self.scale, 0.0));
+                self.mobile_pans.push((right - self.viewport[0], 0.0));
             }
         }
         styles.drawables["black9"].draw(
@@ -1055,29 +1119,20 @@ impl ResearchDialog {
             self.scale,
             1.0,
         );
-        for node in &self.nodes {
-            if !node.visible {
-                continue;
-            }
-            let from = self.node_bounds(node);
-            let a = [from.x + from.width / 2.0, from.y + from.height / 2.0];
-            for child in self
-                .nodes
-                .iter()
-                .filter(|child| child.visible && view.tree.get(child.id).parent == Some(node.id))
-            {
-                let to = self.node_bounds(child);
-                let b = [to.x + to.width / 2.0, to.y + to.height / 2.0];
-                list.color = if view.node_unlocked(node.id)
-                    && view.node_unlocked(child.id)
-                {
-                    rgba(0xffd37fff)
-                } else {
-                    rgba(0x454545ff)
-                };
-                list.stroke = 4.0 * self.scale * self.zoom;
+        // View.drawChildren sorts locked branches behind completed ones.
+        for completed in [false, true] {
+            list.color = if completed { rgba(0xffd37fff) } else { rgba(0x454545ff) };
+            list.stroke = 4.0 * self.scale * self.zoom;
+            for child in self.nodes.iter().filter(|child| child.visible) {
+                let Some(parent) = child.parent else { continue };
+                let node = &self.nodes[parent];
+                if (view.node_unlocked(node.id) && view.node_unlocked(child.id)) != completed {
+                    continue;
+                }
+                let a = self.node_center(node);
+                let b = self.node_center(child);
                 if ((node.y - child.y).abs() - (node.x - child.x).abs()).abs() <= 1.0
-                    && (node.x - child.x).abs() + (node.y - child.y).abs() <= 180.0
+                    && (node.x - child.x).abs() + (node.y - child.y).abs() <= 180.0 * self.scale
                 {
                     list.line(a, b);
                 } else {
@@ -1086,6 +1141,7 @@ impl ResearchDialog {
                 }
             }
         }
+        let over = self.hit(view);
         for node in &self.nodes {
             if !node.visible {
                 continue;
@@ -1096,7 +1152,9 @@ impl ResearchDialog {
             let selectable = view.node_selectable(node.id);
             list.color = WHITE;
             list.nine_patch(
-                if unlocked {
+                if over == Some(Hit::Node(node.id)) {
+                    "button-down"
+                } else if unlocked {
                     "button-over"
                 } else if !selectable {
                     "button-red"
@@ -1109,7 +1167,7 @@ impl ResearchDialog {
             list.color = if unlocked {
                 WHITE
             } else if selectable {
-                rgba(0x888888ff)
+                Color::GRAY
             } else {
                 rgba(0x454545ff)
             };
@@ -1180,17 +1238,7 @@ impl ResearchDialog {
                 .drawable("up")
                 .unwrap()
                 .draw(list, bounds, self.scale, 1.0);
-            let root = view.tree.get(self.last_node.unwrap());
-            let name = root.name.as_deref().unwrap();
-            list.color = rgba(0xffd37fff);
-            list.text(
-                view.bundle.resolve(&format!("@techtree.{name}")),
-                [self.viewport[0] / 2.0, bounds.y + bounds.height / 2.0],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
+            self.draw_root_label(list, view, self.last_node.unwrap(), bounds, true);
         }
         for (right, label) in [(false, "@back"), (true, "@database")] {
             let b = self.footer(right);
@@ -1357,7 +1405,37 @@ impl ResearchDialog {
             }
         }
     }
-    fn draw_tree_selector(&self, list: &mut DrawList, view: &CampaignView<'_>, styles: &Styles) {
+    fn draw_root_label(
+        &self,
+        list: &mut DrawList,
+        view: &CampaignView<'_>,
+        id: TechNodeId,
+        bounds: Bounds,
+        title: bool,
+    ) {
+        let node = view.tree.get(id);
+        let name = node.name.as_deref().unwrap();
+        let y = bounds.y + bounds.height / 2.0;
+        let size = 32.0 * self.scale;
+        let icon = Bounds::new(bounds.x + 12.0 * self.scale, y - size / 2.0, size, size);
+        if let Some(drawable) = &node.icon {
+            drawable.draw(list, icon, self.scale, 1.0);
+        } else {
+            let region = view.content(&node.content).ui_icon.as_ref().unwrap();
+            list.color = WHITE;
+            list.sprite(&region.name, icon.x + size / 2.0, y, size, size, 0.0);
+        }
+        list.color = if title { rgba(0xffd37fff) } else { WHITE };
+        list.text(
+            view.bundle.get(&format!("techtree.{name}")).unwrap_or(name),
+            [bounds.x + bounds.width / 2.0 + if title { 4.0 * self.scale } else { size / 2.0 }, y],
+            self.scale,
+            0.0,
+            align::CENTER,
+            FontKind::Default,
+        );
+    }
+    fn draw_tree_selector(&mut self, list: &mut DrawList, view: &CampaignView<'_>, styles: &Styles) {
         if self.select_tree {
             styles.drawables["black9"].draw(
                 list,
@@ -1374,30 +1452,28 @@ impl ResearchDialog {
                 align::CENTER,
                 FontKind::Default,
             );
-            for (i, id) in self.roots(view).iter().enumerate() {
-                let b = self.root_row(i);
-                let root = view.tree.get(*id);
-                styles
-                    .get("flatTogglet")
-                    .drawable(if Some(*id) == self.last_node {
-                        "checked"
-                    } else {
-                        "up"
-                    })
-                    .unwrap()
-                    .draw(list, b, self.scale, 1.0);
-                list.color = WHITE;
-                list.text(
-                    view.bundle
-                        .resolve(&format!("@techtree.{}", root.name.as_deref().unwrap())),
-                    [b.x + b.width / 2.0, b.y + b.height / 2.0],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Default,
-                );
+            let roots = self.roots(view);
+            let pane = self.root_list(roots.len());
+            let pad = 12.0 * self.scale;
+            list.nine_patch("button", [pane.x - pad, pane.y - pad, pane.width + 2.0 * pad, pane.height + 2.0 * pad], self.scale);
+            self.root_pane.layout(pane.width, pane.height, [pane.width, roots.len() as f32 * 60.0 * self.scale]);
+            list.push_clip(pane.rect());
+            for (i, &id) in roots.iter().enumerate() {
+                let b = self.root_row(pane, i);
+                let state = if self.pressed == Some(Hit::Root(id)) {
+                    "down"
+                } else if Some(id) == self.last_node {
+                    "checked"
+                } else if b.contains(self.pointer[0], self.pointer[1]) {
+                    "over"
+                } else {
+                    "up"
+                };
+                styles.get("flatTogglet").drawable(state).unwrap().draw(list, b, self.scale, 1.0);
+                self.draw_root_label(list, view, id, b, false);
             }
-            let back = self.footer(false);
+            list.pop_clip();
+            let back = self.selector_back();
             styles
                 .get("defaultt")
                 .drawable("up")

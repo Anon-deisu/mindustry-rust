@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/input/InputHandler.java:963-967,1104-1208.
-// Source: core/src/mindustry/input/DesktopInput.java:313-421,904-935.
+// Source: core/src/mindustry/input/DesktopInput.java:300-421,904-935.
 use super::{
     Binding, BindingValue, DesktopInput, InputHandler, InputState, Key, KeyBindings,
     command_selection_keyboard::update_keyboard_selection,
@@ -12,7 +12,7 @@ use crate::{
     TeamId,
     arc::{math::Vec2, settings::Settings},
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, UnitWorld, entity_pool::EntityHandle},
+    entities::{CombatWorld, UnitWorld, comp::Player, entity_pool::EntityHandle},
     game::{GameState, Rules, event_type::Trigger},
     graphics::Viewport,
     net::input_calls::{InputCall, call_input},
@@ -20,16 +20,42 @@ use crate::{
 use std::io;
 
 impl DesktopInput {
-    /// InputHandler.update validates the actual selected Buildings before the
-    /// desktop camera/command-mode phase. commandBuildings is an unordered Seq.
-    pub(crate) fn validate_command_buildings(
-        &mut self,
-        team: TeamId,
-        world: &World,
-        units: &UnitWorld,
-        rules: &Rules,
-    ) {
-        self.handler.validate_command_buildings(team, world, units, rules)
+    /// Resolve command mode once before the HUD polls the shared digit keys.
+    /// Selection and double-tap centering still use the camera after its update.
+    pub fn begin_command_selection(
+        &mut self, input: &InputState, bindings: &KeyBindings,
+        scene_has_field: bool, scene_has_dialog: bool, player: &Player,
+        world: &World, units: &UnitWorld, state: &GameState, settings: &Settings,
+        renderer_is_cutscene: bool,
+    ) -> bool {
+        self.handler.validate_command_buildings(player.team, world, units, &state.rules.borrow());
+        if !self.handler.command_mode {
+            self.handler.command_rect = false;
+        }
+        if let Some(reference) = &self.handler.spectating {
+            let unit = units.resolve_ref(world, reference, None);
+            if !unit.is_valid() || unit.team != player.team { self.handler.spectating = None; }
+        }
+        // InputHandler.update and DesktopInput.update each query the predicates.
+        if self.handler.locked(renderer_is_cutscene) { self.handler.block = None; }
+        let locked = self.handler.locked(renderer_is_cutscene);
+        let binding_key = |binding| match bindings.get(binding) {
+            BindingValue::Key(key) => Some(key), BindingValue::Axis(_, _) => None,
+        };
+        let boost_conflict = !player.dead(world, units)
+            && units.resolve_unit_type(player.unit(world, units).unwrap().type_ref()).can_boost
+            && binding_key(Binding::CommandMode) == binding_key(Binding::Boost);
+        if !locked && self.handler.block.is_none() && !scene_has_field && !scene_has_dialog && !boost_conflict {
+            if settings.get_bool("commandmodehold") {
+                self.handler.command_mode = input.down(bindings, Binding::CommandMode);
+            } else if input.tap(bindings, Binding::CommandMode) { self.handler.command_mode = !self.handler.command_mode; }
+        } else { self.handler.command_mode = false; }
+        // selectedUnits is the source's ordered Seq; retain preserves its order.
+        self.handler.command_units.borrow_mut().retain(|reference| {
+            let unit = units.resolve_ref(world, reference, None);
+            is_commandable_unit(unit) && unit.is_valid() && unit.team == player.team
+        });
+        locked
     }
 
     /// Uses the real camera bounds and the original shared selectedUnits Seq.
@@ -48,11 +74,6 @@ impl DesktopInput {
         camera: &mut Vec2,
         now_millis: i64,
     ) {
-        // selectedUnits is the source's ordered Seq; retain preserves its order.
-        self.handler.command_units.borrow_mut().retain(|reference| {
-            let unit = units.resolve_ref(world, reference, None);
-            is_commandable_unit(unit) && unit.is_valid() && unit.team == team
-        });
         if self.handler.command_mode && !scene_has_field && !scene_has_dialog {
             update_keyboard_selection(
                 self, input, bindings, world, units, state, settings, team,

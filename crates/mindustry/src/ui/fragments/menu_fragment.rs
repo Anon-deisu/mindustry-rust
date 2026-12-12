@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/ui/fragments/MenuFragment.java
 //! Menu definitions, layout, submenu actions, and input. Background world rendering belongs to MenuRenderer.
+use crate::arc::math::Interp;
 use crate::graphics::draw::{DrawList, FontKind, align};
 use crate::ui::{
     UiAction, UiInput,
@@ -76,6 +77,63 @@ impl Default for MenuPlatform {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SubmenuAction {
+    Idle,
+    FadeIn { from: f32, elapsed: f32 },
+    Opaque,
+    FadeOut(f32),
+    Clear,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MenuDialog {
+    Settings,
+    Custom,
+    EditorMaps,
+    Join,
+}
+
+// UI.loadSync installs linear 0.1 s actions. Dialog.hide keeps the actor in
+// the scene until the two subsequent removeListener and remove actions.
+#[derive(Clone, Copy)]
+enum DialogAction {
+    Transparent,
+    FadeIn(f32),
+    Shown,
+    FadeOut { from: f32, elapsed: f32 },
+    RemoveListener,
+    Remove,
+}
+
+impl DialogAction {
+    fn alpha(self) -> f32 {
+        match self {
+            Self::Transparent | Self::RemoveListener | Self::Remove => 0.0,
+            Self::FadeIn(elapsed) => elapsed / 0.1,
+            Self::Shown => 1.0,
+            Self::FadeOut { from, elapsed } => from * (1.0 - elapsed / 0.1),
+        }
+    }
+
+    fn hiding(self) -> bool {
+        matches!(self, Self::FadeOut { .. } | Self::RemoveListener | Self::Remove)
+    }
+
+    fn act(self, delta: f32) -> Option<Self> {
+        Some(match self {
+            Self::Transparent => Self::FadeIn(0.0),
+            Self::FadeIn(t) if t + delta >= 0.1 => Self::Shown,
+            Self::FadeIn(t) => Self::FadeIn(t + delta),
+            Self::Shown => Self::Shown,
+            Self::FadeOut { elapsed, .. } if elapsed + delta >= 0.1 => Self::RemoveListener,
+            Self::FadeOut { from, elapsed } => Self::FadeOut { from, elapsed: elapsed + delta },
+            Self::RemoveListener => Self::Remove,
+            Self::Remove => return None,
+        })
+    }
+}
+
 pub struct MenuFragment {
     pub desktop_buttons: Vec<MenuButton>,
     pub custom_buttons: Vec<MenuButton>,
@@ -95,9 +153,9 @@ pub struct MenuFragment {
     submenu: Vec<MenuButton>,
     submenu_top: f32,
     submenu_alpha: f32,
-    fade_start: f32,
-    fade_elapsed: f32,
-    fading_in: bool,
+    submenu_action: SubmenuAction,
+    dialog: Option<(MenuDialog, DialogAction)>,
+    covered: bool,
 }
 
 impl MenuFragment {
@@ -147,9 +205,9 @@ impl MenuFragment {
             submenu: Vec::new(),
             submenu_top: 0.0,
             submenu_alpha: 0.0,
-            fade_start: 0.0,
-            fade_elapsed: 0.0,
-            fading_in: false,
+            submenu_action: SubmenuAction::Idle,
+            dialog: None,
+            covered: false,
         }
     }
 
@@ -158,7 +216,10 @@ impl MenuFragment {
         self.height = height;
         self.scale = scale;
         self.current_menu = None;
+        self.pressed = None;
         self.submenu.clear();
+        self.submenu_alpha = 0.0;
+        self.submenu_action = SubmenuAction::Idle;
     }
 
     pub fn add_button(&mut self, button: MenuButton) {
@@ -274,45 +335,108 @@ impl MenuFragment {
         result
     }
 
-    pub fn update(&mut self, delta_seconds: f32) {
-        if self.submenu.is_empty() {
-            self.submenu_alpha = 0.0;
-            return;
+    // Scene re-hits the mouse every act, even when closing a dialog did not
+    // generate a pointer move. Never transfer its touch focus to a menu button.
+    pub(crate) fn sync_scene(&mut self, pointer: [f32; 2], covered: bool, root: Option<MenuDialog>) {
+        self.pointer = pointer;
+        self.covered = covered;
+        if let Some(root) = root {
+            if !self.dialog.is_some_and(|(id, action)| id == root && !action.hiding()) {
+                self.dialog = Some((root, DialogAction::Transparent));
+            }
+        } else if covered {
+            self.dialog = None;
+        } else if let Some((_, action)) = &mut self.dialog {
+            if !action.hiding() {
+                *action = DialogAction::FadeOut { from: action.alpha(), elapsed: 0.0 };
+            }
         }
-        self.fade_elapsed += delta_seconds;
-        let duration = if self.fading_in { 0.15 } else { 0.2 };
-        let progress = (self.fade_elapsed / duration).clamp(0.0, 1.0);
-        let fade = progress * progress * progress * (progress * (progress * 6.0 - 15.0) + 10.0);
-        let target = if self.fading_in { 1.0 } else { 0.0 };
-        self.submenu_alpha = self.fade_start + (target - self.fade_start) * fade;
-        if !self.fading_in && progress == 1.0 {
-            self.submenu.clear();
+        if self.covered || self.dialog.is_some() {
+            self.pressed = None;
+        }
+    }
+
+    pub(crate) fn draw_dialog(
+        &self, id: MenuDialog, shown: bool, list: &mut DrawList,
+        draw: impl FnOnce(&mut DrawList),
+    ) {
+        let motion = self.dialog.filter(|(target, _)| *target == id);
+        if shown || motion.is_some() {
+            let first = list.commands.len();
+            draw(list);
+            if let Some((_, action)) = motion {
+                let alpha = action.alpha();
+                if alpha != 1.0 {
+                    for command in &mut list.commands[first..] {
+                        command.color.a *= alpha;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn update(&mut self, delta_seconds: f32) {
+        self.dialog = self.dialog.and_then(|(id, action)| {
+            action.act(delta_seconds).map(|next| (id, next))
+        });
+        // Arc SequenceAction advances a single child per act. clearChildren
+        // follows the fade, not the click or the last alpha interpolation.
+        match self.submenu_action {
+            SubmenuAction::Idle => {}
+            SubmenuAction::FadeIn { from, elapsed } => {
+                let elapsed = elapsed + delta_seconds;
+                if elapsed >= 0.15 {
+                    self.submenu_alpha = 1.0;
+                    self.submenu_action = SubmenuAction::Idle;
+                } else {
+                    self.submenu_alpha = Interp::FADE.apply_range(from, 1.0, elapsed / 0.15);
+                    self.submenu_action = SubmenuAction::FadeIn { from, elapsed };
+                }
+            }
+            SubmenuAction::Opaque => {
+                self.submenu_alpha = 1.0;
+                self.submenu_action = SubmenuAction::FadeOut(0.0);
+            }
+            SubmenuAction::FadeOut(t) => {
+                let elapsed = t + delta_seconds;
+                if elapsed >= 0.2 {
+                    self.submenu_alpha = 0.0;
+                    self.submenu_action = SubmenuAction::Clear;
+                } else {
+                    self.submenu_alpha = 1.0 - Interp::FADE.apply(elapsed / 0.2);
+                    self.submenu_action = SubmenuAction::FadeOut(elapsed);
+                }
+            }
+            SubmenuAction::Clear => {
+                if self.submenu.iter().any(|b| Some(b.id) == self.pressed) {
+                    self.pressed = None;
+                }
+                self.submenu.clear();
+                self.submenu_action = SubmenuAction::Idle;
+            }
         }
     }
 
     fn fade_out(&mut self) {
         if !self.submenu.is_empty() {
-            self.fading_in = false;
-            self.fade_elapsed = 0.0;
-            self.submenu_alpha = 1.0;
-            self.fade_start = 1.0;
+            self.submenu_action = SubmenuAction::Opaque;
         }
     }
 
     pub fn input(&mut self, input: UiInput) -> Vec<UiAction> {
-        if !self.visible {
+        if !self.visible || self.covered || self.dialog.is_some() {
             return Vec::new();
         }
-        if let UiInput::PointerMoved { x, y } = input {
-            self.pointer = [x, y];
+        match input {
+            UiInput::PointerMoved { x, y } => {
+                self.pointer = [x, y];
+                return Vec::new();
+            }
+            UiInput::PointerDown | UiInput::PointerUp => {}
+            _ => return Vec::new(),
         }
-        if input == UiInput::KeyEscape {
-            self.current_menu = None;
-            self.fade_out();
-            return Vec::new();
-        }
-        let hit = self.layout().into_iter().find(|(_, bounds, submenu)| {
-            (!submenu || self.fading_in) && bounds.contains(self.pointer[0], self.pointer[1])
+        let hit = self.layout().into_iter().find(|(_, bounds, _)| {
+            bounds.contains(self.pointer[0], self.pointer[1])
         });
         match input {
             UiInput::PointerDown => {
@@ -345,9 +469,10 @@ impl MenuFragment {
                         self.current_menu = Some(button.id);
                         self.submenu = button.submenu;
                         self.submenu_top = bounds.y + bounds.height;
-                        self.fade_start = self.submenu_alpha;
-                        self.fade_elapsed = 0.0;
-                        self.fading_in = true;
+                        self.submenu_action = SubmenuAction::FadeIn {
+                            from: self.submenu_alpha,
+                            elapsed: 0.0,
+                        };
                     } else {
                         self.current_menu = None;
                         self.fade_out();
@@ -402,7 +527,8 @@ impl MenuFragment {
         }
         for (button, bounds, submenu) in self.layout() {
             let opacity = if submenu { self.submenu_alpha } else { 1.0 };
-            let hover = bounds.contains(self.pointer[0], self.pointer[1]);
+            let hover = !self.covered && self.dialog.is_none()
+                && bounds.contains(self.pointer[0], self.pointer[1]);
             let style = styles.get(if self.platform.mobile {
                 "defaulti"
             } else {

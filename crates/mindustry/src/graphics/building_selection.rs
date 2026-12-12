@@ -4,14 +4,17 @@
 // Source: core/src/mindustry/world/blocks/sandbox/LiquidSource.java
 // Source: core/src/mindustry/world/blocks/units/UnitCargoUnloadPoint.java
 // Source: core/src/mindustry/world/blocks/power/PowerNode.java
+// Source: core/src/mindustry/world/blocks/logic/LogicBlock.java (LogicBuild.drawConfigure)
 use crate::{
     core::World,
     entities::UnitWorld,
-    graphics::DrawList,
+    game::Rules,
+    graphics::{DrawList, Drawf, FontKind, Pal},
     world::{
         BuildingRef,
         blocks::{
             distribution::runtime::{LogisticsBlock, LogisticsState},
+            logic::{building_state, runtime::{LogicDefinition, LogicState}},
             production::runtime::ProductionState,
             units::cargo_runtime::{CargoDefinition, CargoState},
         },
@@ -123,27 +126,70 @@ pub fn draw_item_select(
     false
 }
 
+fn draw_configure_base(world: &World, building: &crate::world::Building, draw: &mut DrawList) {
+    let radius = world.resolve_block(&building.block).size as f32 * crate::world::TILE_SIZE / 2.0 + 1.0;
+    draw.color = Pal::ACCENT;
+    draw.stroke = 1.0;
+    super::drawf::axis_square(draw, building.x, building.y, radius);
+    draw.reset();
+}
+
 /// OverlayRenderer.drawTop uses the configured building, not the hovered tile.
 pub fn draw_configure(
     world: &World,
     units: &UnitWorld,
     reference: &BuildingRef,
+    rules: &Rules,
+    pixelate: bool,
+    ui_scale: f32,
     draw: &mut DrawList,
+    mut measure: impl FnMut(FontKind, &str, f32) -> [f32; 2],
 ) -> bool {
     let building = world.resolve_building_ref(units, reference, None);
+    let logic = world.processors.definitions.get(&building.block.object_id()).map(|def| def.borrow());
+    if let Some(LogicDefinition::Processor(definition)) = logic.as_deref() {
+        let LogicState::Processor(processor) =
+            building_state::logic_state(&world.processors, world, units, reference).unwrap()
+        else {
+            unreachable!()
+        };
+        draw_configure_base(world, building, draw);
+        if !world.resolve_block(&building.block).privileged {
+            Drawf::circles(draw, building.x, building.y, definition.range, Pal::ACCENT);
+        }
+
+        // A transformed link can point at any tile of a multiblock.
+        let targets = processor.links.iter().filter_map(|link| {
+            let target = world.build(link.x, link.y)?;
+            definition.valid_link(building, world, Some(target), rules).then_some((link, target))
+        });
+        for (_, target) in targets.clone() {
+            let radius = world.resolve_block(&target.block).size as f32 * crate::world::TILE_SIZE / 2.0 + 1.0;
+            Drawf::square(draw, target.x, target.y, radius, 45.0, Pal::PLACE, Pal::GRAY, 1.0);
+        }
+        // Draw all names after the outlines, as in LogicBuild.drawConfigure.
+        for (link, target) in targets {
+            super::building_select_base::draw_place_text(
+                world.resolve_block(&target.block), target.tile_x(), target.tile_y(), &link.name,
+                true, pixelate, ui_scale, draw, &mut measure,
+            );
+        }
+        return true;
+    }
     if let Some(definition) = world.logistics.definitions.get(&building.block.object_id()) {
         let config = definition.borrow();
         if let Some(config) = config.power_node() {
             config.draw_configure(world, building, draw);
             return true;
         }
+        if crate::world::blocks::distribution::runtime::LogisticsRuntime::draw_bridge_configure(
+            world, units, building, draw,
+        ) {
+            return true;
+        }
         if matches!(&*config, LogisticsBlock::LiquidSource(_)) {
             // LiquidSourceBuild inherits BuildingComp.drawConfigure (Lines.square).
-            let radius = world.resolve_block(&building.block).size as f32 * crate::world::TILE_SIZE / 2.0 + 1.0;
-            draw.color = super::Pal::ACCENT;
-            draw.stroke = 1.0;
-            super::drawf::axis_square(draw, building.x, building.y, radius);
-            draw.reset();
+            draw_configure_base(world, building, draw);
             return true;
         }
     }

@@ -155,6 +155,7 @@ enum Panel {
     Core,
     Campaign,
     PowerNode,
+    ItemBridge,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
@@ -173,6 +174,7 @@ pub struct BlockConfigFragment {
     actor_ref: Option<crate::world::BuildingRef>,
     panel: Option<Panel>,
     selector: Option<ItemSelection>,
+    payload_options: Option<Vec<ContentValue>>,
     hiding: bool,
     elapsed: f32,
     animation_start: f32,
@@ -203,6 +205,7 @@ impl Default for BlockConfigFragment {
             actor_ref: None,
             panel: None,
             selector: None,
+            payload_options: None,
             hiding: false,
             elapsed: 0.0,
             animation_start: 1.0,
@@ -279,6 +282,7 @@ impl BlockConfigFragment {
         self.actor_building = None;
         self.actor_ref = None;
         self.selector = None;
+        self.payload_options = None;
         self.panel = None;
         self.hiding = false;
     }
@@ -303,6 +307,27 @@ impl BlockConfigFragment {
         let other = &world.buildings[&other];
         let block = world.resolve_block(&building.block);
         let same = building.reference == other.reference;
+        if self.panel == Some(Panel::ItemBridge) {
+            use crate::world::blocks::construction_lifecycle::{bridge_link_valid, bridge_state};
+            // Reverse the incoming connection before the usual double-link check.
+            if bridge_state(world, &other.reference).is_some_and(|state| state.link == building.pos()) {
+                self.configure(id, BuildingConfigValue::Integer(other.pos()));
+                self.actions.push(BuildingConfigCommand::ConfigureRef {
+                    building: other.reference.clone(),
+                    value: BuildingConfigValue::Integer(-1),
+                });
+                return true;
+            }
+            if bridge_link_valid(
+                world, context.units, &building.block, building.tile_ref(), other.tile_ref(), None, true,
+            ) {
+                let link = bridge_state(world, &building.reference).unwrap().link;
+                let target = if link == other.pos() { -1 } else { other.pos() };
+                self.configure(id, BuildingConfigValue::Integer(target));
+                return false;
+            }
+            return true;
+        }
         let logistics = world.logistics.definitions.get(&building.block.object_id()).map(|handle| handle.borrow());
         if let Some(node) = logistics.as_deref().and_then(
             crate::world::blocks::distribution::runtime::LogisticsBlock::power_node,
@@ -314,17 +339,22 @@ impl BlockConfigFragment {
             if same {
                 let mut points = Vec::new();
                 if building.power.as_ref().unwrap().links.is_empty() {
-                    for position in node.potential_links(world, building.pos()) {
-                        if !crate::world::blocks::power::PowerNode::insulated(world, building.pos(), position)
-                            && (points.len() as i32) < node.max_nodes
-                        {
-                            let link = world.build_at(position).unwrap();
-                            points.push(Point2::new(
-                                link.tile_x() - building.tile_x(),
-                                link.tile_y() - building.tile_y(),
-                            ));
-                        }
-                    }
+                    // Equal-distance links keep the team tree's traversal order.
+                    use crate::world::blocks::power::placement_callbacks::{insulated, preview_links};
+                    preview_links(
+                        world, context.units, building.tile_ref(), &building.block, building.team,
+                        |reference| {
+                            let link = world.resolve_building_ref(context.units, reference, None);
+                            if !insulated(world, building.tile_ref(), link.tile_ref())
+                                && (points.len() as i32) < node.max_nodes
+                            {
+                                points.push(Point2::new(
+                                    link.tile_x() - building.tile_x(),
+                                    link.tile_y() - building.tile_y(),
+                                ));
+                            }
+                        },
+                    );
                 }
                 self.configure(id, BuildingConfigValue::Point2Array(points));
                 self.hide_config();
@@ -466,6 +496,7 @@ impl BlockConfigFragment {
             return false;
         }
         let panel = match block.subclass.as_deref() {
+            _ if crate::world::blocks::construction_lifecycle::bridge_definition(world, &build.block).is_some() => Panel::ItemBridge,
             _ if world.logistics.definitions.get(&build.block.object_id()).is_some_and(|handle| handle.borrow().power_node().is_some()) => Panel::PowerNode,
             _ if matches!(logistics.as_deref(), Some(crate::world::blocks::distribution::runtime::LogisticsBlock::LandingPad(_)))
                 && LandingPadBuild::accessible(build, context.game) => Panel::Items,
@@ -526,6 +557,7 @@ impl BlockConfigFragment {
         self.actor_building = Some(id);
         self.actor_ref = Some(build.reference.clone());
         self.panel = Some(panel);
+        self.payload_options = None;
         self.visible = true;
         self.hiding = false;
         self.elapsed = 0.0;
@@ -602,12 +634,15 @@ impl BlockConfigFragment {
                     true,
                 )
             };
-            selector.rebuild(
-                &self.contents(world, context),
-                unlocks,
-                context.planet,
-                context.sun,
-            );
+            let contents = self.contents(world, context);
+            if matches!(panel, Panel::Constructor | Panel::PayloadSource) {
+                // buildConfiguration passes one candidate Seq to the search listener.
+                // A placed constructor may pass its explicit filter, in declaration order.
+                self.payload_options = Some(contents.iter().map(|item| item.content.content_value()).collect());
+                selector.rebuild_payload(&contents, unlocks, context.planet, context.sun);
+            } else {
+                selector.rebuild(&contents, unlocks, context.planet, context.sun);
+            }
             selector.scroll = block.select_scroll;
             Some(selector)
         } else {
@@ -638,6 +673,16 @@ impl BlockConfigFragment {
                 context.advanced_launch_pad_unlocked,
             ),
         };
+        if let Some(options) = &self.payload_options {
+            return options.iter().map(|option| match option {
+                ContentValue::Block(reference) => select_block(world.resolve_block(reference)),
+                ContentValue::Unit(reference) => {
+                    let unit = context.units.resolve_unit_type(reference);
+                    SelectableContent { content: &unit.unlockable, hidden: unit.is_hidden() }
+                }
+                _ => unreachable!("payload production selects blocks or units"),
+            }).collect();
+        }
         match self.panel.unwrap() {
             Panel::Items => world
                 .items
@@ -904,9 +949,8 @@ impl BlockConfigFragment {
                 .len()
         });
         let (width, height) = match self.panel.unwrap() {
-            // PowerNode inherits Building.buildConfiguration: an empty table
-            // keeps world selection active without adding a screen-space widget.
-            Panel::PowerNode => (0.0, 0.0),
+            // Both classes keep the empty Building.buildConfiguration table.
+            Panel::PowerNode | Panel::ItemBridge => (0.0, 0.0),
             Panel::Dummy => (360.0 * scale, 188.0 * scale),
             Panel::Core => (96.0 * scale, 64.0 * scale),
             Panel::Reconstructor => (commands.len().min(5) as f32 * cell * scale, command_height),
@@ -920,7 +964,7 @@ impl BlockConfigFragment {
             ),
             _ => {
                 let selector = self.selector.as_mut().unwrap();
-                let width = selector.columns as f32 * 40.0 * scale;
+                let width = selector.packed_width(scale);
                 selector.set_bounds(center - width / 2.0, anchor_y, scale, count);
                 (
                     width,

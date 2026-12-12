@@ -341,13 +341,15 @@ impl<'a> PlanRenderer<'a> {
             graphics::Pal,
         };
         draw.reset();
-        draw.mix = if valid {
-            Color::WHITE
+        if matches!(self.world.blocks.class(plan.block.as_ref().unwrap()),
+            crate::world::BlockClass::RemoveOre | crate::world::BlockClass::RemoveWall)
+        {
+            draw.color.a = alpha * if valid { 1.0 } else { 0.2 };
         } else {
-            Pal::BREAK_INVALID
-        };
-        draw.mix.a = (if valid { 0.24 } else { 0.4 }) + Mathf::absin(global_time, 6.0, 0.28);
-        draw.color.a = alpha;
+            draw.mix = if valid { Color::WHITE } else { Pal::BREAK_INVALID };
+            draw.mix.a = (if valid { 0.24 } else { 0.4 }) + Mathf::absin(global_time, 6.0, 0.28);
+            draw.color.a = alpha;
+        }
         let previous = draw.scale;
         draw.scale = [previous[0] * plan.anim_scale, previous[1] * plan.anim_scale];
         self.draw_plan_region(plan, plans, draw);

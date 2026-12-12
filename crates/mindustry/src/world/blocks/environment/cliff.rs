@@ -7,6 +7,7 @@ use crate::{
 #[derive(Debug)]
 pub struct Cliff {
     pub size: f32,
+    pub(crate) declared_regions: Vec<String>,
 }
 impl Cliff {
     pub fn new(block: &mut Block) -> Self {
@@ -16,7 +17,7 @@ impl Cliff {
         block.cache_layer = 8;
         block.fills_tile = false;
         block.has_shadow = false;
-        Self { size: 11.0 }
+        Self { size: 11.0, declared_regions: Vec::new() }
     }
     pub fn draw_base(
         &self,

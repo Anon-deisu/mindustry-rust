@@ -20,6 +20,7 @@ use rodio::{
     Decoder, OutputStream, OutputStreamHandle, Sink, Source, source::UniformSourceIterator,
 };
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
     error::Error,
     fs,
@@ -562,6 +563,82 @@ struct FilterFade {
     duration: f32,
 }
 
+// ContentParser, FileTree and the player share one table. A requested Music
+// exists before its MusicParameter is filled by the client asset pass.
+struct NativeMusic {
+    file_tree: Rc<FileTree>,
+    tracks: BTreeMap<MusicId, MusicAsset>,
+    generated: HashMap<Vec<u16>, MusicId>,
+    names: HashMap<Vec<u16>, MusicId>,
+    tree_music: HashMap<Vec<u16>, MusicId>,
+    pending: Vec<(MusicId, Vec<u16>)>,
+}
+
+impl NativeMusic {
+    fn new(file_tree: Rc<FileTree>) -> Self {
+        Self {
+            file_tree,
+            tracks: BTreeMap::new(),
+            generated: HashMap::new(),
+            names: HashMap::new(),
+            tree_music: HashMap::new(),
+            pending: Vec::new(),
+        }
+    }
+
+    fn allocate(&mut self, file: Option<PathBuf>) -> MusicId {
+        let id = self.tracks.len() as MusicId;
+        self.tracks.insert(id, MusicAsset {
+            file,
+            inspected_duration: None,
+            volume: 1.0,
+            looping: Arc::new(AtomicBool::new(false)),
+            sink: None,
+            previous_voices: Vec::new(),
+        });
+        id
+    }
+
+    fn request_file(&mut self, name: &[u16]) -> MusicId {
+        if let Some(&id) = self.tree_music.get(name) {
+            return id;
+        }
+        let id = self.allocate(None);
+        self.tree_music.insert(name.to_vec(), id);
+        let requested = "music/".encode_utf16().chain(name.iter().copied()).collect::<Vec<_>>();
+        if let Some(path) = self.file_tree.audio_path_utf16(&requested) {
+            self.pending.push((id, path));
+        }
+        id
+    }
+
+    fn finish_loading(&mut self) {
+        for (id, path) in self.pending.drain(..) {
+            // AssetManager.nextTask skips MusicLoader for already loaded paths.
+            if !self.names.contains_key(&path) {
+                let file = self.file_tree.resolve_utf16(&path);
+                self.tracks.get_mut(&id).unwrap().file = patch_music_file(Some(&file), false);
+                self.names.insert(path, id);
+            }
+        }
+    }
+}
+
+impl mindustry::modding::declared_sounds::ContentMusic for NativeMusic {
+    fn generated(&self, name: &str) -> Option<MusicId> {
+        self.generated.get(&name.encode_utf16().collect::<Vec<_>>()).copied()
+    }
+    fn loaded(&self, name: &str) -> Option<MusicId> {
+        self.names.get(&name.encode_utf16().collect::<Vec<_>>()).copied()
+    }
+    fn request(&mut self, name: &str) -> MusicId {
+        self.request_file(&name.encode_utf16().collect::<Vec<_>>())
+    }
+    fn empty(&mut self) -> MusicId {
+        self.allocate(None)
+    }
+}
+
 pub struct NativeAudio {
     // OutputStream owns the device callback and must outlive every sink.
     _stream: OutputStream,
@@ -573,10 +650,7 @@ pub struct NativeAudio {
     declared_sounds: mindustry::modding::declared_sounds::DeclaredSounds,
     patch_audio: HashMap<usize, PatchAudio>,
     sound_names: HashMap<String, SoundId>,
-    music: BTreeMap<MusicId, MusicAsset>,
-    next_music: MusicId,
-    music_names: HashMap<Vec<u16>, MusicId>,
-    tree_music: HashMap<Vec<u16>, MusicId>,
+    music: Rc<RefCell<NativeMusic>>,
     voices: BTreeMap<i32, Voice>,
     next_voice: i32,
     filter: Arc<FilterControl>,
@@ -619,6 +693,10 @@ impl NativeAudio {
         let result = run(self);
         std::mem::swap(&mut self.random, random);
         result
+    }
+
+    pub fn finish_content_music(&mut self) {
+        self.music.borrow_mut().finish_loading();
     }
 
     pub fn load_content_sounds(
@@ -681,15 +759,12 @@ impl NativeAudio {
     }
 
     pub(crate) fn editor_audio_name_exists(&self, name: &str) -> bool {
-        self.sound_names.contains_key(name) || self.music_names.contains_key(&name.encode_utf16().collect::<Vec<_>>())
+        self.sound_names.contains_key(name) || self.loaded_music(name).is_some()
     }
 
     pub(crate) fn editor_audio_source(&self, name: &str, music: bool) -> Option<MapAudioSource> {
         if music {
-            self.music_names
-                .get(&name.encode_utf16().collect::<Vec<_>>())
-                .copied()
-                .map(MapAudioSource::Music)
+            self.loaded_music(name).map(MapAudioSource::Music)
         } else {
             self.sound_names
                 .get(name)
@@ -725,7 +800,8 @@ impl NativeAudio {
                 }
             }
             MapAudioSource::Music(id) => {
-                let asset = self.music.get_mut(&id).unwrap();
+                let mut catalog = self.music.borrow_mut();
+                let asset = catalog.tracks.get_mut(&id).unwrap();
                 if let Some(file) = &asset.file {
                     if asset.inspected_duration.is_none() {
                         asset.inspected_duration = Some(inspect_audio_duration(file)?);
@@ -743,7 +819,7 @@ impl NativeAudio {
                 .values()
                 .any(|voice| voice.sound == id && voice.playback.is_playing()),
             MapAudioSource::Music(id) => {
-                let track = &self.music[&id];
+                let track = &self.music.borrow().tracks[&id];
                 track.sink.iter().chain(&track.previous_voices).any(|sink| !sink.empty())
             }
         }
@@ -752,7 +828,7 @@ impl NativeAudio {
     pub(crate) fn editor_audio_playable(&self, source: MapAudioSource) -> bool {
         match source {
             MapAudioSource::Sound(id) => !matches!(self.sounds[&id].data, SoundAssetData::Empty),
-            MapAudioSource::Music(id) => self.music[&id].file.is_some(),
+            MapAudioSource::Music(id) => self.music.borrow().tracks[&id].file.is_some(),
         }
     }
 
@@ -779,7 +855,7 @@ impl NativeAudio {
                 }
             }
             MapAudioSource::Music(id) => {
-                let asset = &self.music[&id];
+                let asset = &self.music.borrow().tracks[&id];
                 MapAudioSourceView {
                     valid: asset.file.is_some(),
                     is_lazy: false,
@@ -818,7 +894,7 @@ impl NativeAudio {
         seconds: f32,
     ) -> std::io::Result<()> {
         if let MapAudioSource::Music(id) = source {
-            if let Some(sink) = &self.music[&id].sink {
+            if let Some(sink) = &self.music.borrow().tracks[&id].sink {
                 sink.try_seek(Duration::from_secs_f32(seconds))
                     .map_err(|error| std::io::Error::other(error.to_string()))?;
             }
@@ -897,24 +973,13 @@ impl NativeAudio {
             }
             let file = asset.base.cache_file(cache);
             let music_file = patch_music_file(file, headless);
-            let id = self.next_music;
-            self.next_music += 1;
-            self.music.insert(
-                id,
-                MusicAsset {
-                    file: music_file,
-                    inspected_duration: None,
-                    volume: 1.0,
-                    looping: Arc::new(AtomicBool::new(false)),
-                    sink: None,
-                    previous_voices: Vec::new(),
-                },
-            );
+            let mut catalog = self.music.borrow_mut();
+            let id = catalog.allocate(music_file);
             patch.music.push(id);
             if headless || file.is_none() {
                 continue;
             }
-            let previous = self.music_names.insert(name.encode_utf16().collect(), id);
+            let previous = catalog.names.insert(name.encode_utf16().collect(), id);
             patch.previous_music_names.insert(name.clone(), previous);
             patch.names.insert(name.clone());
             patch.files.insert(file.unwrap().to_path_buf(), name);
@@ -944,7 +1009,8 @@ impl NativeAudio {
             self.declared_sounds.unregister_sound(sound);
         }
         for music in patch.music {
-            let track = self.music.get_mut(&music).unwrap();
+            let mut catalog = self.music.borrow_mut();
+            let track = catalog.tracks.get_mut(&music).unwrap();
             track.stop();
             track.file = None;
         }
@@ -972,10 +1038,10 @@ impl NativeAudio {
         for (name, previous) in patch.previous_music_names {
             match previous {
                 Some(id) => {
-                    self.music_names.insert(name.encode_utf16().collect(), id);
+                    self.music.borrow_mut().names.insert(name.encode_utf16().collect(), id);
                 }
                 None => {
-                    self.music_names.remove(&name.encode_utf16().collect::<Vec<_>>());
+                    self.music.borrow_mut().names.remove(&name.encode_utf16().collect::<Vec<_>>());
                 }
             }
         }
@@ -1037,6 +1103,7 @@ impl NativeAudio {
         let output_channels = configuration.channels();
         let (stream, handle) = OutputStream::try_from_device_config(&device, configuration)?;
         let seed = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as i64;
+        let music = Rc::new(RefCell::new(NativeMusic::new(file_tree.clone())));
         let mut audio = Self {
             _stream: stream,
             handle,
@@ -1047,10 +1114,7 @@ impl NativeAudio {
             declared_sounds: declarations.clone(),
             patch_audio: HashMap::new(),
             sound_names: HashMap::new(),
-            music: BTreeMap::new(),
-            next_music: 0,
-            music_names: HashMap::new(),
-            tree_music: HashMap::new(),
+            music,
             voices: BTreeMap::new(),
             next_voice: 1,
             filter: Arc::new(FilterControl::new()),
@@ -1076,11 +1140,14 @@ impl NativeAudio {
             let logical = mindustry::core::file_tree::os_str_utf16(path.strip_prefix(assets)?.as_os_str())
                 .into_iter().map(|unit| if unit == b'\\' as u16 { b'/' as u16 } else { unit })
                 .collect::<Vec<_>>();
-            let id = audio.register_music_utf16(&audio.file_tree.resolve_utf16(&logical), &logical)?;
-            audio.music_names.insert(
-                mindustry::core::file_tree::os_str_utf16(path.file_stem().unwrap()), id,
-            );
+            let file = audio.file_tree.resolve_utf16(&logical);
+            decode_music(&file)?;
+            let mut music = audio.music.borrow_mut();
+            let id = music.allocate(Some(file));
+            music.names.insert(logical, id);
+            music.generated.insert(mindustry::core::file_tree::os_str_utf16(path.file_stem().unwrap()), id);
         }
+        declarations.bind_music(audio.music.clone());
         for path in audio_files(&assets.join("sounds"))? {
             let logical = path
                 .strip_prefix(assets)?
@@ -1097,33 +1164,10 @@ impl NativeAudio {
             audio.output_device,
             audio.output_sample_rate,
             audio.output_channels,
-            audio.music.len(),
+            audio.music.borrow().tracks.len(),
             audio.sounds.len()
         );
         Ok(audio)
-    }
-
-    fn register_music(&mut self, path: &Path, logical: &str) -> AudioResult<MusicId> {
-        self.register_music_utf16(path, &logical.encode_utf16().collect::<Vec<_>>())
-    }
-
-    fn register_music_utf16(&mut self, path: &Path, logical: &[u16]) -> AudioResult<MusicId> {
-        decode_music(path)?;
-        let id = self.next_music;
-        self.next_music += 1;
-        self.music.insert(
-            id,
-            MusicAsset {
-                file: Some(path.to_path_buf()),
-                inspected_duration: None,
-                volume: 1.0,
-                looping: Arc::new(AtomicBool::new(false)),
-                sink: None,
-                previous_voices: Vec::new(),
-            },
-        );
-        self.music_names.insert(logical.to_vec(), id);
-        Ok(id)
     }
 
     fn register_sound(&mut self, path: &Path, logical: &str) -> AudioResult<SoundId> {
@@ -1169,7 +1213,7 @@ impl NativeAudio {
     }
 
     pub fn music_id(&self, name: &str) -> MusicId {
-        self.music_names[&name.encode_utf16().collect::<Vec<_>>()]
+        self.loaded_music(name).unwrap()
     }
     pub fn sound_id(&self, name: &str) -> SoundId {
         self.sound_names.get(name).copied()
@@ -1183,11 +1227,11 @@ impl NativeAudio {
         self.declared_sounds.registered_sound_id(sound)
     }
     pub fn music_count(&self) -> usize {
-        self.music.len()
+        self.music.borrow().tracks.len()
     }
     /// Arc Music.getPosition: actual mixer playback position, not elapsed UI time.
     pub fn music_position(&self, music: MusicId) -> f32 {
-        self.music[&music]
+        self.music.borrow().tracks[&music]
             .sink
             .as_ref()
             .filter(|sink| !sink.empty())
@@ -1255,7 +1299,7 @@ impl NativeAudio {
             );
         }
         self.voices.retain(|_, voice| voice.playback.is_playing());
-        for track in self.music.values_mut() {
+        for track in self.music.borrow_mut().tracks.values_mut() {
             track.previous_voices.retain(|sink| !sink.empty());
         }
         if let Some(fade) = &mut self.filter_fade {
@@ -1645,7 +1689,8 @@ impl SoundBackend for NativeAudio {
 
 impl MusicBackend for NativeAudio {
     fn music_play(&mut self, music: MusicId) {
-        let track = self.music.get_mut(&music).unwrap();
+        let mut catalog = self.music.borrow_mut();
+        let track = catalog.tracks.get_mut(&music).unwrap();
         let Some(file) = &track.file else {
             return;
         };
@@ -1670,19 +1715,20 @@ impl MusicBackend for NativeAudio {
         }
     }
     fn music_stop(&mut self, music: MusicId) {
-        self.music.get_mut(&music).unwrap().stop();
+        self.music.borrow_mut().tracks.get_mut(&music).unwrap().stop();
     }
     fn music_is_playing(&self, music: MusicId) -> bool {
-        self.music[&music]
+        self.music.borrow().tracks[&music]
             .sink
             .as_ref()
             .is_some_and(|sink| !sink.empty() && !sink.is_paused())
     }
     fn music_set_looping(&mut self, music: MusicId, looping: bool) {
-        self.music[&music].looping.store(looping, Ordering::Relaxed);
+        self.music.borrow().tracks[&music].looping.store(looping, Ordering::Relaxed);
     }
     fn music_set_volume(&mut self, music: MusicId, volume: f32) {
-        let track = self.music.get_mut(&music).unwrap();
+        let mut catalog = self.music.borrow_mut();
+        let track = catalog.tracks.get_mut(&music).unwrap();
         track.volume = volume;
         if let Some(sink) = &track.sink {
             sink.set_volume(volume);
@@ -1711,7 +1757,7 @@ impl MusicBackend for NativeAudio {
     }
     fn music_bus_play(&mut self) {
         self.music_bus_running = true;
-        for track in self.music.values() {
+        for track in self.music.borrow().tracks.values() {
             for sink in track.sink.iter().chain(&track.previous_voices) {
                 sink.play();
             }
@@ -1760,7 +1806,8 @@ impl MusicBackend for NativeAudio {
 
 impl MusicAssets for NativeAudio {
     fn loaded_music_utf16(&self, name: &[u16]) -> Option<MusicId> {
-        self.music_names.get(name).copied()
+        let catalog = self.music.borrow();
+        catalog.names.get(name).or_else(|| catalog.generated.get(name)).copied()
     }
     fn has_ordered_mods(&self) -> bool {
         self.has_ordered_mods
@@ -1769,30 +1816,10 @@ impl MusicAssets for NativeAudio {
         self.file_tree.audio_path_utf16(name)
     }
     fn load_music_utf16(&mut self, name: &[u16]) -> MusicId {
-        if let Some(&music) = self.tree_music.get(name) {
-            return music;
-        }
-        let requested = "music/".encode_utf16().chain(name.iter().copied()).collect::<Vec<_>>();
-        let logical = self.audio_path_utf16(&requested);
-        // FileTree.loadMusic creates one Music even when the second path lookup
-        // no longer finds the file. Asset errors retain this same empty object.
-        let music = self.next_music;
-        self.next_music += 1;
-        self.music.insert(music, MusicAsset {
-            file: None,
-            inspected_duration: None,
-            volume: 1.0,
-            looping: Arc::new(AtomicBool::new(false)),
-            sink: None,
-            previous_voices: Vec::new(),
-        });
-        if let Some(logical) = logical {
-            let file = self.file_tree.resolve_utf16(&logical);
-            self.music.get_mut(&music).unwrap().file = patch_music_file(Some(&file), false);
-            self.music_names.insert(logical, music);
-        }
-        self.tree_music.insert(name.to_vec(), music);
-        music
+        let mut catalog = self.music.borrow_mut();
+        let id = catalog.request_file(name);
+        catalog.finish_loading();
+        id
     }
 }
 

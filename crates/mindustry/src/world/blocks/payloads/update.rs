@@ -94,7 +94,7 @@ impl PayloadRuntime {
         definition: &Definition<PayloadDefinition>,
         delta: f32,
         mut detached: Option<&mut crate::entities::Unit>,
-    ) -> (Vec2, bool) {
+    ) -> (Vec2, Vec2) {
         Self::update_payload_ref(world, units, receiver, detached.as_deref_mut());
         with_payload_state_base(world, units, receiver, detached, |base, building, state| {
             state.block_state_mut().approach_out_after_update(
@@ -222,24 +222,14 @@ impl PayloadRuntime {
         {
             return Ok(());
         }
-        let (dest, arrived) = Self::approach_out_ref(world, units, receiver, definition, delta, detached.as_deref_mut());
-        let distance = {
-            let state = payload_state(world, units, receiver, detached.as_deref());
-            let vector = match state {
-                PayloadState::Block(state) | PayloadState::Void(state) => state.pay_vector,
-                PayloadState::UnitBlock(state) => state.payload.pay_vector,
-                PayloadState::Producer(state) => state.payload.pay_vector,
-                PayloadState::Loader(state) => state.base.pay_vector,
-                PayloadState::Unloader(state) => state.loader.base.pay_vector,
-                PayloadState::Units(state) => state.base().pay_vector,
-                PayloadState::Extra(state) => state.base().pay_vector,
-                _ => unreachable!(),
-            };
-            ((vector.x - dest.x).powi(2) + (vector.y - dest.y).powi(2)).sqrt()
-        };
+        let (mut dest, vector) = Self::approach_out_ref(
+            world, units, receiver, definition, delta, detached.as_deref_mut(),
+        );
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
         let (dx, dy) = [(1, 0), (0, 1), (-1, 0), (0, -1)][building.rotation.rem_euclid(4) as usize];
-        let stride = world.resolve_block(definition.content_ref()).size / 2 + 1;
+        let size = world.resolve_block(definition.content_ref()).size;
+        let extent = size as f32 * TILE_SIZE / 2.0;
+        let stride = size / 2 + 1;
         let front = world
             .build(
                 building.tile_x() + dx * stride,
@@ -256,10 +246,15 @@ impl PayloadRuntime {
             block.outputs_payload || block.accepts_payload
         });
         if can_dump && !can_move {
-            let extent = world.resolve_block(definition.content_ref()).size as f32 * TILE_SIZE / 2.0;
-            Self::push_output_ref(world, units, receiver, 1.0 - distance / extent, detached.as_deref_mut());
+            // moveOutPayload and pushOutput share Arc Tmp.v1. A push replaces
+            // the destination with the last impulse before the arrival check.
+            let progress = 1.0 - vector.dst(dest) / extent;
+            Self::push_output_ref(world, units, receiver, progress, &mut dest, detached.as_deref_mut());
         }
-        if arrived {
+        if Mathf::within(vector.x, vector.y, dest.x, dest.y, 0.001) {
+            with_payload_state(world, units, receiver, detached.as_deref_mut(), |_, state| {
+                state.block_state_mut().pay_vector.clamp_xy(-extent, -extent, extent, extent);
+            });
             if can_move {
                 let front = front.unwrap();
                 let payload = payload_state(world, units, receiver, detached.as_deref()).payload().unwrap().clone();
@@ -349,7 +344,8 @@ impl PayloadRuntime {
         let state = payload_state(world, units, receiver, detached.as_deref()).conveyor();
         if state.item.is_some() && state.next.is_none() {
             let progress = state.progress / conveyor_block(&definition.borrow()).move_time;
-            Self::push_output_ref(world, units, receiver, progress, detached.as_deref_mut());
+            let mut impulse = Vec2::ZERO;
+            Self::push_output_ref(world, units, receiver, progress, &mut impulse, detached.as_deref_mut());
         }
         let current = PayloadConveyorState::cur_step(conveyor_block(&definition.borrow()), time);
         let transition = with_payload_state(
@@ -745,6 +741,7 @@ impl PayloadRuntime {
         units: &mut UnitWorld,
         receiver: &crate::world::BuildingRef,
         progress: f32,
+        impulse: &mut Vec2,
         mut detached: Option<&mut crate::entities::Unit>,
     ) {
         if progress < 0.55 {
@@ -772,9 +769,10 @@ impl PayloadRuntime {
                 && units.resolve_unit_type(unit.type_ref()).allow_leg_step == leg_step
                 && distance < sum_radius
             {
-                let mut impulse = Vec2::new(unit.x - x, unit.y - y);
-                impulse.set_length((sum_radius - distance).min(1.0)).scl(scale);
-                units.resolve_ref_mut(world, &reference, detached.as_deref_mut()).vel.add(impulse);
+                impulse.set(unit.x - x, unit.y - y)
+                    .set_length((sum_radius - distance).min(1.0))
+                    .scl(scale);
+                units.resolve_ref_mut(world, &reference, detached.as_deref_mut()).vel.add(*impulse);
             }
         }
     }

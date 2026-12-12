@@ -69,7 +69,8 @@ pub(super) fn construct(
 pub(super) fn is_floor_definition(world: &World, reference: &ContentRef) -> bool {
     world.environment.definitions.get(&reference.object_id()).is_some_and(|definition| {
         matches!(&*definition.borrow(),
-            EnvironmentBlock::ColoredFloor(_)
+            EnvironmentBlock::EmptyFloor(_) | EnvironmentBlock::SpawnBlock(_) | EnvironmentBlock::RemoveOre(_)
+            | EnvironmentBlock::ColoredFloor(_)
             | EnvironmentBlock::Floor(_) | EnvironmentBlock::OverlayFloor(_) | EnvironmentBlock::OreBlock(_)
             | EnvironmentBlock::ShallowLiquid(_) | EnvironmentBlock::SteamVent(_) | EnvironmentBlock::TiledFloor(_)
             | EnvironmentBlock::CharacterOverlay(_) | EnvironmentBlock::RuneOverlay(_))
@@ -84,7 +85,8 @@ pub(super) fn terrain_field<'a>(
     name: &str,
 ) -> Option<Field<'a>> {
     match definition {
-        EnvironmentBlock::ColoredFloor(_) => {}
+        EnvironmentBlock::Air(_) | EnvironmentBlock::EmptyFloor(_) | EnvironmentBlock::SpawnBlock(_)
+        | EnvironmentBlock::RemoveOre(_) | EnvironmentBlock::ColoredFloor(_) => {}
         EnvironmentBlock::ShallowLiquid(shallow) => match name {
             "liquidBase" => return Some(Field::FloorBase(&mut shallow.liquid_base)),
             "floorBase" => return Some(Field::FloorBase(&mut shallow.floor_base)),

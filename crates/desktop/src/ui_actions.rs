@@ -55,10 +55,7 @@ pub enum NativeUiFileRequest {
     EditorExport,
     EditorImageExport,
     SchematicImport,
-    SchematicExport {
-        schematic: SchematicHandle,
-        index: usize,
-    },
+    SchematicExport(SchematicHandle),
     ModsImport,
     DataExport,
     DataImport,
@@ -110,6 +107,7 @@ pub struct NativeUiState {
     community: Option<CommunityFetch>,
     difficulty_guides: Vec<(Instant, mindustry::ContentId)>,
     editor_loads: Vec<(Instant, EditorLoadTask)>,
+    schematic_import_errors: Vec<io::Error>,
     pub editor_playtest: Option<PathBuf>,
     pub exit_requested: bool,
 }
@@ -342,6 +340,14 @@ impl super::Application {
             UiAction::MapInfoCommand(command) => self.map_info_command(command)?,
             UiAction::EditorCommand(command) => self.editor_command(command)?,
             UiAction::EditorMapsCommand(command) => self.editor_maps_command(command)?,
+            UiAction::SchematicCommand(command @ (
+                SchematicCommand::ImportClipboard(_) | SchematicCommand::ImportFiles
+                | SchematicCommand::ExportClipboard(_) | SchematicCommand::ExportFile(_)
+            )) => {
+                if let Err(error) = self.schematic_command(command) {
+                    self.ui.show_exception("", error.as_ref());
+                }
+            }
             UiAction::SchematicCommand(command) => self.schematic_command(command)?,
             UiAction::JoinCommand(command) => self.join_command(command)?,
             UiAction::HostCommand(command) => self.host_command(command)?,
@@ -861,11 +867,10 @@ impl super::Application {
                     true,
                 );
             }
-            SchematicCommand::ImportClipboard => {
-                let text = self.clipboard_text()?.ok_or("@schematic.invalid")?;
+            SchematicCommand::ImportClipboard(text) => {
                 let blocks = &self.logic.world.blocks;
                 let schematic = Schematics::read_base64(
-                    &text, &self.content, blocks,
+                    text, &self.content, blocks,
                     |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
                     &|position| self.logic.world.build_at(position).map(mindustry::world::Building::object_ref),
                     &|id| self.logic.units.unit_ref(id),
@@ -876,7 +881,8 @@ impl super::Application {
                     ),
                 )?;
                 let schematic = self.add_imported_schematic(schematic);
-                self.schematic_imported(&schematic);
+                self.ui.show_info_fade("@schematic.saved");
+                self.finish_schematic_import(Some(schematic));
                 return Ok(());
             }
             SchematicCommand::ImportFiles => {
@@ -885,6 +891,7 @@ impl super::Application {
                 return Ok(());
             }
             SchematicCommand::ExportClipboard(index) => {
+                self.ui.show_info_fade("@copied");
                 let text = self
                     .schematics
                     .export_base64(
@@ -894,7 +901,7 @@ impl super::Application {
                         &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
                     )?;
                 self.copy_text(&text)?;
-                self.ui.show_info_fade("@copied");
+                return Ok(());
             }
             SchematicCommand::ExportFile(index) => {
                 let schematic = Rc::clone(&self.schematics.all()[*index]);
@@ -903,13 +910,7 @@ impl super::Application {
                     "msch",
                     &self.ui.bundle,
                 )?;
-                self.queue_native_ui_file(
-                    request,
-                    NativeUiFileRequest::SchematicExport {
-                        schematic,
-                        index: *index,
-                    },
-                )?;
+                self.queue_native_ui_file(request, NativeUiFileRequest::SchematicExport(schematic))?;
                 return Ok(());
             }
             SchematicCommand::SaveMetadata {
@@ -990,14 +991,18 @@ impl super::Application {
     }
 
     fn save_schematic_changes(&mut self, schematic: &SchematicHandle) {
-        if let Err(error) = self.schematics.save_changes(
+        if let Err(error) = self.write_schematic_changes(schematic) {
+            self.ui.show_exception("", &error);
+        }
+    }
+
+    fn write_schematic_changes(&mut self, schematic: &SchematicHandle) -> io::Result<()> {
+        self.schematics.save_changes(
             schematic,
             &self.content,
             &self.logic.world.blocks,
             &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
-        ) {
-            self.ui.show_error_message(error.to_string());
-        }
+        )
     }
 
     fn add_imported_schematic(&mut self, schematic: Schematic) -> SchematicHandle {
@@ -1005,7 +1010,9 @@ impl super::Application {
         schematic.borrow_mut().tags.remove("steamid");
         // Schematic.removeSteamID calls save before Schematics.add. Both source
         // writers report their own exception and retain the same in-memory object.
-        self.save_schematic_changes(&schematic);
+        if let Err(error) = self.write_schematic_changes(&schematic) {
+            self.ui_actions.schematic_import_errors.push(error);
+        }
         let context = SchematicLibraryContext {
             registry: &self.content,
             blocks: &self.logic.world.blocks,
@@ -1019,24 +1026,33 @@ impl super::Application {
             ),
         };
         if let Err(error) = self.schematics.add(Rc::clone(&schematic), &context) {
-            self.ui.show_error_message(error.to_string());
+            self.ui_actions.schematic_import_errors.push(error);
         }
-        schematic
-    }
-
-    fn schematic_imported(&mut self, schematic: &SchematicHandle) {
+        // checkTags(s) runs for every imported object, not just the last one.
         for tag in schematic.borrow().labels.borrow().iter() {
             if !self.schematic_tags.contains(tag) {
                 self.schematic_tags.push(tag.clone());
             }
         }
-        let index = self
-            .schematics
-            .all()
-            .iter()
-            .position(|entry| Rc::ptr_eq(entry, schematic))
-            .unwrap();
+        schematic
+    }
+
+    fn finish_schematic_import(&mut self, last: Option<SchematicHandle>) {
+        // add() sorts each time; equal names are distinct objects and files.
+        let index = last.map(|schematic| self.schematics.all().iter()
+            .position(|entry| Rc::ptr_eq(entry, &schematic)).unwrap());
         self.ui.schematics.imported(index);
+        self.resume_schematic_import_errors();
+    }
+
+    pub(super) fn resume_schematic_import_errors(&mut self) {
+        // Each exception is a dialog. showInfo(last) is pushed after the loop,
+        // so closing it exposes the exceptions in reverse order.
+        if self.ui.error_message.text.is_none() && !self.ui.schematics.info_shown()
+            && let Some(error) = self.ui_actions.schematic_import_errors.pop()
+        {
+            self.ui.show_exception("", &error);
+        }
     }
 
     fn schematic_tag_command(&mut self, command: &SchematicTagCommand) -> io::Result<()> {
@@ -1136,6 +1152,8 @@ impl super::Application {
                     std::io::Write::flush(&mut file)?;
                 }
                 NativeUiFileRequest::SchematicImport => {
+                    self.ui.schematics.files_selected();
+                    let mut last = None;
                     for file in files {
                         let blocks = &self.logic.world.blocks;
                         let schematic = Schematics::read_file(
@@ -1150,15 +1168,13 @@ impl super::Application {
                             ),
                         );
                         match schematic {
-                            Ok(schematic) => {
-                                let schematic = self.add_imported_schematic(schematic);
-                                self.schematic_imported(&schematic);
-                            }
-                            Err(error) => self.ui.show_error_message(error.to_string()),
+                            Ok(schematic) => last = Some(self.add_imported_schematic(schematic)),
+                            Err(error) => self.ui_actions.schematic_import_errors.push(error),
                         }
                     }
+                    self.finish_schematic_import(last);
                 }
-                NativeUiFileRequest::SchematicExport { schematic, .. } => {
+                NativeUiFileRequest::SchematicExport(schematic) => {
                     self.schematics
                         .export_file(
                             &schematic, &files[0], &self.content, &self.logic.world.blocks,

@@ -1041,7 +1041,7 @@ impl ConstructRuntime {
             crate::world::BlockKind::OverlayFloor | crate::world::BlockKind::OreBlock => {
                 world.set_overlay_on_tile(tile, block.clone(), access, combat, frame, detached.as_deref_mut())?;
             }
-            crate::world::BlockKind::Floor => {
+            crate::world::BlockKind::Floor | crate::world::BlockKind::AirFloor => {
                 world.set_floor_on_tile(tile, block.clone(), access, combat, frame, detached.as_deref_mut())?;
                 let overlay = &world.resolve_tile(tile).overlay;
                 if !world.resolve_block(overlay).is_overlay()

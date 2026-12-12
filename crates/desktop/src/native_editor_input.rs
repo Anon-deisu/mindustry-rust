@@ -37,6 +37,10 @@ impl Application {
         }
 
         let scene_active = self.ui.editor_scene_active();
+        // Scene.act also changes hover when a modal closes under a stationary cursor.
+        if scene_active {
+            self.ui.editor.sync_view_pointer(self.input.pointer, &self.logic.world);
+        }
         let has_field = self.editor_scene_has_field();
         let keyboard_focus_none = !self.ui.has_dialog() && !has_field;
         let scroll_focused = scene_active && self.ui.editor.has_view_scroll_focus();

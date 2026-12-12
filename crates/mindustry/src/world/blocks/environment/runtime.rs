@@ -224,10 +224,9 @@ impl EnvironmentRuntime {
             return false;
         };
         match &*definition.borrow() {
-            // SteamVent.parent defaults to Blocks.air. Its single Floor
-            // variant comes from AirBlock.variantRegions, not "air1".
+            // SteamVent.parent can call Floor.drawMain directly.
             EnvironmentBlock::Air(air) => {
-                let region = regions.region(air.variant_region_names()[0]);
+                let region = regions.region(air.variant_region(tile));
                 crate::world::draw::sprite(draw, &region, tile.worldx(), tile.worldy(), 0.0);
                 draw.color.a = 1.0;
             }
@@ -421,6 +420,13 @@ impl EnvironmentRuntime {
         };
         let block = world.resolve_block(reference);
         match &*definition.borrow() {
+            EnvironmentBlock::Air(_) => {}
+            EnvironmentBlock::SpawnBlock(spawn) => {
+                if spawn.draw_in_context(tile.is_editor_tile()) {
+                    spawn.overlay.draw_base(block, tile, regions, draw);
+                }
+            }
+            EnvironmentBlock::RemoveOre(remove) => remove.overlay.draw_base(block, tile, regions, draw),
             EnvironmentBlock::OverlayFloor(overlay) => overlay.draw_base(block, tile, regions, draw),
             EnvironmentBlock::OreBlock(ore) => ore.overlay.draw_base(block, tile, regions, draw),
             EnvironmentBlock::Prop(value) => value.draw_base(block, tile, regions, draw),
@@ -566,6 +572,7 @@ impl EnvironmentRuntime {
     pub fn can_place_on(&self, world: &World, tile: &Tile, block: &ContentRef) -> Option<bool> {
         let definition = self.definitions.get(&block.object_id())?;
         match &*definition.borrow() {
+            EnvironmentBlock::SpawnBlock(v) => Some(v.overlay.can_place_on(world.resolve_block(&tile.block).solid)),
             EnvironmentBlock::OverlayFloor(v) => Some(v.can_place_on(world.resolve_block(&tile.block).solid)),
             EnvironmentBlock::OreBlock(v) => Some(v.overlay.can_place_on(world.resolve_block(&tile.block).solid)),
             EnvironmentBlock::CharacterOverlay(v) => Some(

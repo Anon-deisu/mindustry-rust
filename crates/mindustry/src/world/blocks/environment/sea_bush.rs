@@ -50,12 +50,15 @@ impl SeaBush {
         let mut random = Rand::new(tile.pos() as i64);
         let offset = random.random_max(180.0);
         let lobes = random.random_int(self.lobes_min, self.lobes_max);
-        let region = regions.region(&block.name);
-        let bot_name = format!("{}-bot", block.name);
-        let bottom = if regions.has_region(&bot_name) {
-            regions.region(&bot_name)
+        // ContentRegions loads @-bot with the unnumbered @ as its default.
+        // Block.load then replaces only the main region with variant one.
+        let base = regions.region(&block.name);
+        let bottom = regions.region(&format!("{}-bot", block.name));
+        let bottom = if regions.is_found(&bottom) { &bottom } else { &base };
+        let region = if block.variants == 0 {
+            base.clone()
         } else {
-            region.clone()
+            regions.region(&format!("{}1", block.name))
         };
         for i in 0..lobes {
             let base_angle = i as f32 / lobes as f32 * 360.0 + offset + random.range(self.spread);
@@ -67,7 +70,7 @@ impl SeaBush {
                 );
             let (width, height) = (region.width * region.scale, region.height * region.scale);
             let region = if Angles::angle_dist(base_angle, 225.0) <= self.bot_angle {
-                &bottom
+                bottom
             } else {
                 &region
             };
@@ -82,15 +85,9 @@ impl SeaBush {
                 rotation: angle,
             });
         }
-        let center = format!("{}-center", block.name);
-        if regions.has_region(&center) {
-            sprite(
-                draw,
-                &regions.region(&center),
-                tile.worldx(),
-                tile.worldy(),
-                0.0,
-            );
+        let center = regions.region(&format!("{}-center", block.name));
+        if regions.is_found(&center) {
+            sprite(draw, &center, tile.worldx(), tile.worldy(), 0.0);
         }
     }
 }

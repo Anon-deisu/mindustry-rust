@@ -150,7 +150,9 @@ impl Build {
     ) -> bool {
         let world = context.world;
         if world.resolve_block(block).kind == crate::world::BlockKind::OreBlock
-            || world.blocks.class(block) == crate::world::BlockClass::OverlayFloor
+            || matches!(world.blocks.class(block),
+                crate::world::BlockClass::OverlayFloor | crate::world::BlockClass::SpawnBlock
+                | crate::world::BlockClass::RemoveOre | crate::world::BlockClass::RemoveWall)
             || world.environment.is_glyph_overlay(block)
         {
             return world.tile(x, y).is_some_and(|tile| {
@@ -206,12 +208,26 @@ impl Build {
         // use their live runtime definition, rather than copied configuration.
         true
     }
+    /// Removal tools also override canReplace during line selection and pathfinding.
+    pub(crate) fn ground_can_replace(world: &World, block: &Block, other: &Block) -> bool {
+        if let Some(definition) = world.environment.definitions.get(&block.object_id()) {
+            use crate::world::blocks::environment::EnvironmentBlock;
+            match &*definition.borrow() {
+                EnvironmentBlock::RemoveOre(remove) => return remove.can_replace(),
+                EnvironmentBlock::RemoveWall(remove) => {
+                    return remove.can_replace(other, &world.block_ref(crate::content::Blocks::AIR));
+                }
+                _ => {}
+            }
+        }
+        block.can_replace(other)
+    }
     /// World tiles and pending plans both use the placing block's canReplace override.
     pub fn can_replace(world: &World, block: &Block, other: &Block) -> bool {
         if let Some(wall) = world.static_wall(&block.reference()) {
             return wall.can_replace(world, block, other);
         }
-        world.logistics.can_replace(block, other).unwrap_or_else(|| block.can_replace(other))
+        world.logistics.can_replace(block, other).unwrap_or_else(|| Self::ground_can_replace(world, block, other))
     }
     pub fn valid_place_ignore_units(
         context: &BuildContext<'_>,

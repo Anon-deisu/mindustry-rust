@@ -10,6 +10,13 @@ use crate::{
     io::json_reader::Jval,
 };
 
+// Arc JsonValue.remove("research") takes the first matching child, including
+// an explicit JSON null. Only the mod parser may register it on the tech tree.
+pub(super) fn take_research(fields: &mut Vec<(String, Jval)>) -> Option<Jval> {
+    let index = fields.iter().position(|(name, _)| name.eq_ignore_ascii_case("research"))?;
+    Some(fields.remove(index).1)
+}
+
 pub(crate) struct PendingResearch {
     pub run: ContentLoadRun,
     pub content: ContentValue,
@@ -39,8 +46,10 @@ impl PendingResearch {
             _ => return Err("Research must be a parent name or an object".into()),
         };
         let mut requirements = crate::type_::ItemStackArrayRef::empty();
-        let custom_requirements = property(&self.value, "requirements").is_some();
-        if let Some(value) = property(&self.value, "requirements") {
+        let custom = property(&self.value, "requirements")
+            .filter(|value| !matches!(value, Jval::Null));
+        let custom_requirements = custom.is_some();
+        if let Some(value) = custom {
             let mut lookup = registry.clone();
             lookup.set_current_mod(Some(self.run.mod_name.clone()));
             Field::ItemStackArray(&mut requirements).assign(value, &lookup)?;
@@ -157,7 +166,7 @@ fn property<'a>(value: &'a Jval, name: &str) -> Option<&'a Jval> {
     match value {
         Jval::Object(fields) => fields
             .iter()
-            .find(|(key, _)| key == name)
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value),
         _ => None,
     }
@@ -223,7 +232,7 @@ fn parse_objective(
             content: find_unlockable(name, prefix, registry, &ContentType::ALL)?,
         });
     }
-    let Jval::Object(_) = value else {
+    let Jval::Object(fields) = value else {
         return Err("Objective must be a content name or an object".into());
     };
     let name = match property(value, "type") {
@@ -247,8 +256,9 @@ fn parse_objective(
             }
         }
     };
-    let field = |name| {
-        property(value, name)
+    // ContentParser.readFields uses exact Java field names after removing "type".
+    let field = |name: &str| {
+        fields.iter().find(|(key, _)| key == name).map(|(_, value)| value)
             .ok_or_else(|| format!("{class}.{name} cannot be null"))
             .and_then(string)
     };

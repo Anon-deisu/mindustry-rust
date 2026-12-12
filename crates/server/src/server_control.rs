@@ -44,6 +44,18 @@ fn rules_text(entries: &[(String, Jval)]) -> String {
     text
 }
 
+fn display_map_name(map: &mindustry::maps::Map) -> String {
+    // Arc Strings.capitalize treats underscores and hyphens as word separators.
+    map.plain_name().split(['_', '-']).map(|word| {
+        let mut chars = word.chars();
+        let Some(first) = chars.next() else { return String::new() };
+        let mut upper = first.to_uppercase();
+        let capital = upper.next().unwrap();
+        let first = if first.len_utf16() == 1 && upper.next().is_none() { capital } else { first };
+        format!("{first}{}", chars.as_str())
+    }).collect::<Vec<_>>().join(" ")
+}
+
 struct NextGame {
     map: mindustry::maps::Map,
     task: TimerTask<ApplicationTask>,
@@ -271,6 +283,40 @@ impl ServerControl {
             Ok(())
         }
     }
+    fn list_players(&self, output: &mut Vec<String>, detailed: bool) -> io::Result<()> {
+        let players = &self.runtime.logic.players;
+        let count = players.player_group.size();
+        if count == 0 {
+            output.push(if detailed {
+                "No players are currently in the server.".into()
+            } else {
+                "  No players connected.".into()
+            });
+            return Ok(());
+        }
+        let indent = if detailed { "" } else { "  " };
+        output.push(format!("{indent}Players: {count}"));
+        for player in players.iter_group() {
+            let connection = self
+                .runtime
+                .network
+                .connections
+                .values()
+                .find(|connection| connection.player == Some(player.id))
+                .ok_or_else(|| io::Error::other("Server player has no NetConnection"))?;
+            let role = if player.admin { "[A]" } else { "[P]" };
+            let name = player.plain_name();
+            if detailed {
+                output.push(format!(
+                    " {role} {name} / ID: {} / IP: {}",
+                    connection.uuid, connection.address
+                ));
+            } else {
+                output.push(format!("    {role} {name} / {}", connection.uuid));
+            }
+        }
+        Ok(())
+    }
     fn execute(&mut self, name: &str, args: &[&str]) -> io::Result<Vec<String>> {
         let mut output = Vec::new();
         match name {
@@ -330,11 +376,15 @@ impl ServerControl {
                         io::Error::other(format!("No map with name '{name}' found."))
                     })?)
                 } else {
-                    self.runtime.maps.shuffled(
+                    let selected = self.runtime.maps.shuffled(
                         mode,
                         &self.runtime.logic.state.map,
                         &mut self.runtime.map_random,
-                    )
+                    );
+                    if let Some(map) = &selected {
+                        self.log(&format!("Randomized next map to be {}.", map.plain_name()))?;
+                    }
+                    selected
                 };
                 // ServerControl.host resets after selection, even if shuffle returned no map.
                 self.log("Loading map...")?;
@@ -351,38 +401,46 @@ impl ServerControl {
                 output.push("Map loaded; server opened.".into());
             }
             "maps" => {
+                let maps = &self.runtime.maps;
                 let custom = args.is_empty() || matches!(args[0], "all" | "custom");
                 let builtin = !args.is_empty() && matches!(args[0], "all" | "default");
-                output.extend(
-                    self.runtime
-                        .maps
-                        .all
-                        .iter()
-                        .filter(|map| {
-                            (custom && map.custom) || (builtin && self.runtime.maps.is_default(map))
-                        })
-                        .map(|map| {
-                            format!(
-                                "{}: {} / {}x{}",
-                                map.plain_name().replace(' ', "_"),
-                                if map.custom { "Custom" } else { "Default" },
-                                map.width,
-                                map.height
-                            )
-                        }),
-                );
+                let mut listed = maps.all.iter().filter(|map| {
+                    (custom && map.custom) || (builtin && maps.is_default(map))
+                }).peekable();
+                if maps.all.is_empty() {
+                    output.push("No maps found.".into());
+                } else if listed.peek().is_none() {
+                    output.push("No custom maps loaded. To display built-in maps, use the \"all\" argument.".into());
+                } else {
+                    output.push("Maps:".into());
+                    for map in listed {
+                        let name = map.plain_name().replace(' ', "_");
+                        let (width, height) = (map.width, map.height);
+                        if map.custom {
+                            let file = map.file.file_name().unwrap().to_string_lossy();
+                            output.push(format!("  {name} ({file}): Custom / {width}x{height}"));
+                        } else {
+                            output.push(format!("  {name}: Default / {width}x{height}"));
+                        }
+                    }
+                }
                 output.push(format!(
                     "Map directory: {}",
-                    self.runtime.maps.custom_directory.display()
+                    std::path::absolute(&maps.custom_directory)?.display()
                 ));
             }
             "reloadmaps" => {
-                output.extend(self.runtime.maps.reload(
-                    &self.runtime.logic.world,
-                    &self.runtime.content,
-                    &self.runtime.mods,
-                )?);
-                output.push("Maps reloaded.".into());
+                let maps = &mut self.runtime.maps;
+                let before = maps.all.len();
+                output.extend(maps.reload(self.runtime.version.build, &self.runtime.mods)?);
+                let after = maps.all.len();
+                output.push(if after > before {
+                    format!("{} new map(s) found and reloaded.", after - before)
+                } else if after < before {
+                    format!("{} old map(s) deleted.", before - after)
+                } else {
+                    "Maps reloaded.".into()
+                });
             }
             "reloadassets" => {
                 self.runtime.reload_assets()?;
@@ -396,9 +454,10 @@ impl ServerControl {
                 if state.is_menu() {
                     output.push("Status: server closed".into());
                 } else {
+                    output.push("Status:".into());
                     output.push(format!(
-                        "Playing on map {} / Wave {}",
-                        state.map.plain_name(),
+                        "  Playing on map {} / Wave {}",
+                        display_map_name(&state.map),
                         state.wave
                     ));
                     if state.rules.borrow().waves {
@@ -408,12 +467,12 @@ impl ServerControl {
                         ));
                     }
                     output.push(format!(
-                        "{} units / {} enemies / {} players",
+                        "  {} units / {} enemies",
                         self.runtime.logic.units.units.len(),
-                        state.enemies,
-                        self.runtime.logic.players.iter_group().count()
+                        state.enemies
                     ));
                     output.push(format!("{} FPS", self.runtime.frames_per_second));
+                    self.list_players(&mut output, false)?;
                 }
             }
             "mods" => {
@@ -635,16 +694,18 @@ impl ServerControl {
             "config" => self.configure(args, &mut output)?,
             "shuffle" => {
                 if let Some(value) = args.first() {
-                    self.runtime.maps.shuffle =
-                        ShuffleMode::parse(value).map_err(io::Error::other)?;
+                    let mode = ShuffleMode::parse(value).map_err(io::Error::other)?;
                     self.runtime
                         .settings
-                        .put("shufflemode", SettingValue::String((*value).into()));
+                        .put("shufflemode", SettingValue::String(mode.name().into()));
+                    self.runtime.maps.shuffle = mode;
+                    output.push(format!("Shuffle mode set to '{}'.", mode.name()));
+                } else {
+                    output.push(format!(
+                        "Shuffle mode current set to '{}'.",
+                        self.runtime.maps.shuffle.name()
+                    ));
                 }
-                output.push(format!(
-                    "Shuffle mode set to '{}'.",
-                    self.runtime.maps.shuffle.name()
-                ));
             }
             "nextmap" => {
                 let map = self
@@ -721,27 +782,7 @@ impl ServerControl {
                 self.runtime.fire_round_event(&mut event)?;
                 self.game_over(event.winner())?;
             }
-            "players" => {
-                for player in self.runtime.logic.players.iter_group() {
-                    let connection = self
-                        .runtime
-                        .network
-                        .connections
-                        .values()
-                        .find(|connection| connection.player == Some(player.id))
-                        .ok_or_else(|| io::Error::other("Server player has no NetConnection"))?;
-                    output.push(format!(
-                        "{} {} / ID: {} / IP: {}",
-                        if player.admin { "[A]" } else { "[P]" },
-                        player.plain_name(),
-                        connection.uuid,
-                        connection.address
-                    ));
-                }
-                if output.is_empty() {
-                    output.push("No players are currently in the server.".into());
-                }
-            }
+            "players" => self.list_players(&mut output, true)?,
             "kick" => {
                 self.require_game()?;
                 let player = self
@@ -1189,15 +1230,7 @@ impl ServerControl {
             format!("Team {} is victorious", Team::all()[winner as usize].name)
         };
         let online = self.runtime.logic.players.iter_group().count();
-        // Arc Strings.capitalize treats underscores and hyphens as word separators.
-        let map_name = state.map.plain_name().split(['_', '-']).map(|word| {
-            let mut chars = word.chars();
-            let Some(first) = chars.next() else { return String::new() };
-            let mut upper = first.to_uppercase();
-            let capital = upper.next().unwrap();
-            let first = if first.len_utf16() == 1 && upper.next().is_none() { capital } else { first };
-            format!("{first}{}", chars.as_str())
-        }).collect::<Vec<_>>().join(" ");
+        let map_name = display_map_name(&state.map);
         self.log(&format!("Game over! {result} with {online} players online on map {map_name}."))?;
         if let Some(map) = self.runtime.maps.next(
             self.last_mode,

@@ -30,7 +30,6 @@ use mindustry::{
             file_chooser_dialog::FileChooserDialog,
             game_data_dialog::GameDataCommand,
             load_dialog::{SaveDialogCommand, SaveDialogKind},
-            schematics_dialog::SchematicCommand,
         },
         file_chooser::{FileChooser, FileChooserRequest},
     },
@@ -793,10 +792,6 @@ impl super::Application {
             NativeFilePurpose::Ui(NativeUiFileRequest::LogsExport(_)) => Some(GameDataCommand::ExportLogs),
             _ => None,
         };
-        let schematic_export = match &purpose {
-            NativeFilePurpose::Ui(NativeUiFileRequest::SchematicExport { index, .. }) => Some(*index),
-            _ => None,
-        };
         let succeeded = match selection {
             Ok(Some(selection)) => {
                 FileChooserDialog::set_last_directory(
@@ -805,7 +800,8 @@ impl super::Application {
                 );
                 match purpose {
                     NativeFilePurpose::Ui(request @ (NativeUiFileRequest::EditorExport
-                        | NativeUiFileRequest::EditorImageExport)) => {
+                        | NativeUiFileRequest::EditorImageExport
+                        | NativeUiFileRequest::SchematicExport(_))) => {
                         // FileChooser.export runs the writer inside UI.loadAnd. Keep the
                         // selected dialog until the writer has produced its actual result.
                         self.schedule_editor_load(crate::ui_actions::EditorLoadTask::Export {
@@ -860,9 +856,6 @@ impl super::Application {
         if committed {
             if let Some(command) = data_command {
                 self.ui.game_data.operation_completed(&command);
-            }
-            if let Some(index) = schematic_export {
-                self.ui.schematics.command_succeeded(&SchematicCommand::ExportFile(index));
             }
         }
         if let Some((kind, command)) = save_command {

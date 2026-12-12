@@ -1,5 +1,7 @@
 // Source: core/src/mindustry/mod/ContentParser.java (unit parser)
 // Mod and embedded JSON declarations share the application's canonical UnitTypeStore.
+mod mod_lists;
+
 use super::ContentParser;
 use std::collections::{HashMap, HashSet};
 use crate::{
@@ -148,14 +150,29 @@ fn read_deferred(
     let mut fields = fields.to_vec();
     let unit = units.resolve_unit_type_mut(reference);
     unit.before_parse();
-    if let Some(value) = take(&mut fields, "requirements") {
-        add_requirements(world, reference, &value, registry, changed_factories, links.as_deref_mut())?;
+    // Only DataPatcher supplies an undo list. Mod special keys use JsonValue.get/remove.
+    let is_mod = links.is_none();
+    let take_list = if is_mod { mod_lists::take } else { take };
+    if let Some(value) = take_list(&mut fields, "requirements") {
+        add_requirements(world, reference, value, registry, changed_factories, links.as_deref_mut())?;
     }
     read_controllers(unit, &fields, registry)?;
-    if let Some(value) = take(&mut fields, "waves") {
+    if let Some(value) = take_list(&mut fields, "waves") {
         add_waves(waves, reference, value, registry, units, links)?;
     }
-    read_remaining(units.resolve_unit_type_mut(reference), fields, registry, assets)
+    let mut warnings = Vec::new();
+    if is_mod {
+        // Additional occurrences are unknown UnitType fields after remove(name).
+        fields.retain(|(name, _)| {
+            if name.eq_ignore_ascii_case("requirements") || name.eq_ignore_ascii_case("waves") {
+                warnings.push(format!("Unknown field '{name}' for UnitType"));
+                return false;
+            }
+            true
+        });
+    }
+    warnings.extend(read_remaining(units.resolve_unit_type_mut(reference), fields, registry, assets)?);
+    Ok(warnings)
 }
 
 pub(super) fn read_fields(
@@ -225,8 +242,10 @@ fn add_waves(
     };
     let mut groups = Vec::new();
     for value in values {
-        let Jval::Object(mut fields) = value else {
-            return Err("SpawnGroup must be an object".into());
+        let mut fields = match value {
+            value if links.is_none() => mod_lists::wave_fields(value)?,
+            Jval::Object(fields) => fields,
+            _ => return Err("SpawnGroup must be an object".into()),
         };
         // SpawnGroup.read delegates items to its caller's Json. Here that is
         // ContentParser (mod-prefixed names and item/amount), not save JsonIO.
@@ -265,19 +284,22 @@ fn take(fields: &mut Vec<(String, Jval)>, name: &str) -> Option<Jval> {
 fn add_requirements(
     world: &World,
     unit: &ContentRef,
-    value: &Jval,
+    value: Jval,
     registry: &ContentRegistry,
     changed_factories: &mut HashSet<ContentRef>,
     links: Option<&mut Vec<(ContentRef, UnitLink)>>,
 ) -> Result<(), String> {
-    let Jval::Object(fields) = value else {
+    let Jval::Object(mut fields) = value else {
         return Err("Unit requirements must be an object".into());
     };
     let mut block = None;
     let mut previous = None;
     let mut time = 60.0 * 10.0; // UnitReq.time is in ticks, including explicit values.
     let mut requirements = ItemStackArrayRef::new(Vec::new());
-    for (name, value) in fields {
+    for (name, value) in &mut fields {
+        if links.is_none() {
+            mod_lists::requirement_field(name, value)?;
+        }
         match name.as_str() {
             "block" => Field::OptionalBlock(&mut block).assign(value, registry)?,
             "previous" => Field::OptionalUnit(&mut previous).assign(value, registry)?,

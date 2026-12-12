@@ -47,6 +47,12 @@ pub(crate) fn resolve_class(
     };
     match simple {
         "Block" => Ok(BlockClass::Block),
+        "AirBlock" => Ok(BlockClass::AirBlock),
+        "EmptyFloor" => Ok(BlockClass::EmptyFloor),
+        "Cliff" => Ok(BlockClass::Cliff),
+        "SpawnBlock" => Ok(BlockClass::SpawnBlock),
+        "RemoveOre" => Ok(BlockClass::RemoveOre),
+        "RemoveWall" => Ok(BlockClass::RemoveWall),
         "Floor" => Ok(BlockClass::Floor),
         "ShallowLiquid" => Ok(BlockClass::ShallowLiquid),
         "SteamVent" => Ok(BlockClass::SteamVent),
@@ -56,6 +62,9 @@ pub(crate) fn resolve_class(
         "RuneOverlay" => Ok(BlockClass::RuneOverlay),
         "OreBlock" => Ok(BlockClass::OreBlock),
         "Prop" => Ok(BlockClass::Prop),
+        "SeaBush" => Ok(BlockClass::SeaBush),
+        "Seaweed" => Ok(BlockClass::Seaweed),
+        "WobbleProp" => Ok(BlockClass::WobbleProp),
         "StaticProp" => Ok(BlockClass::StaticProp),
         "StaticWall" => Ok(BlockClass::StaticWall),
         "ColoredFloor" => Ok(BlockClass::ColoredFloor),
@@ -167,13 +176,20 @@ pub(crate) fn install(
     name: &str,
     registry: &crate::content::ContentRegistry,
 ) -> ContentRef {
+    if matches!(class, BlockClass::AirBlock | BlockClass::EmptyFloor | BlockClass::Cliff
+        | BlockClass::SpawnBlock | BlockClass::RemoveOre | BlockClass::RemoveWall)
+    {
+        return super::ground_content::construct(world, class, id, name, registry);
+    }
     if matches!(class, BlockClass::ColoredFloor | BlockClass::ColoredWall | BlockClass::TiledWall) {
         return super::environment_content::construct(world, class, id, name, registry);
     }
     if matches!(class, BlockClass::TreeBlock | BlockClass::StaticTree | BlockClass::TallBlock) {
         return super::tree_content::construct(world, class, id, name);
     }
-    if matches!(class, BlockClass::Prop | BlockClass::StaticProp | BlockClass::StaticWall) {
+    if matches!(class, BlockClass::Prop | BlockClass::StaticProp | BlockClass::StaticWall
+        | BlockClass::SeaBush | BlockClass::Seaweed | BlockClass::WobbleProp)
+    {
         return super::prop_content::construct(world, class, id, name);
     }
     if matches!(class, BlockClass::Floor | BlockClass::OverlayFloor | BlockClass::OreBlock

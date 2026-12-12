@@ -37,9 +37,10 @@ use std::{
     time::Instant,
 };
 
-/// Block and unit information retain their original canonical content objects.
+/// Resolve live definitions when drawing the content information dialog.
 pub enum DisplayedContent {
     Block(ContentRef),
+    Item(crate::type_::ItemRef),
     TeamEntry(ContentRef),
     Unit(ContentRef),
     Status(crate::type_::StatusEffectRef),
@@ -49,6 +50,7 @@ impl DisplayedContent {
     fn resolve<'a>(&'a self, world: &'a crate::core::World, units: &'a crate::entities::UnitWorld) -> &'a UnlockableContent {
         match self {
             Self::Block(reference) => &world.resolve_block(reference).content,
+            Self::Item(reference) => &world.items.resolve(reference).unlockable,
             Self::TeamEntry(reference) => &world.team_entries.resolve(reference).unlockable,
             Self::Unit(reference) => &units.resolve_unit_type(reference).unlockable,
             Self::Status(reference) => &units.status_effects.resolve(reference).unlockable,
@@ -349,6 +351,13 @@ impl ContentInfoDialog {
                     metrics.wrapped_height(text, *font, self.scale, 0.0),
                 ],
             },
+            // Arc Stack takes the larger preferred width of icon and amount.
+            InfoCell::Image {
+                size, amount: Some(text), link: Some((ContentValue::Item(_), _)), ..
+            } => [
+                (size * self.scale).max(metrics.width(text, FontKind::Outline, self.scale)),
+                size * self.scale,
+            ],
             InfoCell::Image {
                 size,
                 amount,
@@ -563,8 +572,13 @@ impl ContentInfoDialog {
                             );
                         }
                         if let Some((key, name)) = link {
+                            let link_width = if matches!(key, ContentValue::Item(_)) {
+                                cell_size[0]
+                            } else {
+                                side
+                            };
                             self.links.push((
-                                Bounds::new(cx, cy - side, side, side),
+                                Bounds::new(cx, cy - side, link_width, side),
                                 key.clone(),
                                 name.clone(),
                             ));
@@ -1910,6 +1924,8 @@ impl ContentInfoDialog {
     ) {
         self.content = Some(if content.content_type == ContentType::Block {
             DisplayedContent::Block(content.reference())
+        } else if content.content_type == ContentType::Item {
+            DisplayedContent::Item(content.reference())
         } else if content.content_type == ContentType::Team {
             DisplayedContent::TeamEntry(content.reference())
         } else if content.content_type == ContentType::Unit {
@@ -2049,6 +2065,15 @@ impl ContentInfoDialog {
                     1.0,
                 );
         }
+    }
+    pub fn item_hand_cursor_at(&self, [x, y]: [f32; 2]) -> bool {
+        let pane = self.pane();
+        self.drag_scroll.is_none() && pane.contains(x, y)
+            && !(self.content_width > pane.width && self.horizontal_track().contains(x, y))
+            && !(self.content_height > pane.height && self.vertical_track().contains(x, y))
+            && self.links.iter().any(|(bounds, target, _)| {
+                matches!(target, ContentValue::Item(_)) && bounds.contains(x, y)
+            })
     }
     fn hit(&self) -> Option<usize> {
         if self.back().contains(self.pointer[0], self.pointer[1]) {
@@ -2911,6 +2936,57 @@ impl ContentInfoDialog {
                 table.rows.push(row);
                 cells.push(Cell::Table(table));
             }
+            StatValue::AttributeItems {
+                attribute, floating, speed_scale, output_scale, outputs, time_period,
+            } => {
+                cells.push(Cell::RowBreak);
+                if !in_game {
+                    cells.push(Cell::Text(bundle.resolve("@stat.showinmap").to_owned()));
+                    return;
+                }
+                let floors = Self::attribute_floors(world, *attribute, *floating);
+                if floors.is_empty() {
+                    cells.push(Cell::Text(bundle.resolve("@none.inmap").to_owned()));
+                    return;
+                }
+                let mut table = InfoTable {
+                    margin: 5.0,
+                    gap: 10.0,
+                    ..InfoTable::default()
+                };
+                for block in floors {
+                    let level = block.attributes.get(*attribute);
+                    let efficiency = 1.0 + level * *speed_scale;
+                    let mut panel = InfoTable::panel(false);
+                    panel.gap = 14.0;
+                    let mut row = vec![InfoCell::Image {
+                        region: block.ui_icon.clone().expect("Floor stat icon is loaded"),
+                        size: 40.0,
+                        bounded: false,
+                        link: None,
+                        amount: None,
+                        amount_padding: false,
+                    }];
+                    if outputs.is_empty() {
+                        row.push(InfoCell::text(bundle.resolve("@none")));
+                    }
+                    for stack in outputs {
+                        let stack = stack.borrow();
+                        let item = world.items.resolve(stack.item.as_ref().unwrap());
+                        let amount = stack.amount as f32 * (1.0 + level * *output_scale);
+                        row.push(InfoCell::Table(Self::display_item(
+                            item, amount, true, Some(*time_period / efficiency), 8.0, bundle,
+                        )));
+                    }
+                    let color = if efficiency < 1.0 { "[negstat]" } else { "[stat]" };
+                    let percent = auto_fixed(efficiency * 100.0, 3);
+                    row.push(InfoCell::text(format!("{color}{}",
+                        bundle.format("stat.efficiency", &[&percent]))));
+                    panel.rows.push(row);
+                    table.table(panel);
+                }
+                cells.push(Cell::Table(table));
+            }
             StatValue::Attribute {
                 attribute,
                 floating,
@@ -2921,20 +2997,7 @@ impl ContentInfoDialog {
                     cells.push(Cell::Text(bundle.resolve("@stat.showinmap").to_owned()));
                     return;
                 }
-                let mut floors: Vec<_> = world
-                    .blocks
-                    .active()
-                    .filter(|block| {
-                        block.attributes.get(*attribute) != 0.0
-                            && world.floor(&block.reference()).is_some_and(|floor| !floor.is_deep() || *floating)
-                            && world.block_indexer.is_block_present(block.id())
-                    })
-                    .collect();
-                floors.sort_by(|a, b| {
-                    a.attributes
-                        .get(*attribute)
-                        .total_cmp(&b.attributes.get(*attribute))
-                });
+                let floors = Self::attribute_floors(world, *attribute, *floating);
                 if floors.is_empty() {
                     cells.push(Cell::Text(bundle.resolve("@none.inmap").to_owned()));
                 }
@@ -3012,6 +3075,29 @@ impl ContentInfoDialog {
             }
         }
     }
+    // Both StatValues.blocks overloads select present floors in attribute order.
+    fn attribute_floors(
+        world: &crate::core::World,
+        attribute: usize,
+        floating: bool,
+    ) -> Vec<&crate::world::Block> {
+        let mut floors: Vec<_> = world
+            .blocks
+            .active()
+            .filter(|block| {
+                block.attributes.get(attribute) != 0.0
+                    && world.floor(&block.reference()).is_some_and(|floor| !floor.is_deep() || floating)
+                    && world.block_indexer.is_block_present(block.id())
+            })
+            .collect();
+        floors.sort_by(|a, b| {
+            a.attributes
+                .get(attribute)
+                .total_cmp(&b.attributes.get(attribute))
+        });
+        floors
+    }
+
     fn item_stack_cells(
         stack: &crate::type_::ItemStackBody,
         world: &crate::core::World,
@@ -3033,10 +3119,20 @@ impl ContentInfoDialog {
         bundle: &Bundle,
     ) -> InfoTable {
         let item = world.items.resolve(stack.item.as_ref().unwrap());
-        let mut table = InfoTable {
-            gap: 4.0,
-            ..InfoTable::default()
-        };
+        let gap = if time_period.is_some() { 2.0 } else if stack.amount > 95 { 4.0 } else { 0.0 };
+        Self::display_item(item, stack.amount as f32, display_name, time_period, gap, bundle)
+    }
+
+    // Both StatValues.displayItem overloads use the same clickable stack.
+    fn display_item(
+        item: &crate::type_::Item,
+        count: f32,
+        display_name: bool,
+        time_period: Option<f32>,
+        gap: f32,
+        bundle: &Bundle,
+    ) -> InfoTable {
+        let mut table = InfoTable { gap, ..InfoTable::default() };
         let mut icon = InfoCell::content_tooltip(
             &item.unlockable,
             item.is_hidden(),
@@ -3044,8 +3140,13 @@ impl ContentInfoDialog {
             !display_name,
         );
         if let InfoCell::Image { amount, .. } = &mut icon {
-            *amount = (stack.amount != 0).then(|| {
-                crate::ui::format::format_amount(i64::from(stack.amount), bundle)
+            *amount = (count != 0.0).then(|| {
+                let whole = count as i32;
+                if count >= 1000.0 || crate::arc::math::Mathf::equal(count, whole as f32) {
+                    crate::ui::format::format_amount(i64::from(whole), bundle)
+                } else {
+                    float_to_java_string(count)
+                }
             });
         }
         let mut row = vec![icon];
@@ -3057,7 +3158,7 @@ impl ContentInfoDialog {
                 } else {
                     String::new()
                 },
-                auto_fixed(stack.amount as f32 * 60.0 / period, 3),
+                auto_fixed(count / (period / 60.0), 3),
                 bundle.get("unit.persecond").unwrap()
             )));
         } else if display_name {
@@ -3086,19 +3187,9 @@ impl ContentInfoDialog {
         let mut items_height = 0.0;
         for stack in &booster.stacks {
             let stack = stack.borrow();
-            let mut table = Self::item_stack_table(
+            let table = Self::item_stack_table(
                 &stack, world, true, timed.then_some(booster.time_period), bundle,
             );
-            // displayItem's two overloads have distinct label padding.
-            table.gap = if timed { 2.0 } else if 4 + stack.amount > 99 { 4.0 } else { 0.0 };
-            if timed {
-                table.rows[0][1] = InfoCell::outline(format!(
-                    "{}\n[lightgray]{}{}",
-                    world.items.resolve(stack.item.as_ref().unwrap()).localized_name,
-                    auto_fixed(stack.amount as f32 / (booster.time_period / 60.0), 3),
-                    bundle.get("unit.persecond").unwrap(),
-                ));
-            }
             let mut size = self.info_table_size(&table, metrics);
             if timed { size[0] += 5.0 * scale; }
             items_width = items_width.max(size[0] + 25.0 * scale);

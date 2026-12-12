@@ -549,6 +549,25 @@ impl EditorMapsDialog {
             FontKind::Default,
         );
     }
+    pub(crate) fn draw_list(
+        &self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+    ) {
+        self.list.draw(list, bundle, styles);
+        if !self.list.filters.shown {
+            self.icon_button(
+                list, bundle, styles, 1, self.list.footer_button_bounds(1),
+                "@editor.newmap", "add", true, metrics,
+            );
+            self.icon_button(
+                list, bundle, styles, 2, self.list.footer_button_bounds(2),
+                "@editor.importmap", "upload", true, metrics,
+            );
+        }
+    }
     pub fn draw(
         &mut self,
         list: &mut DrawList,
@@ -557,31 +576,7 @@ impl EditorMapsDialog {
         metrics: &impl TextMetrics,
     ) {
         if self.list.shown {
-            self.list.draw(list, bundle, styles);
-            if !self.list.filters.shown {
-                self.icon_button(
-                    list,
-                    bundle,
-                    styles,
-                    1,
-                    self.list.footer_button_bounds(1),
-                    "@editor.newmap",
-                    "add",
-                    true,
-                    metrics,
-                );
-                self.icon_button(
-                    list,
-                    bundle,
-                    styles,
-                    2,
-                    self.list.footer_button_bounds(2),
-                    "@editor.importmap",
-                    "upload",
-                    true,
-                    metrics,
-                );
-            }
+            self.draw_list(list, bundle, styles, metrics);
         }
         if let Some(map) = &self.selected {
             self.frame

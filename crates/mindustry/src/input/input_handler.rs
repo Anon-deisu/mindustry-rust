@@ -473,9 +473,9 @@ impl InputHandler {
         if valid {
             let id = building.unwrap();
             let build = &world.buildings[&id];
-            if (world.resolve_block(&build.block).always_allow_deposit
-                || !frame.state.rules.borrow().only_deposit_core)
-                && self.can_deposit_item(build, world, &frame.state.rules.borrow())
+            if crate::world::blocks::distribution::stack_refs::allow_deposit(
+                world, build, &frame.state.rules.borrow(),
+            ) && self.can_deposit_item(build, world, &frame.state.rules.borrow())
             {
                 let build = build.object_ref();
                 crate::net::input_calls::call_input(
@@ -574,6 +574,33 @@ impl InputHandler {
         y: i32,
         size: i32,
     ) -> Option<&'a BuildPlanRef> {
+        self.plan_at_except(player, units, world, x, y, size, None)
+    }
+
+    /// DesktopInput uses the same getPlan(x, y, size, skip) for the red
+    /// drag outline and release. BuildPlan.bounds omits queued demolition.
+    pub fn overlaps_moved_plan(
+        &self,
+        player: &Player,
+        units: &UnitWorld,
+        world: &World,
+        moved: &BuildPlanRef,
+    ) -> bool {
+        let plan = moved.borrow();
+        let size = world.resolve_block(plan.block.as_ref().unwrap()).size;
+        self.plan_at_except(player, units, world, plan.x, plan.y, size, Some(moved)).is_some()
+    }
+
+    fn plan_at_except<'a>(
+        &'a self,
+        player: &Player,
+        units: &'a UnitWorld,
+        world: &'a World,
+        x: i32,
+        y: i32,
+        size: i32,
+        skip: Option<&BuildPlanRef>,
+    ) -> Option<&'a BuildPlanRef> {
         let offset = ((size + 1) % 2) as f32 * TILE_SIZE / 2.0;
         let width = size as f32 * TILE_SIZE;
         let bounds = crate::arc::math::geom::Rect::new(
@@ -583,7 +610,7 @@ impl InputHandler {
             width,
         );
         let overlaps = |plan: &&BuildPlanRef| {
-            if plan.is_null() {
+            if plan.is_null() || skip.is_some_and(|selected| plan.ptr_eq(selected)) {
                 return false;
             }
             let plan = plan.borrow();
@@ -784,8 +811,8 @@ impl InputHandler {
         let mut points = if diagonal && block.allow_diagonal {
             if start.is_some_and(|reference| placement_chain::is_chained(world, units, reference))
                 && end.is_some_and(|reference| placement_chain::is_chained(world, units, reference))
-                && block.can_replace(world.resolve_block(&world.resolve_building_ref(units, end.unwrap(), None).block))
-                && block.can_replace(world.resolve_block(&world.resolve_building_ref(units, start.unwrap(), None).block))
+                && Build::ground_can_replace(world, block, world.resolve_block(&world.resolve_building_ref(units, end.unwrap(), None).block))
+                && Build::ground_can_replace(world, block, world.resolve_block(&world.resolve_building_ref(units, start.unwrap(), None).block))
             {
                 Placement::upgrade_line(world, units, Some(id), conveyor_pathfinding, x, y, x2, y2)
             } else {

@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/ui/dialogs/SchematicsDialog.java
 use super::{
+    full_text_dialog::label_text,
     schematic_preview::SchematicImage,
     schematic_tags::{SchematicIconTag, SchematicTagCommand, SchematicTags, TagAction},
 };
@@ -31,7 +32,7 @@ pub enum SchematicCommand {
     Use(usize),
     CreateCaptured { name: String },
     ReplaceCaptured,
-    ImportClipboard,
+    ImportClipboard(String),
     ImportFiles,
     ExportClipboard(usize),
     ExportFile(usize),
@@ -63,11 +64,11 @@ pub struct SchematicCatalog<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub struct SchematicContext {
+pub struct SchematicContext<'a> {
     pub menu: bool,
     pub schematics_allowed: bool,
     pub poll_search_shortcut: bool,
-    pub clipboard_available: bool,
+    pub clipboard_schematic: Option<&'a str>,
     pub workshop: bool,
 }
 
@@ -211,6 +212,11 @@ impl SchematicUi {
             })
             .unwrap()
             .draw(list, bounds, self.scale, 1.0);
+        self.button_content(list, bounds, label, icon, enabled);
+    }
+    fn button_content(
+        &self, list: &mut DrawList, bounds: Bounds, label: &str, icon: Option<&str>, enabled: bool,
+    ) {
         list.color = if enabled { WHITE } else { Color::GRAY };
         if let Some(icon) = icon {
             crate::ui::icon_draw::centered_font(
@@ -385,7 +391,7 @@ impl SchematicsDialog {
             self.shown && (test(&self.screen) || self.history.iter().any(test))
         };
         [contains(|screen| matches!(screen, Screen::Library)),
-            contains(|screen| matches!(screen, Screen::Info(_))),
+            self.info_shown(),
             contains(|screen| matches!(screen, Screen::Import)),
             contains(|screen| matches!(screen, Screen::Export(_))),
             contains(|screen| matches!(screen, Screen::Edit { .. }))]
@@ -596,6 +602,9 @@ impl SchematicsDialog {
         }
         self.push(Screen::Import);
     }
+    pub fn import_shown(&self) -> bool {
+        self.shown && matches!(self.screen, Screen::Import)
+    }
     pub fn show_export(&mut self, index: usize) {
         if !self.shown {
             self.show();
@@ -623,16 +632,24 @@ impl SchematicsDialog {
         self.label_scroll = 0.0;
         self.focus = None;
     }
-    pub fn imported(&mut self, index: usize) {
-        self.captured = None;
-        self.replacement = None;
-        self.shown = true;
-        self.screen = Screen::Info(index);
-        self.history = vec![Screen::Library];
+    /// FileChooser.submitMulti closes Import on selection, not on cancel.
+    /// ClientLauncher also invokes importAndShow without an Import dialog.
+    pub fn files_selected(&mut self) {
+        if self.import_shown() {
+            drop(self.back());
+        }
+    }
+    pub fn imported(&mut self, last: Option<usize>) {
+        // setup() rebuilds the panes without changing the search or selected tags.
         self.library_scroll = 0.0;
-        self.scroll = 0.0;
-        self.focus = None;
-        self.tags.hide();
+        self.tag_scroll = 0.0;
+        if let Some(index) = last {
+            self.show_info(index);
+        }
+    }
+    pub fn info_shown(&self) -> bool {
+        self.shown && (matches!(self.screen, Screen::Info(_))
+            || self.history.iter().any(|screen| matches!(screen, Screen::Info(_))))
     }
     /// Closing the edit dialog leaves its original info dialog open. saveChanges
     /// has already sorted the library, so use the edited object's new index.
@@ -670,9 +687,7 @@ impl SchematicsDialog {
                 }
                 self.tags.command_succeeded(command);
             }
-            SchematicCommand::ExportClipboard(_)
-            | SchematicCommand::ExportFile(_)
-            | SchematicCommand::OpenWorkshop
+            SchematicCommand::OpenWorkshop
             | SchematicCommand::Publish(_) => {
                 drop(self.back());
             }
@@ -699,17 +714,21 @@ impl SchematicsDialog {
         self.reset_editors();
         self.history
             .push(std::mem::replace(&mut self.screen, screen));
-        self.scroll = 0.0;
-        self.label_scroll = 0.0;
+        if !matches!(self.screen, Screen::Export(_)) {
+            self.scroll = 0.0;
+            self.label_scroll = 0.0;
+        }
         self.pressed = None;
         self.focus = None;
     }
     fn back(&mut self) -> Option<SchematicCommand> {
         self.reset_editors();
         if let Some(screen) = self.history.pop() {
+            if !matches!(self.screen, Screen::Export(_)) {
+                self.scroll = 0.0;
+                self.label_scroll = 0.0;
+            }
             self.screen = screen;
-            self.scroll = 0.0;
-            self.label_scroll = 0.0;
             self.focus = matches!(self.screen, Screen::Create { .. }).then_some(Field::Name);
             None
         } else {
@@ -758,11 +777,12 @@ impl SchematicsDialog {
         &self,
         catalog: &SchematicCatalog<'_>,
         metrics: &impl TextMetrics,
+        bundle: &Bundle,
         pane: Bounds,
     ) -> f32 {
         let s = self.ui.scale;
         let width = catalog.tags.iter()
-            .map(|tag| metrics.width(tag, FontKind::Default, s) + 28.0 * s)
+            .map(|tag| metrics.width(label_text(tag, bundle), FontKind::Default, s) + 28.0 * s)
             .sum::<f32>();
         (width - pane.width).max(0.0)
     }
@@ -814,17 +834,18 @@ impl SchematicsDialog {
             if description { 140.0 * s } else { 55.0 * s },
         )
     }
-    fn label_bounds(&self) -> Bounds {
+    fn label_bounds(&self, metrics: &impl TextMetrics, bundle: &Bundle) -> Bounds {
         let s = self.ui.scale;
         if matches!(self.screen, Screen::Edit { .. }) {
             let field = self.edit_field(false);
             Bounds::new(field.x, field.y + 65.0 * s, field.width, 42.0 * s)
         } else {
             let width = (800.0 * s).min(self.pane().width);
+            let title = metrics.width(bundle.resolve("@schematic.tags"), FontKind::Default, s) + 4.0 * s;
             Bounds::new(
-                (self.ui.width - width) / 2.0 + 100.0 * s,
+                (self.ui.width - width) / 2.0 + title,
                 self.pane().y + self.pane().height + self.scroll - 86.0 * s,
-                width - 100.0 * s,
+                width - title,
                 42.0 * s,
             )
         }
@@ -900,14 +921,15 @@ impl SchematicsDialog {
                 );
                 let pane = self.tag_bounds(metrics, bundle);
                 // tagsChanged rebuilds the buttons in the same horizontal pane.
-                self.tag_scroll = self.tag_scroll.min(self.tag_scroll_limit(catalog, metrics, pane));
+                self.tag_scroll = self.tag_scroll.min(self.tag_scroll_limit(catalog, metrics, bundle, pane));
                 let mut x = pane.x - self.tag_scroll;
                 for tag in catalog.tags {
-                    let width = metrics.width(tag, FontKind::Default, s) + 24.0 * s;
+                    let label = label_text(tag, bundle);
+                    let width = metrics.width(label, FontKind::Default, s) + 24.0 * s;
                     add(
                         Bounds::new(x, pane.y, width, 42.0 * s),
                         Hit::Filter(tag.clone()),
-                        tag.clone(),
+                        label.into(),
                         None,
                         String::new(),
                         true,
@@ -1065,7 +1087,7 @@ impl SchematicsDialog {
                                 Hit::ImportClipboard,
                                 "@load.clipboard",
                                 "copy",
-                                context.clipboard_available,
+                                context.clipboard_schematic.is_some(),
                             ),
                             (Hit::ImportFiles, "@import.file", "download", true),
                         ];
@@ -1141,7 +1163,7 @@ impl SchematicsDialog {
             }
         }
         if let Screen::Info(index) | Screen::Edit { index, .. } = &self.screen {
-            let pane = self.label_bounds();
+            let pane = self.label_bounds(metrics, bundle);
             let schematic = catalog.schematics[*index].borrow();
             // buildTags sorts the shared Schematic.labels sequence itself: subsequent
             // saves/exports and existing aliases must observe the displayed tag order.
@@ -1149,12 +1171,13 @@ impl SchematicsDialog {
             labels.sort_by_key(|tag| catalog.tags.iter().position(|candidate| candidate == tag));
             let mut x = pane.x - self.label_scroll;
             for tag in labels.iter() {
-                let width = metrics.width(tag, FontKind::Default, s) + 52.0 * s;
+                let label = label_text(tag, bundle);
+                let width = metrics.width(label, FontKind::Default, s) + 52.0 * s;
                 add(
                     Bounds::new(x, pane.y, width, 42.0 * s),
                     Hit::RemoveLabel(*index, tag.clone()),
-                    tag.clone(),
-                    Some("cancel"),
+                    label.into(),
+                    Some("cancelSmall"),
                     bundle.resolve("@save.delete").into(),
                     true,
                     false,
@@ -1166,7 +1189,7 @@ impl SchematicsDialog {
                 Bounds::new(pane.x + pane.width - 42.0 * s, pane.y, 42.0 * s, 42.0 * s),
                 Hit::AddLabel(*index),
                 String::new(),
-                Some("add"),
+                Some("addSmall"),
                 bundle.resolve("@schematic.addtag").into(),
                 true,
                 false,
@@ -1184,7 +1207,7 @@ impl SchematicsDialog {
         match &control.hit {
             Hit::Filter(_) => self.tag_bounds(metrics, bundle),
             Hit::RemoveLabel(..) => {
-                let mut pane = self.label_bounds();
+                let mut pane = self.label_bounds(metrics, bundle);
                 pane.width -= 46.0 * self.ui.scale;
                 if matches!(self.screen, Screen::Info(_)) {
                     pane = intersection(pane, self.pane());
@@ -1329,13 +1352,13 @@ impl SchematicsDialog {
                         .tag_bounds(metrics, bundle)
                         .contains(self.ui.pointer[0], self.ui.pointer[1])
                 {
-                    let limit = self.tag_scroll_limit(catalog, metrics, self.tag_bounds(metrics, bundle));
+                    let limit = self.tag_scroll_limit(catalog, metrics, bundle, self.tag_bounds(metrics, bundle));
                     self.tag_scroll = (self.tag_scroll + amount * 40.0 * s).clamp(0.0, limit);
                 } else if let Some(index) = match self.screen {
                     Screen::Info(index) | Screen::Edit { index, .. } => Some(index),
                     _ => None,
                 } && self
-                    .label_bounds()
+                    .label_bounds(metrics, bundle)
                     .contains(self.ui.pointer[0], self.ui.pointer[1])
                 {
                     let width = catalog.schematics[index]
@@ -1343,11 +1366,13 @@ impl SchematicsDialog {
                         .labels
                         .borrow()
                         .iter()
-                        .map(|tag| metrics.width(tag, FontKind::Default, s) + 58.0 * s)
+                        .map(|tag| metrics.width(label_text(tag, bundle), FontKind::Default, s) + 58.0 * s)
                         .sum::<f32>();
                     self.label_scroll = (self.label_scroll + amount * 40.0 * s)
-                        .clamp(0.0, (width - self.label_bounds().width + 46.0 * s).max(0.0));
-                } else if self.pane().contains(self.ui.pointer[0], self.ui.pointer[1]) {
+                        .clamp(0.0, (width - self.label_bounds(metrics, bundle).width + 46.0 * s).max(0.0));
+                } else if !matches!(self.screen, Screen::Export(_) | Screen::Import)
+                    && self.pane().contains(self.ui.pointer[0], self.ui.pointer[1])
+                {
                     let delta = amount * 40.0 * s;
                     if matches!(self.screen, Screen::Library) {
                         self.library_rows(catalog.schematics, delta);
@@ -1404,13 +1429,18 @@ impl SchematicsDialog {
                             });
                         }
                         Some(Hit::ImportClipboard) => {
-                            return Some(SchematicCommand::ImportClipboard);
+                            drop(self.back());
+                            return Some(SchematicCommand::ImportClipboard(
+                                context.clipboard_schematic.unwrap().to_owned(),
+                            ));
                         }
                         Some(Hit::ImportFiles) => return Some(SchematicCommand::ImportFiles),
                         Some(Hit::ExportClipboard(index)) => {
+                            drop(self.back());
                             return Some(SchematicCommand::ExportClipboard(index));
                         }
                         Some(Hit::ExportFile(index)) => {
+                            drop(self.back());
                             return Some(SchematicCommand::ExportFile(index));
                         }
                         Some(Hit::ViewListing(index)) => {
@@ -1521,7 +1551,7 @@ impl SchematicsDialog {
                     list.rect(title.x, title.y, title.width, title.height);
                     list.color = WHITE;
                     list.text(
-                        ellipsis(&schematic.name(), title.width - 8.0 * s, metrics, s),
+                        ellipsis(label_text(&schematic.name(), bundle), title.width - 8.0 * s, metrics, s),
                         [title.x + title.width / 2.0, title.y + title.height / 2.0],
                         s,
                         0.0,
@@ -1633,6 +1663,17 @@ impl SchematicsDialog {
             _ => {}
         }
         let controls = self.controls(catalog, context, metrics, bundle);
+        let share = matches!(self.screen, Screen::Import | Screen::Export(_));
+        if share {
+            // The Back button belongs to the footer; only the share rows use
+            // the Tex.button table and Styles.flatt.
+            let height = (controls.len() - 1) as f32 * 60.0 * s;
+            list.color = WHITE;
+            list.nine_patch("button", [
+                self.ui.width / 2.0 - 140.0 * s, (self.ui.height - height) / 2.0,
+                280.0 * s, height,
+            ], s);
+        }
         for control in &controls {
             if matches!(control.hit, Hit::Field(_) | Hit::Select(_)) {
                 continue;
@@ -1661,6 +1702,16 @@ impl SchematicsDialog {
                         control.bounds.y + control.bounds.height / 2.0,
                     ],
                 );
+            } else if share && control.hit != Hit::Back {
+                let state = if self.pressed.as_ref() == Some(&control.hit) {
+                    "down"
+                } else if control.bounds.contains(self.ui.pointer[0], self.ui.pointer[1]) {
+                    "over"
+                } else {
+                    "up"
+                };
+                styles.get("flatt").drawable(state).unwrap().draw(list, control.bounds, s, 1.0);
+                self.ui.button_content(list, control.bounds, &control.label, control.icon, control.enabled);
             } else if matches!(control.hit, Hit::RemoveLabel(..)) {
                 list.color = WHITE;
                 list.nine_patch("button", control.bounds.rect(), s);
@@ -1686,9 +1737,11 @@ impl SchematicsDialog {
                 } else {
                     WHITE
                 };
-                crate::ui::icon_draw::centered(
+                let icon = control.icon.unwrap();
+                crate::ui::icon_draw::centered_font(
                     list,
-                    icon_code("cancel").unwrap(),
+                    icon_code(icon).unwrap(),
+                    crate::ui::fonts::icon_font(icon),
                     [
                         cancel.x + cancel.width / 2.0,
                         cancel.y + cancel.height / 2.0,

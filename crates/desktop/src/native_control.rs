@@ -105,9 +105,14 @@ impl ControlEventHandler for NativeControlHost<'_> {
             player.death_timer =
                 mindustry::entities::comp::player_comp::Player::DEATH_DELAY - core_delay;
             if frame.services.settings.get_int("musicvol") > 0 {
-                if let Some(name) = &config.land_music {
+                if let Some(music) = config.land_music {
+                    use mindustry::world::blocks::storage::core_block::LandingMusic;
+                    let id = match music {
+                        LandingMusic::Land => scope.world.declared_sounds.generated_music("land"),
+                        LandingMusic::Bound(id) => id,
+                    };
                     frame.services.play_music(
-                        name,
+                        id,
                         frame.services.settings.get_int("musicvol") as f32 / 100.0,
                         true,
                     );

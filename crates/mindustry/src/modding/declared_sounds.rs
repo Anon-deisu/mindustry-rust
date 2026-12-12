@@ -31,6 +31,7 @@ pub struct ContentSoundRequest {
 
 #[derive(Debug)]
 struct SoundDeclarations {
+    music: Option<std::rc::Weak<RefCell<dyn ContentMusic>>>,
     requests: Vec<Rc<ContentSoundRequest>>,
     by_binding: HashMap<String, Rc<ContentSoundRequest>>,
     loaded_names: HashMap<String, crate::audio::SoundId>,
@@ -45,6 +46,7 @@ struct SoundDeclarations {
 impl Default for SoundDeclarations {
     fn default() -> Self {
         Self {
+            music: None,
             requests: Vec::new(),
             by_binding: HashMap::new(),
             loaded_names: [("none".into(), -1), ("unset".into(), -2)].into(),
@@ -58,10 +60,55 @@ impl Default for SoundDeclarations {
     }
 }
 
+/// The client lends the same music objects used by its existing audio host.
+pub trait ContentMusic {
+    fn generated(&self, name: &str) -> Option<crate::audio::MusicId>;
+    fn loaded(&self, name: &str) -> Option<crate::audio::MusicId>;
+    fn request(&mut self, name: &str) -> crate::audio::MusicId;
+    fn empty(&mut self) -> crate::audio::MusicId;
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct DeclaredSounds(Rc<RefCell<SoundDeclarations>>);
 
 impl DeclaredSounds {
+    pub fn bind_music(&self, music: Rc<RefCell<dyn ContentMusic>>) {
+        self.0.borrow_mut().music = Some(Rc::downgrade(&music));
+    }
+
+    fn music(&self) -> Rc<RefCell<dyn ContentMusic>> {
+        self.0.borrow().music.as_ref().unwrap().upgrade().unwrap()
+    }
+
+    pub fn generated_music(&self, name: &str) -> crate::audio::MusicId {
+        self.music().borrow().generated(name).unwrap()
+    }
+
+    pub(super) fn read_music(
+        &self, value: &Jval, headless: bool, allow_asset_loading: bool, warnings: &mut Vec<String>,
+    ) -> Result<Option<crate::audio::MusicId>, String> {
+        if headless {
+            return Ok(None);
+        }
+        let name = super::patch_fields::string(value)?;
+        let owner = self.music();
+        let mut music = owner.borrow_mut();
+        if let Some(id) = music.generated(&name) {
+            return Ok(Some(id));
+        }
+        for candidate in [format!("{name}.ogg"), format!("{name}.mp3"), name.clone()] {
+            if let Some(id) = music.loaded(&candidate) {
+                return Ok(Some(id));
+            }
+        }
+        if allow_asset_loading {
+            Ok(Some(music.request(&name)))
+        } else {
+            warnings.push(format!("Music not found: {name}"));
+            Ok(Some(music.empty()))
+        }
+    }
+
     pub fn register_sound(&self, sound: crate::audio::SoundId, id: i32) {
         let mut state = self.0.borrow_mut();
         state.registered_sounds.insert(id, sound);

@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/world/blocks/power/BeamNode.java
-// Source: core/src/mindustry/world/Block.java (drawPotentialLinks, beam-node branch)
+// Source: core/src/mindustry/world/Block.java (drawPotentialLinks)
+// Source: core/src/mindustry/world/blocks/power/PowerNode.java (getNodeLinks, drawLaser)
 use crate::{
     TeamId,
     arc::math::geom::Point2,
@@ -105,6 +106,28 @@ pub fn draw_potential_links(
     let Some(tile) = world.tile(x, y) else {
         return;
     };
+    super::placement_callbacks::preview_node_links(
+        world, access, &tile.object_ref(), &block.reference(), team, |reference| {
+            let other = world.resolve_building_ref(access, reference, None);
+            let definition = world.logistics.definitions[&other.block.object_id()].borrow();
+            let node = definition.power_node().unwrap();
+            let other_block = world.resolve_block(&other.block);
+            let (laser, end) = super::render::power_node_regions(&definition, other_block, regions);
+            let [[x1, y1], [x2, y2]] = super::PowerNode::laser_endpoints_at(
+                x as f32 * TILE_SIZE + block.offset, y as f32 * TILE_SIZE + block.offset,
+                other.x, other.y, block.size, other_block.size,
+            );
+            draw.color = node.laser_color1;
+            draw.color.a = opacity * 0.5;
+            Drawf::laser_full(
+                draw, &laser, &end, &end, x1, y1, x2, y2, node.laser_scale, lod, true, node.use_lod,
+            );
+            Drawf::square(
+                draw, other.x, other.y, other_block.size as f32 * TILE_SIZE / 2.0 + 2.0,
+                45.0, Pal::PLACE, Pal::GRAY, 1.0,
+            );
+        },
+    );
     super::beam_node::get_node_links(
         world,
         access,

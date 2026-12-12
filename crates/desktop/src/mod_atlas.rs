@@ -442,9 +442,6 @@ impl Renderer {
             for missing in self.prepare_base_blocks(world, assets)? {
                 eprintln!("[Icons] {missing}");
             }
-            // Complete the standalone build-time Floor edge pass before old
-            // CPU sources are replaced by the mod atlas. Mod floors run below.
-            self.prepare_world(world)?;
             let mut generated: Vec<_> = self
                 .regions
                 .keys()
@@ -472,10 +469,18 @@ impl Renderer {
         let mut entries: [Vec<(String, RgbaImage, PatchAtlasRegion)>; 4] =
             std::array::from_fn(|_| Vec::new());
         let mut source_pages = HashMap::new();
-        let floor_edges: HashSet<_> = world.blocks.active()
-            .filter(|block| world.floor(&block.reference()).is_some())
-            .map(|block| format!("{}-edge", block.name))
-            .collect();
+        let mut environment_images = HashSet::new();
+        for block in world.blocks.active().filter(|block| block.is_floor()) {
+            environment_images.insert(format!("{}-edge", block.name));
+            if block.kind == mindustry::world::BlockKind::OreBlock || matches!(
+                world.environment.definitions.get(&block.object_id()).map(|owner| owner.borrow()).as_deref(),
+                Some(mindustry::world::blocks::environment::EnvironmentBlock::ShallowLiquid(_))
+            ) {
+                for i in 1..=block.variants {
+                    environment_images.insert(format!("{}{i}", block.name));
+                }
+            }
+        }
         for name in &self.atlas_order {
             let region = &self.regions[name];
             let page = if self.packed_atlas {
@@ -484,7 +489,7 @@ impl Renderer {
                     .find(|(image, _)| *image == region.image)
                     .map_or(IconPage::Main, |(_, p)| *p)
             } else if region.image.to_string_lossy().starts_with("generated:")
-                && floor_edges.contains(name)
+                && environment_images.contains(name)
             {
                 IconPage::Environment
             } else if region.image.to_string_lossy().starts_with("generated:")

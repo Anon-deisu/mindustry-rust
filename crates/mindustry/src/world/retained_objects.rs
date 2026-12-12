@@ -405,7 +405,8 @@ fn scan_stat_value(g: &mut Graph, owner: Node, value: &crate::world::meta::StatV
                 }
             }
         }
-        StatValue::Items { stacks, .. } | StatValue::RequiredItems { stacks, .. } | StatValue::ItemBoosters { stacks, .. } => {
+        StatValue::AttributeItems { outputs: stacks, .. }
+        | StatValue::Items { stacks, .. } | StatValue::RequiredItems { stacks, .. } | StatValue::ItemBoosters { stacks, .. } => {
             scan_item_stack_array(g, owner, stacks);
         }
         StatValue::RequiredLiquids { stacks, .. } => {

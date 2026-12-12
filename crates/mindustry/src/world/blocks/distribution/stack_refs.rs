@@ -88,6 +88,19 @@ pub fn maximum_accepted_ref(
         _ => world.resolve_block(&building.block).item_capacity,
     }
 }
+
+/// BuildingComp.allowDeposit and StorageBuild.allowDeposit.
+pub(crate) fn allow_deposit(world: &World, building: &Building, rules: &crate::game::Rules) -> bool {
+    world.resolve_block(&building.block).always_allow_deposit
+        || !rules.only_deposit_core
+        || matches!(
+            super::runtime::world_power_logistics(world, &building.reference),
+            Some(LogisticsState::Storage {
+                linked_core: Some(_)
+            })
+        )
+}
+
 pub fn can_unload_ref(
     world: &World,
     access: &UnitCombatAccess<'_>,

@@ -11,6 +11,109 @@ use crate::{
     world::{Building, TILE_SIZE},
 };
 impl LogisticsRuntime {
+    /// ItemBridgeBuild.drawConfigure uses the same tile-level rule as playerPlaced.
+    pub(crate) fn draw_bridge_configure(
+        world: &World,
+        units: &crate::entities::UnitWorld,
+        build: &Building,
+        draw: &mut DrawList,
+    ) -> bool {
+        use crate::{
+            arc::math::geom::Geometry,
+            graphics::{Drawf, Pal},
+            world::blocks::construction_lifecycle::{bridge_definition, bridge_link_valid, bridge_state},
+        };
+        let Some(config) = bridge_definition(world, &build.block) else { return false };
+        let state = bridge_state(world, &build.reference).unwrap();
+        let tile = world.resolve_tile(build.tile_ref());
+        let size = world.resolve_block(&tile.block).size as f32;
+        Drawf::select(draw, build.x, build.y, size * TILE_SIZE / 2.0 + 2.0, Pal::ACCENT);
+        for distance in 1..=config.range {
+            for dir in Geometry::D4 {
+                let x = tile.x as i32 + dir.x * distance;
+                let y = tile.y as i32 + dir.y * distance;
+                let Some(other) = world.tile(x, y) else { continue };
+                if bridge_link_valid(
+                    world, units, &build.block, build.tile_ref(), &other.object_ref(), None, true,
+                ) {
+                    let linked = other.pos() == state.link;
+                    let block = world.resolve_block(&other.block);
+                    let pulse = if linked { 0.0 } else { Mathf::absin(world.time, 4.0, 1.0) };
+                    Drawf::select(
+                        draw, other.drawx(block), other.drawy(block),
+                        block.size as f32 * TILE_SIZE / 2.0 + 2.0 + pulse,
+                        if linked { Pal::PLACE } else { Pal::BREAK_INVALID },
+                    );
+                }
+            }
+        }
+        true
+    }
+
+    /// ItemBridgeBuild.drawSelect draws both the outgoing and incoming links.
+    pub fn draw_bridge_selection(
+        world: &World,
+        units: &crate::entities::UnitWorld,
+        build: &Building,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) -> bool {
+        use crate::{
+            arc::math::{Angles, Vec2},
+            graphics::{Pal, drawf::line_poly},
+            world::blocks::construction_lifecycle::{bridge_link_valid, bridge_state},
+        };
+        let Some(state) = bridge_state(world, &build.reference) else { return false };
+        let tile = world.resolve_tile(build.tile_ref());
+        let block = world.resolve_block(&tile.block);
+        let (tx, ty) = (tile.drawx(block), tile.drawy(block));
+        let arrow = format!("{}-arrow", world.resolve_block(&build.block).name);
+        let mut draw_input = |pos, check_double| {
+            let Some(other) = world.tile_at(pos) else { return };
+            if !bridge_link_valid(
+                world, units, &build.block, build.tile_ref(), &other.object_ref(), None, check_double,
+            ) {
+                return;
+            }
+            let linked = other.pos() == state.link;
+            let target = world.resolve_block(&other.block);
+            let (ox, oy) = (other.drawx(target), other.drawy(target));
+            let mut offset = Vec2::ZERO;
+            offset.trns(Angles::angle_between(tx, ty, ox, oy), 2.0);
+            let start = [tx + offset.x, ty + offset.y];
+            let end = [ox - offset.x, oy - offset.y];
+            let phase = (world.time * 2.0) % 100.0;
+            let alpha = ((if linked { 100.0 } else { 0.0 }) - phase).abs() / 100.0;
+            let direction = if linked {
+                tile.absolute_relative_to(other.x as i32, other.y as i32, block.size)
+            } else {
+                other.absolute_relative_to(tile.x as i32, tile.y as i32, target.size)
+            };
+            draw.color = Pal::GRAY;
+            draw.stroke = 2.5;
+            line_poly(draw, ox, oy, 4, 2.0, 0.0);
+            draw.line(start, end);
+            let color = if linked { Pal::PLACE } else { Pal::ACCENT };
+            draw.color = color;
+            draw.stroke = 1.0;
+            draw.line(start, end);
+            line_poly(draw, ox, oy, 4, 2.0, 0.0);
+            draw.mix = color;
+            draw.color = Color::WHITE;
+            sprite(
+                regions, draw, &arrow, Mathf::lerp(ox, tx, alpha), Mathf::lerp(oy, ty, alpha),
+                direction as f32 * 90.0,
+            );
+            draw.mix = Color::CLEAR;
+        };
+        draw_input(state.link, true);
+        for &incoming in &state.incoming {
+            draw_input(incoming, false);
+        }
+        draw.reset();
+        true
+    }
+
     pub fn draw_item_bridge(
         world: &World,
         build: &Building,

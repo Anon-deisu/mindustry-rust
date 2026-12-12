@@ -31,6 +31,7 @@ pub mod warning_bar;
 
 use crate::graphics::draw::DrawList;
 pub use bundle::Bundle;
+use fragments::menu_fragment::MenuDialog;
 pub use fragments::menu_fragment::MenuFragment;
 pub use styles::Styles;
 
@@ -427,13 +428,18 @@ impl Ui {
         metrics: &impl element::TextMetrics,
         assets: &impl menu_builder::MenuAssetSource,
     ) {
-        if self.editor_maps.shown() {
+        let shown = self.editor_maps.shown();
+        self.menu.draw_dialog(MenuDialog::EditorMaps, shown, list, |list| {
+            if !shown {
+                self.editor_maps.draw_list(list, &self.bundle, &self.styles, metrics);
+                return;
+            }
             let style = crate::arc::scene::ui::text_field::TextFieldStyle::from_style(
                 self.styles.get("defaultField"), assets, self.scale,
             );
             self.editor_maps.prepare_text_field(style, metrics);
             self.editor_maps.draw(list, &self.bundle, &self.styles, metrics);
-        }
+        });
     }
     pub fn input_logic(
         &mut self,
@@ -1053,6 +1059,7 @@ impl Ui {
         self.language.resize(width, height, scale);
         self.error_message.resize(width, height, scale);
         self.paused_dialog.resize(width, height, scale);
+        self.load_dialog.mobile = self.menu.platform.mobile;
         self.load_dialog.resize(width, height, scale);
         self.save_dialog.resize(width, height, scale);
         self.loading.resize(width, height, scale);
@@ -1249,6 +1256,30 @@ impl Ui {
     }
     pub fn has_dialog(&self) -> bool {
         self.editor.shown || self.has_dialog_outside_editor()
+    }
+    /// Track the root, not its child popups. Esc/back inside a category or a
+    /// map preview must not start a return to the desktop menu.
+    pub fn sync_desktop_menu(&mut self, pointer: [f32; 2]) {
+        if self.menu.platform.mobile {
+            return;
+        }
+        if !self.menu.visible || self.editor.shown {
+            self.menu.sync_scene(pointer, true, None);
+            return;
+        }
+        let root = if self.settings.shown {
+            Some(MenuDialog::Settings)
+        } else if self.join.shown {
+            Some(MenuDialog::Join)
+        } else if self.custom.list.shown {
+            Some(MenuDialog::Custom)
+        } else if self.editor_maps.list.shown {
+            Some(MenuDialog::EditorMaps)
+        } else {
+            None
+        };
+        let covered = self.has_dialog();
+        self.menu.sync_scene(pointer, covered, root);
     }
     pub fn editor_scene_active(&self) -> bool {
         self.editor.shown && !self.has_dialog_outside_editor() && !self.editor.has_child_dialog()
@@ -1537,6 +1568,7 @@ impl Ui {
     ) {
         self.hud
             .draw(list, logic, &self.bundle, &self.styles, objective_texts, player, metrics, icons, bar_top_width);
+        self.hud_unit_info.layout(self.hud.wave_bottom(), self.scale);
         self.hud_unit_info.draw(list);
     }
     pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
@@ -2116,10 +2148,15 @@ impl Ui {
         if self.about.shown {
             self.about.draw(list, &self.bundle, &self.styles);
         }
-        if self.custom.shown() {
-            self.custom.play.custom_rules.set_text_styles(&self.styles, assets);
-            self.custom.draw(list, &self.bundle, &self.styles, metrics);
-        }
+        let custom_shown = self.custom.shown();
+        self.menu.draw_dialog(MenuDialog::Custom, custom_shown, list, |list| {
+            if custom_shown {
+                self.custom.play.custom_rules.set_text_styles(&self.styles, assets);
+                self.custom.draw(list, &self.bundle, &self.styles, metrics);
+            } else {
+                self.custom.list.draw(list, &self.bundle, &self.styles);
+            }
+        });
         if self.paused_dialog.shown {
             self.paused_dialog.draw(list, &self.bundle, &self.styles);
         }
@@ -2133,20 +2170,20 @@ impl Ui {
                 metrics,
             );
         }
-        if self.settings.shown {
+        self.menu.draw_dialog(MenuDialog::Settings, self.settings.shown, list, |list| {
             self.settings
                 .draw(list, &self.bundle, &self.styles, metrics, assets);
-        }
+        });
         if self.language.shown {
             self.language.draw(list, &self.bundle, &self.styles);
         }
         if self.discord.shown {
             self.discord.draw(list, &self.bundle, &self.styles);
         }
-        if self.join.shown {
+        self.menu.draw_dialog(MenuDialog::Join, self.join.shown, list, |list| {
             self.join.set_text_styles(&self.styles, assets);
             self.join.draw(list, &self.bundle, &self.styles, metrics);
-        }
+        });
         if self.host.shown {
             self.host.set_text_styles(&self.styles, assets);
             self.host.draw(list, &self.bundle, &self.styles, metrics);

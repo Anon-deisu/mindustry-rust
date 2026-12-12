@@ -130,6 +130,10 @@ impl DeclaredReadAssets<'_> {
                 // value handling; an explicit null is not a missing property.
                 *target = Some(self.read_effect(value, warnings)?);
             }
+            Field::Music(target) => {
+                *target = self.sounds.read_music(value, self.headless, self.allow_asset_loading, warnings)?
+                    .map(crate::world::blocks::storage::core_block::LandingMusic::Bound);
+            }
             Field::SoundName(target) => {
                 *target = self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?;
             }

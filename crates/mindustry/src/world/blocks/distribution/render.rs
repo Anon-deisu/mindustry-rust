@@ -62,17 +62,15 @@ pub(crate) fn sliced(
     rotation: f32,
     bottom: bool,
 ) {
-    let width = region.width / 2.0;
+    // botHalf sets the right edge to the midpoint before moving the left
+    // edge to the original end. Only the UVs reverse, not the draw bounds.
+    let start = if bottom { region.width } else { 0.0 };
+    let width = (region.width / 2.0).floor() - start;
     draw.sprite_slice(
         &region.name,
-        [
-            if bottom { region.width } else { 0.0 },
-            0.0,
-            width,
-            region.height,
-        ],
+        [start, 0.0, width, region.height],
         [x, y],
-        [width * region.scale, region.height * region.scale],
+        [width.abs() * region.scale, region.height * region.scale],
         rotation,
     );
 }

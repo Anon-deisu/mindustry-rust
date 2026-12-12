@@ -9,6 +9,13 @@ use crate::{
 use std::cell::RefCell;
 use std::io::{self, Read, Write};
 
+/// Built-in cores are constructed before the client creates Musics.land.
+#[derive(Debug, Clone, Copy)]
+pub enum LandingMusic {
+    Land,
+    Bound(crate::audio::MusicId),
+}
+
 /// Core-specific simulation configuration.
 #[derive(Debug, Clone)]
 pub struct CoreBlock {
@@ -24,7 +31,7 @@ pub struct CoreBlock {
     pub land_duration: f32,
     pub launch_sound: String,
     pub land_sound: String,
-    pub land_music: Option<String>,
+    pub land_music: Option<LandingMusic>,
     pub launch_sound_volume: f32,
     pub land_sound_volume: f32,
     pub launch_effect: String,
@@ -49,7 +56,7 @@ impl CoreBlock {
             land_duration: 160.0,
             launch_sound: "coreLaunch".into(),
             land_sound: "coreLand".into(),
-            land_music: Some("land".into()),
+            land_music: Some(LandingMusic::Land),
             launch_sound_volume: 1.0,
             land_sound_volume: 1.0,
             launch_effect: "launch".into(),

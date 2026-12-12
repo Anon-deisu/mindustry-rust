@@ -1,9 +1,15 @@
 // Source: core/src/mindustry/graphics/OverlayRenderer.java (selected block)
 use super::Application;
 use mindustry::{
+    arc::math::Mathf,
+    core::runtime_context::UnitFrameContext,
     ctype::RuntimeUnlockContext,
-    graphics::{Layer, building_selection},
+    entities::UnitCombatAccess,
+    game::Teams,
+    graphics::{Drawf, Layer, Pal, building_selection, drawf::line_poly},
+    input::InputHandler,
     ui::fragments::placement_fragment::PlacementContext,
+    world::TILE_SIZE,
 };
 
 impl Application {
@@ -62,11 +68,16 @@ impl Application {
         }
         self.draw_list.reset();
         self.draw_list.z = Layer::OVERLAY_UI;
+        let native = self.native.as_ref().unwrap();
         building_selection::draw_configure(
             &self.logic.world,
             &self.logic.units,
             self.ui.config.selected_reference().unwrap(),
+            &self.logic.state.rules.borrow(),
+            self.ui.settings.settings.get_bool("pixelate"),
+            self.ui_scale,
             &mut self.draw_list,
+            |font, text, scale| native.renderer.font_metrics().glyph_layout_metrics(font, text, scale),
         );
     }
 
@@ -100,11 +111,85 @@ impl Application {
             self.ui_scale, &mut self.draw_list,
             |font, text, scale| native.renderer.font_metrics().glyph_layout_metrics(font, text, scale),
         );
+        if mindustry::world::blocks::distribution::runtime::LogisticsRuntime::draw_bridge_selection(
+            &self.logic.world, &self.logic.units, building, &native.renderer, &mut self.draw_list,
+        ) {
+            return;
+        }
         super::native_placement::draw_support_selection(
             &self.logic.world, &self.logic.units, building, &native.renderer, &mut self.draw_list,
         );
         building_selection::draw_item_select(
             &self.logic.world, &self.logic.units, &reference, &mut self.draw_list,
         );
+    }
+
+    /// OverlayRenderer.drawTop: the drag follows the current player unit, even
+    /// when the pointer has left its building or is over a scene actor.
+    pub(super) fn append_native_held_item(&mut self, [x, y]: [f32; 2]) -> std::io::Result<()> {
+        let world = &self.logic.world;
+        let player = self.logic.players.player(self.local_player_id);
+        if player.dead(world, &self.logic.units) {
+            return Ok(());
+        }
+        let (item, amount) = {
+            let stack = player.unit(world, &self.logic.units).unwrap().stack.borrow();
+            (stack.item.as_ref().unwrap().clone(), stack.amount)
+        };
+        let icon = world.items.resolve(&item).full_icon.as_ref().unwrap();
+        let pulse = Mathf::absin(world.time, 5.0, 1.0);
+        let radius = 6.0 + pulse;
+        self.draw_list.z = Layer::OVERLAY_UI;
+        self.draw_list.reset();
+        self.draw_list.sprite(&icon.name, x, y, 8.0, 8.0, 0.0);
+        self.draw_list.color = Pal::ACCENT;
+        line_poly(&mut self.draw_list, x, y, 11 + (radius * 0.4) as i32, radius, 0.0);
+        self.draw_list.reset();
+
+        let input = self.input_controller.handler();
+        let Some(build) = world.build_world(x, y) else { return Ok(()) };
+        if input.can_tap_player(x, y, player, world, &self.logic.units)
+            || !Teams::can_interact(player.team, build.team)
+            || !Mathf::within(player.x, player.y, build.x, build.y, InputHandler::ITEM_TRANSFER_RANGE)
+            || !input.can_deposit_item(build, world, &self.logic.state.rules.borrow())
+        {
+            return Ok(());
+        }
+        let target = build.object_ref();
+        let team = player.team;
+        // Use the same Building.acceptStack dispatch as InputHandler.try_drop_items.
+        let accepted = self.with_ui_input_maps_simulation(|_, _, _, _, _, logic, services| {
+            let frame = UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                detached_turrets: Vec::new(),
+                weather: &mut logic.weather,
+                state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
+                players: &mut logic.players, effects: &mut logic.effects,
+                spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
+            };
+            Ok(mindustry::world::blocks::distribution::stack_refs::accept_stack_ref(
+                &logic.world, &UnitCombatAccess::new(&mut logic.units), &frame,
+                &target, &item, amount, Some(team), None, None,
+            ))
+        })?;
+        if accepted <= 0 {
+            return Ok(());
+        }
+        let build = self.logic.world.resolve_building_ref(&self.logic.units, &target, None);
+        let block = self.logic.world.resolve_block(&build.block);
+        let invalid = !block.always_allow_deposit && self.logic.state.rules.borrow().only_deposit_core;
+        Drawf::select(
+            &mut self.draw_list, build.x, build.y, block.size as f32 * TILE_SIZE / 2.0 + 2.0 + pulse,
+            if invalid { Pal::REMOVE } else { Pal::PLACE },
+        );
+        if invalid {
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            mindustry::graphics::building_select_base::draw_place_text(
+                block, build.tile_x(), build.tile_y(), self.ui.bundle.get("bar.onlycoredeposit").unwrap(),
+                false, self.ui.settings.settings.get_bool("pixelate"), self.ui_scale, &mut self.draw_list,
+                |font, text, scale| renderer.font_metrics().glyph_layout_metrics(font, text, scale),
+            );
+        }
+        Ok(())
     }
 }

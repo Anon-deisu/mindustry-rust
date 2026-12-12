@@ -121,6 +121,7 @@ pub struct MapEditorDialog {
     pressed: Option<Hit>,
     drawing: bool,
     canvas_buttons: HashSet<Key>,
+    tap_center: Option<[f32; 2]>,
     last_tool: Option<EditorTool>,
     tool_modes: [i32; EditorTool::ALL.len()],
     tool_popup: Option<EditorTool>,
@@ -179,6 +180,7 @@ impl MapEditorDialog {
             pressed: None,
             drawing: false,
             canvas_buttons: HashSet::new(),
+            tap_center: None,
             last_tool: None,
             tool_modes: [-1; EditorTool::ALL.len()],
             tool_popup: None,
@@ -199,6 +201,10 @@ impl MapEditorDialog {
 impl MapEditorDialog {
     pub fn show(&mut self) {
         self.shown = true;
+        // shown(this::build) recreates the palette and its fields, but reuses MapView.
+        self.search.clear();
+        self.block_scroll = 0.0;
+        self.focused = None;
         self.character_field = None;
         self.view_scroll_focus = true;
         self.menu_shown = false;
@@ -273,12 +279,19 @@ impl MapEditorDialog {
     pub fn center(&mut self) {
         self.offset = [0.0; 2];
     }
-    pub fn resume_after_resize(&mut self, pointer: [f32; 2]) {
+    fn update_scroll_focus(&mut self, world: &World) {
+        // ScrollPane.enter requests scroll. MapEditorDialog returns it to the
+        // view on exit, including when a dialog or a layout change moves the pane.
+        let [x, y] = self.pointer;
+        self.view_scroll_focus = !(x >= self.width - 302.0 * self.scale && x < self.width
+            && y >= 128.0 * self.scale && y < self.palette_top(world));
+    }
+    pub fn sync_view_pointer(&mut self, pointer: [f32; 2], world: &World) {
         self.pointer = pointer;
+        self.update_scroll_focus(world);
         let view = self.view_bounds();
         if view.contains(pointer[0], pointer[1]) {
             self.view_mouse = [pointer[0] - view.x, pointer[1] - view.y];
-            self.view_scroll_focus = true;
         }
     }
     pub fn set_tool(&mut self, tool: EditorTool) {
@@ -533,6 +546,7 @@ impl MapEditorDialog {
         self.pressed = None;
         self.drawing = false;
         self.canvas_buttons.clear();
+        self.tap_center = None;
         if let Some(tool) = self.last_tool.take() {
             self.set_tool(tool);
         }
@@ -904,32 +918,26 @@ impl MapEditorDialog {
                 }
                 let view = self.view_bounds();
                 let over_view = !self.menu_shown && view.contains(x, y) && self.hit(world).is_none();
-                let pane_left = self.width - 302.0 * self.scale;
-                let pane_right = self.width;
-                let pane_bottom = 128.0 * self.scale;
-                let pane_top = self.palette_top(world);
-                let in_block_pane = |x: f32, y: f32| {
-                    x >= pane_left && x < pane_right && y >= pane_bottom && y < pane_top
-                };
-                if !self.menu_shown && !self.view_scroll_focus
-                    && in_block_pane(previous[0], previous[1]) && !in_block_pane(x, y)
-                {
-                    self.view_scroll_focus = true;
-                }
-                if over_view {
-                    self.view_scroll_focus = true;
-                } else if !self.menu_shown && in_block_pane(x, y) {
-                    self.view_scroll_focus = false;
+                if !self.menu_shown {
+                    self.update_scroll_focus(world);
                 }
                 if !self.menu_shown && (self.drawing || over_view) {
                     self.view_mouse = [x - view.x, y - view.y];
                 }
                 if self.drawing && !self.menu_shown {
-                    let next = self.project(world);
-                    if self.tool == EditorTool::Zoom {
+                    // MapView installs GestureDetector before scene input. Panning
+                    // starts on the first delta outside its 20-pixel half-square.
+                    if self.tap_center.is_some_and(|[cx, cy]| {
+                        (x - cx).abs() >= 20.0 || (y - cy).abs() >= 20.0
+                    }) {
+                        self.tap_center = None;
+                    }
+                    if self.tool == EditorTool::Zoom && self.tap_center.is_none() && over_view {
                         self.offset[0] += (x - previous[0]) / self.zoom;
                         self.offset[1] += (y - previous[1]) / self.zoom;
-                    } else if self.tool.draggable() && next != self.last {
+                    }
+                    let next = self.project(world);
+                    if self.tool.draggable() && next != self.last {
                         self.saved = false;
                         for (x, y) in line_tiles(self.last, next) {
                             self.tool.touched(
@@ -1008,6 +1016,7 @@ impl MapEditorDialog {
                     && self.view_bounds().contains(self.pointer[0], self.pointer[1])
                 {
                     self.canvas_buttons.insert(button);
+                    self.tap_center = Some(self.pointer);
                     if button != Key::MouseLeft {
                         self.last_tool = Some(self.tool);
                         self.set_tool(if button == Key::MouseRight {
@@ -1056,6 +1065,7 @@ impl MapEditorDialog {
                 };
                 if self.canvas_buttons.remove(&button) {
                     self.drawing = false;
+                    self.tap_center = None;
                     if self.tool == EditorTool::Line {
                         let end = self.project(world);
                         self.saved = false;

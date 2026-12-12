@@ -223,14 +223,14 @@ impl Placement {
                     continue;
                 };
                 let current = world.resolve_block(&child.block);
-                if !(block.is_some_and(|b| b.can_replace(current)) || current.always_replace)
+                let can_replace = block.is_some_and(|b| Build::ground_can_replace(world, b, current));
+                if !(can_replace || current.always_replace)
                     || !closed.insert(child.pos())
                 {
                     continue;
                 }
                 parents.insert(child.pos(), next.pos());
-                let cost = if (!current.always_replace
-                    && !block.is_some_and(|b| b.can_replace(current)))
+                let cost = if (!current.always_replace && !can_replace)
                     || world.floor(&child.floor).unwrap().is_deep()
                 {
                     20.0

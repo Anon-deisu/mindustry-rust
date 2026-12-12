@@ -1,7 +1,9 @@
 // Source: core/src/mindustry/maps/Maps.java (ShuffleMode)
 // Source: server/src/mindustry/server/ServerControl.java (host, maps, nextmap)
 use mindustry::{
-    arc::math::Rand, content::ContentRegistry, core::World, game::Gamemode,
+    arc::{math::Rand, util::strings::strip_colors},
+    game::Gamemode,
+    io::map_io::create_map,
     maps::{Map, map::MapRef},
 };
 use std::{collections::HashSet, fs, io, path::PathBuf};
@@ -44,31 +46,26 @@ pub struct Maps {
 impl Maps {
     pub fn reload(
         &mut self,
-        world: &World,
-        registry: &ContentRegistry,
+        build: i32,
         mods: &mindustry::modding::mods::Mods,
     ) -> io::Result<Vec<String>> {
         let mut maps = Vec::new();
         let mut errors = Vec::new();
+        // Maps.loadMap only reads the metadata. Preview teams would change Map.compareTo.
         for name in mindustry::maps::maps::DEFAULT_MAP_NAMES {
-            let mut map = mindustry::io::map_io::read_map_info(
+            maps.push(create_map(
                 &self.builtin_directory.join(format!("{name}.msav")),
-                world,
-                registry,
-            )?;
-            map.custom = false;
-            maps.push(map);
+                false,
+                build,
+            )?);
         }
         for path in crate::runtime::files_recursive(&self.custom_directory)? {
             if path
                 .extension()
                 .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("msav"))
             {
-                match mindustry::io::map_io::read_map_info(&path, world, registry) {
-                    Ok(mut map) => {
-                        map.custom = true;
-                        maps.push(map);
-                    }
+                match create_map(&path, true, build) {
+                    Ok(map) => maps.push(map),
                     Err(error) => errors.push(format!(
                         "Failed to load custom map file '{}': {error}",
                         path.display()
@@ -86,9 +83,8 @@ impl Maps {
                     if file.is_dir() {
                         continue;
                     }
-                    match mindustry::io::map_io::read_map_info(&file, world, registry) {
-                        Ok(mut map) => {
-                            map.custom = false;
+                    match create_map(&file, false, build) {
+                        Ok(map) => {
                             modded.insert(map.reference());
                             maps.push(map);
                         }
@@ -109,11 +105,18 @@ impl Maps {
         !map.custom && !self.modded.contains(&map.reference())
     }
     pub fn find(&self, name: &str) -> Option<&Map> {
-        let name = mindustry::arc::util::strings::strip_colors(name).replace('_', " ");
+        // String.equalsIgnoreCase uses simple character mappings, without expansions.
+        fn fold(c: char) -> char {
+            let mut upper = c.to_uppercase();
+            let first = upper.next().unwrap();
+            let upper = if upper.next().is_none() { first } else { c };
+            upper.to_lowercase().next().unwrap()
+        }
+        let name = strip_colors(name).replace('_', " ");
         self.all.iter().find(|map| {
-            map.plain_name()
-                .replace('_', " ")
-                .eq_ignore_ascii_case(&name)
+            let candidate = map.plain_name().replace('_', " ");
+            candidate.encode_utf16().count() == name.encode_utf16().count()
+                && candidate.chars().map(fold).eq(name.chars().map(fold))
         })
     }
     pub fn next(&mut self, mode: Gamemode, previous: &Map, random: &mut Rand) -> Option<Map> {

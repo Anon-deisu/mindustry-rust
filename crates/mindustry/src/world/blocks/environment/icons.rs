@@ -21,8 +21,18 @@ pub struct GeneratedEnvironmentImages {
 impl EnvironmentRuntime {
     pub fn load_tiled_wall(&self, block: &crate::world::Block, regions: &impl RegionSource) {
         let Some(owner) = self.definitions.get(&block.object_id()) else { return };
-        if let EnvironmentBlock::TiledWall(wall) = &mut *owner.borrow_mut() {
-            wall.load(block, regions);
+        match &mut *owner.borrow_mut() {
+            EnvironmentBlock::TiledWall(wall) => wall.load(block, regions),
+            EnvironmentBlock::Cliff(cliff) => {
+                // @Load("cliffmask#") replaces the declared regions. The
+                // renderer resolves the mask by the tile's unsigned data byte.
+                for name in cliff.declared_regions.drain(..) {
+                    if !regions.is_found(&regions.region(&name)) {
+                        eprintln!("Sprite not found: '{name}'");
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -31,6 +41,8 @@ impl EnvironmentRuntime {
     pub fn load_floor(&self, block: &mut crate::world::Block, regions: &impl RegionSource) {
         let Some(owner) = self.definitions.get(&block.object_id()) else { return };
         let mut definition = owner.borrow_mut();
+        // AirBlock.load is empty, including for user-defined AirBlock instances.
+        if matches!(&*definition, EnvironmentBlock::Air(_)) { return; }
         if let Some(declared) = definition.declared_letter_regions() {
             for name in declared.drain(..) {
                 if !regions.is_found(&regions.region(&name)) {
@@ -77,6 +89,7 @@ impl EnvironmentRuntime {
         if block.variants != 0 && world.environment.definitions.get(&reference.object_id())
             .is_some_and(|definition| matches!(&*definition.borrow(),
                 EnvironmentBlock::Prop(_) | EnvironmentBlock::StaticProp(_) | EnvironmentBlock::StaticWall(_)
+                | EnvironmentBlock::SeaBush(_) | EnvironmentBlock::Seaweed(_) | EnvironmentBlock::WobbleProp(_)
                 | EnvironmentBlock::ColoredWall(_) | EnvironmentBlock::TiledWall(_)
                 | EnvironmentBlock::StaticTree(_) | EnvironmentBlock::TallBlock(_)))
         {

@@ -175,6 +175,9 @@ pub(crate) fn construct(
 }
 
 pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<(), String> {
+    if super::ground_content::initialize(world, reference) {
+        return Ok(());
+    }
     if super::floor_content::is_floor_definition(world, reference) {
         return super::floor_content::initialize(world, reference);
     }

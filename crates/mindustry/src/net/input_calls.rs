@@ -1028,8 +1028,9 @@ fn input_body(
             if !crate::arc::math::Mathf::within(actor.x, actor.y, target.x, target.y,
                 crate::input::InputHandler::ITEM_TRANSFER_RANGE)
                 || target.items.is_none() || actor.dead(world, units)
-                || !(world.resolve_block(&target.block).always_allow_deposit
-                    || !frame.state.rules.borrow().only_deposit_core)
+                || !crate::world::blocks::distribution::stack_refs::allow_deposit(
+                    world, target, &frame.state.rules.borrow(),
+                )
             {
                 return Ok(());
             }

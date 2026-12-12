@@ -14,8 +14,7 @@ use crate::{
             defense::block_unit_world::{resolve_building, resolve_building_mut},
             distribution::{
                 ItemBridge, ItemBridgeBuild,
-                runtime::{LogisticsBlock, LogisticsState},
-                state_refs,
+                runtime::{LogisticsBlock, LogisticsState, world_power_logistics},
             },
         },
     },
@@ -25,7 +24,7 @@ use std::{
     io,
 };
 
-fn bridge_definition<'a>(world: &'a World, block: &ContentRef) -> Option<Ref<'a, ItemBridge>> {
+pub(crate) fn bridge_definition<'a>(world: &'a World, block: &ContentRef) -> Option<Ref<'a, ItemBridge>> {
     Ref::filter_map(
         world
             .logistics
@@ -52,26 +51,22 @@ fn bridge_definition_mut<'a>(world: &'a World, block: &ContentRef) -> RefMut<'a,
         },
     )
 }
-fn bridge_state<'a>(
-    world: &'a World,
-    access: &'a UnitCombatAccess<'_>,
-    reference: &BuildingRef,
-    detached: Option<&'a Unit>,
-) -> &'a ItemBridgeBuild {
-    match state_refs::state(world, access, reference, detached, None).unwrap() {
-        LogisticsState::ItemBridge(v) | LogisticsState::LiquidBridge(v) => v,
-        LogisticsState::BufferedItemBridge(v) => &v.bridge,
-        _ => unreachable!(),
+pub(crate) fn bridge_state<'a>(world: &'a World, reference: &BuildingRef) -> Option<&'a ItemBridgeBuild> {
+    match world_power_logistics(world, reference)? {
+        LogisticsState::ItemBridge(v) | LogisticsState::LiquidBridge(v) => Some(v),
+        LogisticsState::BufferedItemBridge(v) => Some(&v.bridge),
+        _ => None,
     }
 }
 /// ItemBridge.linkValid operates on original Tile objects, not positions in the new grid.
-fn bridge_link_valid(
+pub(crate) fn bridge_link_valid(
     world: &World,
-    access: &UnitCombatAccess<'_>,
+    units: &crate::entities::UnitWorld,
     block: &ContentRef,
     a: &TileRef,
     b: &TileRef,
     detached: Option<&Unit>,
+    check_double: bool,
 ) -> bool {
     let config = bridge_definition(world, block).unwrap();
     let a = world.resolve_tile(a);
@@ -108,13 +103,13 @@ fn bridge_link_valid(
         tile.build
             .as_ref()
             .map_or(crate::game::team::DERELICT, |reference| {
-                resolve_building(world, access, reference, detached, None).team
+                world.resolve_building_ref_with_detached(units, reference, &[], detached.as_slice(), &[]).team
             })
     };
     if team(a) != team(b) && &a.block == block {
         return false;
     }
-    bridge_state(world, access, b.build.as_ref().unwrap(), detached).link != a.pos()
+    !check_double || bridge_state(world, b.build.as_ref().unwrap()).unwrap().link != a.pos()
 }
 
 /// ItemBridge.findLink is shared by drawPlace and playerPlaced.
@@ -130,9 +125,9 @@ fn find_bridge_link(
     let current = world.tile(x, y)?.object_ref();
     let last = definition.last_build.as_ref()?;
     let old_tile = resolve_building(world, access, last, detached, None).tile_ref();
-    (bridge_link_valid(world, access, block, &current, old_tile, detached)
+    (bridge_link_valid(world, access.world, block, &current, old_tile, detached, true)
         && old_tile != &current
-        && bridge_state(world, access, last, detached).link == -1)
+        && bridge_state(world, last).unwrap().link == -1)
         .then(|| old_tile.clone())
 }
 
@@ -171,11 +166,11 @@ pub fn player_placed(
     );
     drop(definition);
     if let Some(link) = link {
-        if bridge_link_valid(world, access, &block, &own_tile, &link, detached.as_deref()) {
+        if bridge_link_valid(world, access.world, &block, &own_tile, &link, detached.as_deref(), true) {
             let target = world.tile_build_ref(&link).unwrap();
             let link_pos = world.resolve_tile(&link).pos();
             let building = resolve_building(world, access, receiver, detached.as_deref(), None);
-            if bridge_state(world, access, receiver, detached.as_deref()).link != link_pos
+            if bridge_state(world, receiver).unwrap().link != link_pos
                 && !building.proximity.contains(&target)
             {
                 let value = Object::Integer(world.resolve_tile(&own_tile).pos());

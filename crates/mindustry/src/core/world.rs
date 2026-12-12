@@ -344,8 +344,13 @@ impl World {
                 self.resolve_block(&tile.floor),
                 tile.build_id()
                     .is_some_and(|id| {
-                        let building=&self.buildings[&id];
-                        self.defense.check_solid(building).unwrap_or_else(||building.check_solid())
+                        // Tile.solid dispatches ConstructBuild.checkSolid even while
+                        // the non-solid construction placeholder occupies the exit.
+                        if let Some(state) = self.construction.states.get(&id) {
+                            return state.check_solid(&self.blocks);
+                        }
+                        let building = &self.buildings[&id];
+                        self.defense.check_solid(building).unwrap_or_else(|| building.check_solid())
                     }),
             )
         })
@@ -723,9 +728,19 @@ impl World {
             )?;
         }
         if let Some(id) = self.resolve_tile(&original_tile).build_id() {
-            self.remove_building_for_change_with_context(
-                id, original_tile.clone(), combat, access, frame, detached_unit.as_deref_mut(),
-            )?;
+            if !should_add && !self.generating && frame.state.is_menu()
+                && self.resolve_tile(&original_tile).is_editor_tile()
+            {
+                if let Some(payload) = self.take_building_bundle_for_change_with_context(
+                    id, Some(original_tile.clone()), true, combat, access, frame, detached_unit.as_deref_mut(),
+                )? {
+                    self.retain_removed_building(payload);
+                }
+            } else {
+                self.remove_building_for_change_with_context(
+                    id, original_tile.clone(), combat, access, frame, detached_unit.as_deref_mut(),
+                )?;
+            }
         }
         {
             let tile = self.resolve_tile_mut(&original_tile);
@@ -917,17 +932,21 @@ impl World {
                         let (wx, wy) = (center_x + offset + dx, center_y + offset + dy);
                         if (wx != center_x || wy != center_y) && self.tile(wx, wy).is_some() {
                             if pass == 0 {
-                                self.set_block_with_detached(
-                                    wx,
-                                    wy,
-                                    self.block_ref(crate::content::Blocks::AIR),
-                                    0,
-                                    0,
-                                    combat,
-                                    access,
-                                    frame,
-                                    detached_unit.as_deref_mut(),
-                                )?;
+                                let air = self.block_ref(crate::content::Blocks::AIR);
+                                if editor_init && !self.generating && frame.state.is_menu()
+                                    && self.tiles.getn(wx, wy).is_editor_tile()
+                                {
+                                    // The editor recorded these occupied cells before the center.
+                                    // Empty proxies return immediately in EditorTile.setBlock.
+                                    if self.tiles.getn(wx, wy).block != air {
+                                        self.set_block_editor(wx, wy, air, 0, 0, combat, access, frame)?;
+                                        self.tile_changes = self.tile_changes.wrapping_add(1);
+                                    }
+                                } else {
+                                    self.set_block_with_detached(
+                                        wx, wy, air, 0, 0, combat, access, frame, detached_unit.as_deref_mut(),
+                                    )?;
+                                }
                             } else {
                                 let tile = self.tiles.getn_mut(wx, wy);
                                 tile.block = block.clone();
@@ -1030,6 +1049,7 @@ impl World {
         &mut self,
         id: EntityId,
         changing: Option<crate::world::TileRef>,
+        editor_change: bool,
         units: &mut crate::entities::UnitCombatAccess<'_>,
         mut detached_unit: Option<&mut crate::entities::Unit>,
         combat: &mut crate::entities::CombatWorld,
@@ -1078,7 +1098,9 @@ impl World {
             observe(self, units, combat, detached_unit.as_deref_mut(), Step::ProximityUpdate(other_ref.clone()))?;
         }
         self.buildings.get_mut(&id).unwrap().proximity.clear();
-        if !self.generating {
+        // EditorTile.firePreChanged updates the editor cache without removing
+        // a live BlockIndexer entry or subtracting this block's unit cap.
+        if !self.generating && !editor_change {
             let mut indexer = std::mem::take(&mut self.block_indexer);
             indexer.remove_index_with(self, &BuildingIndexContext::new(self, units.world)
                 .with_detached(&[&self.buildings[&id]], detached_unit.as_deref().as_slice(), &[]), self.resolve_tile(&original_center),
@@ -1091,13 +1113,17 @@ impl World {
             let Some(tile) = self.tile(x + dx + offset, y + dy + offset) else { continue; };
             let other_tile = tile.object_ref();
             if changing.as_ref() == Some(&other_tile) { continue; }
-            observe(self, units, combat, detached_unit.as_deref_mut(), Step::BeforeTile(other_tile.clone()))?;
+            if !editor_change {
+                observe(self, units, combat, detached_unit.as_deref_mut(), Step::BeforeTile(other_tile.clone()))?;
+            }
             let air = self.block_ref(crate::content::Blocks::AIR);
             let tile = self.resolve_tile_mut(&other_tile);
             tile.block = air;
             tile.build = None;
-            tile.data = 0;
-            observe(self, units, combat, detached_unit.as_deref_mut(), Step::AfterTile(other_tile))?;
+            if !editor_change {
+                tile.data = 0;
+                observe(self, units, combat, detached_unit.as_deref_mut(), Step::AfterTile(other_tile))?;
+            }
         }}
         let defense = Some(Box::new(self.defense.remove_state(&self.buildings[&id])));
         let production = self.production.detach_payload_state(id).map(Box::new);
@@ -1113,7 +1139,13 @@ impl World {
         building.stop_sound_loop();
         let air = self.block_ref(crate::content::Blocks::AIR);
         for tile in self.tiles.iter_mut() {
-            if tile.build.as_ref() == Some(&reference) { tile.build = None; tile.block = air.clone(); tile.data = 0; }
+            if tile.build.as_ref() == Some(&reference) {
+                tile.build = None;
+                tile.block = air.clone();
+                if !editor_change {
+                    tile.data = 0;
+                }
+            }
         }
         for other in self.buildings.values_mut() {
             if let Some(power) = &mut other.power { power.links.retain(|&link| link != position); }
@@ -1141,12 +1173,13 @@ impl World {
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         detached_unit: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<crate::world::blocks::payloads::BuildingOwnedState>> {
-        self.take_building_bundle_for_change_with_context(id, None, combat, units, frame, detached_unit)
+        self.take_building_bundle_for_change_with_context(id, None, false, combat, units, frame, detached_unit)
     }
     fn take_building_bundle_for_change_with_context(
         &mut self,
         id: EntityId,
         changing: Option<crate::world::TileRef>,
+        editor_paint: bool,
         combat: &mut crate::entities::CombatWorld,
         units: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
@@ -1179,11 +1212,18 @@ impl World {
         }
         // Copy only the reference directory so callbacks can reborrow the frame.
         let detached_turrets = frame.detached_turrets.clone();
-        let payload = self.detach_building_bundle(id, Some(changing.clone().unwrap_or_else(|| center_tile.clone())), units, detached_unit.as_deref_mut(), combat, &detached_turrets, |world, units, combat, mut detached_unit, step| {
+        // EditorTile.fireChanged and firePreChanged also suppress live events
+        // during replay, while onRemoved and removeFromProximity still run.
+        let editor_change = !self.generating && frame.state.is_menu()
+            && changing.as_ref().is_some_and(|tile| self.resolve_tile(tile).is_editor_tile());
+        let payload = self.detach_building_bundle(id, Some(changing.clone().unwrap_or_else(|| center_tile.clone())), editor_change, units, detached_unit.as_deref_mut(), combat, &detached_turrets, |world, units, combat, mut detached_unit, step| {
             match step {
                 Step::ProximityUpdate(reference) => world.building_proximity_updated_ref(&reference, units, frame),
+                // Only history replay calls through to Tile.changeBuild in the editor.
                 Step::ProximityRebuild(reference) => {
-                    world.update_building_proximity_ref(&reference, units, frame);
+                    if !editor_paint {
+                        world.update_building_proximity_ref(&reference, units, frame);
+                    }
                 }
                 Step::BeforeTile(position) if !world.generating => {
                     let mut event = world.tile_pre_change_event.clone();
@@ -1222,7 +1262,7 @@ impl World {
         combat: &mut crate::entities::CombatWorld, units: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>, detached_unit: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<()> {
-        if let Some(payload) = self.take_building_bundle_for_change_with_context(id, Some(changing), combat, units, frame, detached_unit)? {
+        if let Some(payload) = self.take_building_bundle_for_change_with_context(id, Some(changing), false, combat, units, frame, detached_unit)? {
             self.retain_removed_building(payload);
         }
         Ok(())

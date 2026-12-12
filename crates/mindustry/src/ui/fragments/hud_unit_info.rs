@@ -161,9 +161,6 @@ impl HudUnitInfo {
         logic: &Logic,
         player_id: EntityId,
         shown: bool,
-        viewport_height: f32,
-        scale: f32,
-        mobile: bool,
         regions: &dyn RegionSource,
     ) {
         self.visible = shown && !logic.state.is_menu() && !logic.state.is_editor();
@@ -234,8 +231,13 @@ impl HudUnitInfo {
                 },
             ));
         }
+    }
 
-        let top = viewport_height - (if mobile { 149.0 } else { 80.0 }) * scale;
+    // The info table is the next row of wavesMain, below the measured status row.
+    pub(crate) fn layout(&mut self, top: f32, scale: f32) {
+        if !self.visible {
+            return;
+        }
         let payload_height = self.payload.height(16.0, scale);
         self.payload.layout([0.0, top], 16.0, 275.0, scale);
         for (index, status) in self.statuses.iter_mut().enumerate() {

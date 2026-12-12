@@ -196,10 +196,7 @@ pub fn draw_placement_plans(
             &context, player, plan.x, plan.y, plan.block.as_ref().unwrap(), plan.rotation,
             Some(reference), false,
         );
-        let highlight_overlap = player_plans.iter().chain(input.select_plans.iter()).any(|other| {
-            if other.ptr_eq(reference) { return false; }
-            other.borrow().bounds(world).overlaps(plan.bounds(world))
-        });
+        let highlight_overlap = input.overlaps_moved_plan(player, units, world, reference);
         if block.rotate && block.draw_arrow {
             draw_place_arrow(&plan, world, renderer, valid, draw);
         }

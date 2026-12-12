@@ -3,147 +3,89 @@
 use mindustry::{
     arc::events::EventListener,
     core::simulation_events::{SimulationEventContext, SimulationEvents},
-    entities::application_tasks::ApplicationTask,
     game::event_type::{SectorCaptureEvent, SectorInvasionEvent, SectorLoseEvent, WaveEvent},
     input::{Binding, BindingValue},
     type_::SectorRef,
-    ui::{announcements::{HudToastTask, ToastSchedule}, fonts::icon_code},
+    ui::{announcements::HudToastTask, fonts::icon_code, unlock_runtime::schedule_hud_toast_event},
 };
-use std::{cell::RefCell, io, rc::Rc};
+use std::io;
 
-#[derive(Default)]
-pub(super) struct NativeHudStatus {
-    notices: Rc<RefCell<Vec<HudNotice>>>,
+fn guardian_warning(context: &SimulationEventContext<'_>) -> Option<String> {
+    let wave = context.state.wave;
+    let rules = context.state.rules.borrow();
+    let win_wave = if rules.win_wave > 0 { rules.win_wave } else { i32::MAX };
+    for index in wave.wrapping_sub(1)..=wave.wrapping_add(10).min(win_wave.wrapping_sub(2)) {
+        for group in &rules.spawns {
+            let boss = group.borrow().effect.as_ref() == Some(&context.units.boss_status);
+            if boss && group.get_spawned(index) > 0 {
+                // The first guardian ends the scan even between warning intervals.
+                let waves = index.wrapping_add(2).wrapping_sub(wave);
+                if !matches!(waves, 1 | 2 | 5 | 10) || context.state.is_menu() {
+                    return None;
+                }
+                let source = context.actions.announcement_text.unwrap();
+                let reference = group.unit_type_ref().unwrap();
+                let unit = context.units.world.resolve_unit_type(&reference);
+                let message = source.bundle.format(
+                    if waves == 1 { "wave.guardianwarn.one" } else { "wave.guardianwarn" },
+                    &[&waves.to_string()],
+                );
+                return Some(format!("{} {message}", source.icons.unicode_str(&unit.name)));
+            }
+        }
+    }
+    None
 }
 
-enum HudNotice {
-    Guardian { unit_name: String, waves: i32 },
-    Sector { key: &'static str, name: String, warning: bool },
-    CurrentSectorCaptured,
+fn show_toast(context: &mut SimulationEventContext<'_>, icon: &str, text: String) -> io::Result<()> {
+    let owner = context.actions.announcements.as_ref().unwrap().clone();
+    let task = HudToastTask::with_icon(owner, icon_code(icon).unwrap(), text);
+    schedule_hud_toast_event(context, task)
 }
 
-fn sector_name(context: &SimulationEventContext<'_>, reference: SectorRef) -> String {
+fn sector_toast(
+    context: &mut SimulationEventContext<'_>, reference: SectorRef, key: &str, icon: &str,
+) -> io::Result<()> {
+    if context.state.is_menu() { return Ok(()); }
     let planet = &context.planets[reference.key().planet as usize];
-    let sector_borrow = reference.borrow();
-    let sector = &*sector_borrow;
-    sector.name(planet, sector.preset.map(|preset| &context.presets[preset as usize]))
+    let sector = reference.borrow();
+    let name = sector.name(planet, sector.preset.map(|preset| &context.presets[preset as usize]));
+    let text = context.actions.announcement_text.unwrap().bundle.format(key, &[&name]);
+    show_toast(context, icon, text)
 }
 
 impl super::Application {
-    /// Register with the same event bus used by local waves, network waves and
-    /// campaign sector events. The first guardian, not the first warning interval,
-    /// terminates the original nested scan.
+    /// Reserve each toast in event order, before later unlocks and logic messages.
     pub(super) fn initialize_native_hud_status(&self) {
-        let notices = self.native_hud_status.notices.clone();
         self.simulation_events.on(&EventListener::<SimulationEvents, WaveEvent>::new(
-            move |_, context, _| {
-                let wave = context.state.wave;
-                let win_wave = if context.state.rules.borrow().win_wave > 0 {
-                    context.state.rules.borrow().win_wave
-                } else {
-                    i32::MAX
-                };
-                for index in wave.wrapping_sub(1)..=wave.wrapping_add(10).min(win_wave.wrapping_sub(2)) {
-                    for group in &context.state.rules.borrow().spawns {
-                        let boss = group.borrow().effect.as_ref() == Some(&context.units.boss_status);
-                        if boss && group.get_spawned(index) > 0 {
-                            let waves = index.wrapping_add(2).wrapping_sub(wave);
-                            if matches!(waves, 1 | 2 | 5 | 10) && !context.state.is_menu() {
-                                let reference = group.unit_type_ref().unwrap();
-                                notices.borrow_mut().push(HudNotice::Guardian {
-                                    unit_name: context.units.world.resolve_unit_type(&reference).name.clone(),
-                                    waves,
-                                });
-                            }
-                            return Ok(());
-                        }
-                    }
+            |_, context, _| {
+                if let Some(text) = guardian_warning(context) {
+                    show_toast(context, "warning", text)?;
                 }
                 Ok(())
             },
         ));
-        let notices = self.native_hud_status.notices.clone();
         self.simulation_events.on(&EventListener::<SimulationEvents, SectorCaptureEvent>::new(
-            move |_, context, event| {
-                let sector_reference = event.sector();
-                let sector = sector_reference.borrow();
-                if sector.is_being_played(context.state, context.net.client()) {
-                    notices.borrow_mut().push(HudNotice::CurrentSectorCaptured);
-                } else if !context.state.is_menu() {
-                    notices.borrow_mut().push(HudNotice::Sector {
-                        key: "sector.capture", name: sector_name(context, event.sector()), warning: false,
-                    });
+            |_, context, event| {
+                let sector = event.sector();
+                let current = sector.borrow().is_being_played(context.state, context.net.client());
+                if current {
+                    let source = context.actions.announcement_text.unwrap();
+                    context.actions.announcements.as_ref().unwrap().announce(
+                        source.bundle.resolve("@sector.capture.current").to_owned(), 5.0, source,
+                    );
+                    Ok(())
+                } else {
+                    sector_toast(context, sector, "sector.capture", "ok")
                 }
-                Ok(())
             },
         ));
-        let notices = self.native_hud_status.notices.clone();
         self.simulation_events.on(&EventListener::<SimulationEvents, SectorLoseEvent>::new(
-            move |_, context, event| {
-                if !context.state.is_menu() {
-                    notices.borrow_mut().push(HudNotice::Sector {
-                        key: "sector.lost", name: sector_name(context, event.sector()), warning: true,
-                    });
-                }
-                Ok(())
-            },
+            |_, context, event| sector_toast(context, event.sector(), "sector.lost", "warning"),
         ));
-        let notices = self.native_hud_status.notices.clone();
         self.simulation_events.on(&EventListener::<SimulationEvents, SectorInvasionEvent>::new(
-            move |_, context, event| {
-                if !context.state.is_menu() {
-                    notices.borrow_mut().push(HudNotice::Sector {
-                        key: "sector.attacked", name: sector_name(context, event.sector()), warning: true,
-                    });
-                }
-                Ok(())
-            },
+            |_, context, event| sector_toast(context, event.sector(), "sector.attacked", "warning"),
         ));
-    }
-
-    /// The frame owner calls this after simulation and before UI.act/draw. Only
-    /// presentation payloads cross that borrow boundary: event predicates and
-    /// SpawnGroup.getSpawned have already run on the original event state.
-    pub(super) fn update_native_hud_notifications(&mut self) -> io::Result<()> {
-        let notices = std::mem::take(&mut *self.native_hud_status.notices.borrow_mut());
-        if notices.is_empty() { return Ok(()); }
-        self.with_simulation(move |logic, services| {
-            for notice in notices {
-                let source = services.announcement_text.unwrap();
-                let owner = services.announcements.as_ref().unwrap().clone();
-                let (icon, text) = match notice {
-                    HudNotice::CurrentSectorCaptured => {
-                        owner.announce(source.bundle.resolve("@sector.capture.current").to_owned(), 5.0, source);
-                        continue;
-                    }
-                    HudNotice::Guardian { unit_name, waves } => {
-                        let message = source.bundle.format(
-                            if waves == 1 { "wave.guardianwarn.one" } else { "wave.guardianwarn" },
-                            &[&waves.to_string()],
-                        );
-                        (icon_code("warning").unwrap(), format!("{} {message}", source.icons.unicode_str(&unit_name)))
-                    }
-                    HudNotice::Sector { key, name, warning } => (
-                        icon_code(if warning { "warning" } else { "ok" }).unwrap(),
-                        source.bundle.format(key, &[&name]),
-                    ),
-                };
-                let schedule = owner.schedule_notification();
-                let task = HudToastTask::with_icon(owner.clone(), icon, text);
-                match schedule {
-                    ToastSchedule::Immediate => {
-                        mindustry::logic::message_runtime::run_hud_toast(task, &mut logic.world.rng, services);
-                    }
-                    ToastSchedule::Delayed { delay_ticks } => {
-                        let timer = logic.world.wall_timers.instance()?;
-                        let task = logic.world.wall_timers.task(ApplicationTask::HudToast(task));
-                        timer.schedule_task(task, delay_ticks / 60.0, 0.0, 0).map_err(io::Error::other)?;
-                        owner.notification_scheduled();
-                    }
-                }
-            }
-            Ok(())
-        })
     }
 
     /// Like HudFragment's visible-independent cont.update, these bindings still
@@ -181,16 +123,30 @@ impl super::Application {
             }
             self.ui.hud.toggle_menus();
         }
-        if self.input.tap(&self.bindings, Binding::SkipWave)
-            && self.ui.hud.can_skip_wave(&self.logic) && !scene_has_dialog && !scene_has_field
+        Ok(())
+    }
+
+    // HudFragment.cont.update runs in Scene.act, after Logic updates enemies and the wave timer.
+    pub(super) fn update_native_wave_binding(&mut self) -> io::Result<()> {
+        if !self.logic.state.is_game() || !self.input.tap(&self.bindings, Binding::SkipWave)
+            || !self.ui.hud.can_skip_wave(&self.logic)
         {
-            if self.logic.network_client && self.ui.hud.player_admin {
-                self.submit_admin_request(
-                    self.local_player_id, mindustry::net::packets::AdminAction::Wave, None,
-                )?;
-            } else {
-                self.with_simulation(|logic, services| logic.skip_wave(services))?;
-            }
+            return Ok(());
+        }
+        let scene_has_dialog = self.ui.has_dialog() || self.performance_overlay_input_captured
+            || self.performance_overlay_touch.is_some()
+            || self.performance_overlay.captures_pointer(self.input.pointer);
+        let scene_has_field = self.native_text_focus() || self.ui.config.has_keyboard_focus()
+            || self.input_controller.handler().plan_config.borrow().has_keyboard_focus() || self.ui.chat.shown;
+        if scene_has_dialog || scene_has_field {
+            return Ok(());
+        }
+        if self.logic.network_client && self.ui.hud.player_admin {
+            self.submit_admin_request(
+                self.local_player_id, mindustry::net::packets::AdminAction::Wave, None,
+            )?;
+        } else {
+            self.with_simulation(|logic, services| logic.skip_wave(services))?;
         }
         Ok(())
     }

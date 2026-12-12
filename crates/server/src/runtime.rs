@@ -311,7 +311,7 @@ impl ServerRuntime {
             builtin_directory: assets.join("maps/default"),
             custom_directory: data_directory.join("maps"),
         };
-        initial_messages.extend(maps.reload(&logic.world, &loader.registry, &mods)?);
+        initial_messages.extend(maps.reload(version.build, &mods)?);
         let mut asset_cache = DataAssetCache::new(data_directory.join("asset-cache"));
         asset_cache.load()?;
         let mut runtime = Self {
@@ -380,7 +380,10 @@ impl ServerRuntime {
             map_name: self.logic.state.map.name().into(),
             description: self.settings.get_string("desc").unwrap().into(),
             wave: self.logic.state.wave,
-            players: self.logic.players.iter_group().count() as i32,
+            players: self.settings.get_int_or(
+                "totalPlayers",
+                self.logic.players.player_group.size() as i32,
+            ),
             player_limit: self.settings.get_int("playerlimit"),
             version: self.version.build,
             version_type: self.version.kind.clone(),
@@ -451,15 +454,26 @@ impl ServerRuntime {
                     self.net_server.blacklist_packet_spam(&addresses);
                     messages.push(format!("Connection {connection} exceeded packetSpamLimit; blacklisted addresses: {}", addresses.join(", ")));
                 }
-                NetEvent::Disconnected { connection, .. } => {
-                    // NetServer.onDisconnect fires PlayerLeave before removal, even while paused.
+                NetEvent::Disconnected { connection, reason, .. } => {
+                    let session = self.network.connections.reference(connection);
                     let leaving = {
-                        let session = self.network.connections.get(&connection).unwrap();
-                        session.player.filter(|_| session.has_connected && !session.has_disconnected)
+                        let session = session.borrow();
+                        session.player.filter(|_| !session.has_disconnected)
                     };
                     if let Some(id) = leaving {
-                        let player = self.logic.players.player(id).reference.clone();
-                        self.fire_round_event(&mut mindustry::game::event_type::PlayerLeave::new(player))?;
+                        // NetServer.onDisconnect fires PlayerLeave before removal, even while paused.
+                        if session.borrow().has_connected {
+                            let player = self.logic.players.player(id).reference.clone();
+                            self.fire_round_event(&mut mindustry::game::event_type::PlayerLeave::new(player))?;
+                        }
+                        if self.settings.get_bool("showConnectMessages") {
+                            self.network_messages.push(format!(
+                                "{} has disconnected. [{}] ({})",
+                                self.logic.players.player(id).plain_name(),
+                                session.borrow().uuid,
+                                reason.as_str()
+                            ));
+                        }
                     }
                     self.with_runtime_services(|logic, services| {
                         mindustry::core::net_server::NetServer::disconnected(logic, services, connection)
@@ -506,11 +520,14 @@ impl ServerRuntime {
             }
             RpcId::ConnectConfirm => {
                 packet.read(|_| Ok(()))?;
-                self.with_runtime_services(|logic, services| {
-                    mindustry::core::net_server::NetServer::connect_confirm(
-                        logic, services, connection,
+                let mut messages = std::mem::take(&mut self.network_messages);
+                let result = self.with_runtime_services(|logic, services| {
+                    mindustry::core::net_server::NetServer::connect_confirm_with_log(
+                        logic, services, connection, Some(&mut messages),
                     )
-                })
+                });
+                self.network_messages = messages;
+                result
             }
             RpcId::RequestWorld => {
                 packet.read(|_| Ok(()))?;

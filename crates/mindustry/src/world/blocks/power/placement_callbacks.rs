@@ -6,7 +6,7 @@ use crate::{
     ctype::ContentRef,
     arc::math::Rect,
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, Unit, UnitCombatAccess},
+    entities::{CombatWorld, Unit, UnitCombatAccess, UnitWorld},
     io::type_io::Object,
     world::{
         BuildingRef, TILE_SIZE, TileRef,
@@ -84,7 +84,7 @@ fn overlaps(world: &World, x: f32, y: f32, tile: &TileRef, block: &ContentRef, r
     let dy = nearest_y - y;
     dx * dx + dy * dy < range * range
 }
-fn insulated(world: &World, a: &TileRef, b: &TileRef) -> bool {
+pub(crate) fn insulated(world: &World, a: &TileRef, b: &TileRef) -> bool {
     let a = world.resolve_tile(a);
     let b = world.resolve_tile(b);
     World::raycast(a.x as i32, a.y as i32, b.x as i32, b.y as i32, |x, y| {
@@ -103,7 +103,7 @@ fn adjacent(world: &World, tile: &TileRef, block: &ContentRef, other: &BuildingR
 }
 fn valid(
     world: &World,
-    access: &UnitCombatAccess<'_>,
+    units: &UnitWorld,
     tile: &TileRef,
     block: &ContentRef,
     team: TeamId,
@@ -111,7 +111,7 @@ fn valid(
     potential: bool,
     detached: Option<&Unit>,
 ) -> bool {
-    let other = resolve_building(world, access, reference, detached, None);
+    let other = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_slice(), &[]);
     if other.tile_ref() == tile {
         return false;
     }
@@ -177,7 +177,7 @@ fn valid(
 
 fn prepare_links(
     world: &World,
-    access: &UnitCombatAccess<'_>,
+    units: &UnitWorld,
     tile: &TileRef,
     block: &ContentRef,
     team: TeamId,
@@ -203,7 +203,7 @@ fn prepare_links(
             .tile(x + edge.x, y + edge.y)
             .and_then(|t| t.build.as_ref())
         {
-            let other = resolve_building(world, access, other, detached.as_deref(), None);
+            let other = world.resolve_building_ref_with_detached(units, other, &[], detached.as_slice(), &[]);
             if other.team == team {
                 if let Some(power) = &other.power {
                     let other_block = world.resolve_block(&other.block);
@@ -223,7 +223,7 @@ fn prepare_links(
     }
     if let Some(other) = world.tile_build_ref(tile) {
         if let Some(power) =
-            &resolve_building(world, access, &other, detached.as_deref(), None).power
+            &world.resolve_building_ref_with_detached(units, &other, &[], detached.as_slice(), &[]).power
         {
             SCRATCH.with(|s| {
                 s.borrow_mut().graphs.insert(power.graph);
@@ -238,7 +238,7 @@ fn prepare_links(
     } * TILE_SIZE;
     let candidates = world.block_indexer.intersect_team_buildings(
         world,
-        &BuildingIndexContext::new(world, access.world).with_detached(&[], detached.as_slice(), &[]),
+        &BuildingIndexContext::new(world, units).with_detached(&[], detached.as_slice(), &[]),
         team,
         Rect::new(
             x as f32 * TILE_SIZE - range,
@@ -250,7 +250,7 @@ fn prepare_links(
     for other in candidates {
         if valid(
             world,
-            access,
+            units,
             tile,
             block,
             team,
@@ -268,8 +268,8 @@ fn prepare_links(
     }
     SCRATCH.with(|s| {
         s.borrow_mut().builds.sort_by(|a, b| {
-            let a = resolve_building(world, access, a, detached.as_deref(), None);
-            let b = resolve_building(world, access, b, detached.as_deref(), None);
+            let a = world.resolve_building_ref_with_detached(units, a, &[], detached.as_slice(), &[]);
+            let b = world.resolve_building_ref_with_detached(units, b, &[], detached.as_slice(), &[]);
             is_node(world, &b.block)
                 .cmp(&is_node(world, &a.block))
                 .then_with(|| {
@@ -293,7 +293,7 @@ fn prepare_links(
 /// can synchronously merge graphs or replace the original scratch candidates.
 fn next_link(
     world: &World,
-    access: &UnitCombatAccess<'_>,
+    units: &UnitWorld,
     tile: &TileRef,
     block: &ContentRef,
     team: TeamId,
@@ -306,7 +306,7 @@ fn next_link(
         *index += 1;
         if !valid(
             world,
-            access,
+            units,
             tile,
             block,
             team,
@@ -328,7 +328,7 @@ fn next_link(
                 continue;
             }
         }
-        let other_build = resolve_building(world, access, &other, detached.as_deref(), None);
+        let other_build = world.resolve_building_ref_with_detached(units, &other, &[], detached.as_slice(), &[]);
         let graph = other_build.power.as_ref().unwrap().graph;
         SCRATCH.with(|s| {
             s.borrow_mut().graphs.insert(graph);
@@ -337,21 +337,38 @@ fn next_link(
     }
 }
 
-/// PowerNode.drawPlace uses the same getPotentialLinks traversal as placed.
+/// PowerNode.drawPlace and the node double-tap share getPotentialLinks with placed.
 /// Each callback receives the original candidate reference in source order.
 pub fn preview_links(
     world: &World,
-    access: &UnitCombatAccess<'_>,
+    units: &UnitWorld,
     tile: &TileRef,
     block: &ContentRef,
     team: TeamId,
     mut each: impl FnMut(&BuildingRef),
 ) {
-    if !prepare_links(world, access, tile, block, team, true, None) {
+    if !prepare_links(world, units, tile, block, team, true, None) {
         return;
     }
     let mut index = 0;
-    while let Some(other) = next_link(world, access, tile, block, team, true, None, &mut index) {
+    while let Some(other) = next_link(world, units, tile, block, team, true, None, &mut index) {
+        each(&other);
+    }
+}
+
+/// Block.drawPotentialLinks previews PowerNode.getNodeLinks before the
+/// beam-node pass. Use the same candidate order and per-graph filtering as placed.
+pub(super) fn preview_node_links(
+    world: &World,
+    units: &UnitWorld,
+    tile: &TileRef,
+    block: &ContentRef,
+    team: TeamId,
+    mut each: impl FnMut(&BuildingRef),
+) {
+    prepare_links(world, units, tile, block, team, false, None);
+    let mut index = 0;
+    while let Some(other) = next_link(world, units, tile, block, team, false, None, &mut index) {
         each(&other);
     }
 }

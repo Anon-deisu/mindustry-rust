@@ -39,7 +39,7 @@ pub trait SoundPlayback {
         name: &str, x: f32, y: f32, pitch: f32, volume: f32);
     fn random_at(&mut self, random: &mut Rand, listener: SoundListener,
         names: &[String], x: f32, y: f32, pitch: f32, volume: f32);
-    fn music(&mut self, name: &str, volume: f32, restart: bool);
+    fn music(&mut self, music: super::MusicId, volume: f32, restart: bool);
     fn global(&mut self, random: &mut Rand, listener: SoundListener,
         name: &str, volume: f32, pitch: f32, pan: f32);
     fn ambient_loop(&mut self, listener: SoundListener,
@@ -122,7 +122,7 @@ impl SoundPlayback for SilentSoundPlayback {
         name: &str, _volume: f32, _pitch: f32, _pan: f32) {
         self.select(random, self.sound_id(name));
     }
-    fn music(&mut self, _name: &str, _volume: f32, _restart: bool) {}
+    fn music(&mut self, _music: super::MusicId, _volume: f32, _restart: bool) {}
     fn ambient_loop(&mut self, _listener: SoundListener, _name: &str,
         _x: f32, _y: f32, _volume: f32, _pitch: f32) {}
     fn update_loop(&mut self, random: &mut Rand, listener: SoundListener,

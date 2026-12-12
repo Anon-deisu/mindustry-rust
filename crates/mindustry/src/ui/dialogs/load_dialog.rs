@@ -72,6 +72,7 @@ pub struct LoadDialog {
     pub search_string: String,
     pub hidden: Vec<Gamemode>,
     pub installed_mods: Vec<String>,
+    pub(crate) mobile: bool,
     width: f32,
     height: f32,
     scale: f32,
@@ -100,6 +101,7 @@ impl LoadDialog {
             search_string: String::new(),
             hidden: Vec::new(),
             installed_mods: Vec::new(),
+            mobile: false,
             width: 0.0,
             height: 0.0,
             scale: 1.0,
@@ -340,7 +342,38 @@ impl LoadDialog {
             64.0 * self.scale,
         )
     }
-    fn popup_button(&self, accept: bool) -> Bounds {
+    fn mod_warning_width(&self) -> f32 {
+        self.scale * if self.mobile { 400.0 } else { 500.0 }
+    }
+    // SaveSlot.cautiousLoad uses UI.showConfirm. Pack the wrapped list before
+    // hit testing and drawing, using the same dialog spacing as PausedDialog.
+    fn mod_warning_panel(&self, metrics: &impl TextMetrics) -> Option<Bounds> {
+        let Popup::Confirm { command: SaveDialogCommand::Load(_), message, .. } =
+            self.popup.as_ref()?
+        else {
+            return None;
+        };
+        let s = self.scale;
+        let width = self.mod_warning_width();
+        let height = 126.0 * s + metrics.wrapped_height(message, FontKind::Default, s, width);
+        let panel_width = width + 20.0 * s;
+        Some(Bounds::new(
+            (self.width - panel_width) / 2.0,
+            (self.height - height) / 2.0,
+            panel_width,
+            height,
+        ))
+    }
+    fn popup_button(&self, accept: bool, warning: Option<Bounds>) -> Bounds {
+        if let Some(panel) = warning {
+            let offset = if accept { 2.0 } else { -202.0 };
+            return Bounds::new(
+                self.width / 2.0 + offset * self.scale,
+                panel.y + 8.0 * self.scale,
+                200.0 * self.scale,
+                54.0 * self.scale,
+            );
+        }
         let offset = if accept && matches!(self.popup, Some(Popup::Info(_))) {
             -60.0
         } else if accept {
@@ -363,14 +396,20 @@ impl LoadDialog {
             50.0 * self.scale,
         )
     }
-    fn hit(&mut self, saves: &Saves, settings: &Settings) -> Option<Hit> {
+    fn hit(
+        &mut self,
+        saves: &Saves,
+        settings: &Settings,
+        metrics: &impl TextMetrics,
+    ) -> Option<Hit> {
         if self.is_busy() {
             return None;
         }
         if let Some(popup) = &self.popup {
+            let warning = self.mod_warning_panel(metrics);
             if !matches!(popup, Popup::Info(_))
                 && self
-                    .popup_button(false)
+                    .popup_button(false, warning)
                     .contains(self.pointer[0], self.pointer[1])
             {
                 return Some(Hit::Cancel);
@@ -378,7 +417,7 @@ impl LoadDialog {
             let allow_accept = !matches!(popup,Popup::Name{value,..}if value.is_empty());
             if allow_accept
                 && self
-                    .popup_button(true)
+                    .popup_button(true, warning)
                     .contains(self.pointer[0], self.pointer[1])
             {
                 return Some(Hit::Accept);
@@ -549,11 +588,11 @@ impl LoadDialog {
                 }
             }
             UiInput::PointerDown => {
-                self.pressed = self.hit(saves, settings);
+                self.pressed = self.hit(saves, settings, metrics);
             }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
-                if pressed == self.hit(saves, settings) {
+                if pressed == self.hit(saves, settings, metrics) {
                     match pressed {
                         Some(Hit::Back) => self.shown = false,
                         Some(Hit::Cancel) => self.popup = None,
@@ -697,12 +736,20 @@ impl LoadDialog {
         } else {
             crate::arc::graphics::Color::GRAY
         };
+        let mut x = bounds.x + bounds.width / 2.0;
+        let y = bounds.y + bounds.height / 2.0;
+        if matches!(hit, Hit::Accept | Hit::Cancel)
+            && matches!(self.popup, Some(Popup::Confirm { command: SaveDialogCommand::Load(_), .. }))
+        {
+            let icon = if hit == Hit::Accept { "ok" } else { "cancel" };
+            crate::ui::icon_draw::centered(
+                list, icon_code(icon).unwrap(), [bounds.x + 26.0 * self.scale, y],
+            );
+            x += 10.0 * self.scale;
+        }
         list.text(
             bundle.resolve(text),
-            [
-                bounds.x + bounds.width / 2.0,
-                bounds.y + bounds.height / 2.0,
-            ],
+            [x, y],
             self.scale,
             0.0,
             align::CENTER,
@@ -921,8 +968,7 @@ impl LoadDialog {
             true,
         );
         if let Some(popup) = &self.popup {
-            list.color = rgba(0x000000e6);
-            list.rect(0.0, 0.0, self.width, self.height);
+            let warning = self.mod_warning_panel(metrics);
             let (title, message) = match popup {
                 Popup::Confirm { title, message, .. } => (title.as_str(), message.as_str()),
                 Popup::Name { slot, .. } => {
@@ -934,26 +980,47 @@ impl LoadDialog {
                 }
                 Popup::Info(message) => ("", message.as_str()),
             };
+            let s = self.scale;
+            let (title_y, line, text_y, width) = if let Some(panel) = warning {
+                let style = styles.get("defaultDialog");
+                list.color = WHITE;
+                style.drawable("stageBackground").unwrap().draw(
+                    list, Bounds::new(0.0, 0.0, self.width, self.height), s, 1.0,
+                );
+                style.drawable("background").unwrap().draw(list, panel, s, 1.0);
+                let top = panel.y + panel.height;
+                (
+                    top - 24.0 * s,
+                    Bounds::new(panel.x + 4.0 * s, top - 48.0 * s, panel.width - 8.0 * s, 3.0 * s),
+                    top - 54.0 * s,
+                    self.mod_warning_width(),
+                )
+            } else {
+                list.color = rgba(0x000000e6);
+                list.rect(0.0, 0.0, self.width, self.height);
+                let center = self.height / 2.0;
+                (
+                    center + 104.0 * s,
+                    Bounds::new(self.width / 2.0 - 200.0 * s, center + 78.0 * s, 400.0 * s, 4.0 * s),
+                    center + 57.0 * s,
+                    400.0 * s,
+                )
+            };
             list.color = rgba(0xffd37fff);
             list.text(
                 bundle.resolve(title),
-                [self.width / 2.0, self.height / 2.0 + 104.0 * self.scale],
+                [self.width / 2.0, title_y],
                 self.scale,
                 0.0,
                 align::CENTER,
                 FontKind::Default,
             );
-            list.rect(
-                self.width / 2.0 - 200.0 * self.scale,
-                self.height / 2.0 + 78.0 * self.scale,
-                400.0 * self.scale,
-                4.0 * self.scale,
-            );
+            list.rect(line.x, line.y, line.width, line.height);
             list.color = WHITE;
             list.text_wrapped(
                 bundle.resolve(message),
-                [self.width / 2.0, self.height / 2.0 + 57.0 * self.scale],
-                400.0 * self.scale,
+                [self.width / 2.0, text_y],
+                width,
                 self.scale,
                 align::CENTER | align::TOP,
                 FontKind::Default,
@@ -966,7 +1033,7 @@ impl LoadDialog {
                     list,
                     styles,
                     bundle,
-                    self.popup_button(false),
+                    self.popup_button(false, warning),
                     "@cancel",
                     Hit::Cancel,
                     true,
@@ -976,7 +1043,7 @@ impl LoadDialog {
                 list,
                 styles,
                 bundle,
-                self.popup_button(true),
+                self.popup_button(true, warning),
                 "@ok",
                 Hit::Accept,
                 !matches!(popup,Popup::Name{value,..}if value.is_empty()),

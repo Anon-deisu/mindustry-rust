@@ -525,8 +525,8 @@ impl Mods {
             .any(|loaded| loaded.enabled() && loaded.root.join("scripts").is_dir())
     }
     pub fn mod_strings(&self) -> Vec<String> {
-        let mut values: Vec<_> = self
-            .mods
+        // Mods.getModStrings keeps the list order, including names like core and core-extra.
+        self.mods
             .iter()
             .filter(|loaded| loaded.enabled() && !loaded.meta.hidden)
             .map(|loaded| {
@@ -536,9 +536,7 @@ impl Mods {
                     loaded.meta.version.as_deref().unwrap_or("0")
                 )
             })
-            .collect();
-        values.sort();
-        values
+            .collect()
     }
     pub fn set_enabled(
         &mut self,
@@ -1126,11 +1124,7 @@ impl Mods {
         let mut initialized = Vec::new();
         let mut changed_factories = HashSet::new();
         for (run, mut content) in pending {
-            let research = content
-                .fields
-                .iter()
-                .position(|(key, _)| key == "research")
-                .map(|index| content.fields.remove(index).1);
+            let research = super::content_research::take_research(&mut content.fields);
             let result = match content.key.content_type {
                 ContentType::Planet => super::planet_content::finish_mod(
                     &content, &run.mod_name, world, units.as_deref(), &weather.definitions,

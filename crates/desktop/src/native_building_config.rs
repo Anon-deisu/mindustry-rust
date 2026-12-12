@@ -133,10 +133,18 @@ impl super::Application {
                 )?;
             }
             UiAction::ShowContentInfo(value) => self.show_native_content_info(&value)?,
-            UiAction::ShowBlockInfo(reference) => self.show_native_content_info(&ContentValue::Block(reference))?,
+            UiAction::ShowBlockInfo(reference) => self.show_placement_info(&ContentValue::Block(reference))?,
             action => return Ok(Some(action)),
         }
         Ok(None)
+    }
+
+    pub(super) fn show_placement_info(&mut self, value: &ContentValue) -> Result<(), Box<dyn Error>> {
+        self.show_native_content_info(value)?;
+        if self.input_controller.as_desktop().is_some() && matches!(value, ContentValue::Block(_)) {
+            self.fire_native_ui_event(&mut mindustry::game::event_type::BlockInfoEvent::new())?;
+        }
+        Ok(())
     }
 
     fn show_native_content_info(&mut self, value: &ContentValue) -> Result<(), Box<dyn Error>> {

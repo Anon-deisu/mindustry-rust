@@ -165,7 +165,14 @@ impl FloorRenderer {
         for key in self.visible_chunks(view) {
             if Self::chunk_overlaps(key.0, key.1, view) {
                 if let Some(batch) = self.cache[&key].get(&layer) {
-                    draw.commands.extend(batch.commands.iter().cloned());
+                    // The game submits float colors, unlike the editor's packed
+                    // mesh. Reproduce Arc's even alpha byte and FloorRenderer's
+                    // 255/254 vertex correction only on game cache replay.
+                    draw.commands.extend(batch.commands.iter().cloned().map(|mut command| {
+                        let alpha = (command.color.a * 255.0) as u8 & 0xfe;
+                        command.color.a = alpha as f32 / 254.0;
+                        command
+                    }));
                 }
             }
         }
@@ -291,10 +298,7 @@ impl FloorRenderer {
         if block.id() == 0 {
             return;
         }
-        if block.subclass.as_deref() == Some("SpawnBlock") {
-            return;
-        }
-        if block.subclass.as_deref() == Some("EmptyFloor") {
+        if world.blocks.class(&block.reference()) == crate::world::BlockClass::EmptyFloor {
             Self::draw_edges(world, block, floor, tile, regions, draw);
             if !world.resolve_block(&tile.overlay).is_air() && tile.overlay.object_id() != block.object_id() {
                 Self::draw_base(world, world.resolve_block(&tile.overlay), &world.floor(&tile.overlay).unwrap(), tile, regions, draw);
@@ -316,9 +320,9 @@ impl FloorRenderer {
             Self::draw_base(world, world.resolve_block(&tile.overlay), &world.floor(&tile.overlay).unwrap(), tile, regions, draw);
         }
         if !world.resolve_block(&tile.overlay).is_air() && tile.floor.object_id() == block.object_id() && floor.is_liquid {
-            draw.color.a = 1.0 - floor.overlay_alpha;
+            draw.color.a = (1.0 - floor.overlay_alpha).clamp(0.0, 1.0);
             Self::draw_main(world, block, floor, tile, regions, draw);
-            draw.reset();
+            draw.color = crate::arc::graphics::Color::WHITE;
         }
     }
     pub fn draw_main(

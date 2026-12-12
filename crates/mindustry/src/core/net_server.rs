@@ -545,7 +545,8 @@ impl NetServer {
                     .count() as f32
                     + world.rng.random(-0.1, 0.1)
             };
-            if best.is_none() || value < score {
+            // Arc Seq.min(Floatf) keeps the last team with the minimum score.
+            if value <= score {
                 best = Some(team);
                 score = value;
             }
@@ -690,6 +691,14 @@ impl NetServer {
         services: &mut crate::core::runtime_context::RuntimeServices<'_>,
         connection: ConnectionId,
     ) -> io::Result<()> {
+        Self::connect_confirm_with_log(logic, services, connection, None)
+    }
+    pub fn connect_confirm_with_log(
+        logic: &mut Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+        connection: ConnectionId,
+        server_log: Option<&mut Vec<String>>,
+    ) -> io::Result<()> {
         if services.net.connections.get(&connection).unwrap().kicked {
             return Ok(());
         }
@@ -717,9 +726,8 @@ impl NetServer {
             .get_mut(&connection)
             .unwrap()
             .has_connected = true;
-        if services.settings.get_bool_or("showConnectMessages", true)
-            && services.net.transmits(RpcId::SendMessage)
-        {
+        let show_messages = services.settings.get_bool_or("showConnectMessages", true);
+        if show_messages && services.net.transmits(RpcId::SendMessage) {
             let message = format!(
                 "[accent]{}[accent] has connected.",
                 logic
@@ -734,6 +742,13 @@ impl NetServer {
                 .send_rpc(&RpcPacket::new(RpcId::SendMessage, |out| {
                     type_io::write_string(out, Some(&message))
                 })?)?;
+        }
+        if let Some(log) = server_log.filter(|_| show_messages) {
+            log.push(format!(
+                "{} has connected. [{}]",
+                logic.players.resolve_handle(&player).plain_name(),
+                services.net.connections.get(&connection).unwrap().uuid
+            ));
         }
         let motd = services.settings.get_string_or("motd", "off");
         if !motd.eq_ignore_ascii_case("off") {

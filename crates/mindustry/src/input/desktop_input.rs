@@ -104,6 +104,18 @@ impl Default for DesktopInput {
     }
 }
 impl DesktopInput {
+    /// DesktopInput.updateState drops the drag and schematic actors on menu
+    /// entry, before a later world can reuse the same tile coordinates.
+    pub fn update_state(&mut self, state: &crate::game::GameState) {
+        self.handler.update_state(state);
+        if state.is_menu() {
+            self.mode = PlaceMode::None;
+            self.handler.select_block(None);
+            self.selected_plan = None;
+            self.clear_schematic();
+        }
+    }
+
     // DesktopInput.buildUI keeps the last label while the bottom table fades out.
     pub fn draw_build_hint(
         &mut self, logic: &crate::core::Logic, player_id: EntityId,
@@ -278,26 +290,15 @@ impl DesktopInput {
     }
 
     /// Desktop input and ordinary camera motion precede the native simulation pass.
-    /// Returns that phase's single locked() sample, shared by its remaining input branches.
+    /// Uses the lock state already sampled by begin_command_selection.
     pub fn update_camera(
         &mut self, input: &InputState, bindings: &KeyBindings,
         scene_has_field: bool, scene_has_dialog: bool, scene_has_mouse: bool, chat_shown: bool,
         delta: f32, screen_size: [f32; 2], camera: &mut Vec2, cursor_world: Vec2,
         player: &Player, world: &mut World, units: &mut UnitWorld,
         state: &mut crate::game::GameState, settings: &mut crate::arc::settings::Settings,
-        renderer_is_cutscene: bool,
-    ) -> bool {
-        self.validate_command_buildings(player.team, world, units, &state.rules.borrow());
-        if !self.handler.command_mode {
-            self.handler.command_rect = false;
-        }
-        if let Some(reference) = &self.handler.spectating {
-            let unit = units.resolve_ref(world, reference, None);
-            if !unit.is_valid() || unit.team != player.team { self.handler.spectating = None; }
-        }
-        // InputHandler.update and DesktopInput.update each query the predicates.
-        if self.handler.locked(renderer_is_cutscene) { self.handler.block = None; }
-        let locked = self.handler.locked(renderer_is_cutscene);
+        locked: bool,
+    ) {
         let mut pan_camera = false;
         let speed = if input.down(bindings, Binding::Boost) { self.pan_boost_speed } else { self.pan_speed } * delta;
         let mut detached = settings.get_bool_or("detach-camera", false);
@@ -360,17 +361,6 @@ impl DesktopInput {
         // The detached movement branch follows this same actual camera position.
         self.camera_target = *camera;
         self.should_shoot = !scene_has_mouse && !locked && !state.is_editor();
-        let binding_key = |binding| match bindings.get(binding) {
-            BindingValue::Key(key) => Some(key), BindingValue::Axis(_, _) => None,
-        };
-        let boost_conflict = !player.dead(world, units)
-            && units.resolve_unit_type(player.unit(world, units).unwrap().type_ref()).can_boost
-            && binding_key(Binding::CommandMode) == binding_key(Binding::Boost);
-        if !locked && self.handler.block.is_none() && !scene_has_field && !scene_has_dialog && !boost_conflict {
-            if settings.get_bool("commandmodehold") {
-                self.handler.command_mode = input.down(bindings, Binding::CommandMode);
-            } else if input.tap(bindings, Binding::CommandMode) { self.handler.command_mode = !self.handler.command_mode; }
-        } else { self.handler.command_mode = false; }
         if state.is_game() && !scene_has_dialog && !scene_has_field {
             if input.tap(bindings, Binding::ToggleBlockStatus) {
                 settings.toggle("blockstatus");
@@ -387,7 +377,6 @@ impl DesktopInput {
                 }
             }
         }
-        locked
     }
 
     fn release(input: &InputState, bindings: &KeyBindings, binding: Binding) -> bool {
@@ -855,11 +844,10 @@ impl DesktopInput {
                 .cloned()
             {
                 if plan.borrow().breaking {
-                    player
-                        .unit_mut(world, units)
-                        .unwrap()
-                        .plans
-                        .retain(|other| !other.ptr_eq(&plan));
+                    let plans = &mut player.unit_mut(world, units).unwrap().plans;
+                    if let Some(index) = plans.iter().position(|other| other.ptr_eq(&plan)) {
+                        plans.remove(index);
+                    }
                 }
             }
         } else {
@@ -966,31 +954,12 @@ impl DesktopInput {
             )?;
             let player = frame.players.resolve_handle_mut(player_handle);
             if let Some(plan) = self.selected_plan.take() {
-                let overlaps = {
-                    let plan_value = plan.borrow();
-                    let bounds = plan_value.bounds(world);
-                    player
-                        .unit(world, units)
-                        .unwrap()
-                        .plans
-                        .iter()
-                        .any(|other| {
-                            !other.ptr_eq(&plan)
-                                && other.borrow().tile(world).is_some()
-                                && other.borrow().bounds(world).overlaps(bounds)
-                        })
-                        || self.handler.select_plans.iter().any(|other| {
-                            !other.ptr_eq(&plan)
-                                && other.borrow().tile(world).is_some()
-                                && other.borrow().bounds(world).overlaps(bounds)
-                        })
-                };
-                if overlaps {
-                    player
-                        .unit_mut(world, units)
-                        .unwrap()
-                        .plans
-                        .retain(|other| !other.ptr_eq(&plan));
+                if self.handler.overlaps_moved_plan(player, units, world, &plan) {
+                    // Queue.remove(plan, true) removes one occurrence by identity.
+                    let plans = &mut player.unit_mut(world, units).unwrap().plans;
+                    if let Some(index) = plans.iter().position(|other| other.ptr_eq(&plan)) {
+                        plans.remove(index);
+                    }
                 }
                 let ctrl = if cfg!(target_os = "macos") {
                     input.pressed(Key::Sym)
@@ -1077,13 +1046,15 @@ impl DesktopInput {
                 if !can_shoot { player.shooting = false; }
             }
         }
-        if self.handler.block.is_none() {
-            self.handler.line_plans.clear();
-        }
         if scene_has_dialog {
             if !input.down(bindings, Binding::Select) { player.shooting = false; }
             if self.mode == PlaceMode::Breaking && !input.down(bindings, Binding::BreakBlock) { self.mode = PlaceMode::None; }
             if self.mode == PlaceMode::Placing && !input.down(bindings, Binding::Select) { self.mode = PlaceMode::None; }
+        }
+        // A cancelled placement must not participate in the next preview's
+        // allPlans/allSelectLines queries, even when a block is still selected.
+        if self.handler.block.is_none() || self.mode != PlaceMode::Placing {
+            self.handler.line_plans.clear();
         }
         if Self::release(input, bindings, Binding::Select) { player.shooting = false; }
         player.selected_block = self.handler.block.clone();

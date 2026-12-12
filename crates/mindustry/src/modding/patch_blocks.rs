@@ -44,6 +44,9 @@ pub(crate) fn with_field<R>(
     }
     if let Some(definition) = world.environment.definitions.get(&object_id).cloned() {
         let mut definition = definition.borrow_mut();
+        if let Some(field) = super::ground_content::field(&mut definition, world.blocks.resolve_mut(reference), name) {
+            return operation(field);
+        }
         if let Some(field) = super::environment_content::field(&mut definition, name) {
             return operation(field);
         }

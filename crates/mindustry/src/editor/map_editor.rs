@@ -98,21 +98,25 @@ impl MapEditor {
     ) -> std::io::Result<()> {
         self.clear_op();
         self.brush_size = 1.0;
-        self.draw_block = stone.clone();
+        self.draw_block = stone;
         self.tags = map.tags.clone();
         self.loading = true;
-        world.resize(map.width, map.height);
-        let air = world.block_ref(crate::content::Blocks::AIR);
-        for tile in world.tiles.iter_mut() {
-            *tile = Tile::with_editor_blocks(
-                tile.x as i32,
-                tile.y as i32,
-                stone.clone(),
-                air.clone(),
-                air.clone(),
-            );
-        }
-        crate::io::map_io::load_map(&map.file, world, registry, combat, access, frame)?;
+        // MapEditor.Context creates EditorTiles. The shared reader installs its own
+        // grid, so apply the editor policy to those same tiles before endMapLoad.
+        crate::io::map_io::load_map_with(
+            &map.file,
+            world,
+            registry,
+            Some(&mut |_, world| {
+                for tile in world.tiles.iter_mut() {
+                    tile.kind = crate::world::TileKind::Editor;
+                }
+                Ok(())
+            }),
+            combat,
+            access,
+            frame,
+        )?;
         self.invalidations.resized = Some((world.width(), world.height()));
         self.loading = false;
         Ok(())

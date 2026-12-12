@@ -217,10 +217,12 @@ impl UnitFactoryBuild {
         self.command_position = Some(target.clone());
         crate::world::command_building::snap_to_building(world, units, building.team, self.command, target);
     }
+    pub(crate) fn has_production_work(&self) -> bool {
+        self.current_plan != -1 && self.unit.payload.payload.is_none()
+    }
     pub fn should_consume(&self, building: &Building, rules: &Rules, tick: f64) -> bool {
-        self.current_plan != -1
+        self.has_production_work()
             && building.enabled
-            && self.unit.payload.payload.is_none()
             && tick >= f64::from(rules.unit_activation_delay(building.team))
     }
     pub fn accept_item(

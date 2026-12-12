@@ -959,6 +959,8 @@ impl UnitRenderer {
     ) {
         Self::apply_color(unit, def, draw);
         if unit.item_time > 0.01 {
+            let stack = unit.stack.borrow();
+            let Some(item_ref) = &stack.item else { return };
             let sin = Mathf::absin(time, 5.0, 1.0);
             let size = (5.0 + sin) * unit.item_time;
             let x = unit.x + Angles::trnsx(unit.rotation + 180.0, def.item_offset_y);
@@ -967,8 +969,7 @@ impl UnitRenderer {
                 a: sin * 0.1,
                 ..Pal::ACCENT
             };
-            let item_ref = unit.stack.borrow().item.as_ref().unwrap().clone();
-            let item = world.items.resolve(&item_ref);
+            let item = world.items.resolve(item_ref);
             let icon = item
                 .full_icon
                 .as_ref()
@@ -982,11 +983,13 @@ impl UnitRenderer {
                 .as_ref()
                 .expect("UnitType regions loaded before rendering");
             draw.sprite(&ring.name, x, y, size, size, 0.0);
-            if unit.local && !pixelate {
+            // A control switch replaces the old controller before the next
+            // UnitWorld update refreshes its cached local flag (notably while paused).
+            if unit.local && unit.is_player() && !pixelate {
                 let integer_positions = draw.text_integer_positions;
                 draw.text_integer_positions = false;
                 draw.text(
-                    unit.stack.borrow().amount.to_string(),
+                    stack.amount.to_string(),
                     [x, y - 3.0],
                     0.25 * unit.item_time,
                     0.0,

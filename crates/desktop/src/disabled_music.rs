@@ -32,7 +32,9 @@ pub(crate) struct DisabledMusic {
     file_tree: Rc<FileTree>,
     has_ordered_mods: bool,
     music: Vec<EmptyMusic>,
+    generated: HashMap<Vec<u16>, MusicId>,
     names: HashMap<Vec<u16>, MusicId>,
+    pending: Vec<(MusicId, Vec<u16>)>,
     tree_music: HashMap<Vec<u16>, MusicId>,
 }
 
@@ -46,7 +48,9 @@ impl DisabledMusic {
             file_tree,
             has_ordered_mods,
             music: Vec::new(),
+            generated: HashMap::new(),
             names: HashMap::new(),
+            pending: Vec::new(),
             tree_music: HashMap::new(),
         };
         // AssetsProcess creates every generated Music field even with disabled
@@ -57,7 +61,7 @@ impl DisabledMusic {
                 .collect();
             let music = result.allocate();
             result.names.insert(logical, music);
-            result.names.insert(os_str_utf16(path.file_stem().unwrap()), music);
+            result.generated.insert(os_str_utf16(path.file_stem().unwrap()), music);
         }
         Ok(result)
     }
@@ -69,7 +73,31 @@ impl DisabledMusic {
     }
 
     pub(crate) fn music_id(&self, name: &str) -> MusicId {
-        self.names[&name.encode_utf16().collect::<Vec<_>>()]
+        self.loaded_music(name).unwrap()
+    }
+
+    fn request_file(&mut self, name: &[u16]) -> MusicId {
+        if let Some(&music) = self.tree_music.get(name) { return music; }
+        let requested = "music/".encode_utf16().chain(name.iter().copied()).collect::<Vec<_>>();
+        let music = self.allocate();
+        if let Some(path) = self.audio_path_utf16(&requested) {
+            self.pending.push((music, path));
+        }
+        self.tree_music.insert(name.to_vec(), music);
+        music
+    }
+
+    pub(crate) fn finish_content_music(&mut self) {
+        for (id, path) in self.pending.drain(..) {
+            self.names.entry(path).or_insert(id);
+        }
+    }
+
+    pub(crate) fn play_landing(&mut self, id: MusicId, volume: f32, restart: bool) {
+        let music = &mut self.music[id as usize];
+        if restart { music.voice = 0; }
+        // Arc Music.play returns for an empty handle. setVolume still stores the value.
+        music.volume = volume;
     }
 
     /// Event/timer music paths have no positional listener or sound-loop work.
@@ -94,22 +122,28 @@ impl DisabledMusic {
     }
 }
 
+impl mindustry::modding::declared_sounds::ContentMusic for DisabledMusic {
+    fn generated(&self, name: &str) -> Option<MusicId> {
+        self.generated.get(&name.encode_utf16().collect::<Vec<_>>()).copied()
+    }
+    fn loaded(&self, name: &str) -> Option<MusicId> {
+        self.names.get(&name.encode_utf16().collect::<Vec<_>>()).copied()
+    }
+    fn request(&mut self, name: &str) -> MusicId {
+        self.request_file(&name.encode_utf16().collect::<Vec<_>>())
+    }
+    fn empty(&mut self) -> MusicId { self.allocate() }
+}
+
 impl MusicAssets for DisabledMusic {
-    fn loaded_music_utf16(&self, name: &[u16]) -> Option<MusicId> { self.names.get(name).copied() }
+    fn loaded_music_utf16(&self, name: &[u16]) -> Option<MusicId> { self.names.get(name).or_else(|| self.generated.get(name)).copied() }
     fn has_ordered_mods(&self) -> bool { self.has_ordered_mods }
     fn audio_path_utf16(&self, name: &[u16]) -> Option<Vec<u16>> {
         self.file_tree.audio_path_utf16(name)
     }
     fn load_music_utf16(&mut self, name: &[u16]) -> MusicId {
-        if let Some(&music) = self.tree_music.get(name) { return music; }
-        // SoundControl.findMusic resolved this path immediately before calling
-        // FileTree.loadMusic. Re-read the FileTree at the original load point;
-        // even a missing file has its own cached empty Music object.
-        let requested = "music/".encode_utf16().chain(name.iter().copied()).collect::<Vec<_>>();
-        let path = self.audio_path_utf16(&requested);
-        let music = self.allocate();
-        if let Some(path) = path { self.names.insert(path, music); }
-        self.tree_music.insert(name.to_vec(), music);
+        let music = self.request_file(name);
+        self.finish_content_music();
         music
     }
 }

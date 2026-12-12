@@ -104,13 +104,15 @@ impl SoundPlayback for NativeSoundHost<'_, '_> {
             None => self.silent.global(random, listener, name, volume, pitch, pan),
         });
     }
-    fn music(&mut self, name: &str, volume: f32, restart: bool) {
-        self.audio.with(|audio| { if let Some(audio) = audio {
-            let music = audio.music_id(name);
-            if restart { audio.music_stop(music); }
-            audio.music_play(music);
-            audio.music_set_volume(music, volume);
-        } });
+    fn music(&mut self, music: mindustry::audio::MusicId, volume: f32, restart: bool) {
+        self.audio.with(|audio| match audio {
+            Some(audio) => {
+                if restart { audio.music_stop(music); }
+                audio.music_play(music);
+                audio.music_set_volume(music, volume);
+            }
+            None => self.audio.disabled.as_ref().unwrap().borrow_mut().play_landing(music, volume, restart),
+        });
     }
     fn ambient_loop(&mut self, listener: SoundListener, name: &str,
         x: f32, y: f32, volume: f32, pitch: f32) {

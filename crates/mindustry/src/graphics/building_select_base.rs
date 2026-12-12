@@ -19,6 +19,14 @@ pub fn building_status(
     building: &Building,
     game: &GameState,
 ) -> BlockStatus {
+    // BatteryBuild.status follows the charge on this battery, even when
+    // its graph changes or the building does not run updateTile.
+    if matches!(
+        world.logistics.definition(&building.block).as_deref(),
+        Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Battery(_))
+    ) {
+        return crate::world::blocks::power::Battery::status(building);
+    }
     if let Some(definition) = world.payloads.definitions.get(&building.block.object_id()) {
         let is_unit = matches!(&*definition.borrow(), crate::world::blocks::payloads::PayloadDefinition::Units(_));
         if let (

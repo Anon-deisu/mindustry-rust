@@ -126,8 +126,18 @@ pub(super) fn read_fields(
         if super::drill_content::read_field(world, reference, &name, value, registry)? {
             continue;
         }
+        if matches!(name.as_str(), "size" | "cliffs" | "variantRegions")
+            && super::ground_content::read_field(world, reference, &name, value, registry, assets.headless)?
+        {
+            continue;
+        }
         if name == "letterRegions"
             && super::overlay_content::read_regions(world, reference, value, assets.headless)?
+        {
+            continue;
+        }
+        if matches!(name.as_str(), "botRegion" | "centerRegion" | "region" | "variantRegions")
+            && super::prop_content::read_plant_region(world, reference, &name, value, assets.headless)?
         {
             continue;
         }
@@ -473,6 +483,9 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
         // The typed defense reader handles all tower fields; only unknown names warn.
         return false;
     }
+    if world.blocks.class(reference) == crate::world::BlockClass::AirBlock {
+        return false;
+    }
     if super::floor_content::is_floor_definition(world, reference) {
         // Floor.block_field handles all public Floor fields. Unknown names warn
         // like other declared blocks, while conversion errors still propagate.
@@ -524,7 +537,7 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
     if let Some(definition) = world.logistics.definitions.get(&object_id) {
         match &*definition.borrow() {
             LogisticsBlock::Storage(_) => name == "coreMerge",
-            LogisticsBlock::Core(_) => name == "landMusic",
+            LogisticsBlock::Core(_) => false,
             LogisticsBlock::Unloader(_) => matches!(name, "speed" | "allowCoreUnload" | "centerRegion"),
             LogisticsBlock::DirectionalUnloader(_) => matches!(
                 name, "speed" | "allowCoreUnload" | "centerRegion" | "topRegion" | "arrowRegion"

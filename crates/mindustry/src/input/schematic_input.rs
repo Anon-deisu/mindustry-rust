@@ -5,13 +5,11 @@ use super::{DesktopInput, PlaceMode, placement::Placement};
 use crate::{
     arc::math::{Vec2, geom::Rect},
     core::World,
-    ctype::ContentRef,
     entities::{UnitWorld, comp::Player, units::BuildPlan},
     game::{Schematic, Schematics, team::DERELICT},
     io::type_io::Object,
     world::{
         TILE_SIZE,
-        blocks::logic::LogicBlock,
         build::{Build, BuildEnvironment},
     },
 };
@@ -165,14 +163,14 @@ impl DesktopInput {
             }
             let block = world.resolve_block(plan.block.as_ref().unwrap());
             let off = if block.size % 2 == 0 { -0.5 } else { 0.0 };
-            plan.try_point_config(
-                |point| {
+            if let Some(config) = &plan.config {
+                let transformed = BuildPlan::point_config_shared(world, plan.block.as_ref().unwrap(), config, |point| {
                     let (x, y) = (point.x as f32 + off, point.y as f32 + off);
                     let (x, y) = if direction >= 0 { (-y, x) } else { (y, -x) };
                     point.set((x - off).floor() as i32, (y - off).floor() as i32);
-                },
-                |id, config, transform| transform_config(world, id, config, transform),
-            )?;
+                })?;
+                plan.config = Some(transformed);
+            }
             let (x, y) = (
                 (plan.x - self.schematic_x) as f32 * TILE_SIZE + block.offset,
                 (plan.y - self.schematic_y) as f32 * TILE_SIZE + block.offset,
@@ -210,16 +208,16 @@ impl DesktopInput {
             } else {
                 plan.y = position;
             }
-            plan.try_point_config(
-                |point| {
+            if let Some(config) = &plan.config {
+                let transformed = BuildPlan::point_config_shared(world, plan.block.as_ref().unwrap(), config, |point| {
                     let point = if x_axis { &mut point.x } else { &mut point.y };
                     if block.size % 2 == 0 {
                         *point -= 1;
                     }
                     *point = -*point;
-                },
-                |id, config, transform| transform_config(world, id, config, transform),
-            )?;
+                })?;
+                plan.config = Some(transformed);
+            }
             if (x_axis == (plan.rotation % 2 == 0)) != block.invert_flip {
                 plan.rotation = if !block.rotate && block.lock_rotation {
                     0
@@ -348,19 +346,6 @@ impl DesktopInput {
             }
         }
         Ok(())
-    }
-}
-
-fn transform_config(
-    world: &World,
-    block: &ContentRef,
-    config: &Object,
-    transform: &mut dyn FnMut(&mut crate::arc::math::geom::Point2),
-) -> io::Result<Object> {
-    if world.resolve_block(block).subclass.as_deref() == Some("LogicBlock") {
-        LogicBlock::point_config(config, transform).map_err(io::Error::other)
-    } else {
-        Ok(config.clone())
     }
 }
 

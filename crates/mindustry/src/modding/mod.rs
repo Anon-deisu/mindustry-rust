@@ -6,6 +6,7 @@ pub(crate) mod crafter_content;
 mod block_content_init;
 mod floor_content;
 mod environment_content;
+mod ground_content;
 mod heat_content;
 mod prop_content;
 mod tree_content;

@@ -141,6 +141,15 @@ pub enum StatValue {
         amount: f32,
         per_second: bool,
     },
+    /// StatValues.blocks with per-floor item yield and crafting speed.
+    AttributeItems {
+        attribute: usize,
+        floating: bool,
+        speed_scale: f32,
+        output_scale: f32,
+        outputs: crate::type_::ItemStackArrayRef,
+        time_period: f32,
+    },
     Attribute {
         attribute: usize,
         floating: bool,

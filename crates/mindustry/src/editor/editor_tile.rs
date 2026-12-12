@@ -192,10 +192,10 @@ impl EditorTile {
                 .was_visible = true;
         }
         editor.invalidations.invalidate_linked_ref(world, tile_ref);
+        // EditorTile.changed suppresses the live TileChangeEvent. The successful
+        // editor setter advances the revision itself, outside history replay.
+        world.tile_changes = world.tile_changes.wrapping_add(1);
         if changed_tiling {
-            // EditorTile increments tileChanges after super.setBlock, then
-            // invokes blockChanged again. Removal also invalidates old groups.
-            world.tile_changes = world.tile_changes.wrapping_add(1);
             world.environment.tiled_wall_changed(world, world.resolve_tile(tile_ref), frame.services.headless);
         }
         Ok(())

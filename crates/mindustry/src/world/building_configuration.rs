@@ -750,7 +750,9 @@ fn configure_payload_reference(
         frame.state,
         frame.services.net.client(),
     );
-    let planet = frame.state.rules.borrow().sector.map(|sector| sector.planet);
+    // Constructor and PayloadSource both use Block.environmentBuildable(),
+    // including custom maps whose planet is set without a campaign sector.
+    let planet = Some(frame.state.get_planet());
     let sun = crate::content::Planets::SUN;
     let extra_config = {
         let definition = definition.borrow();

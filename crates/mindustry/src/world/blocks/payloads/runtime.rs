@@ -652,6 +652,19 @@ impl PayloadRuntime {
     ) -> Option<f32> {
         let definition = self.definitions.get(&building.block.object_id())?.borrow();
         match state {
+            PayloadState::Units(state) => {
+                // Input availability can stay true after cancellation or while the exit is blocked.
+                let idle = match state {
+                    UnitState::Factory(factory) => !factory.has_production_work(),
+                    UnitState::Reconstructor(reconstructor) => !reconstructor.constructing,
+                    _ => return None,
+                };
+                let block = world.resolve_block(&building.block);
+                if idle && block.is_vanilla() {
+                    return Some(block.cons_power.as_ref()?.requested_power(building, false));
+                }
+                None
+            }
             PayloadState::Producer(state) => {
                 let power = world.resolve_block(&building.block).cons_power.as_ref()?;
                 let recipe = match &*definition {

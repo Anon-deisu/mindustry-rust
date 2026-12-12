@@ -217,7 +217,9 @@ impl Application {
                     return Ok(Some((vec![action], Vec::new())));
                 }
             }
-            return Ok(Some((self.ui.input(event), Vec::new())));
+            let actions = self.ui.input(event);
+            self.resume_schematic_import_errors();
+            return Ok(Some((actions, Vec::new())));
         }
         if self.ui.menus.shown() {
             let actions = match event {
@@ -440,26 +442,26 @@ impl Application {
         }
         if self.ui.schematics.shown {
             self.ui.schematics.set_text_styles(&self.ui.styles, &self.native.as_ref().unwrap().renderer);
-            let clipboard_available = self
-                .clipboard_text()
-                .map_err(|error| io::Error::other(error.to_string()))?
-                .is_some_and(|text| text.starts_with("bXNjaA"));
+            let clipboard = if self.ui.schematics.import_shown() {
+                self.services.clipboard_text()?
+            } else {
+                None
+            };
             let icons = self.schematic_content_tags();
-            let context = self.schematic_ui_context(clipboard_available);
+            let context = self.schematic_ui_context(clipboard.as_deref());
             let catalog = SchematicCatalog {
                 schematics: self.schematics.all(),
                 tags: &self.schematic_tags,
                 icons: &icons,
             };
-            return Ok(Some((
-                self.ui.input_schematics(
-                    event,
-                    &catalog,
-                    context,
-                    self.native.as_ref().unwrap().renderer.font_metrics(),
-                ),
-                Vec::new(),
-            )));
+            let actions = self.ui.input_schematics(
+                event,
+                &catalog,
+                context,
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+            );
+            self.resume_schematic_import_errors();
+            return Ok(Some((actions, Vec::new())));
         }
         if self.ui.wave_info.shown {
             let clipboard = self.clipboard_text().map_err(|error| io::Error::other(error.to_string()))?;
@@ -503,7 +505,7 @@ impl Application {
                 let commands = self.ui.editor.resize_dialog.input(event,
                     self.native.as_ref().unwrap().renderer.font_metrics());
                 if !self.ui.editor.resize_dialog.shown {
-                    self.ui.editor.resume_after_resize(self.input.pointer);
+                    self.ui.editor.sync_view_pointer(self.input.pointer, &self.logic.world);
                 }
                 let actions = commands.into_iter().map(|command| match command {
                     mindustry::editor::map_resize_dialog::MapResizeCommand::Text(command) => UiAction::TextFieldCommand(command),
@@ -622,6 +624,11 @@ impl Application {
                 )));
             }
             if !self.ui.editor.has_child_dialog() {
+                if matches!(&event, UiInput::PointerDown | UiInput::PointerMiddleDown
+                    | UiInput::PointerRightDown | UiInput::Scroll { .. })
+                {
+                    self.ui.editor.sync_view_pointer(self.input.pointer, &self.logic.world);
+                }
                 let renderer = &self.native.as_ref().unwrap().renderer;
                 if let Some(commands) = self.ui.editor.input_character_field(
                     &event, self.input.pointer, &mut self.logic.world, renderer.font_metrics(),
@@ -755,7 +762,7 @@ impl Application {
                 self.ui.show_error_message(error.to_string());
             }
         }
-        let clipboard = if self.ui.schematics.shown || self.ui.editor.locales.active() || self.ui.editor.assets.shown || self.ui.editor.generate.shown || self.ui.editor.info_generate.shown {
+        let clipboard = if self.ui.schematics.import_shown() || self.ui.editor.locales.active() || self.ui.editor.assets.shown || self.ui.editor.generate.shown || self.ui.editor.info_generate.shown {
             self.clipboard_text()?
         } else {
             None
@@ -770,11 +777,7 @@ impl Application {
         }
         self.ui.editor.generate.clipboard_available = clipboard.is_some();
         self.ui.editor.info_generate.clipboard_available = clipboard.is_some();
-        let schematic_context = self.schematic_ui_context(
-            clipboard
-                .as_ref()
-                .is_some_and(|text| text.starts_with("bXNjaA")),
-        );
+        let schematic_context = self.schematic_ui_context(clipboard.as_deref());
         let icons = if self.ui.schematics.shown {
             self.schematic_content_tags()
         } else {
@@ -1096,6 +1099,19 @@ impl Application {
             &self.planets,
             &self.sector_presets,
         );
+        // StatValues.withTooltip installs the hand cursor on visible item links.
+        // Re-hit the laid-out links when scrolling moves an icon under the mouse.
+        if self.ui.content_info.shown && (self.ui.database.shown || self.ui.mod_content.shown)
+            && !self.ui.menu.platform.mobile && self.ui.tooltips.mouse_over_scene()
+            && !self.ui.loading.captures_input() && self.ui.error_message.text.is_none()
+            && !self.ui.menus.shown() && !self.ui.menu.console_shown
+        {
+            native.surface.set_cursor_icon(if self.ui.content_info.item_hand_cursor_at(self.input.pointer) {
+                crate::client_surface::SurfaceCursor::Pointer
+            } else {
+                crate::client_surface::SurfaceCursor::Default
+            });
+        }
         self.ui.draw_saves(
             &mut self.draw_list,
             &self.saves,
@@ -1446,12 +1462,12 @@ impl Application {
         Some(scene)
     }
 
-    fn schematic_ui_context(&self, clipboard_available: bool) -> SchematicContext {
+    fn schematic_ui_context<'a>(&self, clipboard: Option<&'a str>) -> SchematicContext<'a> {
         SchematicContext {
             menu: self.logic.state.is_menu(),
             schematics_allowed: self.logic.state.rules.borrow().schematics_allowed,
             poll_search_shortcut: self.logic.state.is_game() && self.input_controller.as_desktop().is_some(),
-            clipboard_available,
+            clipboard_schematic: clipboard.filter(|text| text.starts_with("bXNjaA")),
             workshop: self.ui.menu.platform.steam,
         }
     }
@@ -1524,9 +1540,7 @@ impl Application {
             self.ui_scale, delta_seconds,
         );
         self.ui.hud_unit_info.update(
-            &self.logic, self.local_player_id, self.ui.hud.shown(),
-            size.height as f32, self.ui_scale,
-            mobile, &native.renderer,
+            &self.logic, self.local_player_id, self.ui.hud.shown(), &native.renderer,
         );
     }
 

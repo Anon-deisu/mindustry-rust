@@ -43,6 +43,7 @@ pub(crate) enum Field<'a> {
     Controller(&'a mut ControllerSelection),
     AiController(&'a mut Option<ControllerFactory>),
     Text(&'a mut String),
+    Music(&'a mut Option<crate::world::blocks::storage::core_block::LandingMusic>),
     SoundName(&'a mut String),
     NullableSoundName(&'a mut Option<String>),
     SoundChoice(&'a mut crate::audio::SoundChoice),
@@ -137,6 +138,7 @@ pub(crate) enum Stored {
     Controller(ControllerSelection),
     AiController(Option<ControllerFactory>),
     Text(String),
+    Music(Option<crate::world::blocks::storage::core_block::LandingMusic>),
     SoundChoice(crate::audio::SoundChoice),
     BlockDestroySound(String, std::rc::Rc<[String]>),
     OptionalText(Option<String>),
@@ -620,6 +622,7 @@ impl<'a> Field<'a> {
             Self::Controller(v) => Stored::Controller(**v),
             Self::AiController(v) => Stored::AiController(**v),
             Self::Text(v) => Stored::Text((**v).clone()),
+            Self::Music(v) => Stored::Music(**v),
             Self::SoundName(v) => Stored::Text((**v).clone()),
             Self::NullableSoundName(v) => Stored::OptionalText((**v).clone()),
             Self::SoundChoice(v) => Stored::SoundChoice((**v).clone()),
@@ -721,6 +724,7 @@ impl<'a> Field<'a> {
             (Self::Controller(v), Stored::Controller(p)) => *v = p,
             (Self::AiController(v), Stored::AiController(p)) => *v = p,
             (Self::Text(v), Stored::Text(p)) => *v = p,
+            (Self::Music(v), Stored::Music(p)) => *v = p,
             (Self::SoundName(v), Stored::Text(p)) => *v = p,
             (Self::NullableSoundName(v), Stored::OptionalText(p)) => *v = p,
             (Self::SoundChoice(v), Stored::SoundChoice(p)) => *v = p,
@@ -870,6 +874,7 @@ impl<'a> Field<'a> {
                 Field::SoundName(&mut binding).assign(value, registry)?;
                 *v = Some(binding);
             }
+            Self::Music(_) => return Err("Music requires the ContentParser asset owner".into()),
             Self::SoundName(v) => {
                 let name = string(value)?;
                 if !super::patch_assets::VANILLA_SOUNDS.contains(&name.as_str()) {

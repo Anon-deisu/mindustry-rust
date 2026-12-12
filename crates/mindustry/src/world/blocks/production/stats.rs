@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/production/GenericCrafter.java
+// Source: core/src/mindustry/world/blocks/production/AttributeCrafter.java
 // Source: core/src/mindustry/world/blocks/production/WallCrafter.java
 // Source: core/src/mindustry/world/blocks/production/Drill.java
 // Source: core/src/mindustry/world/blocks/production/BeamDrill.java
@@ -203,17 +204,29 @@ impl ProductionRuntime {
                 stats.add_number(Stat::OUTPUT, heat.heat_output, StatUnit::HEAT_UNITS)
             }
             ProductionBlock::AttributeCrafter(attribute) => {
-                stats.add_attribute(
-                    if attribute.base_efficiency <= 0.0001 {
-                        Stat::TILES
-                    } else {
-                        Stat::AFFINITIES
-                    },
-                    attribute.attribute,
-                    block.floating,
-                    attribute.boost_scale * (block.size * block.size) as f32,
-                    !attribute.display_efficiency,
-                );
+                let stat = if attribute.base_efficiency <= 0.0001 {
+                    Stat::TILES
+                } else {
+                    Stat::AFFINITIES
+                };
+                let size = block.size as f32;
+                let speed_scale = attribute.boost_scale * size * size;
+                if attribute.output_scale > 0.0 {
+                    // Seq.with(outputItems) copies the slots and keeps the original stacks.
+                    stats.add(stat, StatValue::AttributeItems {
+                        attribute: attribute.attribute,
+                        floating: block.floating,
+                        speed_scale,
+                        output_scale: attribute.output_scale * size * size,
+                        outputs: attribute.crafter.output_items.shallow_copy(),
+                        time_period: attribute.crafter.craft_time,
+                    });
+                } else {
+                    stats.add_attribute(
+                        stat, attribute.attribute, block.floating, speed_scale,
+                        !attribute.display_efficiency,
+                    );
+                }
             }
             ProductionBlock::WallCrafter(crafter) => {
                 stats.add_item(Stat::OUTPUT, crafter.output.clone());
@@ -298,16 +311,12 @@ fn append_drillables(
         }
         if walls {
             if world.floor(&block.reference()).is_some_and(|floor| floor.wall_ore)
-                || block.is_static()
+                || world.static_wall(&block.reference()).is_some()
             {
                 blocks.push(block.reference());
             }
         } else if world.floor(&block.reference()).is_some_and(|floor| !floor.wall_ore)
-            && (is_menu
-                || world.tiles.iter().any(|tile| {
-                    let reference = block.reference();
-                    tile.floor == reference || tile.overlay == reference || tile.block == reference
-                }))
+            && (is_menu || world.block_indexer.is_block_present(block.id()))
         {
             blocks.push(block.reference());
         }

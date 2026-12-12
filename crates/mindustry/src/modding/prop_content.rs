@@ -1,14 +1,18 @@
 // Source: core/src/mindustry/mod/ContentParser.java
 // Source: core/src/mindustry/world/blocks/environment/{Prop,StaticProp,StaticWall}.java
-use super::patch_fields::Field;
+// Source: core/src/mindustry/world/blocks/environment/{SeaBush,Seaweed,WobbleProp}.java
+use super::patch_fields::{Field, string};
 use crate::{
     ContentId,
     core::World,
     ctype::ContentRef,
     graphics::building_cache_layer::BuildingCacheLayer,
+    io::json_reader::Jval,
     world::{
         Block, BlockClass, Definition,
-        blocks::environment::{ColoredWall, EnvironmentBlock, Prop, StaticProp, StaticWall, TiledWall},
+        blocks::environment::{
+            ColoredWall, EnvironmentBlock, Prop, SeaBush, Seaweed, StaticProp, StaticWall, TiledWall, WobbleProp,
+        },
     },
 };
 
@@ -16,6 +20,11 @@ pub(super) fn construct(world: &mut World, class: BlockClass, id: ContentId, nam
     let mut block = Block::new(id, name);
     let (subclass, definition) = match class {
         BlockClass::Prop => ("Prop", EnvironmentBlock::Prop(Prop::new(&mut block))),
+        BlockClass::SeaBush => ("SeaBush", EnvironmentBlock::SeaBush(SeaBush::new(&mut block))),
+        BlockClass::Seaweed => ("Seaweed", EnvironmentBlock::Seaweed(Seaweed::new(&mut block))),
+        BlockClass::WobbleProp => (
+            "WobbleProp", EnvironmentBlock::WobbleProp(WobbleProp::new(&mut block)),
+        ),
         BlockClass::StaticProp => (
             "StaticProp", EnvironmentBlock::StaticProp(StaticProp::new(&mut block)),
         ),
@@ -38,8 +47,46 @@ pub(super) fn construct(world: &mut World, class: BlockClass, id: ContentId, nam
 pub(super) fn is_prop(world: &World, reference: &ContentRef) -> bool {
     world.environment.definitions.get(&reference.object_id()).is_some_and(|definition| {
         matches!(&*definition.borrow(), EnvironmentBlock::Prop(_)
-            | EnvironmentBlock::StaticProp(_) | EnvironmentBlock::StaticWall(_))
+            | EnvironmentBlock::StaticProp(_) | EnvironmentBlock::StaticWall(_)
+            | EnvironmentBlock::SeaBush(_) | EnvironmentBlock::Seaweed(_) | EnvironmentBlock::WobbleProp(_))
     })
+}
+
+// The declaration parser reads TextureRegion values before Block.load
+// assigns the main/numbered sprites and ContentRegions fills SeaBush's two
+// @Load fields. The draw paths resolve those final names on the live atlas.
+pub(super) fn read_plant_region(
+    world: &World,
+    reference: &ContentRef,
+    name: &str,
+    value: &Jval,
+    headless: bool,
+) -> Result<bool, String> {
+    let Some(owner) = world.environment.definitions.get(&reference.object_id()) else {
+        return Ok(false);
+    };
+    match &*owner.borrow() {
+        EnvironmentBlock::SeaBush(_) => {}
+        EnvironmentBlock::Seaweed(_) | EnvironmentBlock::WobbleProp(_)
+            if matches!(name, "region" | "variantRegions") => {}
+        _ => return Ok(false),
+    }
+    if name == "variantRegions" {
+        match value {
+            Jval::Array(regions) => {
+                if !headless {
+                    for region in regions {
+                        string(region)?;
+                    }
+                }
+            }
+            Jval::Null => {}
+            _ => return Err("Expected a TextureRegion array for 'variantRegions'".into()),
+        }
+    } else if !headless {
+        string(value)?;
+    }
+    Ok(true)
 }
 
 // Declarations and reversible DataPatcher edits borrow the same objects
@@ -51,6 +98,27 @@ pub(super) fn field<'a>(
 ) -> Option<Field<'a>> {
     let prop = match definition {
         EnvironmentBlock::Prop(prop) => prop,
+        EnvironmentBlock::SeaBush(bush) => match name {
+            "lobesMin" => return Some(Field::I32(&mut bush.lobes_min)),
+            "lobesMax" => return Some(Field::I32(&mut bush.lobes_max)),
+            "botAngle" => return Some(Field::F32(&mut bush.bot_angle)),
+            "origin" => return Some(Field::F32(&mut bush.origin)),
+            "sclMin" => return Some(Field::F32(&mut bush.scl_min)),
+            "sclMax" => return Some(Field::F32(&mut bush.scl_max)),
+            "magMin" => return Some(Field::F32(&mut bush.mag_min)),
+            "magMax" => return Some(Field::F32(&mut bush.mag_max)),
+            "timeRange" => return Some(Field::F32(&mut bush.time_range)),
+            "spread" => return Some(Field::F32(&mut bush.spread)),
+            _ => &mut bush.prop,
+        },
+        EnvironmentBlock::Seaweed(weed) => &mut weed.prop,
+        EnvironmentBlock::WobbleProp(wobble) => match name {
+            "wscl" => return Some(Field::F32(&mut wobble.wscl)),
+            "wmag" => return Some(Field::F32(&mut wobble.wmag)),
+            "wtscl" => return Some(Field::F32(&mut wobble.wtscl)),
+            "wmag2" => return Some(Field::F32(&mut wobble.wmag2)),
+            _ => &mut wobble.prop,
+        },
         EnvironmentBlock::StaticProp(value) => &mut value.prop,
         EnvironmentBlock::StaticWall(wall)
         | EnvironmentBlock::ColoredWall(ColoredWall { wall, .. })

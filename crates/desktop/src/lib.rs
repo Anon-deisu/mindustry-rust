@@ -205,7 +205,6 @@ struct Application {
     inspection: inspection::Inspection,
     visual_effects: effects::VisualEffects,
     native_launch: launch_render::NativeLaunchState,
-    native_hud_status: native_hud_status::NativeHudStatus,
     performance_overlay: performance_overlay::PerformanceOverlay,
     performance_overlay_input_captured: bool,
     performance_overlay_buttons: std::collections::HashSet<MouseButton>,
@@ -430,11 +429,13 @@ impl Application {
         };
         let disabled_music = if audio.is_none() {
             crate::audio_backend::load_empty_generated_sounds(&config.assets, &logic.declared_sounds)?;
-            Some(std::rc::Rc::new(std::cell::RefCell::new(
+            let music = std::rc::Rc::new(std::cell::RefCell::new(
                 crate::disabled_music::DisabledMusic::new(
                     &config.assets, std::rc::Rc::clone(&file_tree), !mods.ordered_mods().is_empty(),
                 )?,
-            )))
+            ));
+            logic.declared_sounds.bind_music(music.clone());
+            Some(music)
         } else { None };
         let mut sound = SoundControl::default();
         let local_player_id = logic.players.create();
@@ -707,7 +708,6 @@ impl Application {
             inspection,
             visual_effects,
             native_launch: launch_render::NativeLaunchState::default(),
-            native_hud_status: native_hud_status::NativeHudStatus::default(),
         });
         application.initialize_native_hud_status();
         crate::campaign_context::register_save_write(
@@ -978,6 +978,13 @@ impl Application {
             for message in mod_load_messages(self.mods.load_mod_patches(&mut patch_context)) {
                 eprintln!("[Mods] {message}");
             }
+        }
+        // FileTree.loadMusic enqueues MusicParameter behind ClientLauncher's contentinit
+        // task. Its files become loaded assets only after Mods.loadModPatches.
+        if let Some(audio) = &mut self.audio {
+            audio.finish_content_music();
+        } else {
+            self.disabled_music.as_ref().unwrap().borrow_mut().finish_content_music();
         }
         loading.stage_settings("uiicons", &mut self.ui.settings.settings).await?;
         renderer.load_content_icons(&self.config.assets)?;
@@ -1747,6 +1754,11 @@ impl Application {
                 advanced_launch_pad_unlocked: advanced_launch_unlocked(&self.logic),
                 sun_id: mindustry::content::Planets::SUN,
             };
+            if self.input_controller.as_desktop().is_some() && self.ui.hud.shown()
+                && matches!(&event, UiInput::PointerDown | UiInput::PointerUp)
+            {
+                self.ui.hud.sync_pointer(self.input.pointer);
+            }
             actions.extend(self.ui.placement.input(
                 event.clone(),
                 &self.input,
@@ -2002,6 +2014,7 @@ impl Application {
         self.with_ui_simulation(|editor, _, logic, services| action(editor, logic, services))
     }
     fn sync_native_modal_pause(&mut self) -> std::io::Result<()> {
+        self.ui.sync_desktop_menu(self.input.pointer);
         let input = self.ui.modal_pause_input();
         let network_active = self.net.active();
         self.with_ui_simulation(|_, modal_pause, logic, services| {
@@ -2342,7 +2355,7 @@ impl Application {
         if let Some(mobile) = self.input_controller.as_mobile_mut() {
             mobile.controller.update_state(&self.logic.state, &mut self.ui.config);
         } else {
-            self.input_controller.handler_mut().update_state(&self.logic.state);
+            self.input_controller.as_desktop_mut().unwrap().update_state(&self.logic.state);
         }
         self.poll_mobile_long_press()?;
         if self.input_controller.as_mobile().is_some() {
@@ -2376,7 +2389,6 @@ impl Application {
         }
         self.input_controller.as_desktop_mut().unwrap().double_tap_mine = self.ui.settings.settings.get_bool("doubletapmine");
         let size = self.native.as_ref().unwrap().surface.inner_size();
-        let minimap_has_mouse = self.native_minimap_has_mouse();
         let cursor = self
             .camera
             .world_point(self.input.pointer, size.width, size.height);
@@ -2385,7 +2397,25 @@ impl Application {
         let overlay_captured = self.performance_overlay_input_captured
             || self.performance_overlay_touch.is_some()
             || self.performance_overlay.captures_pointer(self.input.pointer);
-        let mouse_captured = {
+        let scene_has_field = self.native_text_focus() || self.ui.config.has_keyboard_focus()
+            || self.input_controller.handler().plan_config.borrow().has_keyboard_focus() || self.ui.chat.shown;
+        self.update_native_hud_bindings(scene_has_field, self.ui.has_dialog() || overlay_captured)?;
+        let hud_shown = self.ui.hud.shown();
+        let modal = self.ui.has_dialog() || overlay_captured;
+        // Control updates command mode before PlacementFragment polls BlockSelect01..10.
+        let was_command_mode = self.input_controller.handler().command_mode;
+        let locked = self.input_controller.as_desktop_mut().unwrap().begin_command_selection(
+            &self.input, &self.bindings, scene_has_field, modal,
+            self.logic.players.player(self.local_player_id), &self.logic.world, &self.logic.units,
+            &self.logic.state, &self.ui.settings.settings, self.native_launch.renderer.is_cutscene(),
+        );
+        let command_mode = self.input_controller.handler().command_mode;
+        if command_mode != was_command_mode {
+            self.refresh_native_command_panel();
+        }
+        let grid_active = hud_shown && !keyboard_captured && !modal && !command_mode;
+        let minimap_has_mouse = self.native_minimap_has_mouse();
+        let (mouse_captured, info) = {
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
                 network_client: self.logic.network_client,
@@ -2412,41 +2442,49 @@ impl Application {
                 sun_id: mindustry::content::Planets::SUN,
             };
             self.ui.placement.rebuild(&context);
-            self.ui.placement.grid_update(
+            let grid_changed = self.ui.placement.grid_update(
                 &self.input,
                 &self.bindings,
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)?
                     .as_millis() as i64,
-                keyboard_captured || self.input_controller.handler().command_mode,
+                !grid_active,
                 &mut self.input_controller.handler_mut().block,
                 &context,
             );
-            overlay_captured || keyboard_captured
+            let covered = modal || minimap_has_mouse
+                || self.input_controller.handler().plan_config.borrow().has_config_mouse(self.input.pointer)
+                || self.ui.config.has_config_mouse(self.input.pointer)
+                || self.ui.inventory.has_mouse(self.input.pointer)
+                || self.ui.console.captures_pointer(self.input.pointer)
                 || self.input_controller.as_desktop().unwrap().schematic_controls_has_mouse(
                     self.input.pointer, size.width as f32,
                     self.ui_scale,
                     self.ui.hud.shown(), &self.bindings, &self.ui.bundle,
                     self.native.as_ref().unwrap().renderer.font_metrics(),
-                )
-                || minimap_has_mouse
+                );
+            self.ui.hud.sync_pointer(self.input.pointer);
+            self.ui.placement.sync_grid_pointer(self.input.pointer, &context, hud_shown && !covered);
+            let selected = self.input_controller.handler().block.as_ref();
+            let captured = covered || keyboard_captured
                 || self.ui.hud.has_mouse(self.input.pointer, &self.logic)
-                || self.ui.hud_unit_info.has_mouse(self.input.pointer)
-                || self.ui.console.captures_pointer(self.input.pointer)
-                || self.ui.hud.shown() && self.ui.placement.has_mouse(
-                    self.input.pointer,
-                    self.input_controller.handler().block.as_ref(),
-                    &context,
-                )
-                || self.input_controller.handler().plan_config.borrow().has_config_mouse(self.input.pointer)
-                || self.ui.config.has_config_mouse(self.input.pointer)
-                || self.ui.inventory.has_mouse(self.input.pointer)
-                || self.ui.hints.has_mouse(self.input.pointer)
+                || hud_shown && self.ui.hud_unit_info.has_mouse(self.input.pointer)
+                || hud_shown && self.ui.placement.has_mouse(self.input.pointer, selected, &context)
+                || self.ui.hints.has_mouse(self.input.pointer);
+            // PlacementFragment.gridUpdate handles selection/category keys before BlockInfo.
+            let info = if grid_active && !grid_changed
+                && self.input.tap(&self.bindings, mindustry::input::Binding::BlockInfo)
+            {
+                self.ui.placement.block_info_target(&context, self.local_player_id, cursor, captured, selected)
+            } else {
+                None
+            };
+            (captured, info)
         };
-        let scene_has_field = self.native_text_focus() || self.ui.config.has_keyboard_focus()
-            || self.input_controller.handler().plan_config.borrow().has_keyboard_focus() || self.ui.chat.shown;
+        if let Some(value) = info {
+            self.show_placement_info(&value)?;
+        }
         let mut scene_has_dialog = self.ui.has_dialog() || overlay_captured;
-        self.update_native_hud_bindings(scene_has_field, scene_has_dialog)?;
         if !scene_has_dialog && !scene_has_field
             && self.input.tap(&self.bindings, mindustry::input::Binding::SchematicMenu)
         {
@@ -2455,14 +2493,13 @@ impl Application {
             scene_has_dialog = true;
         }
         let mut position = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
-        let renderer_is_cutscene = self.native_launch.renderer.is_cutscene();
-        let locked = self.input_controller.as_desktop_mut().unwrap().update_camera(
+        self.input_controller.as_desktop_mut().unwrap().update_camera(
             &self.input, &self.bindings, scene_has_field, scene_has_dialog, mouse_captured,
             self.ui.chat.shown, delta * 60.0, [size.width as f32, size.height as f32],
             &mut position, mindustry::arc::math::Vec2::new(cursor[0], cursor[1]),
             self.logic.players.player(self.local_player_id), &mut self.logic.world,
             &mut self.logic.units, &mut self.logic.state, &mut self.ui.settings.settings,
-            renderer_is_cutscene,
+            locked,
         );
         self.camera.x = position.x;
         self.camera.y = position.y;
@@ -2900,7 +2937,7 @@ impl Application {
         self.visual_effects.consume(&mut self.logic, &mut self.audio);
         self.update_audio(delta);
         PerfCounter::Ui.begin_part();
-        self.update_native_hud_notifications()?;
+        self.update_native_wave_binding()?;
         if self.input_controller.as_desktop().is_some() && self.logic.state.is_game() && self.ui.inventory.visible {
             self.update_desktop_inventory(delta)?;
         }
@@ -3338,6 +3375,8 @@ impl Application {
                     &mut self.native.as_mut().unwrap().renderer, plan_options,
                     &self.ui.config, &mut self.draw_list,
                 )?);
+            } else if self.input_controller.handler().dropping_item {
+                self.append_native_held_item(command_cursor)?;
             }
             self.append_native_launch();
             if pixelator.is_some() {

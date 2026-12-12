@@ -16,6 +16,16 @@ pub struct SelectableContent<'a> {
     pub hidden: bool,
 }
 
+// PayloadSource/Constructor create buttons from a fixed content sequence.
+// Arc keeps these button actors until a search edit rebuilds the table.
+// Multiple Constructor.filter entries may refer to the same Block.
+struct PayloadButtons {
+    entries: Vec<ContentValue>,
+    packed_columns: usize,
+    query: String,
+    pressed: Option<usize>,
+}
+
 pub struct ItemSelection {
     pub rows: usize,
     pub columns: usize,
@@ -27,6 +37,7 @@ pub struct ItemSelection {
     bounds: Bounds,
     pointer: [f32; 2],
     pressed: Option<ContentValue>,
+    payload_buttons: Option<PayloadButtons>,
     search_focused: bool,
     search_cursor: usize,
     search_anchor: Option<usize>,
@@ -46,6 +57,7 @@ impl ItemSelection {
             bounds: Bounds::default(),
             pointer: [0.0, 0.0],
             pressed: None,
+            payload_buttons: None,
             search_focused: false,
             search_cursor: 0,
             search_anchor: None,
@@ -60,12 +72,42 @@ impl ItemSelection {
         planet: ContentId,
         sun: ContentId,
     ) {
+        self.payload_buttons = None;
+        self.reset_search(items, unlocks, planet, sun);
+    }
+    fn reset_search(
+        &mut self,
+        items: &[SelectableContent<'_>],
+        unlocks: &impl UnlockContext,
+        planet: ContentId,
+        sun: ContentId,
+    ) -> Vec<ContentValue> {
         self.search.clear();
         self.search_cursor = 0;
         self.search_anchor = None;
         self.search_offset = 0.0;
-        let count = self.filtered(items, unlocks, planet, sun).len();
-        self.search_shown = (count / self.columns) as f32 > self.rows as f32 * 1.5;
+        let entries = Self::button_entries(&self.search, items, unlocks, planet, sun);
+        self.search_shown = (entries.len() / self.columns) as f32 > self.rows as f32 * 1.5;
+        entries
+    }
+    pub(super) fn rebuild_payload(
+        &mut self,
+        items: &[SelectableContent<'_>],
+        unlocks: &impl UnlockContext,
+        planet: ContentId,
+        sun: ContentId,
+    ) {
+        let entries = self.reset_search(items, unlocks, planet, sun);
+        self.payload_buttons = Some(PayloadButtons {
+            packed_columns: entries.len().min(self.columns),
+            query: String::new(),
+            entries,
+            pressed: None,
+        });
+    }
+    pub(super) fn packed_width(&self, scale: f32) -> f32 {
+        let columns = self.payload_buttons.as_ref().map_or(self.columns, |buttons| buttons.packed_columns);
+        columns as f32 * 40.0 * scale
     }
     pub fn filtered(
         &self,
@@ -74,7 +116,19 @@ impl ItemSelection {
         planet: ContentId,
         sun: ContentId,
     ) -> Vec<ContentValue> {
-        let search = self.search.to_lowercase();
+        if let Some(buttons) = &self.payload_buttons {
+            return buttons.entries.clone();
+        }
+        Self::button_entries(&self.search, items, unlocks, planet, sun)
+    }
+    fn button_entries(
+        query: &str,
+        items: &[SelectableContent<'_>],
+        unlocks: &impl UnlockContext,
+        planet: ContentId,
+        sun: ContentId,
+    ) -> Vec<ContentValue> {
+        let search = query.to_lowercase();
         items
             .iter()
             .filter(|item| {
@@ -91,7 +145,11 @@ impl ItemSelection {
         let height = (count.div_ceil(self.columns).min(self.rows) as f32 * 40.0
             + if self.search_shown { 44.0 } else { 0.0 })
             * scale;
-        self.bounds = Bounds::new(x, top - height, self.columns as f32 * 40.0 * scale, height);
+        self.bounds = Bounds::new(x, top - height, self.packed_width(scale), height);
+        // ScrollPane does not offset its widget when there is no vertical scroll.
+        if self.payload_buttons.is_some() && count.div_ceil(self.columns) <= self.rows {
+            self.scroll = 0.0;
+        }
     }
     pub fn bounds(&self) -> Bounds {
         self.bounds
@@ -189,15 +247,18 @@ impl ItemSelection {
     /// Scene cancellation releases that button without changing its value.
     pub fn cancel_touch_focus(&mut self) {
         self.pressed = None;
+        if let Some(buttons) = &mut self.payload_buttons {
+            buttons.pressed = None;
+        }
     }
-    fn hit(&self, ids: &[ContentValue]) -> Option<ContentValue> {
+    fn hit_index(&self, ids: &[ContentValue]) -> Option<usize> {
         if !self.pane().contains(self.pointer[0], self.pointer[1]) {
             return None;
         }
-        ids.iter()
-            .enumerate()
-            .find(|(index, _)| self.cell(*index).contains(self.pointer[0], self.pointer[1]))
-            .map(|(_, id)| id.clone())
+        (0..ids.len()).find(|index| self.cell(*index).contains(self.pointer[0], self.pointer[1]))
+    }
+    fn hit(&self, ids: &[ContentValue]) -> Option<ContentValue> {
+        self.hit_index(ids).map(|index| ids[index].clone())
     }
     /// Returns Some(None) for deselection and None when no change was submitted.
     pub fn input(
@@ -213,7 +274,11 @@ impl ItemSelection {
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::PointerDown => {
-                self.pressed = self.hit(&ids);
+                let index = self.hit_index(&ids);
+                self.pressed = index.map(|index| ids[index].clone());
+                if let Some(buttons) = &mut self.payload_buttons {
+                    buttons.pressed = index;
+                }
                 self.search_focused = self.search_shown
                     && self.bounds.contains(self.pointer[0], self.pointer[1])
                     && !self.pane().contains(self.pointer[0], self.pointer[1]);
@@ -229,9 +294,15 @@ impl ItemSelection {
             }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
-                if pressed == self.hit(&ids) {
-                    if let Some(id) = pressed {
-                        return Some(if holder == Some(&id) { None } else { Some(id) });
+                let index = self.hit_index(&ids);
+                if let Some(buttons) = &mut self.payload_buttons {
+                    if buttons.pressed.take() != index {
+                        return None;
+                    }
+                }
+                if let (Some(id), Some(index)) = (pressed, index) {
+                    if id == ids[index] {
+                        return Some(if self.checked(holder, &id, index) { None } else { Some(id) });
                     }
                 }
             }
@@ -305,7 +376,22 @@ impl ItemSelection {
             }
             _ => {}
         }
+        if let Some(buttons) = &mut self.payload_buttons {
+            if buttons.query != self.search {
+                buttons.query.clone_from(&self.search);
+                buttons.entries = Self::button_entries(&self.search, items, unlocks, planet, sun);
+                buttons.pressed = None;
+                self.pressed = None;
+            }
+        }
         None
+    }
+    fn checked(&self, holder: Option<&ContentValue>, id: &ContentValue, index: usize) -> bool {
+        // ButtonGroup permits one check. In actor order the last matching
+        // button unchecks its predecessor without submitting a clear.
+        holder == Some(id) && self.payload_buttons.as_ref().is_none_or(|buttons| {
+            buttons.entries.iter().rposition(|entry| entry == id) == Some(index)
+        })
     }
     pub fn tooltip(
         &self,
@@ -432,9 +518,11 @@ impl ItemSelection {
                 .unwrap()
                 .content;
             let cell = self.cell(index);
-            let state = if self.pressed.as_ref() == Some(&id) {
+            let state = if self.pressed.as_ref() == Some(&id)
+                && self.payload_buttons.as_ref().is_none_or(|buttons| buttons.pressed == Some(index))
+            {
                 "down"
-            } else if holder == Some(&id) {
+            } else if self.checked(holder, &id, index) {
                 "checked"
             } else if cell.contains(self.pointer[0], self.pointer[1]) {
                 "over"

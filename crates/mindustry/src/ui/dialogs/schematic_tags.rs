@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/ui/dialogs/SchematicsDialog.java (tag dialogs)
-use super::schematics_dialog::{SchematicCatalog, SchematicUi};
+use super::{full_text_dialog::label_text, schematics_dialog::{SchematicCatalog, SchematicUi}};
 use crate::{
     arc::{
         graphics::Color,
@@ -273,7 +273,7 @@ impl SchematicTags {
                 .count();
             let count = bundle.format("schematic.tagged", &[&count.to_string()]);
             let width = (metrics
-                .width(tag, FontKind::Default, ui.scale)
+                .width(label_text(tag, bundle), FontKind::Default, ui.scale)
                 .max(metrics.width(&count, FontKind::Default, ui.scale))
                 + 100.0 * ui.scale)
                 .max(210.0 * ui.scale)
@@ -412,8 +412,9 @@ impl SchematicTags {
                     .iter()
                     .filter(|tag| !schematic.labels.borrow().contains(tag))
                 {
+                    let label = label_text(tag, bundle);
                     let width =
-                        (metrics.width(tag, FontKind::Default, s) + 32.0 * s).min(pane.width);
+                        (metrics.width(label, FontKind::Default, s) + 32.0 * s).min(pane.width);
                     if x > pane.x && x + width > pane.x + pane.width {
                         x = pane.x;
                         row += 1;
@@ -426,7 +427,7 @@ impl SchematicTags {
                             42.0 * s,
                         ),
                         Hit::Add(tag.clone(), *index),
-                        tag.clone(),
+                        label.into(),
                         None,
                         true,
                         String::new(),
@@ -736,7 +737,7 @@ impl SchematicTags {
                 let count_y = control.bounds.y + control.bounds.height / 2.0;
                 list.color = WHITE;
                 list.text(
-                    tag.as_str(),
+                    label_text(tag, bundle),
                     [control.bounds.x, count_y + 30.0 * ui.scale],
                     ui.scale,
                     0.0,

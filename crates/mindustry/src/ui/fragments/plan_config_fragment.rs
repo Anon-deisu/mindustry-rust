@@ -146,7 +146,11 @@ impl PlanConfigFragment {
             true,
         );
         let contents = self.contents(world, units, context);
-        selector.rebuild(&contents, unlocks, context.planet.unwrap(), context.sun);
+        if matches!(block.subclass.as_deref(), Some("Constructor" | "PayloadSource")) {
+            selector.rebuild_payload(&contents, unlocks, context.planet.unwrap(), context.sun);
+        } else {
+            selector.rebuild(&contents, unlocks, context.planet.unwrap(), context.sun);
+        }
         let ids = selector.filtered(&contents, unlocks, context.planet.unwrap(), context.sun);
         self.sync_tooltips(&selector.search, &ids, &contents);
         self.selector = Some(selector);
@@ -310,7 +314,7 @@ impl PlanConfigFragment {
         self.scale = scale;
         if let Some(selector) = &mut self.selector {
             let ids = selector.filtered(&contents, unlocks, context.planet.unwrap(), context.sun);
-            let width = selector.columns as f32 * 40.0 * scale;
+            let width = selector.packed_width(scale);
             selector.set_bounds(
                 point[0] - margins[0] - width / 2.0,
                 point[1] - margins[1],

@@ -140,6 +140,7 @@ pub struct HudFragment {
     pub core_info: super::hud_core_info::CoreInfo,
     width: f32,
     height: f32,
+    wave_height: f32,
     scale: f32,
     delta: f32,
     pointer: [f32; 2],
@@ -162,6 +163,7 @@ impl Default for HudFragment {
             core_info: super::hud_core_info::CoreInfo::default(),
             width: 0.0,
             height: 0.0,
+            wave_height: 84.0,
             scale: 1.0,
             delta: 1.0,
             pointer: [0.0, 0.0],
@@ -305,12 +307,16 @@ impl HudFragment {
         }
         result
     }
+    pub(crate) fn wave_bottom(&self) -> f32 {
+        let toolbar = if self.mobile { 69.0 } else { 0.0 };
+        self.height - (toolbar + self.wave_height) * self.scale
+    }
     fn skip_bounds(&self) -> Bounds {
         Bounds::new(
             289.0 * self.scale,
-            self.height - (if self.mobile { 149.0 } else { 80.0 }) * self.scale,
+            self.wave_bottom(),
             40.0 * self.scale,
-            80.0 * self.scale,
+            self.wave_height * self.scale,
         )
     }
     fn editor_team_panel(&self) -> Bounds {
@@ -348,6 +354,9 @@ impl HudFragment {
         self.shown() && !logic.state.is_menu()
             && (self.core_info.attack_hit(point) || self.editor_team_at(point, logic).is_some()
                 || (!logic.state.is_editor() && self.skip_bounds().contains(point[0], point[1])))
+    }
+    pub fn sync_pointer(&mut self, point: [f32; 2]) {
+        self.pointer = point;
     }
     pub fn input(&mut self, event: &UiInput, logic: &Logic) -> Vec<UiAction> {
         if !self.shown() || logic.state.is_menu() { return Vec::new(); }
@@ -404,85 +413,17 @@ impl HudFragment {
         list.z = crate::graphics::Layer::MAX + 1.0;
         list.reset();
         if !logic.state.is_editor() {
-            let skip = self.skip_bounds();
-            let y = skip.y;
-            list.nine_patch(
-                "wavepane",
-                [0.0, y, 289.0 * self.scale, 80.0 * self.scale],
-                self.scale,
-            );
-            if let Some(player) = player {
-                let cx = 60.0 * self.scale;
-                let cy = y + 40.0 * self.scale;
-                let radius = 80.0 * self.scale / 3.0_f32.sqrt();
-                list.color = Pal::DARKER_GRAY;
-                list.push(crate::graphics::draw::Primitive::Polygon(
-                    (0..6)
-                        .map(|index| {
-                            let angle = index as f32 * 60.0 * crate::arc::math::Mathf::DEG_RAD;
-                            [
-                                cx + crate::arc::math::Mathf::cos(angle) * radius,
-                                cy + crate::arc::math::Mathf::sin(angle) * radius,
-                            ]
-                        })
-                        .collect(),
-                ));
-                Drawf::shadow(list, cx, cy, 80.0 * self.scale * 1.13, 1.0);
-                self.health.draw(
-                    list,
-                    Bounds::new(0.0, y, 40.0 * self.scale, 80.0 * self.scale),
-                    player.health_fraction,
-                    true,
-                    self.delta,
-                    1.0,
-                );
-                if let Some(shield) = player.shield_fraction {
-                    self.shields.draw_back = !player.has_payloads;
-                    self.shields.draw(
-                        list,
-                        Bounds::new(0.0, y, 40.0 * self.scale, 80.0 * self.scale),
-                        shield,
-                        true,
-                        self.delta,
-                        1.0,
-                    );
-                }
-                self.right.color = player.right_color;
-                self.right.draw(
-                    list,
-                    Bounds::new(80.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
-                    player.right_fraction,
-                    player.flash_right,
-                    self.delta,
-                    1.0,
-                );
-                list.color = WHITE;
-                let fit = (54.0 * self.scale / player.icon.width)
-                    .min(80.0 * self.scale / player.icon.height)
-                    .min(1.0);
-                list.sprite(
-                    &player.icon.name,
-                    cx,
-                    cy,
-                    player.icon.width * fit,
-                    player.icon.height * fit,
-                    0.0,
-                );
-            }
-            list.color = WHITE;
-            list.text_wrapped(
-                self.status_text(logic, bundle, objective_texts),
-                [132.0 * self.scale, y + 72.0 * self.scale],
-                if self.can_skip_wave(logic) {
-                    149.0 * self.scale
-                } else {
-                    199.0 * self.scale
-                },
-                self.scale,
-                align::LEFT | align::TOP,
-                FontKind::Default,
-            );
             let enabled = self.can_skip_wave(logic);
+            let status = self.status_text(logic, bundle, objective_texts);
+            // makeStatusTable: 4 left margin, 120 player stack, 4 gap, 8 label padding.
+            // wavepane.9 leaves 12 on the right. Disabled skip allows a negative label pad.
+            let label_x = (4.0 + 120.0 + 4.0 + 8.0) * self.scale;
+            let pad_right = if enabled { 8.0 } else { -42.0 };
+            let label_width = (289.0 - 12.0 - pad_right) * self.scale - label_x;
+            let text_height = metrics.wrapped_height(&status, FontKind::Default, self.scale, label_width);
+            self.wave_height = 4.0 + (text_height / self.scale + 16.0).max(80.0);
+            let skip = self.skip_bounds();
+            // The skip button is sent to the back so its disabled background cannot tint the text.
             let region = if !enabled {
                 "button-right-disabled"
             } else if self.pressed {
@@ -500,6 +441,78 @@ impl HudFragment {
                     [skip.x + skip.width / 2.0, skip.y + skip.height / 2.0],
                 );
             }
+            list.color = WHITE;
+            list.nine_patch("wavepane", [0.0, skip.y, skip.x, skip.height], self.scale);
+            let cy = skip.y + (skip.height + 4.0 * self.scale) / 2.0;
+            if let Some(player) = player {
+                let cx = 64.0 * self.scale;
+                let y = cy - 40.0 * self.scale;
+                let radius = 80.0 * self.scale / 3.0_f32.sqrt();
+                list.color = Pal::DARKER_GRAY;
+                list.push(crate::graphics::draw::Primitive::Polygon(
+                    (0..6)
+                        .map(|index| {
+                            let angle = index as f32 * 60.0 * crate::arc::math::Mathf::DEG_RAD;
+                            [
+                                cx + crate::arc::math::Mathf::cos(angle) * radius,
+                                cy + crate::arc::math::Mathf::sin(angle) * radius,
+                            ]
+                        })
+                        .collect(),
+                ));
+                Drawf::shadow(list, cx, cy, 80.0 * self.scale * 1.13, 1.0);
+                self.health.draw(
+                    list,
+                    Bounds::new(4.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
+                    player.health_fraction,
+                    true,
+                    self.delta,
+                    1.0,
+                );
+                if let Some(shield) = player.shield_fraction {
+                    self.shields.draw_back = !player.has_payloads;
+                    self.shields.draw(
+                        list,
+                        Bounds::new(4.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
+                        shield,
+                        true,
+                        self.delta,
+                        1.0,
+                    );
+                }
+                self.right.color = player.right_color;
+                self.right.draw(
+                    list,
+                    Bounds::new(84.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
+                    player.right_fraction,
+                    player.flash_right,
+                    self.delta,
+                    1.0,
+                );
+                list.color = WHITE;
+                // TextureRegionDrawable.setRegion scales both preferred dimensions
+                // before the player Image applies Scaling.bounded.
+                let fit = (54.0 * self.scale / player.icon.width)
+                    .min(80.0 * self.scale / player.icon.height)
+                    .min(self.scale);
+                list.sprite(
+                    &player.icon.name,
+                    cx,
+                    cy,
+                    player.icon.width * fit,
+                    player.icon.height * fit,
+                    0.0,
+                );
+            }
+            list.color = WHITE;
+            list.text_wrapped(
+                status,
+                [label_x, cy],
+                label_width,
+                self.scale,
+                align::LEFT,
+                FontKind::Default,
+            );
         } else if !self.mobile {
             list.nine_patch("button-edge-4", self.editor_team_panel().rect(), self.scale);
             let style = styles.get("clearNoneTogglei");

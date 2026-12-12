@@ -13,6 +13,7 @@ use crate::{
 pub enum BlockKind {
     Block,
     Floor,
+    AirFloor,
     OverlayFloor,
     OreBlock,
 }
@@ -705,6 +706,10 @@ impl Block {
         visibility: Option<&super::meta::VisibilityContext>,
         advanced_launch_pad_unlocked: bool,
     ) -> bool {
+        // AirBlock.isHidden is unconditional. Block.isAir still tests id == 0.
+        if self.kind == BlockKind::AirFloor {
+            return true;
+        }
         !self
             .build_visibility
             .visible(visibility, advanced_launch_pad_unlocked)

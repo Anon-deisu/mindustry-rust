@@ -188,6 +188,11 @@ impl PatchContext<'_> {
                 visited.push(target.clone());
             }
             local.push(part.clone());
+            // The research directive is not a reflected member. Stop at the
+            // owning content even for a dotted path through another object.
+            if local.len() == 1 && part == "research" && !matches!(&target, PatchTarget::Other(_)) {
+                break;
+            }
         }
         Ok((target, local, visited, attribute_entry))
     }
@@ -517,7 +522,10 @@ impl DataPatcher {
         let loaded_sounds: HashSet<_> = context.world.processors.globals.vars.keys()
             .filter_map(|name| name.strip_prefix("@sfx-").map(str::to_owned)).collect();
         let mut map_bullets = Vec::new();
-        for value in &pending {
+        for value in &mut pending {
+            // DataPatcher.createParser disables tech-tree edits. Consume the
+            // directive before reflection and warn after a successful read.
+            let research = super::content_research::take_research(&mut value.fields).is_some();
             let mut assets = super::declared_assets::DeclaredReadAssets {
                 bullets: context.combat.as_deref().map(|combat| BulletReads::new(combat, BulletPhase::Map)),
                 effect: context.effect_reader, sounds: &context.sounds,
@@ -543,8 +551,12 @@ impl DataPatcher {
                 map_bullets.extend(reads.publish(context.combat.as_deref_mut().unwrap(), context.registry));
             }
             match result {
-                Ok(warnings) => {
-                    content[value.asset_index].content_mut().warnings.extend(warnings.iter().cloned());
+                Ok(mut warnings) => {
+                    let mut asset = content[value.asset_index].content_mut();
+                    if research {
+                        warnings.push(format!("Modifying the tech tree is not allowed ({})", asset.base.path));
+                    }
+                    asset.warnings.extend(warnings.iter().cloned());
                     report.warnings.extend(warnings);
                 }
                 Err(error) => {
@@ -844,6 +856,15 @@ impl DataPatcher {
             if self.used_patches.insert(visited.clone()) { self.after_callbacks.push(visited); }
         }
         let key = target.key();
+        if path.first().is_some_and(|name| name == "research") && !matches!(&target, PatchTarget::Other(_)) {
+            let class = match &target {
+                PatchTarget::Block(reference) => context.world.resolve_block(reference)
+                    .subclass.as_deref().unwrap_or("Block"),
+                _ => key.content_type.content_class().unwrap().java_name()
+                    .rsplit('.').next().unwrap(),
+            };
+            return Err(format!("Unknown field 'research' for class '{class}'"));
+        }
         let receiver = if attribute_entry { &path[..path.len() - 1] } else { &path[..] };
         let (content_target, nested, attributes, requirement_entry) = context.with_field(&target, receiver, |field| {
             Ok((field.content_target(), field.nested(), matches!(field, Field::Attributes(_)),
@@ -975,7 +996,7 @@ impl DataPatcher {
                 assets.append(field, value, registry, &mut asset_warnings).map(|()| None)
             } else {
                 match field {
-                    field @ (Field::EffectName(_) | Field::OptionalEffectName(_)
+                    field @ (Field::Music(_) | Field::EffectName(_) | Field::OptionalEffectName(_)
                         | Field::SoundName(_) | Field::NullableSoundName(_) | Field::SoundChoice(_) | Field::BlockDestroySound(_, _) | Field::Weapons(_)
                         | Field::Consumers(_, _) | Field::Shared(_) | Field::TurretCoolant(_)) => {
                         assets.assign(field, value, registry, &mut asset_warnings).map(|()| None)

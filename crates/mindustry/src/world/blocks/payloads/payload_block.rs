@@ -176,26 +176,17 @@ impl PayloadBlockState {
         base: &Block,
         block: &PayloadBlock,
         delta: f32,
-    ) -> (Vec2, bool) {
+    ) -> (Vec2, Vec2) {
         let angle = building.rotation as f32 * 90.0;
         let extent = base.size as f32 * TILE_SIZE / 2.0;
-        let dest = Vec2::new(
-            crate::arc::math::Mathf::cos_deg(angle) * extent,
-            crate::arc::math::Mathf::sin_deg(angle) * extent,
-        );
+        let mut dest = Vec2::ZERO;
+        dest.trns(angle, extent);
         self.pay_rotation = Angles::move_toward(
             self.pay_rotation,
             angle,
             block.payload_rotate_speed * building.delta(delta),
         );
         self.pay_vector.approach(dest, block.payload_speed * building.delta(delta));
-        let arrived = crate::arc::math::Mathf::within(
-            self.pay_vector.x, self.pay_vector.y, dest.x, dest.y, 0.001,
-        );
-        if arrived {
-            self.pay_vector.x = self.pay_vector.x.clamp(-extent, extent);
-            self.pay_vector.y = self.pay_vector.y.clamp(-extent, extent);
-        }
-        (dest, arrived)
+        (dest, self.pay_vector)
     }
 }

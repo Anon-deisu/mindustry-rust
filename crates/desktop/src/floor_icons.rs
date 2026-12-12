@@ -1,9 +1,11 @@
+// Source: tools/src/mindustry/tools/Generators.java (ore-icons)
 // Source: core/src/mindustry/world/blocks/environment/OreBlock.java (createIcons)
 // Source: core/src/mindustry/world/blocks/environment/ShallowLiquid.java (createIcons)
 use crate::renderer::mod_atlas::{ContentIconPacker, IconPage};
 use mindustry::{
     arc::graphics::Color,
     core::World,
+    graphics::unit_icons::{RgbaImage, blend},
     world::{Block, TILE_SIZE, blocks::environment::ShallowLiquid},
 };
 use std::error::Error;
@@ -22,6 +24,24 @@ pub(crate) fn create_shallow_icons(
         packer.add(IconPage::Environment, format!("{}{}", block.name, index + 1), image)?;
     }
     Ok(())
+}
+
+/// The vanilla tools blend a shifted shadow against the original pixels
+/// and then composite the original sprite on top. Mod OreBlock.createIcons
+/// instead replaces only transparent pixels and must not run this pass.
+pub(crate) fn ore_variant(base: &RgbaImage) -> Result<RgbaImage, std::num::TryFromIntError> {
+    let mut image = base.clone();
+    let offset = u32::try_from(base.width as i32 / TILE_SIZE as i32 - 1)?;
+    let shadow = Color::new(0.0, 0.0, 0.0, 0.3).rgba().to_be_bytes();
+    for x in 0..base.width {
+        for y in offset..base.height {
+            if base.get_raw(x, y - offset)[3] != 0 {
+                image.set_raw(x, y, blend(shadow, base.get_raw(x, y)));
+            }
+        }
+    }
+    image.draw(base, 0, 0, true);
+    Ok(image)
 }
 
 /// OreBlock overrides createIcons, without calling Floor.createIcons. Both the

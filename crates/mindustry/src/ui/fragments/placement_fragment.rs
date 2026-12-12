@@ -10,7 +10,7 @@ use crate::ui::{
 use crate::{
     ContentId,
     core::Logic,
-    ctype::{ContentRef, UnlockContext},
+    ctype::{ContentRef, ContentValue, UnlockContext},
     graphics::draw::{DrawList, FontKind, align},
     input::{Binding, InputState, Key, KeyBindings},
     type_::Category,
@@ -455,6 +455,33 @@ impl PlacementFragment {
         }
         false
     }
+    /// PlacementFragment.gridUpdate checks hovered units before resolving a block.
+    /// Construction sites show their target, including during deconstruction.
+    pub fn block_info_target<U: UnlockContext>(
+        &mut self, context: &PlacementContext<'_, U>, player_id: crate::EntityId,
+        cursor: [f32; 2], scene_has_mouse: bool, selected: Option<&ContentRef>,
+    ) -> Option<ContentValue> {
+        if self.command_view.is_some() { return None; }
+        let logic = context.logic;
+        self.update_building_hover(logic, player_id, cursor, scene_has_mouse, selected);
+        if let Some(reference) = &self.hovered_unit {
+            let unit = logic.units.resolve_ref(&logic.world, reference, None);
+            if logic.units.resolve_unit_type(unit.type_ref()).unlocked_now(context.unlock) {
+                return Some(ContentValue::Unit(unit.type_ref().clone()));
+            }
+        }
+        let world = &logic.world;
+        let block = self.menu_hover_block.as_ref().or(selected).or_else(|| {
+            let building = world.build_world(cursor[0], cursor[1])?;
+            Some(match world.construction.states.get(&building.id) {
+                Some(site) => &site.current,
+                None => &building.block,
+            })
+        })?;
+        world.resolve_block(block).unlocked_now(context.unlock)
+            .then(|| ContentValue::Block(block.clone()))
+    }
+
     pub fn picked<U: UnlockContext>(
         &mut self,
         block: &ContentRef,
@@ -669,6 +696,25 @@ impl PlacementFragment {
             || matches!(self.hit_at(point, selected, context), Some(Hit::Consumption(_)))
     }
 
+    /// Scene.act re-enters the button under a stationary mouse after a modal
+    /// closes or the grid changes scale, even without a new mouseMoved event.
+    pub fn sync_grid_pointer<U: UnlockContext>(
+        &mut self, point: [f32; 2], context: &PlacementContext<'_, U>, exposed: bool,
+    ) {
+        self.pointer = point;
+        self.menu_hover_block = if exposed { self.grid_block_at(point, context) } else { None };
+    }
+
+    fn grid_block_at<U: UnlockContext>(
+        &self, point: [f32; 2], context: &PlacementContext<'_, U>,
+    ) -> Option<ContentRef> {
+        if !self.has_scroll_focus(point) { return None; }
+        self.unlocked_by_category(self.categories.current(), context)
+            .into_iter().enumerate().find_map(|(index, id)| {
+                self.block_bounds(index).contains(point[0], point[1]).then_some(id)
+            })
+    }
+
     fn hit<U: UnlockContext>(
         &self,
         selected: Option<&ContentRef>,
@@ -715,19 +761,8 @@ impl PlacementFragment {
                 return Some(Hit::Category(category));
             }
         }
-        if self.grid().contains(point[0], point[1]) {
-            for (index, id) in self
-                .unlocked_by_category(self.categories.current(), context)
-                .into_iter()
-                .enumerate()
-            {
-                if self
-                    .block_bounds(index)
-                    .contains(point[0], point[1])
-                {
-                    return Some(Hit::Block(id));
-                }
-            }
+        if let Some(id) = self.grid_block_at(point, context) {
+            return Some(Hit::Block(id));
         }
         if let Some(bounds) = self.info_bounds(selected, context) {
             if Bounds::new(
@@ -790,6 +825,9 @@ impl PlacementFragment {
                 UiInput::PointerDown | UiInput::Scroll { .. } => return Vec::new(),
                 _ => {}
             }
+        }
+        if !self.mobile && hud_shown && matches!(event, UiInput::PointerDown | UiInput::PointerUp) {
+            self.sync_grid_pointer(input.pointer, context, true);
         }
         // Existing touch focus still receives its release after the parent is hidden.
         match event {

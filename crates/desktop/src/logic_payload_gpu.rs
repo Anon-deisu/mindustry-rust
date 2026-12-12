@@ -330,7 +330,8 @@ impl Renderer {
                         self.create_logic_buffer(key, initialized.buffer.clone(), initialized.background_color)?;
                         let mut previous = DrawList::new();
                         initialized.draw_previous(&mut previous);
-                        self.render_commands_to_fbo(size, &previous)?;
+                        self.begin_display_pass(size)?;
+                        self.draw_display_list(&previous, None)?;
                         for previous in &initialized.previous { previous.buffer.dispose(); }
                     } else if let Some(buffer) = state.buffer.as_ref() {
                         let key = BufferKey(buffer.id);

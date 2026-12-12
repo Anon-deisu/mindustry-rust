@@ -714,9 +714,9 @@ impl RuntimeServices<'_> {
                 .random_at(random, listener, names, x, y, pitch, volume);
         }
     }
-    pub fn play_music(&mut self, name: &str, volume: f32, restart: bool) {
+    pub fn play_music(&mut self, music: crate::audio::MusicId, volume: f32, restart: bool) {
         if let Some(sound) = self.sound.as_deref_mut() {
-            sound.music(name, volume, restart);
+            sound.music(music, volume, restart);
         }
     }
     pub fn sound_global(

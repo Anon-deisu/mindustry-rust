@@ -71,7 +71,7 @@ impl Schematics {
         team_entries: &TeamEntryStore,
         tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
     ) -> io::Result<Schematic> {
-        let bytes = STANDARD.decode(text.trim()).map_err(invalid)?;
+        let bytes = STANDARD.decode(text.trim_matches(|c| c <= ' ')).map_err(invalid)?;
         Self::read(bytes.as_slice(), registry, block_store, kind, building, unit, team_entries, tech_node)
     }
     pub fn write_base64(
@@ -95,12 +95,13 @@ impl Schematics {
         tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
     ) -> io::Result<Schematic> {
         let mut schematic = Self::read(std::fs::File::open(path)?, registry, block_store, kind, building, unit, team_entries, tech_node)?;
+        let file = crate::arc::files::Fi::new(path);
         schematic
             .tags
             .borrow_mut()
             .entry("name".into())
-            .or_insert_with(|| path.file_stem().unwrap().to_string_lossy().into_owned());
-        schematic.file = Some(crate::arc::files::Fi::new(path));
+            .or_insert_with(|| file.name_without_extension());
+        schematic.file = Some(file);
         Ok(schematic)
     }
     pub fn read(

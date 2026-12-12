@@ -170,6 +170,44 @@ struct Region {
     raw_nine: bool,
 }
 
+impl Region {
+    // Arc ImageProcessor.stripWhitespaceCenter: trim opposite sides together
+    // and retain one transparent texel inside the packed region.
+    fn strip_whitespace_center(&mut self, image: &mut mindustry::graphics::unit_icons::RgbaImage) {
+        let (w, h) = (image.width, image.height);
+        if w <= 3 || h <= 3 {
+            return;
+        }
+        let limit = w.min(h) / 2 - 1;
+        let mut y = 0;
+        while y < limit && (0..w).all(|x| {
+            image.get_raw(x, y)[3] == 0 && image.get_raw(x, h - 1 - y)[3] == 0
+        }) {
+            y += 1;
+        }
+        let mut x = 0;
+        while x < limit && (0..h).all(|y| {
+            image.get_raw(x, y)[3] == 0 && image.get_raw(w - 1 - x, y)[3] == 0
+        }) {
+            x += 1;
+        }
+        let (x, y) = (x.saturating_sub(1), y.saturating_sub(1));
+        if x == 0 && y == 0 {
+            return;
+        }
+        // Loose images each own one texture. Keep that allocation and the
+        // original atlas dimensions, but publish the same crop to CPU and GL.
+        self.offset = [x as f32, y as f32];
+        self.uv = [
+            x as f32 / w as f32, y as f32 / h as f32,
+            (w - x) as f32 / w as f32, (h - y) as f32 / h as f32,
+        ];
+        *image = image.crop(x as i32, y as i32, w - x * 2, h - y * 2);
+        self.width = image.width as f32;
+        self.height = image.height as f32;
+    }
+}
+
 /// Opaque restoration capability. The renderer retains the original region,
 /// CPU source and GPU allocation until this capability is restored.
 pub struct PatchRegionSnapshot {
@@ -1942,6 +1980,14 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         if self.packed_atlas || self.base_generated { return Ok(()); }
         let images=mindustry::graphics::content_icons::generate(&world.items,&world.liquids,statuses,mindustry::game::Team::all(),|name|self.source_images.get(name).cloned())?;
         for (name,image) in images { self.register_rgba(&name,image.width,image.height,&image.pixels)?; }
+        // Generators.item-icons reads the original images before packing.
+        for item in world.items.iter().filter(|item| !matches!(
+            &item.minfo.origin, Some(mindustry::ctype::ModOrigin::Mod { .. })
+        )) {
+            let name = format!("item-{}", item.name);
+            self.regions.get_mut(&name).unwrap()
+                .strip_whitespace_center(self.source_images.get_mut(&name).unwrap());
+        }
         Ok(())
     }
     pub fn prepare_blocks(
@@ -2011,9 +2057,27 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 Err(error) => missing.push(error),
             }
         }
+        // Compose all layers at their source coordinates before packing. The
+        // environment directory has its own pack.json with center trim disabled.
+        let blocks = assets.join("sprites-raw/blocks");
+        let environment = blocks.join("environment");
+        for (name, region) in &mut self.regions {
+            if region.image.starts_with(&blocks) && !region.image.starts_with(&environment)
+                && region.splits.is_none()
+            {
+                region.strip_whitespace_center(self.source_images.get_mut(name).unwrap());
+            }
+        }
         for (name, image) in generated {
             self.register_rgba(&name, image.width, image.height, &image.pixels)?;
+            if !name.ends_with("-ui") {
+                self.regions.get_mut(&name).unwrap()
+                    .strip_whitespace_center(self.source_images.get_mut(&name).unwrap());
+            }
         }
+        // The vanilla tools finish ore variants and floor edges before the
+        // atlas is published. Use the existing source crops and gens previews.
+        self.prepare_terrain_layers(world, &source_images.gens, &mut missing)?;
           for (reference,color) in colors { mindustry::graphics::block_icons::load_color(world.resolve_block_mut(&reference),color); }
           }else if self.packed_atlas {
               let colors=image::open(assets.join("sprites/block_colors.png"))?.into_rgba8();
@@ -2070,14 +2134,71 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         }
     }
 
-    pub fn prepare_world(&mut self, world: &mindustry::core::World) -> Result<(), Box<dyn Error>> {
+    // Source: tools/src/mindustry/tools/Generators.java (ore-icons, edges).
+    // Only the raw vanilla atlas goes through this pass. Mod createIcons and
+    // editor asset regeneration have separate packers and different ore rules.
+    fn prepare_terrain_layers(
+        &mut self,
+        world: &mindustry::core::World,
+        gens: &std::collections::BTreeMap<mindustry::ContentId, mindustry::graphics::unit_icons::RgbaImage>,
+        missing: &mut Vec<mindustry::graphics::block_icons::MissingIconRegion>,
+    ) -> Result<(), Box<dyn Error>> {
+        for block in world.blocks.active().filter(|b| b.is_vanilla() && b.kind == mindustry::world::BlockKind::OreBlock) {
+            for i in 1..=block.variants {
+                let name = format!("{}{i}", block.name);
+                let Some(source) = self.source_images.get(&name) else {
+                    missing.push(mindustry::graphics::block_icons::MissingIconRegion {
+                        block: block.name.clone(), region: name,
+                    });
+                    continue;
+                };
+                let image = crate::floor_icons::ore_variant(source)?;
+                self.register_rgba(&name, image.width, image.height, &image.pixels)?;
+            }
+        }
         for block in world.blocks.active() {
-            let Some(floor) = world.floor(&block.reference()) else { continue; };
-            // Mod Floor.createIcons owns these edges before atlas disposal.
-            // Raw vanilla and DataPatch floors still use their live sources.
-            if matches!(&block.minfo.origin, Some(mindustry::ctype::ModOrigin::Mod { .. })) {
+            if block.is_modded() || block.is_air() || block.is_overlay() {
                 continue;
             }
+            let Some(floor) = world.floor(&block.reference()) else { continue };
+            let edge_name = format!("{}-edge", block.name);
+            if !floor.draw_edge_out || floor.blend_group != block.reference() || self.regions.contains_key(&edge_name) {
+                continue;
+            }
+            // Generators.shallows replaces gens[floor] on each iteration:
+            // the *last* blended variant, not name1, supplies the shoreline.
+            let base = match gens.get(&block.id()) {
+                Some(image) => image,
+                None => {
+                    let icons = mindustry::graphics::BlockRenderer::generated_icons(world, &block.reference(), self);
+                    let icon = &icons[0];
+                    if !self.is_found(icon) {
+                        continue;
+                    }
+                    &self.source_images[&icon.name]
+                }
+            };
+            let stencil = &self.source_images["edge-stencil"];
+            let pixels = mindustry::graphics::floor_renderer::FloorRenderer::create_edge_pixels(
+                &base.pixels, base.width, base.height, &stencil.pixels, stencil.width, stencil.height,
+            );
+            self.register_rgba(&edge_name, stencil.width, stencil.height, &pixels)?;
+        }
+        Ok(())
+    }
+
+    pub fn prepare_world(&mut self, world: &mindustry::core::World) -> Result<(), Box<dyn Error>> {
+        // Packed vanilla and mod atlases already contain their final edges.
+        // Only map content is installed after those atlases are published.
+        for block in world.blocks.active().filter(|block| block.is_patch_content()) {
+            // OreBlock.createIcons and ShallowLiquid.createIcons do not call
+            // Floor.createIcons. An explicit edge in the map atlas still wins.
+            let Some(owner) = world.environment.definitions.get(&block.object_id()) else { continue };
+            use mindustry::world::blocks::environment::EnvironmentBlock;
+            if matches!(&*owner.borrow(), EnvironmentBlock::OreBlock(_) | EnvironmentBlock::ShallowLiquid(_)) {
+                continue;
+            }
+            let Some(floor) = world.floor(&block.reference()) else { continue; };
             let name = &block.name;
             let edge_name = format!("{name}-edge");
             if floor.blend_group != block.reference()
@@ -2177,6 +2298,10 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             transform.mul_left(outer);
         }
         self.set_command_state(command, &transform);
+        self.draw_primitive(command, transform)
+    }
+
+    fn draw_primitive(&mut self, command: &DrawCommand, transform: Mat) -> Result<(), Box<dyn Error>> {
         match &command.primitive {
             Primitive::EditorMap { draw, transform: local } => {
                 let mut combined = *local;
@@ -2208,16 +2333,9 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 time,
                 alpha,
             } => {
-                let (metadata, texture) = self.region(region)?;
-                let sx = size[0] / metadata.original[0];
-                let sy = size[1] / metadata.original[1];
-                let mut points = rect(
-                    center[0] - size[0] * 0.5 + metadata.offset[0] * sx,
-                    center[1] - size[1] * 0.5 + metadata.offset[1] * sy,
-                    metadata.width * sx,
-                    metadata.height * sy,
-                );
-                rotate(&mut points, *center, *rotation);
+                let (points, uv, texture) = self.sprite_geometry(
+                    region, *center, *size, [size[0] * 0.5, size[1] * 0.5], *rotation,
+                )?;
                 let mut viewport = [0i32; 4];
                 unsafe {
                     self.gl
@@ -2228,7 +2346,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                     &crate::construct_gpu::BlockBuildDraw {
                         texture: texture.binding(),
                         texture_size: [texture.width, texture.height],
-                        uv: metadata.uv,
+                        uv,
                         points,
                         color: command.color,
                         progress: *progress,
@@ -2252,16 +2370,9 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 time,
                 color,
             } => {
-                let (metadata, texture) = self.region(region)?;
-                let sx = size[0] / metadata.original[0];
-                let sy = size[1] / metadata.original[1];
-                let mut points = rect(
-                    center[0] - size[0] * 0.5 + metadata.offset[0] * sx,
-                    center[1] - size[1] * 0.5 + metadata.offset[1] * sy,
-                    metadata.width * sx,
-                    metadata.height * sy,
-                );
-                rotate(&mut points, *center, *rotation);
+                let (points, uv, texture) = self.sprite_geometry(
+                    region, *center, *size, [size[0] * 0.5, size[1] * 0.5], *rotation,
+                )?;
                 let mut viewport = [0i32; 4];
                 unsafe {
                     self.gl
@@ -2271,7 +2382,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                     &self.gl,
                     &crate::construct_gpu::UnitBuildDraw {
                         texture: texture.binding(),
-                        uv: metadata.uv,
+                        uv,
                         points,
                         color: command.color,
                         build_color: *color,
@@ -2573,16 +2684,12 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         rotation: f32,
     ) -> Result<([[f32; 2]; 4], [f32; 4], Texture), Box<dyn Error>> {
         let (metadata, texture) = self.region(region)?;
-        let sx = size[0] / metadata.original[0];
-        let sy = size[1] / metadata.original[1];
-        let x = center[0] - size[0] * 0.5 + metadata.offset[0] * sx;
-        let y = center[1] - size[1] * 0.5 + metadata.offset[1] * sy;
-        let mut points = rect(x, y, metadata.width * sx, metadata.height * sy);
-        let pivot = [
-            center[0] - size[0] * 0.5 + origin[0],
-            center[1] - size[1] * 0.5 + origin[1],
-        ];
-        rotate(&mut points, pivot, rotation);
+        // Arc SpriteBatch.constructVertices receives the final rectangle from
+        // Draw.rect. Atlas offsets describe packing, not a second resize.
+        let x = center[0] - size[0] * 0.5;
+        let y = center[1] - size[1] * 0.5;
+        let mut points = rect(x, y, size[0], size[1]);
+        rotate(&mut points, [x + origin[0], y + origin[1]], rotation);
         Ok((points, metadata.uv, texture))
     }
 

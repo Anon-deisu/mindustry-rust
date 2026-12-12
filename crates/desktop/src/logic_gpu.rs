@@ -3,13 +3,14 @@
 // Source: core/src/mindustry/ctype/UnlockableContent.java
 // Source: core/src/mindustry/type/SectorPreset.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/SpriteBatch.java
+// Source: Arc/arc-core/src/arc/graphics/Blending.java (normal)
 // Source: core/src/mindustry/world/blocks/logic/CanvasBlock.java
 // Source: core/src/mindustry/world/blocks/power/LightBlock.java
 use super::{Region, RegionIdentity, Renderer, Texture, rect, upload};
 use glow::HasContext;
 use mindustry::{
     EntityId,
-    arc::{graphics::Color, math::Mathf},
+    arc::{graphics::Color, math::{Mat, Mathf}},
     ctype::ContentType,
     core::World,
     graphics::{
@@ -220,6 +221,31 @@ impl Renderer {
         Some(full_icon.as_ref().unwrap().clone())
     }
 
+    // Display commands and tile merges use Arc's normal blending. An opaque
+    // cleared pixel stays opaque when a translucent sprite is drawn over it.
+    fn begin_display_pass(&mut self, viewport: [u32; 2]) -> Result<(), Box<dyn Error>> {
+        self.render_commands_to_fbo(viewport, &DrawList::new())?;
+        unsafe {
+            self.gl.blend_func_separate(
+                glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA, glow::ONE, glow::ONE_MINUS_SRC_ALPHA,
+            );
+            self.gl.uniform_4_f32(Some(&self.mix_uniform), 0.0, 0.0, 0.0, 0.0);
+        }
+        Ok(())
+    }
+
+    fn draw_display_list(&mut self, list: &DrawList, outer: Option<&Mat>) -> Result<(), Box<dyn Error>> {
+        for command in &list.commands {
+            let mut transform = command.transform;
+            if let Some(outer) = outer {
+                transform.mul_left(outer);
+            }
+            self.set_transform(Some(&transform));
+            self.draw_primitive(command, transform)?;
+        }
+        Ok(())
+    }
+
     fn render_display_operations(
         &mut self,
         world: &World,
@@ -234,19 +260,15 @@ impl Renderer {
             self.gl
                 .bind_framebuffer(glow::FRAMEBUFFER, Some(buffer.framebuffer));
         }
-        self.render_commands_to_fbo(viewport, &DrawList::new())?;
+        self.begin_display_pass(viewport)?;
         for operation in operations {
             match operation {
                 DisplayRenderOp::Clear(color) => unsafe {
                     self.gl.clear_color(color.r, color.g, color.b, color.a);
                     self.gl.clear(glow::COLOR_BUFFER_BIT);
                 },
-                DisplayRenderOp::Draw {
-                    mut list,
-                    transform,
-                } => {
-                    apply_outer(&mut list, transform.as_ref());
-                    self.render_commands_to_fbo(viewport, &list)?;
+                DisplayRenderOp::Draw { list, transform } => {
+                    self.draw_display_list(&list, transform.as_ref())?;
                 }
                 DisplayRenderOp::Image {
                     source,
@@ -296,8 +318,7 @@ impl Renderer {
                     }
                     let mut list = DrawList::new();
                     list.push(Primitive::RawTextureVertices { texture: native.texture, vertices });
-                    apply_outer(&mut list, transform.as_ref());
-                    self.render_commands_to_fbo(viewport, &list)?;
+                    self.draw_display_list(&list, transform.as_ref())?;
                 }
                 DisplayRenderOp::Glyph {
                     character,
@@ -309,10 +330,6 @@ impl Renderer {
                         let glyph = self.glyph(FontKind::Logic, ch, 16.0)?;
                         if let Some(texture) = &glyph.texture {
                             self.set_transform(transform.as_ref());
-                            unsafe {
-                                self.gl
-                                    .uniform_4_f32(Some(&self.mix_uniform), 0.0, 0.0, 0.0, 0.0);
-                            }
                             self.quad(
                                 rect(
                                     position[0] + glyph.offset[0],
@@ -485,14 +502,6 @@ impl Renderer {
             self.textures.remove(&PathBuf::from(format!("logic-pixels://{name}")));
             self.regions.remove(&name);
             self.logic_gpu.canvases.remove(&id);
-        }
-    }
-}
-
-fn apply_outer(list: &mut DrawList, outer: Option<&mindustry::arc::math::Mat>) {
-    if let Some(outer) = outer {
-        for command in &mut list.commands {
-            command.transform.mul_left(outer);
         }
     }
 }
