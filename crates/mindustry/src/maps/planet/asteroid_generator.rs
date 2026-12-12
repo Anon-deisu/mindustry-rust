@@ -18,22 +18,24 @@ use std::{cell::RefCell, io, rc::Rc};
 
 pub type AsteroidGeneratorRef = Rc<RefCell<AsteroidGenerator>>;
 
-/// Resolve the chosen Loadouts field against the campaign's original schematics.
-#[derive(Clone, Copy, Debug)]
+/// Built-in choices refer to Loadouts. A parsed schematic retains its own handle.
+#[derive(Clone, Debug)]
 pub enum AsteroidLoadout {
     Shard,
     Foundation,
     Nucleus,
     Bastion,
+    Schematic(SchematicHandle),
 }
 
 impl AsteroidLoadout {
-    pub fn resolve(self, loadouts: &Loadouts) -> SchematicHandle {
+    pub fn resolve(&self, loadouts: &Loadouts) -> SchematicHandle {
         Rc::clone(match self {
             Self::Shard => &loadouts.basic_shard,
             Self::Foundation => &loadouts.basic_foundation,
             Self::Nucleus => &loadouts.basic_nucleus,
             Self::Bastion => &loadouts.basic_bastion,
+            Self::Schematic(schematic) => schematic,
         })
     }
 }

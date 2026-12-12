@@ -1,0 +1,47 @@
+{
+  "snapshot": "ONE162a",
+  "source_manifest_sha256": "37e171d35e4a430d448bb04a28f57278e2cf98d5b52ebda1181f518f7647648c",
+  "compilation_records": {
+    "check": {
+      "path": "162-check-20261212T193300-evidence.json",
+      "sha256": "3068bf284996e78a22772f114e45db2379e612f9fd86cff56deed33b5c92708b",
+      "exit_code": 0
+    },
+    "desktop": {
+      "path": "162-desktop-20261212T193338-evidence.json",
+      "sha256": "993e8642811738e1246368ea58cf900605e03c589c0c8fa0095bae6b3358c50c",
+      "exit_code": 0
+    },
+    "server": {
+      "path": "162-server-20261212T193716-evidence.json",
+      "sha256": "dfdd2ade90c35c65bf62f78f7abc7f330019291c590f01b04861095fdd7dc59d",
+      "exit_code": 0
+    }
+  },
+  "build_receipt_sha256": "c1774047552fa4ada835e60f005bab3d7dd8fb86ff4487cb87701ee8238736db",
+  "published_parent": "0c747734b7ed5ed3f54b815cad1d88ef6c9151be",
+  "root_build_verification_sha256": "f60603628331cced43e1eb972760c01fc16ed2210f0faaeff7a1d83dac95f615",
+  "published_parent_tree": "97879dda558640c445aa13b609258c93cfe4d559",
+  "source_diff_vs_published_parent": {
+    "added": [],
+    "modified": [
+      "crates/desktop/src/map_assets_editor.rs",
+      "crates/mindustry/src/editor/map_assets_dialog.rs",
+      "crates/mindustry/src/logic/l_assembler.rs",
+      "crates/mindustry/src/maps/planet/asteroid_generator.rs",
+      "crates/mindustry/src/modding/mods.rs",
+      "crates/mindustry/src/modding/planet_content.rs"
+    ],
+    "removed": []
+  },
+  "unchanged_wrapper_source_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "asset_manifest_sha256": "fd7a64dddf157e5ee6586758bd74e14e839c8c0b7326ef2b06263813112e4a0d",
+  "license_and_notice_files": 43,
+  "parent_manifest_sha256": "9dd0c21a0c88644b5602a28807c63c917105312f8add9ba00f5f807bb9b08659",
+  "parent_receipt_sha256": "499a908ccdfdaf24664d1dd9da9176308d63dc2a05ff8a12b7376ccc03cea4d0"
+}

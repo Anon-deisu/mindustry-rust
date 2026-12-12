@@ -1,0 +1,145 @@
+{
+  "status": "FROZEN",
+  "prior_manifest_sha256": "e169233170084c5d638964148c605c3cd1512dfbbe3186a93213e2492fb55a53",
+  "selected": [
+    {
+      "package": "asteroid_loadout162",
+      "manifest_sha256": "0ee7c2b2d01222e8ab5bb72dbf47eac6c8d521f8f7c31b4e2c3f4e056837c349",
+      "patch_sha256": "213cefce9c346fe71f0329a61841a95887380ea6fa36116e678f1ef1913645df",
+      "paths": [
+        "crates/mindustry/src/maps/planet/asteroid_generator.rs",
+        "crates/mindustry/src/modding/mods.rs",
+        "crates/mindustry/src/modding/planet_content.rs"
+      ]
+    },
+    {
+      "package": "editor_text162",
+      "manifest_sha256": "3cf6edc2b382033e176a0f8303232c438ca5da7b2f2db32d0849bc4e6a8360a0",
+      "patch_sha256": "59b5945d5e89d9a0ca2a770d340abb7540e5dd72ea3ffd034848dd9f8ccd9dc0",
+      "paths": [
+        "crates/mindustry/src/editor/map_assets_dialog.rs",
+        "crates/desktop/src/map_assets_editor.rs"
+      ]
+    },
+    {
+      "package": "logic_instruction162",
+      "manifest_sha256": "58ea1d02af1f6b3b297366c74e5cac82b58657b9c7e1dd890fe2dd2ededc353d",
+      "patch_sha256": "df26a00ae11c204ce93c90495b0e20c1e7b667842150272381bc8806e02437a8",
+      "paths": [
+        "crates/mindustry/src/logic/l_assembler.rs"
+      ]
+    }
+  ],
+  "audit": [
+    {
+      "package": "asteroid_loadout162",
+      "path": "crates/mindustry/src/maps/planet/asteroid_generator.rs",
+      "baseline_sha256": "fff244d89ecabbf09db2f8355eb13cd7df40d9c8dd7aba8630c625bb6e52b33d",
+      "donor_base_sha256": "fff244d89ecabbf09db2f8355eb13cd7df40d9c8dd7aba8630c625bb6e52b33d",
+      "donor_overlay_sha256": "93fdc86d284fa006e7d1e92702e843f17e41324f1abb2d92c6d7607459d70eba",
+      "merged_sha256": "93fdc86d284fa006e7d1e92702e843f17e41324f1abb2d92c6d7607459d70eba",
+      "proof": {
+        "direct_overlay": true
+      }
+    },
+    {
+      "package": "asteroid_loadout162",
+      "path": "crates/mindustry/src/modding/mods.rs",
+      "baseline_sha256": "689d7b7763c79fa2ad0f48e235d3fa9d245345fc7b91386b7be74d644bd6ea0d",
+      "donor_base_sha256": "689d7b7763c79fa2ad0f48e235d3fa9d245345fc7b91386b7be74d644bd6ea0d",
+      "donor_overlay_sha256": "596baa702be9879d4e5229154ea1962f970ab77519bc98132fafcda668452d3b",
+      "merged_sha256": "596baa702be9879d4e5229154ea1962f970ab77519bc98132fafcda668452d3b",
+      "proof": {
+        "direct_overlay": true
+      }
+    },
+    {
+      "package": "asteroid_loadout162",
+      "path": "crates/mindustry/src/modding/planet_content.rs",
+      "baseline_sha256": "5eb205682981e26f66c94da94c3ec21a62360944c49dcde66b3dfcda588547ca",
+      "donor_base_sha256": "5eb205682981e26f66c94da94c3ec21a62360944c49dcde66b3dfcda588547ca",
+      "donor_overlay_sha256": "bc4bff595e333c2cd3c3036b3eb52d1b6f3913c0b9a943b85b6b73ab472db0f7",
+      "merged_sha256": "bc4bff595e333c2cd3c3036b3eb52d1b6f3913c0b9a943b85b6b73ab472db0f7",
+      "proof": {
+        "direct_overlay": true
+      }
+    },
+    {
+      "package": "editor_text162",
+      "path": "crates/mindustry/src/editor/map_assets_dialog.rs",
+      "baseline_sha256": "b4c6c02e0a4c9f432e927a480475592938d3e233f172f4f5d8aa2276c59fb2c8",
+      "donor_base_sha256": "b4c6c02e0a4c9f432e927a480475592938d3e233f172f4f5d8aa2276c59fb2c8",
+      "donor_overlay_sha256": "d1b6c588cbc2673c312dadbc049cacb5b6f7406902eb566f0fa09de1a901e5be",
+      "merged_sha256": "d1b6c588cbc2673c312dadbc049cacb5b6f7406902eb566f0fa09de1a901e5be",
+      "proof": {
+        "direct_overlay": true
+      }
+    },
+    {
+      "package": "editor_text162",
+      "path": "crates/desktop/src/map_assets_editor.rs",
+      "baseline_sha256": "cac73474340f87855526611f3c8b47f7d84ea8e8b4838e777fa7cafb890e1a7e",
+      "donor_base_sha256": "bfb03913c5dbcd4ccaf562f58f870c0044241042346cd2201c773645d384096d",
+      "donor_overlay_sha256": "c34c75c6e45b3db2d16e4e4503b57a02da029886e4dd10ea1e3e82cf47e0f3a7",
+      "merged_sha256": "c275167e405c8cffd2a1530152e5360fcb5967973ee60be2ccecd6b3c0599684",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              186,
+              186
+            ],
+            "current_lines": [
+              177,
+              177
+            ],
+            "old_sha256_lf": "8023197b524295bd0b089c68fbe75140ce62345a009ceda33892572b13f5f49e",
+            "new_sha256_lf": "44a102d493316393020f714a9f7b4d1e98ac966eb2f3432eac41943f22d6ee09"
+          },
+          {
+            "base_lines": [
+              460,
+              459
+            ],
+            "current_lines": [
+              451,
+              450
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "e587c90bb59dee643fc0375724bcb194fb5937cbe9cf1a40952738d8ccf66ed2"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "package": "logic_instruction162",
+      "path": "crates/mindustry/src/logic/l_assembler.rs",
+      "baseline_sha256": "166671bae396ba2c49a25201e4ba917b03a96b2e498b725e27784dd81094bfa8",
+      "donor_base_sha256": "166671bae396ba2c49a25201e4ba917b03a96b2e498b725e27784dd81094bfa8",
+      "donor_overlay_sha256": "f46444caa19918666f077cbd239569edf0c25a7bf06a3c7c84406ccd0351281e",
+      "merged_sha256": "f46444caa19918666f077cbd239569edf0c25a7bf06a3c7c84406ccd0351281e",
+      "proof": {
+        "direct_overlay": true
+      }
+    }
+  ],
+  "changed_paths": [
+    "crates/desktop/src/map_assets_editor.rs",
+    "crates/mindustry/src/editor/map_assets_dialog.rs",
+    "crates/mindustry/src/logic/l_assembler.rs",
+    "crates/mindustry/src/maps/planet/asteroid_generator.rs",
+    "crates/mindustry/src/modding/mods.rs",
+    "crates/mindustry/src/modding/planet_content.rs"
+  ],
+  "patch_sha256": "cc2936944b3dd2f6415882c8b68465e3dfc15313168db586ea5ae4f79e05eac5",
+  "excluded": [
+    "payload_storage162",
+    "sector_shields160",
+    "mobile",
+    "memory",
+    "payload_bridges162"
+  ],
+  "cargo_at_freeze": false
+}

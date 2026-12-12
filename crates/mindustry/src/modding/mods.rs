@@ -1123,7 +1123,8 @@ impl Mods {
                 .map(|index| content.fields.remove(index).1);
             let result = match content.key.content_type {
                 ContentType::Planet => super::planet_content::finish_mod(
-                    &content, &run.mod_name, world, registry, &mut assets, campaign.as_deref_mut().unwrap(),
+                    &content, &run.mod_name, world, units.as_deref(), &weather.definitions,
+                    registry, &mut assets, campaign.as_deref_mut().unwrap(),
                 ),
                 ContentType::Sector => super::sector_content::finish_mod(
                     &content, &run.mod_name, world, registry, &mut assets, campaign.as_deref_mut().unwrap(),

@@ -281,6 +281,22 @@ impl MapAssetsDialog {
         }
         Ok(())
     }
+    pub fn hide_text_import(&mut self, request: &MapAssetImport) {
+        // A native chooser can finish after the user has opened another page.
+        let active = match &self.page {
+            Page::Import(current) => current == request,
+            Page::AddContent => {
+                request.content_type == Some(self.selected_content)
+                    && request.content_name.as_ref() == Some(&self.name_text)
+            }
+            _ => false,
+        };
+        if active {
+            self.page = Page::Main;
+            self.focus_field(None);
+            self.scroll = 0.0;
+        }
+    }
     pub fn show_text(&mut self, title: impl Into<String>, text: impl Into<String>) {
         self.page = Page::Text {
             title: title.into(),
@@ -1126,8 +1142,6 @@ impl MapAssetsDialog {
                 } else {
                     MapAssetsCommand::ImportClipboard(request)
                 });
-                self.page = Page::Main;
-                self.focus_field(None);
             }
             Hit::Export(key) => {
                 if matches!(key.kind, DataAssetType::Content | DataAssetType::Bundle) {

@@ -1,0 +1,145 @@
+{
+  "snapshot": "ONE162a",
+  "status": "PASS_TWO_INDEPENDENT_LOADOUTS",
+  "accepted_utc": "2026-12-12T11:45:38.878257+00:00",
+  "desktop_sha256": "46655cdd48f8692f2e8ea05594d6f880e7af057889c4c5530352a9e98f8f430f",
+  "source_manifest_sha256": "37e171d35e4a430d448bb04a28f57278e2cf98d5b52ebda1181f518f7647648c",
+  "cases": {
+    "inline": {
+      "planet": "Vesper Inline",
+      "checks": {
+        "playing": true,
+        "core_in_world": true,
+        "team_one": true,
+        "sector_saved": true,
+        "serialized_core": true
+      },
+      "entered": 245,
+      "storage": {
+        "file": "sector-port64-fixture-vesper-0.msav",
+        "sha256": "5f5ad1c23e26770acf09642a3822680e01813ed0e09a2cd2ddc8b4448dffc49d",
+        "center": {
+          "x": 250,
+          "y": 250,
+          "index": 125250,
+          "floor": "stone",
+          "overlay": "air",
+          "block": "core-shard",
+          "saved_block_id": 339,
+          "flags": 1,
+          "building_status": "main",
+          "has_building": true,
+          "has_main_building_chunk": true,
+          "building_revision": 1,
+          "building_chunk_offset": 79608,
+          "building_chunk_bytes": 28,
+          "building_chunk_sha256": "c705b7193623c9ae41bd5dd30641220a7ee118a429f39f20047dece9c6674c56",
+          "building_body_sha256": "0a886cf8ae182c24158cc66206393599b05bd8a1ddfe892a0aee292502b5aef8"
+        },
+        "cores": [
+          [
+            250,
+            250,
+            "core-shard"
+          ]
+        ],
+        "size": [
+          500,
+          500
+        ],
+        "map_region_sha256": "7b8101d3a806da4a3d9d5f6da82b35197e234226ad9a5e8485f073c77fdd07dd"
+      },
+      "origin_checks": {
+        "natural_exit": true,
+        "hidden": true,
+        "unchanged_mod": true,
+        "no_reported_errors": true,
+        "captures": true,
+        "inline": true,
+        "file": false
+      },
+      "visual": "已核对选中星球名称和落地后的核心。"
+    },
+    "file": {
+      "planet": "Harbor File",
+      "checks": {
+        "playing": true,
+        "core_in_world": true,
+        "team_one": true,
+        "sector_saved": true,
+        "serialized_core": true
+      },
+      "entered": 245,
+      "storage": {
+        "file": "sector-port64-fixture-harbor-0.msav",
+        "sha256": "cfc7a12d55b461c1deaf56e73a63a8fbc04dfba68be1a05f815cf6bf7b402376",
+        "center": {
+          "x": 250,
+          "y": 250,
+          "index": 125250,
+          "floor": "stone",
+          "overlay": "air",
+          "block": "core-foundation",
+          "saved_block_id": 340,
+          "flags": 1,
+          "building_status": "main",
+          "has_building": true,
+          "has_main_building_chunk": true,
+          "building_revision": 1,
+          "building_chunk_offset": 90650,
+          "building_chunk_bytes": 28,
+          "building_chunk_sha256": "671ac5507cce70af461c32fa266d1a92693244288f60a2d7a50176bcc841d655",
+          "building_body_sha256": "1ba6dd4cd7f29e2e55f28ef4d2fc785e103b129f8ba8008cbfbede0ffcb4ea42"
+        },
+        "cores": [
+          [
+            250,
+            250,
+            "core-foundation"
+          ]
+        ],
+        "size": [
+          500,
+          500
+        ],
+        "map_region_sha256": "710f33e47b989f2d483ecdabf52e1a74c42208b4ddb4f67a792fdffb60ea3ae4"
+      },
+      "origin_checks": {
+        "natural_exit": true,
+        "hidden": true,
+        "unchanged_mod": true,
+        "no_reported_errors": true,
+        "captures": true,
+        "file": true
+      },
+      "visual": "已核对选中星球名称和落地后的核心。"
+    }
+  },
+  "evidence": {
+    "target\\verification\\wave154\\loadout_acceptance162\\runtime\\run.json": "73524153eff23e687b857a09f01a314b01f1cbb1368c45b748c2f906dfa0a80a",
+    "target\\verification\\wave154\\loadout_acceptance162\\runtime\\observations.json": "cd30f29d4db161b611f40b0eb5f155a1d3598c0f1eff0ebed34e73dc1698aa3b",
+    "target\\verification\\wave154\\loadout_acceptance162\\runtime\\manifest.json": "8f694dc0c7b3f791ec8bd8517271ab22e132507361e18acd6738ddc7ce8e6087",
+    "target\\verification\\wave154\\loadout_acceptance162\\runtime\\input.events": "fbb6bdbdeb7c74cfc7bf2d31672726ca2f9d4d65a29b7025ea714583958c0742",
+    "target\\verification\\wave154\\loadout_acceptance162\\runtime\\stderr.log": "4333366ecedb0d0cb0d175a8ba80fb4e09fccbdef9cf1c9cd9010ecf2d650f64",
+    "target\\verification\\wave154\\loadout_acceptance162\\runtime\\stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "target\\verification\\wave154\\loadout_acceptance162\\runtime\\inline-selected.png": "e0ea823292d88d18f21a105d1ac16329d1a3e1cdf7466cb64942447461fa05ea",
+    "target\\verification\\wave154\\loadout_acceptance162\\runtime\\inline-world.png": "1f612b43e1b0c8b95a9e8dcd33dd52631411d36891e4aafb5545c0ed2072ba37",
+    "target\\verification\\wave154\\loadout_acceptance162\\runtime\\file-selected.png": "6d71b33d19aeae9ddd75f50871f4be42cff3199cd0c4253e2dc2f255ff584457",
+    "target\\verification\\wave154\\loadout_acceptance162\\runtime\\file-world.png": "50755e61a9df587d780a2dcfb33eb470947f68025f91f9e85b3be67fc65c42ad",
+    "target\\verification\\wave154\\loadout_acceptance162\\runtime\\profile\\saves\\sector-port64-fixture-vesper-0.msav": "5f5ad1c23e26770acf09642a3822680e01813ed0e09a2cd2ddc8b4448dffc49d",
+    "target\\verification\\wave154\\root-file162\\runtime\\run.json": "86729a52b16c338297f1e96c0f5d9f8a800287f6f0c3346319fef546ccb488bf",
+    "target\\verification\\wave154\\root-file162\\runtime\\observations.json": "302f63a53a5feda2d23e52c1085a1a62aee2a633b8ab298082d71e55baa93164",
+    "target\\verification\\wave154\\root-file162\\runtime\\manifest.json": "a875aea140d42a39c6c0218b4b811bfe2fb8985a1133d12def65f575e2321bf9",
+    "target\\verification\\wave154\\root-file162\\runtime\\input.events": "67c452be71a3c169ac1fd243c9ced485a230a5190456310b3b47b299da37c3dd",
+    "target\\verification\\wave154\\root-file162\\runtime\\stderr.log": "1baa554b781bc522caac6a225ee8f6366ecdcd2e852f6ec18097e224eb307833",
+    "target\\verification\\wave154\\root-file162\\runtime\\stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "target\\verification\\wave154\\root-file162\\runtime\\file-selected.png": "b6ea60877e721d49b60c693f6879b296d557a8f46e74442fcf7979ec8f29415f",
+    "target\\verification\\wave154\\root-file162\\runtime\\file-world.png": "623439ef0c00ca5b817fc65ca419907bb012cd4b3f32a71c3ca23e4db1d3c5ba",
+    "target\\verification\\wave154\\root-file162\\runtime\\profile\\saves\\sector-port64-fixture-harbor-0.msav": "cfc7a12d55b461c1deaf56e73a63a8fbc04dfba68be1a05f815cf6bf7b402376"
+  },
+  "prior_observation": "首轮的第二项未进入 Harbor File。验收脚本错误地将 E 用于打开星球地图，实际按键为 N。首轮证据已保留。第二轮从全新隔离目录直接选择 Harbor File。",
+  "limits": [
+    "未验证同一进程连续切换两个星球。",
+    "未验证蓝图引用身份、损坏输入、跨基地发射或联机。"
+  ]
+}

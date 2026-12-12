@@ -9,14 +9,16 @@ use super::{
 use crate::{
     content::{Blocks, ContentRegistry, Planets, SectorPresets},
     core::{FileTree, World},
-    ctype::{ContentKey, ContentType, ModOrigin, UnlockableContent},
+    ctype::{ContentKey, ContentRef, ContentType, ModOrigin, UnlockableContent},
+    entities::UnitWorld,
+    game::{SchematicBlockKind, SchematicHandle, Schematics},
     graphics::g3d::{PlanetGrid, Ptile},
     io::json_reader::{Jval, parse_hjson_document},
     maps::planet::{AsteroidGenerator, asteroid_generator::AsteroidLoadout},
-    type_::{Planet, PlanetGeneratorKind, Sector, SectorRef, planet::PlanetMeshSpec},
+    type_::{Planet, PlanetGeneratorKind, Sector, SectorRef, Weather, planet::PlanetMeshSpec},
     ui::Bundle,
 };
-use std::path::Path;
+use std::{cell::RefCell, path::Path, rc::Rc};
 
 pub(crate) mod mesh;
 
@@ -139,7 +141,9 @@ pub(crate) fn declare_mod(
 pub(crate) fn finish_mod(
     pending: &PendingContent,
     mod_name: &str,
-    _world: &mut World,
+    world: &World,
+    units: Option<&UnitWorld>,
+    weathers: &[Weather],
     registry: &mut ContentRegistry,
     assets: &mut DeclaredReadAssets<'_>,
     context: &mut ModCampaignContent<'_>,
@@ -152,9 +156,39 @@ pub(crate) fn finish_mod(
         planet.rules_json = Some(value.clone().into_serde());
     }
     registry.set_current_mod(Some(mod_name.into()));
-    let result = read_fields(planet, &pending.fields, registry, assets);
+    let result = read_fields(pending, context, registry, assets, world, units, weathers);
     registry.set_current_mod(None);
     result
+}
+
+// ContentParser's Schematic reader checks Loadouts first. Only the other
+// inputs reach the schematic codecs, with the live owners at this field read.
+fn read_schematic(
+    name: &str,
+    registry: &ContentRegistry,
+    context: &ModCampaignContent<'_>,
+    world: &World,
+    units: Option<&UnitWorld>,
+    weathers: &[Weather],
+) -> Result<SchematicHandle, String> {
+    let units = units.ok_or("Schematic decoding requires the campaign UnitWorld")?;
+    let kind = |block: &ContentRef| SchematicBlockKind::for_block(world.resolve_block(block));
+    let building = |position| world.build_at(position).map(crate::world::Building::object_ref);
+    let unit = |id| units.unit_ref(id);
+    let tech_node = |key| crate::content::runtime_context::read_tech_node(
+        world, units, weathers, &context.planets.all, &context.presets.all, key,
+    );
+    let schematic = if name.starts_with("bXNjaA") {
+        Schematics::read_base64(
+            name, registry, &world.blocks, kind, &building, &unit, &world.team_entries, &tech_node,
+        )
+    } else {
+        let file = context.tree.get(&format!("schematics/{name}.msch"));
+        Schematics::read_file(
+            &file, registry, &world.blocks, kind, &building, &unit, &world.team_entries, &tech_node,
+        )
+    }.map_err(|error| error.to_string())?;
+    Ok(Rc::new(RefCell::new(schematic)))
 }
 
 // ContentParser registers one class reader for PlanetGenerator. A scalar
@@ -162,6 +196,7 @@ pub(crate) fn finish_mod(
 fn read_asteroid_generator(
     value: &Jval,
     warnings: &mut Vec<String>,
+    schematic: impl Fn(&str) -> Result<SchematicHandle, String>,
 ) -> Result<AsteroidGenerator, String> {
     let mut generator = AsteroidGenerator::new();
     let Jval::Object(fields) = value else { return Ok(generator) };
@@ -200,7 +235,7 @@ fn read_asteroid_generator(
                     "basicFoundation" => AsteroidLoadout::Foundation,
                     AsteroidGenerator::DEFAULT_LOADOUT => AsteroidLoadout::Nucleus,
                     "basicBastion" => AsteroidLoadout::Bastion,
-                    name => return Err(format!("Unsupported asteroid loadout schematic '{name}'")),
+                    name => AsteroidLoadout::Schematic(schematic(name)?),
                 };
             }
             _ => warnings.push(format!("Unknown field '{name}' for class 'AsteroidGenerator'")),
@@ -222,14 +257,27 @@ fn generator_int(value: &Jval) -> Result<i32, String> {
 }
 
 fn read_fields(
-    planet: &mut Planet,
-    fields: &[(String, Jval)],
+    pending: &PendingContent,
+    context: &mut ModCampaignContent<'_>,
     registry: &ContentRegistry,
     assets: &mut DeclaredReadAssets<'_>,
+    world: &World,
+    units: Option<&UnitWorld>,
+    weathers: &[Weather],
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
-    for pair in fields {
+    let index = pending.key.id as usize;
+    for pair in &pending.fields {
         let (name, value) = pair;
+        if name == "generator" {
+            // The schematic may reference this planet's own technology node.
+            let generator = read_asteroid_generator(value, &mut warnings, |name| {
+                read_schematic(name, registry, context, world, units, weathers)
+            })?;
+            context.planets.all[index].generator = Some(PlanetGeneratorKind::asteroid(generator));
+            continue;
+        }
+        let planet = &mut context.planets.all[index];
         match name.as_str() {
             "rules" => continue,
             "defaultEnv" if matches!(value, Jval::Array(_)) => {
@@ -247,11 +295,6 @@ fn read_fields(
                 let (_, add) = fields.iter().find(|(key, _)| key == "add")
                     .ok_or_else(|| format!("Expected an array or add operation for '{name}'"))?;
                 planet.field(name)?.append(add, registry)?;
-            }
-            "generator" => {
-                planet.generator = Some(PlanetGeneratorKind::asteroid(
-                    read_asteroid_generator(value, &mut warnings)?,
-                ));
             }
             "unlockedOnLand" => {
                 let add = match value {

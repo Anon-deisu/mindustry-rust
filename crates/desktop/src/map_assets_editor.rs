@@ -174,7 +174,12 @@ impl super::Application {
                 )?;
             }
             MapAssetsCommand::ImportClipboard(request) => {
-                if let Some(text) = self.clipboard_text()? {
+                let text = self.clipboard_text()?;
+                // Only Add Content keeps its form open when clipboard text disappears.
+                if text.is_some() || request.content_name.is_none() {
+                    self.ui.editor.assets.hide_text_import(&request);
+                }
+                if let Some(text) = text {
                     self.import_editor_asset_text(request, text)?;
                 }
             }
@@ -448,6 +453,7 @@ impl super::Application {
                 if request.replace.is_some()
                     || matches!(request.kind, DataAssetType::Patch | DataAssetType::Content)
                 {
+                    self.ui.editor.assets.hide_text_import(&request);
                     self.import_editor_asset_text(
                         request,
                         String::from_utf8_lossy(&fs::read(&files[0])?).into_owned(),

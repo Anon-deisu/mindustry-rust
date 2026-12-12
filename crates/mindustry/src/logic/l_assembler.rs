@@ -192,6 +192,8 @@ impl LAssembler {
     }
     fn build(&mut self, s: &LStatement) -> Result<LInstruction, AssembleError> {
         let f = &s.fields;
+        // Match LStatements.build argument order, not source token order:
+        // the first var() for a symbol fixes its slot for LExecutor.load and sync.
         Ok(match s.opcode.as_str() {
             "cutscene" => LInstruction::Cutscene {
                 action: super::CutsceneAction::from_name(&f[0]).unwrap(),
@@ -308,8 +310,8 @@ impl LAssembler {
                 kind: super::FetchType::from_name(&f[0]).unwrap(),
                 result: self.var(&f[1]),
                 team: self.var(&f[2]),
-                index: self.var(&f[3]),
                 extra: self.var(&f[4]),
+                index: self.var(&f[3]),
             },
             "status" => LInstruction::Status {
                 clear: f[0] == "true",
@@ -389,15 +391,15 @@ impl LAssembler {
             },
             "getblock" => LInstruction::GetBlock {
                 layer: super::TileLayer::from_name(&f[0]).unwrap(),
-                dest: self.var(&f[1]),
                 x: self.var(&f[2]),
                 y: self.var(&f[3]),
+                dest: self.var(&f[1]),
             },
             "setblock" => LInstruction::SetBlock {
                 layer: super::TileLayer::from_name(&f[0]).unwrap(),
-                block: self.var(&f[1]),
                 x: self.var(&f[2]),
                 y: self.var(&f[3]),
+                block: self.var(&f[1]),
                 team: self.var(&f[4]),
                 rotation: self.var(&f[5]),
             },
@@ -422,14 +424,14 @@ impl LAssembler {
             "end" => LInstruction::End,
             "stop" => LInstruction::Stop,
             "set" => LInstruction::Set {
-                to: self.var(&f[0]),
                 from: self.var(&f[1]),
+                to: self.var(&f[0]),
             },
             "op" => LInstruction::Op {
                 op: LogicOp::from_name(&f[0]).unwrap(),
-                dest: self.var(&f[1]),
                 a: self.var(&f[2]),
                 b: self.var(&f[3]),
+                dest: self.var(&f[1]),
             },
             "select" => LInstruction::Select {
                 result: self.var(&f[0]),
@@ -466,18 +468,18 @@ impl LAssembler {
                 index: self.var(&f[1]),
             },
             "read" => LInstruction::Read {
-                output: self.var(&f[0]),
                 target: self.var(&f[1]),
                 position: self.var(&f[2]),
+                output: self.var(&f[0]),
             },
             "write" => LInstruction::Write {
-                value: self.var(&f[0]),
                 target: self.var(&f[1]),
                 position: self.var(&f[2]),
+                value: self.var(&f[0]),
             },
             "sensor" => LInstruction::Sense {
-                to: self.var(&f[0]),
                 from: self.var(&f[1]),
+                to: self.var(&f[0]),
                 sense: self.var(&f[2]),
             },
             "lookup" => LInstruction::Lookup {
