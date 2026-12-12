@@ -124,7 +124,7 @@ pub(in crate::modding) struct StatusContext<'a> {
     pub research: &'a mut Vec<PendingResearch>,
 }
 
-enum ReadSource<'a> {
+pub(in crate::modding) enum ReadSource<'a> {
     Mod(StatusContext<'a>),
     Map(PathBuf),
 }
@@ -303,7 +303,7 @@ impl Weather {
 impl ReadSource<'_> {
     // ContentParser.java:144-154 constructs inline effects during readValue.
     // Its top-level status parser's delayed transition initializer does not run.
-    fn declare_status(
+    pub(in crate::modding) fn declare_status(
         &mut self,
         fields: &[(String, Jval)],
         statuses: &mut StatusEffectStore,

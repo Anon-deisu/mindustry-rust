@@ -210,8 +210,11 @@ impl MapAtlas<'_> {
             }
             PatchTarget::Block(reference) => {
                 let junction = world.blocks.class(reference) == mindustry::world::BlockClass::DuctJunction;
-                let block = world.resolve_block_mut(reference);
+                let block = world.blocks.resolve_mut(reference);
                 block.load_icon(renderer);
+                if block.is_floor() {
+                    world.environment.load_floor(block, renderer);
+                }
                 if junction {
                     block.square_sprite = true;
                 }

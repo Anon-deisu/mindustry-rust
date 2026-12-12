@@ -1058,6 +1058,8 @@ impl Mods {
         headless: bool,
     ) -> io::Result<ModLoadReport> {
         use super::content_parser::{ContentParser, mod_unlockable_mut};
+        world.environment.wall_ore_suffix = bundle.as_deref()
+            .and_then(|bundle| bundle.get("wallore")).map(str::to_owned);
         let effects = std::cell::RefCell::new(effects);
         let effect_reader = |value: &crate::io::json_reader::Jval, sounds: &crate::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
             ContentParser::read_effect(value, &mut effects.borrow_mut(), sounds, warnings, true)
@@ -1137,6 +1139,17 @@ impl Mods {
                 ContentType::Sector => super::sector_content::finish_mod(
                     &content, &run.mod_name, world, registry, &mut assets, campaign.as_deref_mut().unwrap(),
                 ),
+                ContentType::Block if matches!(&content.target,
+                    super::data_patcher::PatchTarget::Block(r) if world.resolve_block(r).is_floor()
+                ) => {
+                    let loaded = self.mods.iter().find(|loaded| loaded.name == run.mod_name).unwrap();
+                    super::floor_content::finish_mod(
+                        &content, world, units.as_deref_mut(), registry, &mut assets,
+                        super::content_parser::weather_content::StatusContext {
+                            loaded, run: &run, bundle: bundle.as_deref(), research: &mut self.research,
+                        },
+                    )
+                }
                 ContentType::Weather => {
                     use super::content_parser::weather_content::{self, StatusContext};
                     let loaded = self.mods.iter().find(|loaded| loaded.name == run.mod_name).unwrap();

@@ -202,6 +202,7 @@ impl PatchContext<'_> {
             after_patch_block_consumers(block, &self.world.items, &self.world.liquids);
             if let Some(definition) = self.world.logistics.definitions.get(&reference.object_id()).cloned() {
                 match &mut *definition.borrow_mut() {
+                    LogisticsBlock::ThermalGenerator(generator) => generator.after_patch(block),
                     LogisticsBlock::ConsumeGenerator(generator) => generator.after_patch(block),
                     LogisticsBlock::HeaterGenerator(generator) => generator.after_patch(block),
                     // The anonymous ConsumeLiquid's efficiency captures its
@@ -837,7 +838,7 @@ impl DataPatcher {
         let receiver = if attribute_entry { &path[..path.len() - 1] } else { &path[..] };
         let (content_target, nested, attributes, requirement_entry) = context.with_field(&target, receiver, |field| {
             Ok((field.content_target(), field.nested(), matches!(field, Field::Attributes(_)),
-                field.requirement_entry()))
+                field.requirement_entry() || matches!(field, Field::CanvasColor(_))))
         }).inspect_err(|error| {
             if !error.contains("@NoPatch") {
                 report.unimplemented.push(format!("{}#{}.{}: {error}", key.content_type.name(), key.id, path.join(".")));
@@ -924,7 +925,11 @@ impl DataPatcher {
         let result = context.with_field(&target, &path, |field| {
             let requirement_field = field.requirement_field_identity();
             let shared_field = field.shared_field_identity();
-            let record = if let Some(identity) = shared_field.as_ref() {
+            // The parent copy already owns every primitive palette slot. A
+            // later replacement can be shorter than the original index.
+            let record = if matches!(field, Field::CanvasColor(_)) {
+                false
+            } else if let Some(identity) = shared_field.as_ref() {
                 !self.recorded_shared_fields.contains(identity)
             } else if let Some(identity) = requirement_field {
                 !self.recorded_requirement_fields.contains(&identity)

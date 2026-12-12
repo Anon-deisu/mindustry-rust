@@ -177,43 +177,33 @@ impl super::Application {
             self.ui.show_error_message("@editor.errorimage");
             return Ok(());
         }
-        let map = mindustry::io::map_io::create_map(path, true, Version::current().build)?;
-        let name = match map.tags.get("name") {
-            Some(name) => name.clone(),
-            None => {
-                let mut number = 0;
-                loop {
-                    let candidate = format!("unknown{number}");
-                    number += 1;
-                    if !self
-                        .ui
-                        .custom
-                        .list
-                        .maps
-                        .iter()
-                        .any(|map| map.name() == candidate)
-                    {
-                        break format!("unknown{number}");
-                    }
+        let mut map = mindustry::io::map_io::create_map(path, true, Version::current().build)?;
+        let maps = &self.ui.custom.list.maps;
+        let unknown = self.ui.bundle.resolve("@unknown");
+        // ObjectMap.get(key, supplier) inserts the result in the inspected map.
+        // The prompt reads that name, while Maps.importMap reads the file again.
+        let name = map.tags.entry("name".into()).or_insert_with(|| {
+            let mut number = 0;
+            loop {
+                let candidate = format!("unknown{number}");
+                number += 1;
+                if !maps.iter().any(|map| map.tag("name", unknown) == candidate) {
+                    break format!("unknown{number}");
                 }
             }
-        };
-        let conflict = self
-            .ui
-            .custom
-            .list
-            .maps
-            .iter()
-            .find(|existing| names_equal_ignore_case(existing.name(), &name));
+        });
+        let conflict = maps.iter().find(|existing| {
+            names_equal_ignore_case(existing.tag("name", unknown), name)
+        });
         if let Some(conflict) = conflict {
             if !conflict.custom {
                 self.ui
-                    .show_info(self.ui.bundle.format("editor.import.exists", &[&name]));
+                    .show_info(self.ui.bundle.format("editor.import.exists", &[name.as_str()]));
             } else {
                 self.ui.editor_maps.show_import_conflict(
                     path.to_owned(),
                     conflict.clone(),
-                    map.name().to_owned(),
+                    map.tag("name", unknown).to_owned(),
                     success,
                 );
             }
@@ -305,7 +295,7 @@ impl super::Application {
         Ok(())
     }
 
-    pub(super) fn show_editor_map_error(&mut self, error: &dyn Error) {
+    pub(super) fn show_editor_map_error(&mut self, error: &(dyn Error + 'static)) {
         eprintln!("[Maps] {error}");
         let message = error.to_string();
         if message == "Outdated legacy map format" {
@@ -313,10 +303,7 @@ impl super::Application {
         } else if message.contains("Incorrect header!") {
             self.ui.show_error_message("@editor.errorheader");
         } else {
-            self.ui.show_error_message(format!(
-                "{}\n{message}",
-                self.ui.bundle.resolve("@editor.errorload")
-            ));
+            self.ui.show_exception("@editor.errorload", error);
         }
     }
 }

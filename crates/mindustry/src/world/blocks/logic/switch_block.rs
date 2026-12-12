@@ -7,9 +7,13 @@ use crate::{
         meta::{BlockGroup, env},
     },
 };
-pub struct SwitchBlock;
+#[derive(Clone, Debug)]
+pub struct SwitchBlock {
+    pub click_sound: String,
+}
 impl SwitchBlock {
     pub fn apply(block: &mut Block) {
+        block.switch = Some(Self { click_sound: "click".into() });
         block.configurable = true;
         block.configure_sound = Some("none".into());
         block.update = true;

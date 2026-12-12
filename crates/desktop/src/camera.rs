@@ -2,9 +2,10 @@
 // Source: Arc/arc-core/src/arc/graphics/Camera.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/Batch.java
 // Source: core/src/mindustry/ui/Fonts.java (getGlyph local integer positioning)
-use mindustry::graphics::{
-    Viewport,
-    draw::{DrawList, Primitive},
+use mindustry::{
+    arc::{math::Mathf, settings::Settings},
+    graphics::{Viewport, draw::{DrawList, Primitive}},
+    input::LogicCutscene,
 };
 
 pub struct Camera {
@@ -28,14 +29,24 @@ impl Default for Camera {
     }
 }
 impl Camera {
-    pub fn update(&mut self, delta: f32, cutscene: &mindustry::input::LogicCutscene, ui_scale: f32) {
-        use mindustry::arc::math::Mathf;
-        let target = if cutscene.active() {
-            Mathf::clamp_range(
-                1.5 + (6.0 - 1.5) * cutscene.zoom(),
-                1.5 * ui_scale,
-                Mathf::round(6.0 * ui_scale) as f32,
+    /// Renderer.minScale/maxScale use the unmodified range during logic cutscenes.
+    pub fn scale_bounds(settings: &Settings, ui_scale: f32, cutscene: &LogicCutscene) -> [f32; 2] {
+        let (min, max) = if cutscene.active() {
+            (1.5, 6.0)
+        } else {
+            (
+                1.5 / settings.get_float_or("minzoomingamemultiplier", 1.0),
+                6.0 * settings.get_float_or("maxzoomingamemultiplier", 1.0),
             )
+        };
+        [min * ui_scale, Mathf::round(max * ui_scale) as f32]
+    }
+    pub fn update(&mut self, delta: f32, cutscene: &LogicCutscene, [min, max]: [f32; 2], desktop: bool) {
+        let target = if cutscene.active() {
+            Mathf::clamp_range(Mathf::lerp(1.5, 6.0, cutscene.zoom()), min, max)
+        } else if desktop {
+            // Renderer.update clamps the display destination even without a new scroll event.
+            Mathf::clamp_range(self.target_scale, min, max)
         } else {
             self.target_scale
         };
@@ -44,8 +55,8 @@ impl Camera {
             self.scale = target;
         }
     }
-    pub fn zoom(&mut self, amount: f32) {
-        self.target_scale = (self.target_scale * (1.0 + amount / 10.0)).clamp(0.5, 6.0);
+    pub fn zoom(&mut self, amount: f32, [min, max]: [f32; 2]) {
+        self.target_scale = Mathf::clamp_range(self.target_scale * (amount / 4.0 + 1.0), min, max);
     }
     pub fn view(&self, width: u32, height: u32) -> Viewport {
         if let Some(view) = self.pixelated_view {

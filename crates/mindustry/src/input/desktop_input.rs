@@ -60,6 +60,8 @@ pub struct DesktopInput {
     build_plan_mouse_offset: Vec2,
     moved_plan: bool,
     deleting: bool,
+    build_hint: String,
+    build_hint_alpha: f32,
 }
 impl Default for DesktopInput {
     fn default() -> Self {
@@ -96,10 +98,154 @@ impl Default for DesktopInput {
             build_plan_mouse_offset: Vec2::new(0.0, 0.0),
             moved_plan: false,
             deleting: false,
+            build_hint: String::new(),
+            build_hint_alpha: 0.0,
         }
     }
 }
 impl DesktopInput {
+    // DesktopInput.buildUI keeps the last label while the bottom table fades out.
+    pub fn draw_build_hint(
+        &mut self, logic: &crate::core::Logic, player_id: EntityId,
+        bindings: &KeyBindings, settings: &crate::arc::settings::Settings,
+        hud_shown: bool, width: f32, scale: f32, bundle: &crate::ui::Bundle,
+        metrics: &impl crate::ui::element::TextMetrics, draw: &mut crate::graphics::DrawList,
+    ) {
+        use crate::{arc::{graphics::Color, math::Mathf}, graphics::{FontKind, Layer, draw::align}};
+
+        let player = logic.players.player(player_id);
+        let mut show = false;
+        if hud_shown && settings.get_bool("hints") && self.handler.select_plans.is_empty()
+            && !player.dead(&logic.world, &logic.units)
+        {
+            let unit = player.unit(&logic.world, &logic.units).unwrap();
+            let building = self.handler.is_building;
+            let enable = !building && !settings.get_bool("buildautopause");
+            show = enable || unit.is_building() || !unit.spawned_by_core;
+            if show {
+                let hint = |key: &str, binding| {
+                    let name = match bindings.get(binding) {
+                        BindingValue::Key(key) => key.display_name().to_owned(),
+                        BindingValue::Axis(a, b) => format!("{} / {}", a.display_name(), b.display_name()),
+                    };
+                    bundle.format(key, &[&name])
+                };
+                self.build_hint.clear();
+                if unit.is_building() {
+                    let action = if building { "pausebuilding" } else { "resumebuilding" };
+                    self.build_hint.push_str(&hint(action, Binding::PauseBuilding));
+                    self.build_hint.push('\n');
+                    self.build_hint.push_str(&hint("cancelbuilding", Binding::ClearBuilding));
+                    self.build_hint.push('\n');
+                    self.build_hint.push_str(&hint("selectschematic", Binding::SchematicSelect));
+                } else if enable {
+                    self.build_hint.push_str(&hint("enablebuilding", Binding::PauseBuilding));
+                }
+                if !unit.spawned_by_core {
+                    if !self.build_hint.is_empty() {
+                        self.build_hint.push('\n');
+                    }
+                    self.build_hint.push_str(&hint("respawn", Binding::Respawn));
+                }
+            }
+        }
+        self.build_hint_alpha = Mathf::lerp_delta(
+            self.build_hint_alpha, if show { 1.0 } else { 0.0 }, 0.15, logic.time.delta,
+        );
+        if self.build_hint_alpha <= 0.001 {
+            return;
+        }
+        let margin = 10.0 * scale;
+        let w = metrics.width(&self.build_hint, FontKind::Outline, scale);
+        let h = metrics.wrapped_height(&self.build_hint, FontKind::Outline, scale, f32::INFINITY);
+        let x = (width - w) / 2.0;
+        draw.reset();
+        draw.z = Layer::MAX;
+        draw.color = Color::new(0.0, 0.0, 0.0, 0.6 * self.build_hint_alpha);
+        draw.rect(x - margin, 0.0, w + 2.0 * margin, h + 2.0 * margin);
+        draw.color = Color::new(1.0, 1.0, 1.0, self.build_hint_alpha);
+        draw.text(&self.build_hint, [x, margin + h / 2.0], scale, 0.0, align::LEFT, FontKind::Outline);
+        draw.reset();
+    }
+
+    // DesktopInput.drawTop calls InputHandler.drawBreakSelection with useSelectPlans=false.
+    pub fn draw_break_selection(
+        &self, logic: &crate::core::Logic, player_id: EntityId, input: &InputState,
+        bindings: &KeyBindings, cursor: Vec2, regions: &impl crate::graphics::draw::RegionSource,
+        draw: &mut crate::graphics::DrawList,
+    ) {
+        use super::placement::Placement;
+        use crate::{arc::math::Rect, content::Blocks, graphics::{Drawf, Layer, Pal}};
+
+        if self.mode != PlaceMode::Breaking {
+            return;
+        }
+        let world = &logic.world;
+        let player = logic.players.player(player_id);
+        if player.dead(world, &logic.units) {
+            return;
+        }
+        let limit = if input.down(bindings, Binding::SchematicSelect)
+            && self.schem_x != -1 && self.schem_y != -1
+        {
+            Self::SCHEMATIC_SELECTION_LIMIT
+        } else {
+            InputHandler::MAX_LENGTH
+        };
+        let (x, y) = self.handler.tile_position(world, cursor.x, cursor.y, true);
+        let area = Placement::normalize_area(
+            self.select_x, self.select_y, x, y, self.handler.rotation, false, limit,
+        );
+        let outline = Placement::normalize_draw_area(
+            world.resolve_block(&world.block_ref(Blocks::AIR)),
+            self.select_x, self.select_y, x, y, false, limit, 1.0,
+        );
+        let bounds = Rect::new(outline.x, outline.y, outline.x2 - outline.x, outline.y2 - outline.y);
+        let z = draw.z;
+        draw.reset();
+        draw.z = Layer::OVERLAY_UI;
+        let region = regions.region("block-select");
+        let mut select = |x, y, block: &crate::world::Block| {
+            Drawf::selected(draw, x, y, block.size, block.offset, Pal::REMOVE, &region);
+        };
+        let rules = logic.state.rules.borrow();
+        for tx in area.x..=area.x2 {
+            for ty in area.y..=area.y2 {
+                let Some(tile) = world.tile_building(tx, ty) else { continue };
+                let (x, y) = (tile.x as i32, tile.y as i32);
+                if Build::valid_break_with_rules(world, &rules, player.team, x, y) {
+                    select(x, y, world.resolve_block(&tile.block));
+                }
+            }
+        }
+        for reference in &player.unit(world, &logic.units).unwrap().plans {
+            let plan = reference.borrow();
+            if !plan.breaking && plan.bounds(world).overlaps(bounds) {
+                select(plan.x, plan.y, world.resolve_block(plan.block.as_ref().unwrap()));
+            }
+        }
+        if let Some(team) = logic.state.teams.get(player.team) {
+            for reference in team.plans.borrow().iter() {
+                let plan = reference.borrow();
+                let block = world.resolve_block(&plan.block);
+                let (x, y) = (plan.x as i32, plan.y as i32);
+                if Build::bounds(block, x, y).overlaps(bounds) {
+                    select(x, y, block);
+                }
+            }
+        }
+        // Arc Lines.rect uses four inward-facing strips for each outline.
+        for (y, color) in [(bounds.y - 1.0, Pal::REMOVE_BACK), (bounds.y, Pal::REMOVE)] {
+            draw.color = color;
+            draw.rect(bounds.x, y, bounds.width, 2.0);
+            draw.rect(bounds.x, y + bounds.height, bounds.width, -2.0);
+            draw.rect(outline.x2, y, -2.0, bounds.height);
+            draw.rect(bounds.x, y, 2.0, bounds.height);
+        }
+        draw.reset();
+        draw.z = z;
+    }
+
     /// DesktopInput.panCamera: the native host writes this position to the actual camera.
     pub fn pan_camera(&mut self, position: Vec2, renderer_is_cutscene: bool) -> Option<Vec2> {
         if self.handler.locked(renderer_is_cutscene) { return None; }
@@ -116,7 +262,22 @@ impl DesktopInput {
         position
     }
 
-    /// The original super.update camera/lock statements followed by DesktopInput's camera phase.
+    /// InputHandler.update observes the final CutsceneI state for this tick.
+    pub fn update_logic_camera(
+        &mut self, mut position: Vec2, renderer_is_cutscene: bool, delta: f32,
+    ) -> Option<Vec2> {
+        let cutscene = &self.handler.cutscene;
+        if cutscene.active() && !renderer_is_cutscene {
+            position.lerp_delta(cutscene.pan(), cutscene.speed(), delta);
+            self.camera_target = position;
+            Some(position)
+        } else {
+            cutscene.set_zoom(-1.0);
+            None
+        }
+    }
+
+    /// Desktop input and ordinary camera motion precede the native simulation pass.
     /// Returns that phase's single locked() sample, shared by its remaining input branches.
     pub fn update_camera(
         &mut self, input: &InputState, bindings: &KeyBindings,
@@ -133,11 +294,6 @@ impl DesktopInput {
         if let Some(reference) = &self.handler.spectating {
             let unit = units.resolve_ref(world, reference, None);
             if !unit.is_valid() || unit.team != player.team { self.handler.spectating = None; }
-        }
-        if self.handler.cutscene.active() && !renderer_is_cutscene {
-            camera.lerp_delta(self.handler.cutscene.pan(), self.handler.cutscene.speed(), delta);
-        } else {
-            self.handler.cutscene.set_zoom(-1.0);
         }
         // InputHandler.update and DesktopInput.update each query the predicates.
         if self.handler.locked(renderer_is_cutscene) { self.handler.block = None; }
@@ -566,6 +722,29 @@ impl DesktopInput {
                 player.unit_mut(world, units).unwrap().clear_building();
             }
         
+        if self.mode == PlaceMode::Placing
+            && self.handler.is_placing()
+            && (self.cursor_x != self.last_line_x
+                || self.cursor_y != self.last_line_y
+                || input.tap(bindings, Binding::DiagonalPlacement)
+                || Self::release(input, bindings, Binding::DiagonalPlacement))
+        {
+            self.update_line(world, units, environment, player.team, input, bindings, unlocks.settings);
+        }
+        // DesktopInput.pollInputPlayer promotes only plans that existed before the
+        // tap and line flush. The new endpoint must keep its place in the line.
+        if Self::release(input, bindings, Binding::Select) && !mouse_captured && !self.moved_plan {
+            if let Some(plan) = self.handler
+                .plan_at(player, units, world, self.cursor_x, self.cursor_y, 1)
+                .cloned()
+            {
+                let plans = &mut player.unit_mut(world, units).unwrap().plans;
+                if let Some(index) = plans.iter().position(|other| other.ptr_eq(&plan)) {
+                    let plan = plans.remove(index).unwrap();
+                    plans.push_front(plan);
+                }
+            }
+        }
         if !mouse_captured && input.tap(bindings, Binding::Select) {
             self.handler.tapped_one = false;
             let plan = self
@@ -655,7 +834,6 @@ impl DesktopInput {
             && input.tap(bindings, Binding::BreakBlock)
             && player.is_builder(world, units)
             && !self.handler.command_mode
-            && !self.handler.is_placing()
         {
             self.mode = PlaceMode::Breaking;
             self.deleting = false;
@@ -687,15 +865,6 @@ impl DesktopInput {
         } else {
             self.deleting = false;
         }
-        if self.mode == PlaceMode::Placing
-            && self.handler.is_placing()
-            && (self.cursor_x != self.last_line_x
-                || self.cursor_y != self.last_line_y
-                || input.tap(bindings, Binding::DiagonalPlacement)
-                || Self::release(input, bindings, Binding::DiagonalPlacement))
-        {
-            self.update_line(world, units, environment, player.team, input, bindings, unlocks.settings);
-        }
         // DesktopInput captures the drag direction before adding this tick's
         // manual rotation. The override remains active until leaving placement.
         if self.mode == PlaceMode::Placing && self.handler.block.is_some() {
@@ -725,6 +894,7 @@ impl DesktopInput {
                 self.schem_x = -1;
                 self.schem_y = -1;
             }
+            let mut removed = Vec::new();
             match self.mode {
                 PlaceMode::Placing => {
                     self.handler.flush_plans(
@@ -739,7 +909,7 @@ impl DesktopInput {
                     events.push(DesktopInputEvent::LineConfirmed);
                 }
                 PlaceMode::Breaking => {
-                    self.handler.remove_selection_with_max(
+                    (_, removed) = self.handler.remove_selection_with_max(
                         self.select_x,
                         self.select_y,
                         self.cursor_x,
@@ -779,6 +949,10 @@ impl DesktopInput {
             // dispatch events that can mutate GameState or Settings.
             drop(unlock_context);
             drop(build_environment);
+            if !removed.is_empty() && frame.services.net.active() {
+                call_input(frame, world, units, combat, Some(player_handle.id()),
+                    InputCall::DeletePlans { positions: removed })?;
+            }
             self.handler.try_drop_items(
                 building,
                 cursor_world.x,
@@ -791,24 +965,6 @@ impl DesktopInput {
                 paused,
             )?;
             let player = frame.players.resolve_handle_mut(player_handle);
-            if Self::release(input, bindings, Binding::Select)
-                && !mouse_captured
-                && !self.moved_plan
-            {
-                if let Some(plan) = self
-                    .handler
-                    .plan_at(player, units, world, self.cursor_x, self.cursor_y, 1)
-                    .cloned()
-                {
-                    if let Some(unit) = player.unit_mut(world, units) {
-                        if let Some(index) = unit.plans.iter().position(|other| other.ptr_eq(&plan))
-                        {
-                            let plan = unit.plans.remove(index).unwrap();
-                            unit.plans.push_front(plan);
-                        }
-                    }
-                }
-            }
             if let Some(plan) = self.selected_plan.take() {
                 let overlaps = {
                     let plan_value = plan.borrow();

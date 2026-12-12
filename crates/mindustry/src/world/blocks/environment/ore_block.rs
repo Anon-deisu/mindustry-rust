@@ -8,6 +8,18 @@ pub struct OreBlock {
     pub overlay: OverlayFloor,
 }
 impl OreBlock {
+    /// OreBlock(String) leaves itemDrop for the deferred content reader.
+    pub fn from_name(
+        block: &mut Block,
+        air: &ContentRef,
+        registry: &crate::content::ContentRegistry,
+    ) -> Self {
+        let overlay = OverlayFloor::new(block, air, registry);
+        block.kind = BlockKind::OreBlock;
+        block.use_color = true;
+        block.variants = 3;
+        Self { overlay }
+    }
     pub fn new(
         block: &mut Block,
         air: &ContentRef,
@@ -16,14 +28,11 @@ impl OreBlock {
         color: Color,
         registry: &crate::content::ContentRegistry,
     ) -> Self {
-        let overlay = OverlayFloor::new(block, air, registry);
-        block.kind = BlockKind::OreBlock;
+        let ore = Self::from_name(block, air, registry);
         block.item_drop = Some(item);
-        block.variants = 3;
-        block.use_color = true;
         block.localized_name = localized_name.into();
         block.map_color = color;
-        Self { overlay }
+        ore
     }
     pub fn setup(
         &mut self,

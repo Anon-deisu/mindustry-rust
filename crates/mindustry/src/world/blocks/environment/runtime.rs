@@ -157,6 +157,8 @@ pub struct EnvironmentEffect {
 }
 #[derive(Default)]
 pub struct EnvironmentRuntime {
+    /// Core.bundle.get("wallore") for deferred OreBlock.init, also used by map content.
+    pub(crate) wall_ore_suffix: Option<String>,
     pub definitions: BTreeMap<u64, Definition<EnvironmentBlock>>,
     pub recache_tiles: std::cell::RefCell<Vec<crate::TilePosition>>,
 }
@@ -370,7 +372,7 @@ impl EnvironmentRuntime {
         match &mut *definition.borrow_mut() {
             EnvironmentBlock::ColoredFloor(config) => config.editor_picked(base, tile),
             EnvironmentBlock::ColoredWall(config) => config.editor_picked(base, tile),
-            EnvironmentBlock::CharacterOverlay(config) => config.editor_picked(tile),
+            EnvironmentBlock::CharacterOverlay(config) => config.editor_picked(base, tile),
             EnvironmentBlock::RuneOverlay(config) => config.editor_picked(tile),
             _ => {}
         }
@@ -398,6 +400,8 @@ impl EnvironmentRuntime {
         };
         let block = world.resolve_block(reference);
         match &*definition.borrow() {
+            EnvironmentBlock::OverlayFloor(overlay) => overlay.draw_base(block, tile, regions, draw),
+            EnvironmentBlock::OreBlock(ore) => ore.overlay.draw_base(block, tile, regions, draw),
             EnvironmentBlock::Prop(value) => value.draw_base(block, tile, regions, draw),
             EnvironmentBlock::StaticProp(value) => value.prop.draw_base(block, tile, regions, draw),
             EnvironmentBlock::CharacterOverlay(value) => value.draw_base(tile, regions, draw),
@@ -541,6 +545,8 @@ impl EnvironmentRuntime {
     pub fn can_place_on(&self, world: &World, tile: &Tile, block: &ContentRef) -> Option<bool> {
         let definition = self.definitions.get(&block.object_id())?;
         match &*definition.borrow() {
+            EnvironmentBlock::OverlayFloor(v) => Some(v.can_place_on(world.resolve_block(&tile.block).solid)),
+            EnvironmentBlock::OreBlock(v) => Some(v.overlay.can_place_on(world.resolve_block(&tile.block).solid)),
             EnvironmentBlock::CharacterOverlay(v) => Some(
                 v.overlay
                     .can_place_on(world.resolve_block(&tile.block).solid),

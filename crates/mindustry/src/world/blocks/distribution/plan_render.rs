@@ -124,7 +124,11 @@ impl LogisticsRuntime {
             LogisticsBlock::DuctRouter(_)
             | LogisticsBlock::StackRouter(_)
             | LogisticsBlock::OverflowDuct(_) => {
-                sprite(regions, draw, &block.name, x, y, 0.0);
+                let base = match &*definition {
+                    LogisticsBlock::StackRouter(_) => super::StackRouter::base_region(block),
+                    _ => block.name.as_str().into(),
+                };
+                sprite(regions, draw, &base, x, y, 0.0);
                 sprite(
                     regions,
                     draw,

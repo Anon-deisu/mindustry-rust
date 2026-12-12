@@ -19,7 +19,7 @@ use crate::{
     game::{Rules, Team},
     graphics::draw::{DrawList, FontKind, align},
 };
-use std::{collections::BTreeMap, rc::Rc};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 
 #[derive(Clone, Copy)]
 enum RuleValue {
@@ -200,6 +200,7 @@ pub struct CustomRulesDialog {
     focused: Option<Hit>,
     search_editor: Option<TextField>,
     number_editors: BTreeMap<usize, TextField>,
+    number_change: Rc<Cell<Option<(usize, RuleValue)>>>,
     music_editors: [Option<TextField>; 2],
     field_style: TextFieldStyle,
     text_commands: Vec<TextFieldCommand>,
@@ -241,6 +242,7 @@ impl CustomRulesDialog {
             focused: None,
             search_editor: None,
             number_editors: BTreeMap::new(),
+            number_change: Rc::new(Cell::new(None)),
             music_editors: [None, None],
             field_style: TextFieldStyle::default(),
             text_commands: Vec::new(),
@@ -345,22 +347,38 @@ impl CustomRulesDialog {
             match row {
                 Row::Field(index) => {
                     let rule = &self.fields[index];
-                    let RuleKind::Number { min, max, .. } = rule.kind else {
+                    let RuleKind::Number { integer, min, max } = rule.kind else {
                         continue;
                     };
                     let bounds = self.field_bounds(bounds);
                     let editable = enabled && (rule.enabled)(rules, self.in_game);
-                    let integer = matches!((rule.get)(rules), RuleValue::Integer(_));
                     let editor = self.number_editors.entry(index).or_insert_with(|| {
                         let mut editor = TextField::new(&self.buffers[&index], metrics);
-                        editor.set_validator(Some(Rc::new(move |text| {
+                        let number = move |text: &[u16]| {
                             let text = String::from_utf16(text).unwrap();
-                            let value = if integer {
-                                crate::arc::util::strings::parse_int(&text, i32::MIN) as f32
+                            if integer {
+                                let value = crate::arc::util::strings::parse_int(&text, i32::MIN);
+                                (min..=max)
+                                    .contains(&(value as f32))
+                                    .then_some(RuleValue::Integer(value))
                             } else {
-                                crate::arc::util::strings::parse_float(&text, f32::NEG_INFINITY)
-                            };
-                            value >= min && value <= max && (integer || value >= 0.0)
+                                let value = crate::arc::util::strings::parse_float(
+                                    &text,
+                                    f32::NEG_INFINITY,
+                                );
+                                (value >= 0.0 && (min..=max).contains(&value))
+                                    .then_some(RuleValue::Number(value))
+                            }
+                        };
+                        editor.set_validator(Some(Rc::new(move |text| number(text).is_some())));
+                        // Arc Elem.newField notifies only for valid changes. A desktop
+                        // text/IME event can contain several individual changes.
+                        let pending = Rc::clone(&self.number_change);
+                        editor.set_change_listener(Some(Rc::new(move |_, text| {
+                            if let Some(value) = number(text) {
+                                pending.set(Some((index, value)));
+                            }
+                            true
                         })));
                         editor
                     });
@@ -423,8 +441,12 @@ impl CustomRulesDialog {
             metrics,
         );
         let response = field.input(event, metrics);
-        let text = response.changed.then(|| field.text().unwrap());
-        if let Some(text) = text {
+        if let Some((index, value)) = self.number_change.take() {
+            (self.fields[index].set)(rules, value);
+            self.changed = true;
+        }
+        if response.changed && !matches!(target, Hit::Field(_)) {
+            let text = field.text().unwrap();
             match target {
                 Hit::Search => {
                     self.search_text = text;
@@ -438,10 +460,6 @@ impl CustomRulesDialog {
                         .to_lowercase();
                     self.rebuild_fields(rules);
                     self.scroll = 0.0;
-                }
-                Hit::Field(index) => {
-                    self.buffers.insert(index, text);
-                    self.edit_field(index, rules);
                 }
                 Hit::Music(dark) => {
                     self.music_buffers[usize::from(dark)] = text;
@@ -594,21 +612,18 @@ impl CustomRulesDialog {
             }
             result.push(Row::Field(index));
         }
-        if self.rule_search.is_empty()
-            || bundle
-                .resolve("@rules.playerteam")
-                .to_lowercase()
-                .contains(&self.rule_search)
-        {
-            result.push(Row::ChooseTeam(false));
-        }
-        if self.rule_search.is_empty()
-            || bundle
-                .resolve("@rules.enemyteam")
-                .to_lowercase()
-                .contains(&self.rule_search)
-        {
-            result.push(Row::ChooseTeam(true));
+        // The two selectors belong to Teams even if no team-specific rule
+        // matches the search. They precede all six collapsible groups.
+        for (wave, label) in [(false, "@rules.playerteam"), (true, "@rules.enemyteam")] {
+            if !bundle.resolve(label).to_lowercase().contains(&self.rule_search) {
+                continue;
+            }
+            if last_category != "teams" {
+                result.push(Row::Heading("teams"));
+                last_category = "teams";
+            }
+            let first_team = result.iter().position(|row| matches!(row, Row::Team(_)));
+            result.insert(first_team.unwrap_or(result.len()), Row::ChooseTeam(wave));
         }
         for child in [
             RulesChild::Loadout,
@@ -705,6 +720,14 @@ impl CustomRulesDialog {
             })
             .collect()
     }
+    fn clamp_scroll(&mut self, bundle: &Bundle) {
+        let height = self
+            .rows(bundle)
+            .iter()
+            .map(|row| self.row_height(row))
+            .sum::<f32>();
+        self.scroll = self.scroll.clamp(0.0, (height - self.pane().height).max(0.0));
+    }
     fn field_bounds(&self, row: Bounds) -> Bounds {
         Bounds::new(
             row.x + 450.0 * self.scale,
@@ -771,6 +794,14 @@ impl CustomRulesDialog {
     fn reset(&self) -> Bounds {
         self.edit_option(2)
     }
+    fn edit_back(&self) -> Bounds {
+        Bounds::new(
+            self.width / 2.0 - 105.0 * self.scale,
+            self.reset().y - 74.0 * self.scale,
+            210.0 * self.scale,
+            64.0 * self.scale,
+        )
+    }
     fn edit_option(&self, index: usize) -> Bounds {
         Bounds::new(
             self.width / 2.0 - 140.0 * self.scale,
@@ -789,10 +820,10 @@ impl CustomRulesDialog {
         self.edit_shown = false;
     }
     fn hit(&self, rules: &Rules, bundle: &Bundle) -> Option<Hit> {
-        if self.back().contains(self.pointer[0], self.pointer[1]) {
-            return Some(Hit::Back);
-        }
         if self.edit_shown {
+            if self.edit_back().contains(self.pointer[0], self.pointer[1]) {
+                return Some(Hit::Back);
+            }
             if self
                 .edit_option(0)
                 .contains(self.pointer[0], self.pointer[1])
@@ -810,6 +841,9 @@ impl CustomRulesDialog {
                 .reset()
                 .contains(self.pointer[0], self.pointer[1])
                 .then_some(Hit::Reset);
+        }
+        if self.back().contains(self.pointer[0], self.pointer[1]) {
+            return Some(Hit::Back);
         }
         if self.edit().contains(self.pointer[0], self.pointer[1]) {
             return Some(Hit::Edit);
@@ -898,24 +932,6 @@ impl CustomRulesDialog {
             }
         }
         None
-    }
-    fn edit_field(&mut self, index: usize, rules: &mut Rules) {
-        let field = &self.fields[index];
-        let text = &self.buffers[&index];
-        let RuleKind::Number { integer, .. } = field.kind else {
-            unreachable!()
-        };
-        // Strings.parseInt/parseFloat sentinel values are part of source field callbacks.
-        let value = if integer {
-            RuleValue::Integer(crate::arc::util::strings::parse_int(text, i32::MIN))
-        } else {
-            RuleValue::Number(crate::arc::util::strings::parse_float(
-                text,
-                f32::NEG_INFINITY,
-            ))
-        };
-        (field.set)(rules, value);
-        self.changed = true;
     }
     pub fn input_with_reset(
         &mut self,
@@ -1012,7 +1028,8 @@ impl CustomRulesDialog {
                         Some(Hit::Planet(id)) => self.planet_choice = Some(id),
                         Some(Hit::Reset) => return true,
                         Some(Hit::Team(team)) => {
-                            self.team_shown[team as usize] = !self.team_shown[team as usize]
+                            self.team_shown[team as usize] = !self.team_shown[team as usize];
+                            self.clamp_scroll(bundle);
                         }
                         Some(Hit::DefaultTeam(team)) => {
                             rules.default_team = team;
@@ -1036,13 +1053,10 @@ impl CustomRulesDialog {
                 }
             }
             UiInput::Scroll { amount } => {
-                let height = self
-                    .rows(bundle)
-                    .iter()
-                    .map(|row| self.row_height(row))
-                    .sum::<f32>();
-                self.scroll = (self.scroll + amount * 40.0 * self.scale)
-                    .clamp(0.0, (height - self.pane().height).max(0.0));
+                if !self.edit_shown {
+                    self.scroll += amount * 40.0 * self.scale;
+                    self.clamp_scroll(bundle);
+                }
             }
             UiInput::Text(_) | UiInput::KeyBackspace => {}
         }
@@ -1575,6 +1589,15 @@ impl CustomRulesDialog {
         if self.edit_shown {
             list.color = rgba(0x000000e6);
             list.rect(0.0, 0.0, self.width, self.height);
+            list.color = crate::graphics::Pal::ACCENT;
+            list.text(
+                bundle.resolve("@edit.menu"),
+                [self.width / 2.0, self.edit_option(0).y + 92.0 * self.scale],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
             for (index, label) in ["@copy.clipboard", "@load.clipboard", "@settings.reset"]
                 .into_iter()
                 .enumerate()
@@ -1599,6 +1622,37 @@ impl CustomRulesDialog {
                     FontKind::Default,
                 );
             }
+            let back = self.edit_back();
+            let over = back.contains(self.pointer[0], self.pointer[1]);
+            let state = if over && self.pressed == Some(Hit::Back) {
+                "down"
+            } else if over {
+                "over"
+            } else {
+                "up"
+            };
+            styles
+                .get("defaultt")
+                .drawable(state)
+                .unwrap()
+                .draw(list, back, self.scale, 1.0);
+            let text = bundle.resolve("@back");
+            let center = [self.width / 2.0, back.y + back.height / 2.0];
+            let text_width = metrics.width(text, FontKind::Default, self.scale);
+            list.color = WHITE;
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code("left").unwrap(),
+                [center[0] - text_width / 2.0 - 2.0 * self.scale, center[1]],
+            );
+            list.text(
+                text,
+                [center[0] + 18.0 * self.scale, center[1]],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
         }
         list.reset();
     }

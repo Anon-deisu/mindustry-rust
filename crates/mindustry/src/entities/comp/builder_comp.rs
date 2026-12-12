@@ -120,30 +120,112 @@ impl Unit {
     pub fn should_skip_build(
         &self,
         plan: &BuildPlan,
-        core: Option<crate::EntityId>,
+        inventory: Option<&crate::world::modules::ItemModule>,
         world: &World,
         rules: &Rules,
     ) -> bool {
         if rules.is_infinite_resources(self.team)
             || plan.breaking
-            || core.is_none()
+            || inventory.is_none()
             || plan.is_rotation(self.team, world)
             || plan.is_derelict_repair(world, rules)
         {
             return false;
         }
-        let items = world.buildings[&core.unwrap()].items.as_ref().unwrap();
+        let items = inventory.unwrap();
         let block = world.resolve_block(plan.block.as_ref().unwrap());
-        plan.stuck && !items.has_stacks(&block.requirements, 1.0)
-            || block.requirements.iter().any(|stack| {
-                let stack = stack.borrow();
-                !items.has_amount(stack.item.as_ref().unwrap(), stack.amount.min(15))
-                    && (stack.amount as f32 * rules.build_cost_multiplier + 0.5).floor() > 0.0
-            })
+        plan.stuck && block.requirements.iter().any(|stack| {
+            let stack = stack.borrow();
+            !items.has_amount(stack.item.as_ref().unwrap(), stack.amount)
+        }) || block.requirements.iter().any(|stack| {
+            let stack = stack.borrow();
+            !items.has_amount(stack.item.as_ref().unwrap(), stack.amount.min(15))
+                && crate::arc::math::Mathf::round(stack.amount as f32 * rules.build_cost_multiplier) > 0
+        })
     }
 }
 
 impl Unit {
+    fn construct_actor(&self) -> crate::world::blocks::construct_block::ConstructActor {
+        crate::world::blocks::construct_block::ConstructActor {
+            id: self.id,
+            unit: self.unit_ref(),
+            team: self.team,
+            is_player: self.is_player(),
+        }
+    }
+
+    /// Call.beginPlace / Call.beginBreak. Read the arguments before callbacks,
+    /// then run the authoritative body before writing the generated packet.
+    fn begin_build_plan(
+        &mut self,
+        plan: std::cell::RefMut<'_, BuildPlan>,
+        world: &mut World,
+        units: &mut crate::entities::UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        use crate::{
+            entities::UnitCombatAccess,
+            io::{player_serialization, type_io::{self, Object}},
+            net::{rpc::RpcPacket, rpc_schema::RpcId},
+            world::build::Build,
+        };
+        let team = self.team;
+        let (x, y, rotation) = (plan.x, plan.y, plan.rotation);
+        let block = (!plan.breaking).then(|| plan.block.as_ref().unwrap().clone());
+        let config = if block.as_ref().is_some_and(|b| world.resolve_block(b).instant_build) {
+            plan.config.clone()
+        } else {
+            None
+        };
+        drop(plan);
+        let rpc = if block.is_some() { RpcId::BeginPlace } else { RpcId::BeginBreak };
+        if frame.services.net.invokes_locally(rpc) {
+            let actor = Some(self.construct_actor());
+            let mut access = UnitCombatAccess::new(units);
+            if let Some(result) = &block {
+                Build::begin_place(
+                    world, &mut access, actor, result.clone(), team, x, y, rotation,
+                    config.clone(), combat, frame, Some(self),
+                )?;
+            } else {
+                Build::begin_break(
+                    world, &mut access, actor, team, x, y, combat, frame, Some(self),
+                )?;
+            }
+        }
+        if frame.services.net.transmits(rpc) {
+            let packet = RpcPacket::new(rpc, |output| {
+                player_serialization::write_unit_reference_with_detached(
+                    output, Some(&self.reference), world, units, frame.services.player_units,
+                    Some(&*self),
+                )?;
+                if let Some(result) = &block {
+                    output.write_i16(result.id())?;
+                }
+                output.write_u8(team)?;
+                output.write_i32(x)?;
+                output.write_i32(y)?;
+                if block.is_some() {
+                    output.write_i32(rotation)?;
+                    type_io::write_object(
+                        output,
+                        config.as_deref().unwrap_or(&Object::Null),
+                        &|reference| {
+                            world.resolve_building_ref_with_detached(
+                                units, reference, &[], &[&*self], &[],
+                            ).tile
+                        },
+                    )?;
+                }
+                Ok(())
+            })?;
+            frame.services.net.send_rpc(&packet)?;
+        }
+        Ok(())
+    }
+
     /// Runs BuilderComp at its generated component-order position, just after velocity.
     pub fn update_build_logic(
         &mut self,
@@ -159,8 +241,8 @@ impl Unit {
             arc::math::Mathf,
             world::{
                 blocks::{
-                    construct_block::{ConstructActor, ConstructRuntime},
-                    distribution::runtime::LogisticsState,
+                    construct_block::ConstructRuntime,
+                    storage::core_lifecycle::core_state_in_world,
                 },
                 build::Build,
             },
@@ -206,23 +288,16 @@ impl Unit {
         self.build_counter = self.build_counter.min(10.0);
         let instant = frame.state.rules.borrow().instant_build && frame.state.rules.borrow().infinite_resources;
         let max_per_frame = if instant { self.plans.len() } else { 10 };
-        let core = frame
-            .state
-            .teams
-            .get(self.team)
-            .and_then(|data| data.core())
-            .map(|reference| {
-                world.resolve_building_ref_with_detached(units, reference, &[], &[self], &[])
-            })
-            .map(|build| build.id);
+        // BuilderComp keeps the same CoreBuild across all attempts in this update.
+        let core = frame.state.teams.cores(self.team).first().cloned();
         if core.is_none() && !infinite {
             return Ok(());
         }
-        let actor = ConstructActor {
-            id: self.id,
-            unit: self.unit_ref(),
-            team: self.team,
-            is_player: self.is_player(),
+        let core_items = |world: &World, units: &crate::entities::UnitWorld| {
+            core.as_ref().map(|reference| {
+                world.resolve_building_ref(units, reference, None)
+                    .items.as_ref().unwrap().share()
+            })
         };
         let mut count = 0;
         while (self.build_counter >= 1.0 || instant)
@@ -237,6 +312,7 @@ impl Unit {
             );
             count += 1;
             self.build_counter -= 1.0;
+            let items = core_items(world, units);
             if self.plans.len() > 1 {
                 let size = self.plans.len();
                 let mut best_dst = f32::MAX;
@@ -247,7 +323,9 @@ impl Unit {
                     let distance =
                         Mathf::dst2(plan.draw_x(world), plan.draw_y(world), self.x, self.y);
                     let within = distance <= range * range;
-                    if within && !self.should_skip_build(&plan, core, world, &frame.state.rules.borrow()) {
+                    if within && !self.should_skip_build(
+                        &plan, items.as_ref(), world, &frame.state.rules.borrow(),
+                    ) {
                         found = true;
                         break;
                     } else if within && distance < best_dst {
@@ -271,15 +349,18 @@ impl Unit {
             self.last_active_plan = Some(current_handle.clone());
             let mut current = current_handle.borrow_mut();
             let tile = world.tile(current.x, current.y).unwrap();
+            let tile_ref = tile.object_ref();
+            let tile_block = world.resolve_block(&tile.block);
+            let (tx, ty) = (tile.drawx(tile_block), tile.drawy(tile_block));
             self.build_alpha = 1.0;
             if current.breaking {
-                self.last_build_size = world.resolve_block(&tile.block).size;
+                self.last_build_size = tile_block.size;
             }
-            if !self.within(tile.worldx(), tile.worldy(), range) {
+            if !self.within(tx, ty, range) {
                 continue;
             }
             if !headless {
-                frame.services.sound_loop_at("loopBuild", tile.worldx(), tile.worldy(), 1.3, 1.0);
+                frame.services.sound_loop_at("loopBuild", tx, ty, 1.3, 1.0);
             }
             let allow = current.block.as_ref().is_some_and(|reference| {
                 let block = world.resolve_block(reference);
@@ -316,7 +397,7 @@ impl Unit {
                 if (building.team != self.team && building.team != 0)
                     || (!current.breaking
                         && (current.block.as_ref() != Some(target)
-                            || building.tile_ref() != &tile.object_ref()))
+                            || building.tile_ref() != &tile_ref))
                 {
                     self.plans.pop_front();
                     continue;
@@ -362,47 +443,17 @@ impl Unit {
                         || derelict
                         || block.requirements.iter().all(|stack| {
                             let stack = stack.borrow();
-                            world.buildings[&core.unwrap()]
-                                .items
-                                .as_ref()
-                                .unwrap()
-                                .has_amount(
-                                    stack.item.as_ref().unwrap(),
-                                    Mathf::round(
-                                        stack.amount as f32
-                                            * frame.state.rules.borrow().build_cost_multiplier,
-                                    )
-                                    .min(1),
+                            items.as_ref().unwrap().has_amount(
+                                stack.item.as_ref().unwrap(),
+                                Mathf::round(
+                                    stack.amount as f32
+                                        * frame.state.rules.borrow().build_cost_multiplier,
                                 )
+                                .min(1),
+                            )
                         });
                     if has_all {
-                        let instant_block = block.instant_build;
-                        let (x, y, rotation, result, config) = (
-                            current.x,
-                            current.y,
-                            current.rotation,
-                            current.block.as_ref().unwrap().clone(),
-                            if instant_block {
-                                current.config.clone()
-                            } else {
-                                None
-                            },
-                        );
-                        drop(current);
-                        Build::begin_place(
-                            world,
-                            &mut crate::entities::UnitCombatAccess::new(units),
-                            Some(actor.clone()),
-                            result,
-                            self.team,
-                            x,
-                            y,
-                            rotation,
-                            config,
-                            combat,
-                            frame,
-                            Some(self),
-                        )?;
+                        self.begin_build_plan(current, world, units, combat, frame)?;
                         current = current_handle.borrow_mut();
                         if !network_client
                             && world
@@ -436,51 +487,39 @@ impl Unit {
                     current.y,
                 )
             {
-                let (x, y) = (current.x, current.y);
-                drop(current);
-                Build::begin_break(
-                    world,
-                    &mut crate::entities::UnitCombatAccess::new(units),
-                    Some(actor.clone()),
-                    self.team,
-                    x,
-                    y,
-                    combat,
-                    frame,
-                    Some(self),
-                )?;
+                self.begin_build_plan(current, world, units, combat, frame)?;
                 current = current_handle.borrow_mut();
             } else {
                 self.plans.pop_front();
                 continue;
             }
-            let Some(id) = world
-                .build(current.x, current.y)
-                .map(|build| build.id)
-                .filter(|id| world.construction.states.contains_key(id))
+            if !current.initialized && world.resolve_tile(&tile_ref).build_id()
+                .is_some_and(|id| world.construction.states.contains_key(&id))
+            {
+                let mut event = crate::game::event_type::BuildSelectEvent::new(
+                    tile_ref.clone(), self.team, self.unit_ref(), current.breaking,
+                );
+                drop(current);
+                frame.fire_event(world, units, combat, &mut event, Some(self), None)?;
+                current = current_handle.borrow_mut();
+                current.initialized = true;
+            }
+            // Selection listeners can change the construction on this very tile.
+            let Some(target) = world.tile_build_ref(&tile_ref)
+                .filter(|reference| world.construction.states.contains_key(&reference.id()))
             else {
                 continue;
             };
-            if !current.initialized {
-                self.builder_events.push(BuilderEvent::Selected {
-                    tile: world.buildings[&id].tile,
-                    team: self.team,
-                    unit: self.id,
-                    breaking: current.breaking,
-                });
-                current.initialized = true;
-            }
+            let id = target.id();
             let build_cost = world.construction.states[&id].build_cost;
             let bs = 1.0 / build_cost
                 * units.resolve_unit_type(self.type_ref()).build_speed
                 * self.build_speed_multiplier
                 * frame.state.rules.borrow().build_speed(self.team);
-            let finished = if current.breaking {
-                let capacity = core.map_or(0, |id| {
-                    match &world.logistics.states[&world.buildings[&id].tile] {
-                        LogisticsState::Core(core) => core.storage_capacity,
-                        _ => unreachable!("Team core points at a CoreBuild"),
-                    }
+            let mut inventory = core_items(world, units);
+            if current.breaking {
+                let capacity = core.as_ref().map_or(0, |reference| {
+                    core_state_in_world(world, units, reference).storage_capacity
                 });
                 let unlocked: Vec<_> = world
                     .items
@@ -494,11 +533,11 @@ impl Unit {
                     })
                     .collect();
                 drop(current);
-                let finished = ConstructRuntime::deconstruct(
+                ConstructRuntime::deconstruct(
                     world,
                     id,
-                    actor.clone(),
-                    core,
+                    self.construct_actor(),
+                    inventory.as_mut(),
                     capacity,
                     bs,
                     &unlocked,
@@ -508,31 +547,16 @@ impl Unit {
                     Some(self),
                 )?;
                 current = current_handle.borrow_mut();
-                finished
             } else if allow {
-                let reference = current.block.as_ref().unwrap();
-                let block = world.resolve_block(reference);
-                let placed = frame
-                    .state
-                    .teams
-                    .get(self.team)
-                    .map_or(0, |data| data.get_count(reference));
-                let over = block.is_over_placement_limit(
-                    self.team,
-                    &frame.state.rules.borrow(),
-                    frame.state.is_campaign(),
-                    placed,
-                );
                 let config = current.config.clone();
                 drop(current);
-                let finished = ConstructRuntime::construct(
+                ConstructRuntime::construct(
                     world,
                     id,
-                    actor.clone(),
-                    core,
+                    self.construct_actor(),
+                    inventory.as_mut(),
                     bs,
                     config,
-                    over,
                     network_client,
                     combat,
                     &mut crate::entities::UnitCombatAccess::new(units),
@@ -540,14 +564,11 @@ impl Unit {
                     Some(self),
                 )?;
                 current = current_handle.borrow_mut();
-                finished
-            } else {
-                false
-            };
-            let progress = if finished && !network_client {
-                if current.breaking { 0.0 } else { 1.0 }
-            } else {
-                world.construction.states[&id].progress
+            }
+            // Finish may replace the building before the plan reads entity.progress.
+            let progress = match world.building_owned_state(&target) {
+                Some(owned) => owned.construction.as_deref().unwrap().progress,
+                None => world.construction.states[&target.id()].progress,
             };
             current.stuck = Mathf::equal(current.progress, progress);
             current.progress = progress;

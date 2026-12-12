@@ -522,6 +522,19 @@ impl InputHandler {
         rotation: i32,
         ignore_units: bool,
     ) -> bool {
+        self.valid_place_ignoring(context, player, x, y, id, rotation, None, ignore_units)
+    }
+    pub fn valid_place_ignoring(
+        &self,
+        context: &BuildContext<'_>,
+        player: &Player,
+        x: i32,
+        y: i32,
+        id: &ContentRef,
+        rotation: i32,
+        ignore: Option<&BuildPlanRef>,
+        ignore_units: bool,
+    ) -> bool {
         let valid = if ignore_units {
             Build::valid_place_ignore_units(context, id, player.team, x, y, rotation, true, true)
         } else {
@@ -535,14 +548,16 @@ impl InputHandler {
         if let Some(unit) = player.unit(context.world, context.units) {
             if player.is_builder(context.world, context.units) {
                 for plan in &unit.plans {
-                    let plan = plan.borrow();
-                    if plan.breaking {
+                    if ignore.is_some_and(|other| plan.ptr_eq(other)) {
                         continue;
                     }
-                    let replace = block.can_replace(context.world.resolve_block(plan.block.as_ref().unwrap()))
-                        && plan.x == x
-                        && plan.y == y;
-                    if !replace && plan.bounds(context.world).overlaps(bounds) {
+                    let plan = plan.borrow();
+                    if plan.breaking || !plan.bounds(context.world).overlaps(bounds) {
+                        continue;
+                    }
+                    if plan.x != x || plan.y != y || !Build::can_replace(
+                        context.world, block, context.world.resolve_block(plan.block.as_ref().unwrap()),
+                    ) {
                         return false;
                     }
                 }
@@ -673,7 +688,7 @@ impl InputHandler {
             units,
             environment,
             Self::MAX_LENGTH,
-        )
+        ).0
     }
     pub fn remove_selection_with_max(
         &mut self,
@@ -686,7 +701,7 @@ impl InputHandler {
         units: &mut UnitWorld,
         environment: &BuildEnvironment<'_>,
         max_length: i32,
-    ) -> usize {
+    ) -> (usize, Vec<i32>) {
         let area = Placement::normalize_area(x, y, x2, y2, self.rotation, false, max_length);
         let mut found = HashSet::new();
         let mut count = 0;
@@ -726,7 +741,23 @@ impl InputHandler {
                 });
             });
         }
-        count
+        // Team rebuild markers use the same removal bounds as queued placements.
+        // The desktop release dispatches deletePlans after dropping the query view.
+        let mut removed = Vec::new();
+        if let Some(team) = environment.state.teams.get(player.team) {
+            team.plans.borrow_mut().retain(|reference| {
+                let mut plan = reference.borrow_mut();
+                let (x, y) = (plan.x as i32, plan.y as i32);
+                if Build::bounds(world.resolve_block(&plan.block), x, y).overlaps(bounds) {
+                    plan.removed = true;
+                    removed.push(crate::arc::math::Point2::pack(x, y));
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        (count, removed)
     }
     pub fn update_line(
         &mut self,

@@ -1,3 +1,4 @@
+// Source: core/src/mindustry/world/blocks/units/UnitCargoLoader.java (setBars)
 // Source: core/src/mindustry/world/blocks/units/UnitFactory.java (setBars)
 // Source: core/src/mindustry/world/blocks/units/Reconstructor.java (setBars)
 // Source: core/src/mindustry/world/blocks/units/UnitAssembler.java (setBars)
@@ -10,7 +11,7 @@ use crate::{
     ui::{Bundle, bar::Bar, fonts::{ContentIcons, icon_code}},
     world::{Building, blocks::{
         payloads::{PayloadDefinition, PayloadState},
-        units::{UnitDefinition, UnitState},
+        units::{CargoDefinition, UnitDefinition, UnitState},
     }},
 };
 use super::{BarKind, put, put_liquid};
@@ -22,6 +23,12 @@ pub(super) enum UnitBarKind {
 }
 
 pub(super) fn append(kinds: &mut Vec<(String, BarKind)>, world: &World, building: &Building) {
+    if let Some(handle) = world.cargo.definitions.get(&building.block.object_id()) {
+        if matches!(&*handle.borrow(), CargoDefinition::Loader(_)) {
+            put(kinds, "units".into(), BarKind::CargoUnits);
+        }
+        return;
+    }
     let Some(handle) = world.payloads.definitions.get(&building.block.object_id()) else {
         return;
     };
@@ -92,16 +99,36 @@ pub(super) fn sample(
             let unit = units.resolve_unit_type(&output);
             let count = units.count_type(building.team, unit.id());
             let cap = units.unit_payload_cap(game, building.team);
-            let cap_text = if !unit.use_unit_cap || cap >= i32::MAX - 1 {
-                "\u{221e}".to_owned()
-            } else {
-                cap.to_string()
-            };
-            Bar::new(
-                bundle.format("bar.unitcap", &[icons.unicode_str(&unit.name), &count.to_string(), &cap_text]),
-                Pal::POWER,
-                if unit.use_unit_cap { count as f32 / cap as f32 } else { 1.0 },
-            )
+            let fraction = if unit.use_unit_cap { count as f32 / cap as f32 } else { 1.0 };
+            unit_bar(unit, count, cap, fraction, icons, bundle)
         }
     }
+}
+
+pub(super) fn cargo_bar(
+    world: &World, units: &UnitWorld, game: &GameState, icons: &ContentIcons,
+    building: &Building, bundle: &Bundle,
+) -> Bar {
+    let definition = world.cargo.definitions[&building.block.object_id()].borrow();
+    let CargoDefinition::Loader(config) = &*definition else { unreachable!() };
+    let unit = units.resolve_unit_type(&config.unit_type);
+    let count = units.count_type(building.team, unit.id());
+    unit_bar(unit, count, units.unit_payload_cap(game, building.team),
+        config.unit_cap_fraction(units, game, building.team), icons, bundle)
+}
+
+fn unit_bar(
+    unit: &crate::type_::UnitType, count: usize, cap: i32, fraction: f32,
+    icons: &ContentIcons, bundle: &Bundle,
+) -> Bar {
+    let cap_text = if !unit.use_unit_cap || cap >= i32::MAX - 1 {
+        "\u{221e}".to_owned()
+    } else {
+        cap.to_string()
+    };
+    Bar::new(
+        bundle.format("bar.unitcap", &[icons.unicode_str(&unit.name), &count.to_string(), &cap_text]),
+        Pal::POWER,
+        fraction,
+    )
 }

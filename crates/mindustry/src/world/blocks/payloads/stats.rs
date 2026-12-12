@@ -62,16 +62,16 @@ impl PayloadRuntime {
                 );
                 stats.add_percent(Stat::BUILD_SPEED, config.producer.build_speed);
             }
-            PayloadDefinition::Loader(config)
-                if config.load_power_dynamic && config.base_power_use != 0.0 =>
-            {
+            _ => {}
+        }
+        if let Some(loader) = definition.as_loader() {
+            if loader.dynamic_power_active && loader.displayed_power_usage != 0.0 {
                 stats.add_number(
                     Stat::POWER_USE,
-                    config.base_power_use * 60.0,
+                    loader.displayed_power_usage * 60.0,
                     StatUnit::POWER_SECOND,
-                )
+                );
             }
-            _ => {}
         }
         Some(stats.clone())
     }

@@ -47,12 +47,28 @@ pub(crate) fn resolve_class(
     };
     match simple {
         "Block" => Ok(BlockClass::Block),
+        "Floor" => Ok(BlockClass::Floor),
+        "OverlayFloor" => Ok(BlockClass::OverlayFloor),
+        "OreBlock" => Ok(BlockClass::OreBlock),
+        "Prop" => Ok(BlockClass::Prop),
+        "StaticProp" => Ok(BlockClass::StaticProp),
+        "StaticWall" => Ok(BlockClass::StaticWall),
         "GenericCrafter" => Ok(BlockClass::GenericCrafter),
         "AttributeCrafter" => Ok(BlockClass::AttributeCrafter),
         "HeatCrafter" => Ok(BlockClass::HeatCrafter),
+        "HeatProducer" => Ok(BlockClass::HeatProducer),
+        "HeatConductor" => Ok(BlockClass::HeatConductor),
+        "Separator" => Ok(BlockClass::Separator),
+        "WallCrafter" => Ok(BlockClass::WallCrafter),
         "StorageBlock" => Ok(BlockClass::StorageBlock),
         "Unloader" => Ok(BlockClass::Unloader),
         "DirectionalUnloader" => Ok(BlockClass::DirectionalUnloader),
+        "MemoryBlock" => Ok(BlockClass::MemoryBlock),
+        "SwitchBlock" => Ok(BlockClass::SwitchBlock),
+        "MessageBlock" => Ok(BlockClass::MessageBlock),
+        "LogicDisplay" => Ok(BlockClass::LogicDisplay),
+        "CanvasBlock" => Ok(BlockClass::CanvasBlock),
+        "TileableLogicDisplay" => Ok(BlockClass::TileableLogicDisplay),
         "Drill" => Ok(BlockClass::Drill),
         "BurstDrill" => Ok(BlockClass::BurstDrill),
         "BeamDrill" => Ok(BlockClass::BeamDrill),
@@ -64,6 +80,8 @@ pub(crate) fn resolve_class(
         "OverflowDuct" => Ok(BlockClass::OverflowDuct),
         "Sorter" => Ok(BlockClass::Sorter),
         "OverflowGate" => Ok(BlockClass::OverflowGate),
+        "StackConveyor" => Ok(BlockClass::StackConveyor),
+        "StackRouter" => Ok(BlockClass::StackRouter),
         "Conveyor" => Ok(BlockClass::Conveyor),
         "ArmoredConveyor" => Ok(BlockClass::ArmoredConveyor),
         "Pump" => Ok(BlockClass::Pump),
@@ -73,6 +91,15 @@ pub(crate) fn resolve_class(
         "Conduit" => Ok(BlockClass::Conduit),
         "ArmoredConduit" => Ok(BlockClass::ArmoredConduit),
         "LiquidRouter" => Ok(BlockClass::LiquidRouter),
+        "Incinerator" => Ok(BlockClass::Incinerator),
+        "ItemIncinerator" => Ok(BlockClass::ItemIncinerator),
+        "PayloadConveyor" => Ok(BlockClass::PayloadConveyor),
+        "PayloadRouter" => Ok(BlockClass::PayloadRouter),
+        "PayloadLoader" => Ok(BlockClass::PayloadLoader),
+        "PayloadUnloader" => Ok(BlockClass::PayloadUnloader),
+        "PayloadDeconstructor" => Ok(BlockClass::PayloadDeconstructor),
+        "PayloadSource" => Ok(BlockClass::PayloadSource),
+        "PayloadVoid" => Ok(BlockClass::PayloadVoid),
         "ItemSource" => Ok(BlockClass::ItemSource),
         "LiquidSource" => Ok(BlockClass::LiquidSource),
         "ItemVoid" => Ok(BlockClass::ItemVoid),
@@ -83,9 +110,14 @@ pub(crate) fn resolve_class(
         "DuctBridge" => Ok(BlockClass::DuctBridge),
         "DirectionLiquidBridge" => Ok(BlockClass::DirectionLiquidBridge),
         "LiquidJunction" => Ok(BlockClass::LiquidJunction),
+        "PowerSource" => Ok(BlockClass::PowerSource),
+        "PowerVoid" => Ok(BlockClass::PowerVoid),
+        "PowerDistributor" => Ok(BlockClass::PowerDistributor),
         "PowerNode" => Ok(BlockClass::PowerNode),
         "Battery" => Ok(BlockClass::Battery),
         "SolarGenerator" => Ok(BlockClass::SolarGenerator),
+        "ThermalGenerator" => Ok(BlockClass::ThermalGenerator),
+        "ConsumeGenerator" => Ok(BlockClass::ConsumeGenerator),
         "LongPowerNode" => Ok(BlockClass::LongPowerNode),
         "HeaterGenerator" => Ok(BlockClass::HeaterGenerator),
         "LaunchPad" => Ok(BlockClass::LaunchPad),
@@ -98,12 +130,45 @@ pub(crate) fn resolve_class(
 }
 
 /// Move constructor output into the one canonical base/subclass owner pair.
-pub(crate) fn install(world: &mut World, class: BlockClass, id: ContentId, name: &str) -> ContentRef {
+pub(crate) fn install(
+    world: &mut World,
+    class: BlockClass,
+    id: ContentId,
+    name: &str,
+    registry: &crate::content::ContentRegistry,
+) -> ContentRef {
+    if matches!(class, BlockClass::Prop | BlockClass::StaticProp | BlockClass::StaticWall) {
+        return super::prop_content::construct(world, class, id, name);
+    }
+    if matches!(class, BlockClass::Floor | BlockClass::OverlayFloor | BlockClass::OreBlock) {
+        return super::floor_content::construct(world, class, id, name, registry);
+    }
     if matches!(class, BlockClass::Drill | BlockClass::BurstDrill | BlockClass::BeamDrill) {
         return super::drill_content::construct(world, class, id, name);
     }
+    if matches!(class, BlockClass::Incinerator | BlockClass::ItemIncinerator) {
+        return super::incinerator_content::construct(world, class, id, name);
+    }
+    if matches!(class, BlockClass::MemoryBlock | BlockClass::SwitchBlock
+        | BlockClass::MessageBlock | BlockClass::LogicDisplay
+        | BlockClass::CanvasBlock | BlockClass::TileableLogicDisplay)
+    {
+        return super::logic_content::construct(world, class, id, name);
+    }
     if matches!(class, BlockClass::GenericCrafter | BlockClass::AttributeCrafter | BlockClass::HeatCrafter) {
         return super::crafter_content::construct(world, class, id, name);
+    }
+    if matches!(class, BlockClass::HeatProducer | BlockClass::HeatConductor) {
+        return super::heat_content::construct(world, class, id, name);
+    }
+    if matches!(class, BlockClass::Separator | BlockClass::WallCrafter) {
+        return super::separator_content::construct(world, class, id, name);
+    }
+    if matches!(class, BlockClass::PayloadConveyor | BlockClass::PayloadRouter
+        | BlockClass::PayloadLoader | BlockClass::PayloadUnloader | BlockClass::PayloadDeconstructor
+        | BlockClass::PayloadSource | BlockClass::PayloadVoid)
+    {
+        return super::payload_content::construct(world, class, id, name);
     }
     if matches!(class, BlockClass::Pump | BlockClass::SolidPump | BlockClass::Fracker) {
         return super::pump_content::construct(world, class, id, name);

@@ -29,6 +29,10 @@ pub struct PayloadLoader {
     pub max_power_consumption: f32,
     pub load_power_dynamic: bool,
     pub base_power_use: f32,
+    // loadPowerDynamic controls init only. A later field patch does not
+    // replace the installed consumer or change its displayedPowerUsage.
+    pub(crate) dynamic_power_active: bool,
+    pub(crate) displayed_power_usage: f32,
 }
 impl PayloadLoader {
     pub fn new(block: &mut Block) -> Self {
@@ -55,6 +59,8 @@ impl PayloadLoader {
             max_power_consumption: 40.0,
             load_power_dynamic: true,
             base_power_use: 0.0,
+            dynamic_power_active: false,
+            displayed_power_usage: 0.0,
         }
     }
     /// Dynamic requestedPower is dispatched through power_usage; inherited
@@ -67,6 +73,8 @@ impl PayloadLoader {
                 .map_or(0.0, |consumer| consumer.power().usage);
             let power = ConsumePower::new(0.0, 0.0, false);
             block.add_consumer(Consumer::Power(power));
+            self.dynamic_power_active = true;
+            self.displayed_power_usage = self.base_power_use;
         }
     }
     pub fn outputs_items(&self) -> bool {

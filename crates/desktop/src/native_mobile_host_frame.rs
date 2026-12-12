@@ -263,7 +263,10 @@ impl Application {
         self.camera.x = position.x;
         self.camera.y = position.y;
         if zoom != 0.0 {
-            self.camera.zoom(zoom);
+            let bounds = crate::Camera::scale_bounds(
+                &self.ui.settings.settings, self.ui_scale, &self.input_controller.handler().cutscene,
+            );
+            self.camera.zoom(zoom, bounds);
         }
         let config_actions = self
             .ui

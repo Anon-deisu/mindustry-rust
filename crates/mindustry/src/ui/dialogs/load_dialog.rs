@@ -194,7 +194,9 @@ impl LoadDialog {
             *value = field.text().unwrap();
             if self.popup.is_none() {
                 self.search_source = self.search_string.clone();
-                self.scroll = 0.0;
+                if self.kind == SaveDialogKind::Save {
+                    self.scroll = 0.0;
+                }
             }
         }
         for command in response.commands {
@@ -397,13 +399,17 @@ impl LoadDialog {
         if self.search().contains(self.pointer[0], self.pointer[1]) {
             return Some(Hit::Search);
         }
-        for (index, (mode, _)) in self.modes().into_iter().enumerate() {
-            if self
-                .mode_button(index)
-                .contains(self.pointer[0], self.pointer[1])
-            {
-                return Some(Hit::Mode(mode));
-            }
+        let modes = self.modes();
+        let mut hits = (0..modes.len()).filter(|&index| {
+            self.mode_button(index).contains(self.pointer[0], self.pointer[1])
+        });
+        // Arc Group.hit checks the last drawn child first where mode buttons overlap.
+        let mode_index = match self.kind {
+            SaveDialogKind::Load => hits.next_back(),
+            SaveDialogKind::Save => hits.next(),
+        };
+        if let Some(index) = mode_index {
+            return Some(Hit::Mode(modes[index].0));
         }
         if self.pane().contains(self.pointer[0], self.pointer[1]) {
             let slots = self.visible_slots(saves, settings);
@@ -571,7 +577,9 @@ impl LoadDialog {
                             } else {
                                 self.hidden.push(mode);
                             }
-                            self.scroll = 0.0;
+                            if self.kind == SaveDialogKind::Save {
+                                self.scroll = 0.0;
+                            }
                         }
                         Some(Hit::Autosave(id)) => {
                             let slot = saves.slot(id);

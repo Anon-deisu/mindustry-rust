@@ -107,7 +107,7 @@ fn read_blocked_items(
     Ok(())
 }
 
-fn read_multipliers(
+pub(super) fn read_multipliers(
     target: &mut ItemMultiplierMap, value: &Jval, registry: &ContentRegistry,
 ) -> Result<(), String> {
     let Jval::Object(fields) = value else { return Err("Expected map object".into()) };

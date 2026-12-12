@@ -37,6 +37,7 @@ mod map_processors_editor;
 mod map_info_editor;
 mod map_assets_runtime;
 mod map_assets_icons;
+mod floor_icons;
 mod map_asset_audio;
 pub mod desktop_launcher;
 mod effects;
@@ -720,6 +721,7 @@ impl Application {
         loading.stage_settings("renderer", &mut self.ui.settings.settings).await?;
         // Initial scripts and the first window use the same graphics owners.
         // A resumed window allocates resources for its new OpenGL context.
+        let initial_content_load = self.startup_renderer.is_some();
         let mut renderer = match self.startup_renderer.take() {
             Some(renderer) => renderer,
             None => Renderer::new_with_target(loading.gl.clone(), &self.config.assets, &self.file_tree, display.screen_target())?,
@@ -891,9 +893,13 @@ impl Application {
             status.load_unlock_settings(&self.ui.settings.settings);
             status.load_icon(&renderer);
         }
+        let environment = &self.logic.world.environment;
         self.logic.world.blocks.for_each_active_mut(|block| {
             block.load_unlock_settings(&self.ui.settings.settings);
             block.load_icon(&renderer);
+            if block.is_floor() && block.minfo.source_file.is_some() {
+                environment.load_floor(block, &renderer);
+            }
         });
         renderer.prepare_rain_splashes()?;
         for weather in &mut self.logic.weather.definitions {
@@ -924,6 +930,15 @@ impl Application {
             &mut self.logic.world,
             &renderer,
         );
+        // ContentLoader.initialize runs Content::load once per loader, independently
+        // of the earlier Mods pass on the temporary atlas.
+        if initial_content_load {
+            for reference in self.logic.world.blocks.snapshot_membership() {
+                mindustry::world::blocks::distribution::runtime::LogisticsRuntime::load_power_drawer(
+                    &mut self.logic.world, &reference, &renderer,
+                );
+            }
+        }
         mindustry::world::blocks::defense::runtime::DefenseRuntime::load_drawers(
             &mut self.logic.world,
             &renderer,
@@ -1103,6 +1118,9 @@ impl Application {
         if let Some(key) = mouse_key(button) {
             if state == ElementState::Pressed {
                 self.input.key_down(key);
+                if self.open_desktop_pause(key, event_loop) {
+                    return;
+                }
             } else {
                 self.input.key_up(key);
             }
@@ -1262,6 +1280,24 @@ impl Application {
         }
         true
     }
+    // Control.update uses Binding.menu to open PausedDialog. Check the owner
+    // of the press before a child dialog, chat or the minimap can close.
+    fn open_desktop_pause(&mut self, key: Key, event_loop: &ClientControl) -> bool {
+        use mindustry::input::{Binding, BindingValue};
+        if self.bindings.get(Binding::Menu) != BindingValue::Key(key)
+            || !self.input.tapped(key)
+            || self.input_controller.as_desktop().is_none()
+            || !self.logic.state.is_game()
+            || self.desktop_keyboard_captured()
+        {
+            return false;
+        }
+        self.ui.paused_dialog.sync(&self.logic.state);
+        self.ui.paused_dialog.set_pointer(self.input.pointer);
+        let actions = self.ui.paused_dialog.show();
+        self.dispatch_ui_actions(actions, event_loop);
+        true
+    }
     fn physical_key(
         &mut self,
         code: KeyCode,
@@ -1288,6 +1324,9 @@ impl Application {
         }
         if let Some(key) = key {
             if self.native_console_key(key, state == ElementState::Pressed, repeat) {
+                return;
+            }
+            if state == ElementState::Pressed && !repeat && self.open_desktop_pause(key, event_loop) {
                 return;
             }
         }
@@ -1475,6 +1514,9 @@ impl Application {
         }
     }
     fn ui_input_inner(&mut self, event: UiInput, event_loop: &ClientControl) {
+        if self.ui.paused_dialog.shown && self.input_controller.as_desktop().is_some() {
+            self.ui.paused_dialog.set_pointer(self.input.pointer);
+        }
         self.refresh_native_command_panel();
         let hint_uncovered = !self.native_non_hint_mouse_captured();
         self.ui.hints.sync_pointer(self.input.pointer, hint_uncovered);
@@ -2437,7 +2479,10 @@ impl Application {
                 .is_some_and(|block| self.logic.world.resolve_block(block).rotate),
         );
         if zoom != 0.0 {
-            self.camera.zoom(zoom);
+            let bounds = Camera::scale_bounds(
+                &self.ui.settings.settings, self.ui_scale, &self.input_controller.handler().cutscene,
+            );
+            self.camera.zoom(zoom, bounds);
         }
         let player = self.logic.players.player(self.local_player_id).reference.clone();
         let events = self.with_input_simulation(
@@ -2767,13 +2812,33 @@ impl Application {
             event_loop.exit();
             return Ok(());
         }
+        // Logic runs before Control in ClientLauncher. Keep the view before
+        // ordinary follow for the first frame a processor takes the camera.
+        let camera_start = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
         self.update_input(delta, event_loop)?;
+        let camera_after_input = [self.camera.x, self.camera.y];
         self.flush_native_unlock_events()?;
         self.sync_native_modal_pause()?;
         self.update_native_campaign(delta)?;
         self.sync_native_modal_pause()?;
         self.sync_native_modal_pause()?;
         self.update_simulation_with_capture_save(delta)?;
+        if let Some(desktop) = self.input_controller.as_desktop_mut()
+            && self.logic.state.is_game()
+        {
+            // Campaign transitions can position the camera on a newly loaded world.
+            let origin = if [self.camera.x, self.camera.y] == camera_after_input {
+                camera_start
+            } else {
+                mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y)
+            };
+            if let Some(position) = desktop.update_logic_camera(
+                origin, self.native_launch.renderer.is_cutscene(), self.logic.time.delta,
+            ) {
+                self.camera.x = position.x;
+                self.camera.y = position.y;
+            }
+        }
         if let Some(mobile) = self.input_controller.as_mobile_mut() {
             mobile.drain_simulation_events();
         }
@@ -2854,9 +2919,12 @@ impl Application {
         self.draw_list.payload_holders.clear();
         self.draw_list.payload_references.clear();
         let mut builder_plan_textures = Vec::new();
+        let cutscene = &self.input_controller.handler().cutscene;
+        let scale_bounds = Camera::scale_bounds(&self.ui.settings.settings, self.ui_scale, cutscene);
         if self.logic.state.is_game() {
-            let ui_scale = self.ui_scale;
-            self.camera.update(self.logic.time.delta, &self.input_controller.handler().cutscene, ui_scale);
+            self.camera.update(
+                self.logic.time.delta, cutscene, scale_bounds, self.input_controller.as_desktop().is_some(),
+            );
         }
         self.update_native_launch(self.logic.time.delta)?;
         let native = self.native.as_mut().unwrap();
@@ -2883,20 +2951,10 @@ impl Application {
         let pixelator = if !self.logic.state.is_menu()
             && self.ui.settings.settings.get_bool("pixelate")
         {
-            let ui_scale = self.ui_scale;
-            let settings = &self.ui.settings.settings;
-            let bounds = if self.input_controller.handler().cutscene.active() {
-                [1.5 * ui_scale, (6.0 * ui_scale + 0.5).floor()]
-            } else {
-                [
-                    1.5 / settings.get_float_or("minzoomingamemultiplier", 1.0) * ui_scale,
-                    (6.0 * settings.get_float_or("maxzoomingamemultiplier", 1.0) * ui_scale + 0.5).floor(),
-                ]
-            };
             let frame = mindustry::graphics::pixelator::Pixelator::draw_pixelate(
                 self.camera.display_view(size.width, size.height),
                 self.camera.target_scale,
-                bounds,
+                scale_bounds,
                 [size.width, size.height],
                 self.native_launch.renderer.is_cutscene(),
                 self.native_launch.renderer.land_scale(self.camera.scale),
@@ -3092,7 +3150,7 @@ impl Application {
                 self.ui.settings.settings.get_bool("blockstatus"),
                 self.logic.player_team,
                 self.logic.state.is_campaign(),
-                delta * 60.0,
+                self.logic.time.delta,
                 self.logic.state.is_paused(),
                 self.logic.state.is_editor(),
                 self.ui.settings.settings.get_bool("animatedwater"),
@@ -3222,6 +3280,11 @@ impl Application {
                 view.y + (pointer[1] / size.height as f32 - 0.5) * view.height,
             ];
             if let Some(desktop) = self.input_controller.as_desktop() {
+                desktop.draw_break_selection(
+                    &self.logic, self.local_player_id, &self.input, &self.bindings,
+                    mindustry::arc::math::Vec2::new(command_cursor[0], command_cursor[1]),
+                    &self.native.as_ref().unwrap().renderer, &mut self.draw_list,
+                );
                 if !self.desktop_keyboard_captured()
                     && !self.logic.players.player(self.local_player_id).dead(&self.logic.world, &self.logic.units)
                 {

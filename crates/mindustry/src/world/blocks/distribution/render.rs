@@ -439,7 +439,8 @@ impl LogisticsRuntime {
                 // adds only the power glow. Both feed the same sorted DrawList.
                 if phase.cached() {
                     draw.z = Layer::BLOCK;
-                    sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                    let base = super::StackRouter::base_region(block);
+                    sprite(regions, draw, &base, building.x, building.y, 0.0);
                     if let Some(item) = &state.router.sort_item {
                         draw.color = world.items.resolve(item).color;
                         sprite(regions, draw, "center", building.x, building.y, 0.0);
@@ -544,7 +545,8 @@ impl LogisticsRuntime {
             LogisticsBlock::MassDriver(_) => {
                 vec![format!("{}-base", block.name), block.name.clone()]
             }
-            LogisticsBlock::StackConveyor(_) => vec![format!("{}-0", block.name)],
+            // StackConveyor inherits Block.icons. Its numbered states are drawn in-world.
+            LogisticsBlock::StackConveyor(_) => return None,
             LogisticsBlock::LaunchPad(_) => {
                 let preview = format!("{}-preview", block.name);
                 vec![if regions.has_region(&preview) {
@@ -570,9 +572,11 @@ impl LogisticsRuntime {
                 vec![format!("{}-0-0", block.name)]
             }
             LogisticsBlock::Duct(_) => vec!["duct-bottom".into(), format!("{}-top-0", block.name)],
-            LogisticsBlock::DuctRouter(_)
-            | LogisticsBlock::StackRouter(_)
-            | LogisticsBlock::OverflowDuct(_) => {
+            LogisticsBlock::StackRouter(_) => vec![
+                super::StackRouter::base_region(block).into_owned(),
+                format!("{}-top", block.name),
+            ],
+            LogisticsBlock::DuctRouter(_) | LogisticsBlock::OverflowDuct(_) => {
                 vec![block.name.clone(), format!("{}-top", block.name)]
             }
             LogisticsBlock::Conduit(_) | LogisticsBlock::ArmoredConduit(_) => {

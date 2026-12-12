@@ -513,13 +513,18 @@ pub fn read_building_all(
             result?;
         }
         if !handled && world.blocks.resolve(&block).subclass.as_deref() == Some("ConstructBlock") {
-            let mut state = crate::world::blocks::construct_block::ConstructState::new(
-                world.block_ref(crate::content::Blocks::AIR),
-            );
-            state.read_state_mapped(&mut input, revision, &world.blocks, &entities.lifecycle.rules().borrow(), |id| {
-                header.map_id(registry, ContentType::Block, id)
-            })?;
-            world.construction.states.insert(id, state);
+            // ConstructBuild.read updates the existing receiver on readSync. Only
+            // a fresh map load needs a new state; prevBuild and mode are not on the wire.
+            let blocks = &world.blocks;
+            let state = world.construction.states.entry(id).or_insert_with(|| {
+                crate::world::blocks::construct_block::ConstructState::new(
+                    blocks.current_ref(crate::content::Blocks::AIR),
+                )
+            });
+            state.read_state_mapped(
+                &mut input, revision, blocks, &entities.lifecycle.rules().borrow(),
+                |id| header.map_id(registry, ContentType::Block, id),
+            )?;
         }
     }
     if let Some(state) = world.logistics.states.get_ref_mut(&reference) {

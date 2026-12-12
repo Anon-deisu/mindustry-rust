@@ -84,6 +84,55 @@ fn displays_flow(world: &World, block: &crate::ctype::ContentRef) -> bool {
     matches!(block.category, Category::Distribution | Category::Liquid) && block.display_flow
 }
 
+// UnitFactoryBuild.display appends the current plan after super.display,
+// outside the team-only bars, consumption, flow and last-accessed rows.
+struct FactoryOutput<'a> {
+    name: &'a str,
+    icon: Option<&'a TextureRegion>,
+}
+
+fn factory_output<'a>(
+    world: &World, units: &'a UnitWorld, building: &crate::world::Building, bundle: &'a Bundle,
+) -> Option<FactoryOutput<'a>> {
+    use crate::world::blocks::{
+        payloads::{PayloadDefinition, PayloadState}, units::{UnitDefinition, UnitState},
+    };
+    let definition = world.payloads.definitions.get(&building.block.object_id())?.borrow();
+    let PayloadDefinition::Units(UnitDefinition::Factory(config)) = &*definition else { return None; };
+    let PayloadState::Units(UnitState::Factory(state)) =
+        crate::ui::dialogs::building_view::payload_state(world, units, &building.reference)
+    else { unreachable!() };
+    Some(match state.unit_type(config) {
+        Some(output) => {
+            let unit = units.resolve_unit_type(&output);
+            FactoryOutput { name: &unit.localized_name, icon: Some(unit.ui_icon.as_ref().unwrap()) }
+        }
+        None => FactoryOutput { name: bundle.resolve("@none"), icon: None },
+    })
+}
+
+impl FactoryOutput<'_> {
+    fn height(&self, scale: f32, metrics: &dyn TextMetrics) -> f32 {
+        // The 32-unit icon cell has padBottom(-4).
+        (28.0 * scale).max(metrics.wrapped_height(self.name, FontKind::Default, scale, 230.0 * scale))
+    }
+
+    fn draw(&self, list: &mut DrawList, x: f32, top: f32, scale: f32, metrics: &dyn TextMetrics) {
+        let center = top - self.height(scale, metrics) / 2.0;
+        if let Some(region) = self.icon {
+            icon(list, region, x, center + 14.0 * scale, 32.0 * scale);
+        } else {
+            list.color = rgba(0xbfbfbfff);
+            list.glyph_region_fit(crate::ui::fonts::icon_code("cancel").unwrap(), FontKind::Icon,
+                [x, center - 18.0 * scale, 32.0 * scale, 32.0 * scale]);
+        }
+        list.color = rgba(0xbfbfbfff);
+        list.text_wrapped(self.name, [x + 34.0 * scale, center], 230.0 * scale, scale,
+            align::LEFT, FontKind::Default);
+        list.color = WHITE;
+    }
+}
+
 fn header_height(name: &str, scale: f32, metrics: &dyn TextMetrics) -> f32 {
     (32.0 * scale).max(metrics.wrapped_height(name, FontKind::Default, scale, 190.0 * scale))
 }
@@ -103,9 +152,15 @@ pub fn height(
     let building = world.resolve_building_ref(units, reference, None);
     let (name, _) = display_header(world, units, reference, bundle);
     let mut height = 10.0 * scale + header_height(&name, scale, metrics);
+    if let Some(output) = factory_output(world, units, building, bundle) {
+        height += output.height(scale, metrics);
+    }
     if !consumption.displayed_for_team() {
         return height;
     }
+    // Building.display overrides the placement table's bottom margin from
+    // +5 to -5 for the team-only rows, leaving the top margin unchanged.
+    height -= 10.0 * scale;
     height += bars.height(scale);
     height += consumption.height(scale, bundle, metrics);
     if displays_flow(world, &building.block) {
@@ -199,7 +254,9 @@ pub fn draw(
         FontKind::Default,
     );
     y -= header_height(&name, scale, metrics);
+    let output = factory_output(world, units, building, bundle);
     if !consumption.displayed_for_team() {
+        if let Some(output) = output { output.draw(list, x, y, scale, metrics); }
         list.color = WHITE;
         return;
     }
@@ -265,15 +322,18 @@ pub fn draw(
     if network_active {
         if let Some(last) = &building.last_accessed {
             list.color = WHITE;
+            let text = bundle.format("lastaccessed", &[last]);
             list.text_wrapped(
-                bundle.format("lastaccessed", &[last]),
+                &text,
                 [x, y],
                 260.0 * scale,
                 scale,
                 align::LEFT | align::TOP,
                 FontKind::Default,
             );
+            y -= metrics.wrapped_height(&text, FontKind::Default, scale, 260.0 * scale);
         }
     }
+    if let Some(output) = output { output.draw(list, x, y, scale, metrics); }
     list.color = WHITE;
 }

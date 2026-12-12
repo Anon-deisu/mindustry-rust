@@ -200,8 +200,12 @@ pub(crate) fn create_block_icons(
     packer: &mut impl ContentIconPacker,
     linear: bool,
 ) -> Result<(), Box<dyn Error>> {
-    if !world.resolve_block(reference).synthetic() {
-        let pixels = packer.pixels(&world.resolve_block(reference).full_icon.as_ref().unwrap().name)?;
+    let block = world.resolve_block(reference);
+    if block.kind == mindustry::world::BlockKind::OreBlock {
+        return crate::floor_icons::create_ore_icons(block, packer);
+    }
+    if !block.synthetic() {
+        let pixels = packer.pixels(&block.full_icon.as_ref().unwrap().name)?;
         world.resolve_block_mut(reference).map_color = Color::rgba8888(u32::from_be_bytes(
             pixels.get_raw(pixels.width / 2, pixels.height / 2),
         ));
@@ -581,6 +585,9 @@ impl Renderer {
             mindustry::world::blocks::distribution::runtime::LogisticsRuntime::load_power_drawer(
                 world, &reference, &shadow,
             );
+            if world.blocks[index].is_floor() {
+                world.environment.load_floor(&mut world.blocks[index], &shadow);
+            }
             world.blocks[index].load_icon(&shadow);
             mindustry::world::blocks::production::ProductionRuntime::load_block(world, &reference, &shadow);
             if world.blocks[index].generate_icons && !pregenerated {

@@ -45,10 +45,11 @@ enum BarKind {
     Heat(heat::HeatBarKind),
     Campaign(campaign::CampaignBarKind),
     UnitProduction(units::UnitBarKind),
+    CargoUnits,
     Projector(projectors::ProjectorBarKind),
     TargetDummy(target_dummy::TargetDummyBarKind),
     Turret(turrets::TurretBarKind),
-    PayloadLoaderProgress,
+    PayloadProgress,
     BuildTurretActivation,
 }
 
@@ -164,10 +165,11 @@ impl BarKind {
             Self::Heat(kind) => heat::sample(kind, world, units, building, block, bundle),
             Self::Campaign(kind) => campaign::sample(kind, world, units, building, block, bundle),
             Self::UnitProduction(kind) => units::sample(kind, world, units, game, icons, building, bundle),
+            Self::CargoUnits => units::cargo_bar(world, units, game, icons, building, bundle),
             Self::Projector(kind) => projectors::sample(kind, world, units, building, block, bundle),
             Self::TargetDummy(kind) => target_dummy::sample(kind, world, units, building, block, bundle),
             Self::Turret(kind) => turrets::sample(kind, world, units, building, block, bundle),
-            Self::PayloadLoaderProgress => payloads::sample(world, units, building, bundle),
+            Self::PayloadProgress => payloads::sample(world, units, building, bundle),
             Self::BuildTurretActivation => {
                 use crate::world::blocks::defense::runtime::{DefenseBlock, DefenseState};
                 let definition = world.defense.blocks[&building.block.object_id()].borrow();

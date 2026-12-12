@@ -40,6 +40,21 @@ pub enum PayloadDefinition {
     Extra(PayloadExtraDefinition),
 }
 impl PayloadDefinition {
+    pub(crate) fn as_loader(&self) -> Option<&PayloadLoader> {
+        match self {
+            Self::Loader(loader) => Some(loader),
+            Self::Unloader(unloader) => Some(&unloader.loader),
+            _ => None,
+        }
+    }
+    pub(crate) fn as_loader_mut(&mut self) -> Option<&mut PayloadLoader> {
+        match self {
+            Self::Loader(loader) => Some(loader),
+            Self::Unloader(unloader) => Some(&mut unloader.loader),
+            _ => None,
+        }
+    }
+
     pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&ContentRef)) {
         match self {
             Self::Constructor(value) => {
@@ -621,11 +636,14 @@ impl PayloadRuntime {
         state: &PayloadState,
         world: &World,
     ) -> Option<f32> {
-        match &*self.definitions.get(&building.block.object_id())?.borrow() {
-            PayloadDefinition::Loader(block) if block.load_power_dynamic => {
-                let PayloadState::Loader(state) = state else {
-                    unreachable!()
-                };
+        let definition = self.definitions.get(&building.block.object_id())?.borrow();
+        match state {
+            PayloadState::Loader(state) | PayloadState::Unloader(PayloadUnloaderState { loader: state, .. }) => {
+                let block = definition.as_loader().unwrap();
+                if !block.dynamic_power_active {
+                    let power = world.resolve_block(&building.block).cons_power.as_ref()?;
+                    return Some(power.requested_power(building, state.should_consume()));
+                }
                 let has_battery = state.base.payload.as_ref()
                     .and_then(super::payload_loader::build_reference)
                     .is_some_and(|reference| {
@@ -640,6 +658,10 @@ impl PayloadRuntime {
                             .is_some_and(|power| power.power().buffered)
                     });
                 Some(block.power_usage(state, has_battery))
+            }
+            PayloadState::Extra(PayloadExtraState::Deconstructor(state)) => {
+                let power = world.resolve_block(&building.block).cons_power.as_ref()?;
+                Some(power.requested_power(building, state.should_consume(building)))
             }
             _ => None,
         }

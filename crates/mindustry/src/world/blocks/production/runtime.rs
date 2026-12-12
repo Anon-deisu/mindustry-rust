@@ -325,8 +325,12 @@ impl ProductionRuntime {
         use crate::logic::LAccess;
         let definition = self.blocks.get(&building.block.object_id())?.borrow();
         match (&*definition, state?, access) {
+            (ProductionBlock::Separator(_), ProductionState::Separator { progress, .. }, LAccess::Progress) => {
+                Some(*progress as f64)
+            }
             (
-                ProductionBlock::Crafter(_) | ProductionBlock::AttributeCrafter(_) | ProductionBlock::HeatCrafter(_),
+                ProductionBlock::Crafter(_) | ProductionBlock::AttributeCrafter(_) | ProductionBlock::HeatCrafter(_)
+                | ProductionBlock::HeatProducer(_),
                 ProductionState::Crafter { progress, .. },
                 LAccess::Progress,
             ) => {
@@ -335,7 +339,8 @@ impl ProductionRuntime {
             (
                 ProductionBlock::Crafter(crafter)
                 | ProductionBlock::AttributeCrafter(AttributeCrafter { crafter, .. })
-                | ProductionBlock::HeatCrafter(HeatCrafter { crafter, .. }),
+                | ProductionBlock::HeatCrafter(HeatCrafter { crafter, .. })
+                | ProductionBlock::HeatProducer(HeatProducer { crafter, .. }),
                 ProductionState::Crafter { .. },
                 LAccess::TotalLiquids,
             ) => {
@@ -404,6 +409,14 @@ impl ProductionRuntime {
             let Some(building) = world.build(from_x, from_y) else {
                 return Some(false);
             };
+            if matches!(&*definition, ProductionBlock::HeatProducer(_)) {
+                // Building.relativeTo(Tile) uses the center of the full footprint.
+                let tile = world.resolve_tile(building.tile_ref());
+                let side = tile.absolute_relative_to(
+                    destination.x as i32, destination.y as i32, world.resolve_block(&tile.block).size,
+                );
+                return Some(crafter.rotated_output(true, side as i32, building.rotation));
+            }
             return Some(crafter.rotated_output(
                 true,
                 crate::world::Tile::relative(
@@ -1836,6 +1849,16 @@ impl ProductionRuntime {
                 (base, ProductionState::ItemIncinerator)
             }
             ProductionKind::HeatConductor => {
+                // BuildingComp.update runs declared consumers before updateHeat.
+                // HeatConductor.updateHeat checks enabled directly.
+                let mut consumption = ConsumptionState::base(&base);
+                consumption.cheating = frame.state.rules.borrow().teams.get(base.team).cheat;
+                base.update_consumption(
+                    world.resolve_block(&content),
+                    delta,
+                    consumption,
+                    ConsumerContext { items: &world.items, liquids: &world.liquids },
+                );
                 crate::world::blocks::heat::runtime::update_conductor(
                     world, access, &base, detached_unit.as_deref_mut(),
                 );
@@ -2303,6 +2326,8 @@ impl ProductionBlock {
                 for item in value.blocked_item.iter().chain(&value.blocked_items) { visit(item); }
                 None
             }
+            Self::HeatConductor(value) => { value.drawer.visit_resource_refs(visit); None }
+            Self::Separator(value) => { value.drawer.visit_resource_refs(visit); None }
             Self::WallCrafter(value) => { visit(&value.output); None }
             Self::SolidPump(value) => { visit(&value.result); None }
             Self::Fracker(value) => { visit(&value.pump.result); None }

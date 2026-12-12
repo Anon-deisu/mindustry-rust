@@ -78,6 +78,8 @@ impl UnitSpatialIndex {
 pub struct UnitWorld {
     pub units: BTreeMap<EntityId, Unit>,
     pub block_units: BTreeMap<EntityId, super::comp::block_unit_comp::BlockUnitComp>,
+    // BlockUnit.tile remains addressable by TypeIO while BuilderComp owns the unit.
+    detached_build_turrets: Vec<(super::UnitRef, crate::world::BuildingRef)>,
     pub retired_units: BTreeMap<u64, Unit>,
     pub retired_controllers: BTreeMap<u64, Box<crate::ai::types::ControllerState>>,
     pub unit_group: super::unit_group::UnitGroup,
@@ -114,6 +116,7 @@ impl UnitWorld {
         Self {
             units: BTreeMap::new(),
             block_units: BTreeMap::new(),
+            detached_build_turrets: Vec::new(),
             retired_units: BTreeMap::new(),
             retired_controllers: BTreeMap::new(),
             unit_group: super::unit_group::UnitGroup::new(),
@@ -187,10 +190,35 @@ impl UnitWorld {
             unit.update_boosting_state(should_boost, event, definition, delta);
         });
     }
+    pub(crate) fn update_build_turret_unit(
+        &mut self,
+        reference: &super::UnitRef,
+        world: &mut World,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        delta: f32,
+    ) -> io::Result<()> {
+        let mut proxy = self.block_units.remove(&reference.id()).unwrap();
+        self.detached_build_turrets.push((reference.clone(), proxy.tile.take().unwrap()));
+        let headless = frame.services.headless;
+        let client = frame.services.net.client();
+        let result = proxy.unit.update_build_logic(
+            world, self, combat, frame, delta, headless, client,
+        );
+        proxy.tile = Some(self.detached_build_turrets.pop().unwrap().1);
+        self.block_units.insert(reference.id(), proxy);
+        result
+    }
+
     pub fn unit_block_building(
         &self,
         reference: &super::unit_ref::UnitRef,
     ) -> Option<crate::world::BuildingRef> {
+        if let Some((_, building)) = self.detached_build_turrets.iter().rev()
+            .find(|(unit, _)| unit == reference)
+        {
+            return Some(building.clone());
+        }
         self.block_units
             .values()
             .find(|proxy| &proxy.unit.reference == reference)

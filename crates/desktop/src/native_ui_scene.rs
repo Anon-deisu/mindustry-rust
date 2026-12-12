@@ -617,6 +617,18 @@ impl Application {
                     Vec::new(),
                 )));
             }
+            if !self.ui.editor.has_child_dialog() {
+                let renderer = &self.native.as_ref().unwrap().renderer;
+                if let Some(commands) = self.ui.editor.input_character_field(
+                    &event, self.input.pointer, &mut self.logic.world, renderer.font_metrics(),
+                    &self.ui.styles, renderer,
+                ) {
+                    return Ok(Some((
+                        commands.into_iter().map(UiAction::TextFieldCommand).collect(),
+                        Vec::new(),
+                    )));
+                }
+            }
             let actions = self.with_editor_simulation(|editor, logic, services| {
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
                     event_owners: mindustry::core::simulation_events::EventOwners::default(),
@@ -859,6 +871,12 @@ impl Application {
             native.renderer.prepare_editor_caches(self.ui.editor.rendered_map(), &masks)?;
         }
         self.ui.draw_editor(&mut self.draw_list, &self.logic.world);
+        if self.ui.editor.shown && !self.ui.editor.has_child_dialog() {
+            self.ui.editor.draw_character_field(
+                &mut self.draw_list, &self.logic.world, native.renderer.font_metrics(),
+                &self.ui.styles, &native.renderer,
+            );
+        }
         if self.ui.editor.shown {
             self.ui.editor.map_load.draw(&mut self.draw_list, &self.ui.custom.list.maps,
                 &self.ui.custom.list.previews, &self.ui.bundle, &self.ui.styles);
@@ -1596,10 +1614,10 @@ impl Application {
             &self.content,
             &self.ui.bundle,
             self.native.as_ref().unwrap().renderer.content_icons(),
-            match self.ui.settings.settings.get_string("locale") {
-                Some("default") | None => &self.ui.system_locale,
-                Some(locale) => locale,
-            },
+            mindustry::type_::MapLocales::current_locale(
+                self.ui.settings.settings.get_string_or("locale", "default"),
+                self.ui.system_locale.split('_').next().unwrap(),
+            ),
             |key| match key.content_type {
                 ContentType::Planet => &self.planets.all[key.id as usize].localized_name,
                 ContentType::Sector => &self.sector_presets.all[key.id as usize].localized_name,
@@ -1608,7 +1626,12 @@ impl Application {
                 ),
             },
         );
-        if let Some(desktop) = self.input_controller.as_desktop() {
+        if let Some(desktop) = self.input_controller.as_desktop_mut() {
+            desktop.draw_build_hint(
+                &self.logic, self.local_player_id, &self.bindings, &self.ui.settings.settings,
+                self.ui.hud.shown(), native_size.width as f32, self.ui_scale, &self.ui.bundle,
+                self.native.as_ref().unwrap().renderer.font_metrics(), &mut self.draw_list,
+            );
             desktop.draw_schematic_controls(
                 &mut self.draw_list, native_size.width as f32,
                 self.ui_scale,

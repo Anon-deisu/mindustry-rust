@@ -5,7 +5,10 @@ use super::{
 };
 use crate::{
     ContentId,
-    arc::{graphics::Color, math::Vec3, settings::Settings},
+    arc::{
+        graphics::Color, math::Vec3, settings::Settings,
+        scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
+    },
     content::Planets,
     ctype::{ContentRef, ContentType, ContentValue},
     game::Saves,
@@ -188,7 +191,8 @@ pub struct PlanetDialog {
     pub campaign_choice: bool,
     pub stats_sector: Option<SectorId>,
     choice: Option<ContentId>,
-    rename: Option<String>,
+    rename: Option<(SectorId, TextField)>,
+    text_commands: Vec<TextFieldCommand>,
     icon_select: bool,
     confirm_abandon: bool,
     search_focus: bool,
@@ -233,6 +237,7 @@ impl Default for PlanetDialog {
             stats_sector: None,
             choice: None,
             rename: None,
+            text_commands: Vec::new(),
             icon_select: false,
             confirm_abandon: false,
             search_focus: false,
@@ -1261,6 +1266,39 @@ impl PlanetDialog {
             64.0 * self.scale,
         )
     }
+    // UI.showTextInput: a single focused field and a pair of 120 x 54 buttons.
+    fn rename_field(&self) -> Bounds {
+        let s = self.scale;
+        Bounds::new(self.viewport[0] / 2.0 - 200.0 * s, self.viewport[1] / 2.0 - 20.0 * s,
+            400.0 * s, 50.0 * s)
+    }
+    fn rename_button(&self, accept: bool) -> Bounds {
+        let s = self.scale;
+        let offset = if accept { 4.0 } else { -124.0 };
+        Bounds::new(self.viewport[0] / 2.0 + offset * s, self.viewport[1] / 2.0 - 90.0 * s,
+            120.0 * s, 54.0 * s)
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        self.rename.as_ref().and_then(|(_, field)| field.focused().then(|| field.instance_id()))
+    }
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        if let Some((_, field)) = &mut self.rename {
+            field.cancel_native_repeat(field_id);
+        }
+    }
+    pub(crate) fn take_text_commands(&mut self) -> Vec<TextFieldCommand> {
+        std::mem::take(&mut self.text_commands)
+    }
+    fn confirm_rename(&mut self) -> Option<PlanetCommand> {
+        let (sector, field) = self.rename.as_ref().unwrap();
+        if field.text_utf16().is_empty() {
+            return None;
+        }
+        let command = PlanetCommand::RenameSector { sector: *sector, name: field.text().unwrap() };
+        self.rename = None;
+        self.list_scroll = 0.0;
+        Some(command)
+    }
     fn choice_bounds(&self, index: usize) -> Bounds {
         let size = if self.viewport[0] < 700.0 * self.scale {
             220.0
@@ -1350,10 +1388,10 @@ impl PlanetDialog {
                 None
             };
         }
-        if self.rename.is_some() {
-            return if self.popup_button(true).contains(x, y) {
+        if let Some((_, field)) = &self.rename {
+            return if self.rename_button(true).contains(x, y) && !field.text_utf16().is_empty() {
                 Some(Hit::AcceptRename)
-            } else if self.popup_button(false).contains(x, y) {
+            } else if self.rename_button(false).contains(x, y) {
                 Some(Hit::Cancel)
             } else {
                 None
@@ -1517,6 +1555,29 @@ impl PlanetDialog {
         metrics: &impl TextMetrics,
         content_icons: &dyn ContentIconSource,
     ) -> Option<PlanetCommand> {
+        if self.rename.is_some() {
+            if matches!(&event, UiInput::KeyEnter | UiInput::KeyShiftEnter
+                | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }))
+            {
+                return self.confirm_rename();
+            }
+            if let UiInput::PointerMoved { x, y } = &event {
+                self.pointer = [*x, *y];
+            }
+            let bounds = self.rename_field();
+            let (_, field) = self.rename.as_mut().unwrap();
+            field.set_bounds(bounds, metrics);
+            let response = field.input(&event, metrics);
+            self.text_commands.extend(response.commands.into_iter().filter_map(|command| match command {
+                TextFieldCommand::Typed(_) => None,
+                TextFieldCommand::TraverseFocus { .. } => Some(TextFieldCommand::OnscreenKeyboard(false)),
+                command => Some(command),
+            }));
+            if response.handled || matches!(&event, UiInput::Scroll { .. }) {
+                self.pressed = None;
+                return None;
+            }
+        }
         match event {
             UiInput::PointerMoved { x, y } => {
                 let dx = x - self.pointer[0];
@@ -1581,7 +1642,16 @@ impl PlanetDialog {
                             self.stats_scroll = 0.0;
                         }
                         Some(Hit::Rename) => {
-                            self.rename = Some(self.name(self.selected.unwrap(), view))
+                            let sector = self.selected.unwrap();
+                            let name = self.name(sector, view);
+                            let mut field = TextField::new(&name, metrics);
+                            field.max_length = 32;
+                            field.scale = self.scale;
+                            field.set_focused(true);
+                            field.set_cursor_position(name.encode_utf16().count());
+                            field.set_bounds(self.rename_field(), metrics);
+                            field.input(&UiInput::PointerMoved { x: self.pointer[0], y: self.pointer[1] }, metrics);
+                            self.rename = Some((sector, field));
                         }
                         Some(Hit::Icon) => {
                             self.icon_select = true;
@@ -1597,12 +1667,7 @@ impl PlanetDialog {
                             self.look_at(&start, view);
                             return Some(PlanetCommand::CampaignChosen(id));
                         }
-                        Some(Hit::AcceptRename) => {
-                            return Some(PlanetCommand::RenameSector {
-                                sector: self.selected.unwrap(),
-                                name: self.rename.take().unwrap(),
-                            });
-                        }
+                        Some(Hit::AcceptRename) => return self.confirm_rename(),
                         Some(Hit::Abandon) => self.confirm_abandon = true,
                         Some(Hit::ConfirmAbandon) => {
                             self.confirm_abandon = false;
@@ -1683,12 +1748,6 @@ impl PlanetDialog {
                 }
             }
             UiInput::KeyEnter => {
-                if let Some(name) = self.rename.take() {
-                    return Some(PlanetCommand::RenameSector {
-                        sector: self.selected.unwrap(),
-                        name,
-                    });
-                }
                 if self.search_focus {
                     if let Some(sector) = self.sectors(view, saves).first() {
                         self.selected = Some(sector.key);
@@ -1697,20 +1756,13 @@ impl PlanetDialog {
                 }
             }
             UiInput::Text(text) => {
-                if let Some(name) = &mut self.rename {
-                    name.extend(
-                        text.chars()
-                            .take(32_usize.saturating_sub(name.chars().count())),
-                    );
-                } else if self.search_focus {
+                if self.search_focus {
                     self.search_text.push_str(&text);
                     self.list_scroll = 0.0;
                 }
             }
             UiInput::KeyBackspace => {
-                if let Some(name) = &mut self.rename {
-                    name.pop();
-                } else if self.search_focus {
+                if self.search_focus {
                     self.search_text.pop();
                     self.list_scroll = 0.0;
                 }
@@ -2142,13 +2194,39 @@ impl PlanetDialog {
                 self.scale,
                 1.0,
             );
+            if self.rename.is_some() {
+                let s = self.scale;
+                let (cx, cy) = (self.viewport[0] / 2.0, self.viewport[1] / 2.0);
+                list.color = rgba(0xffd37fff);
+                list.text(view.bundle.resolve("@sectors.rename"), [cx, cy + 104.0 * s],
+                    s, 0.0, align::CENTER, FontKind::Default);
+                list.rect(cx - 200.0 * s, cy + 78.0 * s, 400.0 * s, 4.0 * s);
+                list.color = WHITE;
+                list.text(view.bundle.resolve("@name"), [cx, cy + 54.0 * s],
+                    s, 0.0, align::CENTER, FontKind::Default);
+                let bounds = self.rename_field();
+                let (_, field) = self.rename.as_mut().unwrap();
+                field.style = TextFieldStyle::from_style(styles.get("defaultField"), atlas, s);
+                field.scale = s;
+                field.set_bounds(bounds, metrics);
+                field.draw(list, metrics, 1.0);
+                let empty = field.text_utf16().is_empty();
+                for (accept, key, hit) in [(false, "@cancel", Hit::Cancel), (true, "@ok", Hit::AcceptRename)] {
+                    let b = self.rename_button(accept);
+                    let disabled = accept && empty;
+                    let state = if disabled { "disabled" } else if self.pressed == Some(hit) { "down" }
+                        else if b.contains(self.pointer[0], self.pointer[1]) { "over" } else { "up" };
+                    styles.get("defaultt").drawable(state).unwrap().draw(list, b, s, 1.0);
+                    list.color = if disabled { Color::GRAY } else { WHITE };
+                    list.text(view.bundle.resolve(key), [b.x + b.width / 2.0, b.y + b.height / 2.0],
+                        s, 0.0, align::CENTER, FontKind::Default);
+                }
+                list.color = WHITE;
+                return;
+            }
             list.color = WHITE;
             list.text(
-                if self.confirm_abandon {
-                    view.bundle.resolve("@sector.abandon.confirm")
-                } else {
-                    self.rename.as_deref().unwrap()
-                },
+                view.bundle.resolve("@sector.abandon.confirm"),
                 [self.viewport[0] / 2.0, self.viewport[1] / 2.0],
                 self.scale,
                 0.0,

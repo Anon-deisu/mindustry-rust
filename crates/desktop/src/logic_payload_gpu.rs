@@ -28,6 +28,29 @@ struct TileableDrawGeometry {
     height: i32,
     origin_x: i32,
     origin_y: i32,
+    frame_size: i32,
+    max_dimensions: i32,
+    background: mindustry::arc::graphics::Color,
+}
+
+impl TileableDrawGeometry {
+    // Adjacent TileableLogicDisplay subclasses share a root. The member
+    // issuing draw() supplies the frame and the allocation limits.
+    fn for_member(
+        world: &World, units: &UnitWorld, reference: &BuildingRef,
+        state: &mindustry::world::blocks::logic::TileableLogicDisplayBuild,
+    ) -> Self {
+        let building = world.resolve_building_ref(units, reference, None);
+        let definition = world.processors.definitions[&building.block.object_id()].borrow();
+        let LogicDefinition::TileableDisplay(member) = &*definition else { unreachable!() };
+        Self {
+            width: state.tiles_width, height: state.tiles_height,
+            origin_x: state.origin_x, origin_y: state.origin_y,
+            frame_size: member.frame_size,
+            max_dimensions: member.max_display_dimensions,
+            background: member.display.background_color,
+        }
+    }
 }
 
 impl Renderer {
@@ -174,10 +197,10 @@ impl Renderer {
         let receiver = logic_state(world, units, reference);
         let root_ref = receiver.display().map(|state| state.root.clone());
         let (geometry, rectangular) = match receiver {
-            LogicState::TileableDisplay(state) => (Some(TileableDrawGeometry {
-                width: state.tiles_width, height: state.tiles_height,
-                origin_x: state.origin_x, origin_y: state.origin_y,
-            }), state.rectangular),
+            LogicState::TileableDisplay(state) => (
+                Some(TileableDrawGeometry::for_member(world, units, reference, state)),
+                state.rectangular,
+            ),
             _ => (None, false),
         };
         let key = if draw_displays {
@@ -259,10 +282,9 @@ impl Renderer {
         let receiver = logic_state(world, units, reference);
         let Some(root) = receiver.display().map(|state| state.root.clone()) else { return Ok(None); };
         let geometry = match receiver {
-            LogicState::TileableDisplay(state) => Some(TileableDrawGeometry {
-                width: state.tiles_width, height: state.tiles_height,
-                origin_x: state.origin_x, origin_y: state.origin_y,
-            }),
+            LogicState::TileableDisplay(state) => {
+                Some(TileableDrawGeometry::for_member(world, units, reference, state))
+            }
             _ => None,
         };
         self.process_original_display(world, units, &root, geometry.as_ref(), &mut HashMap::new())
@@ -291,13 +313,13 @@ impl Renderer {
                 }
                 (LogicDefinition::TileableDisplay(config), LogicState::TileableDisplay(state)) => {
                     let initialized = geometry.filter(|geometry| state.buffer.is_none()
-                        && geometry.width <= config.max_display_dimensions
-                        && geometry.height <= config.max_display_dimensions).map(|geometry| {
-                        let buffer = TileableBuffer::new(geometry.width * 32 - config.frame_size * 2,
-                            geometry.height * 32 - config.frame_size * 2);
+                        && geometry.width <= geometry.max_dimensions
+                        && geometry.height <= geometry.max_dimensions).map(|geometry| {
+                        let buffer = TileableBuffer::new(geometry.width * 32 - geometry.frame_size * 2,
+                            geometry.height * 32 - geometry.frame_size * 2);
                         state.buffer = Some(buffer.clone());
                         TileableBufferInit {
-                            buffer, background_color: config.display.background_color,
+                            buffer, background_color: geometry.background,
                             origin_x: geometry.origin_x, origin_y: geometry.origin_y,
                             previous: std::mem::take(&mut state.prev_buffers),
                         }

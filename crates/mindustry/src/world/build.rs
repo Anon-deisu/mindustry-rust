@@ -148,6 +148,14 @@ impl Build {
         y: i32,
         rotation: i32,
     ) -> bool {
+        let world = context.world;
+        if world.resolve_block(block).kind == crate::world::BlockKind::OreBlock
+            || world.blocks.class(block) == crate::world::BlockClass::OverlayFloor
+        {
+            return world.tile(x, y).is_some_and(|tile| {
+                world.environment.can_place_on(world, tile, block).unwrap()
+            });
+        }
         if let Some(result) = context.world.production.can_place_on(
             context.world,
             block,
@@ -196,6 +204,13 @@ impl Build {
         // Block.canPlaceOn itself has no restriction; subclass overrides above
         // use their live runtime definition, rather than copied configuration.
         true
+    }
+    /// World tiles and pending plans both use the placing block's canReplace override.
+    pub fn can_replace(world: &World, block: &Block, other: &Block) -> bool {
+        if let Some(wall) = world.static_wall(&block.reference()) {
+            return wall.can_replace(world, block, other);
+        }
+        world.logistics.can_replace(block, other).unwrap_or_else(|| block.can_replace(other))
     }
     pub fn valid_place_ignore_units(
         context: &BuildContext<'_>,
@@ -339,11 +354,7 @@ impl Build {
                     return false;
                 }
                 let (cx, cy) = building.map_or((wx, wy), |b| (b.tile_x(), b.tile_y()));
-                let replacing =
-                    world
-                        .logistics
-                        .can_replace(block, old)
-                        .unwrap_or_else(|| block.can_replace(old))
+                let replacing = Self::can_replace(world, block, old)
                         || (reference == &check.block && team != DERELICT && old_team == DERELICT)
                         || building.is_some_and(|building| {
                             world.construction.states.get(&building.id).is_some_and(
@@ -509,6 +520,60 @@ impl Build {
         Ok(Some(id))
     }
 
+    // Source: core/src/mindustry/world/blocks/storage/CoreBlock.java
+    fn core_upgrade(world: &World, result: &ContentRef, previous: &ContentRef) -> bool {
+        use super::blocks::distribution::runtime::LogisticsBlock;
+        let is_core = |block: &ContentRef| matches!(
+            world.logistics.definition(block).as_deref(), Some(LogisticsBlock::Core(_))
+        );
+        is_core(result) && is_core(previous)
+    }
+
+    fn core_place_began(
+        world: &mut World,
+        access: &mut UnitCombatAccess<'_>,
+        tile: &super::TileRef,
+        result: &ContentRef,
+        builder: Option<crate::entities::UnitRef>,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        mut detached: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<()> {
+        use crate::{arc::graphics::Color, entities::effect::BlockEffectData};
+        let tile_team = |world: &World| {
+            world.resolve_tile(tile).build_id().map_or(DERELICT, |id| world.buildings[&id].team)
+        };
+        let team = tile_team(world);
+        world.set_block_on_tile(
+            tile, result.clone(), team, 0, combat, access, frame, detached.as_deref_mut(),
+        )?;
+        let current = world.resolve_tile(tile);
+        let block = world.resolve_block(&current.block);
+        let (x, y) = (current.drawx(block), current.drawy(block));
+        frame.emit_position_effect(world, &block.place_effect, x, y, block.size as f32, Color::WHITE);
+        frame.emit_effect_data(
+            &world.timers, "upgradeCore", x, y, 0.0, Color::WHITE,
+            Some(std::rc::Rc::new(BlockEffectData { block: current.block.clone() })), None, None,
+        );
+        frame.emit_position_effect(world, "upgradeCoreBloom", x, y, block.size as f32, Color::WHITE);
+
+        // Core registration has reconnected storage. Set the shared module in place.
+        let team = tile_team(world);
+        if let Some(items) = world.construction.next_core_items.take() {
+            if let Some(core) = frame.state.teams.cores(team).first() {
+                world.resolve_building_ref_mut(access.world, core, None)
+                    .items.as_mut().unwrap().copy_from(&items);
+            }
+        }
+        frame.fire_combat_event(
+            world, access, combat,
+            &mut crate::game::event_type::BlockBuildEndEvent::new(
+                tile.clone(), team, builder, false, crate::io::type_io::Object::Null,
+            ),
+            detached, None, None,
+        )
+    }
+
     pub fn begin_place(
         world: &mut World,
         access: &mut UnitCombatAccess<'_>,
@@ -641,6 +706,12 @@ impl Build {
                 None,
                 None,
             )?;
+            if Self::core_upgrade(world, &result, &world.resolve_tile(&event_tile).block) {
+                Self::core_place_began(
+                    world, access, &event_tile, &result, actor.as_ref().map(|a| a.unit.clone()),
+                    combat, frame, detached.as_deref_mut(),
+                )?;
+            }
             return ConstructRuntime::construct_finish_ref(
                 world,
                 &event_tile,
@@ -655,7 +726,22 @@ impl Build {
                 detached.as_deref_mut(),
             );
         }
-        let previous = world.raw_tile(x, y).block.clone();
+        let previous = world.resolve_tile(&original_tile).block.clone();
+        let core_upgrade = Self::core_upgrade(world, &result, &previous);
+        if core_upgrade {
+            // CoreBlock.beforePlaceBegan runs before the old core unregisters.
+            let id = world.resolve_tile(&original_tile).build_id().unwrap();
+            let mut items = world.buildings[&id].items.as_ref().unwrap().copy();
+            let rules = frame.state.rules.borrow();
+            if !rules.infinite_resources {
+                items.remove_stacks(&crate::type_::ItemStackRef::mult(
+                    &world.resolve_block(&result).requirements,
+                    rules.build_cost_multiplier,
+                    &frame.services.registry.item_builtin_reference(crate::content::Items::COPPER),
+                ));
+            }
+            world.construction.next_core_items = Some(items);
+        }
         let mut previous_ids = std::collections::BTreeSet::new();
         let mut previous_builds = Vec::new();
         for dx in 0..size {
@@ -671,7 +757,7 @@ impl Build {
             world,
             x,
             y,
-            result,
+            result.clone(),
             team,
             rotation,
             previous,
@@ -691,6 +777,13 @@ impl Build {
             None,
             None,
         )?;
+        if core_upgrade {
+            Self::core_place_began(
+                world, access, &original_tile, &result, actor.map(|a| a.unit),
+                combat, frame, detached.as_deref_mut(),
+            )?;
+            return Ok(world.tile_build_ref(&original_tile).map(|reference| reference.id()));
+        }
         Ok(Some(id))
     }
 }

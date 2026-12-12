@@ -230,15 +230,15 @@ impl MapObjectiveKind {
                     vec![progress.to_string(), positions.len().to_string()],
                 )
             }
-            Self::DestroyCore => context.format("objective.destroycore", &[]),
-            Self::CommandMode => context.format("objective.command", &[]),
+            Self::DestroyCore => context.bundle_text("objective.destroycore"),
+            Self::CommandMode => context.bundle_text("objective.command"),
             Self::Flag { text, .. } => {
                 let text = text.as_ref()?;
                 if let Some(key) = text.strip_prefix('@') {
                     context
                         .map_locale(key)
                         .map(str::to_owned)
-                        .unwrap_or_else(|| context.format(key, &[]))
+                        .unwrap_or_else(|| context.bundle_text(key))
                 } else {
                     text.clone()
                 }
@@ -566,6 +566,7 @@ pub trait MapObjectiveContext {
     fn content_emoji(&self, content: &ContentValue) -> &str;
     fn content_localized_name(&self, content: &ContentValue) -> &str;
     fn map_locale(&self, key: &str) -> Option<&str>;
+    fn bundle_text(&self, key: &str) -> String;
     fn format(&self, key: &str, args: &[String]) -> String;
     fn format_raw(&self, template: &str, args: &[String]) -> Result<String, String>;
 }

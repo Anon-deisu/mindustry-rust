@@ -1779,17 +1779,15 @@ impl SchematicsDialog {
         let requirements = schematic
             .requirements(details.blocks, details.items)
             .to_seq(|id| details.items.current_ref(id));
-        let row_width = (560.0 * s).min(pane.width);
-        let mut y = image.y - 30.0 * s;
+        // SchematicsDialog uses four image/label pairs per row. Arc Table
+        // sizes each column to its widest label, including live shortages.
+        let icon_size = 32.0 * s;
+        let row_height = icon_size.max(metrics.line_height(FontKind::Default, s));
+        let mut columns = [0.0_f32; 4];
+        let mut cells = Vec::with_capacity(requirements.len());
         for (index, stack) in requirements.iter().enumerate() {
             let stack = stack.borrow();
-            let item_ref = stack.item.as_ref().unwrap();
-            let x = (self.ui.width - row_width) / 2.0 + (index % 4) as f32 * (row_width / 4.0);
-            let row_y = y - (index / 4) as f32 * 32.0 * s;
-            list.color = WHITE;
-            let item = details.items.resolve(item_ref);
-            let icon = item.ui_icon.as_ref().unwrap();
-            list.sprite(&icon.name, x + 12.0 * s, row_y, 24.0 * s, 24.0 * s, 0.0);
+            let item = details.items.resolve(stack.item.as_ref().unwrap());
             let text = match details.core_items {
                 Some(items)
                     if !context.menu
@@ -1804,16 +1802,31 @@ impl SchematicsDialog {
                 }
                 _ => format!("[lightgray]{}", stack.amount),
             };
-            list.text(
-                text,
-                [x + 28.0 * s, row_y],
-                s,
-                0.0,
-                align::LEFT,
-                FontKind::Default,
-            );
+            let width = icon_size + 2.0 * s + metrics.width(&text, FontKind::Default, s) + 4.0 * s;
+            columns[index % 4] = columns[index % 4].max(width);
+            cells.push((item.ui_icon.as_ref().unwrap(), text));
         }
-        y -= requirements.len().div_ceil(4) as f32 * 32.0 * s;
+        let left = (self.ui.width - columns.iter().sum::<f32>()) / 2.0;
+        let mut y = image.y - 6.0 * s;
+        list.color = WHITE;
+        for row in cells.chunks(4) {
+            let mut x = left;
+            let center_y = y - row_height / 2.0;
+            for ((icon, text), width) in row.iter().zip(columns) {
+                list.sprite(&icon.name, x + icon_size / 2.0, center_y, icon_size, icon_size, 0.0);
+                list.text(
+                    text.as_str(),
+                    [x + icon_size + 2.0 * s, center_y],
+                    s,
+                    0.0,
+                    align::LEFT,
+                    FontKind::Default,
+                );
+                x += width;
+            }
+            y -= row_height;
+        }
+        y -= 6.0 * s + 16.0 * s;
         let consumption = schematic.power_consumption(details.blocks) * 60.0;
         let production = schematic.power_production(details.power_production) * 60.0;
         if consumption.abs() > 0.000001 || production.abs() > 0.000001 {

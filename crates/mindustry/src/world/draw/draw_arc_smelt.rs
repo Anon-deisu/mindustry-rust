@@ -3,7 +3,7 @@ use super::{DrawBehavior, DrawContext, fill_circle, line_circle, rgba};
 use crate::{
     arc::{
         graphics::Color,
-        math::{Mathf, Rand},
+        math::{Angles, Mathf, Rand, interp::Interp},
     },
     graphics::draw::{BlendMode, DrawList, RegionSource},
 };
@@ -84,13 +84,11 @@ impl DrawBehavior for DrawArcSmelt {
                 let fin = (rand.random_max(1.0) + base) % 1.0;
                 let fout = 1.0 - fin;
                 let angle = rand.random_max(360.0);
-                let len = self.particle_rad * (1.0 - (1.0 - fin) * (1.0 - fin));
-                let cos = Mathf::cos_deg(angle);
-                let sin = Mathf::sin_deg(angle);
-                let x = c.building.x + cos * len + self.x;
-                let y = c.building.y + sin * len + self.y;
+                let len = self.particle_rad * Interp::POW2_OUT.apply(fin);
+                let x = c.building.x + Angles::trnsx(angle, len) + self.x;
+                let y = c.building.y + Angles::trnsy(angle, len) + self.y;
                 let length = self.particle_len * fout * c.warmup;
-                d.line([x, y], [x + cos * length, y + sin * length]);
+                crate::entities::effect::lines::line_angle(d, x, y, angle, length, true);
             }
             d.blend = BlendMode::Normal;
             d.reset();

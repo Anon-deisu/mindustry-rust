@@ -31,12 +31,18 @@ impl LogisticsRuntime {
         };
         let mut definition = handle.borrow_mut();
         let drawer = match &mut *definition {
+            LogisticsBlock::PowerSource(config) => {
+                config.load_regions(world.blocks.resolve(reference), regions);
+                return;
+            }
             LogisticsBlock::Battery(config) => {
                 // Battery.load checks the default drawer even before content.init in Mods.
                 config.init();
                 config.drawer.as_mut().unwrap()
             }
             LogisticsBlock::SolarGenerator(config) => &mut config.generator.drawer,
+            LogisticsBlock::ThermalGenerator(config) => &mut config.generator.drawer,
+            LogisticsBlock::ConsumeGenerator(config) => &mut config.generator.drawer,
             _ => return,
         };
         drawer.load(world.blocks.resolve_mut(reference), regions);
@@ -629,6 +635,7 @@ pub(crate) fn power_node_regions(
     regions: &impl RegionSource,
 ) -> (crate::graphics::draw::TextureRegion, crate::graphics::draw::TextureRegion) {
     let (suffix, default_laser, default_end) = match definition {
+        LogisticsBlock::PowerSource(config) => return config.laser_regions.as_ref().unwrap().clone(),
         LogisticsBlock::LongPowerNode(_) => ("beam", "power-beam", "power-beam-end"),
         _ => ("laser", "laser", "laser-end"),
     };

@@ -274,19 +274,8 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
             .map(Building::object_ref)
     }
     fn update_build_logic(&mut self, reference: &UnitRef) -> std::io::Result<()> {
-        let mut proxy = self.core.units.block_units.remove(&reference.id()).unwrap();
-        let headless = self.core.frame.services.headless;
-        let client = self.core.frame.services.net.client();
-        let result = proxy.unit.update_build_logic(
-            self.core.world,
-            self.core.units,
-            self.core.combat,
-            self.core.frame,
-            self.delta,
-            headless,
-            client,
-        );
-        self.core.units.block_units.insert(reference.id(), proxy);
-        result
+        self.core.units.update_build_turret_unit(
+            reference, self.core.world, self.core.combat, self.core.frame, self.delta,
+        )
     }
 }

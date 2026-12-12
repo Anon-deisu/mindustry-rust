@@ -11,7 +11,7 @@ use super::{
 use crate::{
     arc::{
         graphics::Color,
-        math::{Mathf, Rand},
+        math::{Angles, Mathf, Rand, Vec2},
     },
     core::World,
     graphics::{
@@ -801,25 +801,19 @@ fn draw_beam(
                     + random.random_max(beam.spark_recurrence + 1.0))
                     % beam.spark_recurrence;
                 let offset = random.range(2.0);
-                let angle = building.rotation as f32 * 90.0 + random.range(beam.spark_spread);
-                let distance = beam.spark_range * fin;
-                let (vx, vy) = (
-                    Mathf::cos_deg(angle) * distance,
-                    Mathf::sin_deg(angle) * distance,
-                );
+                let mut spark_offset = Vec2::new(beam.spark_range * fin, 0.0);
+                spark_offset.rotate(building.rotation as f32 * 90.0 + random.range(beam.spark_spread));
                 draw.color = spark;
                 draw.color.lerp(color, fin);
                 draw.color.a *= lod.alpha2;
                 if fin <= 1.0 {
-                    let angle = Mathf::atan2(vx, vy) * 180.0 / std::f32::consts::PI;
-                    let length = Mathf::slope(fin) * beam.spark_size;
-                    let start = [lx + vx + offset * ddx, ly + vy + offset * ddy];
-                    draw.line(
-                        start,
-                        [
-                            start[0] + Mathf::cos_deg(angle) * length,
-                            start[1] + Mathf::sin_deg(angle) * length,
-                        ],
+                    crate::entities::effect::lines::line_angle(
+                        draw,
+                        lx + spark_offset.x + offset * ddx,
+                        ly + spark_offset.y + offset * ddy,
+                        Angles::angle(spark_offset.x, spark_offset.y),
+                        Mathf::slope(fin) * beam.spark_size,
+                        true,
                     );
                 }
             }

@@ -92,7 +92,7 @@ impl ContentParser {
                 let allow_patching = matches!(&origin, ModOrigin::Mod { .. });
                 let class = super::block_content::resolve_class(class.as_deref(), allow_patching, &mut warnings)?;
                 let id = registry.register(ContentType::Block, name).map_err(|error| error.to_string())?;
-                let reference = super::block_content::install(world, class, id, name);
+                let reference = super::block_content::install(world, class, id, name, registry);
                 registry.bind_block(reference.clone());
                 asset.content = Some(PatchTarget::Block(reference.clone()));
                 metadata(&mut world.resolve_block_mut(&reference).content, asset, asset_reference, origin, &mut fields)?;
@@ -382,12 +382,19 @@ impl ContentParser {
         units: Option<&mut UnitWorld>,
         target: &PatchTarget,
         fields: &[(String, Jval)],
-        registry: &ContentRegistry,
+        registry: &mut ContentRegistry,
         assets: &mut super::declared_assets::DeclaredReadAssets<'_>,
     ) -> Result<Vec<String>, String> {
         match target {
             PatchTarget::Block(reference) => {
-                super::block_content_fields::read_fields(world, reference, fields, registry, assets)
+                let block = world.resolve_block(reference);
+                let status = if block.is_floor() && block.is_patch_content() {
+                    let file = block.minfo.source_file.clone().unwrap();
+                    Some((units, weather_content::ReadSource::Map(file)))
+                } else {
+                    None
+                };
+                super::block_content_fields::read_fields(world, reference, fields, registry, assets, status)
             }
             PatchTarget::Unit(reference) => {
                 let units = units.ok_or("Missing unit owner")?;

@@ -22,6 +22,15 @@ impl Default for StackRouter {
     }
 }
 impl StackRouter {
+    // Block.load binds region to the first variant when variants are declared.
+    pub(super) fn base_region(block: &Block) -> std::borrow::Cow<'_, str> {
+        if block.variants > 0 {
+            format!("{}1", block.name).into()
+        } else {
+            block.name.as_str().into()
+        }
+    }
+
     pub fn apply(&self, block: &mut Block) {
         self.router.apply(block);
         block.item_capacity = 10;

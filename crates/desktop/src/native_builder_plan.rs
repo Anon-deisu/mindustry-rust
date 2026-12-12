@@ -173,16 +173,10 @@ pub fn draw_placement_plans(
     if let Some(reference) = &desktop.selected_plan {
         let plan = reference.borrow();
         let block = world.resolve_block(plan.block.as_ref().unwrap());
-        let overlaps = player_plans.iter().any(|other| {
-            if other.ptr_eq(reference) { return false; }
-            let other = other.borrow();
-            !other.breaking
-                && !(block.can_replace(world.resolve_block(other.block.as_ref().unwrap()))
-                    && other.x == plan.x && other.y == plan.y)
-                && other.bounds(world).overlaps(plan.bounds(world))
-        });
-        let valid = Build::valid_place(&context, plan.block.as_ref().unwrap(), player.team,
-            plan.x, plan.y, plan.rotation, true, true) && !overlaps;
+        let valid = input.valid_place_ignoring(
+            &context, player, plan.x, plan.y, plan.block.as_ref().unwrap(), plan.rotation,
+            Some(reference), false,
+        );
         let highlight_overlap = player_plans.iter().chain(input.select_plans.iter()).any(|other| {
             if other.ptr_eq(reference) { return false; }
             other.borrow().bounds(world).overlaps(plan.bounds(world))

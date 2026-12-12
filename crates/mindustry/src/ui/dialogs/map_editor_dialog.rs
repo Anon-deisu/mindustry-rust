@@ -5,7 +5,10 @@ use super::{
     map_generate_dialog::{GenerateCommand, MapGenerateDialog, button},
 };
 use crate::{
-    arc::{graphics::Color, math::{Mathf, Vec2, geom::Geometry}},
+    arc::{
+        graphics::Color, math::{Mathf, Vec2, geom::Geometry},
+        scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
+    },
     ctype::ContentRef,
     content::{Blocks, ContentRegistry},
     core::World,
@@ -19,13 +22,13 @@ use crate::{
     maps::Map,
     ui::{
         Bundle, Styles, UiInput,
-        element::{Bounds, WHITE, rgba},
+        element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::icon_code,
         grid_image::GridImage,
     },
-    world::blocks::environment::runtime::EnvironmentBlock,
+    world::blocks::environment::{CharacterOverlay, runtime::EnvironmentBlock},
 };
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditorCommand {
@@ -71,7 +74,7 @@ enum Hit {
     Redo,
     Tool(EditorTool),
     Mode(i32),
-    Brush(usize),
+    Brush,
     Team(u8),
     Block(ContentRef),
     Grid,
@@ -117,6 +120,7 @@ pub struct MapEditorDialog {
     view_mouse: [f32; 2],
     pressed: Option<Hit>,
     drawing: bool,
+    canvas_buttons: HashSet<Key>,
     last_tool: Option<EditorTool>,
     tool_modes: [i32; EditorTool::ALL.len()],
     tool_popup: Option<EditorTool>,
@@ -130,6 +134,7 @@ pub struct MapEditorDialog {
     view_scroll_focus: bool,
     shortcut_event_consumed: bool,
     color_block: Option<crate::ctype::ContentRef>,
+    character_field: Option<(ContentRef, TextField)>,
 }
 impl MapEditorDialog {
     pub fn new(stone: ContentRef) -> Self {
@@ -173,6 +178,7 @@ impl MapEditorDialog {
             view_mouse: [0.0; 2],
             pressed: None,
             drawing: false,
+            canvas_buttons: HashSet::new(),
             last_tool: None,
             tool_modes: [-1; EditorTool::ALL.len()],
             tool_popup: None,
@@ -186,12 +192,14 @@ impl MapEditorDialog {
             view_scroll_focus: true,
             shortcut_event_consumed: false,
             color_block: None,
+            character_field: None,
         }
     }
 }
 impl MapEditorDialog {
     pub fn show(&mut self) {
         self.shown = true;
+        self.character_field = None;
         self.view_scroll_focus = true;
         self.menu_shown = false;
         self.exit_confirmation = false;
@@ -280,7 +288,106 @@ impl MapEditorDialog {
         self.tool_modes[self.tool as usize]
     }
     pub fn has_field_focus(&self) -> bool {
-        self.focused == Some(Hit::Search)
+        self.focused == Some(Hit::Search) || self.character_field_id().is_some()
+    }
+    pub fn character_field_id(&self) -> Option<u64> {
+        self.character_field.as_ref()
+            .filter(|(block, field)| block == &self.editor.draw_block && field.focused())
+            .map(|(_, field)| field.instance_id())
+    }
+    pub fn cancel_character_repeat(&mut self, id: u64) {
+        if let Some((_, field)) = &mut self.character_field {
+            field.cancel_native_repeat(id);
+        }
+    }
+    fn character_overlay(&self, world: &World) -> bool {
+        world.environment.definitions.get(&self.editor.draw_block.object_id())
+            .is_some_and(|definition| matches!(&*definition.borrow(), EnvironmentBlock::CharacterOverlay(_)))
+    }
+    fn palette_top(&self, world: &World) -> f32 {
+        self.height - (if self.character_overlay(world) { 144.0 } else { 100.0 }) * self.scale
+    }
+    fn palette_scroll_limit(&self, count: usize, top: f32) -> f32 {
+        let height = count.div_ceil(6) as f32 * 50.0 * self.scale;
+        (height - (top - 128.0 * self.scale)).max(0.0)
+    }
+    fn prepare_character_field(
+        &mut self, world: &World, metrics: &impl TextMetrics, styles: &Styles,
+        assets: &impl crate::ui::menu_builder::MenuAssetSource,
+    ) {
+        if !self.character_overlay(world) {
+            self.character_field = None;
+            return;
+        }
+        let selected = &self.editor.draw_block;
+        if self.character_field.as_ref().is_none_or(|(block, _)| block != selected) {
+            let value = CharacterOverlay::editor_value(world.resolve_block(selected));
+            let mut field = TextField::new(&value.to_string(), metrics);
+            field.max_length = 1;
+            field.set_validator(Some(Rc::new(|text| {
+                String::from_utf16(text).is_ok_and(|value| CharacterOverlay::valid_editor_input(&value))
+            })));
+            self.character_field = Some((selected.clone(), field));
+        }
+        let s = self.scale;
+        let (_, field) = self.character_field.as_mut().unwrap();
+        field.scale = s;
+        field.style = TextFieldStyle::from_style(styles.get("defaultField"), assets, s);
+        field.set_bounds(Bounds::new(self.width - 227.0 * s, self.height - 142.0 * s,
+            150.0 * s, 40.0 * s), metrics);
+    }
+    pub fn input_character_field(
+        &mut self, event: &UiInput, pointer: [f32; 2], world: &mut World,
+        metrics: &impl TextMetrics, styles: &Styles, assets: &impl crate::ui::menu_builder::MenuAssetSource,
+    ) -> Option<Vec<TextFieldCommand>> {
+        self.prepare_character_field(world, metrics, styles, assets);
+        let (block, field) = self.character_field.as_mut()?;
+        if matches!(event, UiInput::PointerDown) {
+            self.pointer = pointer;
+            let [x, y] = pointer;
+            field.input(&UiInput::PointerMoved { x, y }, metrics);
+        }
+        let response = field.input(event, metrics);
+        if matches!(event, UiInput::PointerDown) {
+            if response.handled {
+                self.focused = None;
+            } else {
+                field.set_focused(false);
+            }
+        }
+        if response.changed && field.is_valid() {
+            let value = field.text().unwrap().chars().next().unwrap();
+            CharacterOverlay::editor_input(world.resolve_block_mut(block), value);
+        }
+        if !response.handled {
+            return None;
+        }
+        if let UiInput::PointerMoved { x, y } = event {
+            self.pointer = [*x, *y];
+        }
+        let mut commands = Vec::new();
+        for command in response.commands {
+            match command {
+                TextFieldCommand::Typed(_) => {}
+                TextFieldCommand::TraverseFocus { .. } => {
+                    field.set_focused(false);
+                    self.focused = Some(Hit::Search);
+                }
+                command => commands.push(command),
+            }
+        }
+        Some(commands)
+    }
+    pub fn draw_character_field(
+        &mut self, list: &mut DrawList, world: &World, metrics: &impl TextMetrics,
+        styles: &Styles, assets: &impl crate::ui::menu_builder::MenuAssetSource,
+    ) {
+        self.prepare_character_field(world, metrics, styles, assets);
+        if let Some((_, field)) = &mut self.character_field {
+            list.color = WHITE;
+            field.draw(list, metrics, 1.0);
+            list.reset();
+        }
     }
     pub fn has_child_dialog(&self) -> bool {
         self.exit_confirmation || self.menu_shown || self.generate.shown || self.sector_generate.shown
@@ -400,6 +507,13 @@ impl MapEditorDialog {
     pub fn hide_completed(&mut self) {
         self.editor.clear_op();
         self.shown = false;
+        self.character_field = None;
+        self.pressed = None;
+        self.drawing = false;
+        self.canvas_buttons.clear();
+        if let Some(tool) = self.last_tool.take() {
+            self.set_tool(tool);
+        }
         self.menu_shown = false;
         self.exit_confirmation = false;
         self.tool_popup = None;
@@ -494,13 +608,27 @@ impl MapEditorDialog {
             (y - half) as i32,
         )
     }
+    fn brush_bounds(&self) -> Bounds {
+        Bounds::new(2.0 * self.scale, 119.0 * self.scale, 116.0 * self.scale, 42.0 * self.scale)
+    }
+    fn drag_brush(&mut self) {
+        let bounds = self.brush_bounds();
+        // Slider.calculatePositionAndValue uses the two 4px insets and the 29px knob.
+        let fraction = (self.pointer[0] - bounds.x - 18.5 * self.scale)
+            / (bounds.width - 37.0 * self.scale);
+        let last = (MapEditor::BRUSH_SIZES.len() - 1) as f32;
+        self.editor.brush_size = MapEditor::BRUSH_SIZES[(fraction * last).round().clamp(0.0, last) as usize];
+    }
     fn blocks(&self, world: &World) -> Vec<ContentRef> {
-        let search = self.search.to_lowercase();
-        world
+        use crate::world::{blocks::distribution::runtime::LogisticsBlock, meta::BuildVisibility};
+        let search = self.search.trim().split(' ').filter(|word| !word.is_empty())
+            .collect::<Vec<_>>().join(" ").to_lowercase();
+        let mut blocks: Vec<_> = world
             .blocks
             .iter()
             .filter(|block| {
                 block.in_editor
+                    && !matches!(block.build_visibility, BuildVisibility::DebugOnly)
                     && block
                         .content
                         .ui_icon
@@ -513,8 +641,13 @@ impl MapEditorDialog {
                             .to_lowercase()
                             .contains(&search))
             })
-            .map(|block| block.reference())
-            .collect()
+            .collect();
+        blocks.sort_by_cached_key(|block| {
+            let core = world.logistics.definitions.get(&block.object_id())
+                .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::Core(_)));
+            (!core, block.synthetic(), block.is_overlay(), block.id())
+        });
+        blocks.into_iter().map(|block| block.reference()).collect()
     }
     fn tool_bounds(&self, tool: EditorTool) -> Bounds {
         let index = tool as usize;
@@ -570,18 +703,7 @@ impl MapEditorDialog {
                 format!("@tool.{}.name", tool.name()),
             ));
         }
-        for (index, size) in MapEditor::BRUSH_SIZES.into_iter().enumerate() {
-            out.push((
-                Hit::Brush(index),
-                Bounds::new(
-                    (index % 3) as f32 * 40.0 * s,
-                    82.0 * s + (index / 3) as f32 * 40.0 * s,
-                    38.0 * s,
-                    38.0 * s,
-                ),
-                format!("{size}"),
-            ));
-        }
+        out.push((Hit::Brush, self.brush_bounds(), "@editor.brush".into()));
         if let Some(bounds) = self.center_button {
             out.push((Hit::Center, bounds, "@editor.center".into()));
         }
@@ -626,14 +748,17 @@ impl MapEditorDialog {
             ),
             self.search.clone(),
         ));
-        for (index, block) in self.blocks(world).into_iter().enumerate() {
+        let top = self.palette_top(world);
+        let blocks = self.blocks(world);
+        let scroll = self.block_scroll.min(self.palette_scroll_limit(blocks.len(), top));
+        for (index, block) in blocks.into_iter().enumerate() {
             let bounds = Bounds::new(
                 self.width - 302.0 * s + (index % 6) as f32 * 50.0 * s,
-                self.height - 108.0 * s - (index / 6) as f32 * 50.0 * s + self.block_scroll,
+                top - (index / 6 + 1) as f32 * 50.0 * s + scroll,
                 50.0 * s,
                 50.0 * s,
             );
-            if bounds.y >= 128.0 * s && bounds.y + bounds.height <= self.height - 54.0 * s {
+            if bounds.y >= 128.0 * s && bounds.y + bounds.height <= top {
                 out.push((Hit::Block(block), bounds, String::new()));
             }
         }
@@ -751,12 +876,16 @@ impl MapEditorDialog {
             UiInput::PointerMoved { x, y } => {
                 let previous = self.pointer;
                 self.pointer = [x, y];
+                if self.pressed == Some(Hit::Brush) {
+                    self.drag_brush();
+                    return Ok(commands);
+                }
                 let view = self.view_bounds();
                 let over_view = !self.menu_shown && view.contains(x, y) && self.hit(world).is_none();
                 let pane_left = self.width - 302.0 * self.scale;
                 let pane_right = self.width;
                 let pane_bottom = 128.0 * self.scale;
-                let pane_top = self.height - 54.0 * self.scale;
+                let pane_top = self.palette_top(world);
                 let in_block_pane = |x: f32, y: f32| {
                     x >= pane_left && x < pane_right && y >= pane_bottom && y < pane_top
                 };
@@ -806,7 +935,9 @@ impl MapEditorDialog {
             }
             UiInput::Scroll { amount } => {
                 if !self.menu_shown && !self.view_scroll_focus {
-                    self.block_scroll = (self.block_scroll + amount * 40.0 * self.scale).max(0.0);
+                    let limit = self.palette_scroll_limit(self.blocks(world).len(), self.palette_top(world));
+                    self.block_scroll = (self.block_scroll.min(limit) + amount * 40.0 * self.scale)
+                        .clamp(0.0, limit);
                 }
             }
             UiInput::KeyEscape => {
@@ -830,43 +961,39 @@ impl MapEditorDialog {
                 _ => {}
             },
             UiInput::KeyEnter => self.focused = None,
-            event @ (UiInput::PointerRightDown | UiInput::PointerMiddleDown) => {
-                if !self.menu_shown && matches!(event, UiInput::PointerRightDown) {
-                    if let Some(Hit::Tool(tool)) = self.hit(world) {
+            event @ (UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown) => {
+                let button = match event {
+                    UiInput::PointerRightDown => Key::MouseRight,
+                    UiInput::PointerMiddleDown => Key::MouseMiddle,
+                    _ => Key::MouseLeft,
+                };
+                let hit = self.hit(world);
+                if button == Key::MouseLeft {
+                    self.pressed = hit.clone();
+                    if self.pressed == Some(Hit::Brush) {
+                        self.drag_brush();
+                    }
+                    self.focused = hit.as_ref().filter(|hit| matches!(hit, Hit::Search)).cloned();
+                } else if button == Key::MouseRight && !self.menu_shown {
+                    if let Some(Hit::Tool(tool)) = &hit {
                         if !tool.modes().is_empty() {
-                            self.right_tool_press = Some(tool);
+                            self.right_tool_press = Some(*tool);
                             return Ok(commands);
                         }
                     }
                 }
-                if !self.menu_shown
-                    && self
-                        .view_bounds()
-                        .contains(self.pointer[0], self.pointer[1])
-                    && self.hit(world).is_none()
+                if hit.is_none() && !self.menu_shown
+                    && self.view_bounds().contains(self.pointer[0], self.pointer[1])
                 {
-                    self.last_tool = Some(self.tool);
-                    self.set_tool(if matches!(event, UiInput::PointerRightDown) {
-                        EditorTool::Eraser
-                    } else {
-                        EditorTool::Zoom
-                    });
-                    return self.input(UiInput::PointerDown, world, combat, access, frame);
-                }
-            }
-            UiInput::PointerDown => {
-                self.pressed = self.hit(world);
-                self.focused = self
-                    .pressed
-                    .as_ref()
-                    .filter(|hit| matches!(hit, Hit::Search))
-                    .cloned();
-                if self.pressed.is_none()
-                    && !self.menu_shown
-                    && self
-                        .view_bounds()
-                        .contains(self.pointer[0], self.pointer[1])
-                {
+                    self.canvas_buttons.insert(button);
+                    if button != Key::MouseLeft {
+                        self.last_tool = Some(self.tool);
+                        self.set_tool(if button == Key::MouseRight {
+                            EditorTool::Eraser
+                        } else {
+                            EditorTool::Zoom
+                        });
+                    }
                     self.drawing = true;
                     let view = self.view_bounds();
                     self.view_mouse = [self.pointer[0] - view.x, self.pointer[1] - view.y];
@@ -882,12 +1009,15 @@ impl MapEditorDialog {
                         access,
                         frame,
                     )?;
+                    if self.tool == EditorTool::Pick {
+                        self.character_field = None;
+                    }
                     if self.tool.edits() {
                         self.saved = false;
                     }
                 }
             }
-            event @ (UiInput::PointerRightUp | UiInput::PointerMiddleUp) => {
+            event @ (UiInput::PointerUp | UiInput::PointerRightUp | UiInput::PointerMiddleUp) => {
                 if matches!(event, UiInput::PointerRightUp) {
                     if let Some(tool) = self.right_tool_press.take() {
                         if self.hit(world) == Some(Hit::Tool(tool)) {
@@ -896,15 +1026,13 @@ impl MapEditorDialog {
                         return Ok(commands);
                     }
                 }
-                if let Some(tool) = self.last_tool.take() {
-                    self.drawing = false;
-                    self.editor.flush_op();
-                    self.set_tool(tool);
-                    self.pressed = None;
-                }
-            }
-            UiInput::PointerUp => {
-                if self.drawing {
+                // Scene.touchUp dispatches to the view only for the button that took touch focus.
+                let button = match event {
+                    UiInput::PointerRightUp => Key::MouseRight,
+                    UiInput::PointerMiddleUp => Key::MouseMiddle,
+                    _ => Key::MouseLeft,
+                };
+                if self.canvas_buttons.remove(&button) {
                     self.drawing = false;
                     if self.tool == EditorTool::Line {
                         let end = self.project(world);
@@ -921,8 +1049,21 @@ impl MapEditorDialog {
                         )?;
                     }
                     self.editor.flush_op();
+                    if button != Key::MouseLeft {
+                        if let Some(tool) = self.last_tool.take() {
+                            self.set_tool(tool);
+                        }
+                    }
+                    return Ok(commands);
+                }
+                if button != Key::MouseLeft {
+                    return Ok(commands);
                 }
                 let pressed = self.pressed.take();
+                if pressed == Some(Hit::Brush) {
+                    self.drag_brush();
+                    return Ok(commands);
+                }
                 if pressed != self.hit(world) {
                     return Ok(commands);
                 }
@@ -966,9 +1107,6 @@ impl MapEditorDialog {
                         let tool = self.tool_popup.take().unwrap();
                         let selected = &mut self.tool_modes[tool as usize];
                         *selected = if *selected == mode { -1 } else { mode };
-                    }
-                    Some(Hit::Brush(index)) => {
-                        self.editor.brush_size = MapEditor::BRUSH_SIZES[index]
                     }
                     Some(Hit::Team(team)) => self.editor.draw_team = team,
                     Some(Hit::Block(block)) => self.editor.draw_block = block,
@@ -1233,6 +1371,28 @@ impl MapEditorDialog {
                 );
         }
         for (hit, bounds, label) in self.controls(world) {
+            if hit == Hit::Brush {
+                let s = self.scale;
+                let slider = styles.get("defaultSlider");
+                let index = MapEditor::BRUSH_SIZES.iter()
+                    .position(|&size| size == self.editor.brush_size).unwrap();
+                let fraction = index as f32 / (MapEditor::BRUSH_SIZES.len() - 1) as f32;
+                let y = bounds.y + bounds.height / 2.0;
+                let track = Bounds::new(bounds.x, (y - 13.5 * s).round(), bounds.width, (27.0 * s).round());
+                let knob = Bounds::new(
+                    (bounds.x + 4.0 * s + fraction * (bounds.width - 37.0 * s)).round(),
+                    bounds.y.round(), (29.0 * s).round(), (42.0 * s).round(),
+                );
+                let state = if self.pressed == Some(Hit::Brush) { "knobDown" }
+                    else if bounds.contains(self.pointer[0], self.pointer[1]) { "knobOver" }
+                    else { "knob" };
+                list.color = WHITE;
+                slider.drawable("background").unwrap().draw(list, track, s, 1.0);
+                slider.drawable(state).unwrap().draw(list, knob, s, 1.0);
+                list.text(bundle.resolve(&label), [bounds.x + bounds.width / 2.0, y],
+                    s, 0.0, align::CENTER, FontKind::Outline);
+                continue;
+            }
             if hit == Hit::Center {
                 let state = if self.pressed == Some(Hit::Center) { "down" }
                     else if bounds.contains(self.pointer[0], self.pointer[1]) { "over" } else { "up" };
@@ -1249,7 +1409,6 @@ impl MapEditorDialog {
             }
             let checked = match &hit {
                 Hit::Tool(tool) => self.tool == *tool,
-                Hit::Brush(index) => self.editor.brush_size == MapEditor::BRUSH_SIZES[*index],
                 Hit::Team(team) => self.editor.draw_team == *team,
                 Hit::Block(block) => &self.editor.draw_block == block,
                 Hit::Grid => self.grid,
@@ -1378,6 +1537,15 @@ impl MapEditorDialog {
             );
         }
         if !self.menu_shown {
+            let s = self.scale;
+            let selected = world.resolve_block(&self.editor.draw_block);
+            list.color = WHITE;
+            list.push_clip(Bounds::new(self.width - 302.0 * s, self.height - 100.0 * s,
+                300.0 * s, 46.0 * s).rect());
+            list.text_wrapped(&selected.content.localized_name,
+                [self.width - 152.0 * s, self.height - 77.0 * s],
+                200.0 * s, s, align::CENTER, FontKind::Default);
+            list.pop_clip();
             self.draw_tool_popup(list, bundle, styles);
         }
         list.reset();

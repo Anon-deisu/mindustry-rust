@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/world/blocks/environment/Floor.java
 // Source: core/src/mindustry/world/blocks/environment/ShallowLiquid.java
+// Source: core/src/mindustry/world/blocks/environment/Prop.java
 // Source: tools/src/mindustry/tools/Generators.java
 use super::{EnvironmentBlock, EnvironmentRuntime};
 use crate::{
@@ -18,15 +19,50 @@ pub struct GeneratedEnvironmentImages {
 }
 
 impl EnvironmentRuntime {
-    /// Floor.icons is a genuine override: an explicitly packed name wins over
-    /// its first variant. StaticWall inherits Block.icons and is not changed.
+    /// Floor.load. FloorRenderer resolves variant and edge names against the
+    /// current atlas at draw time. Apply the two load-time field changes here.
+    pub fn load_floor(&self, block: &mut crate::world::Block, regions: &impl RegionSource) {
+        let Some(mut floor) = self.floor_mut(&block.reference()) else { return };
+        if floor.autotile {
+            block.variants = 0;
+        }
+        if floor.tiling_variants > 0 {
+            // TextureRegion.split(32, 32) returns [columns][rows]. Java takes
+            // the last variant's column count as the size of every square.
+            let sizes: Vec<_> = (1..=floor.tiling_variants).map(|i| {
+                let tile = regions.region(&format!("{}-tile{i}", block.name));
+                (tile.width as i32 / 32, tile.height as i32 / 32)
+            }).collect();
+            let size = sizes.last().unwrap().0;
+            for (index, dimensions) in sizes.into_iter().enumerate() {
+                if dimensions != (size, size) {
+                    eprintln!(
+                        "Block: {}: tiling disabled, inconsistent dimensions for '{}-tile{}'.",
+                        block.name, block.name, index + 1,
+                    );
+                    floor.tiling_variants = 0;
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Prop.icons returns only variant 1 when variants are enabled, including
+    /// for StaticProp and StaticWall. Floor.icons prefers an explicit name.
     pub fn generated_icons(
         world: &World,
         reference: &crate::ctype::ContentRef,
         regions: &impl RegionSource,
     ) -> Option<Vec<TextureRegion>> {
+        let block = world.resolve_block(reference);
+        if block.variants != 0 && world.environment.definitions.get(&reference.object_id())
+            .is_some_and(|definition| matches!(&*definition.borrow(),
+                EnvironmentBlock::Prop(_) | EnvironmentBlock::StaticProp(_) | EnvironmentBlock::StaticWall(_)))
+        {
+            return Some(vec![regions.region(&format!("{}1", block.name))]);
+        }
         let _floor = world.floor(reference)?;
-        let name = &world.resolve_block(reference).name;
+        let name = &block.name;
         Some(vec![regions.region(&if regions.has_region(name) {
             name.clone()
         } else {
@@ -43,6 +79,11 @@ impl EnvironmentRuntime {
         for block in world.blocks.active() {
             let reference = block.reference();
             let floor = world.floor(&reference);
+            // Generators runs on the vanilla atlas before mod sprites are packed.
+            // A mod supplies TileBitmask regions, not the tools' raw source sheet.
+            if block.is_modded() && (floor.is_some() || world.static_wall(&reference).is_some()) {
+                continue;
+            }
             let autotile = floor.as_ref().is_some_and(|floor| floor.autotile)
                 || world
                     .static_wall(&reference)

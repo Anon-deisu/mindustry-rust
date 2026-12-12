@@ -11,7 +11,7 @@ use crate::{
     ctype::{ContentRef, ContentType},
     io::json_reader::Jval,
     type_::{ItemStackArrayRef, ItemStackRef},
-    world::{Block, blocks::payloads::PayloadDefinition, consumers::*},
+    world::{Block, consumers::*},
 };
 
 #[derive(Clone)]
@@ -29,10 +29,8 @@ pub(crate) fn snapshot(world: &World, reference: &ContentRef) -> Snapshot {
     // PayloadLoader.init stores its dynamic consumer as Power; the payload
     // definition dispatches requestedPower. Retain its identity, not its usage.
     let dynamic_power = world.payloads.definitions.get(&reference.object_id())
-        .and_then(|definition| match &*definition.borrow() {
-            PayloadDefinition::Loader(loader) if loader.load_power_dynamic => block.cons_power.clone(),
-            _ => None,
-        });
+        .filter(|definition| definition.borrow().as_loader().is_some_and(|loader| loader.dynamic_power_active))
+        .and_then(|_| block.cons_power.clone());
     Snapshot {
         consumers: block.consume_builder.clone(),
         dynamic_power,
@@ -117,8 +115,7 @@ fn reinitialize(world: &mut World, reference: &ContentRef, dynamic_power: Option
     );
     if let Some(power) = dynamic_power {
         let mut definition = world.payloads.definitions[&reference.object_id()].borrow_mut();
-        let PayloadDefinition::Loader(loader) = &mut *definition else { unreachable!() };
-        loader.load_power_dynamic = block.has_consumer(power);
+        definition.as_loader_mut().unwrap().dynamic_power_active = block.has_consumer(power);
     }
 }
 

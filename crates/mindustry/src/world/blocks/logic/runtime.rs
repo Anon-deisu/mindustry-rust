@@ -398,10 +398,18 @@ impl LogicRuntime {
             glyphs: glyphs.into_iter().collect(),
         };
     }
+    // Both MemoryBlock.sense and MemoryBuild.sense read the definition.
+    // Already placed buildings keep their originally allocated slot arrays.
+    fn memory_capacity(&self, reference: &ContentRef) -> f64 {
+        match self.definitions.get(&reference.object_id()).map(|handle| handle.borrow()).as_deref() {
+            Some(LogicDefinition::Memory(memory)) => memory.memory_capacity as f64,
+            _ => f64::NAN,
+        }
+    }
     pub fn register(&mut self, block: &ContentRef, definition: LogicDefinition) {
         self.definitions.insert(block.object_id(), Definition::new(block.clone(), definition));
     }
-    /// Registers content names; typed definitions come exclusively from Blocks.java initialization.
+    /// Registers content names. Built-ins and declarations install their own typed definitions.
     pub fn register_blocks(&mut self, blocks: &BlockStore, registry: &ContentRegistry) {
         self.registry = registry.clone();
         self.globals.register_content(registry, blocks, |kind, id| {
@@ -2009,6 +2017,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     LAccess::Armor => block.armor as f64,
                     LAccess::Solid => f64::from(block.solid),
                     LAccess::Size => block.size as f64,
+                    LAccess::MemoryCapacity => self.runtime.memory_capacity(reference),
                     LAccess::ItemCapacity => block.item_capacity as f64,
                     LAccess::LiquidCapacity => block.liquid_capacity as f64,
                     LAccess::PowerCapacity => block.cons_power.as_ref()
@@ -2151,9 +2160,11 @@ impl WorldLogicHost<'_, '_, '_> {
         };
         if *access == LAccess::Heat && self.world.production.blocks.get(&base.block.object_id())
             .is_some_and(|definition| matches!(&*definition.borrow(),
-                crate::world::blocks::production::ProductionBlock::HeatCrafter(_)))
+                crate::world::blocks::production::ProductionBlock::HeatCrafter(_)
+                | crate::world::blocks::production::ProductionBlock::HeatProducer(_)
+                | crate::world::blocks::production::ProductionBlock::HeatConductor(_)))
         {
-            // HeatCrafterBuild owns its heat even while carried as a payload.
+            // The same building owns its heat even while carried as a payload.
             let heat = match payload {
                 Some(payload) => payload.production.as_deref().unwrap().heat.as_ref().unwrap(),
                 None => &self.world.production.heat_states[&base.id],
@@ -2414,10 +2425,7 @@ impl WorldLogicHost<'_, '_, '_> {
             | LAccess::CameraY
             | LAccess::CameraWidth
             | LAccess::CameraHeight => 0.0,
-            LAccess::MemoryCapacity => match logic_state {
-                Some(LogicState::Memory(memory)) => memory.memory.len() as f64,
-                _ => f64::NAN,
-            },
+            LAccess::MemoryCapacity => self.runtime.memory_capacity(&base.block),
             LAccess::BufferSize => match logic_state {
                 Some(LogicState::Message(message)) => message.message.len() as f64,
                 Some(LogicState::Display(display)) => display.commands.len() as f64,

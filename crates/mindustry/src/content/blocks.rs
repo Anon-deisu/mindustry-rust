@@ -15368,13 +15368,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "switch")?;
             let mut b = Block::new(id, "switch");
-            b.configure_sound = Some("none".into());
-            b.configurable = true;
-            b.update = true;
-            b.draw_disabled = false;
-            b.auto_reset_enabled = false;
-            b.group = BlockGroup::Logic;
-            b.env_enabled = env::ANY;
+            crate::world::blocks::logic::SwitchBlock::apply(&mut b);
             b.subclass = Some("SwitchBlock".into());
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
@@ -15836,13 +15830,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "world-switch")?;
             let mut b = Block::new(id, "world-switch");
-            b.configure_sound = Some("none".into());
-            b.configurable = true;
-            b.update = true;
-            b.draw_disabled = false;
-            b.auto_reset_enabled = false;
-            b.group = BlockGroup::Logic;
-            b.env_enabled = env::ANY;
+            crate::world::blocks::logic::SwitchBlock::apply(&mut b);
             b.targetable = false;
             b.privileged = true;
             b.subclass = Some("SwitchBlock".into());

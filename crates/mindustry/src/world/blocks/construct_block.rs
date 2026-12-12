@@ -130,7 +130,7 @@ impl ConstructState {
             block
                 .requirements
                 .iter()
-                .map(|stack| round(stack.amount() as f32 * rules.build_cost_multiplier))
+                .map(|stack| crate::arc::math::Mathf::round(stack.amount() as f32 * rules.build_cost_multiplier))
                 .collect(),
         );
         self.accumulator = Some(vec![0.0; block.requirements.len()]);
@@ -348,7 +348,7 @@ impl ConstructState {
             if let Some(inventory) = inventory.filter(|_| !rules.infinite_resources) {
                 for (i, stack) in block.requirements.iter().enumerate() {
                     let stack = stack.borrow();
-                    let target = round(
+                    let target = crate::arc::math::Mathf::round(
                         stack.amount as f32
                             * rules.build_cost_multiplier
                             * rules.deconstruct_refund_multiplier,
@@ -470,6 +470,8 @@ pub struct ConstructRuntime {
     pub states: BTreeMap<EntityId, ConstructState>,
     pub events: Vec<ConstructEvent>,
     pub sounds: ConstructSounds,
+    /// CoreBlock.nextItems spans beforePlaceBegan, the tile change and placeBegan.
+    pub(in crate::world) next_core_items: Option<ItemModule>,
 }
 impl ConstructRuntime {
     pub fn register_block(&mut self, block: &Block) {
@@ -733,10 +735,9 @@ impl ConstructRuntime {
         world: &mut World,
         id: EntityId,
         actor: ConstructActor,
-        core: Option<EntityId>,
+        inventory: Option<&mut ItemModule>,
         amount: f32,
         config: Option<Rc<Object>>,
-        over_placement_limit: bool,
         is_client: bool,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
@@ -746,15 +747,11 @@ impl ConstructRuntime {
         let team = world.buildings[&id].team;
         let mut state = world.construction.states.remove(&id).unwrap();
         let block = world.blocks.resolve(&state.current);
-        let inventory = core.map(|id| {
-            world
-                .buildings
-                .get_mut(&id)
-                .unwrap()
-                .items
-                .as_mut()
-                .unwrap()
-        });
+        let placed = frame.state.teams.get(team)
+            .map_or(0, |data| data.get_count(&state.current));
+        let over_placement_limit = block.is_over_placement_limit(
+            team, &frame.state.rules.borrow(), frame.state.is_campaign(), placed,
+        );
         let finished = state.construct(
             block,
             actor.clone(),
@@ -786,7 +783,7 @@ impl ConstructRuntime {
         world: &mut World,
         id: EntityId,
         actor: ConstructActor,
-        core: Option<EntityId>,
+        inventory: Option<&mut ItemModule>,
         core_capacity: i32,
         amount: f32,
         unlocked_items: &[bool],
@@ -797,15 +794,6 @@ impl ConstructRuntime {
     ) -> std::io::Result<bool> {
         let mut state = world.construction.states.remove(&id).unwrap();
         let block = world.blocks.resolve(&state.current);
-        let inventory = core.map(|id| {
-            world
-                .buildings
-                .get_mut(&id)
-                .unwrap()
-                .items
-                .as_mut()
-                .unwrap()
-        });
         let finished = state.deconstruct(
             block,
             actor.clone(),
@@ -1213,7 +1201,7 @@ impl ConstructRuntime {
     }
 }
 fn round(value: f32) -> i32 {
-    (value + 0.5).floor() as i32
+    (value as f64 + 0.5).floor() as i32
 }
 fn java_clamp_int(value: i32, min: i32, max: i32) -> i32 {
     value.max(min).min(max)

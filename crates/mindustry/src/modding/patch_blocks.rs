@@ -35,6 +35,15 @@ pub(crate) fn with_field<R>(
         if let Some(floor) = definition.floor_mut() {
             return operation(floor.block_field(world.blocks.resolve_mut(reference), name)?);
         }
+        if let Some(field) = super::prop_content::field(&mut definition, world.blocks.resolve_mut(reference), name) {
+            return operation(field);
+        }
+    }
+    if let Some(definition) = super::payload_content::definition(world, reference) {
+        let mut definition = definition.borrow_mut();
+        if let Some(field) = super::payload_content::field(&mut definition, name) {
+            return operation(field);
+        }
     }
     let canonical = world.blocks.resolve_mut(reference);
     if name == "replacement" && canonical.legacy.is_some() {
@@ -44,6 +53,23 @@ pub(crate) fn with_field<R>(
             }
             _ => Err(format!("Unknown or not-yet-mapped typed field '{name}'")),
         };
+    }
+    if name == "clickSound" {
+        if let Some(switch) = &mut canonical.switch {
+            return operation(Field::SoundName(&mut switch.click_sound));
+        }
+    }
+    if matches!(name, "memoryCapacity" | "maxTextLength" | "maxNewlines"
+        | "displaySize" | "maxSides" | "scaleFactor" | "backgroundColor"
+        | "canvasSize" | "padding" | "palette" | "bitsPerPixel"
+        | "maxDisplayDimensions" | "frameSize")
+    {
+        if let Some(handle) = world.processors.definitions.get(&object_id) {
+            let mut definition = handle.borrow_mut();
+            if let Some(field) = super::logic_content::field(&mut definition, name)? {
+                return operation(field);
+            }
+        }
     }
     if let Some(definition) = world.production.blocks.get(&object_id).cloned() {
         return operation(definition.borrow_mut().block_field(canonical, name)?);

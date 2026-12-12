@@ -1024,6 +1024,9 @@ impl ControlPathfinder {
                     _ => previous.old_cache.or_else(|| current.cloned()),
                 };
             }
+            // A queued obstacle invalidation belongs to the previous PathRequest,
+            // not to a new route issued to the same unit before the next sweep.
+            self.invalid_requests.remove(&unit.object_id);
             self.requests.insert(unit.object_id, new);
             self.pending_requests.insert(unit.object_id);
             return result;

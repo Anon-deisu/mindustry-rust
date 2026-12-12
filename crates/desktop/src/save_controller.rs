@@ -247,10 +247,8 @@ impl super::Application {
                         self.ui.show_error_message("@save.corrupted");
                     }
                     SaveDialogCommand::Save(_) => {
-                        self.ui.show_error_message(format!(
-                            "{}\n{error}",
-                            self.ui.bundle.resolve("@savefail")
-                        ));
+                        let title = format!("[accent]{}", self.ui.bundle.resolve("@savefail"));
+                        self.ui.show_exception(&title, &error);
                     }
                     _ => self.ui.show_error_message(error.to_string()),
                 }
@@ -761,7 +759,7 @@ impl super::Application {
     }
 
     fn start_next_native_file(&mut self) -> io::Result<()> {
-        if self.native_files.active.is_none() {
+        if self.native_files.active.is_none() && !self.editor_export_pending() {
             if let Some((request, purpose)) = self.native_files.requests.pop_front() {
                 let directory = self.services.file_chooser_directory();
                 let last = FileChooserDialog::last_directory(&self.ui.settings.settings, &directory);
@@ -814,6 +812,15 @@ impl super::Application {
                     &selection.last_directory,
                 );
                 match purpose {
+                    NativeFilePurpose::Ui(request @ (NativeUiFileRequest::EditorExport
+                        | NativeUiFileRequest::EditorImageExport)) => {
+                        // FileChooser.export runs the writer inside UI.loadAnd. Keep the
+                        // selected dialog until the writer has produced its actual result.
+                        self.schedule_editor_load(crate::ui_actions::EditorLoadTask::Export {
+                            dialog, request, files: selection.files,
+                        });
+                        return Ok(());
+                    }
                     NativeFilePurpose::Save { command, .. } => {
                         self.complete_native_save_file(command, selection.files)
                     }

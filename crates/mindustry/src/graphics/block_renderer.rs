@@ -943,6 +943,9 @@ impl BlockRenderer {
         };
         sprite(regions, draw, &name, building.x, building.y, rotation);
         Self::draw_team_top(building, block, regions, draw);
+        if block.switch.is_some() && building.enabled {
+            sprite(regions, draw, &format!("{}-on", block.name), building.x, building.y, 0.0);
+        }
     }
     pub fn draw_team_top(
         building: &Building,

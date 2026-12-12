@@ -38,6 +38,7 @@ pub struct ServerControl {
     pub in_game_over_wait: bool,
     suggested: Option<String>,
     next_game: Option<NextGame>,
+    update_auto_paused: Rc<Cell<bool>>,
     next_settings_save: Instant,
     socket: Option<SocketInput>,
     current_log_file: Option<PathBuf>,
@@ -60,6 +61,7 @@ impl ServerControl {
             in_game_over_wait: false,
             suggested: None,
             next_game: None,
+            update_auto_paused: Rc::new(Cell::new(false)),
             next_settings_save: Instant::now() + Duration::from_secs(60),
             socket: None,
             current_log_file: None,
@@ -89,6 +91,29 @@ impl ServerControl {
             fs::write(&rules_file, serde_json::to_vec_pretty(&rules)?)?;
             control.runtime.settings.remove("globalrules");
         }
+        // Script update listeners are registered before ServerControl, as in ServerLauncher.
+        let auto_paused = Rc::clone(&control.update_auto_paused);
+        control.runtime.simulation_events.run(
+            mindustry::game::event_type::Trigger::Update,
+            move |events, context| {
+                if !context.state.is_game() {
+                    return Ok(());
+                }
+                if context.settings.get_bool("autoPause") {
+                    if context.players.iter_group().next().is_none() {
+                        auto_paused.set(true);
+                        context.set_state(events, State::Paused)?;
+                    } else if auto_paused.get() {
+                        auto_paused.set(false);
+                        context.set_state(events, State::Playing)?;
+                    }
+                } else if auto_paused.get() && context.state.is_paused() {
+                    context.set_state(events, State::Playing)?;
+                    auto_paused.set(false);
+                }
+                Ok(())
+            },
+        );
         // ServerControl's PlayEvent runs before Logic::play seeds core inventories.
         // Read the file each round and mutate the live RulesRef shared by the world.
         control.runtime.simulation_events.on(
@@ -417,21 +442,13 @@ impl ServerControl {
                 output.push(format!("Server: {}", args[0]));
             }
             "pause" => {
-                self.require_game()?;
+                if self.runtime.logic.state.is_menu() {
+                    return Err(io::Error::other("Cannot pause without a game running."));
+                }
+                let pause = args[0] == "on";
                 self.runtime.auto_paused = false;
-                self.runtime.set_state(if args[0] == "on" {
-                    State::Paused
-                } else {
-                    State::Playing
-                })?;
-                output.push(
-                    if args[0] == "on" {
-                        "Game paused."
-                    } else {
-                        "Game unpaused."
-                    }
-                    .into(),
-                );
+                self.runtime.set_state(if pause { State::Paused } else { State::Playing })?;
+                output.push(if pause { "Game paused." } else { "Game unpaused." }.into());
             }
             "rules" => {
                 let path = self.runtime.data_directory.join("rules.hjson");
@@ -1269,21 +1286,12 @@ impl ServerControl {
                 Err(error) => self.log(&format!("Autosave failed: {error}"))?,
             }
         }
-        if self.runtime.logic.state.is_game() {
-            if self.runtime.settings.get_bool("autoPause") {
-                if self.runtime.logic.players.iter_group().next().is_none() {
-                    self.runtime.auto_paused = true;
-                    self.runtime.set_state(State::Paused)?;
-                } else if self.runtime.auto_paused {
-                    self.runtime.auto_paused = false;
-                    self.runtime.set_state(State::Playing)?;
-                }
-            } else if self.runtime.auto_paused && self.runtime.logic.state.is_paused() {
-                self.runtime.auto_paused = false;
-                self.runtime.set_state(State::Playing)?;
-            }
-        }
-        self.runtime.update_logic(delta)?;
+        // Lend the pause flag to the synchronous Trigger.update listener. Commands
+        // and ResetEvent keep using ServerRuntime's flag between logic updates.
+        self.update_auto_paused.swap(Cell::from_mut(&mut self.runtime.auto_paused));
+        let result = self.runtime.update_logic(delta);
+        self.update_auto_paused.swap(Cell::from_mut(&mut self.runtime.auto_paused));
+        result?;
         // ServerLauncher updates Logic (including GameOverEvent) before NetServer.
         for event in std::mem::take(&mut self.runtime.logic.events) {
             if let mindustry::core::logic::LogicEvent::GameOver { winner } = event {

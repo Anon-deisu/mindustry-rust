@@ -61,6 +61,7 @@ impl super::Application {
                 self.ui.logic_dialog.cancel_native_repeat(old);
                 self.ui.message_config.cancel_native_repeat(old);
                 self.ui.settings.cancel_native_repeat(old);
+                self.ui.editor.cancel_character_repeat(old);
                 self.ui.editor.locales.cancel_native_repeat(old);
                 self.ui.editor.sector_generate.cancel_native_repeat(old);
                 self.ui.editor_maps.cancel_native_repeat(old);
@@ -80,6 +81,7 @@ impl super::Application {
                 self.ui.game_rules.cancel_native_repeat(old);
                 self.ui.custom.play.custom_rules.cancel_native_repeat(old);
                 self.ui.planet_dialog.loadouts.cancel_native_repeat(old);
+                self.ui.planet_dialog.cancel_native_repeat(old);
             }
             self.native.as_ref().unwrap().surface.set_ime_allowed(focused.is_some());
             self.native_text_focused_field = focused;
@@ -114,9 +116,8 @@ impl super::Application {
         if ui.mod_browser.shown { return ui.mod_browser.focused_text_field_id(); }
         if ui.restart.shown { return None; }
         if ui.planet_dialog.loadouts.shown { return ui.planet_dialog.loadouts.focused_text_field_id(); }
-        if ui.planet_dialog.shown || ui.research_dialog.shown
-            || ui.planet_dialog.campaign_rules.shown
-        { return None; }
+        if ui.research_dialog.shown || ui.planet_dialog.campaign_rules.shown { return None; }
+        if ui.planet_dialog.shown { return ui.planet_dialog.focused_text_field_id(); }
         if ui.schematics.shown { return ui.schematics.focused_text_field_id(); }
         if ui.wave_info.shown { return ui.wave_info.focused_text_field_id(); }
         if ui.editor_maps.shown() { return ui.editor_maps.focused_text_field_id(); }
@@ -131,6 +132,7 @@ impl super::Application {
         if ui.players.shown && !ui.traces.shown && !ui.admins.shown && !ui.bans.shown {
             return ui.players.focused_text_field_id();
         }
+        if ui.editor_scene_active() { return ui.editor.character_field_id(); }
         if ui.editor.shown || (ui.minimapfrag.shown() && !ui.chat.shown)
         { return None; }
         if ui.game_rules.shown { return ui.game_rules.focused_text_field_id(); }

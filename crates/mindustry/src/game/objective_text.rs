@@ -20,7 +20,12 @@ pub fn hud_objective_texts<'a>(
     current_locale: &str,
     extra_localized_name: impl Fn(ContentKey) -> &'a str,
 ) -> Vec<String> {
-    let mut objectives = super::MapObjectives::from_membership(logic.state.rules.borrow().objectives.membership());
+    let rules = logic.state.rules.borrow();
+    if rules.mission.as_deref().is_some_and(|mission| !mission.is_empty()) {
+        return Vec::new();
+    }
+    let mut objectives = super::MapObjectives::from_membership(rules.objectives.membership());
+    drop(rules);
     let context = ObjectiveTextContext {
         world: &logic.world,
         units: &logic.units,
@@ -143,9 +148,11 @@ impl<'context, 'extra: 'context, F: Fn(ContentKey) -> &'extra str> MapObjectiveC
             })
             .map(String::as_str)
     }
+    fn bundle_text(&self, key: &str) -> String {
+        self.bundle.get(key).map(str::to_owned).unwrap_or_else(|| format!("???{key}???"))
+    }
     fn format(&self, key: &str, args: &[String]) -> String {
-        let args: Vec<_> = args.iter().map(String::as_str).collect();
-        self.bundle.format(key, &args)
+        self.format_raw(&self.bundle_text(key), args).unwrap()
     }
     fn format_raw(&self, template: &str, args: &[String]) -> Result<String, String> {
         let args: Vec<_> = args.iter().map(String::as_str).collect();

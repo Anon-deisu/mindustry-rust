@@ -94,6 +94,11 @@ pub(super) enum EditorLoadTask {
     Catalog(usize),
     File(PathBuf),
     Image(PathBuf),
+    Export {
+        dialog: Box<dyn crate::client_services::PendingFileDialog>,
+        request: NativeUiFileRequest,
+        files: Vec<PathBuf>,
+    },
 }
 
 #[derive(Default)]
@@ -704,6 +709,11 @@ impl super::Application {
         // UI.loadAnd -> Time.runTask(7f), using the existing native Timer wall clock.
         self.ui_actions.editor_loads.push((Instant::now() +
             Duration::from_millis((7.0_f32 / 60.0 * 1000.0) as u64), task));
+    }
+
+    pub(super) fn editor_export_pending(&self) -> bool {
+        self.ui_actions.editor_loads.iter()
+            .any(|(_, task)| matches!(task, EditorLoadTask::Export { .. }))
     }
 
     fn load_editor_catalog_map(&mut self, index: usize) -> io::Result<()> {
@@ -1878,6 +1888,11 @@ impl super::Application {
         while index < self.ui_actions.editor_loads.len() {
             if self.ui_actions.editor_loads[index].0 > now { index += 1; continue; }
             let (_, task) = self.ui_actions.editor_loads.remove(index);
+            let exception_title = match &task {
+                EditorLoadTask::Catalog(_) | EditorLoadTask::Image(_) => Some("@editor.errorload"),
+                EditorLoadTask::Export { .. } => Some(""),
+                _ => None,
+            };
             let result: Result<(), Box<dyn Error>> = match task {
                 EditorLoadTask::EditInGame => self.edit_in_game().map_err(Into::into),
                 EditorLoadTask::SectorGenerateStart { sector, seed } => {
@@ -1900,12 +1915,26 @@ impl super::Application {
                     Ok(())
                 }
                 EditorLoadTask::Catalog(index) => self.load_editor_catalog_map(index).map_err(Into::into),
-                EditorLoadTask::File(path) => self.import_editor_file_source(&path),
+                EditorLoadTask::File(path) => {
+                    if let Err(error) = self.import_editor_file_source(&path) {
+                        self.show_editor_map_error(error.as_ref());
+                    }
+                    Ok(())
+                }
                 EditorLoadTask::Image(path) => self.import_editor_image(&path),
+                EditorLoadTask::Export { dialog, request, files } => {
+                    let write = self.complete_native_ui_file(request, files);
+                    let completion = dialog.complete(write.is_ok());
+                    write.and(completion.map_err(Into::into))
+                }
             };
             if let Err(error) = result {
                 eprintln!("[Editor] {error}");
-                self.ui.show_error_message(format!("{}\n{error}", self.ui.bundle.resolve("@editor.errorload")));
+                if let Some(title) = exception_title {
+                    self.ui.show_exception(title, error.as_ref());
+                } else {
+                    self.ui.show_error_message(format!("{}\n{error}", self.ui.bundle.resolve("@editor.errorload")));
+                }
             }
             self.ui.loading.hide();
         }

@@ -67,6 +67,10 @@ pub(crate) fn construct(
             "Junction",
             Some(LogisticsBlock::Junction(Junction::default())),
         ),
+        BlockClass::StackConveyor | BlockClass::StackRouter => {
+            let (name, definition) = super::stack_content::construct(class);
+            (name, Some(definition))
+        }
         BlockClass::Duct => ("Duct", Some(LogisticsBlock::Duct(Default::default()))),
         BlockClass::DuctRouter => ("DuctRouter", Some(LogisticsBlock::DuctRouter(Default::default()))),
         BlockClass::DuctJunction => ("DuctJunction", Some(LogisticsBlock::DuctJunction(Default::default()))),
@@ -100,11 +104,18 @@ pub(crate) fn construct(
             "DirectionLiquidBridge",
             Some(LogisticsBlock::DirectionLiquidBridge(Default::default())),
         ),
+        BlockClass::PowerSource | BlockClass::PowerVoid | BlockClass::PowerDistributor => {
+            super::power_sandbox_content::construct(class, &mut base)
+        }
         BlockClass::PowerNode => ("PowerNode", Some(LogisticsBlock::PowerNode(Default::default()))),
         BlockClass::Battery => ("Battery", Some(LogisticsBlock::Battery(Default::default()))),
         BlockClass::SolarGenerator => (
             "SolarGenerator", Some(LogisticsBlock::SolarGenerator(Default::default())),
         ),
+        BlockClass::ThermalGenerator | BlockClass::ConsumeGenerator => {
+            let (name, definition) = super::energy_content::construct(class);
+            (name, Some(definition))
+        }
         BlockClass::LongPowerNode => (
             "LongPowerNode",
             Some(LogisticsBlock::LongPowerNode(
@@ -150,6 +161,14 @@ pub(crate) fn construct(
 }
 
 pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<(), String> {
+    if super::floor_content::is_floor_definition(world, reference) {
+        return super::floor_content::initialize(world, reference);
+    }
+    if super::prop_content::is_prop(world, reference) {
+        // Prop, StaticProp and StaticWall all inherit Block.init unchanged.
+        world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
+        return Ok(());
+    }
     if world.blocks.resolve(reference).legacy.is_some() {
         // All four original Legacy classes inherit Block.init unchanged.
         world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
@@ -162,6 +181,14 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
         world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
         return Ok(());
     }
+    if super::separator_content::initialize(world, reference) {
+        return Ok(());
+    }
+    if super::heat_content::is_conductor(world, reference) {
+        // HeatConductor inherits Block.init. HeatProducer uses the crafter path below.
+        world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
+        return Ok(());
+    }
     if let Some(definition) = world.production.blocks.get(&reference.object_id()) {
         if let Some(crafter) = super::crafter_content::base_mut(&mut definition.borrow_mut()) {
             let base = world.blocks.resolve_mut(reference);
@@ -170,6 +197,17 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             return Ok(());
         }
     }
+    if super::incinerator_content::is_incinerator(world, reference) {
+        // Both classes inherit Block.init and use the declared consumers.
+        world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
+        return Ok(());
+    }
+    if super::payload_content::initialize(world, reference) {
+        return Ok(());
+    }
+    if super::logic_content::initialize(world, reference) {
+        return Ok(());
+    }
     if super::drill_content::initialize(world, reference) {
         return Ok(());
     }
@@ -177,6 +215,12 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
     // initializer. Read the actual subtype owner, not the mutable subclass name
     // or an equality test against its distinct anonymous class identity.
     let class = if let Some(definition) = world.logistics.definitions.get(&reference.object_id()) {
+        if matches!(&*definition.borrow(), LogisticsBlock::ThermalGenerator(_) | LogisticsBlock::ConsumeGenerator(_)) {
+            super::energy_content::initialize(
+                world.blocks.resolve_mut(reference), &mut definition.borrow_mut(), &world.items, &world.liquids,
+            );
+            return Ok(());
+        }
         if definition.borrow().kind().is_bridge() {
             // DirectionBridge expands clipSize before Block.init derives lightClipSize.
             // ItemBridge and its subclasses expand it after super.init().
@@ -199,6 +243,8 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             LogisticsBlock::LaunchPad(_) => BlockClass::LaunchPad,
             LogisticsBlock::LandingPad(_) => BlockClass::LandingPad,
             LogisticsBlock::Accelerator(_) => BlockClass::Accelerator,
+            LogisticsBlock::PowerSource(_) => BlockClass::PowerSource,
+            LogisticsBlock::PowerVoid(_) => BlockClass::PowerVoid,
             LogisticsBlock::PowerNode(_) => BlockClass::PowerNode,
             LogisticsBlock::Battery(_) => BlockClass::Battery,
             LogisticsBlock::SolarGenerator(_) => BlockClass::SolarGenerator,
@@ -218,6 +264,12 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             LogisticsBlock::ArmoredConduit(_) => BlockClass::ArmoredConduit,
             LogisticsBlock::LiquidRouter(_) => BlockClass::LiquidRouter,
             LogisticsBlock::LiquidJunction => BlockClass::LiquidJunction,
+            stack @ (LogisticsBlock::StackConveyor(_) | LogisticsBlock::StackRouter(_)) => {
+                super::stack_content::initialize(
+                    world.blocks.resolve_mut(reference), stack, &world.items, &world.liquids,
+                );
+                return Ok(());
+            }
             LogisticsBlock::Conveyor(_) => BlockClass::Conveyor,
             LogisticsBlock::ArmoredConveyor(_) => BlockClass::ArmoredConveyor,
             LogisticsBlock::Duct(_) => BlockClass::Duct,
@@ -249,6 +301,10 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
         // before invoking the inherited Block.init.
         config.init(base);
         base.initialize_content(&world.items, &world.liquids, false);
+        return Ok(());
+    }
+    if matches!(class, BlockClass::PowerSource | BlockClass::PowerVoid | BlockClass::PowerDistributor) {
+        super::power_sandbox_content::initialize(world, reference, class);
         return Ok(());
     }
     if matches!(class, BlockClass::PowerNode | BlockClass::Battery | BlockClass::SolarGenerator) {

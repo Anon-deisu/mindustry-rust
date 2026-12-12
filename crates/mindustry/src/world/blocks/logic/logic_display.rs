@@ -100,6 +100,7 @@ pub struct LogicDisplay {
     pub max_sides: i32,
     pub display_size: i32,
     pub scale_factor: f32,
+    pub(crate) draw_scale: f32,
     pub background_color: Color,
 }
 impl Default for LogicDisplay {
@@ -108,6 +109,7 @@ impl Default for LogicDisplay {
             max_sides: 25,
             display_size: 64,
             scale_factor: 1.0,
+            draw_scale: 1.0,
             background_color: crate::graphics::pal::Pal::DARKER_METAL,
         }
     }
@@ -115,6 +117,9 @@ impl Default for LogicDisplay {
 impl LogicDisplay {
     pub const SCALE_STEP: f32 = 0.05;
     pub const DISPLAY_DRAW_TYPE: i32 = 30;
+    pub(crate) fn init(&self, block: &mut Block) {
+        block.clip_size = block.clip_size.max(self.scale_factor * self.draw_scale * self.display_size as f32);
+    }
     pub fn apply(&self, block: &mut Block) {
         block.update = true;
         block.solid = true;

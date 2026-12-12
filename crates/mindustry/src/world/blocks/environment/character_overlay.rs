@@ -5,13 +5,13 @@ use crate::{
     graphics::draw::{DrawList, RegionSource},
     world::{Tile, draw::sprite},
 };
-use crate::{ctype::ContentRef, world::Block};
+use crate::{ctype::ContentRef, io::type_io::Object, world::Block};
+use std::rc::Rc;
 
 #[derive(Debug)]
 pub struct CharacterOverlay {
     pub overlay: OverlayFloor,
     pub color: Color,
-    pub last_config: Option<i32>,
 }
 impl CharacterOverlay {
     pub const CHARS: &'static str =
@@ -27,7 +27,6 @@ impl CharacterOverlay {
         Self {
             overlay,
             color: Color::WHITE,
-            last_config: None,
         }
     }
     pub fn character(data: i8) -> u8 {
@@ -47,20 +46,22 @@ impl CharacterOverlay {
         value.chars().count() == 1
             && Self::CHARS.contains(value.chars().next().unwrap().to_uppercase().next().unwrap())
     }
-    pub fn editor_input(&mut self, value: &str) {
-        if value.chars().count() == 1 {
-            self.last_config = Some(Self::char_to_data(value.chars().next().unwrap()) as i32);
-        }
+    pub fn editor_input(block: &mut Block, value: char) {
+        block.last_config = Some(Rc::new(Object::Integer(Self::char_to_data(value) as i32)));
     }
-    pub fn editor_value(&self) -> char {
-        Self::CHARS.as_bytes()[Self::character(self.last_config.unwrap_or(0) as i8) as usize]
-            as char
+    pub fn editor_value(block: &Block) -> char {
+        let index = match block.last_config.as_deref() {
+            Some(Object::Integer(data)) => Self::character(*data as i8),
+            _ => 0,
+        };
+        Self::CHARS.as_bytes()[index as usize] as char
     }
     pub fn get_config(&self, tile: &Tile) -> i32 {
         tile.overlay_data as i32
     }
-    pub fn editor_picked(&mut self, tile: &Tile) {
-        self.last_config = Some(Self::character(tile.overlay_data) as i32);
+    pub fn editor_picked(&self, block: &mut Block, tile: &Tile) {
+        let character = Self::character(tile.overlay_data);
+        block.last_config = Some(Rc::new(Object::Integer(character as i32)));
     }
     pub fn place_ended(&self, tile: &mut Tile, rotation: i32, config: Option<i32>) {
         tile.overlay_data = Self::encode(config.unwrap_or(0) as i8, rotation as i8);

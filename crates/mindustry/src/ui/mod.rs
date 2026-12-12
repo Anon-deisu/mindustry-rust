@@ -390,6 +390,7 @@ impl Ui {
         self.console.set_margin_bottom(self.menu.platform.margin_bottom);
         self.console.prepare(metrics);
         self.error_message.prepare(metrics);
+        self.paused_dialog.prepare(&self.bundle, metrics);
         self.logic_dialog.prepare(metrics);
         self.chat.prepare(metrics);
     }
@@ -796,11 +797,11 @@ impl Ui {
                 .into_iter()
                 .collect();
         }
-        self.planet_dialog
-            .input(event, &view, saves, metrics, content_icons)
-            .map(UiAction::PlanetCommand)
-            .into_iter()
-            .collect()
+        let command = self.planet_dialog.input(event, &view, saves, metrics, content_icons);
+        let mut actions: Vec<_> = self.planet_dialog.take_text_commands().into_iter()
+            .map(UiAction::TextFieldCommand).collect();
+        actions.extend(command.map(UiAction::PlanetCommand));
+        actions
     }
     pub fn draw_campaign(
         &mut self,
@@ -1660,7 +1661,9 @@ impl Ui {
             }
             return actions;
         }
-        if !self.menu.visible && event == UiInput::KeyEscape {
+        // Desktop opening follows Binding.menu. Escape remains the fixed
+        // BaseDialog close key on a shown pause menu or its top child.
+        if self.paused_dialog.mobile && !self.menu.visible && event == UiInput::KeyEscape {
             return self.paused_dialog.show();
         }
         let mut actions = self.menu.input(event);

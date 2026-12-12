@@ -9,12 +9,13 @@ use crate::{
     world::meta::{BlockFlag, BlockGroup, BuildVisibility},
 };
 
-pub(crate) fn read_fields(
+pub(super) fn read_fields(
     world: &mut World,
     reference: &ContentRef,
     fields: &[(String, Jval)],
-    registry: &ContentRegistry,
+    registry: &mut ContentRegistry,
     assets: &mut super::declared_assets::DeclaredReadAssets<'_>,
+    mut floor_status: Option<super::floor_content::StatusReader<'_, '_>>,
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
     if let Some((_, value @ Jval::Object(_))) = fields.iter().find(|(name, _)| name == "consumes") {
@@ -25,6 +26,7 @@ pub(crate) fn read_fields(
             assets,
         )?);
     }
+    super::logic_content::begin_declaration(world, reference, assets.headless);
     super::drill_content::begin_declaration(world, reference);
     let crafter = world.production.blocks.get(&reference.object_id())
         .filter(|definition| super::crafter_content::accepts(&definition.borrow()))
@@ -40,14 +42,37 @@ pub(crate) fn read_fields(
             continue;
         }
         let name = raw_name.replace(' ', "_");
+        if name == "status" && world.resolve_block(reference).is_floor() && !matches!(value, Jval::String(_)) {
+            let status = super::floor_content::inline_status(
+                value, floor_status.as_mut(), registry, assets, &mut warnings,
+            )?;
+            world.floor_mut(reference).unwrap().status = Some(status);
+            continue;
+        }
         if name == "drawer" && super::power_content::assign_drawer(
             world, reference, value, registry, assets, &mut warnings,
         )? {
             continue;
         }
+        if super::energy_content::read_field(
+            world, reference, &name, value, registry, assets, &mut warnings,
+        )? {
+            continue;
+        }
+        if name == "drawer" && super::heat_content::is_conductor(world, reference) {
+            super::heat_content::read_conductor_drawer(world, reference, value, registry, &mut warnings)?;
+            continue;
+        }
         if name == "drawer" && super::pump_content::assign_drawer(
             world, reference, value, registry, &mut warnings,
         )? {
+            continue;
+        }
+        if matches!(name.as_str(), "drawer" | "itemConsumer" | "timerUse" | "consItems")
+            && super::separator_content::read_field(
+                world, reference, &name, value, registry, assets, &mut warnings,
+            )?
+        {
             continue;
         }
         // LaunchPad declares its own lightColor, shadowing Block.lightColor.
@@ -62,6 +87,16 @@ pub(crate) fn read_fields(
             )? {
                 continue;
             }
+        }
+        if matches!(name.as_str(), "laser" | "laserEnd")
+            && super::power_sandbox_content::read_region(world, reference, value, assets.headless)?
+        {
+            continue;
+        }
+        if name == "maxTextLength"
+            && super::logic_content::read_text_limit(world, reference, value, registry)?
+        {
+            continue;
         }
         if super::drill_content::read_field(world, reference, &name, value, registry)? {
             continue;
@@ -83,6 +118,9 @@ pub(crate) fn read_fields(
             "size" => assign_declared(Field::I32(&mut block.size), value, registry, assets, &mut warnings)?,
             "itemFilter" => Field::BoolVec(&mut block.item_filter).assign(value, registry)?,
             "liquidFilter" => Field::BoolVec(&mut block.liquid_filter).assign(value, registry)?,
+            "cacheLayer" if block.is_floor() => {
+                block.cache_layer = super::floor_content::cache_layer(&string(value)?)?;
+            }
             "mapColor" => assign_declared(
                 Field::Color(&mut block.map_color),
                 value,
@@ -181,6 +219,7 @@ pub(crate) fn read_fields(
     {
         block.build_visibility = BuildVisibility::Shown;
     }
+    super::separator_content::check_results(world, reference)?;
     Ok(warnings)
 }
 
@@ -359,6 +398,11 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
     if BASE_FIELDS.contains(&name) {
         return true;
     }
+    if super::floor_content::is_floor_definition(world, reference) {
+        // Floor.block_field handles all public Floor fields. Unknown names warn
+        // like other declared blocks, while conversion errors still propagate.
+        return false;
+    }
     if name == "replacement" && matches!(
         world.resolve_block(reference).legacy,
         Some(crate::world::blocks::legacy::LegacyDefinition::UnitFactory { .. })
@@ -379,6 +423,23 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
         // warns only for an unknown name, never for an assignment error.
         return false;
     }
+    if super::heat_content::is_conductor(world, reference) {
+        // visualMaxHeat and splitHeat use the typed production reader.
+        return false;
+    }
+    if super::incinerator_content::is_incinerator(world, reference) {
+        // The production reader handles effect, flameColor and effectChance.
+        return false;
+    }
+    if let Some(definition) = world.production.blocks.get(&object_id) {
+        match &*definition.borrow() {
+            crate::world::blocks::production::ProductionBlock::Separator(_) => return false,
+            crate::world::blocks::production::ProductionBlock::WallCrafter(_) => {
+                return matches!(name, "topRegion" | "rotatorBottomRegion" | "rotatorRegion");
+            }
+            _ => {}
+        }
+    }
     if world.production.blocks.get(&object_id).is_some_and(|definition| {
         super::pump_content::is_pump(&definition.borrow())
     }) {
@@ -396,6 +457,14 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
             LogisticsBlock::Junction(_) => ["speed", "capacity", "displayedSpeed"].contains(&name),
             LogisticsBlock::Duct(_) => matches!(name, "speed" | "armored" | "bridgeReplacement"
                 | "junctionReplacement" | "topRegions" | "botRegions" | "capRegion"),
+            LogisticsBlock::StackConveyor(_) => matches!(name,
+                "speed" | "baseEfficiency" | "glowAlpha" | "glowColor" | "outputRouter"
+                | "recharge" | "loadEffect" | "unloadEffect" | "regions" | "edgeRegion"
+                | "stackRegion" | "glowRegion" | "edgeGlowRegion"
+            ),
+            LogisticsBlock::StackRouter(_) => matches!(name,
+                "speed" | "baseEfficiency" | "glowAlpha" | "glowColor" | "topRegion" | "glowRegion"
+            ),
             LogisticsBlock::DuctRouter(_) => matches!(name, "speed" | "topRegion"),
             LogisticsBlock::DuctJunction(_) => matches!(name, "speed" | "transparentColor" | "bottomRegion" | "topRegion"),
             LogisticsBlock::OverflowDuct(_) => matches!(name, "speed" | "invert" | "topRegion"),
@@ -406,9 +475,11 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
             LogisticsBlock::OverflowGate(_) => ["speed", "invert"].contains(&name),
             // The typed reader already assigns mapped fields. Keep unmapped Java
             // members distinct from misspellings, which ContentParser warns about.
+            LogisticsBlock::PowerSource(_) | LogisticsBlock::PowerVoid(_) => false,
             LogisticsBlock::PowerNode(_) => matches!(name, "laser" | "laserEnd"),
             LogisticsBlock::Battery(_) => name == "drawer",
             LogisticsBlock::SolarGenerator(_) => matches!(name, "drawer" | "generationType"),
+            LogisticsBlock::ThermalGenerator(_) | LogisticsBlock::ConsumeGenerator(_) => false,
             // Other concrete readers keep their own explicit field errors.
             _ => true,
         }

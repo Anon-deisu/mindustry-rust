@@ -43,10 +43,10 @@ pub(super) fn construct(world: &mut World, class: BlockClass, id: ContentId, nam
 }
 
 // No-type overrides of anonymous vanilla blocks use their actual production
-// owner. HeatProducer has its own declaration lifecycle, not this adapter.
+// owner. HeatProducer inherits the same output fields and GenericCrafter.init.
 pub(super) fn accepts(config: &ProductionBlock) -> bool {
     matches!(config, ProductionBlock::Crafter(_) | ProductionBlock::AttributeCrafter(_)
-        | ProductionBlock::HeatCrafter(_))
+        | ProductionBlock::HeatCrafter(_) | ProductionBlock::HeatProducer(_))
 }
 
 pub(super) fn base_mut(config: &mut ProductionBlock) -> Option<&mut GenericCrafter> {
@@ -54,6 +54,7 @@ pub(super) fn base_mut(config: &mut ProductionBlock) -> Option<&mut GenericCraft
         ProductionBlock::Crafter(crafter) => Some(crafter),
         ProductionBlock::AttributeCrafter(block) => Some(&mut block.crafter),
         ProductionBlock::HeatCrafter(block) => Some(&mut block.crafter),
+        ProductionBlock::HeatProducer(block) => Some(&mut block.crafter),
         _ => None,
     }
 }

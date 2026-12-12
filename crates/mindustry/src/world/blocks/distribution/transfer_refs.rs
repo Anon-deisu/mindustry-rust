@@ -259,6 +259,7 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
         }
         match self.state(destination) {
             Some(LogisticsState::ItemSource(_)) => false,
+            Some(LogisticsState::LandingPad(state)) => state.accept_item(),
             Some(LogisticsState::ItemVoid(state)) => state.accept_item(building),
             Some(LogisticsState::MassDriver(state)) => {
                 let definition_body = self.world.logistics.definition(&building.block).unwrap();

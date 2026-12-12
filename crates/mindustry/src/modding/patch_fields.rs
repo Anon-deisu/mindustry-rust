@@ -32,6 +32,8 @@ pub(crate) enum Field<'a> {
     F32Cell(&'a std::cell::Cell<f32>),
     F64(&'a mut f64),
     I32(&'a mut i32),
+    CacheLayer(&'a mut i32),
+    BuildingCacheLayer(&'a mut crate::graphics::building_cache_layer::BuildingCacheLayer),
     Team(&'a mut crate::TeamId),
     Usize(&'a mut usize),
     AttributeId(&'a mut usize),
@@ -83,6 +85,8 @@ pub(crate) enum Field<'a> {
     ContentFloatEntry(&'a mut BTreeMap<ContentId, f32>, ContentId),
     F32Vec(&'a mut Vec<f32>),
     I32Vec(&'a mut Vec<i32>),
+    CanvasPalette(&'a mut Vec<u32>),
+    CanvasColor(&'a mut u32),
     BoolVec(&'a mut Vec<bool>),
     ItemStackArray(&'a mut ItemStackArrayRef),
     ItemStackObject(&'a mut Option<ItemStackRef>),
@@ -123,6 +127,7 @@ pub(crate) enum Stored {
     InterpValue(crate::arc::math::Interp),
     F64(f64),
     I32(i32),
+    BuildingCacheLayer(crate::graphics::building_cache_layer::BuildingCacheLayer),
     Team(crate::TeamId),
     Usize(usize),
     OptionalUsize(Option<usize>),
@@ -161,6 +166,7 @@ pub(crate) enum Stored {
     ContentFloatEntry(Option<f32>),
     F32Vec(Vec<f32>),
     I32Vec(Vec<i32>),
+    CanvasPalette(Vec<u32>),
     BoolVec(Vec<bool>),
     ItemStackArray(ItemStackArrayRef),
     ItemStackObject(Option<ItemStackRef>),
@@ -257,6 +263,7 @@ impl<'a> Field<'a> {
     /// identity containing the same stack references, never copied stack bodies.
     pub(crate) fn requirement_parent_snapshot(&self) -> Option<Stored> {
         match self {
+            Self::CanvasPalette(array) => Some(Stored::CanvasPalette((**array).clone())),
             Self::Weapons(array) => Some(Stored::Weapons(array.source_copy_shallow())),
             Self::PatternArray(array) => Some(Stored::PatternArray(array.source_copy_shallow())),
             Self::BarrelArray(array) => Some(Stored::BarrelArray(array.source_copy_shallow())),
@@ -526,6 +533,10 @@ impl<'a> Field<'a> {
                 let index = index(name, values.len())?;
                 Ok(Self::F32(&mut values[index]))
             }
+            Self::CanvasPalette(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::CanvasColor(&mut values[index]))
+            }
             Self::I32Vec(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::I32(&mut values[index]))
@@ -585,6 +596,7 @@ impl<'a> Field<'a> {
                 | Self::ContentFloatMap(_, _)
                 | Self::F32Vec(_)
                 | Self::I32Vec(_)
+                | Self::CanvasPalette(_)
                 | Self::BoolVec(_)
                 | Self::Attributes(_)
                 | Self::TurretCoolant(Some(_))
@@ -597,7 +609,8 @@ impl<'a> Field<'a> {
             Self::InterpValue(v) => Stored::InterpValue(**v),
             Self::F32Cell(v) => Stored::F32(v.get()),
             Self::F64(v) => Stored::F64(**v),
-            Self::I32(v) => Stored::I32(**v),
+            Self::I32(v) | Self::CacheLayer(v) => Stored::I32(**v),
+            Self::BuildingCacheLayer(v) => Stored::BuildingCacheLayer(**v),
             Self::Team(v) => Stored::Team(**v),
             Self::Usize(v) | Self::AttributeId(v) => Stored::Usize(**v),
             Self::OptionalAttributeId(v) => Stored::OptionalUsize(**v),
@@ -645,6 +658,8 @@ impl<'a> Field<'a> {
             Self::ContentFloatEntry(v, key) => Stored::ContentFloatEntry(v.get(key).copied()),
             Self::F32Vec(v) => Stored::F32Vec((**v).clone()),
             Self::I32Vec(v) => Stored::I32Vec((**v).clone()),
+            Self::CanvasPalette(v) => Stored::CanvasPalette((**v).clone()),
+            Self::CanvasColor(v) => Stored::I32(**v as i32),
             Self::BoolVec(v) => Stored::BoolVec((**v).clone()),
             Self::ItemStackArray(v) => Stored::ItemStackArray((**v).clone()),
             Self::ItemStackObject(v) => Stored::ItemStackObject((**v).clone()),
@@ -695,7 +710,8 @@ impl<'a> Field<'a> {
             (Self::InterpValue(v), Stored::InterpValue(p)) => *v = p,
             (Self::F32Cell(v), Stored::F32(p)) => v.set(p),
             (Self::F64(v), Stored::F64(p)) => *v = p,
-            (Self::I32(v), Stored::I32(p)) => *v = p,
+            (Self::I32(v) | Self::CacheLayer(v), Stored::I32(p)) => *v = p,
+            (Self::BuildingCacheLayer(v), Stored::BuildingCacheLayer(p)) => *v = p,
             (Self::Team(v), Stored::Team(p)) => *v = p,
             (Self::Usize(v) | Self::AttributeId(v), Stored::Usize(p)) => *v = p,
             (Self::OptionalAttributeId(v), Stored::OptionalUsize(p)) => *v = p,
@@ -757,6 +773,8 @@ impl<'a> Field<'a> {
             }
             (Self::F32Vec(v), Stored::F32Vec(p)) => *v = p,
             (Self::I32Vec(v), Stored::I32Vec(p)) => *v = p,
+            (Self::CanvasPalette(v), Stored::CanvasPalette(p)) => *v = p,
+            (Self::CanvasColor(v), Stored::I32(p)) => *v = p as u32,
             (Self::BoolVec(v), Stored::BoolVec(p)) => *v = p,
             (Self::ItemStackArray(v), Stored::ItemStackArray(p)) => *v = p,
             (Self::ItemStackObject(v), Stored::ItemStackObject(p)) => *v = p,
@@ -809,6 +827,8 @@ impl<'a> Field<'a> {
             Self::F32Cell(v) => v.set(number(value)? as f32),
             Self::F64(v) => *v = number(value)?,
             Self::I32(v) => *v = integer(value)?,
+            Self::CacheLayer(v) => *v = super::floor_content::cache_layer(&string(value)?)?,
+            Self::BuildingCacheLayer(v) => *v = super::prop_content::building_cache_layer(&string(value)?)?,
             Self::Team(v) => *v = parse_team(value)?,
             Self::Usize(v) => {
                 *v = usize::try_from(integer(value)?)
@@ -977,6 +997,11 @@ impl<'a> Field<'a> {
                     .map(|value| number(value).map(|value| value as f32))
                     .collect::<Result<_, _>>()?
             }
+            Self::CanvasPalette(v) => {
+                *v = array(value)?.iter().map(super::logic_content::palette_color)
+                    .collect::<Result<_, _>>()?;
+            }
+            Self::CanvasColor(v) => *v = super::logic_content::palette_color(value)?,
             Self::I32Vec(v) => {
                 *v = array(value)?
                     .iter()
@@ -1150,6 +1175,10 @@ impl<'a> Field<'a> {
                     .map(|value| number(value).map(|v| v as f32))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
+            Self::CanvasPalette(target) => {
+                target.extend(values.iter().map(super::logic_content::palette_color)
+                    .collect::<Result<Vec<_>, _>>()?);
+            }
             Self::I32Vec(target) => {
                 target.extend(values.iter().map(integer).collect::<Result<Vec<_>, _>>()?)
             }
