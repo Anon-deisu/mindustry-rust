@@ -82,7 +82,7 @@ impl PayloadRuntime {
             PayloadDefinition::Unloader(config) => loader_icons(&config.loader.payload, block, regions),
             PayloadDefinition::Units(config) => config.generated_icons(block, regions),
             PayloadDefinition::Extra(config) => config.icons(block, regions),
-            PayloadDefinition::Block(_) => {
+            PayloadDefinition::Block(_) | PayloadDefinition::UnitBlock(_) => {
                 let region = if block.variants == 0 {
                     region
                 } else {
@@ -147,7 +147,8 @@ impl PayloadRuntime {
         let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
         let region = regions.region(&block.name);
         if payload_draw.phase() > 0 && matches!(&*state,
-            PayloadState::Block(_) | PayloadState::Conveyor(_) | PayloadState::Router(_) | PayloadState::Void(_)) {
+            PayloadState::Block(_) | PayloadState::UnitBlock(_)
+                | PayloadState::Conveyor(_) | PayloadState::Router(_) | PayloadState::Void(_)) {
             return;
         }
         match (definition, state) {
@@ -164,6 +165,10 @@ impl PayloadRuntime {
                 draw,
                 payload_draw,
             ),
+            (PayloadDefinition::UnitBlock(_), PayloadState::UnitBlock(state)) => {
+                draw_base(building, block, regions, draw);
+                state.payload.draw_team_top();
+            }
             (PayloadDefinition::Block(_), PayloadState::Block(state)) => {
                 draw_base(building, block, regions, draw);
                 state.draw_team_top();

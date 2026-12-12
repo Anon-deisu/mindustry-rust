@@ -123,6 +123,7 @@ pub fn dispatch_on_explosion(
     let definition_body = definition.borrow();
     if !matches!(&*definition_body,
         LogisticsBlock::SolarGenerator(_) | LogisticsBlock::ThermalGenerator(_)
+        | LogisticsBlock::PowerGenerator(_)
         | LogisticsBlock::ConsumeGenerator(_) | LogisticsBlock::HeaterGenerator(_)
         | LogisticsBlock::NuclearReactor(_) | LogisticsBlock::ImpactReactor(_)
         | LogisticsBlock::VariableReactor(_)) {
@@ -136,6 +137,10 @@ pub fn dispatch_on_explosion(
         detached_building.as_deref(),
     );
     let (_, should_explode) = match (&*definition_body, state) {
+        (LogisticsBlock::PowerGenerator(config), LogisticsState::PowerGenerator(state)) => (
+            config,
+            state.should_explode(config, build.enabled),
+        ),
         (LogisticsBlock::SolarGenerator(config), LogisticsState::SolarGenerator(state)) => (
             &config.generator,
             state.should_explode(&config.generator, build.enabled),
@@ -201,6 +206,7 @@ fn read_generator<R>(
 ) -> R {
     let body = definition.borrow();
     let config = match &*body {
+        LogisticsBlock::PowerGenerator(config) => config,
         LogisticsBlock::SolarGenerator(config) => &config.generator,
         LogisticsBlock::ThermalGenerator(config) => &config.generator,
         LogisticsBlock::ConsumeGenerator(config) => &config.generator,

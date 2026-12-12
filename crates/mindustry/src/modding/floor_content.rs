@@ -1,8 +1,10 @@
 // Source: core/src/mindustry/mod/ContentParser.java
 // Source: core/src/mindustry/world/blocks/environment/{Floor,OverlayFloor,OreBlock}.java
+// Source: core/src/mindustry/world/blocks/environment/{ShallowLiquid,SteamVent,TiledFloor}.java
 use super::{
     content_parser::{PendingContent, weather_content::{ReadSource, StatusContext}},
     declared_assets::DeclaredReadAssets,
+    patch_fields::Field,
 };
 use crate::{
     ContentId,
@@ -14,7 +16,9 @@ use crate::{
     io::json_reader::Jval,
     world::{
         Block, BlockClass, Definition,
-        blocks::environment::{EnvironmentBlock, Floor, OreBlock, OverlayFloor},
+        blocks::environment::{
+            EnvironmentBlock, Floor, OreBlock, OverlayFloor, ShallowLiquid, SteamVent, TiledFloor,
+        },
     },
 };
 
@@ -29,6 +33,18 @@ pub(super) fn construct(
     let air = registry.block_builtin_reference(Blocks::AIR);
     let (subclass, value) = match class {
         BlockClass::Floor => ("Floor", EnvironmentBlock::Floor(Floor::new(&mut base, &air, registry))),
+        BlockClass::ShallowLiquid => (
+            "ShallowLiquid",
+            EnvironmentBlock::ShallowLiquid(ShallowLiquid::new(&mut base, &air, registry)),
+        ),
+        BlockClass::SteamVent => (
+            "SteamVent",
+            EnvironmentBlock::SteamVent(SteamVent::new(&mut base, &air, registry)),
+        ),
+        BlockClass::TiledFloor => (
+            "TiledFloor",
+            EnvironmentBlock::TiledFloor(TiledFloor::new(&mut base, &air, registry)),
+        ),
         BlockClass::OverlayFloor => (
             "OverlayFloor",
             EnvironmentBlock::OverlayFloor(OverlayFloor::new(&mut base, &air, registry)),
@@ -53,8 +69,120 @@ pub(super) fn construct(
 pub(super) fn is_floor_definition(world: &World, reference: &ContentRef) -> bool {
     world.environment.definitions.get(&reference.object_id()).is_some_and(|definition| {
         matches!(&*definition.borrow(),
-            EnvironmentBlock::Floor(_) | EnvironmentBlock::OverlayFloor(_) | EnvironmentBlock::OreBlock(_))
+            EnvironmentBlock::ColoredFloor(_)
+            | EnvironmentBlock::Floor(_) | EnvironmentBlock::OverlayFloor(_) | EnvironmentBlock::OreBlock(_)
+            | EnvironmentBlock::ShallowLiquid(_) | EnvironmentBlock::SteamVent(_) | EnvironmentBlock::TiledFloor(_)
+            | EnvironmentBlock::CharacterOverlay(_) | EnvironmentBlock::RuneOverlay(_))
     })
+}
+
+// ColoredFloor calls Floor.init before applying its color. ShallowLiquid.set is an explicit
+// Java call in Blocks.load, not an initializer or a consequence of field reads.
+pub(super) fn terrain_field<'a>(
+    definition: &'a mut EnvironmentBlock,
+    base: &'a mut Block,
+    name: &str,
+) -> Option<Field<'a>> {
+    match definition {
+        EnvironmentBlock::ColoredFloor(_) => {}
+        EnvironmentBlock::ShallowLiquid(shallow) => match name {
+            "liquidBase" => return Some(Field::FloorBase(&mut shallow.liquid_base)),
+            "floorBase" => return Some(Field::FloorBase(&mut shallow.floor_base)),
+            "liquidOpacity" => return Some(Field::F32(&mut shallow.liquid_opacity)),
+            _ => {}
+        },
+        EnvironmentBlock::SteamVent(vent) => match name {
+            "parent" => return Some(Field::Block(vent.parent.as_mut().unwrap())),
+            "effect" => return Some(Field::EffectName(&mut vent.effect)),
+            "effectColor" => return Some(Field::Color(&mut vent.effect_color)),
+            "effectSpacing" => return Some(Field::F32(&mut vent.effect_spacing)),
+            _ => {}
+        },
+        EnvironmentBlock::TiledFloor(tiled) => {
+            if name == "maxSize" {
+                return Some(Field::I32(&mut tiled.max_size));
+            }
+        }
+        EnvironmentBlock::CharacterOverlay(overlay) => {
+            if name == "color" {
+                return Some(Field::Color(&mut overlay.color));
+            }
+        }
+        EnvironmentBlock::RuneOverlay(overlay) => {
+            if name == "color" {
+                return Some(Field::Color(&mut overlay.color));
+            }
+        }
+        _ => return None,
+    }
+    match name {
+        "cacheLayer" => Some(Field::CacheLayer(&mut base.cache_layer)),
+        "buildingCacheLayer" => Some(Field::BuildingCacheLayer(&mut base.building_cache_layer)),
+        "breakEffect" => Some(Field::EffectName(&mut base.break_effect)),
+        "placeEffect" => Some(Field::EffectName(&mut base.place_effect)),
+        "destroyEffect" => Some(Field::EffectName(&mut base.destroy_effect)),
+        _ => None,
+    }
+}
+
+// Arc Json reads one array dimension at a time. Both tiled classes replace
+// the entire field at load time. Retain the names for sprite diagnostics.
+pub(super) fn read_sized_regions(
+    world: &World,
+    reference: &ContentRef,
+    value: &Jval,
+    headless: bool,
+) -> Result<bool, String> {
+    fn read(value: &Jval, depth: u8, headless: bool, names: &mut Vec<String>, class: &str) -> Result<(), String> {
+        if depth == 0 {
+            if !headless {
+                let name = super::patch_fields::string(value)?;
+                if name.strip_prefix("icon-").and_then(crate::ui::fonts::icon_code).is_none() {
+                    names.push(name);
+                }
+            }
+        } else if let Jval::Array(children) = value {
+            for child in children {
+                read(child, depth - 1, headless, names, class)?;
+            }
+        } else if !matches!(value, Jval::Null) {
+            return Err(format!("{class}.sizedRegions requires a four-dimensional region array"));
+        }
+        Ok(())
+    }
+
+    let Some(owner) = world.environment.definitions.get(&reference.object_id()) else {
+        return Ok(false);
+    };
+    let mut definition = owner.borrow_mut();
+    let (class, declared) = match &mut *definition {
+        EnvironmentBlock::TiledFloor(tiled) => ("TiledFloor", &mut tiled.declared_regions),
+        EnvironmentBlock::TiledWall(tiled) => ("TiledWall", &mut tiled.declared_regions),
+        _ => return Ok(false),
+    };
+    if matches!(value, Jval::Null) {
+        *declared = None;
+    } else {
+        let mut names = Vec::new();
+        read(value, 4, headless, &mut names, class)?;
+        *declared = Some(names);
+    }
+    Ok(true)
+}
+
+pub(super) fn check_sized_regions(world: &World, reference: &ContentRef) -> Result<(), String> {
+    let owner = &world.environment.definitions[&reference.object_id()];
+    // v160.8 ContentParser.implicitNullable stops at TextureRegion[][][].
+    // The four-dimensional field is checked before load().
+    let class = match &*owner.borrow() {
+        EnvironmentBlock::TiledFloor(tiled) if tiled.declared_regions.is_none() => "TiledFloor",
+        EnvironmentBlock::TiledWall(tiled) if tiled.declared_regions.is_none() => "TiledWall",
+        _ => return Ok(()),
+    };
+    Err(format!(
+        "'sizedRegions' in {class} is missing! {}.sizedRegions cannot be null.",
+        reference.declared_name(),
+    ))
 }
 
 pub(super) fn initialize(world: &mut World, reference: &ContentRef) -> Result<(), String> {
@@ -70,6 +198,9 @@ pub(super) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             .map(|block| block.reference()),
         ContentRef::id,
     );
+    if let EnvironmentBlock::ColoredFloor(colored) = &mut *definition {
+        colored.init(world.blocks.resolve_mut(reference));
+    }
     if let EnvironmentBlock::OreBlock(ore) = &mut *definition {
         let block = world.blocks.resolve_mut(reference);
         let drop = block.item_drop.clone().ok_or_else(|| format!("{} must have an item drop!", block.name))?;

@@ -138,6 +138,7 @@ impl CanonicalRuntime<'_> {
 fn displayed_power_production(logistics: &LogisticsRuntime, reference: &ContentRef) -> f32 {
     let definition = logistics.definitions.get(&reference.object_id()).map(|value| value.borrow());
     match definition.as_deref() {
+        Some(LogisticsBlock::PowerGenerator(block)) => block.power_production,
         Some(LogisticsBlock::SolarGenerator(block)) => block.generator.power_production,
         Some(LogisticsBlock::ThermalGenerator(block)) => block.displayed_power_production(),
         Some(LogisticsBlock::ConsumeGenerator(block)) => block.generator.power_production,

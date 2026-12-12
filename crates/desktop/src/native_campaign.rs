@@ -312,6 +312,11 @@ impl super::Application {
             self.ui.show_info("@map.multiplayer");
             return Ok(());
         }
+        // PlanetDialog.show remembers the planet of the running sector before
+        // looking at that planet's last sector.
+        if let Some(sector) = self.logic.state.get_sector() {
+            self.handle_planet_command(PlanetCommand::RememberPlanet(sector.planet))?;
+        }
         let view = CampaignView {
             logic: &self.logic,
             planets: &self.planets,
@@ -1020,8 +1025,6 @@ impl super::Application {
             )?;
         }
         self.map_render_dirty = true;
-        self.refresh_minimap()
-            .map_err(|error| io::Error::other(error.to_string()))?;
         Ok(())
     }
 
@@ -1090,6 +1093,16 @@ impl super::Application {
         drop(sector_borrow);
         if let Some(retained) = retained {
             self.restore_lost_campaign_sector(retained)?;
+            // Control.playSector restores these buildings after WorldLoadEvent.
+            let world = &self.logic.world;
+            let rules = &self.logic.state.rules.borrow();
+            let renderer = &mut self.native.as_mut().unwrap().renderer;
+            renderer.minimap.update_all(&mindustry::graphics::minimap_renderer::MinimapWorld {
+                world,
+                rules,
+                darkness: &|x, y| crate::map_darkness(world, rules, &self.planets, x, y),
+            });
+            renderer.flush_minimap_texture().map_err(|error| io::Error::other(error.to_string()))?;
         }
         mindustry::content::runtime_context::restore_campaign(
             &mut self.logic,

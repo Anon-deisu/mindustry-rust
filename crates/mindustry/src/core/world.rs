@@ -993,6 +993,10 @@ impl World {
         }
         self.resolve_tile_mut(&original_tile).changing = false;
         crate::world::blocks::environment::EnvironmentRuntime::block_changed_on_tile(self, &original_tile);
+        let changed = self.resolve_tile(&original_tile);
+        if self.blocks.class(&changed.block) == crate::world::BlockClass::TiledWall {
+            self.environment.tiled_wall_changed(self, changed, frame.services.headless);
+        }
         Ok(self.resolve_tile(&original_tile).build_id())
     }
     /// Generated Building.remove only removes group membership. Tile removal

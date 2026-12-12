@@ -2,7 +2,7 @@
 // Source: core/src/mindustry/world/blocks/environment/ShallowLiquid.java
 // Source: core/src/mindustry/world/blocks/environment/Prop.java
 // Source: tools/src/mindustry/tools/Generators.java
-use super::{EnvironmentBlock, EnvironmentRuntime};
+use super::{EnvironmentBlock, EnvironmentRuntime, ShallowLiquid};
 use crate::{
     ContentId,
     core::World,
@@ -19,10 +19,26 @@ pub struct GeneratedEnvironmentImages {
 }
 
 impl EnvironmentRuntime {
+    pub fn load_tiled_wall(&self, block: &crate::world::Block, regions: &impl RegionSource) {
+        let Some(owner) = self.definitions.get(&block.object_id()) else { return };
+        if let EnvironmentBlock::TiledWall(wall) = &mut *owner.borrow_mut() {
+            wall.load(block, regions);
+        }
+    }
+
     /// Floor.load. FloorRenderer resolves variant and edge names against the
     /// current atlas at draw time. Apply the two load-time field changes here.
     pub fn load_floor(&self, block: &mut crate::world::Block, regions: &impl RegionSource) {
-        let Some(mut floor) = self.floor_mut(&block.reference()) else { return };
+        let Some(owner) = self.definitions.get(&block.object_id()) else { return };
+        let mut definition = owner.borrow_mut();
+        if let Some(declared) = definition.declared_letter_regions() {
+            for name in declared.drain(..) {
+                if !regions.is_found(&regions.region(&name)) {
+                    eprintln!("Sprite not found: '{name}'");
+                }
+            }
+        }
+        let Some(floor) = definition.floor_mut() else { return };
         if floor.autotile {
             block.variants = 0;
         }
@@ -45,10 +61,13 @@ impl EnvironmentRuntime {
                 }
             }
         }
+        if let EnvironmentBlock::TiledFloor(tiled) = &mut *definition {
+            tiled.load(block, regions);
+        }
     }
 
-    /// Prop.icons returns only variant 1 when variants are enabled, including
-    /// for StaticProp and StaticWall. Floor.icons prefers an explicit name.
+    /// Prop.icons (inherited by StaticTree) and TallBlock.icons return just
+    /// variant 1 when enabled. TreeBlock inherits the normal Block.icons.
     pub fn generated_icons(
         world: &World,
         reference: &crate::ctype::ContentRef,
@@ -57,7 +76,9 @@ impl EnvironmentRuntime {
         let block = world.resolve_block(reference);
         if block.variants != 0 && world.environment.definitions.get(&reference.object_id())
             .is_some_and(|definition| matches!(&*definition.borrow(),
-                EnvironmentBlock::Prop(_) | EnvironmentBlock::StaticProp(_) | EnvironmentBlock::StaticWall(_)))
+                EnvironmentBlock::Prop(_) | EnvironmentBlock::StaticProp(_) | EnvironmentBlock::StaticWall(_)
+                | EnvironmentBlock::ColoredWall(_) | EnvironmentBlock::TiledWall(_)
+                | EnvironmentBlock::StaticTree(_) | EnvironmentBlock::TallBlock(_)))
         {
             return Some(vec![regions.region(&format!("{}1", block.name))]);
         }
@@ -117,46 +138,20 @@ impl EnvironmentRuntime {
             let EnvironmentBlock::ShallowLiquid(shallow) = &*definition else {
                 continue;
             };
-            // The source allows either base to remain null until configured.
-            let (Some(liquid_ref), Some(floor_ref)) = (&shallow.liquid_base, &shallow.floor_base)
-            else {
+            if block.is_modded() {
                 continue;
-            };
-            let liquid = world.floor(liquid_ref).unwrap();
-            let floor = world.floor(floor_ref).unwrap();
-            let liquid_block = world.resolve_block(liquid_ref);
-            let floor_block = world.resolve_block(floor_ref);
-            let liquid_name = if liquid_block.variants > 0 && !liquid.autotile {
-                format!("{}1", liquid_block.name)
-            } else {
-                liquid_block.name.clone()
-            };
+            }
+            let Some((liquid_name, variants)) = shallow.icon_sources(world) else { continue };
             let overlay = read(&liquid_name).ok_or_else(|| MissingIconRegion {
                 block: block.name.clone(),
                 region: liquid_name,
             })?;
-            let variants = if floor.autotile {
-                0
-            } else {
-                floor_block.variants
-            };
-            for index in 0..variants.max(1) {
-                let name = if variants > 0 {
-                    format!("{}{}", floor_block.name, index + 1)
-                } else {
-                    floor_block.name.clone()
-                };
+            for (index, name) in variants.into_iter().enumerate() {
                 let mut image = read(&name).ok_or_else(|| MissingIconRegion {
                     block: block.name.clone(),
                     region: name,
                 })?;
-                for x in 0..image.width {
-                    for y in 0..image.height {
-                        let mut color = overlay.get_raw(x, y);
-                        color[3] = (shallow.liquid_opacity * 255.0) as i32 as u8;
-                        image.set_raw(x, y, blend(color, image.get_raw(x, y)));
-                    }
-                }
+                shallow.blend_icon(&overlay, &mut image);
                 output.gens.insert(block.id(), image.clone());
                 output
                     .images
@@ -164,5 +159,32 @@ impl EnvironmentRuntime {
             }
         }
         Ok(output)
+    }
+}
+
+impl ShallowLiquid {
+    /// ShallowLiquid.createIcons reads liquidBase.region and every loaded
+    /// floorBase variant. It never calls Floor.createIcons, even without bases.
+    pub fn icon_sources(&self, world: &World) -> Option<(String, Vec<String>)> {
+        let liquid = self.liquid_base.as_ref()?;
+        let floor = self.floor_base.as_ref()?;
+        let names = |reference: &crate::ctype::ContentRef| {
+            let block = world.resolve_block(reference);
+            let variants = if world.floor(reference).unwrap().autotile { 0 } else { block.variants };
+            (1..=variants.max(1)).map(move |index| {
+                if variants > 0 { format!("{}{index}", block.name) } else { block.name.clone() }
+            })
+        };
+        Some((names(liquid).next().unwrap(), names(floor).collect()))
+    }
+
+    pub fn blend_icon(&self, overlay: &RgbaImage, image: &mut RgbaImage) {
+        let opacity = (self.liquid_opacity * 255.0) as i32 as u32;
+        for x in 0..image.width {
+            for y in 0..image.height {
+                let rgb = u32::from_be_bytes(overlay.get_raw(x, y)) & 0xffffff00;
+                image.set_raw(x, y, blend((rgb | opacity).to_be_bytes(), image.get_raw(x, y)));
+            }
+        }
     }
 }

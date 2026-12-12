@@ -360,8 +360,9 @@ impl Drawf {
                 draw.triangle([[x, y], points[0], points[1]]);
             }
         } else {
-            draw.line([x, y], points[0]);
-            draw.line([x, y], points[1]);
+            for &[ex, ey] in &points[..2] {
+                crate::entities::effect::lines::line(draw, x, y, ex, ey, true);
+            }
         }
     }
     pub fn additive(
@@ -833,7 +834,7 @@ pub fn line_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, r
 fn line_square(draw: &mut DrawList, x: f32, y: f32, radius: f32, rotation: f32) {
     line_poly(draw, x, y, 4, radius, rotation - 45.0);
 }
-fn axis_square(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
+pub(super) fn axis_square(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
     let x = x - radius;
     let y = y - radius;
     let size = radius * 2.0;

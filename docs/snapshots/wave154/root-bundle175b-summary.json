@@ -1,0 +1,7 @@
+{
+  "snapshot": "ONE175b",
+  "source_record_sha256": "1a795f99533bbab15e6cf5d2d77c50106119db8b3b3be0647301dc8430ea4021",
+  "bundle_sha256": "ef0f0d4586116748e0d6b93ceaa8952071bd09b564672c5abe2bc416e51393f9",
+  "desktop_sha256": "8ebd4f8e6c7068cf5f972c5a25812c95ed7a7b93dcdbcf70218d79ec651d54e5",
+  "display_version": "release build 160.8 (Rust port)"
+}

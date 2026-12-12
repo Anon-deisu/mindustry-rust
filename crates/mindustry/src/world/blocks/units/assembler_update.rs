@@ -76,6 +76,10 @@ impl UnitDefinition {
         else {
             return;
         };
+        if let Some(PayloadState::UnitBlock(state)) = world.payloads.states.get_mut(&id) {
+            state.spawned();
+            return;
+        }
         let Some(PayloadState::Units(
             state @ (UnitState::Factory(_) | UnitState::Reconstructor(_)),
         )) = world.payloads.states.get_mut(&id)

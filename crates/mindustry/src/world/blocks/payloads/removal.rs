@@ -30,6 +30,7 @@ pub fn on_removed(
         let carried = match state {
             PayloadState::Conveyor(_) | PayloadState::Router(_) => false,
             PayloadState::Block(base) | PayloadState::Void(base) => base.carried,
+            PayloadState::UnitBlock(state) => state.payload.carried,
             PayloadState::Producer(state) => state.payload.carried,
             PayloadState::Loader(state) => state.base.carried,
             PayloadState::Unloader(state) => state.loader.base.carried,

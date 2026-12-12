@@ -2,14 +2,21 @@
 // Source: core/src/mindustry/world/blocks/payloads/{PayloadConveyor,PayloadRouter}.java
 // Source: core/src/mindustry/world/blocks/payloads/{PayloadBlock,PayloadSource,PayloadVoid}.java
 // Source: core/src/mindustry/world/blocks/payloads/{PayloadLoader,PayloadUnloader,PayloadDeconstructor}.java
+// Source: core/src/mindustry/world/blocks/payloads/{BlockProducer,Constructor}.java
+// Source: core/src/mindustry/world/blocks/production/SingleBlockProducer.java
+// Source: core/src/mindustry/world/blocks/units/UnitBlock.java
 use super::patch_fields::Field;
 use crate::{
     ContentId,
     core::World,
-    ctype::ContentRef,
+    content::{Blocks, ContentRegistry},
+    ctype::{ContentRef, ContentType},
     world::{
         Block, BlockClass, Definition,
+        blocks::production::SingleBlockProducer,
+        blocks::units::UnitBlock,
         blocks::payloads::{
+            BlockProducer, Constructor,
             PayloadBlock, PayloadConveyor, PayloadDefinition, PayloadExtraDefinition,
             PayloadLoader, PayloadUnloader, payload_deconstructor::PayloadDeconstructor,
             PayloadRouter, PayloadVoid, payload_source::PayloadSource,
@@ -19,9 +26,25 @@ use crate::{
 
 pub(super) fn construct(
     world: &mut World, class: BlockClass, id: ContentId, name: &str,
+    registry: &ContentRegistry,
 ) -> ContentRef {
     let mut block = Block::new(id, name);
     let (subclass, definition) = match class {
+        BlockClass::PayloadBlock => (
+            "PayloadBlock", PayloadDefinition::Block(PayloadBlock::new(&mut block)),
+        ),
+        BlockClass::UnitBlock => (
+            "UnitBlock", PayloadDefinition::UnitBlock(UnitBlock::new(&mut block)),
+        ),
+        BlockClass::Constructor => (
+            "Constructor", PayloadDefinition::Constructor(Constructor::new(&mut block)),
+        ),
+        BlockClass::SingleBlockProducer => (
+            "SingleBlockProducer",
+            PayloadDefinition::SingleBlockProducer(SingleBlockProducer::new(
+                &mut block, registry.block_builtin_reference(Blocks::ROUTER),
+            )),
+        ),
         BlockClass::PayloadConveyor => (
             "PayloadConveyor", PayloadDefinition::Conveyor(PayloadConveyor::new(&mut block)),
         ),
@@ -62,7 +85,11 @@ pub(super) fn definition(world: &World, reference: &ContentRef) -> Option<Defini
     world.payloads.definitions.get(&reference.object_id()).filter(|definition| {
         matches!(
             &*definition.borrow(),
-            PayloadDefinition::Conveyor(_)
+            PayloadDefinition::Block(_)
+                | PayloadDefinition::UnitBlock(_)
+                | PayloadDefinition::Constructor(_)
+                | PayloadDefinition::SingleBlockProducer(_)
+                | PayloadDefinition::Conveyor(_)
                 | PayloadDefinition::Router(_)
                 | PayloadDefinition::Loader(_)
                 | PayloadDefinition::Unloader(_)
@@ -77,6 +104,18 @@ pub(super) fn definition(world: &World, reference: &ContentRef) -> Option<Defini
 /// Block fields are handled by the caller after the subtype borrow ends.
 pub(super) fn field<'a>(definition: &'a mut PayloadDefinition, name: &str) -> Option<Field<'a>> {
     match definition {
+        PayloadDefinition::Block(payload) => payload_field(payload, name),
+        PayloadDefinition::UnitBlock(unit) => payload_field(&mut unit.payload, name),
+        PayloadDefinition::Constructor(config) => match name {
+            "filter" => Some(Field::ContentRefVec(&mut config.filter, ContentType::Block)),
+            "minBlockSize" => Some(Field::I32(&mut config.min_block_size)),
+            "maxBlockSize" => Some(Field::I32(&mut config.max_block_size)),
+            _ => producer_field(&mut config.producer, name),
+        },
+        PayloadDefinition::SingleBlockProducer(config) => match name {
+            "result" => Some(Field::Block(&mut config.result)),
+            _ => producer_field(&mut config.producer, name),
+        },
         PayloadDefinition::Conveyor(conveyor) => conveyor_field(conveyor, name),
         PayloadDefinition::Router(router) => match name {
             "invert" => Some(Field::Bool(&mut router.invert)),
@@ -104,6 +143,13 @@ pub(super) fn field<'a>(definition: &'a mut PayloadDefinition, name: &str) -> Op
             _ => payload_field(&mut void.payload, name),
         },
         _ => None,
+    }
+}
+
+fn producer_field<'a>(config: &'a mut BlockProducer, name: &str) -> Option<Field<'a>> {
+    match name {
+        "buildSpeed" => Some(Field::F32(&mut config.build_speed)),
+        _ => payload_field(&mut config.payload, name),
     }
 }
 
@@ -146,10 +192,12 @@ pub(super) fn initialize(world: &mut World, reference: &ContentRef) -> bool {
         return false;
     };
     let mut definition = definition.borrow_mut();
-    // Router and Source register both Block.class and UnitType.class.
+    // Constructor registers Block.class. Router and Source also accept UnitType.class.
     let content_config = matches!(
         &*definition,
-        PayloadDefinition::Router(_) | PayloadDefinition::Extra(PayloadExtraDefinition::Source(_))
+        PayloadDefinition::Constructor(_)
+            | PayloadDefinition::Router(_)
+            | PayloadDefinition::Extra(PayloadExtraDefinition::Source(_))
     );
     let block = world.blocks.resolve_mut(reference);
     // Both loader classes capture declared consPower and install dynamic

@@ -19,7 +19,7 @@ use mindustry::{
     game::{Schematic, SchematicHandle},
     graphics::{
         Layer, Pal,
-        draw::{BlendMode, DrawCommand, DrawList, Primitive, TextureRegion},
+        draw::{BlendMode, DrawCommand, DrawList, FontKind, Primitive, TextureRegion, align},
         g3d::{PlanetRenderer, PlanetScene},
         schematic_renderer::PlanRenderOptions,
     },
@@ -32,7 +32,7 @@ use mindustry::{
             schematic_tags::SchematicIconTag,
             schematics_dialog::{SchematicCatalog, SchematicContext, SchematicDetails},
         },
-        element::Bounds,
+        element::{Bounds, TextMetrics},
         fragments::hud_fragment::HudPlayerDisplay,
     },
     world::blocks::distribution::runtime::LogisticsBlock,
@@ -62,6 +62,10 @@ struct NativeUniverseMinimap<'scope, 'renderer> {
     renderer: &'scope std::cell::RefCell<&'renderer mut crate::renderer::Renderer>,
 }
 impl mindustry::graphics::minimap_renderer::MinimapMutation for NativeUniverseMinimap<'_, '_> {
+    fn world_loaded(&mut self, context: &mindustry::graphics::minimap_renderer::MinimapWorld<'_>) -> io::Result<()> {
+        self.renderer.borrow_mut().minimap_world_loaded(context)
+            .map_err(|error| io::Error::other(error.to_string()))
+    }
     fn tile_pre_change(&mut self, world: &mindustry::core::World, tile: &mindustry::world::Tile) {
         self.renderer.borrow_mut().minimap.tile_pre_change(world, tile);
     }
@@ -1648,6 +1652,24 @@ impl Application {
                 self.native.as_ref().unwrap().renderer.font_metrics(),
                 self.native.as_ref().unwrap().renderer.content_icons(),
                 mindustry::graphics::draw::RegionSource::region(&self.native.as_ref().unwrap().renderer, "bar-top").width);
+        // HudFragment's saving label is a separate child of the in-game group.
+        if self.saves.is_saving() {
+            let height = TextMetrics::line_height(
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+                FontKind::Outline,
+                self.ui_scale,
+            );
+            self.draw_list.z = Layer::MAX + 1.0;
+            self.draw_list.reset();
+            self.draw_list.text(
+                self.ui.bundle.resolve("@saving"),
+                [native_size.width as f32 * 0.5, height * 0.5],
+                self.ui_scale,
+                0.0,
+                align::CENTER,
+                FontKind::Outline,
+            );
+        }
         let visibility = super::visibility(&self.logic);
         let advanced = super::advanced_launch_unlocked(&self.logic);
         let unlock = mindustry::ctype::RuntimeUnlockContext {
@@ -1740,6 +1762,7 @@ impl Application {
 fn displayed_power_production(logic: &Logic, reference: &mindustry::ctype::ContentRef) -> f32 {
     let definition = logic.world.logistics.definitions.get(&reference.object_id()).map(|definition| definition.borrow());
     match definition.as_deref() {
+        Some(LogisticsBlock::PowerGenerator(block)) => block.power_production,
         Some(LogisticsBlock::SolarGenerator(block)) => block.generator.power_production,
         Some(LogisticsBlock::ThermalGenerator(block)) => block.displayed_power_production(),
         Some(LogisticsBlock::ConsumeGenerator(block)) => block.generator.power_production,

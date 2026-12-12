@@ -5,11 +5,13 @@ use crate::{
     graphics::draw::{DrawList, RegionSource},
     world::{Tile, draw::sprite},
 };
-use crate::{ctype::ContentRef, world::Block};
+use crate::{arc::util::strings::parse_int, ctype::ContentRef, io::type_io::Object, world::Block};
+use std::rc::Rc;
 #[derive(Debug)]
 pub struct RuneOverlay {
     pub overlay: OverlayFloor,
     pub color: Color,
+    pub(crate) declared_regions: Vec<String>,
     pub last_config: Option<i32>,
 }
 impl RuneOverlay {
@@ -24,6 +26,7 @@ impl RuneOverlay {
         Self {
             overlay,
             color: Color::WHITE,
+            declared_regions: Vec::new(),
             last_config: None,
         }
     }
@@ -49,15 +52,23 @@ impl RuneOverlay {
             tile.overlay_data = value as i8;
         }
     }
-    pub fn editor_picked(&mut self, tile: &Tile) {
+    pub fn editor_picked(&mut self, block: &mut Block, tile: &Tile) {
+        // Java boxes the sample as Byte, replacing the previous Integer.
+        // Only Integer values are used by buildEditorConfig and placeEnded.
         self.last_config = Some(tile.overlay_data as i32);
+        block.last_config = None;
+    }
+    pub fn editor_value(block: &Block) -> i32 {
+        match block.last_config.as_deref() {
+            Some(Object::Integer(value)) => *value,
+            _ => 0,
+        }
     }
     pub fn valid_editor_input(value: &str) -> bool {
-        !value.is_empty()
-            && value.bytes().all(|b| b.is_ascii_digit())
-            && value
-                .parse::<u32>()
-                .is_ok_and(|value| value < Self::CHARACTERS)
+        (0..Self::CHARACTERS as i32).contains(&parse_int(value, i32::MIN))
+    }
+    pub fn editor_input(block: &mut Block, value: &str) {
+        block.last_config = Some(Rc::new(Object::Integer(parse_int(value, i32::MIN))));
     }
     pub fn draw_base(
         &self,
@@ -66,14 +77,12 @@ impl RuneOverlay {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        self.draw_character(
-            block,
-            tile.overlay_data as u8 as u32,
-            tile.worldx(),
-            tile.worldy(),
-            regions,
-            draw,
-        );
+        draw.color = self.color;
+        let index = tile.overlay_data as u8 as u32;
+        if index < Self::CHARACTERS {
+            self.draw_character(block, index, tile.worldx(), tile.worldy(), regions, draw);
+        }
+        draw.color = Color::WHITE;
     }
     pub fn draw_plan(
         &self,
@@ -85,7 +94,12 @@ impl RuneOverlay {
         draw: &mut DrawList,
     ) {
         let index = config.unwrap_or(0) as i8 as u8 as u32;
-        self.draw_character(block, index, x, y, regions, draw);
+        if index < Self::CHARACTERS {
+            let alpha = draw.color.a;
+            draw.color = Color { a: alpha, ..self.color };
+            self.draw_character(block, index, x, y, regions, draw);
+            draw.color = Color { a: alpha, ..Color::WHITE };
+        }
     }
     fn draw_character(
         &self,
@@ -96,16 +110,12 @@ impl RuneOverlay {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        draw.color = self.color;
-        if index < Self::CHARACTERS {
-            let name = format!("{}{}", block.name, index);
-            let name = if regions.has_region(&name) {
-                name
-            } else {
-                format!("rune-overlay{index}")
-            };
-            sprite(draw, &regions.region(&name), x, y, 0.0);
-        }
-        draw.color = Color::WHITE;
+        let name = format!("{}{}", block.name, index);
+        let name = if regions.has_region(&name) {
+            name
+        } else {
+            format!("rune-overlay{index}")
+        };
+        sprite(draw, &regions.region(&name), x, y, 0.0);
     }
 }

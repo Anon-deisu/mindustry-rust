@@ -85,6 +85,7 @@ impl BlockPatch for RepairTower {
         Ok(match name {
             "range" => Field::F32(&mut self.range),
             "circleColor" => Field::Color(&mut self.circle_color),
+            "glow" => Field::Text(&mut self.glow),
             "glowColor" => Field::Color(&mut self.glow_color),
             "circleSpeed" => Field::F32(&mut self.circle_speed),
             "circleStroke" => Field::F32(&mut self.circle_stroke),

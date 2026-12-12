@@ -134,10 +134,11 @@ fn ambient_volume(world: &World, building: &Building, payload: Option<&BuildingO
     if let Some(definition) = world.logistics.definition(&building.block) {
         match &*definition {
             LogisticsBlock::SolarGenerator(_) | LogisticsBlock::ThermalGenerator(_)
+            | LogisticsBlock::PowerGenerator(_)
             | LogisticsBlock::ConsumeGenerator(_) | LogisticsBlock::HeaterGenerator(_)
             | LogisticsBlock::NuclearReactor(_) | LogisticsBlock::ImpactReactor(_)
             | LogisticsBlock::VariableReactor(_) => return match logistics_state(world, building, payload) {
-                LogisticsState::SolarGenerator(state) => state.ambient_volume(),
+                LogisticsState::PowerGenerator(state) | LogisticsState::SolarGenerator(state) => state.ambient_volume(),
                 LogisticsState::ThermalGenerator(state) => state.generator.ambient_volume(),
                 LogisticsState::ConsumeGenerator(state) => state.generator.ambient_volume(),
                 LogisticsState::HeaterGenerator(state) => state.consumer.generator.ambient_volume(),

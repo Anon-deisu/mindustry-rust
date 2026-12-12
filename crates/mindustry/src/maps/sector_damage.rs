@@ -9,7 +9,7 @@ use crate::{
     core::{World, runtime_context::UnitFrameContext},
     ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess, effect::Effect},
-    game::{building_events::add_plan, team::DERELICT},
+    game::{building_events::add_plan_ref, team::DERELICT},
     graphics::{TextureRegion, draw::RegionSource},
     world::{BuildingRef, Tile, blocks::distribution::runtime::LogisticsBlock},
 };
@@ -145,8 +145,7 @@ impl SectorDamage {
                         .as_ref()
                         .is_some_and(|occupant| *occupant == reference)
                     {
-                        let id = building.id;
-                        record_plan(world, frame, id)?;
+                        record_plan(world, access, frame, &reference)?;
                         world.set_block_ref(
                             x,
                             y,
@@ -211,8 +210,9 @@ impl SectorDamage {
                                 building.health = building.health.max(1.0);
                             }
                             if building.health < 0.0 {
+                                let reference = building.object_ref();
                                 rubble(world, frame, cx, cy, id);
-                                record_plan(world, frame, id)?;
+                                record_plan(world, access, frame, &reference)?;
                                 world.set_block_ref(
                                     cx,
                                     cy,
@@ -276,10 +276,16 @@ fn tile_team(world: &World, tile: &Tile) -> crate::TeamId {
         .map_or(DERELICT, |id| world.buildings[&id].team)
 }
 
-fn record_plan(world: &World, frame: &UnitFrameContext<'_, '_>, id: EntityId) -> io::Result<()> {
+fn record_plan(
+    world: &World,
+    access: &UnitCombatAccess<'_>,
+    frame: &UnitFrameContext<'_, '_>,
+    reference: &BuildingRef,
+) -> io::Result<()> {
     let visibility = crate::core::logic::frame_build_visibility(world, frame);
     let environment = crate::core::logic::frame_build_environment(world, frame, &visibility);
-    add_plan(world, &environment, id, false, false).map_err(io::Error::other)
+    // SectorDamage calls Building.addPlan(false) before Tile.remove, with the original config.
+    add_plan_ref(world, &environment, access.world, reference, false, false).map_err(io::Error::other)
 }
 
 fn rubble(world: &mut World, frame: &UnitFrameContext<'_, '_>, x: i32, y: i32, id: EntityId) {

@@ -204,32 +204,10 @@ fn draw_direction_bridge(
         }
         let fluids = build.liquids.as_ref().unwrap();
         if fluids.current_amount() > 0.001 {
-            let liquid = world.liquids.resolve(fluids.current());
-            let region = regions.region(&format!(
-                "fluid-{}-{}",
-                if liquid.gas { "gas" } else { "liquid" },
-                liquid.animation_frame(world.time)
-            ));
-            draw.color = liquid.color;
-            draw.color.a = fluids.current_amount() / block.liquid_capacity;
-            for tile in crate::world::blocks::liquid::tiled_frames(
-                block.size,
-                build.x,
-                build.y,
-                [config.liquid_padding; 4],
-                TILE_SIZE,
-            ) {
-                let w = region.width - tile.crop_right;
-                let h = region.height - tile.crop_top;
-                draw.sprite_slice(
-                    &region.name,
-                    [0.0, tile.crop_top, w, h],
-                    [tile.x, tile.y],
-                    [w * region.scale, h * region.scale],
-                    0.0,
-                );
-            }
-            draw.color = Color::WHITE;
+            crate::world::blocks::liquid::render::draw_tiled_frames(
+                world, build, config.liquid_padding, fluids.current(),
+                fluids.current_amount() / block.liquid_capacity, regions, draw,
+            );
         }
     }
     if liquid_config.is_some() || phase.cached() {

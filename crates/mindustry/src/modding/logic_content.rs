@@ -17,11 +17,14 @@ use crate::{
     },
 };
 
+mod processor;
+
 pub(super) fn construct(
     world: &mut World, class: BlockClass, id: ContentId, name: &str,
 ) -> ContentRef {
     let mut base = Block::new(id, name);
     let (subclass, definition) = match class {
+        BlockClass::LogicBlock => ("LogicBlock", Some(processor::construct(&mut base))),
         BlockClass::MemoryBlock => {
             let memory = MemoryBlock::default();
             memory.apply(&mut base);
@@ -41,6 +44,11 @@ pub(super) fn construct(
             let canvas = CanvasBlock::default();
             canvas.apply(&mut base);
             ("CanvasBlock", Some(LogicDefinition::Canvas(canvas)))
+        }
+        BlockClass::LightBlock => {
+            let light = crate::world::blocks::power::LightBlock::default();
+            light.apply(&mut base);
+            ("LightBlock", Some(LogicDefinition::Light(light)))
         }
         BlockClass::TileableLogicDisplay => {
             let tileable = TileableLogicDisplay::default();
@@ -117,11 +125,14 @@ pub(super) fn field<'a>(
     definition: &'a mut LogicDefinition, name: &str,
 ) -> Result<Option<Field<'a>>, String> {
     Ok(Some(match (definition, name) {
+        (LogicDefinition::Processor(config), name) => return Ok(processor::field(config, name)),
         (LogicDefinition::Memory(memory), "memoryCapacity") => Field::Usize(&mut memory.memory_capacity),
         (LogicDefinition::Message(_), "maxTextLength") => {
             return Err("Cannot patch @NoPatch field: maxTextLength".into());
         }
         (LogicDefinition::Message(message), "maxNewlines") => Field::I32(&mut message.max_newlines),
+        (LogicDefinition::Light(light), "brightness") => Field::F32(&mut light.brightness),
+        (LogicDefinition::Light(light), "radius") => Field::F32(&mut light.radius),
         (LogicDefinition::Canvas(canvas), "canvasSize") => Field::I32(&mut canvas.canvas_size),
         (LogicDefinition::Canvas(canvas), "padding") => Field::F32(&mut canvas.padding),
         (LogicDefinition::Canvas(canvas), "palette") => Field::CanvasPalette(&mut canvas.palette),
@@ -147,7 +158,7 @@ pub(super) fn initialize(world: &mut World, reference: &ContentRef) -> bool {
     let base = world.blocks.resolve_mut(reference);
     let mut definition = world.processors.definitions.get(&reference.object_id()).map(|handle| handle.borrow_mut());
     match definition.as_deref_mut() {
-        Some(LogicDefinition::Memory(_) | LogicDefinition::Message(_)) => {}
+        Some(LogicDefinition::Processor(_) | LogicDefinition::Memory(_) | LogicDefinition::Message(_)) => {}
         Some(LogicDefinition::Canvas(canvas)) => {
             base.initialize_content(&world.items, &world.liquids, false);
             canvas.init(base);
@@ -165,10 +176,12 @@ pub(super) fn initialize(world: &mut World, reference: &ContentRef) -> bool {
             display.init(base);
             return true;
         }
+        // LightBlock sets its radius and clipping before Block.init.
+        Some(LogicDefinition::Light(light)) => light.init(base),
         None if base.switch.is_some() => {}
         _ => return false,
     }
-    // Boolean and String configuration handlers do not take UnlockableContent.
+    // These classes inherit Block.init and have no UnlockableContent configuration handler.
     base.initialize_content(&world.items, &world.liquids, false);
     true
 }

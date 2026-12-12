@@ -1,7 +1,11 @@
 // Source: core/src/mindustry/ui/dialogs/EffectsDialog.java
 use super::{effect_bounds, network_widgets::DialogFrame};
 use crate::{
-    arc::{graphics::Color, math::Mat},
+    arc::{
+        graphics::Color,
+        math::Mat,
+        scene::ui::scroll_pane::{DrawableMetrics, PaneRect, ScrollPane},
+    },
     content::Blocks,
     core::World,
     entities::{
@@ -24,7 +28,38 @@ use std::{
     io,
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
+    time::Instant,
 };
+
+// Arc GestureDetector.VelocityTracker, vertical axis of the desktop pane.
+struct PreviewDrag {
+    start: [f32; 2],
+    last: Instant,
+    samples: [(f32, u128); 10],
+    count: usize,
+}
+
+impl PreviewDrag {
+    fn sample(&mut self, dy: f32, now: Instant) {
+        self.samples[self.count % 10] = (dy, now.duration_since(self.last).as_nanos());
+        self.last = now;
+        self.count += 1;
+    }
+
+    fn release(mut self, scroll: &mut ScrollPane) {
+        let now = Instant::now();
+        if now.duration_since(self.last).as_secs_f32() < 0.15 {
+            self.sample(0.0, now);
+            let count = self.count.min(10);
+            let samples = &self.samples[..count];
+            let nanos = samples.iter().map(|s| s.1).sum::<u128>() / count as u128;
+            if nanos != 0 {
+                let dy = samples.iter().map(|s| s.0).sum::<f32>() / count as f32;
+                scroll.fling_gesture(0.0, dy / (nanos as f32 / 1_000_000_000.0));
+            }
+        }
+    }
+}
 
 struct EffectCell {
     entry: EffectEntryRef,
@@ -48,7 +83,8 @@ pub struct EffectsDialog {
     selecting: bool,
     rebuild_pending: bool,
     columns: usize,
-    scroll: f32,
+    scroll: ScrollPane,
+    drag: Option<PreviewDrag>,
     delta: f32,
 }
 impl Default for EffectsDialog {
@@ -64,7 +100,8 @@ impl Default for EffectsDialog {
             selecting: false,
             rebuild_pending: true,
             columns: 1,
-            scroll: 0.0,
+            scroll: ScrollPane::default(),
+            drag: None,
             delta: 0.0,
         }
     }
@@ -99,15 +136,15 @@ impl EffectsDialog {
         self.entries = entries;
         self.selecting = selecting;
         self.shown = true;
-        self.frame.pressed = None;
-        self.scroll = 0.0;
-        self.rebuild_pending = true;
         self.rebuild(effects, world, units, combat, assets, geometry, lights, lighting);
         Ok(())
     }
     pub fn hide(&mut self) {
         self.shown = false;
         self.frame.pressed = None;
+        self.drag = None;
+        self.scroll.cancel();
+        self.scroll.panning = false;
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
@@ -230,33 +267,55 @@ impl EffectsDialog {
                 data: Self::data(e.data, world),
             });
         }
+        // setup() creates a fresh vertical pane on show and on resize.
         self.rebuild_pending = false;
-        self.clamp_scroll();
+        self.frame.pressed = None;
+        self.drag = None;
+        self.scroll = ScrollPane::default();
+        self.scroll.disable[0] = true;
+        let scale = self.frame.scale;
+        let metric = |name: &str| {
+            let region = assets.region(name);
+            DrawableMetrics {
+                min_width: region.width * scale,
+                min_height: region.height * scale,
+                ..Default::default()
+            }
+        };
+        self.scroll.style.v_scroll = Some(metric("scroll"));
+        self.scroll.style.v_knob = Some(metric("scroll-knob-vertical-black"));
+        let pane = self.pane();
+        let pref = [self.content_width(), self.content_height()];
+        self.scroll.layout(pane.width, pane.height, pref);
     }
     fn pane(&self) -> Bounds {
+        // BaseDialog.makeButtonOverlay stacks the buttons over the content.
+        let pad = 6.0 * self.frame.scale;
         Bounds::new(
-            12.0 * self.frame.scale,
-            80.0 * self.frame.scale,
-            self.frame.width - 24.0 * self.frame.scale,
-            self.frame.height - 144.0 * self.frame.scale,
+            pad, pad,
+            self.frame.width - 2.0 * pad,
+            self.frame.height - 64.0 * self.frame.scale - pad,
         )
+    }
+    fn pane_bounds(&self, rect: PaneRect) -> Bounds {
+        let pane = self.pane();
+        Bounds::new(pane.x + rect.x, pane.y + rect.y, rect.width, rect.height)
+    }
+    fn content_width(&self) -> f32 {
+        self.columns.min(self.cells.len()) as f32 * 280.0 * self.frame.scale
     }
     fn content_height(&self) -> f32 {
         self.cells.len().div_ceil(self.columns) as f32 * 280.0 * self.frame.scale
     }
-    fn clamp_scroll(&mut self) {
-        self.scroll = self
-            .scroll
-            .clamp(0.0, (self.content_height() - self.pane().height).max(0.0));
-    }
     fn bounds(&self, index: usize) -> Bounds {
         let size = 280.0 * self.frame.scale;
         let pane = self.pane();
-        let top = pane.y + pane.height - (pane.height - self.content_height()).max(0.0) / 2.0;
+        let [dx, dy] = self.scroll.widget_position();
+        let left = pane.x + dx + (self.scroll.widget_size[0] - self.content_width()) / 2.0;
+        let top = pane.y + dy + (self.scroll.widget_size[1] + self.content_height()) / 2.0;
         Bounds::new(
-            (self.frame.width - self.columns as f32 * size) / 2.0
-                + (index % self.columns) as f32 * size,
-            top - (index / self.columns + 1) as f32 * size + self.scroll,
+            left + (index % self.columns) as f32 * size,
+            top - (index / self.columns + 1) as f32 * size,
             size,
             size,
         )
@@ -266,7 +325,7 @@ impl EffectsDialog {
         if self.frame.footer(0, 1).contains(x, y) {
             return Some(self.cells.len());
         }
-        if self.pane().contains(x, y) {
+        if self.pane_bounds(self.scroll.widget_area).contains(x, y) {
             return (0..self.cells.len()).find(|&i| self.bounds(i).contains(x, y));
         }
         None
@@ -275,10 +334,48 @@ impl EffectsDialog {
         self.shown && self.selecting && self.hit().is_some_and(|i| i < self.cells.len())
     }
     pub fn input(&mut self, event: UiInput) -> Option<EffectEntryRef> {
+        let pane = self.pane();
+        let [px, py] = self.frame.pointer;
         match event {
-            UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
-            UiInput::PointerDown => self.frame.pressed = self.hit(),
+            UiInput::PointerMoved { x, y } => {
+                self.frame.pointer = [x, y];
+                if self.scroll.pointer_dragged(x - pane.x, y - pane.y, 0) {
+                    return None;
+                }
+                if let Some(drag) = &mut self.drag {
+                    drag.sample(y - py, Instant::now());
+                    let half = self.scroll.half_tap_square_size;
+                    if self.scroll.panning || (x - drag.start[0]).abs() >= half
+                        || (y - drag.start[1]).abs() >= half
+                    {
+                        self.scroll.panning = true;
+                        if self.scroll.pan(x - px, y - py) {
+                            self.frame.pressed = None;
+                        }
+                    }
+                }
+            }
+            UiInput::PointerDown => {
+                self.frame.pressed = self.hit();
+                if self.frame.pressed != Some(self.cells.len()) && pane.contains(px, py) {
+                    if self.scroll.pointer_down(px - pane.x, py - pane.y, 0, true) {
+                        self.frame.pressed = None;
+                    } else if self.scroll.scroll[1] {
+                        self.scroll.gesture_touch_down();
+                        self.drag = Some(PreviewDrag {
+                            start: [px, py], last: Instant::now(), samples: [(0.0, 0); 10], count: 0,
+                        });
+                    }
+                }
+            }
             UiInput::PointerUp => {
+                self.scroll.pointer_up(0);
+                if let Some(drag) = self.drag.take() {
+                    if self.scroll.panning {
+                        self.scroll.panning = false;
+                        drag.release(&mut self.scroll);
+                    }
+                }
                 let pressed = self.frame.pressed.take();
                 if pressed == self.hit() {
                     if let Some(i) = pressed {
@@ -293,19 +390,21 @@ impl EffectsDialog {
                 }
             }
             UiInput::Scroll { amount } => {
-                self.scroll += amount * 40.0 * self.frame.scale;
-                self.clamp_scroll();
+                self.scroll.wheel(0.0, amount);
             }
             UiInput::KeyEscape => self.hide(),
             _ => {}
         }
         None
     }
-    pub fn update(&mut self, delta: f32) {
+    pub fn update(&mut self, delta: f32, delta_seconds: f32, pointer: [f32; 2]) {
         self.delta = delta;
         if !self.shown {
             return;
         }
+        // Scene.act refreshes hover even when the dialog opens under a stationary mouse.
+        self.frame.pointer = pointer;
+        self.scroll.act(delta_seconds);
         for cell in &mut self.cells {
             cell.time += delta;
             if cell.time >= cell.lifetime {
@@ -333,13 +432,17 @@ impl EffectsDialog {
             self.rebuild(effects, world, units, combat, assets, geometry, lights, lighting);
         }
         self.frame.background(list, bundle, styles, "Effects");
-        let pane = self.pane();
+        self.scroll.prepare_draw();
+        let pane = self.pane_bounds(self.scroll.widget_area);
+        let hovered = self.hit();
         list.push_clip(pane.rect());
         let color = Color::from_hsv((global_time * 2.0) % 360.0, 1.0, 1.0, 1.0);
 
         for index in 0..self.cells.len() {
             let b = self.bounds(index);
-            let over = b.contains(self.frame.pointer[0], self.frame.pointer[1]);
+            if b.y + b.height <= pane.y || b.y >= pane.y + pane.height {
+                continue;
+            }
             let cell = &mut self.cells[index];
             if cell.size < 0.0 {
                 cell.size = Self::calculate_size(
@@ -357,13 +460,9 @@ impl EffectsDialog {
                     self.animate_shields,
                 ) + 1.0;
             }
-            if b.y + b.height > pane.y
-                && b.y < pane.y + pane.height
-                && b.width > 0.0
-                && b.height > 0.0
             {
                 list.push_clip(b.rect());
-                let shade = if over && self.selecting { 0.4 } else { 0.5 };
+                let shade = if hovered == Some(index) && self.selecting { 0.4 } else { 0.5 };
                 list.color = Color::new(shade, shade, shade, 1.0);
                 list.sprite(
                     "alpha-bg",
@@ -439,6 +538,17 @@ impl EffectsDialog {
             );
         }
         list.pop_clip();
+        if self.scroll.scroll[1] {
+            let style = styles.get("defaultPane");
+            for (key, rect) in [
+                ("vScroll", self.scroll.v_scroll_bounds),
+                ("vScrollKnob", self.scroll.v_knob_bounds),
+            ] {
+                style.drawable(key).unwrap().draw(
+                    list, self.pane_bounds(rect), self.frame.scale, self.scroll.draw_alpha(),
+                );
+            }
+        }
         self.frame.button(
             list,
             bundle,

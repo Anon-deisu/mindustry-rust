@@ -1,10 +1,28 @@
 // Source: core/src/mindustry/world/blocks/environment/OreBlock.java (createIcons)
+// Source: core/src/mindustry/world/blocks/environment/ShallowLiquid.java (createIcons)
 use crate::renderer::mod_atlas::{ContentIconPacker, IconPage};
 use mindustry::{
     arc::graphics::Color,
-    world::{Block, TILE_SIZE},
+    core::World,
+    world::{Block, TILE_SIZE, blocks::environment::ShallowLiquid},
 };
 use std::error::Error;
+
+pub(crate) fn create_shallow_icons(
+    world: &World,
+    block: &Block,
+    shallow: &ShallowLiquid,
+    packer: &mut impl ContentIconPacker,
+) -> Result<(), Box<dyn Error>> {
+    let Some((liquid, variants)) = shallow.icon_sources(world) else { return Ok(()) };
+    let overlay = packer.pixels(&packer.region(&liquid).name)?;
+    for (index, name) in variants.into_iter().enumerate() {
+        let mut image = packer.pixels(&packer.region(&name).name)?;
+        shallow.blend_icon(&overlay, &mut image);
+        packer.add(IconPage::Environment, format!("{}{}", block.name, index + 1), image)?;
+    }
+    Ok(())
+}
 
 /// OreBlock overrides createIcons, without calling Floor.createIcons. Both the
 /// mod MultiPacker and the editor image saver use their original pixel sources.

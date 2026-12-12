@@ -5,24 +5,24 @@ use crate::renderer::Renderer;
 use mindustry::{
     EntityId,
     ai::block_indexer::BuildingIndexContext,
-    arc::{graphics::Color, math::{Mathf, Rect, Vec2, geom::Geometry}},
+    arc::{graphics::Color, math::{Mathf, Rect, Vec2, geom::Geometry}, util::strings},
     core::{Logic, World},
     ctype::ContentRef,
-    entities::{UnitCombatAccess, UnitWorld},
+    entities::{UnitCombatAccess, UnitWorld, units::BuildPlan},
     game::Team,
     graphics::{DrawList, Drawf, Layer, Lod, Pal, draw::RegionSource},
-    input::{DesktopInput, PlaceMode},
-    ui::fragments::block_config_fragment::BlockConfigFragment,
+    ui::{Bundle, fragments::block_config_fragment::BlockConfigFragment},
     world::{
-        TILE_SIZE,
+        Building, TILE_SIZE,
         blocks::{
             construction_lifecycle::bridge_placement,
-            defense::{runtime::DefenseBlock, turrets::base_turret::BaseTurret},
-            distribution::runtime::LogisticsBlock,
+            defense::{runtime::{DefenseBlock, DefenseState}, turrets::base_turret::BaseTurret},
+            distribution::runtime::{LogisticsBlock, LogisticsRuntime},
             logic::runtime::LogicDefinition,
             payloads::{PayloadDefinition, extra_runtime::PayloadExtraDefinition},
             power::beam_placement,
-            units::UnitDefinition,
+            production::{ProductionBlock, beam_drill, plan_render},
+            units::{CargoDefinition, UnitDefinition},
         },
         build::{Build, BuildEnvironment},
     },
@@ -32,43 +32,182 @@ use mindustry::{
 /// for the held block even at invalid positions, but not while drawing a line.
 pub fn draw_place(
     logic: &mut Logic,
-    input: &DesktopInput,
+    plan: &BuildPlan,
     player_id: EntityId,
     config_ui: &BlockConfigFragment,
     renderer: &Renderer,
     lod: &Lod,
     laser_opacity: f32,
+    bundle: &Bundle,
+    pixelate: bool,
+    ui_scale: f32,
     draw: &mut DrawList,
 ) {
-    let player = logic.players.player(player_id);
-    if input.mode == PlaceMode::Placing
-        || player.dead(&logic.world, &logic.units)
-        || !player.is_builder(&logic.world, &logic.units)
-    {
-        return;
-    }
-    let Some(reference) = &input.handler.block else { return; };
-    let block = logic.world.resolve_block(reference);
-    let rotation = if !block.rotate && block.lock_rotation { 0 } else { input.handler.rotation };
-    let visibility = logic.build_visibility();
-    let environment = BuildEnvironment {
-        state: &logic.state, fog: &logic.fog, visibility: &visibility,
-        advanced_launch_pad_unlocked: logic.advanced_launch_pad_unlocked(),
-        sun_id: mindustry::content::Planets::SUN,
-    };
-    let valid = input.handler.valid_place(
-        &environment.context(&logic.world, &logic.units), player,
-        input.cursor_x, input.cursor_y, reference, rotation, false,
-    );
+    let reference = plan.block.as_ref().unwrap();
+    let (x, y, rotation, valid) = (plan.x, plan.y, plan.rotation, plan.cached_valid);
     draw.z = Layer::PLANS;
     draw_place_at(
-        logic, reference, input.cursor_x, input.cursor_y, rotation,
+        logic, reference, x, y, rotation,
         valid, player_id, config_ui, renderer, lod, laser_opacity, draw,
     );
-    draw_bridge_place(logic, reference, input.cursor_x, input.cursor_y, renderer, draw);
-    draw_overlap_check(
-        logic, reference, input.cursor_x, input.cursor_y, valid, player_id, renderer, draw,
+    draw_resource_preview(
+        logic, reference, x, y, rotation, valid, player_id,
+        renderer, bundle, pixelate, ui_scale, draw,
     );
+    draw_bridge_place(logic, reference, x, y, renderer, draw);
+    // DesktopInput.drawBottom redraws the saved config above drawPlace with
+    // the held plan's validity tint, before the enemy overlap indicator.
+    if logic.world.resolve_block(reference).save_config {
+        draw.reset();
+        draw.z = Layer::PLANS;
+        draw.mix = if valid { Color::WHITE } else { Pal::BREAK_INVALID };
+        draw.mix.a = (if valid { 0.24 } else { 0.4 }) + Mathf::absin(logic.time.global_time, 6.0, 0.28);
+        LogisticsRuntime::draw_plan_config(&logic.world, plan, renderer, draw);
+        draw.reset();
+    }
+    draw_overlap_check(logic, reference, x, y, valid, player_id, renderer, draw);
+    draw.reset();
+}
+
+/// The desktop cursor's drawPlace pass follows its tinted plan. A drag only
+/// calls drawPlanRegion/drawPlanConfig and never emits these cursor labels.
+fn draw_resource_preview(
+    logic: &Logic, reference: &ContentRef, x: i32, y: i32, rotation: i32, valid: bool,
+    player_id: EntityId, renderer: &Renderer, bundle: &Bundle, pixelate: bool, ui_scale: f32,
+    draw: &mut DrawList,
+) {
+    let world = &logic.world;
+    let block = world.resolve_block(reference);
+    let (wx, wy) = (x as f32 * TILE_SIZE + block.offset, y as f32 * TILE_SIZE + block.offset);
+    let label = |draw: &mut DrawList, text: &str, valid: bool| {
+        mindustry::graphics::building_select_base::draw_place_text(
+            block, x, y, text, valid, pixelate, ui_scale, draw,
+            |font, text, scale| renderer.font_metrics().glyph_layout_metrics(font, text, scale),
+        )
+    };
+    let output = |draw: &mut DrawList, width: f32, icon: &mindustry::graphics::TextureRegion, ratio: f32| {
+        let dx = wx - width / 2.0 - 4.0;
+        let dy = wy + block.size as f32 * TILE_SIZE / 2.0 + 5.0;
+        let size = 24.0 / 4.0;
+        draw.mix = Color::DARK_GRAY;
+        draw.sprite(&icon.name, dx, dy - 1.0, size * ratio, size, 0.0);
+        draw.reset();
+        draw.sprite(&icon.name, dx, dy, size * ratio, size, 0.0);
+    };
+    if let Some(handle) = world.cargo.definitions.get(&reference.object_id()) {
+        if let CargoDefinition::Loader(config) = &*handle.borrow() {
+            let team = logic.players.player(player_id).team;
+            if !config.can_place_on(&logic.units, &logic.state, team) {
+                label(draw, bundle.get("bar.cargounitcap").unwrap(), valid);
+            }
+        }
+        return;
+    }
+    let Some(handle) = world.production.blocks.get(&reference.object_id()) else { return; };
+    let definition = handle.borrow();
+    let speed = |rate| bundle.format("bar.drillspeed", &[&strings::fixed(rate, 2)]);
+    match &*definition {
+        ProductionBlock::Drill(drill) | ProductionBlock::BurstDrill(
+            mindustry::world::blocks::production::BurstDrill { drill, .. },
+        ) => {
+            let (ore, tier_required) = plan_render::drill_ore(world, block, drill, x, y);
+            if let Some((ore, count)) = ore {
+                // BurstDrill.getDrillTime has no hardness term.
+                let hardness = if matches!(&*definition, ProductionBlock::BurstDrill(_)) { 0 } else { ore.hardness };
+                let time = drill.get_drill_time(&ore.item, hardness);
+                let width = label(draw, &speed(60.0 / time * count as f32), valid);
+                output(draw, width, world.items.resolve(&ore.item).full_icon.as_ref().unwrap(), 1.0);
+                if drill.draw_mine_item {
+                    plan_render::draw_mine_item(world, block, &ore, wx, wy, renderer, draw);
+                }
+            } else if tier_required {
+                label(draw, bundle.get("bar.drilltierreq").unwrap(), valid);
+            }
+        }
+        ProductionBlock::BeamDrill(drill) => {
+            let dir = Geometry::d4(rotation);
+            let mut last: Option<ContentRef> = None;
+            let mut multiple = false;
+            let mut tier_required = false;
+            let mut count = 0;
+            for index in 0..block.size {
+                let (sx, sy) = drill.nearby_side(block, x, y, rotation, index);
+                let mut len = drill.range - 1;
+                let mut color = Pal::REMOVE;
+                for j in 0..drill.range {
+                    let (tx, ty) = (sx + dir.x * j, sy + dir.y * j);
+                    let Some(tile) = world.tile(tx, ty) else { continue; };
+                    if !world.solid(tx, ty) { continue; }
+                    len = j;
+                    if let Some(item) = beam_drill::wall_drop(world, tile) {
+                        if world.items.resolve(&item).hardness <= drill.tier && !drill.blocked_items.contains(&item) {
+                            multiple |= last.as_ref().is_some_and(|previous| previous != &item);
+                            last = Some(item);
+                            count += 1;
+                            color = Pal::PLACING;
+                        } else {
+                            tier_required = true;
+                        }
+                    }
+                    break;
+                }
+                Drawf::dash_line_auto(draw, color, sx as f32 * TILE_SIZE, sy as f32 * TILE_SIZE,
+                    (sx + dir.x * len) as f32 * TILE_SIZE, (sy + dir.y * len) as f32 * TILE_SIZE);
+            }
+            // Unlike BeamFacing.last_item, drawPlace retains the last type for
+            // the rate even when different ores suppress the single item icon.
+            if let Some(item) = last {
+                let rate = 60.0 / drill.get_drill_time(Some(&item)) * count as f32;
+                let width = label(draw, &speed(rate), valid);
+                if !multiple {
+                    output(draw, width, world.items.resolve(&item).full_icon.as_ref().unwrap(), 1.0);
+                }
+            } else if tier_required {
+                label(draw, bundle.get("bar.drilltierreq").unwrap(), false);
+            }
+        }
+        ProductionBlock::WallCrafter(config) => {
+            let efficiency = config.scan(block, world, x, y, rotation).efficiency;
+            label(draw, &speed(60.0 / config.drill_time * efficiency), valid);
+        }
+        ProductionBlock::Pump(config) if valid => {
+            let mut amount = 0.0;
+            let mut drop: Option<ContentRef> = None;
+            for tile in plan_render::placement_tiles(world, block, x, y) {
+                let floor = world.floor(&tile.floor).unwrap();
+                if let Some(liquid) = &floor.liquid_drop {
+                    if drop.as_ref().is_some_and(|previous| previous != liquid) { return; }
+                    drop = Some(liquid.clone());
+                    amount += floor.liquid_multiplier;
+                }
+            }
+            if let Some(id) = drop {
+                let text = bundle.format("bar.pumpspeed", &[&strings::fixed(amount * config.pump_amount * 60.0, 0)]);
+                let width = label(draw, &text, valid);
+                let icon = world.liquids.resolve(&id).full_icon.as_ref().unwrap();
+                output(draw, width, icon, icon.width / icon.height);
+            }
+        }
+        ProductionBlock::SolidPump(pump) | ProductionBlock::Fracker(
+            mindustry::world::blocks::production::Fracker { pump, .. },
+        ) => {
+            let Some(attribute) = pump.attribute else { return; };
+            let mut sum = 0.0;
+            let mut solid = 0.0;
+            for tile in plan_render::placement_tiles(world, block, x, y) {
+                let floor = world.floor(&tile.floor).unwrap();
+                if block.floating || block.placeable_liquid || !floor.is_deep() {
+                    sum += world.resolve_block(&tile.floor).attributes.get(attribute);
+                }
+                if !floor.is_liquid { solid += 1.0; }
+            }
+            let size = block.size as f32;
+            let efficiency = (sum / size / size + solid / size / size * pump.base_efficiency).max(0.0);
+            let percent = Mathf::round(efficiency * 100.0);
+            label(draw, &bundle.format("bar.efficiency", &[&percent.to_string()]), valid);
+        }
+        _ => {}
+    }
 }
 
 /// ItemBridge.drawPlace follows Block.drawPlace, including for LiquidBridge.
@@ -323,6 +462,41 @@ fn turret_range(config: &BaseTurret, x: f32, y: f32, fog: bool, draw: &mut DrawL
     if config.fog_radius_multiplier < 0.99 && fog {
         Drawf::dash_circle(draw, x, y, config.range * config.fog_radius_multiplier, Pal::LIGHTISH_GRAY);
     }
+}
+
+/// OverlayRenderer already restricted this selection to a live, friendly tile.
+pub(super) fn draw_support_selection(
+    world: &World, units: &UnitWorld, building: &Building, renderer: &Renderer, draw: &mut DrawList,
+) {
+    let Some(handle) = world.defense.blocks.get(&building.block.object_id()) else { return; };
+    let definition = handle.borrow();
+    let (range, color, overdrive) = match &*definition {
+        DefenseBlock::Mend(config) => {
+            let DefenseState::Mend { phase_heat, .. } = &world.defense.states[&building.id] else { unreachable!() };
+            (config.range + *phase_heat * config.phase_range_boost, config.base_color, false)
+        }
+        DefenseBlock::Overdrive(config) => {
+            let DefenseState::Overdrive { phase_heat, .. } = &world.defense.states[&building.id] else { unreachable!() };
+            (config.range + *phase_heat * config.phase_range_boost, config.base_color, true)
+        }
+        DefenseBlock::RepairTower(config) => return config.draw_select(building, draw),
+        DefenseBlock::Regen(config) => {
+            let DefenseState::Regen(state) = &world.defense.states[&building.id] else { unreachable!() };
+            let targets = state.targets.iter().map(|reference| {
+                let target = world.resolve_building_ref(units, reference, None);
+                (target, world.resolve_block(&target.block))
+            }).collect::<Vec<_>>();
+            return state.draw_select(building, config, &targets, &renderer.region("block-select"), world.time, draw);
+        }
+        _ => return,
+    };
+    let nearby = world.block_indexer.each_block(
+        world, &BuildingIndexContext::new(world, units), Some(building.team),
+        building.x, building.y, range,
+        |other| !overdrive || world.resolve_block(&other.block).can_overdrive,
+    );
+    highlight(world, nearby, color, renderer, draw);
+    Drawf::dash_circle(draw, building.x, building.y, range, color);
 }
 
 fn highlight(world: &World, ids: Vec<EntityId>, mut color: Color, renderer: &Renderer, draw: &mut DrawList) {

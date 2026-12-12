@@ -938,6 +938,7 @@ fn scan_payload_state(g: &mut Graph, node: Node, state: &PayloadState) {
             if let Some(payload) = &s.rec_payload { scan_payload(g, node, payload); }
         }
         PayloadState::Block(_)
+        | PayloadState::UnitBlock(_)
         | PayloadState::Void(_)
         | PayloadState::Loader(_)
         | PayloadState::Unloader(_)
@@ -1091,6 +1092,7 @@ fn scan_logistics(
         | LogisticsState::PowerVoid
         | LogisticsState::PowerDiode
         | LogisticsState::Battery
+        | LogisticsState::PowerGenerator(_)
         | LogisticsState::SolarGenerator(_)
         | LogisticsState::ThermalGenerator(_)
         | LogisticsState::ConsumeGenerator(_)

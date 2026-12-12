@@ -1380,7 +1380,13 @@ pub fn register_block_renderer(events: &SimulationEventBus) {
                 team,
                 |world, x, y| render_darkness(world, rules, planets, x, y),
             )?;
-            Ok(())
+            // MinimapRenderer follows BlockRenderer on the same WorldLoadEvent.
+            let world = &*context.world;
+            render.minimap.world_loaded(&crate::graphics::minimap_renderer::MinimapWorld {
+                world,
+                rules,
+                darkness: &|x, y| render_darkness(world, rules, planets, x, y),
+            })
         },
     ));
     events.run(Trigger::NewGame, |_, context| {

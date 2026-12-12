@@ -21,7 +21,7 @@ use crate::{
     game::GameState,
     world::{
         BuildingCreateContext,
-        blocks::units::{UnitDefinition, UnitState},
+        blocks::units::{UnitBlock, UnitBuild, UnitDefinition, UnitState},
     },
 };
 use std::{collections::BTreeMap, fmt};
@@ -29,6 +29,7 @@ use std::{collections::BTreeMap, fmt};
 #[derive(Clone, Debug)]
 pub enum PayloadDefinition {
     Block(PayloadBlock),
+    UnitBlock(UnitBlock),
     Conveyor(PayloadConveyor),
     Router(PayloadRouter),
     Void(PayloadVoid),
@@ -76,6 +77,7 @@ impl PayloadDefinition {
 
 pub enum PayloadState {
     Block(PayloadBlockState),
+    UnitBlock(UnitBuild),
     Conveyor(PayloadConveyorState),
     Router(PayloadRouterState),
     Void(PayloadBlockState),
@@ -148,6 +150,7 @@ impl PayloadState {
     pub(super) fn block_state_mut(&mut self) -> &mut PayloadBlockState {
         match self {
             Self::Block(state) | Self::Void(state) => state,
+            Self::UnitBlock(state) => &mut state.payload,
             Self::Producer(state) => &mut state.payload,
             Self::Loader(state) => &mut state.base,
             Self::Unloader(state) => &mut state.loader.base,
@@ -161,6 +164,7 @@ impl PayloadState {
             Self::Block(state) | Self::Void(state) => state.payload = Some(payload),
             Self::Conveyor(state) => state.item = Some(payload),
             Self::Router(state) => state.conveyor.item = Some(payload),
+            Self::UnitBlock(state) => state.payload.payload = Some(payload),
             Self::Producer(state) => state.payload.payload = Some(payload),
             Self::Loader(state) => state.base.payload = Some(payload),
             Self::Unloader(state) => state.loader.base.payload = Some(payload),
@@ -187,6 +191,7 @@ impl PayloadState {
             Self::Block(state) | Self::Void(state) => state.payload.as_ref(),
             Self::Conveyor(state) => state.item.as_ref(),
             Self::Router(state) => state.conveyor.item.as_ref(),
+            Self::UnitBlock(state) => state.payload.payload.as_ref(),
             Self::Producer(state) => state.payload.payload.as_ref(),
             Self::Loader(state) => state.base.payload.as_ref(),
             Self::Unloader(state) => state.loader.base.payload.as_ref(),
@@ -199,6 +204,7 @@ impl PayloadState {
             Self::Block(state) | Self::Void(state) => state.payload.as_mut(),
             Self::Conveyor(state) => state.item.as_mut(),
             Self::Router(state) => state.conveyor.item.as_mut(),
+            Self::UnitBlock(state) => state.payload.payload.as_mut(),
             Self::Producer(state) => state.payload.payload.as_mut(),
             Self::Loader(state) => state.base.payload.as_mut(),
             Self::Unloader(state) => state.loader.base.payload.as_mut(),
@@ -211,6 +217,7 @@ impl PayloadState {
             Self::Block(state) | Self::Void(state) => state.payload.take(),
             Self::Conveyor(state) => state.item.take(),
             Self::Router(state) => state.conveyor.item.take(),
+            Self::UnitBlock(state) => state.payload.payload.take(),
             Self::Producer(state) => state.payload.payload.take(),
             Self::Loader(state) => state.base.payload.take(),
             Self::Unloader(state) => state.loader.base.payload.take(),
@@ -357,6 +364,7 @@ impl PayloadRuntime {
         let definition = self.definitions.get(&block.object_id())?.borrow();
         Some(match &*definition {
             PayloadDefinition::Block(_) => PayloadState::Block(PayloadBlockState::default()),
+            PayloadDefinition::UnitBlock(_) => PayloadState::UnitBlock(UnitBuild::default()),
             PayloadDefinition::Conveyor(_) => {
                 PayloadState::Conveyor(PayloadConveyorState::default())
             }
@@ -433,6 +441,7 @@ impl PayloadRuntime {
                 config.should_consume(state, building)
             }
             PayloadState::Block(_)
+            | PayloadState::UnitBlock(_)
             | PayloadState::Conveyor(_)
             | PayloadState::Router(_)
             | PayloadState::Void(_) => building.should_consume(),
@@ -442,6 +451,9 @@ impl PayloadRuntime {
         let mut state = self.states.remove(&id)?;
         if let PayloadState::Block(base) | PayloadState::Void(base) = &mut state {
             base.carried = true;
+        }
+        if let PayloadState::UnitBlock(state) = &mut state {
+            state.payload.carried = true;
         }
         if let PayloadState::Producer(state) = &mut state {
             state.payload.carried = true;
@@ -568,6 +580,7 @@ impl PayloadRuntime {
                 )
             }
             PayloadDefinition::Block(_)
+            | PayloadDefinition::UnitBlock(_)
             | PayloadDefinition::Extra(_)
             | PayloadDefinition::Conveyor(_)
             | PayloadDefinition::Router(_)
@@ -587,6 +600,7 @@ impl PayloadRuntime {
             PayloadDefinition::Loader(block) => block.accept_liquid(building, liquid, false),
             PayloadDefinition::Unloader(block) => block.accept_liquid(),
             PayloadDefinition::Block(_)
+            | PayloadDefinition::UnitBlock(_)
             | PayloadDefinition::Extra(_)
             | PayloadDefinition::Conveyor(_)
             | PayloadDefinition::Router(_)
@@ -638,6 +652,16 @@ impl PayloadRuntime {
     ) -> Option<f32> {
         let definition = self.definitions.get(&building.block.object_id())?.borrow();
         match state {
+            PayloadState::Producer(state) => {
+                let power = world.resolve_block(&building.block).cons_power.as_ref()?;
+                let recipe = match &*definition {
+                    PayloadDefinition::Constructor(_) => state.recipe.as_ref(),
+                    PayloadDefinition::SingleBlockProducer(config) => Some(&config.result),
+                    _ => unreachable!(),
+                };
+                let active = state.should_consume(building, recipe.map(|r| world.resolve_block(r)));
+                Some(power.requested_power(building, active))
+            }
             PayloadState::Loader(state) | PayloadState::Unloader(PayloadUnloaderState { loader: state, .. }) => {
                 let block = definition.as_loader().unwrap();
                 if !block.dynamic_power_active {
@@ -696,6 +720,7 @@ impl PayloadRuntime {
             block.subclass.as_deref(),
             Some(
                 "PayloadBlock"
+                    | "UnitBlock"
                     | "PayloadConveyor"
                     | "PayloadRouter"
                     | "PayloadLoader"
@@ -804,6 +829,7 @@ impl World {
                     || warning = true,
                     detached,
                 ),
+            (PayloadDefinition::UnitBlock(_), PayloadState::UnitBlock(state)) => state.payload.accept_payload(),
             (PayloadDefinition::Block(_), PayloadState::Block(state))
             | (PayloadDefinition::Void(_), PayloadState::Void(state)) => state.accept_payload(),
             (PayloadDefinition::Conveyor(config), PayloadState::Conveyor(state)) => {
@@ -1227,6 +1253,7 @@ impl World {
                     || cannot_upgrade = true,
                     detached,
                 ),
+            (PayloadDefinition::UnitBlock(_), PayloadState::UnitBlock(state)) => state.payload.accept_payload(),
             (PayloadDefinition::Block(_), PayloadState::Block(state))
             | (PayloadDefinition::Void(_), PayloadState::Void(state)) => state.accept_payload(),
             (PayloadDefinition::Conveyor(block), PayloadState::Conveyor(state)) => {
@@ -1549,7 +1576,7 @@ impl World {
                         .is_some_and(|tile| tile.build.as_ref() == Some(&building.reference))
                 })
             }
-            PayloadDefinition::Block(_) => Ok(false),
+            PayloadDefinition::Block(_) | PayloadDefinition::UnitBlock(_) => Ok(false),
             PayloadDefinition::Void(block) => Ok(
                 if unit.is_grounded()
                     && !unit_type.allow_leg_step
@@ -1659,6 +1686,7 @@ fn finish_control_select_unit_payload_state(
         (PayloadDefinition::Extra(_), PayloadState::Extra(state)) => finish(state.base_mut()),
         (PayloadDefinition::Units(_), PayloadState::Units(state)) => finish(state.base_mut()),
         (PayloadDefinition::Block(_), PayloadState::Block(state)) => finish(state),
+        (PayloadDefinition::UnitBlock(_), PayloadState::UnitBlock(state)) => finish(&mut state.payload),
         (PayloadDefinition::Void(_), PayloadState::Void(state)) => finish(state),
         (PayloadDefinition::Constructor(_) | PayloadDefinition::SingleBlockProducer(_), PayloadState::Producer(state)) => finish(&mut state.payload),
         (PayloadDefinition::Loader(_), PayloadState::Loader(state)) => finish(&mut state.base),

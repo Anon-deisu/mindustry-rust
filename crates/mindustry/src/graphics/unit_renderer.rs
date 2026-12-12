@@ -283,20 +283,7 @@ impl UnitRenderer {
             draw.stroke = 1.0;
             draw.color = Pal::ACCENT;
             let radius = 4.0 * Mathf::sqrt(2.0);
-            let points = (0..4)
-                .map(|i| {
-                    let angle = time + i as f32 * 90.0;
-                    [
-                        x + Angles::trnsx(angle, radius),
-                        y + Angles::trnsy(angle, radius),
-                    ]
-                })
-                .collect();
-            draw.push(super::draw::Primitive::Polyline {
-                points,
-                stroke: 1.0,
-                closed: true,
-            });
+            super::drawf::line_poly(draw, x, y, 4, radius, time);
         }
         draw.color = Color::WHITE;
     }

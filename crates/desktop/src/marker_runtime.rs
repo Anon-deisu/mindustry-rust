@@ -85,6 +85,10 @@ struct RendererMinimap<'scope, 'renderer> {
     owner: &'scope RefCell<&'renderer mut Renderer>,
 }
 impl MinimapMutation for RendererMinimap<'_, '_> {
+    fn world_loaded(&mut self, context: &MinimapWorld<'_>) -> io::Result<()> {
+        self.owner.borrow_mut().minimap_world_loaded(context)
+            .map_err(|error| io::Error::other(error.to_string()))
+    }
     fn tile_pre_change(&mut self, world: &World, tile: &Tile) {
         self.owner.borrow_mut().minimap.tile_pre_change(world, tile);
     }

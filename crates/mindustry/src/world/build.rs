@@ -151,6 +151,7 @@ impl Build {
         let world = context.world;
         if world.resolve_block(block).kind == crate::world::BlockKind::OreBlock
             || world.blocks.class(block) == crate::world::BlockClass::OverlayFloor
+            || world.environment.is_glyph_overlay(block)
         {
             return world.tile(x, y).is_some_and(|tile| {
                 world.environment.can_place_on(world, tile, block).unwrap()

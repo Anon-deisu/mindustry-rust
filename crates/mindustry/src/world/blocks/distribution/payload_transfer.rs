@@ -115,6 +115,7 @@ impl LogisticsState {
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
+            | Self::PowerGenerator(_)
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
@@ -229,6 +230,7 @@ impl LogisticsState {
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
+            | Self::PowerGenerator(_)
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
@@ -297,6 +299,7 @@ impl LogisticsState {
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
+            | Self::PowerGenerator(_)
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
@@ -368,6 +371,7 @@ impl LogisticsState {
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
+            | Self::PowerGenerator(_)
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)

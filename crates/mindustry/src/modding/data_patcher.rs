@@ -196,6 +196,12 @@ impl PatchContext<'_> {
             let item_count = self.registry.count(ContentType::Item);
             let liquid_count = self.registry.count(ContentType::Liquid);
             let block = self.world.blocks.resolve_mut(reference);
+            if let Some(mut factory) = super::unit_factory_content::factory_mut(&self.world.payloads, reference) {
+                factory.init_capacities(block, &self.world.items);
+            }
+            if let Some(mut config) = super::reconstructor_content::config_mut(&self.world.payloads, reference) {
+                config.init_capacities(block, &self.world.items);
+            }
             block.content.after_patch();
             block.offset = ((block.size + 1) % 2) as f32 * 4.0;
             block.size_offset = -((block.size - 1) / 2);
@@ -210,6 +216,9 @@ impl PatchContext<'_> {
                     LogisticsBlock::LandingPad(config) => config.prepare_consumption(block),
                     _ => {}
                 }
+            }
+            if let Some(mut assembler) = super::assembler_content::assembler_mut(&self.world.payloads, reference) {
+                assembler.init_capacities(block, &self.world.items);
             }
             self.world.production.after_patch(reference, block);
             if let Some(definition) = self.world.defense.blocks.get(&reference.object_id()) {
@@ -1126,6 +1135,15 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
         let block = context.world.resolve_block_mut(&reference);
         if clear_config { block.last_config = None; }
         block.check_content_array_capacity(item_count, liquid_count);
+        if let Some(mut assembler) = super::assembler_content::assembler_mut(&context.world.payloads, &reference) {
+            assembler.check_content_array_capacity(item_count);
+        }
+        if let Some(mut factory) = super::unit_factory_content::factory_mut(&context.world.payloads, &reference) {
+            factory.check_content_array_capacity(item_count);
+        }
+        if let Some(mut config) = super::reconstructor_content::config_mut(&context.world.payloads, &reference) {
+            config.check_content_array_capacity(item_count);
+        }
         context.world.logistics.check_content_array_capacity(
             &reference, item_count, liquid_count,
         );

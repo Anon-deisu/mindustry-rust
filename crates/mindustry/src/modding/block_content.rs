@@ -48,11 +48,22 @@ pub(crate) fn resolve_class(
     match simple {
         "Block" => Ok(BlockClass::Block),
         "Floor" => Ok(BlockClass::Floor),
+        "ShallowLiquid" => Ok(BlockClass::ShallowLiquid),
+        "SteamVent" => Ok(BlockClass::SteamVent),
+        "TiledFloor" => Ok(BlockClass::TiledFloor),
         "OverlayFloor" => Ok(BlockClass::OverlayFloor),
+        "CharacterOverlay" => Ok(BlockClass::CharacterOverlay),
+        "RuneOverlay" => Ok(BlockClass::RuneOverlay),
         "OreBlock" => Ok(BlockClass::OreBlock),
         "Prop" => Ok(BlockClass::Prop),
         "StaticProp" => Ok(BlockClass::StaticProp),
         "StaticWall" => Ok(BlockClass::StaticWall),
+        "ColoredFloor" => Ok(BlockClass::ColoredFloor),
+        "ColoredWall" => Ok(BlockClass::ColoredWall),
+        "TiledWall" => Ok(BlockClass::TiledWall),
+        "TreeBlock" => Ok(BlockClass::TreeBlock),
+        "StaticTree" => Ok(BlockClass::StaticTree),
+        "TallBlock" => Ok(BlockClass::TallBlock),
         "GenericCrafter" => Ok(BlockClass::GenericCrafter),
         "AttributeCrafter" => Ok(BlockClass::AttributeCrafter),
         "HeatCrafter" => Ok(BlockClass::HeatCrafter),
@@ -60,9 +71,15 @@ pub(crate) fn resolve_class(
         "HeatConductor" => Ok(BlockClass::HeatConductor),
         "Separator" => Ok(BlockClass::Separator),
         "WallCrafter" => Ok(BlockClass::WallCrafter),
+        "RepairTower" => Ok(BlockClass::RepairTower),
+        "UnitBlock" => Ok(BlockClass::UnitBlock),
+        "UnitFactory" => Ok(BlockClass::UnitFactory),
+        "Reconstructor" => Ok(BlockClass::Reconstructor),
         "StorageBlock" => Ok(BlockClass::StorageBlock),
+        "CoreBlock" => Ok(BlockClass::CoreBlock),
         "Unloader" => Ok(BlockClass::Unloader),
         "DirectionalUnloader" => Ok(BlockClass::DirectionalUnloader),
+        "LogicBlock" => Ok(BlockClass::LogicBlock),
         "MemoryBlock" => Ok(BlockClass::MemoryBlock),
         "SwitchBlock" => Ok(BlockClass::SwitchBlock),
         "MessageBlock" => Ok(BlockClass::MessageBlock),
@@ -93,6 +110,10 @@ pub(crate) fn resolve_class(
         "LiquidRouter" => Ok(BlockClass::LiquidRouter),
         "Incinerator" => Ok(BlockClass::Incinerator),
         "ItemIncinerator" => Ok(BlockClass::ItemIncinerator),
+        "PayloadBlock" => Ok(BlockClass::PayloadBlock),
+        "Constructor" => Ok(BlockClass::Constructor),
+        "SingleBlockProducer" => Ok(BlockClass::SingleBlockProducer),
+        "BlockProducer" => Err("Cannot instantiate abstract class BlockProducer".into()),
         "PayloadConveyor" => Ok(BlockClass::PayloadConveyor),
         "PayloadRouter" => Ok(BlockClass::PayloadRouter),
         "PayloadLoader" => Ok(BlockClass::PayloadLoader),
@@ -100,6 +121,10 @@ pub(crate) fn resolve_class(
         "PayloadDeconstructor" => Ok(BlockClass::PayloadDeconstructor),
         "PayloadSource" => Ok(BlockClass::PayloadSource),
         "PayloadVoid" => Ok(BlockClass::PayloadVoid),
+        "UnitAssembler" => Ok(BlockClass::UnitAssembler),
+        "UnitAssemblerModule" => Ok(BlockClass::UnitAssemblerModule),
+        "UnitCargoLoader" => Ok(BlockClass::UnitCargoLoader),
+        "UnitCargoUnloadPoint" => Ok(BlockClass::UnitCargoUnloadPoint),
         "ItemSource" => Ok(BlockClass::ItemSource),
         "LiquidSource" => Ok(BlockClass::LiquidSource),
         "ItemVoid" => Ok(BlockClass::ItemVoid),
@@ -113,8 +138,13 @@ pub(crate) fn resolve_class(
         "PowerSource" => Ok(BlockClass::PowerSource),
         "PowerVoid" => Ok(BlockClass::PowerVoid),
         "PowerDistributor" => Ok(BlockClass::PowerDistributor),
+        "BeamNode" => Ok(BlockClass::BeamNode),
+        "PowerDiode" => Ok(BlockClass::PowerDiode),
+        "LightBlock" => Ok(BlockClass::LightBlock),
         "PowerNode" => Ok(BlockClass::PowerNode),
         "Battery" => Ok(BlockClass::Battery),
+        "PowerBlock" => Ok(BlockClass::PowerBlock),
+        "PowerGenerator" => Ok(BlockClass::PowerGenerator),
         "SolarGenerator" => Ok(BlockClass::SolarGenerator),
         "ThermalGenerator" => Ok(BlockClass::ThermalGenerator),
         "ConsumeGenerator" => Ok(BlockClass::ConsumeGenerator),
@@ -137,20 +167,46 @@ pub(crate) fn install(
     name: &str,
     registry: &crate::content::ContentRegistry,
 ) -> ContentRef {
+    if matches!(class, BlockClass::ColoredFloor | BlockClass::ColoredWall | BlockClass::TiledWall) {
+        return super::environment_content::construct(world, class, id, name, registry);
+    }
+    if matches!(class, BlockClass::TreeBlock | BlockClass::StaticTree | BlockClass::TallBlock) {
+        return super::tree_content::construct(world, class, id, name);
+    }
     if matches!(class, BlockClass::Prop | BlockClass::StaticProp | BlockClass::StaticWall) {
         return super::prop_content::construct(world, class, id, name);
     }
-    if matches!(class, BlockClass::Floor | BlockClass::OverlayFloor | BlockClass::OreBlock) {
+    if matches!(class, BlockClass::Floor | BlockClass::OverlayFloor | BlockClass::OreBlock
+        | BlockClass::ShallowLiquid | BlockClass::SteamVent | BlockClass::TiledFloor)
+    {
         return super::floor_content::construct(world, class, id, name, registry);
+    }
+    if matches!(class, BlockClass::CharacterOverlay | BlockClass::RuneOverlay) {
+        return super::overlay_content::construct(world, class, id, name, registry);
     }
     if matches!(class, BlockClass::Drill | BlockClass::BurstDrill | BlockClass::BeamDrill) {
         return super::drill_content::construct(world, class, id, name);
     }
+    if class == BlockClass::RepairTower {
+        use crate::world::blocks::{defense::runtime::DefenseBlock, units::repair_tower::RepairTower};
+        let mut block = crate::world::Block::new(id, name);
+        let tower = RepairTower::new(&mut block);
+        block.subclass = Some("RepairTower".into());
+        let reference = world.blocks.declare(block, class);
+        world.defense.register(&reference, DefenseBlock::RepairTower(tower));
+        return reference;
+    }
+    if matches!(class, BlockClass::UnitCargoLoader | BlockClass::UnitCargoUnloadPoint) {
+        return super::unit_cargo_content::construct(world, class, id, name, registry);
+    }
+    if matches!(class, BlockClass::UnitAssembler | BlockClass::UnitAssemblerModule) {
+        return super::assembler_content::construct(world, class, id, name, registry);
+    }
     if matches!(class, BlockClass::Incinerator | BlockClass::ItemIncinerator) {
         return super::incinerator_content::construct(world, class, id, name);
     }
-    if matches!(class, BlockClass::MemoryBlock | BlockClass::SwitchBlock
-        | BlockClass::MessageBlock | BlockClass::LogicDisplay
+    if matches!(class, BlockClass::LogicBlock | BlockClass::MemoryBlock | BlockClass::SwitchBlock
+        | BlockClass::MessageBlock | BlockClass::LogicDisplay | BlockClass::LightBlock
         | BlockClass::CanvasBlock | BlockClass::TileableLogicDisplay)
     {
         return super::logic_content::construct(world, class, id, name);
@@ -158,22 +214,30 @@ pub(crate) fn install(
     if matches!(class, BlockClass::GenericCrafter | BlockClass::AttributeCrafter | BlockClass::HeatCrafter) {
         return super::crafter_content::construct(world, class, id, name);
     }
+    if class == BlockClass::UnitFactory {
+        return super::unit_factory_content::construct(world, id, name);
+    }
+    if class == BlockClass::Reconstructor {
+        return super::reconstructor_content::construct(world, id, name);
+    }
     if matches!(class, BlockClass::HeatProducer | BlockClass::HeatConductor) {
         return super::heat_content::construct(world, class, id, name);
     }
     if matches!(class, BlockClass::Separator | BlockClass::WallCrafter) {
         return super::separator_content::construct(world, class, id, name);
     }
-    if matches!(class, BlockClass::PayloadConveyor | BlockClass::PayloadRouter
+    if matches!(class, BlockClass::PayloadBlock | BlockClass::Constructor | BlockClass::SingleBlockProducer
+        | BlockClass::UnitBlock
+        | BlockClass::PayloadConveyor | BlockClass::PayloadRouter
         | BlockClass::PayloadLoader | BlockClass::PayloadUnloader | BlockClass::PayloadDeconstructor
         | BlockClass::PayloadSource | BlockClass::PayloadVoid)
     {
-        return super::payload_content::construct(world, class, id, name);
+        return super::payload_content::construct(world, class, id, name, registry);
     }
     if matches!(class, BlockClass::Pump | BlockClass::SolidPump | BlockClass::Fracker) {
         return super::pump_content::construct(world, class, id, name);
     }
-    let (base, logistics) = super::block_content_init::construct(class, id, name, world);
+    let (base, logistics) = super::block_content_init::construct(class, id, name, world, registry);
     let reference = world.blocks.declare(base, class);
     if let Some(definition) = logistics {
         world.logistics.definitions.insert(

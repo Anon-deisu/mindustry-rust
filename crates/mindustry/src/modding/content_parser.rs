@@ -532,7 +532,13 @@ pub(crate) fn initialize_post(
 ) -> Result<(), String> {
     match target {
         PatchTarget::Block(reference) => {
-            block_post_init(world.blocks.resolve_mut(reference), &world.items);
+            let block = world.blocks.resolve_mut(reference);
+            block_post_init(block, &world.items);
+            if let Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Core(core)) =
+                world.logistics.definition(reference).as_deref()
+            {
+                core.post_init(block, units.ok_or("Missing unit owner")?);
+            }
         }
         PatchTarget::Unit(reference) => {
             units.ok_or("Missing unit owner")?.resolve_unit_type_mut(reference).post_init();

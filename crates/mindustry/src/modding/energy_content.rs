@@ -43,6 +43,7 @@ pub(super) fn read_field(
     };
     let mut definition = definition.borrow_mut();
     let generator = match &mut *definition {
+        LogisticsBlock::PowerGenerator(config) => config,
         LogisticsBlock::ThermalGenerator(config) => &mut config.generator,
         LogisticsBlock::ConsumeGenerator(config) => match name {
             "itemDurationMultipliers" => {

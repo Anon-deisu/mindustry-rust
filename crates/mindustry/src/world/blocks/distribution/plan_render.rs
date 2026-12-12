@@ -189,6 +189,9 @@ impl LogisticsRuntime {
                 draw,
                 player_team,
             ),
+            LogisticsBlock::PowerGenerator(config) => draw_plan_drawer(
+                world, plan, &config.drawer, &[], regions, draw, player_team,
+            ),
             LogisticsBlock::SolarGenerator(config) => draw_plan_drawer(
                 world,
                 plan,
@@ -334,6 +337,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::BeamNode(_)
                 | LogisticsBlock::PowerDiode(_)
                 | LogisticsBlock::Battery(_)
+                | LogisticsBlock::PowerGenerator(_)
                 | LogisticsBlock::SolarGenerator(_)
                 | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)
@@ -468,6 +472,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::BeamNode(_)
                 | LogisticsBlock::PowerDiode(_)
                 | LogisticsBlock::Battery(_)
+                | LogisticsBlock::PowerGenerator(_)
                 | LogisticsBlock::SolarGenerator(_)
                 | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)

@@ -131,6 +131,7 @@ struct Application {
     native: Option<NativeWindow>,
     startup_renderer: Option<Renderer>,
     input: InputState,
+    desktop_zoom_wheel: f32,
     last_frame: Instant,
     native_text_modifiers: ModifiersState,
     native_text_focused_field: Option<u64>,
@@ -628,6 +629,7 @@ impl Application {
             native: None,
             startup_renderer: Some(startup_renderer),
             input,
+            desktop_zoom_wheel: 0.0,
             last_frame: Instant::now(),
             native_text_modifiers: ModifiersState::empty(),
             native_text_focused_field: None,
@@ -899,6 +901,8 @@ impl Application {
             block.load_icon(&renderer);
             if block.is_floor() && block.minfo.source_file.is_some() {
                 environment.load_floor(block, &renderer);
+            } else if block.minfo.source_file.is_some() {
+                environment.load_tiled_wall(block, &renderer);
             }
         });
         renderer.prepare_rain_splashes()?;
@@ -1145,6 +1149,21 @@ impl Application {
             }
         }
     }
+    fn desktop_scroll_focus(&self) -> bool {
+        let point = self.input.pointer;
+        let plan = self.input_controller.handler().plan_config.borrow();
+        if self.native_minimap_has_mouse() {
+            true
+        } else if plan.is_shown() && plan.has_config_mouse(point) {
+            plan.has_scroll_focus(point)
+        } else if self.ui.inventory.has_mouse(point) {
+            false
+        } else if self.ui.config.is_shown() && self.ui.config.has_config_mouse(point) {
+            self.ui.config.has_scroll_focus(point)
+        } else {
+            self.ui.hud.shown() && self.ui.placement.has_scroll_focus(point)
+        }
+    }
     fn pointer_scroll(&mut self, delta: MouseScrollDelta, event_loop: &ClientControl) {
         let (horizontal, amount) = match delta {
             MouseScrollDelta::LineDelta(x, y) => (x, y),
@@ -1156,8 +1175,16 @@ impl Application {
             return;
         }
         self.input.scroll_event_x = -horizontal;
-        // The polled scroll axis retains wheel-up positive for world zoom and rotation.
+        // Scene dispatch and camera polling can see different pointer positions
+        // in one frame. Keep each wheel event with its owner at dispatch time.
         self.input.scroll += amount;
+        if self.input_controller.as_desktop().is_some() && self.logic.state.is_game()
+            && !self.ui.has_dialog() && !self.ui.chat.shown && !self.ui.console.shown()
+            && (!self.desktop_scroll_focus()
+                || self.input.down(&self.bindings, mindustry::input::Binding::DiagonalPlacement))
+        {
+            self.desktop_zoom_wheel += amount;
+        }
         self.ui_input_unhandled(event, event_loop);
     }
     fn input_performance_overlay(&mut self, event: &UiInput) -> bool {
@@ -1497,6 +1524,9 @@ impl Application {
             };
             let mut fragment = self.input_controller.handler().plan_config.borrow_mut();
             let was_shown = fragment.is_shown();
+            if matches!(event, UiInput::Scroll { .. }) {
+                fragment.sync_pointer(self.input.pointer);
+            }
             let consumed = fragment.input(
                 event.clone(), &self.logic.world, &self.logic.units, &unlock,
                 &mindustry::world::plan_configuration::PlanConfigurationContext {
@@ -1620,7 +1650,10 @@ impl Application {
             let (_, can_withdraw) = self.inventory_access();
             let player = self.logic.players.player(self.local_player_id).reference.clone();
             let inventory_consumed = self.with_input_simulation(
-                |controller, _, _, _, inventory, _, logic, services| {
+                |controller, input, _, _, inventory, _, logic, services| {
+                if matches!(event, UiInput::Scroll { .. }) {
+                    return Ok(inventory.has_mouse(input.pointer));
+                }
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
                     event_owners: mindustry::core::simulation_events::EventOwners::default(),
                     detached_turrets: Vec::new(),
@@ -1646,6 +1679,9 @@ impl Application {
             let visibility = visibility(&self.logic);
             let advanced = advanced_launch_unlocked(&self.logic);
             let config_consumed = {
+                if matches!(event, UiInput::Scroll { .. }) {
+                    self.ui.config.sync_pointer(self.input.pointer);
+                }
                 let unlock = mindustry::ctype::RuntimeUnlockContext {
                     state: &self.logic.state,
                     network_client: self.logic.network_client,
@@ -2224,7 +2260,6 @@ impl Application {
         self.ui.inventory.force_hide();
         self.load_custom_map(path, mode, edited_rules, playtesting_map)?;
         self.fog_renderer.world_loaded();
-        self.refresh_minimap()?;
         self.with_simulation(|logic, services| logic.play(services))?;
         if self.ui.settings.settings.get_bool("savecreate") && !self.logic.world.is_invalid_map() && self.logic.state.playtesting_map.is_none() {
             let date=mindustry::service::date_format::format_new_save_date(mindustry::arc::util::Time::millis())?;
@@ -2284,19 +2319,6 @@ impl Application {
         // with_input_simulation dispatches the request after releasing the UI borrow.
         self.ui.inventory.refresh_items(&self.logic.world, &self.logic.units, ticks);
         Ok(())
-    }
-    fn refresh_minimap(&mut self) -> Result<(), Box<dyn Error>> {
-        let world = &self.logic.world;
-        let rules = &self.logic.state.rules.borrow();
-        let planets = &self.planets;
-        let darkness = |x, y| map_darkness(world, rules, planets, x, y);
-        self.native.as_mut().unwrap().renderer.minimap_world_loaded(
-            &mindustry::graphics::minimap_renderer::MinimapWorld {
-                world,
-                rules,
-                darkness: &darkness,
-            },
-        )
     }
     fn update_minimap(&mut self, delta_ticks: f32) -> Result<(), Box<dyn Error>> {
         let world = &self.logic.world;
@@ -2461,17 +2483,8 @@ impl Application {
             &self.input,
             &self.bindings,
             scene_has_dialog,
-            if self.native_minimap_has_mouse() {
-                true
-            } else if self.input_controller.handler().plan_config.borrow().has_config_mouse(self.input.pointer) {
-                self.input_controller.handler().plan_config.borrow().has_scroll_focus(self.input.pointer)
-            } else if self.ui.inventory.has_mouse(self.input.pointer) {
-                false
-            } else if self.ui.config.has_config_mouse(self.input.pointer) {
-                self.ui.config.has_scroll_focus(self.input.pointer)
-            } else {
-                self.ui.hud.shown() && self.ui.placement.has_scroll_focus(self.input.pointer)
-            },
+            self.desktop_scroll_focus(),
+            self.desktop_zoom_wheel,
             self.ui.chat.shown,
             self.logic.players.player(self.local_player_id)
                 .is_builder(&self.logic.world, &self.logic.units),
@@ -2900,7 +2913,7 @@ impl Application {
             self.sync_native_text_focus();
         }
         self.update_editor_input()?;
-        self.ui.effects.update(self.logic.time.delta);
+        self.ui.effects.update(self.logic.time.delta, delta, self.input.pointer);
         self.ui.update_canvas(&self.logic, delta * 60.0);
         self.ui.update_logic_dialog(&self.logic, delta * 60.0);
         PerfCounter::Ui.end_part();
@@ -3240,11 +3253,25 @@ impl Application {
                 &self.logic, self.input_controller.handler(), self.local_player_id,
                 &mut native.renderer, plan_options, view, &mut self.draw_list,
             )?);
+            let pointer = self.input_controller.as_mobile().map_or(self.input.pointer, |mobile| mobile.pointer);
+            let command_cursor = [
+                view.x + (pointer[0] / size.width as f32 - 0.5) * view.width,
+                view.y + (pointer[1] / size.height as f32 - 0.5) * view.height,
+            ];
             if let Some(desktop) = self.input_controller.as_desktop() {
-                builder_plan_textures.extend(native_builder_plan::draw_placement_plans(
-                    &self.logic, desktop, self.local_player_id, &mut native.renderer,
+                let (textures, held) = native_builder_plan::draw_placement_plans(
+                    &self.logic, desktop, command_cursor, self.local_player_id, &mut native.renderer,
                     plan_options, &mut self.draw_list,
-                )?);
+                )?;
+                builder_plan_textures.extend(textures);
+                if let Some(plan) = held {
+                    native_placement::draw_place(
+                        &mut self.logic, &plan, self.local_player_id,
+                        &self.ui.config, &native.renderer, &self.blocks.lod,
+                        self.blocks.laser_opacity, &self.ui.bundle,
+                        self.ui.settings.settings.get_bool("pixelate"), self.ui_scale, &mut self.draw_list,
+                    );
+                }
             } else if let Some(mobile) = self.input_controller.as_mobile_mut() {
                 let cursor = mindustry::arc::math::Vec2::new(
                     view.x + (mobile.pointer[0] / size.width as f32 - 0.5) * view.width,
@@ -3266,19 +3293,7 @@ impl Application {
                     &mut self.draw_list,
                 );
             }
-            if let Some(desktop) = self.input_controller.as_desktop() {
-                native_placement::draw_place(
-                    &mut self.logic, desktop, self.local_player_id,
-                    &self.ui.config, &native.renderer, &self.blocks.lod,
-                    self.blocks.laser_opacity, &mut self.draw_list,
-                );
-            }
-            self.append_native_power_configuration();
-            let pointer = self.input_controller.as_mobile().map_or(self.input.pointer, |mobile| mobile.pointer);
-            let command_cursor = [
-                view.x + (pointer[0] / size.width as f32 - 0.5) * view.width,
-                view.y + (pointer[1] / size.height as f32 - 0.5) * view.height,
-            ];
+            self.append_native_building_configuration();
             if let Some(desktop) = self.input_controller.as_desktop() {
                 desktop.draw_break_selection(
                     &self.logic, self.local_player_id, &self.input, &self.bindings,
@@ -3481,6 +3496,7 @@ impl Application {
         native.surface.present()?;
         self.performance_overlay.presented();
         self.input.end_frame();
+        self.desktop_zoom_wheel = 0.0;
         self.performance_overlay_input_captured = false;
         self.ui.settings.settings.autosave()?;
         Ok(())

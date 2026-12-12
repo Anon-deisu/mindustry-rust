@@ -214,6 +214,8 @@ impl MapAtlas<'_> {
                 block.load_icon(renderer);
                 if block.is_floor() {
                     world.environment.load_floor(block, renderer);
+                } else {
+                    world.environment.load_tiled_wall(block, renderer);
                 }
                 if junction {
                     block.square_sprite = true;

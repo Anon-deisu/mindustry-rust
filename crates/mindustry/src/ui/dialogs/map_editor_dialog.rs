@@ -26,7 +26,7 @@ use crate::{
         fonts::icon_code,
         grid_image::GridImage,
     },
-    world::blocks::environment::{CharacterOverlay, runtime::EnvironmentBlock},
+    world::blocks::environment::{CharacterOverlay, RuneOverlay, runtime::EnvironmentBlock},
 };
 use std::{collections::HashSet, rc::Rc};
 
@@ -301,8 +301,8 @@ impl MapEditorDialog {
         }
     }
     fn character_overlay(&self, world: &World) -> bool {
-        world.environment.definitions.get(&self.editor.draw_block.object_id())
-            .is_some_and(|definition| matches!(&*definition.borrow(), EnvironmentBlock::CharacterOverlay(_)))
+        let block = &self.editor.draw_block;
+        world.resolve_block(block).editor_configurable && world.environment.is_glyph_overlay(block)
     }
     fn palette_top(&self, world: &World) -> f32 {
         self.height - (if self.character_overlay(world) { 144.0 } else { 100.0 }) * self.scale
@@ -321,12 +321,28 @@ impl MapEditorDialog {
         }
         let selected = &self.editor.draw_block;
         if self.character_field.as_ref().is_none_or(|(block, _)| block != selected) {
-            let value = CharacterOverlay::editor_value(world.resolve_block(selected));
-            let mut field = TextField::new(&value.to_string(), metrics);
-            field.max_length = 1;
-            field.set_validator(Some(Rc::new(|text| {
-                String::from_utf16(text).is_ok_and(|value| CharacterOverlay::valid_editor_input(&value))
-            })));
+            let block = world.resolve_block(selected);
+            let definition = world.environment.definitions[&selected.object_id()].borrow();
+            let field = match &*definition {
+                EnvironmentBlock::CharacterOverlay(_) => {
+                    let value = CharacterOverlay::editor_value(block);
+                    let mut field = TextField::new(&value.to_string(), metrics);
+                    field.max_length = 1;
+                    field.set_validator(Some(Rc::new(|text| {
+                        String::from_utf16(text).is_ok_and(|value| CharacterOverlay::valid_editor_input(&value))
+                    })));
+                    field
+                }
+                EnvironmentBlock::RuneOverlay(_) => {
+                    let value = RuneOverlay::editor_value(block);
+                    let mut field = TextField::new(&value.to_string(), metrics);
+                    field.set_validator(Some(Rc::new(|text| {
+                        String::from_utf16(text).is_ok_and(|value| RuneOverlay::valid_editor_input(&value))
+                    })));
+                    field
+                }
+                _ => unreachable!(),
+            };
             self.character_field = Some((selected.clone(), field));
         }
         let s = self.scale;
@@ -356,8 +372,14 @@ impl MapEditorDialog {
             }
         }
         if response.changed && field.is_valid() {
-            let value = field.text().unwrap().chars().next().unwrap();
-            CharacterOverlay::editor_input(world.resolve_block_mut(block), value);
+            let value = field.text().unwrap();
+            let definition = world.environment.definitions[&block.object_id()].borrow();
+            let base = world.blocks.resolve_mut(block);
+            match &*definition {
+                EnvironmentBlock::CharacterOverlay(_) => CharacterOverlay::editor_input(base, value.chars().next().unwrap()),
+                EnvironmentBlock::RuneOverlay(_) => RuneOverlay::editor_input(base, &value),
+                _ => unreachable!(),
+            }
         }
         if !response.handled {
             return None;

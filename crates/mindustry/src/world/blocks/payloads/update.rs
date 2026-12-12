@@ -227,6 +227,7 @@ impl PayloadRuntime {
             let state = payload_state(world, units, receiver, detached.as_deref());
             let vector = match state {
                 PayloadState::Block(state) | PayloadState::Void(state) => state.pay_vector,
+                PayloadState::UnitBlock(state) => state.payload.pay_vector,
                 PayloadState::Producer(state) => state.payload.pay_vector,
                 PayloadState::Loader(state) => state.base.pay_vector,
                 PayloadState::Unloader(state) => state.loader.base.pay_vector,
@@ -273,7 +274,11 @@ impl PayloadRuntime {
                     with_payload_state(world, units, receiver, detached.as_deref_mut(), |_, state| { state.take(); });
                 }
             } else if can_dump {
-                let unit_block = matches!(&*definition.borrow(), PayloadDefinition::Units(config) if config.is_unit_block());
+                let unit_block = match &*definition.borrow() {
+                    PayloadDefinition::UnitBlock(_) => true,
+                    PayloadDefinition::Units(config) => config.is_unit_block(),
+                    _ => false,
+                };
                 let payload = payload_state(world, units, receiver, detached.as_deref()).payload().unwrap().clone();
                 let rotation = payload.rotation_with_detached(world, units, detached.as_deref(), None);
                 let (dx, dy) = (Mathf::cos_deg(rotation) * 0.1, Mathf::sin_deg(rotation) * 0.1);
@@ -856,6 +861,7 @@ pub(crate) fn with_payload_state_base<R>(
 pub(crate) fn payload_block(definition: &PayloadDefinition) -> &PayloadBlock {
     match definition {
         PayloadDefinition::Block(config) => config,
+        PayloadDefinition::UnitBlock(config) => &config.payload,
         PayloadDefinition::Void(config) => &config.payload,
         PayloadDefinition::Constructor(config) => &config.producer.payload,
         PayloadDefinition::SingleBlockProducer(config) => &config.producer.payload,

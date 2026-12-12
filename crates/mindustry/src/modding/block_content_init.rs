@@ -18,6 +18,7 @@ pub(crate) fn construct(
     id: ContentId,
     name: &str,
     world: &World,
+    registry: &crate::content::ContentRegistry,
 ) -> (Block, Option<LogisticsBlock>) {
     let liquid_class = match class {
         BlockClass::LiquidBlock => Some("LiquidBlock"),
@@ -57,6 +58,12 @@ pub(crate) fn construct(
             return (base, None);
         }
         BlockClass::StorageBlock => ("StorageBlock", Some(LogisticsBlock::Storage(Default::default()))),
+        BlockClass::CoreBlock => (
+            "CoreBlock",
+            Some(LogisticsBlock::Core(crate::world::blocks::storage::CoreBlock::new(
+                registry.unit_builtin_reference(crate::content::UnitTypes::ALPHA),
+            ))),
+        ),
         BlockClass::Unloader => ("Unloader", Some(LogisticsBlock::Unloader(Default::default()))),
         BlockClass::DirectionalUnloader => (
             "DirectionalUnloader",
@@ -107,8 +114,15 @@ pub(crate) fn construct(
         BlockClass::PowerSource | BlockClass::PowerVoid | BlockClass::PowerDistributor => {
             super::power_sandbox_content::construct(class, &mut base)
         }
+        BlockClass::BeamNode | BlockClass::PowerDiode => {
+            let (name, definition) = super::beam_power_content::construct(class);
+            (name, Some(definition))
+        }
         BlockClass::PowerNode => ("PowerNode", Some(LogisticsBlock::PowerNode(Default::default()))),
         BlockClass::Battery => ("Battery", Some(LogisticsBlock::Battery(Default::default()))),
+        BlockClass::PowerBlock | BlockClass::PowerGenerator => {
+            super::power_base_content::construct(class, &mut base)
+        }
         BlockClass::SolarGenerator => (
             "SolarGenerator", Some(LogisticsBlock::SolarGenerator(Default::default())),
         ),
@@ -164,6 +178,12 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
     if super::floor_content::is_floor_definition(world, reference) {
         return super::floor_content::initialize(world, reference);
     }
+    if super::environment_content::initialize_wall(world, reference) {
+        return Ok(());
+    }
+    if super::tree_content::initialize(world, reference) {
+        return Ok(());
+    }
     if super::prop_content::is_prop(world, reference) {
         // Prop, StaticProp and StaticWall all inherit Block.init unchanged.
         world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
@@ -197,12 +217,41 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             return Ok(());
         }
     }
+    if let Some(definition) = world.defense.blocks.get(&reference.object_id()) {
+        if let crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(tower) =
+            &mut *definition.borrow_mut()
+        {
+            let block = world.blocks.resolve_mut(reference);
+            block.initialize_content(&world.items, &world.liquids, false);
+            // ContentRegions binds @Load("@-glow") after declared fields.
+            tower.glow = format!("{}-glow", block.name);
+            return Ok(());
+        }
+    }
     if super::incinerator_content::is_incinerator(world, reference) {
         // Both classes inherit Block.init and use the declared consumers.
         world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
         return Ok(());
     }
+    if super::unit_factory_content::initialize(world, reference) {
+        return Ok(());
+    }
+    if super::reconstructor_content::initialize(world, reference) {
+        return Ok(());
+    }
     if super::payload_content::initialize(world, reference) {
+        return Ok(());
+    }
+    if super::assembler_content::initialize(world, reference) {
+        return Ok(());
+    }
+    if let Some(definition) = world.cargo.definitions.get(&reference.object_id()) {
+        // Only UnitCargoUnloadPoint registers the Item.class configuration.
+        let item_config = matches!(
+            &*definition.borrow(),
+            crate::world::blocks::units::CargoDefinition::UnloadPoint(_)
+        );
+        world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, item_config);
         return Ok(());
     }
     if super::logic_content::initialize(world, reference) {
@@ -245,10 +294,21 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             LogisticsBlock::Accelerator(_) => BlockClass::Accelerator,
             LogisticsBlock::PowerSource(_) => BlockClass::PowerSource,
             LogisticsBlock::PowerVoid(_) => BlockClass::PowerVoid,
+            power @ (LogisticsBlock::BeamNode(_) | LogisticsBlock::PowerDiode(_)) => {
+                super::beam_power_content::initialize(
+                    world.blocks.resolve_mut(reference), power, &world.items, &world.liquids,
+                );
+                return Ok(());
+            }
             LogisticsBlock::PowerNode(_) => BlockClass::PowerNode,
             LogisticsBlock::Battery(_) => BlockClass::Battery,
+            LogisticsBlock::PowerGenerator(_) => BlockClass::PowerGenerator,
             LogisticsBlock::SolarGenerator(_) => BlockClass::SolarGenerator,
             LogisticsBlock::Storage(_) => BlockClass::StorageBlock,
+            LogisticsBlock::Core(core) => {
+                core.init(world.blocks.resolve_mut(reference), &world.items, &world.liquids);
+                return Ok(());
+            }
             LogisticsBlock::Unloader(_) => BlockClass::Unloader,
             LogisticsBlock::DirectionalUnloader(_) => BlockClass::DirectionalUnloader,
             LogisticsBlock::LongPowerNode(_) => BlockClass::LongPowerNode,
@@ -301,6 +361,11 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
         // before invoking the inherited Block.init.
         config.init(base);
         base.initialize_content(&world.items, &world.liquids, false);
+        return Ok(());
+    }
+    if matches!(class, BlockClass::PowerBlock | BlockClass::PowerGenerator) {
+        // Both inherit Block.init and have no UnlockableContent configuration.
+        world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
         return Ok(());
     }
     if matches!(class, BlockClass::PowerSource | BlockClass::PowerVoid | BlockClass::PowerDistributor) {

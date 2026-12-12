@@ -201,6 +201,11 @@ pub(crate) fn create_block_icons(
     linear: bool,
 ) -> Result<(), Box<dyn Error>> {
     let block = world.resolve_block(reference);
+    if let Some(definition) = world.environment.definitions.get(&reference.object_id()) {
+        if let mindustry::world::blocks::environment::EnvironmentBlock::ShallowLiquid(shallow) = &*definition.borrow() {
+            return crate::floor_icons::create_shallow_icons(world, block, shallow, packer);
+        }
+    }
     if block.kind == mindustry::world::BlockKind::OreBlock {
         return crate::floor_icons::create_ore_icons(block, packer);
     }
@@ -587,6 +592,8 @@ impl Renderer {
             );
             if world.blocks[index].is_floor() {
                 world.environment.load_floor(&mut world.blocks[index], &shadow);
+            } else {
+                world.environment.load_tiled_wall(&world.blocks[index], &shadow);
             }
             world.blocks[index].load_icon(&shadow);
             mindustry::world::blocks::production::ProductionRuntime::load_block(world, &reference, &shadow);

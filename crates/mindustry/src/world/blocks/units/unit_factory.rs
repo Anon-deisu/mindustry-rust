@@ -48,7 +48,6 @@ impl UnitFactory {
         block.update = true;
         block.has_power = true;
         block.has_items = true;
-        block.accepts_items = true;
         block.solid = true;
         block.configurable = true;
         block.clear_on_double_tap = true;

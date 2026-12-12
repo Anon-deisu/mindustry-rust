@@ -811,7 +811,7 @@ impl World {
 
 pub fn generator_state(state: &LogisticsState) -> Option<&GeneratorBuild> {
     match state {
-        LogisticsState::SolarGenerator(state) => Some(state),
+        LogisticsState::PowerGenerator(state) | LogisticsState::SolarGenerator(state) => Some(state),
         LogisticsState::ThermalGenerator(state) => Some(&state.generator),
         LogisticsState::ConsumeGenerator(state) => Some(&state.generator),
         LogisticsState::HeaterGenerator(state) => Some(&state.consumer.generator),
@@ -841,6 +841,9 @@ impl LogisticsState {
         match (config, self) {
             (LogisticsBlock::PowerSource(config), Self::PowerNode) => Some(config.power_production(building)),
 
+            (LogisticsBlock::PowerGenerator(config), Self::PowerGenerator(state)) => {
+                Some(state.power_production(config, building.enabled))
+            }
             (LogisticsBlock::SolarGenerator(config), Self::SolarGenerator(state)) => {
                 Some(state.power_production(&config.generator, building.enabled))
             }

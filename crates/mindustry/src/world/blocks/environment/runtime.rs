@@ -50,6 +50,13 @@ pub enum EnvironmentBlock {
     SteamVent(SteamVent),
 }
 impl EnvironmentBlock {
+    pub(crate) fn declared_letter_regions(&mut self) -> Option<&mut Vec<String>> {
+        match self {
+            Self::CharacterOverlay(v) => Some(&mut v.declared_regions),
+            Self::RuneOverlay(v) => Some(&mut v.declared_regions),
+            _ => None,
+        }
+    }
     pub fn floor(&self) -> Option<&Floor> {
         Some(match self {
             Self::Air(v) => &v.floor,
@@ -163,6 +170,11 @@ pub struct EnvironmentRuntime {
     pub recache_tiles: std::cell::RefCell<Vec<crate::TilePosition>>,
 }
 impl EnvironmentRuntime {
+    pub(crate) fn is_glyph_overlay(&self, reference: &ContentRef) -> bool {
+        self.definitions.get(&reference.object_id()).is_some_and(|definition| {
+            matches!(&*definition.borrow(), EnvironmentBlock::CharacterOverlay(_) | EnvironmentBlock::RuneOverlay(_))
+        })
+    }
     pub fn floor(&self, reference: &ContentRef) -> Option<Ref<'_, Floor>> {
         let definition = self.definitions.get(&reference.object_id())?;
         Ref::filter_map(definition.borrow(), EnvironmentBlock::floor).ok()
@@ -191,7 +203,9 @@ impl EnvironmentRuntime {
         }
     }
     pub fn block_changed_render(&self, world: &World, x: i32, y: i32, headless: bool) {
-        let tile = world.tiles.getn(x, y);
+        self.tiled_wall_changed(world, world.tiles.getn(x, y), headless);
+    }
+    pub(crate) fn tiled_wall_changed(&self, world: &World, tile: &Tile, headless: bool) {
         if let Some(definition) = self.definitions.get(&tile.block.object_id()) {
             if let EnvironmentBlock::TiledWall(config) = &*definition.borrow() {
                 config.block_changed(world.resolve_block(&tile.block), world, tile, headless);
@@ -210,6 +224,13 @@ impl EnvironmentRuntime {
             return false;
         };
         match &*definition.borrow() {
+            // SteamVent.parent defaults to Blocks.air. Its single Floor
+            // variant comes from AirBlock.variantRegions, not "air1".
+            EnvironmentBlock::Air(air) => {
+                let region = regions.region(air.variant_region_names()[0]);
+                crate::world::draw::sprite(draw, &region, tile.worldx(), tile.worldy(), 0.0);
+                draw.color.a = 1.0;
+            }
             EnvironmentBlock::TiledFloor(config) => {
                 config.draw_main(block, world, tile, regions, draw)
             }
@@ -373,7 +394,7 @@ impl EnvironmentRuntime {
             EnvironmentBlock::ColoredFloor(config) => config.editor_picked(base, tile),
             EnvironmentBlock::ColoredWall(config) => config.editor_picked(base, tile),
             EnvironmentBlock::CharacterOverlay(config) => config.editor_picked(base, tile),
-            EnvironmentBlock::RuneOverlay(config) => config.editor_picked(tile),
+            EnvironmentBlock::RuneOverlay(config) => config.editor_picked(base, tile),
             _ => {}
         }
     }

@@ -45,7 +45,7 @@ pub fn draw_select(
     pixelate: bool,
     ui_scale: f32,
     draw: &mut DrawList,
-    mut measure: impl FnMut(FontKind, &str, f32) -> [f32; 2],
+    measure: impl FnMut(FontKind, &str, f32) -> [f32; 2],
 ) {
     let building = world.resolve_building_ref(units, reference, None);
     let block = world.resolve_block(&building.block);
@@ -77,27 +77,36 @@ pub fn draw_select(
     if building_status(world, units, building, game) == BlockStatus::InactiveUnitFactory {
         let remaining = (f64::from(game.rules.borrow().unit_activation_delay(building.team)) - game.tick).max(0.0) as f32;
         let text = bundle.format("rules.unitfactoryactivation.objective", &[&format_time(remaining)]);
-        if !pixelate {
-            let scale = 0.25 / ui_scale;
-            let [width, height] = measure(FontKind::Outline, &text, scale);
-            let tile = world.resolve_tile(building.tile_ref());
-            let dx = tile.x as f32 * TILE_SIZE + block.offset;
-            let dy = tile.y as f32 * TILE_SIZE + block.offset + block.size as f32 * TILE_SIZE / 2.0 + 3.0;
-            let integer_positions = draw.text_integer_positions;
-            draw.text_integer_positions = false;
-            draw.color = Pal::REMOVE;
-            // DrawList scale is normalized; native metrics consume the actual
-            // FontData scale on Scl-baked glyphs, as Block.drawPlaceText does.
-            draw.text(&text, [dx, dy + height + 1.0], scale * ui_scale, 0.0,
-                align::CENTER | align::TOP, FontKind::Outline);
-            draw.stroke = 2.0;
-            draw.color = Color::DARK_GRAY;
-            draw.line([dx - width / 2.0 - 2.0, dy - 1.0], [dx + width / 2.0 + 1.5, dy - 1.0]);
-            draw.stroke = 1.0;
-            draw.color = Pal::REMOVE;
-            draw.line([dx - width / 2.0 - 2.0, dy - 1.0], [dx + width / 2.0 + 1.5, dy - 1.0]);
-            draw.text_integer_positions = integer_positions;
-            draw.reset();
-        }
+        let tile = world.resolve_tile(building.tile_ref());
+        draw_place_text(block, tile.x as i32, tile.y as i32, &text, false, pixelate, ui_scale, draw, measure);
     }
+}
+
+/// Block.drawPlaceText returns the measured world width for the output icon.
+pub fn draw_place_text(
+    block: &crate::world::Block, x: i32, y: i32, text: &str, valid: bool,
+    pixelate: bool, ui_scale: f32, draw: &mut DrawList,
+    mut measure: impl FnMut(FontKind, &str, f32) -> [f32; 2],
+) -> f32 {
+    if pixelate { return 0.0; }
+    let scale = 0.25 / ui_scale;
+    let [width, height] = measure(FontKind::Outline, text, scale);
+    let dx = x as f32 * TILE_SIZE + block.offset;
+    let dy = y as f32 * TILE_SIZE + block.offset + block.size as f32 * TILE_SIZE / 2.0 + 3.0;
+    let integer_positions = draw.text_integer_positions;
+    draw.text_integer_positions = false;
+    let color = if valid { Pal::ACCENT } else { Pal::REMOVE };
+    draw.color = color;
+    // DrawList scale is normalized; native metrics consume the FontData scale on Scl-baked glyphs.
+    draw.text(text, [dx, dy + height + 1.0], scale * ui_scale, 0.0,
+        align::CENTER | align::TOP, FontKind::Outline);
+    draw.stroke = 2.0;
+    draw.color = Color::DARK_GRAY;
+    draw.line([dx - width / 2.0 - 2.0, dy - 1.0], [dx + width / 2.0 + 1.5, dy - 1.0]);
+    draw.stroke = 1.0;
+    draw.color = color;
+    draw.line([dx - width / 2.0 - 2.0, dy - 1.0], [dx + width / 2.0 + 1.5, dy - 1.0]);
+    draw.text_integer_positions = integer_positions;
+    draw.reset();
+    width
 }

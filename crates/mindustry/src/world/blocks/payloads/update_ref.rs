@@ -57,7 +57,7 @@ impl PayloadRuntime {
                 PayloadDefinition::Units(_) => 1,
                 PayloadDefinition::Conveyor(_) => 2,
                 PayloadDefinition::Router(_) => 3,
-                PayloadDefinition::Block(_) => 4,
+                PayloadDefinition::Block(_) | PayloadDefinition::UnitBlock(_) => 4,
                 PayloadDefinition::Constructor(_) => 5,
                 PayloadDefinition::SingleBlockProducer(_) => 6,
                 PayloadDefinition::Loader(_) => 7,

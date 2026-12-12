@@ -8,6 +8,54 @@ use crate::{
     world::draw::{sprite, PlanContext},
     TeamId,
 };
+// Tile.getLinkedTilesAs uses the footprint of the candidate, not the existing tile's block.
+pub fn placement_tiles<'a>(
+    world: &'a World, block: &crate::world::Block, x: i32, y: i32,
+) -> impl Iterator<Item = &'a crate::world::Tile> {
+    let (size, offset) = (block.size, block.size_offset);
+    world.tile(x, y).into_iter().flat_map(move |_| {
+        (0..size).flat_map(move |dx| {
+            (0..size).filter_map(move |dy| world.tile(x + offset + dx, y + offset + dy))
+        })
+    })
+}
+
+/// Drill.drawPlace and drawPlanConfig must agree on the dominant ore.
+pub fn drill_ore(
+    world: &World, block: &crate::world::Block, drill: &super::Drill, x: i32, y: i32,
+) -> (Option<(super::OreSample, i32)>, bool) {
+    let mut tier_required = false;
+    let samples = placement_tiles(world, block, x, y).filter_map(|tile| {
+        let item = crate::ai::block_indexer::BlockIndexer::drop(world, tile)?;
+        let content = world.items.resolve(&item);
+        tier_required |= content.hardness > drill.tier || drill.blocked_items.contains(&item);
+        Some(super::OreSample {
+            item,
+            hardness: content.hardness,
+            low_priority: content.low_priority,
+            static_block: world.resolve_block(&tile.block).is_static(),
+        })
+    });
+    (drill.count_ore(samples), tier_required)
+}
+
+pub fn draw_mine_item(
+    world: &World, block: &crate::world::Block, ore: &super::OreSample, x: f32, y: f32,
+    regions: &impl RegionSource, draw: &mut DrawList,
+) {
+    let alpha = draw.color.a;
+    draw.color = world.items.resolve(&ore.item).color;
+    draw.color.a *= alpha;
+    let item = format!("{}-item", block.name);
+    let region = if regions.has_region(&item) {
+        regions.region(&item)
+    } else {
+        regions.region(&format!("drill-item-{}", block.size))
+    };
+    sprite(draw, &region, x, y, 0.0);
+    draw.color = crate::arc::graphics::Color::WHITE;
+}
+
 impl ProductionRuntime {
     pub fn draw_plan_config(
         &self,
@@ -33,38 +81,9 @@ impl ProductionRuntime {
         if !plan.world_context || world.tile(plan.x, plan.y).is_none() {
             return true;
         }
-        let size = block.size;
-        let offset = -(size - 1) / 2;
-        let samples = (0..size)
-            .flat_map(|dx| {
-                (0..size)
-                    .filter_map(move |dy| world.tile(plan.x + offset + dx, plan.y + offset + dy))
-            })
-            .filter_map(|tile| {
-                let item = world
-                    .resolve_block(&tile.overlay)
-                    .item_drop.clone()
-                    .or_else(|| world.resolve_block(&tile.floor).item_drop.clone())?;
-                let content = world.items.resolve(&item);
-                Some(super::OreSample {
-                    item,
-                    hardness: content.hardness,
-                    low_priority: content.low_priority,
-                    static_block: world.resolve_block(&tile.block).is_static(),
-                })
-            });
-        if let Some((ore, _)) = drill.count_ore(samples).filter(|_| drill.draw_mine_item) {
-            let alpha = draw.color.a;
-            draw.color = world.items.resolve(&ore.item).color;
-            draw.color.a *= alpha;
-            let item = format!("{}-item", block.name);
-            let region = if regions.has_region(&item) {
-                regions.region(&item)
-            } else {
-                regions.region(&format!("drill-item-{}", block.size))
-            };
-            sprite(draw, &region, plan.draw_x(world), plan.draw_y(world), 0.0);
-            draw.color = crate::arc::graphics::Color::WHITE;
+        let (ore, _) = drill_ore(world, block, drill, plan.x, plan.y);
+        if let Some((ore, _)) = ore.filter(|_| drill.draw_mine_item) {
+            draw_mine_item(world, block, &ore, plan.draw_x(world), plan.draw_y(world), regions, draw);
         }
         true
     }

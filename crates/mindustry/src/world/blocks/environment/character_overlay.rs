@@ -12,6 +12,7 @@ use std::rc::Rc;
 pub struct CharacterOverlay {
     pub overlay: OverlayFloor,
     pub color: Color,
+    pub(crate) declared_regions: Vec<String>,
 }
 impl CharacterOverlay {
     pub const CHARS: &'static str =
@@ -27,6 +28,7 @@ impl CharacterOverlay {
         Self {
             overlay,
             color: Color::WHITE,
+            declared_regions: Vec::new(),
         }
     }
     pub fn character(data: i8) -> u8 {
@@ -89,7 +91,8 @@ impl CharacterOverlay {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        draw.color = self.color;
+        let alpha = draw.color.a;
+        draw.color = Color { a: alpha, ..self.color };
         sprite(
             draw,
             &regions.region(&format!(
@@ -100,6 +103,6 @@ impl CharacterOverlay {
             y,
             rotation as f32 * 90.0,
         );
-        draw.color = Color::WHITE;
+        draw.color = Color { a: alpha, ..Color::WHITE };
     }
 }

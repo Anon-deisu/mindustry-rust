@@ -5,6 +5,7 @@ use mindustry::{
     EntityId,
     arc::{graphics::Color, math::Mathf},
     core::Logic,
+    entities::units::BuildPlan,
     game::Team,
     graphics::{
         DrawList, Drawf, Layer, Pal,
@@ -12,7 +13,7 @@ use mindustry::{
         schematic_renderer::{PlanRenderOptions, PlanRenderer},
     },
     input::InputHandler,
-    world::build::{Build, BuildEnvironment},
+    world::{TILE_SIZE, build::{Build, BuildEnvironment}},
 };
 use std::error::Error;
 
@@ -57,8 +58,11 @@ pub fn draw_player_plans(
                 plan.y as f32 * mindustry::world::TILE_SIZE,
                 definition.build_range,
             ) || logic.state.is_editor()));
-        if visible && plan.bounds(world).overlaps(viewport) { plan.anim_scale = 1.0; }
-        visible
+        // QuadTree.intersect uses BuildPlan.hitbox, including queued removals.
+        // BuildPlan.bounds intentionally gives breaking plans an empty rectangle.
+        let body_visible = visible && plan.hitbox(world).overlaps(viewport);
+        if body_visible { plan.anim_scale = 1.0; }
+        (body_visible, visible && !plan.breaking)
     }).collect();
     let all_guards: Vec<_> = player_plans.iter()
         .chain(input.line_plans.iter()).chain(input.select_plans.iter())
@@ -69,10 +73,9 @@ pub fn draw_player_plans(
 
     // OverlayRenderer draws the local player's not-yet-started queue before
     // DesktopInput's temporary plans. Active construction retains its own pass.
-    for (reference, visible) in player_plans.iter().zip(&queued) {
-        if !visible { continue; }
+    for (reference, &(body_visible, _)) in player_plans.iter().zip(&queued) {
+        if !body_visible { continue; }
         let plan = reference.borrow();
-        if !plan.bounds(world).overlaps(viewport) { continue; }
         if plan.breaking {
             if let Some(tile) = plan.tile(world) {
                 let block = world.resolve_block(&tile.block);
@@ -90,10 +93,20 @@ pub fn draw_player_plans(
     }
     let render_config: Vec<_> = all_plans[..player_plans.len()].iter().copied()
         .chain(all_plans[player_plans.len() + input.line_plans.len()..].iter().copied()).collect();
-    for (reference, visible) in player_plans.iter().zip(&queued) {
-        if !visible { continue; }
+    // Config links can cross the viewport while their source tile is offscreen.
+    for (reference, &(_, show_config)) in player_plans.iter().zip(&queued) {
+        if !show_config { continue; }
         let plan = reference.borrow();
-        if plan.breaking { continue; }
+        let id = plan.block.as_ref().unwrap();
+        let block = world.resolve_block(id);
+        let definition = world.logistics.definition(id);
+        let clip = match definition.as_deref().and_then(|def| def.power_node()) {
+            Some(node) => (node.laser_range * 2.0 + block.size as f32) * TILE_SIZE,
+            None => block.clip_size,
+        };
+        let mut bounds = mindustry::arc::math::Rect::default();
+        bounds.set_centered_square(plan.draw_x(world), plan.draw_y(world), clip);
+        if !bounds.overlaps(viewport) { continue; }
         draw.reset();
         draw.mix = Color::WHITE;
         draw.mix.a = 0.24 + Mathf::absin(logic.time.global_time, 6.0, 0.28);
@@ -116,20 +129,26 @@ pub fn draw_player_plans(
 pub fn draw_placement_plans(
     logic: &Logic,
     desktop: &mindustry::input::DesktopInput,
+    cursor: [f32; 2],
     player_id: EntityId,
     renderer: &mut Renderer,
     options: PlanRenderOptions,
     draw: &mut DrawList,
-) -> Result<Vec<String>, Box<dyn Error>> {
-    use mindustry::{entities::units::BuildPlan, input::PlaceMode};
+) -> Result<(Vec<String>, Option<BuildPlan>), Box<dyn Error>> {
+    use mindustry::input::PlaceMode;
 
     let world = &logic.world;
     let units = &logic.units;
     let player = logic.players.player(player_id);
     if player.dead(world, units) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     }
     let input = &desktop.handler;
+    // DesktopInput.drawBottom samples the mouse again after the camera update.
+    let (cursor_x, cursor_y) = input.tile_position(
+        world, cursor[0], cursor[1], desktop.mode == PlaceMode::Breaking,
+    );
+    let mut held = None;
     let visibility = logic.build_visibility();
     let environment = BuildEnvironment {
         state: &logic.state,
@@ -189,7 +208,7 @@ pub fn draw_placement_plans(
             if highlight_overlap { Pal::REMOVE } else { Pal::ACCENT }, &renderer.region("block-select"));
     }
     if desktop.mode == PlaceMode::None && !input.is_placing() {
-        if let Some(reference) = input.plan_at(player, units, world, desktop.cursor_x, desktop.cursor_y, 1) {
+        if let Some(reference) = input.plan_at(player, units, world, cursor_x, cursor_y, 1) {
             let plan = reference.borrow();
             let block = if plan.breaking {
                 world.resolve_block(&plan.tile(world).unwrap().block)
@@ -224,14 +243,14 @@ pub fn draw_placement_plans(
             }
         } else if let Some(reference) = &input.block {
             let block = world.resolve_block(reference);
-            let mut plan = BuildPlan::configured(desktop.cursor_x, desktop.cursor_y,
-                input.rotation, block, block.next_config());
+            let mut plan = BuildPlan::configured(cursor_x, cursor_y, input.rotation, block, block.next_config());
             plan.anim_scale = 1.0;
-            let valid = valid(&plan);
+            plan.cached_valid = valid(&plan);
             if block.rotate && block.draw_arrow {
-                draw_place_arrow(&plan, world, renderer, valid, draw);
+                draw_place_arrow(&plan, world, renderer, plan.cached_valid, draw);
             }
-            plans.draw_plan(&plan, &all_plans, valid, 1.0, logic.time.global_time, draw);
+            plans.draw_plan(&plan, &all_plans, plan.cached_valid, 1.0, logic.time.global_time, draw);
+            held = Some(plan);
         }
     }
     draw.reset();
@@ -242,7 +261,7 @@ pub fn draw_placement_plans(
         renderer.upload_logic_pixels(&image.region, &image.image)?;
         textures.push(image.region);
     }
-    Ok(textures)
+    Ok((textures, held))
 }
 
 fn draw_over_placement(

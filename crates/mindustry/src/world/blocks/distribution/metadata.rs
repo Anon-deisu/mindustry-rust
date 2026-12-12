@@ -32,6 +32,7 @@ impl LogisticsRuntime {
             LogisticsBlock::Conveyor(_)
                 | LogisticsBlock::StackConveyor(_)
                 | LogisticsBlock::ArmoredConveyor(_)
+                | LogisticsBlock::PowerGenerator(_)
                 | LogisticsBlock::SolarGenerator(_)
                 | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)
@@ -50,7 +51,8 @@ impl LogisticsRuntime {
             super::runtime::LogisticsState::Conveyor(state) => {
                 (state.should_ambient_sound(), building.efficiency)
             }
-            super::runtime::LogisticsState::SolarGenerator(state) => {
+            super::runtime::LogisticsState::PowerGenerator(state)
+            | super::runtime::LogisticsState::SolarGenerator(state) => {
                 (building.should_consume(), state.ambient_volume())
             }
             super::runtime::LogisticsState::ThermalGenerator(state) => {
@@ -370,6 +372,9 @@ impl LogisticsRuntime {
                     config.generator.power_production * 60.0, StatUnit::POWER_SECOND);
                 stats.add_number(Stat::INPUT, config.max_heat, StatUnit::HEAT_UNITS);
             }
+            LogisticsBlock::PowerGenerator(config) => stats.add_number(
+                Stat::BASE_POWER_GENERATION, config.power_production * 60.0, StatUnit::POWER_SECOND,
+            ),
             LogisticsBlock::SolarGenerator(config) => stats.add_number(
                 Stat::BASE_POWER_GENERATION,
                 config.generator.power_production * 60.0,

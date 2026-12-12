@@ -1372,12 +1372,12 @@ impl Logic {
             let Some(reference) = self.state.teams.cores(team).first() else {
                 continue;
             };
-            let capacity = crate::world::blocks::storage::core_lifecycle::core_state_in_world(
+            let fill_amount = crate::world::blocks::storage::core_lifecycle::core_state_in_world(
                 &self.world,
                 &self.units,
                 reference,
             )
-            .storage_capacity;
+            .maximum_accepted(self.state.rules.borrow().core_incinerates);
             let items: Vec<_> = self
                 .world
                 .items
@@ -1395,7 +1395,7 @@ impl Logic {
                 .as_mut()
                 .unwrap();
             for item in items {
-                inventory.set(&item, capacity);
+                inventory.set(&item, fill_amount);
             }
         }
     }

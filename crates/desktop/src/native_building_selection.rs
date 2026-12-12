@@ -56,13 +56,13 @@ impl Application {
             && self.ui.placement.has_mouse(self.input.pointer, self.input_controller.handler().block.as_ref(), &context)
     }
 
-    pub(super) fn append_native_power_configuration(&mut self) {
+    pub(super) fn append_native_building_configuration(&mut self) {
         if !self.ui.config.is_shown() {
             return;
         }
         self.draw_list.reset();
         self.draw_list.z = Layer::OVERLAY_UI;
-        building_selection::draw_power_configure(
+        building_selection::draw_configure(
             &self.logic.world,
             &self.logic.units,
             self.ui.config.selected_reference().unwrap(),
@@ -99,6 +99,9 @@ impl Application {
             &self.ui.bundle, self.ui.settings.settings.get_bool("pixelate"),
             self.ui_scale, &mut self.draw_list,
             |font, text, scale| native.renderer.font_metrics().glyph_layout_metrics(font, text, scale),
+        );
+        super::native_placement::draw_support_selection(
+            &self.logic.world, &self.logic.units, building, &native.renderer, &mut self.draw_list,
         );
         building_selection::draw_item_select(
             &self.logic.world, &self.logic.units, &reference, &mut self.draw_list,

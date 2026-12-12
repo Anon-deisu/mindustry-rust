@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     ContentId, EntityId, TilePosition,
-    arc::math::{Angles, Vec2},
+    arc::math::{Angles, Mathf, Vec2},
     core::{World, runtime_context::UnitFrameContext},
     ctype::{ContentValue, RuntimeUnlockContext, UnlockContext},
     entities::{CombatWorld, UnitWorld, comp::Player, entity_pool::EntityHandle, units::{BuildPlan, BuildPlanRef}},
@@ -415,6 +415,7 @@ impl DesktopInput {
         bindings: &KeyBindings,
         scene_has_dialog: bool,
         scene_has_scroll: bool,
+        wheel_zoom: f32,
         chat_shown: bool,
         player_is_builder: bool,
         block_rotates: bool,
@@ -423,9 +424,12 @@ impl DesktopInput {
             return 0.0;
         }
         let diagonal = input.down(bindings, Binding::DiagonalPlacement);
-        let zoom = Self::axis_tap(input, bindings, Binding::Zoom);
-        if (!scene_has_scroll || diagonal)
-            && !chat_shown
+        let zoom = match bindings.get(Binding::Zoom) {
+            BindingValue::Key(Key::Scroll) => wheel_zoom,
+            _ if scene_has_scroll && !diagonal => return 0.0,
+            _ => Self::axis_tap(input, bindings, Binding::Zoom),
+        };
+        if !chat_shown
             && zoom.abs() > 0.0
             && !input.down(bindings, Binding::RotatePlaced)
             && (diagonal
@@ -508,10 +512,9 @@ impl DesktopInput {
                                     self.camera_target.y - player.y,
                                 )
                                 .limit(speed);
-                            if (player.x - self.camera_target.x).powi(2)
-                                + (player.y - self.camera_target.y).powi(2)
-                                <= 225.0
-                            {
+                            if Mathf::within(
+                                player.x, player.y, self.camera_target.x, self.camera_target.y, 15.0,
+                            ) {
                                 movement.set(0.0, 0.0);
                                 unit.vel.approach(
                                     Vec2::new(0.0, 0.0),
@@ -519,12 +522,9 @@ impl DesktopInput {
                                 );
                             }
                         } else if input.down(bindings, Binding::MouseMove) {
-                            movement
-                                .add_xy(
-                                    (cursor_world.x - player.x) / 25.0 * speed,
-                                    (cursor_world.y - player.y) / 25.0 * speed,
-                                )
-                                .limit(speed);
+                            let mut pointer = cursor_world;
+                            pointer.sub_xy(player.x, player.y).scl(1.0 / 25.0 * speed);
+                            movement.add(pointer).limit(speed);
                         }
                         let boosted = definition.constructor
                             == crate::type_::unit_type::UnitEntityKind::Mech

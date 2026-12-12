@@ -352,8 +352,6 @@ impl super::Application {
         self.logic.state.rules.borrow_mut().sector = None;
         self.with_simulation(|logic, services| logic.set_state(State::Playing, services))?;
         self.map_render_dirty = true;
-        self.refresh_minimap()
-            .map_err(|error| io::Error::other(error.to_string()))?;
         let missing = self
             .logic
             .state
@@ -677,18 +675,12 @@ impl super::Application {
         {
             let result = self
                 .with_save_runtime(|runtime| runtime.save(&request.file, &SaveOptions::default()));
-            let completed_at = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_millis() as i64;
-            if let Some(error) = self.saves.finish_autosave(
+            self.saves.finish_autosave(
                 request,
                 result,
                 self.logic.state.is_game(),
-                completed_at,
-            ) {
-                eprintln!("{error}");
-            }
+                &self.logic.world.wall_timers,
+            )?;
         }
         self.write_pending_save_previews();
         Ok(())

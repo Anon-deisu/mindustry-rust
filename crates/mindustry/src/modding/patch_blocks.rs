@@ -30,12 +30,43 @@ pub(crate) fn with_field<R>(
                 .ok_or("MassDriver's canonical CombatWorld bullet has not been registered")?,
         ));
     }
+    if let Some(handle) = world.payloads.definitions.get(&object_id) {
+        let mut definition = handle.borrow_mut();
+        if let Some(field) = super::assembler_content::field(&mut definition, name) {
+            return operation(field);
+        }
+    }
+    if let Some(handle) = world.cargo.definitions.get(&object_id) {
+        let mut definition = handle.borrow_mut();
+        if let Some(field) = super::unit_cargo_content::field(&mut definition, name) {
+            return operation(field);
+        }
+    }
     if let Some(definition) = world.environment.definitions.get(&object_id).cloned() {
         let mut definition = definition.borrow_mut();
+        if let Some(field) = super::environment_content::field(&mut definition, name) {
+            return operation(field);
+        }
+        if let Some(field) = super::floor_content::terrain_field(&mut definition, world.blocks.resolve_mut(reference), name) {
+            return operation(field);
+        }
         if let Some(floor) = definition.floor_mut() {
             return operation(floor.block_field(world.blocks.resolve_mut(reference), name)?);
         }
+        if let Some(field) = super::tree_content::field(&mut definition, world.blocks.resolve_mut(reference), name) {
+            return operation(field);
+        }
         if let Some(field) = super::prop_content::field(&mut definition, world.blocks.resolve_mut(reference), name) {
+            return operation(field);
+        }
+    }
+    if let Some(mut factory) = super::unit_factory_content::factory_mut(&world.payloads, reference) {
+        if let Some(field) = super::unit_factory_content::field(&mut factory, name) {
+            return operation(field);
+        }
+    }
+    if let Some(mut config) = super::reconstructor_content::config_mut(&world.payloads, reference) {
+        if let Some(field) = super::reconstructor_content::field(&mut config, name) {
             return operation(field);
         }
     }
@@ -60,8 +91,10 @@ pub(crate) fn with_field<R>(
         }
     }
     if matches!(name, "memoryCapacity" | "maxTextLength" | "maxNewlines"
+        | "maxInstructionScale" | "instructionsPerTick" | "maxInstructionsPerTick" | "range"
         | "displaySize" | "maxSides" | "scaleFactor" | "backgroundColor"
         | "canvasSize" | "padding" | "palette" | "bitsPerPixel"
+        | "brightness" | "radius"
         | "maxDisplayDimensions" | "frameSize")
     {
         if let Some(handle) = world.processors.definitions.get(&object_id) {

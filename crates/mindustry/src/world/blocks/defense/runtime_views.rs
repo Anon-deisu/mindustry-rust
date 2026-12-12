@@ -1320,7 +1320,7 @@ impl DefenseRuntime {
                     state.draw_overlay(
                         &base,
                         config,
-                        &region(&format!("{}-glow", block.name)),
+                        &region(&config.glow),
                         world.time,
                         draw,
                     );
@@ -1525,7 +1525,7 @@ impl DefenseRuntime {
                 state.draw_overlay(
                     building,
                     config,
-                    &regions.region(&format!("{}-glow", block.name)),
+                    &regions.region(&config.glow),
                     world.time,
                     draw,
                 );

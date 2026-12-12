@@ -174,6 +174,7 @@ pub fn outputs_items(world: &World, block: &Block) -> bool {
             LogisticsBlock::Storage(_)
             | LogisticsBlock::LaunchPad(_)
             | LogisticsBlock::Core(_)
+            | LogisticsBlock::PowerGenerator(_)
             | LogisticsBlock::SolarGenerator(_)
             | LogisticsBlock::ThermalGenerator(_)
             | LogisticsBlock::ConsumeGenerator(_)

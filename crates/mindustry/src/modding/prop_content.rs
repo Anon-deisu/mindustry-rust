@@ -8,7 +8,7 @@ use crate::{
     graphics::building_cache_layer::BuildingCacheLayer,
     world::{
         Block, BlockClass, Definition,
-        blocks::environment::{EnvironmentBlock, Prop, StaticProp, StaticWall},
+        blocks::environment::{ColoredWall, EnvironmentBlock, Prop, StaticProp, StaticWall, TiledWall},
     },
 };
 
@@ -52,7 +52,10 @@ pub(super) fn field<'a>(
     let prop = match definition {
         EnvironmentBlock::Prop(prop) => prop,
         EnvironmentBlock::StaticProp(value) => &mut value.prop,
-        EnvironmentBlock::StaticWall(wall) => match name {
+        EnvironmentBlock::StaticWall(wall)
+        | EnvironmentBlock::ColoredWall(ColoredWall { wall, .. })
+        | EnvironmentBlock::TiledWall(TiledWall { wall, .. })
+        | EnvironmentBlock::StaticTree(crate::world::blocks::environment::StaticTree { wall }) => match name {
             "autotile" => return Some(Field::Bool(&mut wall.autotile)),
             "autotileMidVariants" => return Some(Field::I32(&mut wall.autotile_mid_variants)),
             _ => &mut wall.prop,

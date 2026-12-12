@@ -522,8 +522,14 @@ pub fn initialize_progression(
         item.unlockable.post_init();
     }
     let items = &logic.world.items;
+    let logistics = &logic.world.logistics;
     logic.world.blocks.for_each_active_mut(|block| {
         block.post_init(items, &planets.all, Planets::SUN);
+        if let Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Core(core)) =
+            logistics.definition(&block.reference()).as_deref()
+        {
+            core.post_init(block, &mut logic.units);
+        }
     });
     for reference in logic.world.liquids.snapshot_membership() {
         let liquid = logic.world.liquids.resolve_mut(&reference);

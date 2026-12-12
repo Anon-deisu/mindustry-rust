@@ -1224,6 +1224,15 @@ impl Mods {
                 super::data_patcher::PatchTarget::Block(reference) if reference == &block.reference()
             )) {
                 block.check_content_array_capacity(world.item_count, world.liquid_count);
+                if let Some(mut assembler) = super::assembler_content::assembler_mut(&world.payloads, &block.reference()) {
+                    assembler.check_content_array_capacity(world.item_count);
+                }
+                if let Some(mut factory) = super::unit_factory_content::factory_mut(&world.payloads, &block.reference()) {
+                    factory.check_content_array_capacity(world.item_count);
+                }
+                if let Some(mut config) = super::reconstructor_content::config_mut(&world.payloads, &block.reference()) {
+                    config.check_content_array_capacity(world.item_count);
+                }
                 world.logistics.check_content_array_capacity(
                     &block.reference(), world.item_count, world.liquid_count,
                 );

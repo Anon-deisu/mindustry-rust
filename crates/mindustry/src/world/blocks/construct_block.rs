@@ -192,7 +192,7 @@ impl ConstructState {
                 accumulator[i] -= max_use as f32;
                 if remove && !infinite {
                     inventory.remove(stack.item.as_ref().unwrap(), max_use);
-                    items_left[i] -= max_use;
+                    items_left[i] = items_left[i].wrapping_sub(max_use);
                 }
             }
         }
@@ -336,7 +336,7 @@ impl ConstructState {
                     if !rules.infinite_resources {
                         inventory.add(stack.item.as_ref().unwrap(), accepting);
                     }
-                    items_left[i] += accepting;
+                    items_left[i] = items_left[i].wrapping_add(accepting);
                     accumulator[i] -= accepting as f32;
                 } else {
                     accumulator[i] -= accumulated as f32;
@@ -353,11 +353,13 @@ impl ConstructState {
                             * rules.build_cost_multiplier
                             * rules.deconstruct_refund_multiplier,
                     );
-                    let remaining = target - items_left[i];
+                    let remaining = target.wrapping_sub(items_left[i]);
                     if unlocked_items[items.resolve(stack.item.as_ref().unwrap()).id() as usize] {
                         inventory.add(
                             stack.item.as_ref().unwrap(),
-                            java_clamp_int(
+                            // Unlike the incremental transfer, the last refund has a
+                            // zero lower bound even when fillItems exceeds capacity.
+                            crate::arc::math::Mathf::clamp_int(
                                 remaining,
                                 0,
                                 storage_capacity - inventory.get(stack.item.as_ref().unwrap()),
@@ -1202,9 +1204,6 @@ impl ConstructRuntime {
 }
 fn round(value: f32) -> i32 {
     (value as f64 + 0.5).floor() as i32
-}
-fn java_clamp_int(value: i32, min: i32, max: i32) -> i32 {
-    value.max(min).min(max)
 }
 fn read_f32(input: &mut impl Read) -> std::io::Result<f32> {
     let mut bytes = [0; 4];

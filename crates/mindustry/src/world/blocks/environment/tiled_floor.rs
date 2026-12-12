@@ -2,7 +2,7 @@
 use super::Floor;
 use crate::{
     core::World,
-    graphics::draw::{DrawList, RegionSource},
+    graphics::draw::{DrawList, RegionSource, TextureRegion},
     world::Tile,
 };
 use crate::{ctype::ContentRef, world::Block};
@@ -11,12 +11,16 @@ use crate::{ctype::ContentRef, world::Block};
 pub struct TiledFloor {
     pub floor: Floor,
     pub max_size: i32,
+    pub(crate) declared_regions: Option<Vec<String>>,
+    sized_regions: Vec<Vec<TileSheet>>,
 }
 impl TiledFloor {
     pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
         Self {
             floor: Floor::new(block, air, registry),
             max_size: 3,
+            declared_regions: None,
+            sized_regions: Vec::new(),
         }
     }
     pub fn with_variants(
@@ -30,6 +34,11 @@ impl TiledFloor {
         block.variants = variants;
         floor.max_size = max_size;
         floor
+    }
+    /// Called after Floor.load has applied the autotile variant rule, both
+    /// for the mod shadow atlas and when the final or editor atlas is rebound.
+    pub(super) fn load(&mut self, block: &Block, regions: &impl RegionSource) {
+        self.sized_regions = load_sheets(block, self.max_size, &mut self.declared_regions, regions);
     }
     pub fn floor_changed(&self, block: &Block, world: &World, tile: &Tile, headless: bool) {
         if headless {
@@ -54,7 +63,7 @@ impl TiledFloor {
         block: &Block,
         world: &World,
         tile: &Tile,
-        regions: &impl RegionSource,
+        _regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
         let mut state = world.tiles.get_tmp_floor_state(tile.array(world.width()));
@@ -62,15 +71,10 @@ impl TiledFloor {
             scan(world, tile, &block.reference(), self.max_size, false, false);
             state = world.tiles.get_tmp_floor_state(tile.array(world.width()));
         }
-        draw_tiled(
-            &block.name,
-            block.variants,
-            self.max_size,
-            state,
-            tile,
-            regions,
-            draw,
-        );
+        let size = TiledState::size(state).clamp(1, self.max_size);
+        let (cx, cy) = (TiledState::x(state), TiledState::y(state));
+        let variant = self.floor.variant(tile.x as i32 - cx, tile.y as i32 - cy, block.variants);
+        self.sized_regions[(size - 1) as usize][variant as usize].draw(size, cx, cy, tile, draw);
     }
 }
 pub struct TiledState;
@@ -175,51 +179,90 @@ pub(super) fn scan(
         }
     }
 }
-pub(super) fn draw_tiled(
+// TiledFloor.load and TiledWall.load use the same atlas order and split.
+pub(super) fn load_sheets(
+    block: &Block,
+    max_size: i32,
+    declared_regions: &mut Option<Vec<String>>,
+    regions: &impl RegionSource,
+) -> Vec<Vec<TileSheet>> {
+    if let Some(declared) = declared_regions {
+        for name in declared.drain(..) {
+            if !regions.is_found(&regions.region(&name)) {
+                eprintln!("Sprite not found: '{name}'");
+            }
+        }
+    }
+    (1..=max_size).map(|size| {
+        (0..block.variants.max(1)).map(|variant| {
+            let (region, actual_size) =
+                tile_region(&block.name, block.variants, size, variant, regions);
+            // Arc TextureRegion.split constructs new regions with scale 1,
+            // so only Draw.scl applies to the cells of a split sheet.
+            TileSheet::split(region, actual_size, 0.25)
+        }).collect()
+    }).collect()
+}
+
+fn tile_region(
     name: &str,
     variants: i32,
-    max_size: i32,
-    state: i64,
-    tile: &Tile,
+    size: i32,
+    variant: i32,
     regions: &impl RegionSource,
-    draw: &mut DrawList,
-) {
-    let size = TiledState::size(state).clamp(1, max_size);
-    let (cx, cy) = (TiledState::x(state), TiledState::y(state));
-    let pos =
-        (((tile.x as i32 - cx) as i16 as i32) << 16) | ((tile.y as i32 - cy) as i16 as u16 as i32);
-    let variant = crate::arc::math::Mathf::random_seed_int(pos as i64, 0, (variants - 1).max(0));
-    let variant_name = format!("{name}-{size}-{variant}");
-    let size_name = format!("{name}-{size}");
-    let (region, actual_size) = if regions.has_region(&variant_name) {
-        (regions.region(&variant_name), size)
-    } else if regions.has_region(&size_name) {
-        (regions.region(&size_name), size)
+) -> (TextureRegion, i32) {
+    let mut region = regions.region(&format!("{name}-{size}-{variant}"));
+    if !regions.is_found(&region) {
+        region = regions.region(&format!("{name}-{size}"));
+    }
+    if regions.is_found(&region) {
+        (region, size)
     } else {
-        (
-            regions.region(&if variants > 0 {
-                format!("{name}1")
-            } else {
-                name.to_string()
-            }),
-            1,
-        )
-    };
-    let width = (region.width as i32 / actual_size) as f32;
-    let height = (region.height as i32 / actual_size) as f32;
-    let columns = (region.width / width) as i32;
-    let rows = (region.height / height) as i32;
-    let crop = [
-        cx.clamp(0, columns - 1) as f32 * width,
-        (size - 1 - cy).clamp(0, rows - 1) as f32 * height,
-        width,
-        height,
-    ];
-    draw.sprite_slice(
-        &region.name,
-        crop,
-        [tile.worldx(), tile.worldy()],
-        [width * region.scale, height * region.scale],
-        0.0,
-    );
+        // Block.region is the first variant, or the unsuffixed single tile.
+        let single = if variants > 0 { format!("{name}1") } else { name.to_owned() };
+        (regions.region(&single), 1)
+    }
+}
+
+// DrawList addresses a packed region by name and pixel crop. Store the split
+// geometry for this sheet; the live atlas still owns the texture and its UVs.
+#[derive(Debug)]
+pub(super) struct TileSheet {
+    name: String,
+    width: f32,
+    height: f32,
+    columns: i32,
+    rows: i32,
+    scale: f32,
+}
+
+impl TileSheet {
+    fn split(region: TextureRegion, actual_size: i32, scale: f32) -> Self {
+        let width = (region.width as i32 / actual_size) as f32;
+        let height = (region.height as i32 / actual_size) as f32;
+        Self {
+            name: region.name,
+            width,
+            height,
+            columns: (region.width / width) as i32,
+            rows: (region.height / height) as i32,
+            scale,
+        }
+    }
+
+    pub(super) fn draw(&self, size: i32, cx: i32, cy: i32, tile: &Tile, draw: &mut DrawList) {
+        let crop = [
+            cx.clamp(0, self.columns - 1) as f32 * self.width,
+            (size - 1 - cy).clamp(0, self.rows - 1) as f32 * self.height,
+            self.width,
+            self.height,
+        ];
+        draw.sprite_slice(
+            &self.name,
+            crop,
+            [tile.worldx(), tile.worldy()],
+            [self.width * self.scale, self.height * self.scale],
+            0.0,
+        );
+    }
 }

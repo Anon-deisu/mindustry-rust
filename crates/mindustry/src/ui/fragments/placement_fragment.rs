@@ -800,19 +800,19 @@ impl PlacementFragment {
                     _ => None,
                 };
             }
-            UiInput::Scroll { amount }
-                if self.command_view.is_none() && self.grid().contains(self.pointer[0], self.pointer[1]) =>
-            {
-                let content_height = (self
-                    .unlocked_by_category(self.categories.current(), context)
-                    .len()
-                    .div_ceil(4) as f32
-                    * 46.0
-                    + 10.0)
-                    * self.scale;
-                let scroll = &mut self.scroll_positions[self.categories.current() as usize];
-                *scroll = (*scroll + amount * 40.0 * self.scale)
-                    .clamp(0.0, (content_height - 194.0 * self.scale).max(0.0));
+            UiInput::Scroll { amount } if self.has_scroll_focus(input.pointer) => {
+                self.pointer = input.pointer;
+                let height = self.grid().height;
+                let category = self.categories.current();
+                let blocks = self.unlocked_by_category(category, context);
+                let content = (blocks.len().div_ceil(4) as f32 * 46.0 + 10.0) * self.scale;
+                let scroll = &mut self.scroll_positions[category as usize];
+                *scroll = (*scroll + amount * (height * 0.9 / 4.0))
+                    .clamp(0.0, (content - height).max(0.0));
+                // Scene.act updates hover when a different row moves under a stationary pointer.
+                self.menu_hover_block = blocks.into_iter().enumerate().find_map(|(index, id)| {
+                    self.block_bounds(index).contains(self.pointer[0], self.pointer[1]).then_some(id)
+                });
             }
             UiInput::PointerDown => self.pressed = self.hit(selected.as_ref(), context),
             UiInput::PointerUp => {

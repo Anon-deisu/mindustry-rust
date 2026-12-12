@@ -593,6 +593,9 @@ impl LogisticsRuntime {
             LogisticsBlock::Battery(config) => {
                 return Some(config.drawer.as_ref().unwrap().final_icons(block, regions));
             }
+            LogisticsBlock::PowerGenerator(config) => {
+                return Some(config.drawer.final_icons(block, regions));
+            }
             LogisticsBlock::SolarGenerator(config) => {
                 return Some(config.generator.drawer.final_icons(block, regions));
             }

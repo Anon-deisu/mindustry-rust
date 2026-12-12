@@ -39,6 +39,7 @@ pub struct MinimapWorld<'a> {
 /// Mutations used by synchronous simulation listeners. Native compound render
 /// callbacks implement this interface by briefly borrowing their one Renderer.
 pub trait MinimapMutation {
+    fn world_loaded(&mut self, context: &MinimapWorld<'_>) -> std::io::Result<()>;
     fn tile_pre_change(&mut self, world: &World, tile: &Tile);
     fn update_tile(&mut self, world: &World, tile: &Tile, is_game: bool);
     // TileChangeEvent runs after BlockRenderer has set the building's visibility.
@@ -56,6 +57,10 @@ pub trait MinimapMutation {
     fn update_all(&mut self, context: &MinimapWorld<'_>);
 }
 impl MinimapMutation for MinimapRenderer {
+    fn world_loaded(&mut self, context: &MinimapWorld<'_>) -> std::io::Result<()> {
+        MinimapRenderer::world_loaded(self, context);
+        Ok(())
+    }
     fn tile_pre_change(&mut self, world: &World, tile: &Tile) {
         MinimapRenderer::tile_pre_change(self, world, tile);
     }

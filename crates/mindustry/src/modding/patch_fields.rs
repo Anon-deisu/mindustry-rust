@@ -55,6 +55,7 @@ pub(crate) enum Field<'a> {
     OptionalColor(&'a mut Option<Color>),
     Block(&'a mut ContentRef),
     OptionalBlock(&'a mut Option<ContentRef>),
+    FloorBase(&'a mut Option<ContentRef>),
     Unit(&'a mut ContentRef),
     OptionalUnit(&'a mut Option<ContentRef>),
     RequiredContentRef(&'a mut ContentRef, ContentType),
@@ -352,7 +353,7 @@ impl<'a> Field<'a> {
         if let Self::Block(reference) = self {
             return Some(PatchTarget::Block((**reference).clone()));
         }
-        if let Self::OptionalBlock(Some(reference)) = self {
+        if let Self::OptionalBlock(Some(reference)) | Self::FloorBase(Some(reference)) = self {
             return Some(PatchTarget::Block(reference.clone()));
         }
         if let Self::Unit(reference) = self {
@@ -630,7 +631,7 @@ impl<'a> Field<'a> {
             Self::Colors(v) => Stored::Colors((**v).clone()),
             Self::OptionalColor(v) => Stored::OptionalColor(**v),
             Self::Block(v) => Stored::Block((**v).clone()),
-            Self::OptionalBlock(v) => Stored::OptionalBlock((**v).clone()),
+            Self::OptionalBlock(v) | Self::FloorBase(v) => Stored::OptionalBlock((**v).clone()),
             Self::Unit(v) => Stored::Unit((**v).clone()),
             Self::OptionalUnit(v) => Stored::OptionalUnit((**v).clone()),
             Self::RequiredContentRef(v, _) => Stored::ContentRef((**v).clone()),
@@ -734,7 +735,7 @@ impl<'a> Field<'a> {
             (Self::Colors(v), Stored::Colors(p)) => *v = p,
             (Self::OptionalColor(v), Stored::OptionalColor(p)) => *v = p,
             (Self::Block(v), Stored::Block(p)) => *v = p,
-            (Self::OptionalBlock(v), Stored::OptionalBlock(p)) => *v = p,
+            (Self::OptionalBlock(v) | Self::FloorBase(v), Stored::OptionalBlock(p)) => *v = p,
             (Self::Unit(v), Stored::Unit(p)) => *v = p,
             (Self::OptionalUnit(v), Stored::OptionalUnit(p)) => *v = p,
             (Self::RequiredContentRef(v, _), Stored::ContentRef(p)) => *v = p,
@@ -897,6 +898,10 @@ impl<'a> Field<'a> {
             Self::Block(v) => {
                 *v = registry.block_reference(content(value, ContentType::Block, registry)?);
             }
+            // ContentParser.init registers Block.class, not Floor.class.
+            // Existing bases are traversable by DataPatcher, but a direct
+            // readValue(Floor.class, ...) fails its exact class lookup.
+            Self::FloorBase(_) => return Err("No content type for class: Floor".into()),
             Self::OptionalBlock(v) => {
                 *v = if matches!(value, Jval::Null) {
                     None
@@ -1811,6 +1816,7 @@ pub(crate) fn parse_team(value: &Jval) -> Result<crate::TeamId, String> {
 pub(super) fn resource_ref(value: &Jval, kind: ContentType, registry: &ContentRegistry) -> Result<ContentRef, String> {
     let id = content(value, kind, registry)?;
     Ok(match kind {
+        ContentType::Block => registry.block_reference(id),
         ContentType::Item => registry.item_reference(id),
         ContentType::Liquid => registry.liquid_reference(id),
         ContentType::Status => registry.status_reference(id),
@@ -1819,6 +1825,7 @@ pub(super) fn resource_ref(value: &Jval, kind: ContentType, registry: &ContentRe
 }
 fn resource_value(reference: ContentRef) -> crate::ctype::ContentValue {
     match reference.key().content_type {
+        ContentType::Block => crate::ctype::ContentValue::Block(reference),
         ContentType::Item => crate::ctype::ContentValue::Item(reference),
         ContentType::Liquid => crate::ctype::ContentValue::Liquid(reference),
         ContentType::Status => crate::ctype::ContentValue::Status(reference),

@@ -31,6 +31,10 @@ impl LogisticsRuntime {
         };
         let mut definition = handle.borrow_mut();
         let drawer = match &mut *definition {
+            LogisticsBlock::Core(config) => {
+                config.load_regions(regions);
+                return;
+            }
             LogisticsBlock::PowerSource(config) => {
                 config.load_regions(world.blocks.resolve(reference), regions);
                 return;
@@ -40,6 +44,7 @@ impl LogisticsRuntime {
                 config.init();
                 config.drawer.as_mut().unwrap()
             }
+            LogisticsBlock::PowerGenerator(config) => &mut config.drawer,
             LogisticsBlock::SolarGenerator(config) => &mut config.generator.drawer,
             LogisticsBlock::ThermalGenerator(config) => &mut config.generator.drawer,
             LogisticsBlock::ConsumeGenerator(config) => &mut config.generator.drawer,
@@ -218,6 +223,12 @@ impl LogisticsRuntime {
                 let context = reactor_draw_context(world, building, *lod,
                     building.power.as_ref().unwrap().status, world.time, 0.0, 0.0);
                 config.drawer.as_ref().unwrap().draw_light(&context, regions, lights, lighting);
+            }
+            (LogisticsBlock::PowerGenerator(config), LogisticsState::PowerGenerator(state)) => {
+                crate::graphics::building_lights::draw_base_light(world, building, delta, lights, lighting);
+                let context = reactor_draw_context(world, building, *lod,
+                    state.warmup(building.enabled), world.time, 0.0, 0.0);
+                config.drawer.draw_light(&context, regions, lights, lighting);
             }
             (LogisticsBlock::SolarGenerator(config), LogisticsState::SolarGenerator(state)) => {
                 crate::graphics::building_lights::draw_base_light(world, building, delta, lights, lighting);
@@ -441,6 +452,13 @@ impl LogisticsRuntime {
                     building.power.as_ref().unwrap().status,
                     world.time,
                     &[],
+                );
+                true
+            }
+            (LogisticsBlock::PowerGenerator(config), LogisticsState::PowerGenerator(state)) => {
+                draw_generator(
+                    world, building, regions, draw, random, lod, &config.drawer,
+                    state.warmup(building.enabled), world.time, &[],
                 );
                 true
             }

@@ -235,15 +235,12 @@ impl ItemSelection {
                     }
                 }
             }
-            UiInput::Scroll { amount }
-                if self.pane().contains(self.pointer[0], self.pointer[1]) =>
-            {
-                self.scroll = (self.scroll + amount * 40.0 * self.scale).clamp(
-                    0.0,
-                    (ids.len().div_ceil(self.columns) as f32 * 40.0 * self.scale
-                        - self.pane().height)
-                        .max(0.0),
-                );
+            UiInput::Scroll { amount } if self.has_scroll_focus(self.pointer) => {
+                // ScrollPane.getMouseWheelY uses the viewport without the search row.
+                let height = self.pane().height;
+                let content = ids.len().div_ceil(self.columns) as f32 * 40.0 * self.scale;
+                self.scroll = (self.scroll + amount * (height * 0.9 / 4.0))
+                    .clamp(0.0, (content - height).max(0.0));
             }
             UiInput::Text(text) if self.search_focused => {
                 self.erase_search_selection();

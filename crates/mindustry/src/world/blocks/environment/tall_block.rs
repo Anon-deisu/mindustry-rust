@@ -11,6 +11,7 @@ use crate::{
 #[derive(Debug)]
 pub struct TallBlock {
     pub shadow_offset: f32,
+    pub(crate) variant_shadows: Option<Vec<String>>,
     pub layer: f32,
     pub shadow_layer: f32,
     pub rotation_rand: f32,
@@ -23,6 +24,7 @@ impl TallBlock {
         block.custom_shadow = true;
         Self {
             shadow_offset: -3.0,
+            variant_shadows: None,
             layer: Layer::POWER + 1.0,
             shadow_layer: Layer::POWER - 1.0,
             rotation_rand: 20.0,
@@ -39,7 +41,7 @@ impl TallBlock {
         draw.color = Color::new(0.0, 0.0, 0.0, self.shadow_alpha);
         sprite(
             draw,
-            &regions.region(&shadow_name(block, tile)),
+            &regions.region(&shadow_name(block, tile, self.variant_shadows.as_deref())),
             tile.worldx() + self.shadow_offset,
             tile.worldy() + self.shadow_offset,
             rotation,

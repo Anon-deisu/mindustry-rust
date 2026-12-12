@@ -82,6 +82,7 @@ pub enum LogisticsBlock {
     PowerVoid(crate::world::blocks::sandbox::PowerVoid),
     PowerDiode(PowerDiode),
     Battery(Battery),
+    PowerGenerator(crate::world::blocks::power::PowerGenerator),
     SolarGenerator(SolarGenerator),
     ThermalGenerator(ThermalGenerator),
     ConsumeGenerator(ConsumeGenerator),
@@ -133,6 +134,7 @@ pub(crate) enum LogisticsBlockKind {
     PowerVoid,
     PowerDiode,
     Battery,
+    PowerGenerator,
     SolarGenerator,
     ThermalGenerator,
     ConsumeGenerator,
@@ -227,6 +229,7 @@ pub enum LogisticsState {
     PowerVoid,
     PowerDiode,
     Battery,
+    PowerGenerator(GeneratorBuild),
     SolarGenerator(GeneratorBuild),
     ThermalGenerator(ThermalGeneratorBuild),
     ConsumeGenerator(ConsumeGeneratorBuild),
@@ -374,6 +377,7 @@ impl LogisticsBlock {
             Self::Battery(config) => {
                 if let Some(drawer) = &config.drawer { drawer.visit_block_refs(visitor); }
             }
+            Self::PowerGenerator(config) => config.drawer.visit_block_refs(visitor),
             Self::SolarGenerator(config) => config.generator.drawer.visit_block_refs(visitor),
             Self::ThermalGenerator(config) => config.generator.drawer.visit_block_refs(visitor),
             Self::ConsumeGenerator(config) => config.generator.drawer.visit_block_refs(visitor),
@@ -420,6 +424,7 @@ impl LogisticsBlock {
             Self::PowerVoid(..) => LogisticsBlockKind::PowerVoid,
             Self::PowerDiode(..) => LogisticsBlockKind::PowerDiode,
             Self::Battery(..) => LogisticsBlockKind::Battery,
+            Self::PowerGenerator(..) => LogisticsBlockKind::PowerGenerator,
             Self::SolarGenerator(..) => LogisticsBlockKind::SolarGenerator,
             Self::ThermalGenerator(..) => LogisticsBlockKind::ThermalGenerator,
             Self::ConsumeGenerator(..) => LogisticsBlockKind::ConsumeGenerator,
@@ -579,6 +584,7 @@ impl LogisticsBlock {
             Self::PowerVoid(config) => config.apply(block),
             Self::PowerDiode(config) => config.apply(block),
             Self::Battery(config) => config.apply(block),
+            Self::PowerGenerator(config) => config.apply(block),
             Self::SolarGenerator(config) => config.apply(block),
             Self::ThermalGenerator(config) => config.apply(block),
             Self::ConsumeGenerator(config) => config.apply(block),
@@ -644,6 +650,7 @@ impl LogisticsBlock {
             Self::BeamNode(_) => LogisticsState::BeamNode(crate::world::blocks::power::BeamNodeBuild::default()),
             Self::PowerDiode(_) => LogisticsState::PowerDiode,
             Self::Battery(_) => LogisticsState::Battery,
+            Self::PowerGenerator(_) => LogisticsState::PowerGenerator(GeneratorBuild::default()),
             Self::SolarGenerator(_) => LogisticsState::SolarGenerator(GeneratorBuild::default()),
             Self::ThermalGenerator(_) => {
                 LogisticsState::ThermalGenerator(ThermalGeneratorBuild::default())
@@ -1025,6 +1032,9 @@ impl World {
                 state.update(delta);
                 self.blocks.resolve_mut(&id).configurable = frame.state.rules.borrow().core_build_and_config;
             }
+            // GeneratorBuild inherits the empty Building.updateTile. Keep the
+            // productionEfficiency and generateTime read from the original state.
+            LogisticsBlockKind::PowerGenerator => {}
             LogisticsBlockKind::SolarGenerator => {
                 let enabled = b.enabled;
                 let config = definition.borrow();
@@ -1536,6 +1546,7 @@ impl LogisticsBlock {
         let generator = match self {
             Self::LandingPad(value) => { visit(&value.consume_liquid); None },
             Self::Battery(value) => { if let Some(drawer) = &value.drawer { drawer.visit_resource_refs(visit); } None },
+            Self::PowerGenerator(value) => Some(value),
             Self::SolarGenerator(value) => Some(&value.generator),
             Self::ThermalGenerator(value) => { for output in &value.output_liquid { visit(&output.liquid); } Some(&value.generator) },
             Self::ConsumeGenerator(value) => { for output in &value.output_liquid { visit(&output.liquid); } Some(&value.generator) },

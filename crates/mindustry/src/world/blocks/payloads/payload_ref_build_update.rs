@@ -443,10 +443,11 @@ fn update_owned_building_payload(
             payload.logistics.as_deref(),
             Some(
                 crate::world::blocks::distribution::runtime::LogisticsState::LiquidBlock
+                    | crate::world::blocks::distribution::runtime::LogisticsState::PowerGenerator(_)
                     | crate::world::blocks::distribution::runtime::LogisticsState::Storage { .. }
             )
         ) {
-            // LiquidBuild and StorageBuild inherit Building.updatePayload
+            // LiquidBuild, GeneratorBuild and StorageBuild inherit Building.updatePayload
             // and the empty updateTile; CoreBuild has its own state and update.
             use crate::world::consumers::{ConsumerContext, ConsumptionState};
             payload.build.update_time_scale(delta);
@@ -477,8 +478,10 @@ fn update_owned_building_payload(
                 payload,
             ))
         }
-    } else if world.resolve_block(&payload.build.block).legacy.is_some() {
-        // All four legacy classes inherit Building.updatePayload
+    } else if world.blocks.class(&payload.build.block) == crate::world::BlockClass::PowerBlock
+        || world.resolve_block(&payload.build.block).legacy.is_some()
+    {
+        // PowerBlock and all four legacy classes inherit Building.updatePayload
         // and the empty Building.updateTile without a local state.
         use crate::world::consumers::{ConsumerContext, ConsumptionState};
         payload.build.update_time_scale(delta);

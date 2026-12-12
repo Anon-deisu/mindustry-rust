@@ -88,6 +88,7 @@ pub(super) fn overrides(
     let generator = matches!(
         &*definition,
         LogisticsBlock::SolarGenerator(_)
+            | LogisticsBlock::PowerGenerator(_)
             | LogisticsBlock::ThermalGenerator(_)
             | LogisticsBlock::ConsumeGenerator(_)
             | LogisticsBlock::HeaterGenerator(_)
@@ -150,7 +151,7 @@ fn state<'a>(
 
 fn generator(state: &LogisticsState) -> &GeneratorBuild {
     match state {
-        LogisticsState::SolarGenerator(state) => state,
+        LogisticsState::PowerGenerator(state) | LogisticsState::SolarGenerator(state) => state,
         LogisticsState::ThermalGenerator(state) => &state.generator,
         LogisticsState::ConsumeGenerator(state) => &state.generator,
         LogisticsState::HeaterGenerator(state) => &state.consumer.generator,

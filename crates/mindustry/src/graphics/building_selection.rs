@@ -12,14 +12,28 @@ use crate::{
         BuildingRef,
         blocks::{
             distribution::runtime::{LogisticsBlock, LogisticsState},
+            production::runtime::ProductionState,
             units::cargo_runtime::{CargoDefinition, CargoState},
         },
     },
 };
 
-/// The three original selection-icon overrides share the ordinary Block base:
-/// its drawOverlay is empty, and none has inactiveUnitFactory status. Resolve
-/// their actual subclass state through the same original Building reference.
+/// BuildingComp.drawItemSelection uses fullIcon's aspect ratio at iconSmall / 4.
+fn item_selection(
+    world: &World, building: &crate::world::Building, item: Option<&crate::ctype::ContentRef>,
+    draw: &mut DrawList,
+) {
+    let Some(item) = item else { return; };
+    let region = world.items.resolve(item).full_icon.as_ref().unwrap();
+    let half = world.resolve_block(&building.block).size as f32 * crate::world::TILE_SIZE / 2.0;
+    let (x, y) = (building.x - half, building.y + half);
+    let height = 24.0 / 4.0;
+    let width = height * region.width / region.height;
+    draw.mix = crate::arc::graphics::Color::DARK_GRAY;
+    draw.sprite(&region.name, x, y - 1.0, width, height, 0.0);
+    draw.reset();
+    draw.sprite(&region.name, x, y, width, height, 0.0);
+}
 pub fn draw_item_select(
     world: &World,
     units: &UnitWorld,
@@ -44,6 +58,16 @@ pub fn draw_item_select(
             return true;
         }
     }
+    if let Some(state) = world.production.states.get(&building.id) {
+        let item = match state {
+            ProductionState::Drill { dominant_item, .. }
+            | ProductionState::BurstDrill { dominant_item, .. } => dominant_item,
+            ProductionState::BeamDrill(state) => &state.facing.last_item,
+            _ => return false,
+        };
+        item_selection(world, building, item.as_ref(), draw);
+        return true;
+    }
     if let Some(definition) = world.logistics.definitions.get(&object_id) {
         let config = definition.borrow();
         if let Some(config) = config.power_node() {
@@ -53,6 +77,8 @@ pub fn draw_item_select(
         if matches!(
             &*config,
             LogisticsBlock::ItemSource(_) | LogisticsBlock::LiquidSource(_)
+            | LogisticsBlock::Unloader(_) | LogisticsBlock::DirectionalUnloader(_)
+            | LogisticsBlock::Sorter(_) | LogisticsBlock::DuctRouter(_) | LogisticsBlock::StackRouter(_)
         ) {
             let state = world
                 .logistics
@@ -72,7 +98,12 @@ pub fn draw_item_select(
                 LogisticsState::LiquidSource(state) => {
                     state.draw_item_selection(world, building, draw);
                 }
-                _ => unreachable!("Source block retains its original subclass state"),
+                LogisticsState::Unloader(state) => item_selection(world, building, state.sort_item.as_ref(), draw),
+                LogisticsState::DirectionalUnloader(state) => item_selection(world, building, state.unload_item.as_ref(), draw),
+                LogisticsState::Sorter(state) => item_selection(world, building, state.sort_item.as_ref(), draw),
+                LogisticsState::DuctRouter(state) => item_selection(world, building, state.sort_item.as_ref(), draw),
+                LogisticsState::StackRouter(state) => item_selection(world, building, state.router.sort_item.as_ref(), draw),
+                _ => unreachable!(),
             }
             return true;
         }
@@ -92,7 +123,8 @@ pub fn draw_item_select(
     false
 }
 
-pub fn draw_power_configure(
+/// OverlayRenderer.drawTop uses the configured building, not the hovered tile.
+pub fn draw_configure(
     world: &World,
     units: &UnitWorld,
     reference: &BuildingRef,
@@ -103,6 +135,15 @@ pub fn draw_power_configure(
         let config = definition.borrow();
         if let Some(config) = config.power_node() {
             config.draw_configure(world, building, draw);
+            return true;
+        }
+        if matches!(&*config, LogisticsBlock::LiquidSource(_)) {
+            // LiquidSourceBuild inherits BuildingComp.drawConfigure (Lines.square).
+            let radius = world.resolve_block(&building.block).size as f32 * crate::world::TILE_SIZE / 2.0 + 1.0;
+            draw.color = super::Pal::ACCENT;
+            draw.stroke = 1.0;
+            super::drawf::axis_square(draw, building.x, building.y, radius);
+            draw.reset();
             return true;
         }
     }

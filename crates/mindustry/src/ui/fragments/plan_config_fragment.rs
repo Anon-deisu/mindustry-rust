@@ -339,6 +339,10 @@ impl PlanConfigFragment {
         self.has_mouse(point)
     }
 
+    pub fn sync_pointer(&mut self, point: [f32; 2]) {
+        self.pointer = point;
+    }
+
     pub fn has_scroll_focus(&self, point: [f32; 2]) -> bool {
         self.visible
             && self.scale_x != 0.0

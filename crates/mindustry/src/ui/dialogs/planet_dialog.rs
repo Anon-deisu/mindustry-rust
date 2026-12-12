@@ -11,9 +11,9 @@ use crate::{
     },
     content::Planets,
     ctype::{ContentRef, ContentType, ContentValue},
-    game::Saves,
+    game::{Saves, SectorInfo, SectorStatMap},
     graphics::{
-        draw::{DrawList, FontKind, align},
+        draw::{DrawList, FontKind, TextureRegion, align},
         g3d::{PlanetParams, PlanetRenderer, PlanetScene},
     },
     maps::generators::{
@@ -70,6 +70,7 @@ enum Hit {
     Rules,
     Expand,
     Search,
+    SectorList,
     Sector(SectorId),
     Play,
     Stats,
@@ -93,9 +94,17 @@ enum SelectionLine {
     Text(String),
     Requirement(crate::game::Objective),
 }
+// showStats constructs the labels when the dialog opens; only their geometry changes on resize.
+struct StatsTable {
+    title: &'static str,
+    routes: Vec<String>,
+    entries: Vec<(TextureRegion, String)>,
+    columns: usize,
+}
 enum StatsRow {
-    Text { top: f32, width: f32, text: String },
+    Text { top: f32, inset: f32, width: f32, text: String },
     Resources { top: f32 },
+    Item { table: usize, index: usize, x: f32, label_x: f32, center: f32, scale: f32 },
 }
 
 struct StatsLayout {
@@ -195,7 +204,7 @@ pub struct PlanetDialog {
     text_commands: Vec<TextFieldCommand>,
     icon_select: bool,
     confirm_abandon: bool,
-    search_focus: bool,
+    search: TextField,
     viewport: [f32; 2],
     scale: f32,
     pointer: [f32; 2],
@@ -204,6 +213,7 @@ pub struct PlanetDialog {
     moved: bool,
     list_scroll: f32,
     stats_scroll: f32,
+    stats_tables: Vec<StatsTable>,
     icon_scroll: f32,
     seconds: f32,
     preset_show: f32,
@@ -240,7 +250,7 @@ impl Default for PlanetDialog {
             text_commands: Vec::new(),
             icon_select: false,
             confirm_abandon: false,
-            search_focus: false,
+            search: TextField::default(),
             viewport: [0.0; 2],
             scale: 1.0,
             pointer: [0.0; 2],
@@ -249,6 +259,7 @@ impl Default for PlanetDialog {
             moved: false,
             list_scroll: 0.0,
             stats_scroll: 0.0,
+            stats_tables: Vec::new(),
             icon_scroll: 0.0,
             seconds: 0.0,
             preset_show: 0.0,
@@ -260,14 +271,18 @@ impl Default for PlanetDialog {
     }
 }
 impl PlanetDialog {
+    fn reset_search(&mut self) {
+        self.search = TextField::default();
+        self.search_text.clear();
+        self.list_scroll = 0.0;
+    }
+
     /// ResearchDialog.hidden rebuilds the planet UI without changing the selected sector.
     pub fn setup(&mut self) {
-        self.search_text.clear();
-        self.search_focus = false;
+        self.reset_search();
         self.zoom = 1.0;
         self.state.zoom = 1.0;
         self.state.ui_alpha = 1.0;
-        self.list_scroll = 0.0;
     }
     pub fn projection_icon_names() -> &'static [&'static str] {
         PROJECTION_ICONS
@@ -314,7 +329,9 @@ impl PlanetDialog {
         self.pointer
     }
     pub fn set_hovered(&mut self, sector: Option<SectorId>) {
-        self.hovered = sector;
+        // PlanetDialog only picks through the planet view while it is the active dialog.
+        self.hovered = sector.filter(|_| self.stats_sector.is_none() && !self.icon_select
+            && self.rename.is_none() && !self.campaign_choice);
     }
     /// Newly announced sectors are returned for the owner to persist `info.shown` immediately.
     pub fn show(
@@ -354,8 +371,8 @@ impl PlanetDialog {
         self.zoom = 1.0;
         self.state.zoom = 1.0;
         self.state.ui_alpha = 1.0;
-        self.search_text.clear();
-        self.stats_sector = None;
+        self.reset_search();
+        self.close_stats();
         self.rename = None;
         self.icon_select = false;
         self.preset_show = 0.0;
@@ -403,6 +420,7 @@ impl PlanetDialog {
         Ok(announced)
     }
     pub fn show_select(&mut self, launch: SectorId, view: &CampaignView<'_>) {
+        self.reset_search();
         self.shown = true;
         self.mode = PlanetMode::Select;
         self.state.planet = launch.planet;
@@ -594,14 +612,13 @@ impl PlanetDialog {
             return;
         }
         self.state.planet = sector.planet;
+        let planet = &view.planets.all[sector.planet as usize];
         self.state.cam_pos = sector.tile.v;
         self.state
             .cam_pos
-            .rotate(
-                Vec3::Y,
-                -view.planets.all[sector.planet as usize].rotation(self.seconds),
-            )
+            .rotate(Vec3::Y, -planet.rotation(self.seconds))
             .set_length(4.0);
+        self.zoom = self.zoom.clamp(planet.min_zoom, planet.max_zoom);
     }
     fn view_planet(&mut self, planet: ContentId, view: &CampaignView<'_>) {
         self.state.planet = planet;
@@ -610,7 +627,7 @@ impl PlanetDialog {
         self.new_presets.clear();
         let p = &view.planets.all[planet as usize];
         self.zoom = self.zoom.clamp(p.min_zoom, p.max_zoom);
-        self.search_text.clear();
+        // viewPlanet rebuilds the list with searchText, unlike setup().
         self.list_scroll = 0.0;
     }
     pub fn update(
@@ -923,7 +940,7 @@ impl PlanetDialog {
                             selected.tile.v,
                             Color {
                                 a: self.state.ui_alpha,
-                                ..rgba(0x888888ff)
+                                ..Color::GRAY
                             },
                             Color {
                                 a: self.state.ui_alpha,
@@ -1031,10 +1048,13 @@ impl PlanetDialog {
                 if !plane.front_facing(&scene.camera) {
                     continue;
                 }
-                let color = Color {
-                    a: self.state.ui_alpha,
-                    ..if attacked { rgba(0xffd37fff) } else { WHITE }
-                };
+                let mut color = if attacked { rgba(0xffd37fff) } else { WHITE };
+                if self.hovered == Some(sector.key) {
+                    use crate::graphics::pal::Pal;
+                    color = if attacked { Pal::REMOVE } else { WHITE };
+                    color.lerp(Pal::ACCENT, crate::arc::math::Mathf::absin(view.logic.time.time, 5.0, 1.0));
+                }
+                color.a = self.state.ui_alpha;
                 scene.add_projection(
                     &icon.name,
                     plane.quad(0.0, 0.0, 16.0, 16.0 * icon.height / icon.width),
@@ -1050,12 +1070,15 @@ impl PlanetDialog {
         view: &CampaignView<'_>,
         content_icons: &crate::ui::fonts::ContentIcons,
     ) {
+        let planet = &view.planets.all[self.state.planet as usize];
+        if !planet.has_grid() {
+            return;
+        }
         if let Some(key) = self.hovered {
             let sector = &*view.sector(key);
-            let p = scene.project_sector(&view.planets.all[key.planet as usize], sector);
-            let planet = &view.planets.all[key.planet as usize];
+            let p = scene.project_sector(planet, sector);
             let text = if self.can_select(sector, view) {
-                format!("[accent][[ [white]{} [accent] ]", self.name(key, view))
+                format!("[accent][[ [white]{}[accent] ]", self.name(key, view))
             } else {
                 let mut text = String::new();
                 if !(sector.preset.is_none() && !planet.allow_launch_to_numbered) {
@@ -1084,7 +1107,8 @@ impl PlanetDialog {
                 }
                 text
             };
-            list.color = WHITE;
+            let color = list.color;
+            list.color = Color { a: self.state.ui_alpha, ..WHITE };
             list.text(
                 text,
                 [p[0], p[1]],
@@ -1093,6 +1117,7 @@ impl PlanetDialog {
                 align::CENTER,
                 FontKind::Outline,
             );
+            list.color = color;
         }
     }
     fn footer(&self, right: bool) -> Bounds {
@@ -1123,6 +1148,11 @@ impl PlanetDialog {
             .map(|planet| planet.id())
             .collect()
     }
+    fn has_sector_list(&self, view: &CampaignView<'_>) -> bool {
+        self.mode != PlanetMode::PlanetLaunch
+            && view.planets.all[self.state.planet as usize].sectors.iter()
+                .any(|sector| sector.borrow().has_base(&view.logic.state))
+    }
     fn list_bounds(&self) -> Bounds {
         Bounds::new(
             self.viewport[0] - 290.0 * self.scale,
@@ -1140,26 +1170,20 @@ impl PlanetDialog {
         )
     }
     fn sectors<'a>(&self, view: &'a CampaignView<'_>, saves: &Saves) -> Vec<std::cell::Ref<'a, Sector>> {
+        let query = self.search_text.to_lowercase();
         let mut all: Vec<_> = view.planets.all[self.state.planet as usize]
             .sectors
             .iter().map(crate::type_::SectorRef::borrow)
             .filter(|sector| {
                 sector.has_base(&view.logic.state)
-                    && self
-                        .name(sector.key, view)
-                        .to_lowercase()
-                        .contains(&self.search_text.to_lowercase())
+                    && (query.is_empty() || self.name(sector.key, view).to_lowercase().contains(&query))
             })
             .collect();
         all.sort_by_key(|sector| {
+            let played = saves.slot(sector.save.unwrap()).meta.as_ref().unwrap().time_played;
             (
                 !sector.is_attacked(&view.logic.state, view.logic.network_client),
-                -saves
-                    .slot(sector.save.unwrap())
-                    .meta
-                    .as_ref()
-                    .unwrap()
-                    .time_played,
+                (played as i32).wrapping_neg(),
             )
         });
         all
@@ -1173,6 +1197,9 @@ impl PlanetDialog {
             p.width - 6.0 * self.scale,
             60.0 * self.scale,
         )
+    }
+    fn list_scroll_max(&self, count: usize) -> f32 {
+        ((54.0 + count as f32 * 64.0) * self.scale - self.list_bounds().height).max(0.0)
     }
     fn panel(&self, view: &CampaignView<'_>) -> Bounds {
         let sector = &*view.sector(self.selected.unwrap());
@@ -1279,9 +1306,13 @@ impl PlanetDialog {
             120.0 * s, 54.0 * s)
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
-        self.rename.as_ref().and_then(|(_, field)| field.focused().then(|| field.instance_id()))
+        if let Some((_, field)) = &self.rename {
+            return field.focused().then(|| field.instance_id());
+        }
+        self.search.focused().then(|| self.search.instance_id())
     }
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        self.search.cancel_native_repeat(field_id);
         if let Some((_, field)) = &mut self.rename {
             field.cancel_native_repeat(field_id);
         }
@@ -1441,27 +1472,22 @@ impl PlanetDialog {
                 return Some(Hit::Rules);
             }
         }
-        let planet = &view.planets.all[self.state.planet as usize];
-        if self.mode != PlanetMode::PlanetLaunch
-            && planet
-                .sectors
-                .iter().map(crate::type_::SectorRef::borrow)
-                .any(|sector| sector.has_base(&view.logic.state))
-        {
+        if self.has_sector_list(view) {
             if self.list_button().contains(x, y) {
                 return Some(Hit::Expand);
             }
             if self.sectors_shown && self.list_bounds().contains(x, y) {
-                let p = self.list_bounds();
-                if y > p.y + p.height - 50.0 * self.scale {
+                if self.search.bounds.contains(x, y) {
                     return Some(Hit::Search);
                 }
-                return self
+                let row = self
                     .sectors(view, saves)
                     .iter()
                     .enumerate()
                     .find(|(i, _)| self.sector_row(*i).contains(x, y))
                     .map(|(_, sector)| Hit::Sector(sector.key));
+                // The results table is touchable even when no sector matches.
+                return Some(row.unwrap_or(Hit::SectorList));
             }
         }
         if let Some(key) = self.selected {
@@ -1528,11 +1554,30 @@ impl PlanetDialog {
         };
         Some((from, core))
     }
+    fn release_search(&mut self, metrics: &impl TextMetrics) {
+        if self.search.focused() {
+            self.search.text_input(&TextFieldInput::ImeCancel, metrics);
+            self.search.set_focused(false);
+        }
+    }
+    fn input_search(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> bool {
+        let response = self.search.input(event, metrics);
+        self.text_commands.extend(response.commands.into_iter().filter_map(|command| match command {
+            TextFieldCommand::Typed(_) => None,
+            TextFieldCommand::TraverseFocus { .. } => Some(TextFieldCommand::OnscreenKeyboard(false)),
+            command => Some(command),
+        }));
+        if response.changed {
+            self.search_text = self.search.text().unwrap();
+            self.list_scroll = 0.0;
+        }
+        response.handled
+    }
     /// PlanetMap only acts when this dialog, not a child or search field,
     /// is the original scene keyboard target.
     pub fn close_from_binding(&mut self) -> (bool, Option<PlanetCommand>) {
         if self.campaign_choice || self.confirm_abandon || self.rename.is_some()
-            || self.icon_select || self.stats_sector.is_some() || self.search_focus
+            || self.icon_select || self.stats_sector.is_some() || self.search.focused()
         {
             return (false, None);
         }
@@ -1578,6 +1623,17 @@ impl PlanetDialog {
                 return None;
             }
         }
+        // PlanetDialog's key listener only acts when the dialog itself owns
+        // keyboard focus. A press outside the field is routed to its own actor.
+        if self.search.focused() && !matches!(&event, UiInput::PointerDown) {
+            if let UiInput::PointerMoved { x, y } = &event {
+                self.pointer = [*x, *y];
+            }
+            if matches!(&event, UiInput::KeyEscape) || self.input_search(&event, metrics) {
+                self.pressed = None;
+                return None;
+            }
+        }
         match event {
             UiInput::PointerMoved { x, y } => {
                 let dx = x - self.pointer[0];
@@ -1606,7 +1662,13 @@ impl PlanetDialog {
                     && !self.icon_select
                     && self.new_presets.len() <= 1;
                 self.moved = false;
-                self.search_focus = matches!(self.pressed, Some(Hit::Search));
+                if self.pressed == Some(Hit::Search) {
+                    let [x, y] = self.pointer;
+                    self.search.input(&UiInput::PointerMoved { x, y }, metrics);
+                    self.input_search(&UiInput::PointerDown, metrics);
+                } else {
+                    self.release_search(metrics);
+                }
             }
             UiInput::PointerUp => {
                 self.dragging = false;
@@ -1617,14 +1679,14 @@ impl PlanetDialog {
                             if self.icon_select {
                                 self.icon_select = false;
                             } else if self.stats_sector.is_some() {
-                                self.stats_sector = None;
+                                self.close_stats();
                             } else {
                                 self.shown = false;
                                 return Some(PlanetCommand::Closed);
                             }
                         }
                         Some(Hit::Research) => return Some(PlanetCommand::Research),
-                        Some(Hit::Planet(id)) => {
+                        Some(Hit::Planet(id)) if id != self.state.planet => {
                             self.view_planet(id, view);
                             return Some(PlanetCommand::RememberPlanet(id));
                         }
@@ -1638,7 +1700,9 @@ impl PlanetDialog {
                         }
                         Some(Hit::Play) => return self.play_selected(view),
                         Some(Hit::Stats) => {
-                            self.stats_sector = self.selected;
+                            let key = self.selected.unwrap();
+                            self.stats_tables = self.item_tables(&view.sector(key), view, content_icons);
+                            self.stats_sector = Some(key);
                             self.stats_scroll = 0.0;
                         }
                         Some(Hit::Rename) => {
@@ -1671,7 +1735,8 @@ impl PlanetDialog {
                         Some(Hit::Abandon) => self.confirm_abandon = true,
                         Some(Hit::ConfirmAbandon) => {
                             self.confirm_abandon = false;
-                            let sector = self.stats_sector.take().unwrap();
+                            let sector = self.stats_sector.unwrap();
+                            self.close_stats();
                             return Some(PlanetCommand::AbandonSector(sector));
                         }
                         Some(Hit::Cancel) => {
@@ -1737,7 +1802,7 @@ impl PlanetDialog {
                 } else if self.icon_select {
                     self.icon_select = false;
                 } else if self.stats_sector.is_some() {
-                    self.stats_sector = None;
+                    self.close_stats();
                 } else if self.new_presets.len() > 1 {
                     self.new_presets.truncate(1);
                 } else if self.selected.is_some() {
@@ -1745,26 +1810,6 @@ impl PlanetDialog {
                 } else {
                     self.shown = false;
                     return Some(PlanetCommand::Closed);
-                }
-            }
-            UiInput::KeyEnter => {
-                if self.search_focus {
-                    if let Some(sector) = self.sectors(view, saves).first() {
-                        self.selected = Some(sector.key);
-                        self.look_at(sector, view);
-                    }
-                }
-            }
-            UiInput::Text(text) => {
-                if self.search_focus {
-                    self.search_text.push_str(&text);
-                    self.list_scroll = 0.0;
-                }
-            }
-            UiInput::KeyBackspace => {
-                if self.search_focus {
-                    self.search_text.pop();
-                    self.list_scroll = 0.0;
                 }
             }
             UiInput::Scroll { amount } => {
@@ -1779,15 +1824,14 @@ impl PlanetDialog {
                     let layout = self.stats_layout(&view.sector(key), view, saves, metrics, content_icons);
                     self.stats_scroll = (self.stats_scroll + amount * 32.0 * self.scale)
                         .clamp(0.0, layout.max_scroll);
-                } else if self.sectors_shown
+                } else if self.sectors_shown && self.has_sector_list(view)
                     && self
                         .list_bounds()
                         .contains(self.pointer[0], self.pointer[1])
                 {
-                    let h = self.sectors(view, saves).len() as f32 * 64.0 * self.scale
-                        + 54.0 * self.scale;
+                    let max = self.list_scroll_max(self.sectors(view, saves).len());
                     self.list_scroll = (self.list_scroll + amount * 32.0 * self.scale)
-                        .clamp(0.0, (h - self.list_bounds().height).max(0.0));
+                        .clamp(0.0, max);
                 } else {
                     let planet = &view.planets.all[self.state.planet as usize];
                     self.zoom = (self.zoom + amount / 10.0).clamp(planet.min_zoom, planet.max_zoom);
@@ -1866,12 +1910,7 @@ impl PlanetDialog {
             }
         }
         let planet = &view.planets.all[self.state.planet as usize];
-        if self.mode != PlanetMode::PlanetLaunch
-            && planet
-                .sectors
-                .iter().map(crate::type_::SectorRef::borrow)
-                .any(|sector| sector.has_base(&view.logic.state))
-        {
+        if self.has_sector_list(view) {
             let attacked = planet
                 .sectors
                 .iter().map(crate::type_::SectorRef::borrow)
@@ -1890,9 +1929,35 @@ impl PlanetDialog {
             self.button(list, self.list_button(), &title, styles, self.sectors_shown);
             if self.sectors_shown {
                 let p = self.list_bounds();
+                let sectors = self.sectors(view, saves);
+                self.list_scroll = self.list_scroll.min(self.list_scroll_max(sectors.len()));
                 styles.drawables["black8"].draw(list, p, self.scale, 1.0);
                 list.push_clip(p.rect());
-                for (i, sector) in self.sectors(view, saves).iter().enumerate() {
+                // The search field and its results share the same ScrollPane.
+                let glyph = icon_code("zoom").unwrap();
+                let image_size = atlas.glyph_min_size(glyph, FontKind::Icon);
+                let left = p.x + 12.0 * self.scale;
+                let top = p.y + p.height + self.list_scroll;
+                let field_x = left + image_size + 4.0 * self.scale;
+                list.color = WHITE;
+                crate::ui::icon_draw::centered(
+                    list, glyph, [left + image_size / 2.0, top - 25.0 * self.scale],
+                );
+                self.search.style = TextFieldStyle::from_style(styles.get("defaultField"), atlas, self.scale);
+                self.search.scale = self.scale;
+                self.search.set_bounds(Bounds::new(
+                    field_x, top - 50.0 * self.scale, p.x + p.width - field_x, 50.0 * self.scale,
+                ), metrics);
+                self.search.draw(list, metrics, 1.0);
+                if sectors.is_empty() {
+                    list.color = WHITE;
+                    list.text(
+                        view.bundle.resolve("@none.found"),
+                        [p.x + p.width / 2.0, top - 74.0 * self.scale],
+                        self.scale, 0.0, align::CENTER, FontKind::Default,
+                    );
+                }
+                for (i, sector) in sectors.iter().enumerate() {
                     let text = if sector.is_attacked(&view.logic.state, view.logic.network_client) {
                         format!(
                             "{} {}\n[accent]{}",
@@ -1911,29 +1976,10 @@ impl PlanetDialog {
                         self.selected == Some(sector.key),
                     );
                 }
-                list.color = rgba(0x000000ff);
-                list.rect(
-                    p.x,
-                    p.y + p.height - 50.0 * self.scale,
-                    p.width,
-                    50.0 * self.scale,
-                );
-                list.color = WHITE;
-                let glyph = icon_code("zoom").unwrap();
-                let image_size = atlas.glyph_min_size(glyph, FontKind::Icon);
-                let image_left = p.x + 12.0 * self.scale;
-                let center_y = p.y + p.height - 25.0 * self.scale;
-                crate::ui::icon_draw::centered(list, glyph, [image_left + image_size / 2.0, center_y]);
-                list.text(
-                    &self.search_text,
-                    [image_left + image_size + 4.0 * self.scale, center_y],
-                    self.scale,
-                    0.0,
-                    align::LEFT,
-                    FontKind::Default,
-                );
                 list.pop_clip();
             }
+        } else {
+            self.release_search(metrics);
         }
         if let Some(key) = self.selected {
             let sector = &*view.sector(key);
@@ -2249,6 +2295,88 @@ impl PlanetDialog {
             );
         }
     }
+    fn close_stats(&mut self) {
+        self.stats_sector = None;
+        self.stats_tables.clear();
+    }
+
+    fn item_tables(
+        &self,
+        sector: &Sector,
+        view: &CampaignView<'_>,
+        content_icons: &dyn ContentIconSource,
+    ) -> Vec<StatsTable> {
+        let state = &view.logic.state;
+        let items = &view.logic.world.items;
+        let info = sector.info.borrow();
+        let has_base = sector.has_base(state);
+        let route = |other: &Sector| {
+            let info = other.info.borrow();
+            let icon = if let Some(content) = &info.content_icon {
+                content_icons.unicode_str(&view.content(content).name)
+            } else if let Some(name) = &info.icon {
+                icon_code(name).unwrap().to_string()
+            } else {
+                String::new()
+            };
+            let mut label = format!("{} ", icon_code("rightOpen").unwrap());
+            if !icon.is_empty() {
+                label.push_str(&icon);
+                label.push(' ');
+            }
+            label.push_str(&self.name(other.key, view));
+            label
+        };
+        let mut tables = Vec::new();
+        // displayItems walks the active content list, not saved map keys or derived import rates.
+        let rates = |title: &'static str, stats: &SectorStatMap| {
+            let stats = stats.borrow();
+            let mut entries = Vec::new();
+            for item in items {
+                let Some(stat) = stats.get(&item.reference()) else { continue };
+                let rate = (stat.borrow().mean * 60.0) as i32;
+                if rate > 1 {
+                    let amount = crate::ui::format::format_amount(rate as i64, view.bundle);
+                    entries.push((item.ui_icon.clone().unwrap(),
+                        format!("{amount} {}", view.bundle.resolve("@unit.perminute"))));
+                }
+            }
+            (!entries.is_empty()).then(|| StatsTable { title, routes: Vec::new(), entries, columns: 3 })
+        };
+        if let Some(table) = rates("@sectors.production", &info.production) {
+            tables.push(table);
+        }
+        if let Some(mut table) = rates("@sectors.export", &info.export) {
+            if let Some(key) = info.destination {
+                let destination = view.sector(key);
+                if destination.has_base(state) {
+                    table.routes.push(route(&destination));
+                }
+            }
+            tables.push(table);
+        }
+        if has_base {
+            if let Some(mut table) = rates("@sectors.import", &info.imports) {
+                let planet = &view.planets.all[sector.planet as usize];
+                for source in SectorInfo::import_sources(&sector.info, planet, &view.planets.all, state) {
+                    table.routes.push(route(&source));
+                }
+                tables.push(table);
+            }
+            // Sector.items uses the rules' default team core in the active sector.
+            let stored = super::launch_loadout_dialog::launch_items(view.logic, sector);
+            if stored.total > 0 {
+                let mut entries = Vec::new();
+                stored.each(items, |item, amount| {
+                    entries.push((items.resolve(&item).ui_icon.clone().unwrap(),
+                        crate::ui::format::format_amount(amount.max(0) as i64, view.bundle)));
+                });
+                tables.push(StatsTable { title: "@sectors.stored", routes: Vec::new(), entries, columns: 4 });
+            }
+        }
+        tables
+    }
+
     fn stats_layout(
         &self,
         sector: &Sector,
@@ -2306,41 +2434,7 @@ impl PlanetDialog {
                 ));
                 lines.len() - 1
             });
-        for (title, stats) in [
-            ("@sectors.production", &info.production),
-            ("@sectors.export", &info.export),
-            ("@sectors.import", &info.imports),
-        ] {
-            let stats = stats.borrow();
-            if stats.values().any(|stat| (stat.borrow().mean * 60.0) as i32 > 1) {
-                lines.push(view.bundle.resolve(title).into());
-                let mut items: Vec<_> = stats.keys().cloned().collect();
-                items.sort_by_key(|item| view.logic.world.items.resolve(item).id());
-                for item in items {
-                    let rate = (stats[&item].borrow().mean * 60.0) as i32;
-                    if rate > 1 {
-                        lines.push(format!(
-                            "  {} [lightgray]{} {}",
-                            view.logic.world.items.resolve(&item).localized_name,
-                            crate::ui::format::format_amount(rate as i64, view.bundle),
-                            view.bundle.resolve("@unit.perminute")
-                        ));
-                    }
-                }
-            }
-        }
         drop(info);
-        let items = view.sector_items(sector);
-        if items.total > 0 {
-            lines.push(view.bundle.resolve("@sectors.stored").into());
-            items.each(&view.logic.world.items, |item, amount| {
-                lines.push(format!(
-                    "  {} [lightgray]{}",
-                    view.logic.world.items.resolve(&item).localized_name,
-                    crate::ui::format::format_amount(amount.max(0) as i64, view.bundle)
-                ));
-            });
-        }
         // Use the same label widths, font and scale for wheel limits and drawing.
         let p = self.popup();
         let mut top = 16.0 * self.scale;
@@ -2352,13 +2446,51 @@ impl PlanetDialog {
                 p.width - 20.0 * self.scale
             };
             let height = metrics.wrapped_height(&text, FontKind::Default, self.scale, width);
-            rows.push(StatsRow::Text { top, width, text });
+            rows.push(StatsRow::Text { top, inset: 10.0 * self.scale, width, text });
             let padding = if lockdown == Some(index) { 10.0 } else { 5.0 };
             top += height + padding * self.scale;
             if resource_heading == Some(index) {
                 rows.push(StatsRow::Resources { top });
                 top += (24.0 + 5.0) * self.scale;
             }
+        }
+        let s = self.scale;
+        for (table, section) in self.stats_tables.iter().enumerate() {
+            let title = view.bundle.resolve(section.title);
+            for (line, text) in std::iter::once(title).chain(section.routes.iter().map(String::as_str)).enumerate() {
+                let inset = if line == 0 { 10.0 * s } else { 20.0 * s };
+                let width = p.width - inset - 10.0 * s;
+                rows.push(StatsRow::Text { top, inset, width, text: text.to_owned() });
+                top += metrics.wrapped_height(text, FontKind::Default, s, width) + 5.0 * s;
+            }
+            // Arc's inner table gives each icon/label pair shared column widths.
+            let mut widths = vec![(0.0_f32, 0.0_f32); section.columns];
+            let gap = if section.columns == 3 { 3.0 * s } else { 0.0 };
+            for (i, (icon, label)) in section.entries.iter().enumerate() {
+                let (image, text) = &mut widths[i % section.columns];
+                *image = (*image).max(icon.width * s + 3.0 * s);
+                *text = (*text).max(metrics.width(label, FontKind::Default, s) + gap);
+            }
+            let width: f32 = widths.iter().map(|(image, text)| image + text).sum();
+            let fit = ((p.width - 30.0 * s) / width).min(1.0);
+            let scale = s * fit;
+            for (r, row) in section.entries.chunks(section.columns).enumerate() {
+                let height = row.iter().map(|(icon, _)| icon.height * scale)
+                    .fold(metrics.line_height(FontKind::Default, scale), f32::max);
+                let mut left = 20.0 * s;
+                for col in 0..row.len() {
+                    let (image, text) = widths[col];
+                    let x = left + (image * fit - 3.0 * scale) / 2.0;
+                    let label_x = left + image * fit;
+                    rows.push(StatsRow::Item {
+                        table, index: r * section.columns + col, x, label_x,
+                        center: top + height / 2.0, scale,
+                    });
+                    left = label_x + text * fit;
+                }
+                top += height;
+            }
+            top += 5.0 * s;
         }
         StatsLayout { rows, max_scroll: (top - p.height).max(0.0) }
     }
@@ -2397,14 +2529,21 @@ impl PlanetDialog {
         for row in layout.rows {
             list.color = WHITE;
             match row {
-                StatsRow::Text { top, width, text } => list.text_wrapped(
+                StatsRow::Text { top, inset, width, text } => list.text_wrapped(
                     text,
-                    [p.x + 10.0 * self.scale, origin - top],
+                    [p.x + inset, origin - top],
                     width,
                     self.scale,
                     align::TOP | align::LEFT,
                     FontKind::Default,
                 ),
+                StatsRow::Item { table, index, x, label_x, center, scale } => {
+                    let (icon, label) = &self.stats_tables[table].entries[index];
+                    let y = origin - center;
+                    list.sprite(&icon.name, p.x + x, y, icon.width * scale, icon.height * scale, 0.0);
+                    list.color = Color::LIGHT_GRAY;
+                    list.text(label, [p.x + label_x, y], scale, 0.0, align::LEFT, FontKind::Default);
+                }
                 StatsRow::Resources { top } => {
                     let size = 24.0 * self.scale;
                     let mut x = p.x + 20.0 * self.scale + size / 2.0;
@@ -2423,6 +2562,7 @@ impl PlanetDialog {
             }
         }
         list.pop_clip();
+        list.color = WHITE;
         self.button(
             list,
             self.popup_button(false),

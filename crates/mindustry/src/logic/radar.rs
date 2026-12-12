@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/logic/LExecutor.java, RadarI
+// Source: core/src/mindustry/logic/RadarTarget.java, attacker
+// Source: core/src/mindustry/entities/comp/UnitComp.java, canShoot
 use super::{LogicAccess, LogicObject, RadarSort, RadarTarget, VarRef, radar_target::RadarUnit};
 use crate::{
     TeamId,
@@ -153,14 +155,16 @@ impl RadarInstruction {
                     Rect::new(x - range, y - range, range * 2.0, range * 2.0),
                 ) {
                     let unit = units.resolve_ref(world, &reference, None);
+                    let unit_type = units.resolve_unit_type(unit.type_ref());
                     if !unit.within(x, y, range)
-                        || !unit.targetable(units.resolve_unit_type(unit.type_ref()), searched_team)
+                        || !unit.targetable(unit_type, searched_team)
                         || matches!(&source,Some(LogicObject::Unit(current)) if *current==reference)
                     {
                         continue;
                     }
                     let sensed = RadarUnitView {
                         unit,
+                        can_boost: unit_type.can_boost,
                         boss: &units.boss_status,
                     };
                     if !self.targets.iter().all(|target| target.test(team, &sensed)) {
@@ -238,6 +242,7 @@ pub(crate) fn building_range(
 
 struct RadarUnitView<'a> {
     unit: &'a Unit,
+    can_boost: bool,
     boss: &'a crate::type_::StatusEffectRef,
 }
 impl RadarUnit for RadarUnitView<'_> {
@@ -248,7 +253,7 @@ impl RadarUnit for RadarUnitView<'_> {
         self.unit.is_player()
     }
     fn can_shoot(&self) -> bool {
-        self.unit.can_shoot()
+        self.unit.can_shoot() && !(self.can_boost && self.unit.is_flying())
     }
     fn is_flying(&self) -> bool {
         self.unit.is_flying()

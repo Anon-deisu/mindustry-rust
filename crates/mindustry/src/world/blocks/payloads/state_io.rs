@@ -97,6 +97,8 @@ impl PayloadRuntime {
         };
         let is_constructor = matches!(&*handle.borrow(), PayloadDefinition::Constructor(_));
         match state {
+            // UnitBuild inherits PayloadBlockBuild.write/read without extra fields.
+            PayloadState::UnitBlock(state) => write_block(&state.payload, output, write_payload)?,
             PayloadState::Block(state) | PayloadState::Void(state) => {
                 write_block(state, output, write_payload)?
             }
@@ -197,6 +199,7 @@ impl PayloadRuntime {
         context: &mut impl PayloadStateReadContext,
     ) -> io::Result<()> {
         let kind = context.with_state(|state| match state {
+            PayloadState::UnitBlock(_) => PayloadReadKind::Block,
             PayloadState::Block(_) | PayloadState::Void(_) => PayloadReadKind::Block,
             PayloadState::Conveyor(_) => PayloadReadKind::Conveyor,
             PayloadState::Router(_) => PayloadReadKind::Router,

@@ -390,6 +390,7 @@ impl BuildingOwnedState {
             if let Some(payload) = state.payloads.as_deref_mut() {
                 match payload {
                     PayloadState::Block(base) | PayloadState::Void(base) => base.carried = true,
+                    PayloadState::UnitBlock(state) => state.payload.carried = true,
                     PayloadState::Producer(state) => state.payload.carried = true,
                     PayloadState::Loader(state) => state.base.carried = true,
                     PayloadState::Unloader(state) => state.loader.base.carried = true,

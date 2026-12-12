@@ -20,6 +20,7 @@ pub struct ItemModule {
 #[derive(Clone, Debug)]
 struct ItemData {
     items: Vec<i32>,
+    // ItemModule.total is a Java int: fillItems can set each slot to Integer.MAX_VALUE / 2.
     total: i32,
     take_rotation: usize,
     flow: Option<Flow>,
@@ -150,7 +151,7 @@ impl ItemModule {
             }
             if data.items[index] > 0 {
                 data.items[index] -= 1;
-                data.total -= 1;
+                data.total = data.total.wrapping_sub(1);
                 data.take_rotation = index + 1;
                 return Some(items.current_ref(index as ContentId));
             }
@@ -159,7 +160,7 @@ impl ItemModule {
     }
     pub fn set(&mut self, item: &ContentRef, amount: i32) {
         let mut data = self.data.borrow_mut();
-        data.total += amount - data.items[item.id() as usize];
+        data.total = data.total.wrapping_add(amount.wrapping_sub(data.items[item.id() as usize]));
         data.items[item.id() as usize] = amount;
     }
     pub fn add(&mut self, item: &ContentRef, amount: i32) {
@@ -168,7 +169,7 @@ impl ItemModule {
     fn add_id(&mut self, item: ContentId, amount: i32) {
         let mut data = self.data.borrow_mut();
         data.items[item as usize] += amount;
-        data.total += amount;
+        data.total = data.total.wrapping_add(amount);
         if let Some(flow) = &mut data.flow {
             flow.add(item as usize, amount as f32);
         }
@@ -196,7 +197,7 @@ impl ItemModule {
         let mut data = self.data.borrow_mut();
         let amount = amount.min(data.items[item.id() as usize]);
         data.items[item.id() as usize] -= amount;
-        data.total -= amount;
+        data.total = data.total.wrapping_sub(amount);
     }
     pub fn remove_stacks(&mut self, stacks: &ItemStackArrayRef) {
         for stack in stacks.iter() {
@@ -248,7 +249,7 @@ impl ItemModule {
             if let Some(reference) = map(saved_id) {
                 let id = reference.id();
                 data.items[id as usize] = amount;
-                data.total += amount;
+                data.total = data.total.wrapping_add(amount);
             }
         }
         Ok(())
@@ -275,7 +276,7 @@ impl BlockModule for ItemModule {
             let id = read_count(input, legacy)?;
             let amount = read_i32(input)?;
             data.items[id as usize] = amount;
-            data.total += amount;
+            data.total = data.total.wrapping_add(amount);
         }
         Ok(())
     }

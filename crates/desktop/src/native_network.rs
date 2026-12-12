@@ -139,7 +139,7 @@ impl NetworkLoading {
 pub struct NativeNetworkState {
     loading: NetworkLoading,
     connect_task: Option<(Instant, ConnectAttempt)>,
-    host_tasks: Vec<(Instant, u16)>,
+    host_task: Option<Instant>,
     restart_tasks: mindustry::arc::util::time::DelayQueue<TeamId>,
     fps_start: Instant,
     frames_since_fps: i32,
@@ -150,7 +150,7 @@ impl Default for NativeNetworkState {
         Self {
             loading: NetworkLoading::default(),
             connect_task: None,
-            host_tasks: Default::default(),
+            host_task: None,
             restart_tasks: Default::default(),
             fps_start: Instant::now(),
             frames_since_fps: 0,
@@ -1087,17 +1087,17 @@ impl super::Application {
         Ok(())
     }
 
-    pub(super) fn begin_native_host(&mut self, port: u16) -> io::Result<()> {
+    pub(super) fn begin_native_host(&mut self) {
+        self.ui.host.hosting = true;
         self.ui.loading.show("@hosting");
-        self.network_state
-            .host_tasks
-            .push((Instant::now() + run_task_delay(5.0), port));
-        Ok(())
+        self.network_state.host_task = Some(Instant::now() + run_task_delay(5.0));
     }
 
-    fn start_native_host(&mut self, port: u16) {
+    fn start_native_host(&mut self) {
         let result = (|| -> io::Result<()> {
+            // HostDialog.runHost reads the saved port when the task runs.
             let host = self.network_host_data();
+            let port = u16::try_from(host.port).map_err(io::Error::other)?;
             self.net.host(
                 std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, port)),
                 host,
@@ -1112,10 +1112,10 @@ impl super::Application {
             } else {
                 "@server.error"
             };
-            self.ui
-                .show_error_message(format!("{}\n{error}", self.ui.bundle.resolve(key)));
+            self.ui.show_exception(key, &error);
+        } else {
+            self.ui.loading.hide();
         }
-        self.ui.loading.hide();
         self.ui.host.hosted();
     }
 
@@ -1234,14 +1234,8 @@ impl super::Application {
             self.net_client.disconnect_quietly(&mut self.net)?;
             self.native_connect_failed(error);
         }
-        while self
-            .network_state
-            .host_tasks
-            .first()
-            .is_some_and(|(due, _)| *due <= now)
-        {
-            let (_, port) = self.network_state.host_tasks.remove(0);
-            self.start_native_host(port);
+        if self.network_state.host_task.take_if(|due| *due <= now).is_some() {
+            self.start_native_host();
         }
         let restarts = self.network_state.restart_tasks.clone();
         restarts.begin_update(mindustry::arc::math::Mathf::clamp_range(

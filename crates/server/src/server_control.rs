@@ -11,7 +11,7 @@ use mindustry::{
     core::State,
     entities::application_tasks::ApplicationTask,
     game::{Gamemode, Team},
-    io::SaveOptions,
+    io::{SaveOptions, json_reader::{self, Jval}},
 };
 use std::{
     cell::Cell,
@@ -24,6 +24,26 @@ use std::{
 
 const DEFAULT_RULES: &str =
     "reactorExplosions: false\nlogicUnitBuild: false\nlogicUnitDeconstruct: false";
+
+// Arc's Jval and JsonValue keep the file order, including duplicate keys.
+fn rule_entries(text: &str) -> io::Result<Vec<(String, Jval)>> {
+    match json_reader::parse_hjson_document(text).map_err(io::Error::other)? {
+        Jval::Object(entries) => Ok(entries),
+        _ => Err(io::Error::other("Global rules must be an object")),
+    }
+}
+
+fn rules_text(entries: &[(String, Jval)]) -> String {
+    let mut text = String::new();
+    for (name, value) in entries {
+        text.push_str(&Jval::String(name.clone()).to_plain());
+        text.push_str(": ");
+        text.push_str(&value.to_plain());
+        text.push('\n');
+    }
+    text
+}
+
 struct NextGame {
     map: mindustry::maps::Map,
     task: TimerTask<ApplicationTask>,
@@ -72,24 +92,19 @@ impl ServerControl {
             .get_string("globalrules")
             .map(str::to_owned)
         {
-            let mut rules = if rules_file.exists() {
-                mindustry::io::json_reader::parse_hjson(&fs::read_to_string(&rules_file)?)
-                    .map_err(io::Error::other)?
-            } else {
-                serde_json::json!({})
+            let migrate = || -> io::Result<()> {
+                let mut entries = if rules_file.exists() {
+                    rule_entries(&fs::read_to_string(&rules_file)?)?
+                } else {
+                    Vec::new()
+                };
+                entries.extend(rule_entries(&previous)?);
+                fs::write(&rules_file, rules_text(&entries))
             };
-            let old =
-                mindustry::io::json_reader::parse_hjson(&previous).map_err(io::Error::other)?;
-            rules
-                .as_object_mut()
-                .ok_or_else(|| io::Error::other("Global rules must be an object"))?
-                .extend(
-                    old.as_object()
-                        .ok_or_else(|| io::Error::other("Global rules must be an object"))?
-                        .clone(),
-                );
-            fs::write(&rules_file, serde_json::to_vec_pretty(&rules)?)?;
-            control.runtime.settings.remove("globalrules");
+            match migrate() {
+                Ok(()) => control.runtime.settings.remove("globalrules"),
+                Err(error) => control.log(&format!("[E] Failed to load previous global rules: {error}"))?,
+            }
         }
         // Script update listeners are registered before ServerControl, as in ServerLauncher.
         let auto_paused = Rc::clone(&control.update_auto_paused);
@@ -121,21 +136,28 @@ impl ServerControl {
                 mindustry::core::simulation_events::SimulationEvents,
                 mindustry::game::event_type::PlayEvent,
             >::new(move |_, context, _| {
-                let json = mindustry::io::json_reader::parse_hjson(&fs::read_to_string(
-                    &rules_file,
-                )?)
-                .map_err(io::Error::other)?;
-                mindustry::io::json_io::ContextJson::read_fields(
-                    &mut *context.state.rules.borrow_mut(),
-                    &json,
-                    context.scripts.registry,
-                    &mindustry::io::json_io::JsonReadContext {
+                let apply = || -> io::Result<()> {
+                    let entries = rule_entries(&fs::read_to_string(&rules_file)?)?;
+                    let read = mindustry::io::json_io::JsonReadContext {
                         building: &|position| context.world.current_build_ref(position),
                         marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless,
                         unit_internal: &|reference| context.units.resolve_unit_type(reference).internal,
-                    },
-                )
-                .map_err(io::Error::other)
+                    };
+                    let mut rules = context.state.rules.borrow_mut();
+                    for (name, value) in entries {
+                        let mut field = serde_json::Map::new();
+                        field.insert(name, value.into_serde());
+                        mindustry::io::json_io::ContextJson::read_fields(
+                            &mut *rules, &field.into(), context.scripts.registry, &read,
+                        ).map_err(io::Error::other)?;
+                    }
+                    Ok(())
+                };
+                // ServerControl catches readFields errors after any earlier assignments.
+                if let Err(error) = apply() {
+                    eprintln!("[E] Error applying custom rules, proceeding without them. {error}");
+                }
+                Ok(())
             }),
         );
         control.toggle_socket()?;
@@ -452,25 +474,26 @@ impl ServerControl {
             }
             "rules" => {
                 let path = self.runtime.data_directory.join("rules.hjson");
-                let mut rules =
-                    mindustry::io::json_reader::parse_hjson(&fs::read_to_string(&path)?)
-                        .map_err(io::Error::other)?;
+                let mut entries = rule_entries(&fs::read_to_string(&path)?)?;
                 if args.is_empty() {
-                    output.push(serde_json::to_string_pretty(&rules)?);
+                    output.push(format!("Rules:\n{}", rules_text(&entries)));
                 } else {
                     if args.len() < 2 {
                         return Err(io::Error::other(
                             "Invalid usage. Specify which rule to remove or add.",
                         ));
                     }
-                    let object = rules
-                        .as_object_mut()
-                        .ok_or_else(|| io::Error::other("Global rules must be an object"))?;
+                    let name = args[1];
+                    // JsonValue.has/remove find the first case-insensitive match.
+                    let index = entries.iter().position(|(key, _)| key.eq_ignore_ascii_case(name));
                     match args[0] {
                         "remove" => {
-                            object.remove(args[1]).ok_or_else(|| {
+                            let index = index.ok_or_else(|| {
                                 io::Error::other("Rule not defined, so not removed.")
                             })?;
+                            // Removal affects the next PlayEvent, not the live round.
+                            entries.remove(index);
+                            output.push(format!("Rule '{name}' removed."));
                         }
                         "add" => {
                             if args.len() < 3 {
@@ -478,18 +501,33 @@ impl ServerControl {
                                     "Missing last argument. Specify which value to set the rule to.",
                                 ));
                             }
-                            let value = mindustry::io::json_reader::parse(args[2])
-                                .map_err(io::Error::other)?;
-                            let mut field = serde_json::Map::new();
-                            field.insert(args[1].into(), value.clone());
-                            mindustry::io::json_io::ContextJson::read_fields(
-                                    &mut *self.runtime.logic.state.rules.borrow_mut(),
-                                    &field.into(),
-                                    &self.runtime.content,
-                                    &mindustry::io::json_io::JsonReadContext { building: &|position| self.runtime.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless, unit_internal: &|reference| self.runtime.logic.units.resolve_unit_type(reference).internal },
-                                )
-                                .map_err(io::Error::other)?;
-                            object.insert(args[1].into(), value);
+                            let result = mindustry::net::rule_calls::set_rule(
+                                &mut self.runtime.logic.state.rules.borrow_mut(),
+                                name,
+                                args[2],
+                                &self.runtime.content,
+                                &mindustry::io::json_io::JsonReadContext {
+                                    building: &|position| self.runtime.logic.world.current_build_ref(position),
+                                    marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless,
+                                    unit_internal: &|reference| self.runtime.logic.units.resolve_unit_type(reference).internal,
+                                },
+                            );
+                            match result {
+                                Ok(()) => {
+                                    // Keep the supplied value, including content names and JSON types.
+                                    let value = json_reader::parse_document(args[2]).map_err(io::Error::other)?;
+                                    if let Some(index) = index {
+                                        entries.remove(index);
+                                    }
+                                    let display = match &value {
+                                        Jval::String(text) => text.replace('\n', " "),
+                                        _ => value.to_plain(),
+                                    };
+                                    entries.push((name.into(), value));
+                                    output.push(format!("Changed rule: {name}: {display}"));
+                                }
+                                Err(error) => self.log(&format!("[E] Error parsing rule JSON: {error}"))?,
+                            }
                         }
                         _ => {
                             return Err(io::Error::other(
@@ -497,11 +535,11 @@ impl ServerControl {
                             ));
                         }
                     }
-                    fs::write(path, serde_json::to_vec_pretty(&rules)?)?;
+                    // The original setRules call also follows a rejected add.
+                    fs::write(path, rules_text(&entries))?;
                     if self.runtime.network.server() {
                         self.runtime.send_rules()?;
                     }
-                    output.push("Global rules updated.".into());
                 }
             }
             "dumpsettings" => output.extend(self.runtime.settings.keys().map(|key| {

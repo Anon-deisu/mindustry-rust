@@ -12,6 +12,7 @@ use std::io::{self, Read, Write};
 /// Core-specific simulation configuration.
 #[derive(Debug, Clone)]
 pub struct CoreBlock {
+    pub storage: StorageBlock,
     pub is_first_tier: bool,
     pub allow_spawn: bool,
     pub unit_type: crate::ctype::ContentRef,
@@ -19,6 +20,7 @@ pub struct CoreBlock {
     pub incinerate_non_buildable: bool,
     pub thruster_length: f32,
     pub thruster_offset: f32,
+    pub(crate) declared_thrusters: Vec<String>,
     pub land_duration: f32,
     pub launch_sound: String,
     pub land_sound: String,
@@ -35,6 +37,7 @@ pub struct CoreBlock {
 impl CoreBlock {
     pub fn new(unit_type: crate::ctype::ContentRef) -> Self {
         Self {
+            storage: StorageBlock::default(),
             is_first_tier: false,
             allow_spawn: true,
             unit_type,
@@ -42,6 +45,7 @@ impl CoreBlock {
             incinerate_non_buildable: false,
             thruster_length: 3.5,
             thruster_offset: 0.0,
+            declared_thrusters: Vec::new(),
             land_duration: 160.0,
             launch_sound: "coreLaunch".into(),
             land_sound: "coreLand".into(),
@@ -238,7 +242,7 @@ impl CoreBlock {
         Ok(())
     }
     pub fn apply(&self, block: &mut Block) {
-        StorageBlock::default().apply(block);
+        self.storage.apply(block);
         block.solid = true;
         block.update = true;
         block.has_items = true;
@@ -257,6 +261,34 @@ impl CoreBlock {
         block.replaceable = false;
         block.destroy_sound = "explosionCore".into();
         block.destroy_sound_volume = 1.6;
+    }
+
+    pub(crate) fn init(
+        &self,
+        block: &mut Block,
+        items: &crate::type_::ItemStore,
+        liquids: &crate::type_::LiquidStore,
+    ) {
+        // Block.init derives the light clip and fog flag from these values.
+        block.light_radius = 30.0 + 20.0 * block.size as f32;
+        block.fog_radius = block.fog_radius.max((block.light_radius / 8.0 * 3.0) as i32 + 13);
+        block.emit_light = true;
+        block.initialize_content(items, liquids, false);
+    }
+
+    pub(crate) fn post_init(&self, block: &Block, units: &mut crate::entities::UnitWorld) {
+        let unit = units.resolve_unit_type_mut(&self.unit_type);
+        unit.shown_planets.extend(block.shown_planets.iter().copied());
+    }
+
+    pub(crate) fn load_regions(&mut self, atlas: &dyn crate::graphics::draw::RegionSource) {
+        // @Load replaces explicit regions. CoreRegions::load resolves the current team
+        // and both block-name suffixes from the active atlas when drawing.
+        for name in self.declared_thrusters.drain(..) {
+            if !atlas.is_found(&atlas.region(&name)) {
+                eprintln!("Sprite not found: '{name}'");
+            }
+        }
     }
 }
 

@@ -181,6 +181,8 @@ impl EditorTile {
         }
         let center =
             building.map_or_else(|| tile_ref.clone(), |building| building.tile_ref().clone());
+        let changed_tiling = world.blocks.class(previous) == crate::world::BlockClass::TiledWall
+            || world.blocks.class(&block) == crate::world::BlockClass::TiledWall;
         Self::record_block(editor, &center, world.resolve_block(previous).id(), building);
         editor.invalidations.invalidate_linked_ref(world, &center);
         world.set_block_editor_on_tile(tile_ref, block, team, rotation, combat, access, frame)?;
@@ -190,6 +192,12 @@ impl EditorTile {
                 .was_visible = true;
         }
         editor.invalidations.invalidate_linked_ref(world, tile_ref);
+        if changed_tiling {
+            // EditorTile increments tileChanges after super.setBlock, then
+            // invokes blockChanged again. Removal also invalidates old groups.
+            world.tile_changes = world.tile_changes.wrapping_add(1);
+            world.environment.tiled_wall_changed(world, world.resolve_tile(tile_ref), frame.services.headless);
+        }
         Ok(())
     }
 

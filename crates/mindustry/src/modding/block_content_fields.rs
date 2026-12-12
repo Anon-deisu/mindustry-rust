@@ -42,6 +42,11 @@ pub(super) fn read_fields(
             continue;
         }
         let name = raw_name.replace(' ', "_");
+        if name == "sizedRegions"
+            && super::floor_content::read_sized_regions(world, reference, value, assets.headless)?
+        {
+            continue;
+        }
         if name == "status" && world.resolve_block(reference).is_floor() && !matches!(value, Jval::String(_)) {
             let status = super::floor_content::inline_status(
                 value, floor_status.as_mut(), registry, assets, &mut warnings,
@@ -88,9 +93,26 @@ pub(super) fn read_fields(
                 continue;
             }
         }
+        if matches!(name.as_str(), "shadow" | "large" | "region" | "customShadowRegion"
+            | "variantRegions" | "variantShadowRegions")
+            && super::tree_content::read_region(world, reference, &name, value, assets.headless)?
+        {
+            continue;
+        }
         if matches!(name.as_str(), "laser" | "laserEnd")
             && super::power_sandbox_content::read_region(world, reference, value, assets.headless)?
         {
+            continue;
+        }
+        if matches!(name.as_str(), "laser" | "laserEnd" | "arrow" | "topRegion")
+            && super::beam_power_content::read_region(world, reference, &name, value, assets.headless)?
+        {
+            continue;
+        }
+        if name == "plans" && super::unit_factory_content::read_plans(world, reference, value, registry)? {
+            continue;
+        }
+        if name == "upgrades" && super::reconstructor_content::read_upgrades(world, reference, value, registry)? {
             continue;
         }
         if name == "maxTextLength"
@@ -98,7 +120,20 @@ pub(super) fn read_fields(
         {
             continue;
         }
+        if name == "plans" && super::assembler_content::read_plans(world, reference, value, registry)? {
+            continue;
+        }
         if super::drill_content::read_field(world, reference, &name, value, registry)? {
+            continue;
+        }
+        if name == "letterRegions"
+            && super::overlay_content::read_regions(world, reference, value, assets.headless)?
+        {
+            continue;
+        }
+        if matches!(name.as_str(), "thruster1" | "thruster2")
+            && read_core_thruster(world, reference, value, assets.headless)?
+        {
             continue;
         }
         let block = world.resolve_block_mut(reference);
@@ -220,7 +255,30 @@ pub(super) fn read_fields(
         block.build_visibility = BuildVisibility::Shown;
     }
     super::separator_content::check_results(world, reference)?;
+    if matches!(world.blocks.class(reference),
+        crate::world::BlockClass::TiledFloor | crate::world::BlockClass::TiledWall)
+    {
+        super::floor_content::check_sized_regions(world, reference)?;
+    }
     Ok(warnings)
+}
+
+fn read_core_thruster(
+    world: &World, reference: &ContentRef, value: &Jval, headless: bool,
+) -> Result<bool, String> {
+    use crate::world::blocks::distribution::runtime::LogisticsBlock;
+    let Some(handle) = world.logistics.definitions.get(&reference.object_id()) else {
+        return Ok(false);
+    };
+    let mut definition = handle.borrow_mut();
+    let LogisticsBlock::Core(core) = &mut *definition else { return Ok(false) };
+    if !headless {
+        let sprite = string(value)?;
+        if sprite.strip_prefix("icon-").and_then(crate::ui::fonts::icon_code).is_none() {
+            core.declared_thrusters.push(sprite);
+        }
+    }
+    Ok(true)
 }
 
 fn assign_declared(
@@ -245,6 +303,17 @@ fn assign_declared(
             } else {
                 Field::I32(target).assign(value, registry)
             }
+        }
+        field @ Field::ContentRefVec(_, ContentType::Block) => {
+            // Constructor.filter is a Seq<Block>: read the whole add array
+            // before extending the existing sequence, retaining order and repeats.
+            if let Jval::Object(children) = value {
+                if let Some((_, add)) = children.iter().find(|(key, _)| key == "add") {
+                    super::patch_fields::array(add)?;
+                    return field.append(add, registry);
+                }
+            }
+            field.assign(value, registry)
         }
         Field::ContentSet(target, kind) => {
             let add = if let Jval::Object(children) = value {
@@ -398,6 +467,12 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
     if BASE_FIELDS.contains(&name) {
         return true;
     }
+    if world.defense.blocks.get(&reference.object_id()).is_some_and(|definition| {
+        matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))
+    }) {
+        // The typed defense reader handles all tower fields; only unknown names warn.
+        return false;
+    }
     if super::floor_content::is_floor_definition(world, reference) {
         // Floor.block_field handles all public Floor fields. Unknown names warn
         // like other declared blocks, while conversion errors still propagate.
@@ -449,6 +524,7 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
     if let Some(definition) = world.logistics.definitions.get(&object_id) {
         match &*definition.borrow() {
             LogisticsBlock::Storage(_) => name == "coreMerge",
+            LogisticsBlock::Core(_) => name == "landMusic",
             LogisticsBlock::Unloader(_) => matches!(name, "speed" | "allowCoreUnload" | "centerRegion"),
             LogisticsBlock::DirectionalUnloader(_) => matches!(
                 name, "speed" | "allowCoreUnload" | "centerRegion" | "topRegion" | "arrowRegion"
@@ -476,8 +552,10 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
             // The typed reader already assigns mapped fields. Keep unmapped Java
             // members distinct from misspellings, which ContentParser warns about.
             LogisticsBlock::PowerSource(_) | LogisticsBlock::PowerVoid(_) => false,
+            LogisticsBlock::BeamNode(_) | LogisticsBlock::PowerDiode(_) => false,
             LogisticsBlock::PowerNode(_) => matches!(name, "laser" | "laserEnd"),
             LogisticsBlock::Battery(_) => name == "drawer",
+            LogisticsBlock::PowerGenerator(_) => false,
             LogisticsBlock::SolarGenerator(_) => matches!(name, "drawer" | "generationType"),
             LogisticsBlock::ThermalGenerator(_) | LogisticsBlock::ConsumeGenerator(_) => false,
             // Other concrete readers keep their own explicit field errors.

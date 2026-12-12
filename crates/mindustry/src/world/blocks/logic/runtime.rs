@@ -2083,9 +2083,10 @@ impl WorldLogicHost<'_, '_, '_> {
             Some(payload) => payload.payloads.as_deref(),
             None => self.world.payloads.states.get(&base.id),
         };
+        use crate::world::blocks::distribution::runtime::LogisticsState;
         let logistics_state = match payload {
             Some(payload) => payload.logistics.as_deref(),
-            None => self.world.logistics.states.get(&base.tile),
+            None => self.world.logistics.states.get_ref(reference),
         };
         let production_state = match payload {
             Some(payload) => payload.production.as_deref().map(|payload| &payload.state),
@@ -2313,12 +2314,12 @@ impl WorldLogicHost<'_, '_, '_> {
                 return;
             }
             LAccess::FirstItem => {
-                output.setobj(
-                    base.items
-                        .as_ref()
-                        .and_then(|items| items.first(&self.world.items))
-                        .map(LogicObject::Item),
-                );
+                // ConveyorBuild.senseObject reads the item closest to the exit.
+                let first = match logistics_state {
+                    Some(LogisticsState::Conveyor(belt)) if belt.len > 0 => belt.first_item(),
+                    _ => base.items.as_ref().and_then(|items| items.first(&self.world.items)),
+                };
+                output.setobj(first.map(LogicObject::Item));
                 return;
             }
             LAccess::Config => {
@@ -2328,12 +2329,25 @@ impl WorldLogicHost<'_, '_, '_> {
                         PayloadContent::Unit(reference) => LogicObject::UnitType(reference.clone()),
                         PayloadContent::Other(key) => LogicObject::Content { kind: key.content_type as u8, id: key.id },
                     }),
+                    // Block.configSenseable exposes content selections, including a cleared null.
+                    _ if self.world.cargo.definitions.contains_key(&base.block.object_id()) => {
+                        use crate::world::blocks::units::CargoState;
+                        let body = self.world.cargo.state_ref(reference);
+                        let body = body.borrow();
+                        match &*body {
+                            CargoState::UnloadPoint(state) => state.item.clone().map(LogicObject::Item),
+                            CargoState::Loader(_) => None,
+                        }
+                    }
                     _ => match logistics_state {
-                        Some(crate::world::blocks::distribution::runtime::LogisticsState::Sorter(
-                            sorter,
-                        )) => sorter
-                            .sort_item.clone()
-                            .map(LogicObject::Item),
+                        Some(LogisticsState::Sorter(state)) => state.sort_item.clone().map(LogicObject::Item),
+                        Some(LogisticsState::DuctRouter(state)) => state.sort_item.clone().map(LogicObject::Item),
+                        Some(LogisticsState::StackRouter(state)) => state.router.sort_item.clone().map(LogicObject::Item),
+                        Some(LogisticsState::Unloader(state)) => state.sort_item.clone().map(LogicObject::Item),
+                        Some(LogisticsState::DirectionalUnloader(state)) => state.unload_item.clone().map(LogicObject::Item),
+                        Some(LogisticsState::LandingPad(state)) => state.config.clone().map(LogicObject::Item),
+                        Some(LogisticsState::ItemSource(state)) => state.output_item.clone().map(LogicObject::Item),
+                        Some(LogisticsState::LiquidSource(state)) => state.source.clone().map(LogicObject::Liquid),
                         _ => None,
                     },
                 };
@@ -2387,13 +2401,22 @@ impl WorldLogicHost<'_, '_, '_> {
                 }
                 _ => 0.0,
             },
-            LAccess::ItemCapacity => {
-                if block.has_items {
-                    block.item_capacity as f64
-                } else {
-                    0.0
+            LAccess::ItemCapacity => match logistics_state {
+                Some(LogisticsState::Core(core)) => core.storage_capacity as f64,
+                Some(LogisticsState::Storage { linked_core: Some(core) }) => {
+                    crate::world::blocks::storage::core_lifecycle::core_state_in_world(
+                        self.world, self.units, core,
+                    ).storage_capacity as f64
                 }
-            }
+                _ if block.has_items => block.item_capacity as f64,
+                _ => 0.0,
+            },
+            LAccess::Progress => match logistics_state {
+                Some(LogisticsState::Conveyor(belt)) => belt.progress(),
+                Some(LogisticsState::Duct(duct)) => duct.progress as f64,
+                Some(LogisticsState::MassDriver(driver)) => driver.progress() as f64,
+                _ => f64::NAN,
+            },
             LAccess::LiquidCapacity => {
                 if block.has_liquids {
                     block.liquid_capacity as f64

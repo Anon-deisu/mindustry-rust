@@ -9856,8 +9856,9 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 5),
                 ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 10),
             ]);
-            initialize(&mut b, items, liquids);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2506:17"));
+            logistics.pending_content_initialization.push(reference.clone());
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
             logistics
@@ -10458,9 +10459,9 @@ impl Blocks {
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 8)]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 1000.0, true)));
-            config.init(&mut b);
-            initialize(&mut b, items, liquids);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2667:20"));
+            logistics.pending_content_initialization.push(reference.clone());
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
             logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::BeamNode(config)));
@@ -10498,9 +10499,9 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::SILICON), 10),
             ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 40000.0, true)));
-            config.init(&mut b);
-            initialize(&mut b, items, liquids);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2679:21"));
+            logistics.pending_content_initialization.push(reference.clone());
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
             logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::BeamNode(config)));
@@ -15141,9 +15142,9 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::LEAD), 8),
             ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.05, 0.0, false)));
-            config.init(&mut b);
-            initialize(&mut b, items, liquids);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6813:23"));
+            logistics.pending_content_initialization.push(reference.clone());
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
             logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Light(config)));

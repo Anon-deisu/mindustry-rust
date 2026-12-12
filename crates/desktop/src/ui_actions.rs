@@ -260,9 +260,8 @@ impl super::Application {
                 }
             }
             UiAction::PauseCommand(PauseCommand::HostServer) => {
-                self.ui.host.load(&self.ui.settings.settings);
-                self.ui.host.show();
-                self.ui.host.show_info_once(&mut self.ui.settings.settings);
+                let color = self.logic.players.player(self.local_player_id).color;
+                self.ui.host.show(&mut self.ui.settings.settings, color);
             }
             UiAction::PauseCommand(PauseCommand::DisconnectQuietly) => {
                 self.cancel_native_connect()?
@@ -304,10 +303,9 @@ impl super::Application {
                 if self.ui.editor.shown
                     && self.ui_actions.editor_playtest.as_ref() == Some(&path) =>
             {
-                let testing = self.ui.custom.play.last_map.as_ref().unwrap().clone();
-                self.play_map(&path, mode)?;
-                self.logic.state.playtesting_map = Some(testing);
-                self.ui.editor.hide_completed();
+                let map = self.ui.custom.play.last_map.as_ref().unwrap().clone();
+                let rules = self.ui.custom.play.rules().cloned();
+                self.start_editor_playtest(map, mode, rules)?;
             }
             UiAction::PauseCommand(PauseCommand::CustomizeRules) => {
                 self.ui.show_game_rules(
@@ -542,7 +540,6 @@ impl super::Application {
             EditorCommand::Playtest => {
                 self.ui.editor.menu_shown = false;
                 let map = self.save_editor_map()?;
-                self.ui_actions.editor_playtest = Some(map.file.clone());
                 if self.input.pressed(mindustry::input::Key::ShiftLeft)
                     || self.input.pressed(mindustry::input::Key::ShiftRight)
                 {
@@ -554,13 +551,9 @@ impl super::Application {
                     } else {
                         Gamemode::Sandbox
                     };
-                    let path = map.file.clone();
-                    self.ui.editor.hide_completed();
-                    self.play_map_with_rules(&path, mode, None, Some(map))?;
-                    if self.logic.world.is_invalid_map() {
-                        self.resume_editor_playtest()?;
-                    }
+                    self.start_editor_playtest(map, mode, None)?;
                 } else {
+                    self.ui_actions.editor_playtest = Some(map.file.clone());
                     self.ui.custom.play.show(map, None);
                 }
             }
@@ -694,13 +687,32 @@ impl super::Application {
         result
     }
 
+    fn start_editor_playtest(
+        &mut self,
+        map: mindustry::maps::Map,
+        mode: mindustry::game::Gamemode,
+        rules: Option<mindustry::game::Rules>,
+    ) -> Result<(), Box<dyn Error>> {
+        let path = map.file.clone();
+        self.ui_actions.editor_playtest = None;
+        self.ui.editor.hide_completed();
+        // Control.playMap publishes the testing map before RulesLoadEvent and savecreate.
+        self.play_map_with_rules(&path, mode, rules, Some(map))?;
+        if self.logic.world.is_invalid_map() {
+            // World.loadMap already posted the return to the menu and showed the error.
+            self.schedule_editor_load(EditorLoadTask::OpenMap(path));
+        }
+        Ok(())
+    }
+
     pub(super) fn resume_editor_playtest(&mut self) -> Result<bool, Box<dyn Error>> {
-        let Some(map) = self.logic.state.playtesting_map.clone() else {
+        let Some(map) = self.logic.state.playtesting_map.as_ref() else {
             return Ok(false);
         };
+        let path = map.file.clone();
         self.reset_logic()?;
-        self.import_editor_map(&map.file)?;
-        self.ui_actions.editor_playtest = None;
+        // PausedDialog.checkPlaytest -> MapEditorDialog.resumeAfterPlaytest -> beginEditMap.
+        self.schedule_editor_load(EditorLoadTask::OpenMap(path));
         Ok(true)
     }
 
@@ -757,43 +769,6 @@ impl super::Application {
             let stone = logic.world.block_ref(mindustry::content::Blocks::STONE);
             editor.editor.begin_edit_map(&mut logic.world, registry, &map,
                 stone, &mut logic.combat, &mut access, &mut frame)
-        })?;
-        self.map_render_dirty = true;
-        Ok(())
-    }
-
-    fn import_editor_map(&mut self, path: &Path) -> Result<(), Box<dyn Error>> {
-        if mindustry::io::map_io::is_image(path) {
-            return Err("@editor.errorimage".into());
-        }
-        let map = mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?;
-        self.logic.state.rules = mindustry::game::RulesRef::new(map.rules(&self.content, &mut self.waves, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal })?);
-        self.logic.units.rules = self.logic.state.rules.clone();
-        self.logic.world.processors.rules = self.logic.state.rules.clone();
-        self.with_editor_simulation(|editor, logic, services| {
-            let registry = services.registry;
-            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                event_owners: mindustry::core::simulation_events::EventOwners::default(),
-                weather: &mut logic.weather,
-                detached_turrets: Vec::new(),
-                state: &mut logic.state,
-                paths: &mut logic.pathfinder,
-                fog: &mut logic.fog,
-                players: &mut logic.players,
-                effects: &mut logic.effects,
-                spawner: &mut logic.spawner,
-                unit_physics: &mut logic.physics,
-                services,
-            };
-            let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
-            editor.begin_edit_map(
-                &mut logic.world,
-                registry,
-                &map,
-                &mut logic.combat,
-                &mut access,
-                &mut frame,
-            )
         })?;
         self.map_render_dirty = true;
         Ok(())
@@ -1321,11 +1296,13 @@ impl super::Application {
                 .settings
                 .settings
                 .put("steampublichost2", SettingValue::Bool(!value)),
-            HostCommand::Host { port } => {
-                let player = self.logic.players.player_mut(self.local_player_id);
-                player.name = Some(self.ui.host.name.clone());
-                player.color = self.ui.host.color;
-                self.begin_native_host(port)?;
+            HostCommand::Host => {
+                let name = self.ui.settings.settings.get_string("name").unwrap();
+                if name.trim_matches(|c| c <= ' ').is_empty() {
+                    self.ui.host.name_required();
+                    return Ok(());
+                }
+                self.begin_native_host();
             }
         }
         self.ui.settings.settings.autosave()?;
@@ -1889,7 +1866,9 @@ impl super::Application {
             if self.ui_actions.editor_loads[index].0 > now { index += 1; continue; }
             let (_, task) = self.ui_actions.editor_loads.remove(index);
             let exception_title = match &task {
-                EditorLoadTask::Catalog(_) | EditorLoadTask::Image(_) => Some("@editor.errorload"),
+                EditorLoadTask::OpenMap(_) | EditorLoadTask::Catalog(_) | EditorLoadTask::Image(_) => {
+                    Some("@editor.errorload")
+                }
                 EditorLoadTask::Export { .. } => Some(""),
                 _ => None,
             };
