@@ -393,16 +393,14 @@ pub fn load_map_context(
 /// Persistent owner: switching maps must restore definitions changed by the last map.
 pub type MapPatchState = crate::modding::data_manager::DataManager;
 
-pub struct MapPatchContext<'a> {
+/// Inputs that remain available while a map host dispatches DataPatchLoadEvent.
+pub struct MapPatchHost<'a> {
     pub state: &'a mut MapPatchState,
     pub cache: &'a mut crate::modding::data_asset_cache::DataAssetCache,
-    pub units: Option<&'a mut crate::entities::UnitWorld>,
-    pub combat: Option<&'a mut crate::entities::CombatWorld>,
     pub headless: bool,
     pub random_uuid: &'a mut dyn FnMut() -> String,
     pub planet: Option<&'a str>,
     pub block_post_init: &'a mut crate::modding::data_patcher::BlockPostInit<'a>,
-    pub effect_reader: &'a crate::modding::declared_assets::EffectReader<'a>,
     pub sounds: crate::modding::declared_sounds::DeclaredSounds,
     pub runtime: Option<&'a mut dyn crate::modding::data_manager::DataAssetRuntime>,
     /// Runtime loads dispatch the original synchronous, mutable-asset event here.
@@ -410,12 +408,24 @@ pub struct MapPatchContext<'a> {
     pub on_load: Option<&'a mut dyn FnMut(&crate::modding::data::AssetSeq) -> io::Result<()>>,
 }
 
+/// The simulation owners are lent just for patch application. A frame-based
+/// loader can reborrow its owners after dispatch and resume with the same frame.
+pub struct MapPatchContext<'frame, 'host> {
+    pub host: MapPatchHost<'host>,
+    pub units: &'frame mut crate::entities::UnitWorld,
+    pub combat: &'frame mut crate::entities::CombatWorld,
+    pub weather: &'frame mut crate::entities::WeatherWorld,
+    pub effects: &'frame mut crate::entities::effect::EffectSystem,
+    pub waves: &'frame mut crate::game::Waves,
+}
+
 /// Decodes and applies the original asset patch region before resolving world content.
 pub fn load_map_patched(
     file: &Path,
     world: &mut World,
     registry: &mut ContentRegistry,
-    context: MapPatchContext<'_>,
+    host: MapPatchHost<'_>,
+    waves: &mut crate::game::Waves,
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     finish_load: bool,
     combat: &mut CombatWorld,
@@ -423,10 +433,17 @@ pub fn load_map_patched(
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> io::Result<Map> {
     let document = save_io::read_file(file)?;
-    let assets = read_document_assets(&document, context.cache, &mut *context.random_uuid)?;
+    let assets = read_document_assets(&document, host.cache, &mut *host.random_uuid)?;
     let mut event = crate::game::event_type::DataPatchLoadEvent::new(assets.clone());
     frame.fire_combat_event(world, access, combat, &mut event, None, None, None)?;
-    apply_decoded_patches(world, registry, assets, context)?;
+    apply_decoded_patches(world, registry, assets, MapPatchContext {
+        host,
+        units: &mut *access.world,
+        combat,
+        weather: &mut *frame.weather,
+        effects: &mut *frame.effects,
+        waves,
+    })?;
     install_document(
         file,
         world,
@@ -473,9 +490,9 @@ pub fn apply_document_patches(
     world: &mut World,
     registry: &mut ContentRegistry,
     document: &save_io::SaveDocument,
-    context: MapPatchContext<'_>,
+    context: MapPatchContext<'_, '_>,
 ) -> io::Result<()> {
-    let assets = read_document_assets(document, context.cache, &mut *context.random_uuid)?;
+    let assets = read_document_assets(document, context.host.cache, &mut *context.host.random_uuid)?;
     apply_decoded_patches(world, registry, assets, context)
 }
 
@@ -485,45 +502,56 @@ pub fn apply_decoded_patches(
     world: &mut World,
     registry: &mut ContentRegistry,
     assets: crate::modding::data::AssetSeq,
-    context: MapPatchContext<'_>,
+    context: MapPatchContext<'_, '_>,
 ) -> io::Result<()> {
     use crate::modding::data_patcher::PatchContext;
-    if let Some(on_load) = context.on_load {
+    let host = context.host;
+    if let Some(on_load) = host.on_load {
         on_load(&assets)?;
     }
+    let weather = std::cell::RefCell::new(&mut *context.weather);
+    let effects = std::cell::RefCell::new(&mut *context.effects);
+    let effect_reader = |value: &crate::io::json_reader::Jval, sounds: &crate::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
+        crate::modding::content_parser::ContentParser::read_effect(
+            value, &mut **effects.borrow_mut(), sounds, warnings, false,
+        )
+    };
     let mut patch_context = PatchContext {
         world,
-        units: context.units,
-        combat: context.combat,
+        units: Some(context.units),
+        combat: Some(context.combat),
+        weather: &weather,
+        effects: &effects,
+        waves: context.waves,
         registry,
-        headless: context.headless,
+        headless: host.headless,
         editor: false,
-        planet: context.planet,
-        block_post_init: context.block_post_init,
-        effect_reader: context.effect_reader,
-        sounds: context.sounds,
+        planet: host.planet,
+        block_post_init: host.block_post_init,
+        effect_reader: &effect_reader,
+        sounds: host.sounds,
         world_lifecycle: None,
-        content_array_fix: context.state.content_array_fix.clone(),
+        content_array_fix: host.state.content_array_fix.clone(),
     };
-    let mut runtime = context.runtime;
+    let mut runtime = host.runtime;
     let report = match runtime.as_mut() {
-        Some(backend) => context.state.load(
+        Some(backend) => host.state.load(
             assets,
             &mut patch_context,
-            context.cache,
+            host.cache,
             Some(&mut **backend),
         ),
-        None => context
+        None => host
             .state
-            .load(assets, &mut patch_context, context.cache, None),
+            .load(assets, &mut patch_context, host.cache, None),
     }
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     if !report.unimplemented.is_empty() {
         match runtime.as_mut() {
-            Some(backend) => context
+            Some(backend) => host
                 .state
                 .unload(&mut patch_context, Some(&mut **backend)),
-            None => context.state.unload(&mut patch_context, None),
+            None => host.state.unload(&mut patch_context, None),
         }
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         return Err(io::Error::new(

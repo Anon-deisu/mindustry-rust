@@ -12,18 +12,22 @@ use crate::{
 };
 use image::ImageEncoder;
 use mindustry::{
-    ctype::ContentType,
+    core::{FileTree, World},
+    ctype::UnlockableContent,
+    entities::{UnitWorld, WeatherWorld},
     graphics::{
         draw::{RegionSource, TextureRegion},
-        unit_icons::RgbaImage,
+        unit_icons::{self, IconParts, IconSource, RgbaImage},
     },
     modding::{
         data::{Asset, AssetRef, ImageAsset},
         data_asset_cache::DataAssetCache,
-        data_patcher::PatchTarget,
+        data_patcher::{PatchContext, PatchTarget},
     },
+    type_::{UnitType, Weather, weather::WeatherKind},
 };
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     error::Error,
     io,
@@ -37,7 +41,7 @@ struct ContentSpriteSaver<'a> {
     assets: &'a mut Vec<AssetRef>,
     cache: &'a mut DataAssetCache,
     inputs: HashMap<String, usize>,
-    pixels: HashMap<String, RgbaImage>,
+    pixels: RefCell<HashMap<String, RgbaImage>>,
     current_hash: String,
     packed: usize,
 }
@@ -64,13 +68,13 @@ fn blank_pixmap() -> RgbaImage {
     }
 }
 
-impl ContentIconPacker for ContentSpriteSaver<'_> {
-    fn pixels(&mut self, name: &str) -> Result<RgbaImage, Box<dyn Error>> {
-        if let Some(image) = self.pixels.get(name) {
-            return Ok(image.clone());
+impl ContentSpriteSaver<'_> {
+    fn source_pixels(&self, name: &str) -> RgbaImage {
+        if let Some(image) = self.pixels.borrow().get(name) {
+            return image.clone();
         }
         let Some(&index) = self.inputs.get(name) else {
-            return Ok(blank_pixmap());
+            return blank_pixmap();
         };
         let body = self.assets[index].borrow();
         let Asset::Image(asset) = &*body else {
@@ -93,8 +97,35 @@ impl ContentIconPacker for ContentSpriteSaver<'_> {
                 blank_pixmap()
             }
         };
-        self.pixels.insert(name.to_owned(), image.clone());
-        Ok(image)
+        self.pixels.borrow_mut().insert(name.to_owned(), image.clone());
+        image
+    }
+
+    fn create_unit_icons(
+        &mut self,
+        unit: &UnitType,
+        linear: bool,
+        outlined: &mut HashSet<String>,
+    ) -> Result<(), Box<dyn Error>> {
+        let icons = unit_icons::create_icons(
+            unit,
+            |name| self.source_pixels(name),
+            |name| self.renderer.has_region(name),
+            &IconParts::from_unit(unit),
+            linear,
+            IconSource::Map(&|name| self.inputs.contains_key(name)),
+            outlined,
+        );
+        for (name, image) in icons {
+            self.add(IconPage::Main, name, image)?;
+        }
+        Ok(())
+    }
+}
+
+impl ContentIconPacker for ContentSpriteSaver<'_> {
+    fn pixels(&mut self, name: &str) -> Result<RgbaImage, Box<dyn Error>> {
+        Ok(self.source_pixels(name))
     }
 
     fn add(
@@ -128,33 +159,118 @@ impl ContentIconPacker for ContentSpriteSaver<'_> {
     }
 }
 
-impl Application {
-    /// The load phase for the currently supported data-content constructors.
-    /// Their block layers resolve directly from the renderer at draw/generation
-    /// time; no unrelated base atlas generation or global drawer load is run.
-    pub(super) fn load_editor_content_regions(&mut self, keys: &[PatchTarget]) -> io::Result<()> {
-        let renderer = &self.native.as_ref().unwrap().renderer;
-        for target in keys {
-            if let PatchTarget::Block(reference) = target {
-                self.logic.world.resolve_block_mut(reference).load_icon(renderer);
-                continue;
+/// ParticleWeather.load returns the original standalone texture request.
+/// The caller submits it after releasing the weather definition borrow.
+pub(super) fn load_weather_regions(weather: &mut Weather, renderer: &Renderer) -> Option<String> {
+    weather.load_icon(renderer);
+    match &mut weather.kind {
+        WeatherKind::Base => None,
+        WeatherKind::Particle(particle) => particle.load(renderer),
+        WeatherKind::Rain(rain) => {
+            rain.load(renderer);
+            None
+        }
+    }
+}
+
+/// Shared by native map/save/network installation and the editor apply pass.
+pub(super) fn load_content_regions(
+    renderer: &mut Renderer,
+    files: &FileTree,
+    linear: bool,
+    context: &mut PatchContext<'_>,
+    target: &PatchTarget,
+) -> Result<(), String> {
+    MapAtlas { renderer, files, linear }.bind(
+        context.world, context.units.as_deref_mut(), context.weather, target, true,
+    )
+}
+
+struct MapAtlas<'a> {
+    renderer: &'a mut Renderer,
+    files: &'a FileTree,
+    linear: bool,
+}
+
+impl MapAtlas<'_> {
+    fn bind(
+        &mut self,
+        world: &mut World,
+        units: Option<&mut UnitWorld>,
+        weather: &RefCell<&mut WeatherWorld>,
+        target: &PatchTarget,
+        warn_missing_icon: bool,
+    ) -> Result<(), String> {
+        let renderer = &mut *self.renderer;
+        let content = match target {
+            PatchTarget::Item(reference) => {
+                let item = world.items.resolve_mut(reference);
+                item.load_icon(renderer);
+                &item.unlockable
             }
-            if let PatchTarget::TeamEntry(reference) = target {
-                self.logic.world.team_entries.resolve_mut(reference).load_icon(renderer);
-                continue;
+            PatchTarget::Block(reference) => {
+                let block = world.resolve_block_mut(reference);
+                block.load_icon(renderer);
+                &block.content
             }
-            let key = target.key();
-            match key.content_type {
-                ContentType::Item => self.logic.world.items[key.id as usize].load_icon(renderer),
-                ContentType::Liquid => self.logic.world.liquids[key.id as usize].load_icon(renderer),
-                ContentType::Status => self.logic.units.status_effects[key.id as usize].load_icon(renderer),
-                other => return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    format!("Editor content region loading for {} is not implemented", other.name()),
-                )),
+            PatchTarget::Liquid(reference) => {
+                let liquid = world.liquids.resolve_mut(reference);
+                liquid.load_icon(renderer);
+                &liquid.unlockable
+            }
+            PatchTarget::Status(reference) => {
+                let status = units.unwrap().status_effects.resolve_mut(reference);
+                status.load_icon(renderer);
+                &status.unlockable
+            }
+            PatchTarget::Unit(reference) => {
+                let unit = units.unwrap().resolve_unit_type_mut(reference);
+                unit.load_icon(renderer);
+                unit.load_regions(renderer, self.linear);
+                &unit.unlockable
+            }
+            PatchTarget::Weather(reference) => {
+                let noise = load_weather_regions(weather.borrow_mut().definition_mut(reference), renderer);
+                if let Some(path) = noise {
+                    renderer.preload_weather_noise(&path, self.files).map_err(|error| error.to_string())?;
+                }
+                // DataPatcher exempts Weather from the missing-icon warning.
+                return Ok(());
+            }
+            PatchTarget::TeamEntry(reference) => {
+                let team = world.team_entries.resolve_mut(reference);
+                team.load_icon(renderer);
+                &team.unlockable
+            }
+            PatchTarget::Other(key) => return Err(format!(
+                "Content region loading for {} is not implemented", key.content_type.name(),
+            )),
+        };
+        if warn_missing_icon && !renderer.is_found(content.ui_icon.as_ref().unwrap()) {
+            if let Some(asset) = &content.minfo.asset {
+                asset.content_mut().warnings.push(format!(
+                    "[{}] Could not find an icon. Ensure that you have an image named '{}' loaded. Remember that imported images always have the 'dp-' prefix automatically applied.",
+                    content.name.strip_prefix("dp-").unwrap(), content.name,
+                ));
             }
         }
         Ok(())
+    }
+}
+
+impl Application {
+    /// added_content includes retained declarations no longer in the active loader.
+    pub(super) fn editor_asset_content(&self, target: &PatchTarget) -> &UnlockableContent {
+        match target {
+            PatchTarget::Item(r) => &self.logic.world.items.resolve(r).unlockable,
+            PatchTarget::Block(r) => &self.logic.world.resolve_block(r).content,
+            PatchTarget::Liquid(r) => &self.logic.world.liquids.resolve(r).unlockable,
+            PatchTarget::Status(r) => &self.logic.units.status_effects.resolve(r).unlockable,
+            PatchTarget::Unit(r) => &self.logic.units.resolve_unit_type(r).unlockable,
+            PatchTarget::Weather(r) => &self.logic.weather.definition(r).unlockable,
+            PatchTarget::TeamEntry(r) => &self.logic.world.team_entries.resolve(r).unlockable,
+            PatchTarget::Other(_) => unreachable!("Map content assets have typed targets"),
+        }
     }
 
     pub(super) fn regenerate_editor_content_sprites(&mut self, force_pack: bool) -> io::Result<()> {
@@ -168,25 +284,9 @@ impl Application {
         }
 
         let mut content_to_pack = Vec::new();
-        {
-            for target in all_content {
-                let key = target.key();
-                let asset = if let PatchTarget::Block(reference) = &target {
-                    self.logic.world.resolve_block(reference).minfo.asset.clone()
-                } else if let PatchTarget::TeamEntry(reference) = &target {
-                    self.logic.world.team_entries.resolve(reference).minfo.asset.clone()
-                } else { match key.content_type {
-                    ContentType::Item => self.logic.world.items[key.id as usize].minfo.asset.clone(),
-                    ContentType::Liquid => self.logic.world.liquids[key.id as usize].minfo.asset.clone(),
-                    ContentType::Status => self.logic.units.status_effects[key.id as usize].minfo.asset.clone(),
-                    other => return Err(io::Error::new(
-                        io::ErrorKind::Unsupported,
-                        format!("Editor sprite generation for {} is not implemented", other.name()),
-                    )),
-                }};
-                let Some(asset) = asset else { continue };
-                content_to_pack.push((target, asset.content().hash_data()));
-            }
+        for target in all_content {
+            let Some(asset) = &self.editor_asset_content(&target).minfo.asset else { continue };
+            content_to_pack.push((target, asset.content().hash_data()));
         }
 
         let packed = {
@@ -220,38 +320,38 @@ impl Application {
                 assets: &mut data.assets,
                 cache: &mut self.asset_cache,
                 inputs,
-                pixels: HashMap::new(),
+                pixels: RefCell::new(HashMap::new()),
                 current_hash: String::new(),
                 packed: 0,
             };
             let mut outlined = HashSet::new();
             for (target, hash) in &content_to_pack {
-                let key = target.key();
                 saver.current_hash.clone_from(hash);
-                let result = if let PatchTarget::Block(reference) = target {
-                    create_block_icons(&mut self.logic.world, reference, &mut saver, linear)
-                } else if let PatchTarget::TeamEntry(_) = target {
-                    // TeamEntry inherits UnlockableContent's empty createIcons.
-                    Ok(())
-                } else { match key.content_type {
-                    ContentType::Item => create_item_icons(&self.logic.world.items[key.id as usize], &mut saver),
-                    ContentType::Liquid => Ok(()), // Liquid inherits empty UnlockableContent.createIcons.
-                    ContentType::Status => {
-                        let status = &self.logic.units.status_effects[key.id as usize];
-                        if status.outline {
-                            let icon = status.ui_icon.as_ref().unwrap();
-                            if renderer.is_found(icon) && outlined.insert(icon.name.clone()) {
-                                create_status_icons(status, &mut saver, linear)
-                            } else {
-                                Ok(())
-                            }
+                let result = match target {
+                    PatchTarget::Block(reference) => {
+                        create_block_icons(&mut self.logic.world, reference, &mut saver, linear)
+                    }
+                    PatchTarget::Item(reference) => {
+                        create_item_icons(self.logic.world.items.resolve(reference), &mut saver)
+                    }
+                    PatchTarget::Status(reference) => {
+                        let status = self.logic.units.status_effects.resolve(reference);
+                        let icon = status.ui_icon.as_ref().unwrap();
+                        if status.outline && renderer.is_found(icon) && outlined.insert(icon.name.clone()) {
+                            create_status_icons(status, &mut saver, linear)
                         } else {
                             Ok(())
                         }
                     }
-                    _ => unreachable!("content_to_pack contains declared supported content"),
-                }};
+                    PatchTarget::Unit(reference) => {
+                        saver.create_unit_icons(self.logic.units.resolve_unit_type(reference), linear, &mut outlined)
+                    }
+                    // These inherit UnlockableContent.createIcons, which emits no sprites.
+                    PatchTarget::Liquid(_) | PatchTarget::Weather(_) | PatchTarget::TeamEntry(_) => Ok(()),
+                    PatchTarget::Other(_) => unreachable!("Map content assets have typed targets"),
+                };
                 if let Err(error) = result {
+                    let key = target.key();
                     eprintln!("Failed to create icons for {} {}: {error}", key.content_type.name(), key.id);
                 }
             }
@@ -259,8 +359,21 @@ impl Application {
         };
         if packed > 0 || force_pack {
             self.reload_editor_images()?;
-            let keys: Vec<_> = content_to_pack.into_iter().map(|(key, _)| key).collect();
-            self.load_editor_content_regions(&keys)?;
+            // DataManager rebinds the newly packed content, without repeating
+            // DataPatcher's initial diagnostic or changing loader membership.
+            let mut atlas = MapAtlas {
+                renderer: &mut self.native.as_mut().unwrap().renderer,
+                files: &self.file_tree,
+                linear: self.ui.settings.settings.get_bool("linear"),
+            };
+            let weather = RefCell::new(&mut self.logic.weather);
+            for (target, _) in content_to_pack {
+                if let Err(error) = atlas.bind(
+                    &mut self.logic.world, Some(&mut self.logic.units), &weather, &target, false,
+                ) {
+                    eprintln!("Failed to load icons for {target:?}: {error}");
+                }
+            }
         }
         Ok(())
     }

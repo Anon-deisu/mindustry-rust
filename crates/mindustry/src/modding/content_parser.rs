@@ -17,7 +17,7 @@ use crate::{
 };
 use std::path::Path;
 
-mod unit_content;
+pub(super) mod unit_content;
 pub(super) mod weather_content;
 
 pub struct PendingContent {
@@ -83,7 +83,7 @@ impl ContentParser {
         }
         let class = fields
             .iter()
-            .find(|(key, _)| key == "type")
+            .find(|(key, _)| key == "type" && asset.content_type != ContentType::Unit)
             .map(|(_, value)| string(value))
             .transpose()?;
         let mut warnings = Vec::new();
@@ -130,9 +130,12 @@ impl ContentParser {
                 metadata(&mut value.unlockable, asset, asset_reference, origin, &mut fields)?;
                 fields.retain(|(key, _)| key != "type");
             }
-            ContentType::Unit if matches!(&origin, ModOrigin::Mod { .. }) => {
+            ContentType::Unit => {
                 let units = units.ok_or("New UnitType requires the canonical UnitWorld")?;
-                let reference = unit_content::declare(name, &mut fields, units, registry)?;
+                let reference = unit_content::declare(
+                    name, &mut fields, units, registry,
+                    matches!(&origin, ModOrigin::Mod { .. }), &mut warnings,
+                )?;
                 asset.content = Some(PatchTarget::Unit(reference.clone()));
                 metadata(&mut units.resolve_unit_type_mut(&reference).unlockable, asset, asset_reference, origin, &mut fields)?;
             }
@@ -523,6 +526,9 @@ pub(crate) fn initialize_post(
     match target {
         PatchTarget::Block(reference) => {
             block_post_init(world.blocks.resolve_mut(reference), &world.items);
+        }
+        PatchTarget::Unit(reference) => {
+            units.ok_or("Missing unit owner")?.resolve_unit_type_mut(reference).post_init();
         }
         _ => unlockable_mut(world, units, target)?.post_init(),
     }

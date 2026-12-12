@@ -228,6 +228,56 @@ impl ContentRegistry {
     pub fn last_added(&self) -> Option<ContentKey> {
         self.last_added
     }
+    /// A failed declaration can leave last_added pointing past the active sequence.
+    /// Compare original objects, not a reused ordinal, across the next parse.
+    pub(crate) fn last_added_value(&self) -> Option<ContentValue> {
+        let key = self.last_added()?;
+        self.name(key.content_type, key.id)?;
+        Some(self.value(key))
+    }
+
+    pub(crate) fn map_ordinal(&self, target: &ContentValue) -> Option<ContentId> {
+        let reference = match target {
+            ContentValue::Item(r) | ContentValue::Liquid(r) | ContentValue::Status(r)
+            | ContentValue::Block(r) | ContentValue::Unit(r) | ContentValue::Weather(r) => r,
+            _ => unreachable!("ContentAsset.loadableContent"),
+        };
+        let content_type = reference.key().content_type;
+        let id = self.id(content_type, reference.declared_name())?;
+        (self.value(ContentKey { content_type, id }) == *target).then_some(id)
+    }
+
+    /// ContentLoader.remove(content), distinct from removeLast: both name maps
+    /// and the active sequence lose exactly this object. Public IDs stay intact.
+    pub(crate) fn remove_map_content(&mut self, target: &ContentValue) -> bool {
+        let Some(id) = self.map_ordinal(target) else { return false };
+        let kind = target.key().content_type;
+        let index = kind as usize;
+        let slot = id as usize;
+        let name = self.names[index].remove(slot);
+        self.ids[index].remove(&name);
+        for (position, sibling) in self.names[index].iter().enumerate().skip(slot) {
+            *self.ids[index].get_mut(sibling).unwrap() = position as ContentId;
+        }
+        if self.all_names.get(&name) == Some(target) {
+            self.all_names.remove(&name);
+        }
+        match kind {
+            ContentType::Item => { self.item_membership.remove(slot); }
+            ContentType::Liquid => { self.liquid_membership.remove(slot); }
+            ContentType::Status => { self.status_membership.remove(slot); }
+            ContentType::Block => { self.block_membership.remove(slot); }
+            ContentType::Weather => { self.weather_membership.remove(slot); }
+            ContentType::Unit => {
+                self.unit_membership.remove(&id);
+                let tail = self.unit_membership.split_off(&id);
+                self.unit_membership.extend(tail.into_iter().map(|(key, value)| (key - 1, value)));
+            }
+            _ => unreachable!("ContentAsset.loadableContent"),
+        }
+        true
+    }
+
     pub fn remove_last(&mut self) {
         if let Some(key) = self.last_added {
             let index = key.content_type as usize;

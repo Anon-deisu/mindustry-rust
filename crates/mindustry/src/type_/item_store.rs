@@ -29,6 +29,10 @@ impl ItemStore {
         reference
     }
 
+    pub(crate) fn remove_map_definition(&mut self, reference: &ItemRef) {
+        self.active.retain(|member| member != reference);
+    }
+
     pub fn current_ref(&self, id: ContentId) -> ItemRef { self.active[id as usize].clone() }
     pub fn current(&self, id: ContentId) -> &Item { self.resolve(&self.active[id as usize]) }
     pub fn current_mut(&mut self, id: ContentId) -> &mut Item {

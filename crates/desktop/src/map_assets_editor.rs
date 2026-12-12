@@ -90,21 +90,12 @@ impl super::Application {
                 .collect(),
         );
         let mut icons = Vec::new();
-        let visibility = super::visibility(&self.logic);
-        let context = mindustry::ui::dialogs::database_context::DatabaseContext {
-            logic: &self.logic,
-            planets: &self.planets,
-            presets: &self.sector_presets,
-            registry: &self.content,
-            visibility: &visibility,
-            advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
-        };
         let data = self.logic.state.data.borrow();
         for asset in &data.assets {
             if let Asset::Content(asset) = &*asset.borrow() {
                 if let Some(target) = &asset.content {
                     let key = target.key();
-                    let content = context.content_value(target);
+                    let content = self.editor_asset_content(target);
                     let renderer = &self.native.as_ref().unwrap().renderer;
                     if let Some(region) = content
                         .ui_icon

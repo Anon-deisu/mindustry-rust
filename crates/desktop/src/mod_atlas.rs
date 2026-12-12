@@ -652,7 +652,7 @@ impl Renderer {
                     |region| sources.borrow().has_region(region),
                     &parts,
                     linear,
-                    Some(&name),
+                    mindustry::graphics::unit_icons::IconSource::Mod(&name),
                     outlined,
                 );
                 drop(sources);

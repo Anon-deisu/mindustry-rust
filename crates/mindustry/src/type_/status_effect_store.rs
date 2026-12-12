@@ -33,6 +33,10 @@ impl StatusEffectStore {
         reference
     }
 
+    pub(crate) fn remove_map_definition(&mut self, reference: &StatusEffectRef) {
+        self.active.retain(|member| member != reference);
+    }
+
     /// Loader/wire binding: the result, not the ordinal, is retained by runtime owners.
     pub fn current_ref(&self, id: ContentId) -> StatusEffectRef {
         self.active[id as usize].clone()

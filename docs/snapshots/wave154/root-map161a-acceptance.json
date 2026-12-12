@@ -1,0 +1,88 @@
+{
+  "snapshot": "ONE161a",
+  "status": "PASS_MAP_SWITCH_AND_MIXED_CONTENT_REVIEW",
+  "accepted_utc": "2026-12-12T11:22:18.621507+00:00",
+  "desktop_sha256": "481f5b30721920eafb455124b35e0f2339473173c519ac702e425f2ca5c38c58",
+  "source_manifest_sha256": "e169233170084c5d638964148c605c3cd1512dfbbe3186a93213e2492fb55a53",
+  "official_game_build": 160,
+  "executions": 2,
+  "desktop_exit_codes": [
+    0,
+    0
+  ],
+  "original_mixed_checks": {
+    "exit_zero": true,
+    "expected_content_error_only": true,
+    "one_startup_save": true,
+    "input_unchanged": true,
+    "map_name": true,
+    "unit_table": false,
+    "weather_table": true,
+    "failed_name_absent": true,
+    "saved_records": true
+  },
+  "first_mixed_result": "\u9996\u6b21\u5bf9\u7167\u4f7f\u7528\u65e7\u5730\u56fe\u7684 69 \u4e2a\u5355\u4f4d\u540d\uff0cunit_table \u672a\u901a\u8fc7\u3002\u539f\u59cb\u65e5\u5fd7\u548c\u65ad\u8a00\u7ed3\u679c\u5747\u4e88\u4fdd\u7559\u3002",
+  "review_method": "\u6309\u540c\u4e00\u7a0b\u5e8f\u5199\u51fa\u7684\u539f\u7248 Maze \u5b58\u6863\u9010\u9879\u6bd4\u5bf9\u3002\u5f53\u524d 70 \u4e2a\u5185\u7f6e\u5355\u4f4d\u5305\u62ec\u5728 content/blocks.rs \u6ce8\u518c\u7684 turret-unit-build-tower\uff0c\u539f\u59cb\u5730\u56fe\u7f3a\u5c11\u8be5\u540d\u79f0\u3002",
+  "source_file_sha256": "1671dc92b758651ba3e26704f8dc149d262c7466ef037f5dd4bfe0f8185481ae",
+  "error": "Error loading content: badstatus161.json: Weather status must be a status name or an object",
+  "serialized": [
+    {
+      "path": "target\\verification\\wave154\\map_acceptance161\\runtime\\profile\\saves\\0.msav",
+      "sha256": "1847f43b795ff24470e92ef6b1ab3216ef1ce90d77a94b307b320382c3a1a9d2",
+      "map": "MazePort64aLoad",
+      "units": 71,
+      "weather": 7,
+      "content_header_sha256": "72b6525a227712d2a14223296130634957d8cee10b802808ffe75e340081a830",
+      "registered_unit_names": [
+        "dp-swift161"
+      ],
+      "registered_weather_names": [
+        "dp-drizzle161"
+      ],
+      "assets": 3
+    },
+    {
+      "path": "target\\verification\\wave154\\map_acceptance161\\runtime\\profile\\saves\\1.msav",
+      "sha256": "d1ec17e69a079a5da646fbf1e5844ae07e081b4d1138ac862470771d1fa0960f",
+      "map": "Maze",
+      "units": 70,
+      "weather": 6,
+      "content_header_sha256": "d7e4243a3e10256666e61bd9ce128f8a2a20bf556004bb4040b9cb36ad204fd9",
+      "registered_unit_names": [],
+      "registered_weather_names": [],
+      "assets": 0
+    },
+    {
+      "path": "target\\verification\\wave154\\map_failure_desktop161\\runtime\\profile\\saves\\0.msav",
+      "sha256": "49e33cb23616f50a2ad61ae8dec8cb67982e2ade672da90462338c8ad349455b",
+      "map": "MazePort64aLoad",
+      "units": 71,
+      "weather": 7,
+      "content_header_sha256": "72b6525a227712d2a14223296130634957d8cee10b802808ffe75e340081a830",
+      "registered_unit_names": [
+        "dp-swift161"
+      ],
+      "registered_weather_names": [
+        "dp-drizzle161"
+      ],
+      "assets": 4
+    }
+  ],
+  "visual_review": "\u7528 M161 \u641c\u7d22\u80fd\u770b\u5230 Swift \u56fe\u6807\uff0c\u6253\u5f00\u8be6\u60c5\u53ef\u89c1\u751f\u547d\u503c 815\u3001\u62a4\u7532 3\u3001\u901f\u5ea6 9\u3001\u5bb9\u91cf 50\u3002\u5207\u5230 Maze \u540e\u4fdd\u6301\u76f8\u540c\u641c\u7d22\u6761\u4ef6\uff0c\u7ed3\u679c\u4e3a\u7a7a\u3002",
+  "result": "\u6b63\u5e38\u5730\u56fe\u4e0e\u5305\u542b\u9519\u8bef\u5929\u6c14\u7684\u5730\u56fe\u4fdd\u5b58\u4e86\u9010\u5b57\u8282\u76f8\u540c\u7684\u5185\u5bb9\u540d\u79f0\u8868\u3002\u4e24\u8005\u76f8\u5bf9\u539f\u7248\u5730\u56fe\u90fd\u53ea\u591a\u4e86\u4e00\u4e2a\u6709\u6548\u5355\u4f4d\u548c\u4e00\u79cd\u6709\u6548\u5929\u6c14\u3002\u9519\u8bef\u5929\u6c14\u4ec5\u4fdd\u7559\u5728\u539f\u59cb\u8d44\u6e90\u5217\u8868\u4e2d\u3002",
+  "evidence": {
+    "target\\verification\\wave154\\map_acceptance161\\runtime\\run.json": "498816b8e2eaf9df5e8a03c69038652779bafe17bc0dcd08e2839267f0d5314b",
+    "target\\verification\\wave154\\map_acceptance161\\runtime\\observations.json": "cda2ba03f374890041103d5e7a02d745cb2d557268f6e57cd1ea738c5e9624a5",
+    "target\\verification\\wave154\\map_acceptance161\\runtime\\stderr.log": "a6344bc6e7d0bf03fbd9758b60787199868d6f76d394992b76dff8a88289bb33",
+    "target\\verification\\wave154\\map_acceptance161\\runtime\\swift.atlas.txt": "ffb91e1f341a711941f71b4383bd011e18f1416d8d4a9938304543e893c2af38",
+    "target\\verification\\wave154\\map_acceptance161\\runtime\\details.png": "9d8548cd5d2ed269c7d12cae99a674132ee189d72cd8e8816d5c3f06b32078e2",
+    "target\\verification\\wave154\\map_acceptance161\\runtime\\cleared.png": "9bc5193a8d5918ce0ab2a56ea08c2c3e483c909663db2e0094ddd59ffeed6b6b",
+    "target\\verification\\wave154\\map_acceptance161\\runtime\\grid.png": "eeb10b436591da096a8310bb9f273f6ad24eff5daa701f0677a20384fbd46b09",
+    "target\\verification\\wave154\\map_failure_desktop161\\runtime\\run.json": "a82acdbac5238a20bb436ffd89e3d83c3a085fae575e86364d0f51dfcedb84a6",
+    "target\\verification\\wave154\\map_failure_desktop161\\runtime\\observations.json": "22bfa9d5345f7b6445ffdd66d64c489e0aaa547b4a0e34f69f2909e4d94de212",
+    "target\\verification\\wave154\\map_failure_desktop161\\runtime\\stderr.log": "da6d0102299bce14e14c0036cf0c886efd1155cdbbad856ae0dcf835e7d665dd",
+    "target\\verification\\wave154\\map_acceptance161\\runtime\\profile\\saves\\0.msav": "1847f43b795ff24470e92ef6b1ab3216ef1ce90d77a94b307b320382c3a1a9d2",
+    "target\\verification\\wave154\\map_acceptance161\\runtime\\profile\\saves\\1.msav": "d1ec17e69a079a5da646fbf1e5844ae07e081b4d1138ac862470771d1fa0960f",
+    "target\\verification\\wave154\\map_failure_desktop161\\runtime\\profile\\saves\\0.msav": "49e33cb23616f50a2ad61ae8dec8cb67982e2ade672da90462338c8ad349455b"
+  }
+}

@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/mod/DataPatcher.java
 use super::{
-    data::AssetRef,
+    data::{AssetRef, ContentAsset},
     patch_fields::{Field, Stored, RequirementFieldIdentity, string},
     patch_weapons::SharedFieldIdentity,
 };
@@ -61,6 +61,10 @@ pub struct PatchContext<'a> {
     pub world: &'a mut World,
     pub units: Option<&'a mut UnitWorld>,
     pub combat: Option<&'a mut CombatWorld>,
+    // The editor lifecycle and effect reader borrow these same owners during callbacks.
+    pub weather: &'a std::cell::RefCell<&'a mut crate::entities::WeatherWorld>,
+    pub effects: &'a std::cell::RefCell<&'a mut crate::entities::effect::EffectSystem>,
+    pub waves: &'a mut crate::game::Waves,
     pub registry: &'a mut ContentRegistry,
     pub headless: bool,
     pub editor: bool,
@@ -133,6 +137,12 @@ impl PatchContext<'_> {
             }
             PatchTarget::Status(reference) => {
                 let mut field = Field::Object(self.units.as_deref_mut().ok_or("Missing status owner")?.status_effects.resolve_mut(reference));
+                for part in path { field = field.child(part, &registry)?; }
+                operation(field)
+            }
+            PatchTarget::Weather(reference) => {
+                let mut weather = self.weather.borrow_mut();
+                let mut field = Field::Object(weather.definition_mut(reference));
                 for part in path { field = field.child(part, &registry)?; }
                 operation(field)
             }
@@ -220,6 +230,10 @@ impl PatchContext<'_> {
             PatchTarget::Item(reference) => { self.world.items.resolve_mut(reference).after_patch(); return Ok(()); }
             PatchTarget::Liquid(reference) => { self.world.liquids.resolve_mut(reference).after_patch(); return Ok(()); }
             PatchTarget::Status(reference) => { self.units.as_deref_mut().ok_or("Missing status owner")?.status_effects.resolve_mut(reference).after_patch(); return Ok(()); }
+            PatchTarget::Weather(reference) => {
+                self.weather.borrow_mut().definition_mut(reference).after_patch();
+                return Ok(());
+            }
             _ => {}
         }
         let key = target.key();
@@ -256,6 +270,61 @@ fn after_patch_block_consumers(
     }
 }
 
+enum ContentFailure<'a> {
+    Declaration(&'a str),
+    Fields,
+    InitOrLoad,
+}
+
+impl PatchContext<'_> {
+    fn with_map_content<T>(
+        &mut self,
+        target: &PatchTarget,
+        action: impl FnOnce(&mut crate::ctype::UnlockableContent) -> T,
+    ) -> Result<T, String> {
+        if let PatchTarget::Weather(reference) = target {
+            let mut weather = self.weather.borrow_mut();
+            return Ok(action(&mut weather.definition_mut(reference).unlockable));
+        }
+        let value = super::content_parser::unlockable_mut(self.world, self.units.as_deref_mut(), target)?;
+        Ok(action(value))
+    }
+
+    fn mark_content_error(
+        &mut self,
+        target: &PatchTarget,
+        phase: ContentFailure<'_>,
+        error: String,
+        report: &mut PatchReport,
+    ) -> Result<(), String> {
+        self.with_map_content(target, |value| {
+            match phase {
+                ContentFailure::Declaration(path) => {
+                    value.minfo.source_file = Some(path.into());
+                    value.minfo.origin = Some(crate::ctype::ModOrigin::DataPatch);
+                    // Java links the ContentAsset only after parse returns.
+                    value.minfo.asset = None;
+                }
+                ContentFailure::Fields if value.has_errored() => return,
+                ContentFailure::Fields => {}
+                ContentFailure::InitOrLoad => {
+                    if let Some(asset) = &value.minfo.asset {
+                        asset.content_mut().errored = true;
+                    }
+                }
+            }
+            let message = match &value.minfo.source_file {
+                Some(file) => format!("{}: {error}", file.display()),
+                None => format!("{}: {error}", value.name),
+            };
+            eprintln!("Error loading content: {message}");
+            value.minfo.error = Some(message.clone());
+            value.minfo.base_error = Some(error);
+            report.warnings.push(message);
+        })
+    }
+}
+
 struct PatchRecord {
     content: PatchTarget,
     path: Vec<String>,
@@ -289,6 +358,7 @@ pub struct DataPatcher {
     original_blocks: Vec<ContentRef>,
     original_team_entries: Vec<ContentRef>,
     original_units: Option<BTreeMap<ContentId, ContentRef>>,
+    map_units: super::content_parser::unit_content::MapUnitChanges,
     original_statuses: Option<Vec<ContentRef>>,
     added_content: Vec<PatchTarget>,
     added_vars: Vec<String>,
@@ -305,6 +375,28 @@ impl DataPatcher {
         &self.added_content
     }
 
+    fn remove_failed_content(&mut self, context: &mut PatchContext<'_>, target: &PatchTarget) {
+        // The original phase snapshot is still visited by init, postInit and load.
+        // Detach membership once, without destroying or retargeting retained bodies.
+        if !context.registry.remove_map_content(target) { return; }
+        match target {
+            PatchTarget::Item(r) => context.world.items.remove_map_definition(r),
+            PatchTarget::Liquid(r) => context.world.liquids.remove_map_definition(r),
+            PatchTarget::Block(r) => context.world.blocks.remove_map_definition(r),
+            PatchTarget::Status(r) => {
+                context.units.as_deref_mut().unwrap().status_effects.remove_map_definition(r);
+            }
+            PatchTarget::Unit(r) => {
+                self.map_units.remove(context.world, r);
+                let units = context.units.as_deref_mut().unwrap();
+                units.unit_types.remove_map_definition(r);
+                units.content_unit_count = context.registry.count(ContentType::Unit);
+            }
+            PatchTarget::Weather(r) => context.weather.borrow_mut().remove_map_definition(r),
+            _ => unreachable!("ContentAsset.loadableContent"),
+        }
+    }
+
     /// New patch sets replace the old set; original values survive repeated edits
     /// of the same field and are restored in reverse modification order.
     pub fn apply(
@@ -313,7 +405,7 @@ impl DataPatcher {
         content: &mut [AssetRef],
         context: &mut PatchContext<'_>,
     ) -> Result<PatchReport, String> {
-        self.apply_with_reload(patches, content, context, true)
+        self.apply_with_reload(patches, content, context, true, None)
     }
 
     pub fn apply_with_reload(
@@ -322,6 +414,7 @@ impl DataPatcher {
         content: &mut [AssetRef],
         context: &mut PatchContext<'_>,
         reload_content_world: bool,
+        mut load_regions: Option<&mut super::data_manager::ContentRegionLoader<'_>>,
     ) -> Result<PatchReport, String> {
         if self.applied {
             self.unapply_with_reload(context, reload_content_world)?;
@@ -344,91 +437,162 @@ impl DataPatcher {
         content.sort_by(|left, right| left.compare_to(right));
         let mut pending = Vec::new();
         for (index, reference) in content.iter().enumerate() {
-            {
+            let kind = {
                 let mut asset = reference.content_mut();
                 asset.errored = false;
                 asset.content = None;
                 asset.warnings.clear();
+                if !ContentAsset::LOADABLE_CONTENT.contains(&asset.content_type) {
+                    let warning = format!(
+                        "Content {} is of type '{}', which is not supported. Skipping.",
+                        asset.base.path, asset.content_type.name(),
+                    );
+                    asset.warnings.push(warning.clone());
+                    report.warnings.push(warning);
+                    continue;
+                }
                 if matches!(asset.content_type, ContentType::Item | ContentType::Liquid | ContentType::Block) {
                     context.content_array_fix.set(true);
                 }
-            }
-            match super::content_parser::ContentParser::declare(
-                reference,
-                index,
-                context.world,
-                context.units.as_deref_mut(),
-                context.registry,
-            ) {
-                Ok(value) => {
-                    self.added_content.push(value.target.clone());
+                asset.content_type
+            };
+            let previous = context.registry.last_added_value();
+            let declaration = if kind == ContentType::Weather {
+                super::content_parser::weather_content::declare_map(
+                    reference, index, &mut **context.weather.borrow_mut(), context.registry,
+                )
+            } else {
+                super::content_parser::ContentParser::declare(
+                    reference, index, context.world, context.units.as_deref_mut(), context.registry,
+                )
+            };
+            match declaration {
+                Ok(mut value) => {
+                    reference.content_mut().warnings.extend(value.warnings.iter().cloned());
+                    report.warnings.append(&mut value.warnings);
                     pending.push(value);
                 }
                 Err(error) => {
                     let mut asset = reference.content_mut();
+                    asset.content = None;
                     asset.errored = true;
                     asset.warnings.push(error.clone());
-                    report.unimplemented.push(error);
+                    let path = asset.base.path.clone();
+                    drop(asset);
+                    if let Some(last) = context.registry.last_added_value().filter(|last| Some(last) != previous.as_ref()) {
+                        self.remove_failed_content(context, &last);
+                        context.mark_content_error(&last, ContentFailure::Declaration(&path), error, &mut report)?;
+                    } else {
+                        eprintln!("Error loading content: {path}: {error}");
+                        report.warnings.push(format!("{path}: {error}"));
+                    }
                 }
             }
         }
-        let mut registry = context.registry.clone();
-        registry.set_current_mod(Some("dp".into()));
+
+        // All declarations must remain visible until the deferred reads finish.
         let loaded_sounds: HashSet<_> = context.world.processors.globals.vars.keys()
             .filter_map(|name| name.strip_prefix("@sfx-").map(str::to_owned)).collect();
-        let mut assets = super::declared_assets::DeclaredReadAssets {
-            effect: context.effect_reader, sounds: &context.sounds,
-            headless: context.headless, allow_asset_loading: false,
-            loaded_sounds: &loaded_sounds,
-        };
         for value in &pending {
-            match super::content_parser::ContentParser::read_definition_fields(
-                context.world,
-                context.units.as_deref_mut(),
-                &value.target,
-                &value.fields,
-                &registry,
-                &mut assets,
-            ) {
+            let mut assets = super::declared_assets::DeclaredReadAssets {
+                effect: context.effect_reader, sounds: &context.sounds,
+                headless: context.headless, allow_asset_loading: false,
+                loaded_sounds: &loaded_sounds,
+            };
+            context.registry.set_current_mod(Some("dp".into()));
+            let result = match &value.target {
+                PatchTarget::Unit(r) => super::content_parser::unit_content::read_map_fields(
+                    context.world, context.units.as_deref_mut(), context.waves, r,
+                    &value.fields, context.registry, &mut assets, &mut self.map_units,
+                ),
+                PatchTarget::Weather(_) => super::content_parser::weather_content::finish_map(
+                    value, context.weather, context.units.as_deref_mut(), context.registry, &mut assets,
+                ),
+                _ => super::content_parser::ContentParser::read_definition_fields(
+                    context.world, context.units.as_deref_mut(), &value.target, &value.fields,
+                    context.registry, &mut assets,
+                ),
+            };
+            context.registry.set_current_mod(None);
+            match result {
                 Ok(warnings) => {
                     content[value.asset_index].content_mut().warnings.extend(warnings.iter().cloned());
                     report.warnings.extend(warnings);
                 }
                 Err(error) => {
-                    content[value.asset_index].content_mut().errored = true;
-                    content[value.asset_index].content_mut().warnings.push(error.clone());
-                    report.unimplemented.push(error);
+                    context.mark_content_error(&value.target, ContentFailure::Fields, error, &mut report)?;
                 }
             }
         }
-        for value in &pending {
-            if content[value.asset_index].content().errored {
-                continue;
+
+        // Snapshot in loader order before pruning errored objects. Nested declarations
+        // (e.g. a Weather's inline StatusEffect) have no standalone ContentAsset.
+        let mut all = Vec::new();
+        let original = self.original_registry.as_ref().unwrap();
+        for kind in ContentAsset::LOADABLE_CONTENT {
+            for ordinal in original.count(kind)..context.registry.count(kind) {
+                let target = context.registry.value(ContentKey { content_type: kind, id: ordinal as ContentId });
+                if context.with_map_content(&target, |value| value.is_patch_content())? {
+                    all.push(target);
+                }
             }
-            super::content_parser::initialize_init(
-                context.world,
-                context.units.as_deref_mut(),
-                &value.target,
-            )?;
         }
-        // DataPatcher performs all init calls before the virtual postInit pass.
-        for value in &pending {
-            if content[value.asset_index].content().errored {
-                continue;
+        for target in &all {
+            let failed = context.with_map_content(target, |value| {
+                if let Some(error) = &value.minfo.error {
+                    if let Some(asset) = &value.minfo.asset {
+                        asset.content_mut().warnings.push(error.clone());
+                    }
+                    return true;
+                }
+                false
+            })?;
+            if failed {
+                self.remove_failed_content(context, target);
             }
-            super::content_parser::initialize_post(
-                context.world,
-                context.units.as_deref_mut(),
-                &value.target,
-                &mut *context.block_post_init,
-            )?;
         }
-        for value in &pending {
-            if content[value.asset_index].content().errored {
-                continue;
+        self.map_units.refresh_factories(context.world);
+        for target in &all {
+            let result = match target {
+                PatchTarget::Unit(r) => super::content_parser::unit_content::initialize_map_unit(
+                    context.units.as_deref_mut(), context.combat.as_deref_mut(),
+                    &mut **context.effects.borrow_mut(), r, context.registry,
+                ),
+                PatchTarget::Weather(_) => Ok(()),
+                // Only the top-level status parser installs the transition init block.
+                PatchTarget::Status(r) if context.units.as_deref().unwrap()
+                    .status_effects.resolve(r).minfo.asset.is_none() => Ok(()),
+                _ => super::content_parser::initialize_init(
+                    context.world, context.units.as_deref_mut(), target,
+                ),
+            };
+            if let Err(error) = result {
+                self.remove_failed_content(context, target);
+                context.mark_content_error(target, ContentFailure::InitOrLoad, error, &mut report)?;
             }
-            let name = registry.name(value.key.content_type, value.key.id).unwrap();
-            let variable = if value.key.content_type == ContentType::Status {
+        }
+        for target in &all {
+            let result = match target {
+                PatchTarget::Weather(r) => {
+                    context.weather.borrow_mut().definition_mut(r).unlockable.post_init();
+                    Ok(())
+                }
+                _ => super::content_parser::initialize_post(
+                    context.world, context.units.as_deref_mut(), target, &mut *context.block_post_init,
+                ),
+            };
+            if let Err(error) = result {
+                self.remove_failed_content(context, target);
+                context.mark_content_error(target, ContentFailure::InitOrLoad, error, &mut report)?;
+            }
+        }
+        self.map_units.refresh_factories(context.world);
+        self.added_content = all;
+        for target in &self.added_content {
+            let Some(name) = context.with_map_content(target, |value| {
+                (!value.has_errored()).then(|| value.name.clone())
+            })? else { continue };
+            let variable = if matches!(target, PatchTarget::Status(_)) {
                 format!("@status-{name}")
             } else {
                 format!("@{name}")
@@ -442,7 +606,7 @@ impl DataPatcher {
             {
                 context.world.processors.globals.put_object(
                     &variable,
-                    Some(match &value.target {
+                    Some(match target {
                         PatchTarget::Block(reference) => crate::logic::LogicObject::Block(reference.clone()),
                         PatchTarget::Weather(reference) => crate::logic::LogicObject::Weather(reference.clone()),
                         PatchTarget::TeamEntry(reference) => crate::logic::LogicObject::TeamEntry(reference.clone()),
@@ -459,9 +623,19 @@ impl DataPatcher {
                 );
                 self.added_vars.push(variable);
             }
-            report.added_content.push(value.key);
+            report.added_content.push(target.key());
         }
         context.world.processors.registry = context.registry.clone();
+        if !context.headless {
+            for target in &self.added_content {
+                if let Err(error) = load_regions.as_deref_mut().unwrap()(context, target) {
+                    // Client-only failures must not change synchronized membership or globals.
+                    context.mark_content_error(target, ContentFailure::InitOrLoad, error, &mut report)?;
+                }
+            }
+        }
+        let mut registry = context.registry.clone();
+        registry.set_current_mod(Some("dp".into()));
         if reload_content_world && !content.is_empty() {
             fix_content_arrays(context)?;
         }
@@ -471,50 +645,50 @@ impl DataPatcher {
             let mut asset = reference.patch_mut();
             asset.warnings.clear();
             asset.error = false;
-            let parsed = parse_hjson_document(&asset.patch);
-            let mut value = match parsed {
-                Ok(Jval::Object(values)) => values,
-                Ok(_) => {
-                    asset.error = true;
-                    asset.base.name.clear();
-                    asset.warnings.push("Patch must be a JSON object.".into());
-                    index += 1;
+            // The patch document and its metadata share one per-asset error scope.
+            let parsed = (|| -> Result<_, String> {
+                let Jval::Object(mut fields) = parse_hjson_document(&asset.patch)
+                    .map_err(|error| error.to_string())?
+                else {
+                    return Err("Patch must be a JSON object.".into());
+                };
+                if let Some(planet) = context.planet {
+                    if let Some(index) = fields.iter().position(|(name, _)| name == "requiredPlanets") {
+                        let (_, required) = fields.remove(index);
+                        if context.headless {
+                            let names = match required {
+                                Jval::Array(values) => values,
+                                value => vec![value],
+                            };
+                            let names = names.iter().map(string).collect::<Result<Vec<_>, _>>()?;
+                            if !names.iter().any(|name| name == planet) {
+                                return Ok(None);
+                            }
+                        }
+                    }
+                }
+                asset.base.name = match fields.iter().position(|(name, _)| name == "name") {
+                    Some(index) => string(&fields.remove(index).1)?,
+                    None => String::new(),
+                };
+                Ok(Some(fields))
+            })();
+            let value = match parsed {
+                Ok(Some(fields)) => fields,
+                Ok(None) => {
+                    patches.remove(index);
+                    report.removed_for_planet += 1;
                     continue;
                 }
                 Err(error) => {
                     asset.error = true;
                     asset.base.name.clear();
-                    asset.warnings.push(error.to_string());
+                    eprintln!("Failed to apply patch: {}: {error}", asset.patch);
+                    asset.warnings.push(error);
                     index += 1;
                     continue;
                 }
             };
-            if let Some(planet) = context.planet {
-                if let Some(required_index) =
-                    value.iter().position(|(name, _)| name == "requiredPlanets")
-                {
-                    let (_, required) = value.remove(required_index);
-                    if context.headless {
-                        let required = match required {
-                            Jval::Array(values) => values,
-                            value => vec![value],
-                        };
-                        let matches = required.iter().map(string).collect::<Result<Vec<_>, _>>()?;
-                        if !matches.iter().any(|name| name == planet) {
-                            patches.remove(index);
-                            report.removed_for_planet += 1;
-                            continue;
-                        }
-                    }
-                }
-            }
-            asset.base.name = match value.iter().find(|(name, _)| name == "name") {
-                Some((_, value)) => string(value)?,
-                None => String::new(),
-            };
-            if let Some(name_index) = value.iter().position(|(name, _)| name == "name") {
-                value.remove(name_index);
-            }
             asset.json = Jval::Object(value.clone());
             drop(asset);
             for (field, value) in value {
@@ -778,6 +952,8 @@ impl DataPatcher {
             }
         }
         for target in &self.added_content {
+            // callContentRemove visits only active loader members.
+            if context.registry.map_ordinal(target).is_none() { continue; }
             match target {
                 PatchTarget::Item(reference) => context.world.items.resolve_mut(reference).removed = true,
                 PatchTarget::Liquid(reference) => context.world.liquids.resolve_mut(reference).removed = true,
@@ -791,15 +967,20 @@ impl DataPatcher {
                 PatchTarget::Weather(_) | PatchTarget::Other(_) => {},
             }
         }
-        // Restoring loader membership never destroys original Block or UnitType bodies.
-        *context.registry = self.original_registry.take().unwrap();
+        // The added snapshot includes failed Weather assets. Mark only those
+        // still active beyond the copied loader's original Weather membership.
+        let original = self.original_registry.take().unwrap();
+        context.weather.borrow_mut().restore_map_membership(original.count(ContentType::Weather));
+        *context.registry = original;
         context.world.items.restore_membership(std::mem::take(&mut self.original_items));
         context.world.liquids.restore_membership(std::mem::take(&mut self.original_liquids));
         if let Some(original) = self.original_statuses.take() { context.units.as_deref_mut().unwrap().status_effects.restore_membership(original); }
         context.world.blocks.restore_membership(std::mem::take(&mut self.original_blocks));
         context.world.team_entries.restore_membership(std::mem::take(&mut self.original_team_entries));
         if let Some(original) = self.original_units.take() {
-            context.units.as_deref_mut().unwrap().unit_types.restore_membership(original);
+            let units = context.units.as_deref_mut().unwrap();
+            units.unit_types.restore_membership(original);
+            units.content_unit_count = context.registry.count(ContentType::Unit);
         }
         context.world.processors.registry = context.registry.clone();
         self.applied = false;
@@ -818,6 +999,9 @@ impl DataPatcher {
                 eprintln!("Failed to un-apply patch: {error}");
             }
         }
+        // Recipe and wave appends preceded ordinary field patches. Revert
+        // those appends after the later field resetters, on original owners.
+        self.map_units.unapply(context.world);
         for variable in self.added_vars.drain(..) {
             context.world.processors.globals.vars.remove(&variable);
         }
@@ -861,6 +1045,8 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
             crate::io::type_io::Object::Item(reference) => context.world.items.resolve(reference).removed,
             crate::io::type_io::Object::Liquid(reference) => context.world.liquids.resolve(reference).removed,
             crate::io::type_io::Object::Status(reference) => context.units.as_deref().unwrap().status_effects.resolve(reference).removed,
+            crate::io::type_io::Object::UnitType(reference) => context.units.as_deref().unwrap().resolve_unit_type(reference).removed,
+            crate::io::type_io::Object::Weather(reference) => context.weather.borrow().definition(reference).removed,
             _ => false,
         });
         let block = context.world.resolve_block_mut(&reference);

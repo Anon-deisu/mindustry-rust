@@ -8,7 +8,7 @@ use crate::{
 };
 use mindustry::{
     arc::math::Mathf,
-    core::World,
+    core::{FileTree, World},
     game::event_type::TextureStreamEvent,
     graphics::unit_icons::RgbaImage,
     modding::{
@@ -16,7 +16,7 @@ use mindustry::{
         data_asset_cache::DataAssetCache,
         data_bundle_loader::DataBundleLoader,
         data_manager::{DataAssetRuntime, DataManagerHandle},
-        data_patcher::MAX_IMAGE_SIZE,
+        data_patcher::{MAX_IMAGE_SIZE, PatchContext, PatchTarget},
     },
     ui::Bundle,
 };
@@ -33,6 +33,7 @@ use std::{
 /// Persistent resource snapshots belong to the app, not to a transient borrow
 /// adapter. They survive from DataManager.load to its matching unload.
 pub struct NativeAssetState {
+    files: Rc<FileTree>,
     managers: HashMap<usize, NativeManagerAssets>,
     completed_sender: Sender<(usize, TextureStreamUpdate)>,
     completed: Receiver<(usize, TextureStreamUpdate)>,
@@ -49,10 +50,11 @@ struct NativeManagerAssets {
     outputless_audio: OutputlessPatchAudio,
 }
 
-impl Default for NativeAssetState {
-    fn default() -> Self {
+impl NativeAssetState {
+    pub fn new(files: Rc<FileTree>) -> Self {
         let (completed_sender, completed) = mpsc::channel();
         Self {
+            files,
             managers: HashMap::new(),
             completed_sender,
             completed,
@@ -232,6 +234,16 @@ pub struct NativeAssetRuntime<'audio, 'a> {
 }
 
 impl DataAssetRuntime for NativeAssetRuntime<'_, '_> {
+    fn load_content_regions(
+        &mut self,
+        context: &mut PatchContext<'_>,
+        target: &PatchTarget,
+    ) -> Result<(), String> {
+        crate::map_assets_icons::load_content_regions(
+            self.renderer, &self.state.files, self.linear, context, target,
+        )
+    }
+
     fn with_map_resources(
         &mut self,
         callback: &mut dyn FnMut(mindustry::io::save_runtime::MapRuntimeResources<'_>) -> std::io::Result<()>,

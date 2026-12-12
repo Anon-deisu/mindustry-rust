@@ -85,6 +85,9 @@ impl CanonicalRuntime<'_> {
         if !is_unlockable(content.key().content_type) {
             return Err(error(format!("{} is not UnlockableContent", content.key().content_type)));
         }
+        if let ContentValue::Weather(reference) = content {
+            return Ok(&self.logic.weather.definition(reference).unlockable);
+        }
         Ok(unlockable_content_value_slices(
             &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
             self.services.planets, self.services.presets, content,
@@ -95,7 +98,7 @@ impl CanonicalRuntime<'_> {
         Ok(match content {
             ContentValue::Block(reference) => &mut self.logic.world.resolve_block_mut(reference).content,
             ContentValue::Unit(reference) => &mut self.logic.units.resolve_unit_type_mut(reference).unlockable,
-            ContentValue::Weather(reference) => &mut crate::type_::Weather::resolve_mut(&mut self.logic.weather.definitions, reference).unlockable,
+            ContentValue::Weather(reference) => &mut self.logic.weather.definition_mut(reference).unlockable,
             ContentValue::TeamEntry(reference) => &mut self.logic.world.team_entries.resolve_mut(reference).unlockable,
             ContentValue::Item(reference) => &mut self.logic.world.items.resolve_mut(reference).unlockable,
             ContentValue::Liquid(reference) => &mut self.logic.world.liquids.resolve_mut(reference).unlockable,
@@ -141,7 +144,7 @@ impl CanonicalRuntime<'_> {
                 ContentType::Sector => self.services.presets[key.id as usize].is_hidden(),
                 kind => return Err(error(format!("{kind} is not UnlockableContent"))),
             },
-            ContentValue::Weather(reference) => crate::type_::Weather::resolve(&self.logic.weather.definitions, reference).is_hidden(),
+            ContentValue::Weather(reference) => self.logic.weather.definition(reference).is_hidden(),
             ContentValue::TeamEntry(_) => false,
         })
     }

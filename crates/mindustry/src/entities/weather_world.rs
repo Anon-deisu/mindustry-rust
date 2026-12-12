@@ -10,6 +10,7 @@ use crate::{
     type_::{Weather, weather::WeatherKind},
     world::blocks::Attributes,
 };
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub enum WeatherEvent {
@@ -32,13 +33,37 @@ pub enum WeatherEvent {
 #[derive(Default)]
 pub struct WeatherWorld {
     pub definitions: Vec<Weather>,
+    // Assets, patch resetters and WeatherState hold the original object even
+    // after its active loader position is reused by another map.
+    retained_definitions: BTreeMap<u64, Weather>,
 }
 impl WeatherWorld {
     pub fn definition(&self, reference: &ContentRef) -> &Weather {
-        self.definitions.iter().find(|weather| weather.reference() == *reference).unwrap()
+        match self.retained_definitions.get(&reference.object_id()) {
+            Some(weather) => weather,
+            None => Weather::resolve(&self.definitions, reference),
+        }
     }
     pub fn definition_mut(&mut self, reference: &ContentRef) -> &mut Weather {
-        self.definitions.iter_mut().find(|weather| weather.reference() == *reference).unwrap()
+        match self.retained_definitions.get_mut(&reference.object_id()) {
+            Some(weather) => weather,
+            None => Weather::resolve_mut(&mut self.definitions, reference),
+        }
+    }
+    /// ContentLoader.remove compacts membership. The later postInit pass still
+    /// visits the body captured before field errors were removed.
+    pub(crate) fn remove_map_definition(&mut self, reference: &ContentRef) {
+        let id = reference.object_id();
+        let index = self.definitions.iter().position(|weather| weather.object_id() == id).unwrap();
+        self.retained_definitions.insert(id, self.definitions.remove(index));
+    }
+    /// Map declarations only append. Failed entries have already left the suffix
+    /// and do not receive DataPatcher.callContentRemove.
+    pub(crate) fn restore_map_membership(&mut self, original_len: usize) {
+        for mut weather in self.definitions.drain(original_len..) {
+            weather.removed = true;
+            self.retained_definitions.insert(weather.object_id(), weather);
+        }
     }
     pub fn current_reference(&self, id: ContentId) -> Option<ContentRef> {
         self.definitions.get(id as usize).map(|weather| weather.reference())

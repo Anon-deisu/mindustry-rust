@@ -45,6 +45,10 @@ impl LiquidStore {
         reference
     }
 
+    pub(crate) fn remove_map_definition(&mut self, reference: &ContentRef) {
+        self.active.retain(|member| member != reference);
+    }
+
     pub fn current_ref(&self, id: ContentId) -> ContentRef {
         self.active[id as usize].clone()
     }

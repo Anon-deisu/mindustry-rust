@@ -48,19 +48,9 @@ impl super::Application {
     }
 
     fn reload_editor_content_arrays(&mut self, reload_arrays: bool) -> io::Result<PatchReport> {
-        let report = self.with_editor_patch_context(|data, context| {
-            data.reload_content_with_arrays(context, reload_arrays)
-        })?;
-        let added = self
-            .logic
-            .state
-            .data
-            .borrow()
-            .patcher
-            .added_content()
-            .to_vec();
-        self.load_editor_content_regions(&added)?;
-        Ok(report)
+        self.with_editor_patch_context(|data, context, load_regions| {
+            data.reload_content_with_arrays(context, reload_arrays, Some(load_regions))
+        })
     }
 
     pub(super) fn load_editor_assets(&mut self, assets: AssetSeq) -> io::Result<PatchReport> {
@@ -80,7 +70,7 @@ impl super::Application {
     }
 
     pub(super) fn unload_editor_assets(&mut self) -> io::Result<()> {
-        self.with_editor_patch_context(|data, context| data.patcher.unapply(context))?;
+        self.with_editor_patch_context(|data, context, _| data.patcher.unapply(context))?;
         self.with_editor_asset_runtime(|data, world, _cache, runtime| {
             data.unload_resources(world, false, Some(runtime))
         })
@@ -99,6 +89,6 @@ impl super::Application {
     }
 
     pub(super) fn finish_editor_asset_dialog(&mut self) -> io::Result<()> {
-        self.with_editor_patch_context(|data, context| data.fix_content_arrays(context))
+        self.with_editor_patch_context(|data, context, _| data.fix_content_arrays(context))
     }
 }

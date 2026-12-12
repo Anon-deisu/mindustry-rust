@@ -1,3 +1,11 @@
+# 支持地图内嵌单位和天气，修复单项定义出错导致整批卸载的问题
+
+玩家加载地图时，即使某个单位或天气定义有误，仍能使用同一批中加载成功的内容。
+
+[查看 ONE161a 的完整改动、实际验收和未覆盖范围](docs/SNAPSHOT161A.md)
+
+## 历史版本记录
+
 # Build 160 (Rust port), ONE160a
 
 2020 exact compiled source files and matching desktop/server/bundled artifacts. [Accepted behavior and remaining scope](docs/SNAPSHOT160A.md).

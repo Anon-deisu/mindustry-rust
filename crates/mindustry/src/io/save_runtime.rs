@@ -582,6 +582,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
         reset_game_with_hooks(
             self.logic,
             self.registry,
+            self.waves,
             runtime,
             self.hooks,
             self.client.as_mut(),
@@ -767,29 +768,27 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             .name(ContentType::Planet, self.logic.state.rules.borrow().planet)
             .map(str::to_owned);
         {
-            let effects = std::cell::RefCell::new(&mut self.logic.effects);
-            let effect_reader = |value: &crate::io::json_reader::Jval, sounds: &crate::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
-                crate::modding::content_parser::ContentParser::read_effect(
-                    value, &mut **effects.borrow_mut(), sounds, warnings, false,
-                )
-            };
             map_io::apply_decoded_patches(
                 &mut self.logic.world,
                 self.registry,
                 assets,
                 MapPatchContext {
-                    state: &mut data.borrow_mut(),
-                    cache: self.asset_cache,
-                    units: Some(&mut self.logic.units),
-                    combat: Some(&mut self.logic.combat),
-                    headless: self.client.is_none(),
-                    planet: planet.as_deref(),
-                    effect_reader: &effect_reader,
-                    sounds: self.logic.declared_sounds.clone(),
-                    block_post_init: &mut |block, items| hooks.borrow().block_post_init(block, items),
-                    random_uuid: &mut || hooks.borrow_mut().random_uuid(),
-                    runtime,
-                    on_load: None,
+                    host: map_io::MapPatchHost {
+                        state: &mut data.borrow_mut(),
+                        cache: self.asset_cache,
+                        headless: self.client.is_none(),
+                        planet: planet.as_deref(),
+                        sounds: self.logic.declared_sounds.clone(),
+                        block_post_init: &mut |block, items| hooks.borrow().block_post_init(block, items),
+                        random_uuid: &mut || hooks.borrow_mut().random_uuid(),
+                        runtime,
+                        on_load: None,
+                    },
+                    units: &mut self.logic.units,
+                    combat: &mut self.logic.combat,
+                    weather: &mut self.logic.weather,
+                    effects: &mut self.logic.effects,
+                    waves: self.waves,
                 },
             )?;
         }
@@ -1009,6 +1008,7 @@ impl<H: SaveRuntimeHooks> SaveBackend for SaveRuntime<'_, H> {
 pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
     logic: &mut Logic,
     registry: &mut ContentRegistry,
+    waves: &mut Waves,
     runtime: MapRuntimeAssets<'_>,
     hooks: &mut H,
     client: Option<&mut SaveClient<'_>>,
@@ -1018,6 +1018,7 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
     reset_game(
         logic,
         registry,
+        waves,
         runtime,
         headless,
         |logic, registry, runtime| {
@@ -1072,6 +1073,7 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
 pub fn reset_game(
     logic: &mut Logic,
     registry: &mut ContentRegistry,
+    waves: &mut Waves,
     runtime: MapRuntimeAssets<'_>,
     headless: bool,
     clear_groups: impl FnOnce(
@@ -1117,6 +1119,7 @@ pub fn reset_game(
                 let planet = registry
                     .name(ContentType::Planet, logic.state.rules.borrow().planet)
                     .map(str::to_owned);
+                let weather = std::cell::RefCell::new(&mut logic.weather);
                 let effects = std::cell::RefCell::new(&mut logic.effects);
                 let effect_reader = |value: &crate::io::json_reader::Jval, sounds: &crate::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
                     crate::modding::content_parser::ContentParser::read_effect(
@@ -1127,6 +1130,9 @@ pub fn reset_game(
                     world: &mut logic.world,
                     units: Some(&mut logic.units),
                     combat: Some(&mut logic.combat),
+                    weather: &weather,
+                    effects: &effects,
+                    waves,
                     registry: &mut registry,
                     headless,
                     editor: logic.state.rules.borrow().editor,

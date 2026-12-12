@@ -105,6 +105,17 @@ impl UnitTypeStore {
         self.active.remove(id)
     }
 
+    /// ContentLoader.remove removes this exact object from the ordered type
+    /// sequence. Only sequence positions shift, not Content.id or the body.
+    pub(crate) fn remove_map_definition(&mut self, reference: &ContentRef) {
+        let index = self.active.iter()
+            .find_map(|(&index, entry)| (entry == reference).then_some(index))
+            .expect("map definition is active when removed");
+        let mut tail = self.active.split_off(&index);
+        tail.remove(&index);
+        self.active.extend(tail.into_iter().map(|(id, entry)| (id - 1, entry)));
+    }
+
     pub fn snapshot_membership(&self) -> BTreeMap<ContentId, ContentRef> {
         self.active.clone()
     }

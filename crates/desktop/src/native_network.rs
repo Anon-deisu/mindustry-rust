@@ -265,6 +265,7 @@ impl NetworkReadHooks for DesktopReadHooks<'_, '_> {
 /// context is used first by NetworkIO and then by Net's queued RPC delivery.
 struct DesktopClientContext<'a> {
     registry: &'a mut ContentRegistry,
+    waves: &'a mut mindustry::game::Waves,
     entity_mapping: &'a std::collections::BTreeMap<i16, String>,
     mods: &'a mindustry::modding::Mods,
     cache: &'a mut DataAssetCache,
@@ -595,6 +596,7 @@ impl DesktopClientContext<'_> {
             input,
             &mut NetworkReadContext {
                 registry: self.registry,
+                waves: self.waves,
                 asset_cache: self.cache,
                 asset_runtime: mindustry::io::save_runtime::MapRuntimeAssets::Native(&mut runtime),
                 custom_chunks: self.chunks,
@@ -711,6 +713,7 @@ impl DesktopClientContext<'_> {
         let result = mindustry::io::save_runtime::reset_game_with_hooks(
             logic,
             self.registry,
+            self.waves,
             mindustry::io::save_runtime::MapRuntimeAssets::Native(&mut runtime),
             &mut hooks,
             Some(&mut save_client),
@@ -1433,6 +1436,7 @@ impl super::Application {
             &mut self.net,
             &mut DesktopClientContext {
                 registry: &mut self.content,
+                waves: &mut self.waves,
                 entity_mapping: &self.entity_mapping,
                 mods: &self.mods,
                 cache: &mut self.asset_cache,

@@ -1,13 +1,13 @@
 // Source: core/src/mindustry/mod/ContentParser.java (unit parser)
-// Named JSON mod declarations use the application's canonical UnitTypeStore.
+// Mod and embedded JSON declarations share the application's canonical UnitTypeStore.
 use super::ContentParser;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use crate::{
     content::ContentRegistry,
     core::World,
     ctype::{ContentRef, ContentType},
-    entities::UnitWorld,
-    game::{SpawnGroup, SpawnGroupRef, Waves},
+    entities::{CombatWorld, UnitWorld, effect::EffectSystem},
+    game::{SpawnGroup, SpawnGroupRef, SpawnGroups, Waves},
     io::json_reader::Jval,
     modding::{
         declared_assets::DeclaredReadAssets,
@@ -28,9 +28,13 @@ pub(super) fn declare(
     fields: &mut Vec<(String, Jval)>,
     units: &mut UnitWorld,
     registry: &mut ContentRegistry,
+    allow_class_resolution: bool,
+    warnings: &mut Vec<String>,
 ) -> Result<ContentRef, String> {
-    let template = fields.iter().find(|(key, _)| key == "template")
-        .map(|(_, value)| string(value)).transpose()?.unwrap_or_default();
+    let template = match fields.iter().find(|(key, _)| key == "template").map(|(_, value)| value) {
+        None | Some(Jval::Null | Jval::Object(_) | Jval::Array(_)) => String::new(),
+        Some(value) => string(value)?,
+    };
     // ClassMap accepts the simple name with the first character capitalized,
     // and ContentParser can also resolve the original qualified class name.
     let mut chars = template.chars();
@@ -38,21 +42,27 @@ pub(super) fn declare(
         Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
         None => String::new(),
     };
-    let class = match (class.as_str(), template.as_str()) {
-        ("" | "UnitType", _) | (_, "mindustry.type.UnitType") => UnitTypeClass::Unit,
-        ("ErekirUnitType", _) | (_, "mindustry.type.unit.ErekirUnitType") => UnitTypeClass::Erekir,
-        ("TankUnitType", _) | (_, "mindustry.type.unit.TankUnitType") => UnitTypeClass::Tank,
-        ("MissileUnitType", _) | (_, "mindustry.type.unit.MissileUnitType") => UnitTypeClass::Missile,
-        ("NeoplasmUnitType", _) | (_, "mindustry.type.unit.NeoplasmUnitType") => UnitTypeClass::Neoplasm,
+    // DataPatcher.createParser disables raw class resolution. Only ClassMap
+    // names are available there; resolve(base, UnitType.class) warns on a miss.
+    let qualified = allow_class_resolution.then_some(template.as_str());
+    let class = match (class.as_str(), qualified) {
+        ("" | "UnitType", _) | (_, Some("mindustry.type.UnitType")) => UnitTypeClass::Unit,
+        ("ErekirUnitType", _) | (_, Some("mindustry.type.unit.ErekirUnitType")) => UnitTypeClass::Erekir,
+        ("TankUnitType", _) | (_, Some("mindustry.type.unit.TankUnitType")) => UnitTypeClass::Tank,
+        ("MissileUnitType", _) | (_, Some("mindustry.type.unit.MissileUnitType")) => UnitTypeClass::Missile,
+        ("NeoplasmUnitType", _) | (_, Some("mindustry.type.unit.NeoplasmUnitType")) => UnitTypeClass::Neoplasm,
+        _ if !allow_class_resolution && !crate::modding::block_class_map::CLASSES.iter()
+            .any(|(simple, _)| *simple == class.as_str()) => {
+            warnings.push(format!("No type '{template}' found, defaulting to type 'UnitType'"));
+            UnitTypeClass::Unit
+        }
         _ => return Err(format!("Unit template '{template}' has no native ContentParser constructor")),
     };
-    let constructor = if let Some((_, value)) = fields.iter().find(|(key, _)| key == "type") {
-        if !matches!(value, Jval::String(_)) {
-            return Err(format!("Unit '{name}' has an incorrect type. Types must be strings."));
-        }
-        let mut kind = UnitEntityKind::Unit;
-        Field::UnitKind(&mut kind).assign(value, registry)?;
-        Some(kind)
+    let entity_type = fields.iter().find(|(key, _)| key == "type").map(|(_, value)| value);
+    // A map declaration is already registered when Java validates type.
+    // DataPatcher can therefore detach the exact lastAdded on a type error.
+    let constructor = if allow_class_resolution {
+        entity_kind(name, entity_type, registry)?
     } else {
         None
     };
@@ -72,8 +82,27 @@ pub(super) fn declare(
     registry.bind_unit(reference.clone());
     // Teams.updateCount grows its canonical type-count arrays with this bound.
     units.content_unit_count = registry.count(ContentType::Unit);
+    if !allow_class_resolution {
+        if let Some(kind) = entity_kind(name, entity_type, registry)? {
+            units.resolve_unit_type_mut(&reference).constructor = kind;
+        }
+    }
     fields.retain(|(key, _)| key != "template");
     Ok(reference)
+}
+
+fn entity_kind(
+    name: &str,
+    value: Option<&Jval>,
+    registry: &ContentRegistry,
+) -> Result<Option<UnitEntityKind>, String> {
+    let Some(value) = value else { return Ok(None) };
+    if !matches!(value, Jval::String(_)) {
+        return Err(format!("Unit '{name}' has an incorrect type. Types must be strings."));
+    }
+    let mut kind = UnitEntityKind::Unit;
+    Field::UnitKind(&mut kind).assign(value, registry)?;
+    Ok(Some(kind))
 }
 
 pub(super) fn read_mod_fields(
@@ -86,15 +115,45 @@ pub(super) fn read_mod_fields(
     waves: &mut Waves,
     changed_factories: &mut HashSet<ContentRef>,
 ) -> Result<Vec<String>, String> {
+    read_deferred(world, reference, fields, units, registry, assets, waves, changed_factories, None)
+}
+
+pub(crate) fn read_map_fields(
+    world: &mut World,
+    units: Option<&mut UnitWorld>,
+    waves: &mut Waves,
+    reference: &ContentRef,
+    fields: &[(String, Jval)],
+    registry: &ContentRegistry,
+    assets: &mut DeclaredReadAssets<'_>,
+    changes: &mut MapUnitChanges,
+) -> Result<Vec<String>, String> {
+    read_deferred(
+        world, reference, fields, units.ok_or("Missing unit owner")?, registry, assets,
+        waves, &mut changes.factories, Some(&mut changes.links),
+    )
+}
+
+fn read_deferred(
+    world: &mut World,
+    reference: &ContentRef,
+    fields: &[(String, Jval)],
+    units: &mut UnitWorld,
+    registry: &ContentRegistry,
+    assets: &mut DeclaredReadAssets<'_>,
+    waves: &mut Waves,
+    changed_factories: &mut HashSet<ContentRef>,
+    mut links: Option<&mut Vec<(ContentRef, UnitLink)>>,
+) -> Result<Vec<String>, String> {
     let mut fields = fields.to_vec();
     let unit = units.resolve_unit_type_mut(reference);
     unit.before_parse();
     if let Some(value) = take(&mut fields, "requirements") {
-        add_requirements(world, reference, &value, registry, changed_factories)?;
+        add_requirements(world, reference, &value, registry, changed_factories, links.as_deref_mut())?;
     }
     read_controllers(unit, &fields, registry)?;
     if let Some(value) = take(&mut fields, "waves") {
-        add_waves(waves, reference, value, registry, units)?;
+        add_waves(waves, reference, value, registry, units, links)?;
     }
     read_remaining(units.resolve_unit_type_mut(reference), fields, registry, assets)
 }
@@ -144,7 +203,12 @@ fn read_remaining(
         warnings.push("Unknown field 'template' for UnitType".into());
     }
     fields.retain(|(key, _)| !matches!(key.as_str(), "type" | "template" | "controller" | "defaultController"));
+    let research = unit.is_patch_content() && take(&mut fields, "research").is_some();
     ContentParser::read_fields(unit, &fields, registry, assets, &mut warnings)?;
+    if research {
+        warnings.push(format!("Modifying the tech tree is not allowed ({})",
+            unit.minfo.source_file.as_ref().unwrap().display()));
+    }
     Ok(warnings)
 }
 
@@ -154,6 +218,7 @@ fn add_waves(
     value: Jval,
     registry: &ContentRegistry,
     units: &UnitWorld,
+    links: Option<&mut Vec<(ContentRef, UnitLink)>>,
 ) -> Result<(), String> {
     let Jval::Array(values) = value else {
         return Err("Unit waves must be an array".into());
@@ -182,8 +247,13 @@ fn add_waves(
         group.set_unit_type(Some(unit.clone()));
     }
     let defaults = waves.get(registry)?;
+    let mut links = links;
     for group in groups {
-        defaults.push(SpawnGroupRef::new(group));
+        let group = SpawnGroupRef::new(group);
+        if let Some(entries) = &mut links {
+            entries.push((unit.clone(), UnitLink::Wave(defaults.clone(), group.clone())));
+        }
+        defaults.push(group);
     }
     Ok(())
 }
@@ -198,6 +268,7 @@ fn add_requirements(
     value: &Jval,
     registry: &ContentRegistry,
     changed_factories: &mut HashSet<ContentRef>,
+    links: Option<&mut Vec<(ContentRef, UnitLink)>>,
 ) -> Result<(), String> {
     let Jval::Object(fields) = value else {
         return Err("Unit requirements must be an object".into());
@@ -233,15 +304,127 @@ fn add_requirements(
     let mut definition = definition.borrow_mut();
     match &mut *definition {
         PayloadDefinition::Units(UnitDefinition::Factory(factory)) => {
+            if let Some(entries) = links {
+                entries.push((unit.clone(), UnitLink::Plan(block.clone(), requirements.clone())));
+            }
             factory.plans.push(UnitPlan::new(unit.clone(), time, requirements));
             changed_factories.insert(block);
         }
         PayloadDefinition::Units(UnitDefinition::Reconstructor(reconstructor)) => {
             if let Some(previous) = previous {
+                if let Some(entries) = links {
+                    entries.push((unit.clone(), UnitLink::Upgrade(block, previous.clone())));
+                }
                 reconstructor.add_upgrade(previous, unit.clone());
             }
         }
         _ => return Err("Missing a valid 'block' in 'requirements'".into()),
     }
     Ok(())
+}
+
+/// The per-content init pass already owns the real combat definitions; only
+/// initialize the newly declared body, never the entire active UnitTypeStore.
+pub(crate) fn initialize_map_unit(
+    units: Option<&mut UnitWorld>,
+    combat: Option<&mut CombatWorld>,
+    effects: &mut EffectSystem,
+    reference: &ContentRef,
+    registry: &ContentRegistry,
+) -> Result<(), String> {
+    let units = units.ok_or("Unit initialization requires UnitWorld")?;
+    let combat = combat.ok_or("Unit initialization requires CombatWorld")?;
+    units.resolve_unit_type_mut(reference).init_gameplay(combat, effects, registry);
+    units.estimate_dps_ref(reference, &combat.bullet_types);
+    Ok(())
+}
+
+/// Only the appends made by this map, not snapshots of pre-existing factory,
+/// reconstructor or Waves collections. Record each append before the next
+/// deferred field can fail, so failed definitions can be detached individually.
+#[derive(Default)]
+pub(crate) struct MapUnitChanges {
+    factories: HashSet<ContentRef>,
+    original_capacities: HashMap<ContentRef, (Vec<i32>, i32)>,
+    links: Vec<(ContentRef, UnitLink)>,
+}
+
+enum UnitLink {
+    Plan(ContentRef, ItemStackArrayRef),
+    Upgrade(ContentRef, ContentRef),
+    Wave(SpawnGroups, SpawnGroupRef),
+}
+
+impl MapUnitChanges {
+    pub(crate) fn remove(&mut self, world: &World, unit: &ContentRef) {
+        for index in (0..self.links.len()).rev() {
+            if &self.links[index].0 == unit {
+                let (owner, link) = self.links.remove(index);
+                self.undo(world, &owner, link);
+            }
+        }
+    }
+
+    pub(crate) fn unapply(&mut self, world: &mut World) {
+        while let Some((owner, link)) = self.links.pop() {
+            self.undo(world, &owner, link);
+        }
+        self.refresh_factories(world);
+    }
+
+    fn undo(&mut self, world: &World, unit: &ContentRef, link: UnitLink) {
+        match link {
+            UnitLink::Wave(defaults, added) => {
+                if let Some(index) = defaults.iter().position(|group| group.ptr_eq(&added)) {
+                    defaults.remove(index);
+                }
+            }
+            UnitLink::Plan(block, requirements) => {
+                let mut def = world.payloads.definitions[&block.object_id()].borrow_mut();
+                let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &mut *def else {
+                    unreachable!("UnitPlan belongs to the original factory")
+                };
+                if let Some(index) = factory.plans.iter().position(|plan| {
+                    &plan.unit == unit && plan.requirements.ptr_eq(&requirements)
+                }) {
+                    factory.plans.remove(index);
+                }
+                self.factories.insert(block);
+            }
+            UnitLink::Upgrade(block, previous) => {
+                let mut def = world.payloads.definitions[&block.object_id()].borrow_mut();
+                let PayloadDefinition::Units(UnitDefinition::Reconstructor(reconstructor)) = &mut *def else {
+                    unreachable!("upgrade belongs to the original reconstructor")
+                };
+                if let Some(index) = reconstructor.upgrades.iter()
+                    .position(|[from, to]| from == &previous && to == unit)
+                {
+                    reconstructor.upgrades.remove(index);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn refresh_factories(&mut self, world: &mut World) {
+        let mut factories: Vec<_> = self.factories.drain().collect();
+        factories.sort_by_key(|block| block.key().id);
+        for block in factories {
+            let mut def = world.payloads.definitions[&block.object_id()].borrow_mut();
+            let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &mut *def else {
+                unreachable!("only factories have changed UnitPlan capacities")
+            };
+            let base = world.blocks.resolve_mut(&block);
+            if self.links.iter().any(|(_, link)| matches!(link, UnitLink::Plan(owner, _) if owner == &block)) {
+                // Preserve the real pre-map allocation and any previously patched
+                // itemCapacity. Only the factory's derived view is rebuilt.
+                self.original_capacities.entry(block).or_insert_with(|| {
+                    (std::mem::take(&mut factory.capacities), base.item_capacity)
+                });
+                factory.init_capacities(base, &world.items);
+            } else if let Some((capacities, item_capacity)) = self.original_capacities.remove(&block) {
+                factory.capacities = capacities;
+                base.item_capacity = item_capacity;
+            }
+        }
+    }
 }

@@ -11,7 +11,7 @@ use mindustry::{
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
     modding::{
         data::AssetRef,
-        data_manager::DataManager,
+        data_manager::{ContentRegionLoader, DataManager},
         data_patcher::{PatchContext, PatchReport, PatchWorldLifecycle},
     },
     world::TileRef,
@@ -77,23 +77,18 @@ impl super::Application {
         &mut self,
         patches: Vec<AssetRef>,
     ) -> io::Result<PatchReport> {
-        let report =
-            self.with_editor_patch_context(|data, context| data.reload_patches(patches, context))?;
-        let added = self
-            .logic
-            .state
-            .data
-            .borrow()
-            .patcher
-            .added_content()
-            .to_vec();
-        self.load_editor_content_regions(&added)?;
-        Ok(report)
+        self.with_editor_patch_context(|data, context, load_regions| {
+            data.reload_patches(patches, context, load_regions)
+        })
     }
 
     pub(super) fn with_editor_patch_context<T>(
         &mut self,
-        action: impl FnOnce(&mut DataManager, &mut PatchContext<'_>) -> Result<T, String>,
+        action: impl FnOnce(
+            &mut DataManager,
+            &mut PatchContext<'_>,
+            &mut ContentRegionLoader<'_>,
+        ) -> Result<T, String>,
     ) -> io::Result<T> {
         let script_mouse_world = self.script_mouse_world();
         let script_events = self.script_events.clone();
@@ -102,7 +97,10 @@ impl super::Application {
         let native = self.native.as_mut().unwrap();
         let size = native.surface.inner_size();
         let viewport = self.camera.view(size.width, size.height);
-        native.renderer.with_marker_resources(|resources| {
+        // Atlas loading and tile callbacks borrow the same renderer in separate phases.
+        let renderer = std::cell::RefCell::new(&mut native.renderer);
+        let linear = self.ui.settings.settings.get_bool("linear");
+        let files = &self.file_tree;
         let data = self.logic.state.data.clone();
         let content_array_fix = data.borrow().content_array_fix.clone();
         let planet = self
@@ -130,7 +128,7 @@ impl super::Application {
         };
         let spawner = &mut self.logic.spawner;
         let unit_physics = &mut self.logic.physics;
-        let weather = &mut self.logic.weather;
+        let weather = std::cell::RefCell::new(&mut self.logic.weather);
         let events = &self.simulation_events;
         let net = &mut self.net;
         let net_server = &mut self.net_server;
@@ -149,11 +147,8 @@ impl super::Application {
         let announcements = &self.ui.announcements;
         let placement = self.ui.placement.categories_handle();
         let bundle = &self.ui.bundle;
-        let logic_text = mindustry::logic::message_runtime::LogicText {
-            bundle, icons: resources.icons,
-            system_language: self.ui.system_locale.split('_').next().unwrap(),
-            mobile: self.ui.menu.platform.mobile,
-        };
+        let system_language = self.ui.system_locale.split('_').next().unwrap();
+        let mobile = self.ui.menu.platform.mobile;
 
         let declared_sounds = self.logic.declared_sounds.clone();
         let mut sound = crate::native_audio_host::NativeSoundHost::new(
@@ -165,7 +160,10 @@ impl super::Application {
              combat: &mut CombatWorld,
              registry: &ContentRegistry,
              tile: &TileRef,
-             mutation: NativeTileMutation| {
+             mutation: NativeTileMutation| renderer.borrow_mut().with_marker_resources(|resources| {
+                let logic_text = mindustry::logic::message_runtime::LogicText {
+                    bundle, icons: resources.icons, system_language, mobile,
+                };
                 let mut planets = planets.borrow_mut();
                 let mut services = RuntimeServices {
                     script_events: script_events.clone(),
@@ -208,10 +206,11 @@ impl super::Application {
                     headless: false,
                     effect_viewport: Some(viewport),
                 };
+                let mut weather_owner = weather.borrow_mut();
                 let mut effect_owner = effects.borrow_mut();
                 let mut frame = UnitFrameContext {
                     event_owners: mindustry::core::simulation_events::EventOwners::default(),
-                    weather: &mut *weather,
+                    weather: &mut **weather_owner,
                     detached_turrets: Vec::new(),
                     state: &mut *state,
                     paths: &mut *paths,
@@ -259,12 +258,15 @@ impl super::Application {
                     }
                 }
                 Ok(())
-            },
+            }),
         );
         let mut context = PatchContext {
             world: &mut self.logic.world,
             units: Some(&mut self.logic.units),
             combat: Some(&mut self.logic.combat),
+            weather: &weather,
+            effects: &effects,
+            waves: &mut self.waves,
             registry: &mut self.content,
             headless: false,
             editor,
@@ -277,8 +279,11 @@ impl super::Application {
             world_lifecycle: Some(&mut lifecycle),
             content_array_fix,
         };
-        let result = action(&mut data.borrow_mut(), &mut context);
+        let result = action(&mut data.borrow_mut(), &mut context, &mut |context, target| {
+            crate::map_assets_icons::load_content_regions(
+                &mut **renderer.borrow_mut(), files, linear, context, target,
+            )
+        });
         result.map_err(io::Error::other)
-        })
     }
 }

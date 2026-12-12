@@ -2,7 +2,7 @@
 use super::{
     data::{Asset, AssetRef, AssetSeq, BundleAsset, DataAssetType, ImageAsset, MusicAsset, SoundAsset},
     data_asset_cache::DataAssetCache,
-    data_patcher::{DataPatcher, PatchContext, PatchReport},
+    data_patcher::{DataPatcher, PatchContext, PatchReport, PatchTarget},
 };
 use crate::core::World;
 use std::{cell::{Cell, RefCell}, fmt, rc::Rc};
@@ -10,9 +10,18 @@ use std::{cell::{Cell, RefCell}, fmt, rc::Rc};
 /// GameState clones the reference, as Java does; patch undo records stay unique.
 pub type DataManagerHandle = Rc<RefCell<DataManager>>;
 
+/// Invoked in DataPatcher's client load phase, before array repair and patch writes.
+pub type ContentRegionLoader<'a> =
+    dyn FnMut(&mut PatchContext<'_>, &PatchTarget) -> Result<(), String> + 'a;
+
 /// Native asset owners perform actual registration/unregistration. There are no
 /// default implementations: a renderer/audio owner must supply each operation.
 pub trait DataAssetRuntime {
+    fn load_content_regions(
+        &mut self,
+        context: &mut PatchContext<'_>,
+        target: &PatchTarget,
+    ) -> Result<(), String>;
     fn with_map_resources(
         &mut self,
         callback: &mut dyn FnMut(crate::io::save_runtime::MapRuntimeResources<'_>) -> std::io::Result<()>,
@@ -122,8 +131,18 @@ impl DataManager {
         if new_assets.is_empty() {
             return Ok(PatchReport::default());
         }
-        self.load_resources(new_assets, context.world, context.headless, cache, runtime)?;
-        self.reload_content(context)
+        match runtime {
+            Some(backend) => {
+                self.load_resources(new_assets, context.world, context.headless, cache, Some(&mut *backend))?;
+                self.reload_content(context, Some(&mut |context, target| {
+                    backend.load_content_regions(context, target)
+                }))
+            }
+            None => {
+                self.load_resources(new_assets, context.world, context.headless, cache, None)?;
+                self.reload_content(context, None)
+            }
+        }
     }
 
     /// The resource phase of DataManager.load. Callers first unapply content,
@@ -201,14 +220,16 @@ impl DataManager {
     pub fn reload_content(
         &mut self,
         context: &mut PatchContext<'_>,
+        load_regions: Option<&mut ContentRegionLoader<'_>>,
     ) -> Result<PatchReport, String> {
-        self.reload_content_with_arrays(context, true)
+        self.reload_content_with_arrays(context, true, load_regions)
     }
 
     pub fn reload_content_with_arrays(
         &mut self,
         context: &mut PatchContext<'_>,
         reload_arrays: bool,
+        load_regions: Option<&mut ContentRegionLoader<'_>>,
     ) -> Result<PatchReport, String> {
         context.content_array_fix = self.content_array_fix.clone();
         let mut patches = Vec::new();
@@ -226,6 +247,7 @@ impl DataManager {
             &mut content,
             context,
             reload_arrays,
+            load_regions,
         );
         self.assets.clear();
         self.assets.extend(patches);
@@ -293,11 +315,12 @@ impl DataManager {
         &mut self,
         patches: Vec<AssetRef>,
         context: &mut PatchContext<'_>,
+        load_regions: &mut ContentRegionLoader<'_>,
     ) -> Result<PatchReport, String> {
         self.assets
             .retain(|asset| asset.base().asset_type != DataAssetType::Patch);
         self.assets.extend(patches);
-        self.reload_content(context)
+        self.reload_content(context, Some(load_regions))
     }
 
     pub fn reload_images(

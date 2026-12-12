@@ -86,6 +86,7 @@ pub trait NetworkReadHooks {
 
 pub struct NetworkReadContext<'a> {
     pub registry: &'a mut ContentRegistry,
+    pub waves: &'a mut crate::game::Waves,
     pub asset_cache: &'a mut DataAssetCache,
     pub asset_runtime: super::save_runtime::MapRuntimeAssets<'a>,
     pub custom_chunks: &'a mut CustomChunks,
@@ -395,6 +396,7 @@ fn read_patches(
     if let Some(runtime) = context.asset_runtime.as_native() {
         runtime.bind_owner(data.clone());
     }
+    let weather = std::cell::RefCell::new(&mut logic.weather);
     let effects = std::cell::RefCell::new(&mut logic.effects);
     let effect_reader = |value: &crate::io::json_reader::Jval, sounds: &crate::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
         crate::modding::content_parser::ContentParser::read_effect(
@@ -405,6 +407,9 @@ fn read_patches(
         world: &mut logic.world,
         units: Some(&mut logic.units),
         combat: Some(&mut logic.combat),
+        weather: &weather,
+        effects: &effects,
+        waves: context.waves,
         registry: context.registry,
         headless: context.headless,
         editor: false,

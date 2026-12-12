@@ -1,5 +1,5 @@
 {
-  "snapshot": "ONE160a",
+  "snapshot": "ONE161a",
   "display_version": "release build 160 (Rust port)",
   "game_version": {
     "kind": "official",
@@ -10,33 +10,33 @@
     "distribution_label": "Rust port"
   },
   "executable": "Mindustry.exe",
-  "sha256": "e72b1b40836f42f8527361f19c40139f210e3563412aea78d19f2fd61c234959",
+  "sha256": "481f5b30721920eafb455124b35e0f2339473173c519ac702e425f2ca5c38c58",
   "server_executable": "mindustry-server.exe",
-  "server_sha256": "5e220e930ed1a745d5ce666c621719b2266df72f282922eb7469f53faaee3e3f",
-  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE160a",
-  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE160a-final.json",
-  "source_manifest_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
+  "server_sha256": "3167551784db629165e887e6ec3124d2d5f298b83eee672198611baef25f7196",
+  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE161a",
+  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE161a-final.json",
+  "source_manifest_sha256": "e169233170084c5d638964148c605c3cd1512dfbbe3186a93213e2492fb55a53",
   "source_files": 2020,
-  "previous_snapshot": "ONE159a",
-  "previous_sha256": "f44301cd44a5d7f06826fcfeb6c346be6a844b216f1b20ad77e3eed78e78999a",
-  "published_source_parent": "0edbdd5e02c1b3b10c1f80a51a13a2e853e128e6",
+  "previous_snapshot": "ONE160a",
+  "previous_sha256": "e72b1b40836f42f8527361f19c40139f210e3563412aea78d19f2fd61c234959",
+  "published_source_parent": "5bbeeb17822131b026e29352de830cb27c01e92e",
   "launcher": "Play-Mindustry.cmd",
   "assets": "target/assets",
-  "root_acceptance_record": "target/verification/wave154/root-native160a-acceptance.json",
-  "root_acceptance_record_sha256": "ce6039f00f2bb1510cebfbcce79cc4917d68a19b99c1942b6cf75855d4e659e6",
+  "root_acceptance_record": "target/verification/wave154/root-native161a-acceptance.json",
+  "root_acceptance_record_sha256": "155986b390b97733d238413bcee7d302e1b9107f3b57b3298374dfea95c2a2fa",
   "versioned_native_acceptance": {
+    "snapshot": "ONE161a",
+    "accepted_utc": "2026-12-12T11:25:41.552853+00:00",
+    "desktop_sha256": "481f5b30721920eafb455124b35e0f2339473173c519ac702e425f2ca5c38c58",
+    "source_manifest_sha256": "e169233170084c5d638964148c605c3cd1512dfbbe3186a93213e2492fb55a53",
+    "bundle_sha256": "f1c67a0303bc265fccbbcc1f944bd5c2e936253215d5cf32a2256ad2f6b48db7",
     "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
-    "snapshot": "ONE160a",
     "display_version": "release build 160 (Rust port)",
-    "accepted_utc": "2026-12-12T09:58:53.677070+00:00",
-    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE160a",
-    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE160a-final.json",
-    "source_manifest_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
+    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE161a",
+    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE161a-final.json",
     "source_files_verified": 2020,
-    "desktop_sha256": "e72b1b40836f42f8527361f19c40139f210e3563412aea78d19f2fd61c234959",
-    "server_sha256": "5e220e930ed1a745d5ce666c621719b2266df72f282922eb7469f53faaee3e3f",
-    "bundle_sha256": "c03d96b18c18bfb7d4bbbba694aeb981b96b2b2a2ba58a7fab8db80a02257fab",
-    "changed_paths": 17,
+    "server_sha256": "3167551784db629165e887e6ec3124d2d5f298b83eee672198611baef25f7196",
+    "changed_paths": 25,
     "builds": {
       "check": 0,
       "desktop": 0,
@@ -44,50 +44,70 @@
     },
     "evidence": [
       {
-        "path": "target\\verification\\wave154\\root-build160a-verification.json",
-        "sha256": "101e737a0c5f3aff3f31865cc6f4d08a3051163dc4daa394e1776b4513bef86e"
+        "path": "target\\verification\\wave154\\root-build161a-verification.json",
+        "sha256": "44afb779bbc2b4e3c9de24a828ef96c98dc5a14479dee65637c702ad45decaff"
       },
       {
-        "path": "target\\verification\\wave154\\root-mod160a-acceptance.json",
-        "sha256": "9ea0f05e79d875282dbf254bad8681fb513bbd95458dc00a291c059447eba8be"
+        "path": "target\\verification\\wave154\\root-map161a-acceptance.json",
+        "sha256": "baadbb938db39c31aaeaeeee3c1f1def60cba9647070808803da346896cab50b"
       },
       {
-        "path": "target\\verification\\wave154\\root-bundle160a-acceptance.json",
-        "sha256": "1974408c249d791f974db7ecc62efd8a629678d8d5f10b70a7ff6b450d071090"
+        "path": "target\\verification\\wave154\\root-bundle161a-acceptance.json",
+        "sha256": "3792e389a7c53bab6a751be891ca2d49a8aac272451f02f3718d94a5f3f8b70c"
       }
     ],
     "verified": [
-      "A new ordinary flying unit was visible in the Chinese database. Its generated outline matched the 32 by 32 pixel expectation. Its description, statistics and recipe quantities 43 and 7 appeared in the detail view.",
-      "The modified air factory capacity reached 86. In an isolated install layout the Rust server found the staged assets without an override and reported the same mod enabled.",
-      "The packaged client extracted the matching executable and assets and displayed its Chinese menu."
+      "在地图中搜索 M161 能看到 Swift 的图标和详情。切换到原版 Maze 后，相同搜索不再显示该单位，存档中的单位数从 71 恢复到 70，天气种类从 7 恢复到 6。",
+      "故意加入一份无效的天气定义后，客户端只报告这份资源出错。与正常地图相比，有效单位和天气仍在，两份存档的内容名称表逐字节相同。",
+      "内置资源版在隔离目录中首次解压并启动，中文主菜单和版本号 160 显示正常。"
     ],
     "scope_limits": [
-      "No actual unit production cycle, weather effects, asteroid generation or wave spawn was observed in this run.",
-      "The server startup check used a hard link for the executable and a directory junction to staged assets. It did not host a network game.",
-      "Full port, visual and multiplayer parity remain incomplete. Mobile work and memory investigation remain deferred."
+      "这次确认了切换地图后的内容表恢复。尚未实机验证天气效果、工厂生产、配方与波次撤销，以及编辑器生成的各类贴图。",
+      "桌面版和服务端均已编译。本次未进行联机或独立服务端实机验收，完整玩法和界面仍在移植中。"
     ],
     "root_visual_approval": true,
-    "root_visual_approval_scope": "Inspected the filtered everyday unit icon, its outline and localized recipe details and bundled startup screen.",
+    "root_visual_approval_scope": "已查看单位搜索结果、图标和属性详情、切换到原版地图后相同的搜索结果及内置资源版主菜单。",
     "delivery_authorized": true,
-    "authorization": "Install matching accepted products and publish the exact Rust source from 0edbdd5 via a fast-forward update of main. Preserve existing user data, source worktree, local refs and default index."
+    "authorization": "允许安装本记录对应的桌面版、服务端、内置资源版和源码包。审核中文提交和说明后，允许从 5bbeeb17822131b026e29352de830cb27c01e92e 快进更新 Anon-deisu/mindustry-rust 的 main 分支。保留用户资料、工作区源码、默认索引和本地引用。"
   },
   "verified": [
-    "A new ordinary flying unit was visible in the Chinese database. Its generated outline matched the 32 by 32 pixel expectation. Its description, statistics and recipe quantities 43 and 7 appeared in the detail view.",
-    "The modified air factory capacity reached 86. In an isolated install layout the Rust server found the staged assets without an override and reported the same mod enabled.",
-    "The packaged client extracted the matching executable and assets and displayed its Chinese menu."
+    "在地图中搜索 M161 能看到 Swift 的图标和详情。切换到原版 Maze 后，相同搜索不再显示该单位，存档中的单位数从 71 恢复到 70，天气种类从 7 恢复到 6。",
+    "故意加入一份无效的天气定义后，客户端只报告这份资源出错。与正常地图相比，有效单位和天气仍在，两份存档的内容名称表逐字节相同。",
+    "内置资源版在隔离目录中首次解压并启动，中文主菜单和版本号 160 显示正常。"
   ],
   "scope_limits": [
-    "No actual unit production cycle, weather effects, asteroid generation or wave spawn was observed in this run.",
-    "The server startup check used a hard link for the executable and a directory junction to staged assets. It did not host a network game.",
-    "Full port, visual and multiplayer parity remain incomplete. Mobile work and memory investigation remain deferred."
+    "这次确认了切换地图后的内容表恢复。尚未实机验证天气效果、工厂生产、配方与波次撤销，以及编辑器生成的各类贴图。",
+    "桌面版和服务端均已编译。本次未进行联机或独立服务端实机验收，完整玩法和界面仍在移植中。"
   ],
   "root_visual_approval": true,
-  "root_visual_approval_scope": "Inspected the filtered everyday unit icon, its outline and localized recipe details and bundled startup screen.",
+  "root_visual_approval_scope": "已查看单位搜索结果、图标和属性详情、切换到原版地图后相同的搜索结果及内置资源版主菜单。",
   "vendor_license_review": {
     "record": "target/verification/delivery126c/license-review/review.json",
     "sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933",
     "unchanged_vendor_source": true
   },
   "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
-  "updated_utc": "2026-12-12T09:59:47.179445+00:00"
+  "updated_utc": "2026-12-12T11:26:35.647226+00:00",
+  "release_zh": {
+    "subject": "支持地图内嵌单位和天气，修复单项定义出错导致整批卸载的问题",
+    "changes": [
+      "加载地图、存档或联机世界时，地图定义的单位可以加入工厂生产列表、重构升级路线和敌方波次。",
+      "先登记地图内容，再按顺序解析各项定义。天气可以引用已有的状态效果，也可以在地图中定义新的状态效果。单项定义出错时，警告会指向对应的地图资源，其他有效定义继续加载。",
+      "记录每个地图单位新增的生产配方、升级路线和波次。单位定义失败时只清理它新增的关联。卸载地图时撤销该地图的新增项，并恢复受影响工厂的容量。",
+      "桌面端加载地图自带的单位图标和天气纹理。编辑器重新生成单位贴图时，会处理轮廓和履带动画帧。"
+    ],
+    "impact": [
+      "玩家加载地图时，即使某个单位或天气定义有误，仍能使用同一批中加载成功的内容。",
+      "地图作者可以把单位和天气定义随地图分发，并根据资源警告定位出错的定义。"
+    ],
+    "verified": [
+      "在地图中搜索 M161 能看到 Swift 的图标和详情。切换到原版 Maze 后，相同搜索不再显示该单位，存档中的单位数从 71 恢复到 70，天气种类从 7 恢复到 6。",
+      "故意加入一份无效的天气定义后，客户端只报告这份资源出错。与正常地图相比，有效单位和天气仍在，两份存档的内容名称表逐字节相同。",
+      "内置资源版在隔离目录中首次解压并启动，中文主菜单和版本号 160 显示正常。"
+    ],
+    "scope_limits": [
+      "这次确认了切换地图后的内容表恢复。尚未实机验证天气效果、工厂生产、配方与波次撤销，以及编辑器生成的各类贴图。",
+      "桌面版和服务端均已编译。本次未进行联机或独立服务端实机验收，完整玩法和界面仍在移植中。"
+    ]
+  }
 }

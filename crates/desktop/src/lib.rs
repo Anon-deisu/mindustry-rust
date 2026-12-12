@@ -662,7 +662,7 @@ impl Application {
             net_client,
             net_server,
             mods,
-            file_tree,
+            file_tree: std::rc::Rc::clone(&file_tree),
             scripts,
             script_events,
             mod_messages,
@@ -683,7 +683,7 @@ impl Application {
             map_render_dirty: false,
             audio,
             disabled_music,
-            native_assets: asset_runtime::NativeAssetState::default(),
+            native_assets: asset_runtime::NativeAssetState::new(file_tree),
             sound,
             services,
             ui_scale,
@@ -896,15 +896,8 @@ impl Application {
         });
         for weather in &mut self.logic.weather.definitions {
             weather.load_unlock_settings(&self.ui.settings.settings);
-            weather.load_icon(&renderer);
-            match &mut weather.kind {
-                mindustry::type_::weather::WeatherKind::Base => {}
-                mindustry::type_::weather::WeatherKind::Particle(particle) => {
-                    if let Some(path) = particle.load(&renderer) {
-                        renderer.preload_weather_noise(&path, &self.file_tree)?;
-                    }
-                }
-                mindustry::type_::weather::WeatherKind::Rain(rain) => rain.load(&renderer),
+            if let Some(path) = map_assets_icons::load_weather_regions(weather, &renderer) {
+                renderer.preload_weather_noise(&path, &self.file_tree)?;
             }
         }
         for planet in &mut self.planets.all {
@@ -940,6 +933,7 @@ impl Application {
         loading.stage_settings("modpatches", &mut self.ui.settings.settings).await?;
         {
             let content_array_fix = self.logic.state.data.borrow().content_array_fix.clone();
+            let weather = std::cell::RefCell::new(&mut self.logic.weather);
             let effects = std::cell::RefCell::new(&mut self.logic.effects);
             let effect_reader = |value: &mindustry::io::json_reader::Jval, sounds: &mindustry::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
                 mindustry::modding::content_parser::ContentParser::read_effect(
@@ -949,6 +943,7 @@ impl Application {
             let mut patch_context = mindustry::modding::data_patcher::PatchContext {
                 world: &mut self.logic.world, units: Some(&mut self.logic.units),
                 combat: Some(&mut self.logic.combat), registry: &mut self.content,
+                weather: &weather, effects: &effects, waves: &mut self.waves,
                 headless: false, editor: self.logic.state.rules.borrow().editor,
                 planet: Some(self.planets.all[self.logic.state.rules.borrow().planet as usize].name.as_str()),
                 block_post_init: &mut |block, items| {

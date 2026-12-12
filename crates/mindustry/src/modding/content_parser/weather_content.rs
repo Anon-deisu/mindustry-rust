@@ -5,10 +5,11 @@ use crate::{
     content::ContentRegistry,
     ctype::{ContentRef, ContentType, ContentValue, ModOrigin},
     entities::{UnitWorld, WeatherWorld},
-    io::json_reader::Jval,
+    io::json_reader::{Jval, parse_hjson_document},
     modding::{
         block_class_map::CLASSES,
         content_research::PendingResearch,
+        data::AssetRef,
         declared_assets::DeclaredReadAssets,
         mods::{ContentLoadRun, LoadedMod},
         patch_fields::{Field, PatchObject, string, unlockable_field},
@@ -19,6 +20,42 @@ use crate::{
     },
     ui::Bundle,
 };
+use std::{cell::RefCell, path::PathBuf};
+
+pub(in crate::modding) fn declare_map(
+    asset_ref: &AssetRef,
+    asset_index: usize,
+    weather: &mut WeatherWorld,
+    registry: &mut ContentRegistry,
+) -> Result<PendingContent, String> {
+    let mut asset = asset_ref.content_mut();
+    // ContentParser.parse escapes '#' only for .json files before Jval.read.
+    let json;
+    let data = if asset.base.path.ends_with(".json") {
+        json = asset.data.replace('#', "\\#");
+        &json
+    } else {
+        &asset.data
+    };
+    let Jval::Object(mut fields) = parse_hjson_document(data).map_err(|error| error.to_string())? else {
+        return Err("Content must be a JSON object".into());
+    };
+    for (name, value) in &fields {
+        if name == "name" || name == "description" { string(value)?; }
+    }
+    let mut warnings = Vec::new();
+    let reference = declare_weather(
+        &format!("dp-{}", asset.base.name), &mut fields, weather, registry, &mut warnings, false,
+    )?;
+    super::metadata(
+        &mut weather.definition_mut(&reference).unlockable,
+        &asset, Some(asset_ref), ModOrigin::DataPatch, &mut fields,
+    )?;
+    let target = ContentValue::Weather(reference);
+    asset.content = Some(target.clone());
+    asset.errored = false;
+    Ok(PendingContent { key: target.key(), target, asset_index, fields, warnings })
+}
 
 pub(super) fn declare(
     name: &str,
@@ -26,6 +63,17 @@ pub(super) fn declare(
     weather: &mut WeatherWorld,
     registry: &mut ContentRegistry,
     warnings: &mut Vec<String>,
+) -> Result<ContentRef, String> {
+    declare_weather(name, fields, weather, registry, warnings, true)
+}
+
+fn declare_weather(
+    name: &str,
+    fields: &mut Vec<(String, Jval)>,
+    weather: &mut WeatherWorld,
+    registry: &mut ContentRegistry,
+    warnings: &mut Vec<String>,
+    allow_class_resolution: bool,
 ) -> Result<ContentRef, String> {
     // getType requires the property before resolve is called. Only new
     // declarations consume it. A patch retains the original Weather subclass.
@@ -41,7 +89,7 @@ pub(super) fn declare(
         _ => raw.clone(),
     };
     let class = CLASSES.iter()
-        .find(|(simple, qualified)| *simple == mapped || *qualified == raw)
+        .find(|(simple, qualified)| *simple == mapped || (allow_class_resolution && *qualified == raw))
         .map(|entry| entry.0);
     let constructor: fn(crate::ContentId, String, &ContentRegistry) -> Weather = match class {
         // MagneticStorm and SolarFlare only invoke super(name) in this revision.
@@ -76,37 +124,118 @@ pub(in crate::modding) struct StatusContext<'a> {
     pub research: &'a mut Vec<PendingResearch>,
 }
 
+enum ReadSource<'a> {
+    Mod(StatusContext<'a>),
+    Map(PathBuf),
+}
+
+pub(in crate::modding) fn finish_map(
+    pending: &PendingContent,
+    weather: &RefCell<&mut WeatherWorld>,
+    units: Option<&mut UnitWorld>,
+    registry: &mut ContentRegistry,
+    assets: &mut DeclaredReadAssets<'_>,
+) -> Result<Vec<String>, String> {
+    let ContentValue::Weather(reference) = &pending.target else { unreachable!() };
+    let file = weather.borrow().definition(reference).minfo.source_file.clone().unwrap();
+    // The map dispatcher scopes current_mod to dp on the same registry that
+    // will collect the new inline status objects after deferred reads.
+    read_fields(
+        weather, reference, &pending.fields, units, registry, assets, &mut ReadSource::Map(file),
+    )
+}
+
 pub(in crate::modding) fn finish_mod(
     pending: &PendingContent,
     weather: &mut WeatherWorld,
     units: Option<&mut UnitWorld>,
     registry: &mut ContentRegistry,
     assets: &mut DeclaredReadAssets<'_>,
-    mut context: StatusContext<'_>,
+    context: StatusContext<'_>,
 ) -> Result<Vec<String>, String> {
     let ContentValue::Weather(reference) = &pending.target else { unreachable!() };
     registry.set_current_mod(Some(context.run.mod_name.clone()));
     let result = read_fields(
-        weather.definition_mut(reference), &pending.fields, units, registry, assets, &mut context,
+        &RefCell::new(weather), reference, &pending.fields, units, registry, assets, &mut ReadSource::Mod(context),
     );
     registry.set_current_mod(None);
     result
 }
 
 fn read_fields(
-    weather: &mut Weather,
+    owner: &RefCell<&mut WeatherWorld>,
+    reference: &ContentRef,
     fields: &[(String, Jval)],
     mut units: Option<&mut UnitWorld>,
     registry: &mut ContentRegistry,
     assets: &mut DeclaredReadAssets<'_>,
-    context: &mut StatusContext<'_>,
+    context: &mut ReadSource<'_>,
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
+    let mut research = false;
+    for (key, value) in fields {
+        if matches!(context, ReadSource::Map(_)) && key.eq_ignore_ascii_case("research") {
+            research = true;
+            continue;
+        }
+        let name = key.replace(' ', "_");
+        if name == "status" {
+            match value {
+                Jval::String(_) => {}
+                Jval::Object(fields) => {
+                    // Nested effects can reenter the host. Borrow Weather only to
+                    // publish the result of a completed status constructor.
+                    let units = units.as_deref_mut().ok_or("Inline weather status requires UnitWorld")?;
+                    let status = context.declare_status(
+                        fields, &mut units.status_effects, registry, assets, &mut warnings,
+                    )?;
+                    owner.borrow_mut().definition_mut(reference).status = Some(status);
+                    continue;
+                }
+                _ => return Err("Weather status must be a status name or an object".into()),
+            }
+        }
+        let mut owner = owner.borrow_mut();
+        let weather = owner.definition_mut(reference);
+        let Some(field) = weather.declared_field(&name)? else {
+            let class = match &weather.kind {
+                WeatherKind::Base => "Weather",
+                WeatherKind::Particle(_) => "ParticleWeather",
+                WeatherKind::Rain(_) => "RainWeather",
+            };
+            warnings.push(format!("Unknown field '{key}' for class '{class}'"));
+            continue;
+        };
+        if matches!(&field, Field::Color(_)) && matches!(value, Jval::Number(_)) {
+            let digits = string(value)?;
+            if !matches!(digits.len(), 6 | 8) {
+                warnings.push(format!("Colors should be strings, not numbers: '{digits}'"));
+            }
+        }
+        if let (Field::ContentSet(..), Some(add)) = (&field, property(value, "add")) {
+            field.append(add, registry)?;
+        } else {
+            assets.assign(field, value, registry, &mut warnings)?;
+        }
+    }
+    if let (true, ReadSource::Map(file)) = (research, context) {
+        warnings.push(format!("Modifying the tech tree is not allowed ({})", file.display()));
+    }
+    Ok(warnings)
+}
+
+impl PatchObject for Weather {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        self.declared_field(name)?.ok_or_else(|| format!("Unknown Weather field '{name}'"))
+    }
+}
+
+impl Weather {
     // Java reflection exposes subclass and inherited fields at the same level.
     // A rain overlay and a particle overlay may both set "sizeMin", for example.
-    for (key, value) in fields {
-        let name = key.replace(' ', "_");
-        let field = match (&mut weather.kind, name.as_str()) {
+    fn declared_field(&mut self, name: &str) -> Result<Option<Field<'_>>, String> {
+        let weather = self;
+        Ok(Some(match (&mut weather.kind, name) {
             (_, "duration") => Field::F32(&mut weather.duration),
             (_, "opacityMultiplier") => Field::F32(&mut weather.opacity_multiplier),
             (_, "attrs") => Field::Attributes(&mut weather.attrs),
@@ -116,18 +245,7 @@ fn read_fields(
             (_, "soundVolOscMag") => Field::F32(&mut weather.sound_vol_osc_mag),
             (_, "soundVolOscScl") => Field::F32(&mut weather.sound_vol_osc_scl),
             (_, "hidden") => Field::Bool(&mut weather.hidden),
-            (_, "status") => match value {
-                Jval::String(_) => Field::OptionalContentRef(&mut weather.status, ContentType::Status),
-                Jval::Object(fields) => {
-                    let units = units.as_deref_mut().ok_or("Inline weather status requires UnitWorld")?;
-                    let reference = context.declare_status(
-                        fields, &mut units.status_effects, registry, assets, &mut warnings,
-                    )?;
-                    weather.status = Some(reference);
-                    continue;
-                }
-                _ => return Err("Weather status must be a status name or an object".into()),
-            },
+            (_, "status") => Field::OptionalContentRef(&mut weather.status, ContentType::Status),
             (_, "statusDuration") => Field::F32(&mut weather.status_duration),
             (_, "statusAir") => Field::Bool(&mut weather.status_air),
             (_, "statusGround") => Field::Bool(&mut weather.status_ground),
@@ -174,31 +292,15 @@ fn read_fields(
                 | "selectionSize" | "fullOverride" | "allDatabaseTabs" | "shownPlanets"
                 | "databaseCategory" | "databaseTag" | "id" | "name" | "minfo" | "removed"
                 | "stats" | "techNode" | "techNodes" | "unlocked") => {
-                unlockable_field(&mut weather.unlockable, &name)?
+                unlockable_field(&mut weather.unlockable, name)?
             }
             (_, "type") => return Err("Cannot assign the WeatherState provider on an existing Weather".into()),
-            (kind, _) => {
-                let class = match kind {
-                    WeatherKind::Base => "Weather",
-                    WeatherKind::Particle(_) => "ParticleWeather",
-                    WeatherKind::Rain(_) => "RainWeather",
-                };
-                warnings.push(format!("Unknown field '{key}' for class '{class}'"));
-                continue;
-            }
-        };
-        if matches!(&field, Field::Color(_)) && matches!(value, Jval::Number(_)) {
-            let digits = string(value)?;
-            if !matches!(digits.len(), 6 | 8) {
-                warnings.push(format!("Colors should be strings, not numbers: '{digits}'"));
-            }
-        }
-        assets.assign(field, value, registry, &mut warnings)?;
+            _ => return Ok(None),
+        }))
     }
-    Ok(warnings)
 }
 
-impl StatusContext<'_> {
+impl ReadSource<'_> {
     // ContentParser.java:144-154 constructs inline effects during readValue.
     // Its top-level status parser's delayed transition initializer does not run.
     fn declare_status(
@@ -217,12 +319,17 @@ impl StatusContext<'_> {
         let reference = statuses.declare(StatusEffect::new(id, declared_name));
         registry.bind_status(reference.clone());
         let effect = statuses.resolve_mut(&reference);
-        if let Some(bundle) = self.bundle {
-            effect.load_services(bundle, None);
-        }
-        effect.minfo.origin = Some(ModOrigin::Mod {
-            name: self.loaded.name.clone(),
-            display_name: self.loaded.meta.display_name.clone().unwrap(),
+        effect.minfo.origin = Some(match self {
+            Self::Mod(context) => {
+                if let Some(bundle) = context.bundle {
+                    effect.load_services(bundle, None);
+                }
+                ModOrigin::Mod {
+                    name: context.loaded.name.clone(),
+                    display_name: context.loaded.meta.display_name.clone().unwrap(),
+                }
+            }
+            Self::Map(_) => ModOrigin::DataPatch,
         });
 
         let research = fields.iter().position(|(key, _)| key.eq_ignore_ascii_case("research"));
@@ -283,11 +390,14 @@ impl StatusContext<'_> {
             }
         }
         if let Some(index) = research {
-            self.research.push(PendingResearch {
-                run: self.run.clone(),
-                content: ContentValue::Status(reference.clone()),
-                value: fields[index].1.clone(),
-            });
+            match self {
+                Self::Mod(context) => context.research.push(PendingResearch {
+                    run: context.run.clone(),
+                    content: ContentValue::Status(reference.clone()),
+                    value: fields[index].1.clone(),
+                }),
+                Self::Map(file) => warnings.push(format!("Modifying the tech tree is not allowed ({})", file.display())),
+            }
         }
         Ok(reference)
     }
