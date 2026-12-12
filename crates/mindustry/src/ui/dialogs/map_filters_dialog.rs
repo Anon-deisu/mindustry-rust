@@ -45,6 +45,9 @@ impl MapFiltersDialog {
         self.shown = true;
         self.planets_shown = false;
     }
+    pub(super) fn set_pointer(&mut self, pointer: [f32; 2]) {
+        self.pointer = pointer;
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
         self.height = height;
@@ -218,7 +221,7 @@ impl MapFiltersDialog {
         planets: &[String],
     ) {
         match event {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
+            UiInput::PointerMoved { x, y } => self.set_pointer([x, y]),
             UiInput::KeyEscape => self.hide(),
             UiInput::PointerDown => self.pressed = self.hit(settings, modes, planets),
             UiInput::PointerUp => {

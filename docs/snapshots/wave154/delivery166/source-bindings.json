@@ -1,0 +1,94 @@
+{
+  "snapshot": "ONE166a",
+  "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+  "compilation_records": {
+    "check": {
+      "path": "166-check-20261212T210039-evidence.json",
+      "sha256": "09c7303954ff7b51d8ca6ac8072ea80d3fc031926e2b22d33ebcc47c4a057003",
+      "exit_code": 0
+    },
+    "desktop": {
+      "path": "166-desktop-20261212T210114-evidence.json",
+      "sha256": "80e82cc75ae7938ac3e58056f0acff97cc7d08490507050160dd6ab4d8fd6c93",
+      "exit_code": 0
+    },
+    "server": {
+      "path": "166-server-20261212T210449-evidence.json",
+      "sha256": "79bd45ae2c3448d3ea33bc853ee19c9aa96eec9b3ff5e4c9c5d62b93046d73e3",
+      "exit_code": 0
+    }
+  },
+  "build_receipt_sha256": "3ffb617af559d07f7f6357d5fb615d3ce8a4746dd77dcbbb18143214480dd4d5",
+  "published_parent": "4e912ae0d02957ba9ba23ec62cd9393e4ac18f48",
+  "root_build_verification_sha256": "4159b9cb482a6baf1113d1857c13aee744d1f61f8a6cbdc98c4bdffeecc33c50",
+  "published_parent_tree": "abddc3f54bc97b0ac661ea8c3d0d9403318bca49",
+  "source_diff_vs_published_parent": {
+    "added": [],
+    "modified": [
+      "crates/desktop/src/lib.rs",
+      "crates/desktop/src/map_assets_editor.rs",
+      "crates/desktop/src/map_objectives_editor.rs",
+      "crates/desktop/src/map_processors_editor.rs",
+      "crates/desktop/src/native_building_config.rs",
+      "crates/desktop/src/native_campaign.rs",
+      "crates/desktop/src/native_placement.rs",
+      "crates/desktop/src/native_ui_scene.rs",
+      "crates/desktop/src/save_controller.rs",
+      "crates/desktop/src/ui_actions.rs",
+      "crates/mindustry/src/content/registry.rs",
+      "crates/mindustry/src/game/rules_json.rs",
+      "crates/mindustry/src/modding/data_patcher.rs",
+      "crates/mindustry/src/modding/patch_fields.rs",
+      "crates/mindustry/src/ui/dialogs/custom_game_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/join_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/launch_loadout_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/load_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/logic_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/map_list_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/map_play_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/research_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/schematic_tags.rs",
+      "crates/mindustry/src/ui/dialogs/schematics_dialog.rs",
+      "crates/mindustry/src/ui/items_display.rs",
+      "crates/mindustry/src/ui/mod.rs",
+      "crates/mindustry/src/ui/notifications.rs",
+      "crates/mindustry/src/world/blocks/attributes.rs",
+      "crates/mindustry/src/world/blocks/construction_lifecycle.rs",
+      "crates/mindustry/src/world/meta/attribute.rs",
+      "crates/server/src/maps.rs",
+      "crates/server/src/runtime.rs",
+      "crates/server/src/server_control.rs"
+    ],
+    "removed": []
+  },
+  "build_baseline": "ONE165a",
+  "published_baseline": "ONE163a",
+  "source_diff_vs_build_baseline": {
+    "added": [],
+    "modified": [
+      "crates/desktop/src/native_ui_scene.rs",
+      "crates/mindustry/src/ui/dialogs/custom_game_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/map_list_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/map_play_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+      "crates/mindustry/src/ui/mod.rs"
+    ],
+    "removed": []
+  },
+  "published_changed_paths": 35,
+  "direct_changed_paths": 7,
+  "source_lineage_sha256": "25a243b52f2b4255b00d4f6caabd04cddfc0de0af1bdc9456993634c33208e2c",
+  "unchanged_wrapper_source_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "asset_manifest_sha256": "fd7a64dddf157e5ee6586758bd74e14e839c8c0b7326ef2b06263813112e4a0d",
+  "license_and_notice_files": 43,
+  "parent_manifest_sha256": "55a33db40ba9995e81ba8e408c722d9be173c43a1ab045931ef0db5563ef5c15",
+  "parent_receipt_sha256": "5950686d314ed749f9cd05296940c599905556b8ce9ada9655a79c063dbe9b35"
+}

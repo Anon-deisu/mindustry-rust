@@ -43,7 +43,6 @@ impl Application {
                     eprintln!("[LogicDialog] {error}");
                 }
                 self.ui.logic_dialog.in_editor=true;
-                self.refresh_logic_clipboard()?;
             }
             MapObjectivesCommand::Text(command)=>{return Ok(Some(mindustry::ui::UiAction::TextFieldCommand(command)));}
         }

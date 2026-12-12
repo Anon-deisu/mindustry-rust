@@ -27,7 +27,16 @@ impl CustomGameDialog {
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.list.resize(width, height, scale);
+        if self.list.shown {
+            self.list.clamp_scroll();
+        }
         self.play.resize(width, height, scale);
+    }
+    // Opening or closing a child does not generate a new cursor move.
+    pub fn sync_pointer(&mut self, pointer: [f32; 2]) {
+        self.list.set_pointer(pointer);
+        self.list.filters.set_pointer(pointer);
+        self.play.set_pointer(pointer);
     }
     pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<UiAction> {
         if self.play.shown {
@@ -40,16 +49,20 @@ impl CustomGameDialog {
             }
             return actions;
         }
+        let filter_release = self.list.filters.shown && event == UiInput::PointerUp;
         if let Some(index) = self.list.input(event) {
             let map = self.list.maps[index].clone();
             let preview = self.list.previews.get(&map.reference()).cloned();
             self.play.show(map, preview);
+        } else if filter_release {
+            self.list.clamp_scroll();
         }
         Vec::new()
     }
     pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl crate::ui::element::TextMetrics) {
         if self.list.shown {
-            self.list.draw(list, bundle, styles);
+            let hover_cards = !self.play.shown && !self.list.filters.shown && self.list.pointer_in_pane();
+            self.list.draw_with_card_hover(list, bundle, styles, hover_cards);
         }
         if self.play.shown {
             self.play.draw(list, bundle, styles, metrics);

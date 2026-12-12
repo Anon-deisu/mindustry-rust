@@ -189,9 +189,6 @@ pub(crate) enum Stored {
     Consumers(super::patch_consumers::Snapshot),
 }
 
-pub(crate) const ATTRIBUTE_NAMES: [&str; 7] =
-    ["heat", "spores", "water", "oil", "light", "sand", "steam"];
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(crate) enum RequirementMember { Content, Amount }
 
@@ -613,11 +610,10 @@ impl<'a> Field<'a> {
                 Ok(Self::Bool(&mut values[index]))
             }
             Self::Attributes(values) => {
-                let index = ATTRIBUTE_NAMES
-                    .iter()
-                    .position(|&key| key == name)
+                let attributes = registry.attributes.read().unwrap();
+                let key = attributes.get_or_null(name)
                     .ok_or_else(|| format!("Unknown attribute: '{name}'"))?;
-                Ok(Self::Attribute(values, index))
+                Ok(Self::Attribute(values, key.id))
             }
             _ => Err(format!("Cannot resolve child '{name}' on this typed field")),
         }
@@ -890,14 +886,8 @@ impl<'a> Field<'a> {
                 *v = usize::try_from(integer(value)?)
                     .map_err(|_| "Negative integer cannot be represented by this typed capacity")?;
             }
-            Self::AttributeId(v) => *v = attribute_id(value)?,
-            Self::OptionalAttributeId(v) => {
-                *v = if matches!(value, Jval::Null) {
-                    None
-                } else {
-                    Some(attribute_id(value)?)
-                };
-            }
+            Self::AttributeId(v) => *v = attribute_id(value, registry)?,
+            Self::OptionalAttributeId(v) => *v = Some(attribute_id(value, registry)?),
             Self::Bool(v) => *v = boolean(value)?,
             Self::UnitKind(v) => *v = unit_kind(value)?,
             Self::Controller(v) => *v = ControllerSelection::Always(controller(value)?),
@@ -1150,19 +1140,29 @@ impl<'a> Field<'a> {
                     .map(|value| engine(value, registry))
                     .collect::<Result<_, _>>()?
             }
-            Self::Attribute(v, index) => v.set(index, number(value)? as f32),
+            Self::Attribute(v, index) => {
+                let Jval::Number(n) = value else {
+                    return Err(format!("Attribute value must be a number: '{}'", value.to_plain()));
+                };
+                v.set(index, n.as_f64().unwrap() as f32);
+            }
             Self::Attributes(v) => {
                 let Jval::Object(values) = value else {
-                    return Err("Attributes must be an object".into());
+                    return Err("Attribute definitions must be objects, e.g. {heat: 10}".into());
                 };
-                let mut next = v.clone();
-                next.clear();
+                let mut attributes = registry.attributes.write().unwrap();
+                let mut next = Attributes::new(attributes.all.len());
+                // ContentParser registers each key before child.asFloat(). On
+                // error the registration survives, but the field stays intact.
                 for (name, value) in values {
-                    let index = ATTRIBUTE_NAMES
-                        .iter()
-                        .position(|key| key == name)
-                        .ok_or_else(|| format!("Unknown attribute: '{name}'"))?;
-                    next.set(index, number(value)? as f32);
+                    let id = attributes.get_or_add(name).id;
+                    let amount = match value {
+                        Jval::Bool(flag) => if *flag { 1.0 } else { 0.0 },
+                        Jval::String(text) => text.trim_matches(|c: char| c <= ' ')
+                            .parse::<f32>().map_err(|_| format!("Invalid float '{text}'"))?,
+                        _ => number(value)? as f32,
+                    };
+                    next.set(id, amount);
                 }
                 *v = next;
             }
@@ -1412,12 +1412,15 @@ fn effect_name(value: &Jval) -> Result<String, String> {
     }
     Ok(name.clone())
 }
-fn attribute_id(value: &Jval) -> Result<usize, String> {
-    let name = string(value)?;
-    ATTRIBUTE_NAMES
-        .iter()
-        .position(|&entry| entry == name)
-        .ok_or_else(|| format!("Dynamic Attribute registration for '{name}' is not implemented"))
+fn attribute_id(value: &Jval, registry: &ContentRegistry) -> Result<usize, String> {
+    // Jval.plain normalizes numeric names before JsonValue.asString.
+    // The class parser also runs for an explicit null on SolidPump.
+    let name = match value {
+        Jval::Number(_) => value.to_plain(),
+        Jval::Null => return Err("key cannot be null.".into()),
+        _ => string(value)?,
+    };
+    Ok(registry.attributes.write().unwrap().get_or_add(&name).id)
 }
 fn content(
     value: &Jval,

@@ -131,7 +131,6 @@ impl super::Application {
                 }
                 self.ui.logic_dialog.force_editor_submission = true;
                 self.sync_native_modal_pause()?;
-                self.refresh_logic_clipboard()?;
             }
             MapProcessorsCommand::Rename(reference) => {
                 let info = context::processor_info(&self.logic.world, &self.logic.units, &reference);

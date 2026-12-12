@@ -305,6 +305,7 @@ impl ServerRuntime {
             shuffle: ShuffleMode::parse(settings.get_string("shufflemode").unwrap())
                 .unwrap_or(ShuffleMode::All),
             next_override: None,
+            modded: Default::default(),
             builtin_directory: assets.join("maps/default"),
             custom_directory: data_directory.join("maps"),
         };

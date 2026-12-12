@@ -1,0 +1,385 @@
+{
+  "snapshot": "ONE166a",
+  "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+  "published_baseline": "ONE163a",
+  "published_parent": "4e912ae0d02957ba9ba23ec62cd9393e4ac18f48",
+  "published_source_manifest_sha256": "73b080ec42e71e844f33e5847134bdaf0d87ec3061e194ec0a534a5cdcc344eb",
+  "build_baseline": "ONE165a",
+  "build_baseline_manifest_sha256": "12c143164b93c0bef143b059d8e42e5adb5c63dd048fbaabadf852ed4eabbace",
+  "build_baseline_receipt_sha256": "d4957dd937a37123fcde0967660de89b8e11d0fa222da09b7b56920fcf70b1af",
+  "build_baseline_published": false,
+  "unpublished_stages": [
+    {
+      "snapshot": "ONE164a",
+      "baseline": "ONE163a",
+      "receipt_sha256": "9bc849bfbb1110d017ce49d28054612fef66b7a6829d9df5c8f9be863b15eaf9",
+      "manifest_sha256": "5303d8eb064b761d2ac011a5acdd8c80fc84ee7483c89ef5b781be5ccb4b1232",
+      "source_manifest_sha256": "f6acfff2c83bba0b624e88410f3f0a39387d397104923aae22284be6bbc4f0a7",
+      "packages": [
+        "logic_dialog164",
+        "patch_attribute163",
+        "research_ui164",
+        "save_dialog164",
+        "schematic_preview164",
+        "sector_preview164"
+      ],
+      "source_diff": {
+        "added": [],
+        "modified": [
+          "crates/mindustry/src/content/registry.rs",
+          "crates/mindustry/src/game/rules_json.rs",
+          "crates/mindustry/src/modding/data_patcher.rs",
+          "crates/mindustry/src/modding/patch_fields.rs",
+          "crates/mindustry/src/ui/dialogs/launch_loadout_dialog.rs",
+          "crates/mindustry/src/ui/dialogs/load_dialog.rs",
+          "crates/mindustry/src/ui/dialogs/logic_dialog.rs",
+          "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+          "crates/mindustry/src/ui/dialogs/research_dialog.rs",
+          "crates/mindustry/src/ui/items_display.rs",
+          "crates/mindustry/src/world/blocks/attributes.rs",
+          "crates/mindustry/src/world/meta/attribute.rs"
+        ],
+        "removed": []
+      }
+    },
+    {
+      "snapshot": "ONE165a",
+      "baseline": "ONE164a",
+      "receipt_sha256": "d4957dd937a37123fcde0967660de89b8e11d0fa222da09b7b56920fcf70b1af",
+      "manifest_sha256": "ae0b0b1d819a623101af125dff5dd78ded03db42aa78c33483b0e52ff135038b",
+      "source_manifest_sha256": "12c143164b93c0bef143b059d8e42e5adb5c63dd048fbaabadf852ed4eabbace",
+      "packages": [
+        "exception_ui164",
+        "join_history165",
+        "logic_clipboard165",
+        "placement_hud165",
+        "schematic_tags165",
+        "sector_launch165",
+        "sector_stats_layout165",
+        "server_map_rotation165"
+      ],
+      "source_diff": {
+        "added": [],
+        "modified": [
+          "crates/desktop/src/lib.rs",
+          "crates/desktop/src/map_assets_editor.rs",
+          "crates/desktop/src/map_objectives_editor.rs",
+          "crates/desktop/src/map_processors_editor.rs",
+          "crates/desktop/src/native_building_config.rs",
+          "crates/desktop/src/native_campaign.rs",
+          "crates/desktop/src/native_placement.rs",
+          "crates/desktop/src/native_ui_scene.rs",
+          "crates/desktop/src/save_controller.rs",
+          "crates/desktop/src/ui_actions.rs",
+          "crates/mindustry/src/ui/dialogs/join_dialog.rs",
+          "crates/mindustry/src/ui/dialogs/logic_dialog.rs",
+          "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+          "crates/mindustry/src/ui/dialogs/schematic_tags.rs",
+          "crates/mindustry/src/ui/dialogs/schematics_dialog.rs",
+          "crates/mindustry/src/ui/mod.rs",
+          "crates/mindustry/src/ui/notifications.rs",
+          "crates/mindustry/src/world/blocks/construction_lifecycle.rs",
+          "crates/server/src/maps.rs",
+          "crates/server/src/runtime.rs",
+          "crates/server/src/server_control.rs"
+        ],
+        "removed": []
+      }
+    }
+  ],
+  "carried_packages": [
+    "exception_ui164",
+    "join_history165",
+    "logic_clipboard165",
+    "logic_dialog164",
+    "patch_attribute163",
+    "placement_hud165",
+    "research_ui164",
+    "save_dialog164",
+    "schematic_preview164",
+    "schematic_tags165",
+    "sector_launch165",
+    "sector_preview164",
+    "sector_stats_layout165",
+    "server_map_rotation165"
+  ],
+  "direct_packages": [
+    "map_browser165",
+    "sector_warning166"
+  ],
+  "source_diff_vs_build_baseline": {
+    "added": [],
+    "modified": [
+      "crates/desktop/src/native_ui_scene.rs",
+      "crates/mindustry/src/ui/dialogs/custom_game_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/map_list_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/map_play_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+      "crates/mindustry/src/ui/mod.rs"
+    ],
+    "removed": []
+  },
+  "source_diff_vs_published_parent": {
+    "added": [],
+    "modified": [
+      "crates/desktop/src/lib.rs",
+      "crates/desktop/src/map_assets_editor.rs",
+      "crates/desktop/src/map_objectives_editor.rs",
+      "crates/desktop/src/map_processors_editor.rs",
+      "crates/desktop/src/native_building_config.rs",
+      "crates/desktop/src/native_campaign.rs",
+      "crates/desktop/src/native_placement.rs",
+      "crates/desktop/src/native_ui_scene.rs",
+      "crates/desktop/src/save_controller.rs",
+      "crates/desktop/src/ui_actions.rs",
+      "crates/mindustry/src/content/registry.rs",
+      "crates/mindustry/src/game/rules_json.rs",
+      "crates/mindustry/src/modding/data_patcher.rs",
+      "crates/mindustry/src/modding/patch_fields.rs",
+      "crates/mindustry/src/ui/dialogs/custom_game_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/join_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/launch_loadout_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/load_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/logic_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/map_list_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/map_play_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/research_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/schematic_tags.rs",
+      "crates/mindustry/src/ui/dialogs/schematics_dialog.rs",
+      "crates/mindustry/src/ui/items_display.rs",
+      "crates/mindustry/src/ui/mod.rs",
+      "crates/mindustry/src/ui/notifications.rs",
+      "crates/mindustry/src/world/blocks/attributes.rs",
+      "crates/mindustry/src/world/blocks/construction_lifecycle.rs",
+      "crates/mindustry/src/world/meta/attribute.rs",
+      "crates/server/src/maps.rs",
+      "crates/server/src/runtime.rs",
+      "crates/server/src/server_control.rs"
+    ],
+    "removed": []
+  },
+  "published_changed_paths": 35,
+  "direct_changed_paths": 7,
+  "shared_paths": [
+    "crates/desktop/src/native_ui_scene.rs",
+    "crates/mindustry/src/ui/dialogs/logic_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+    "crates/mindustry/src/ui/mod.rs"
+  ],
+  "restored_to_public": [],
+  "change_hashes": {
+    "crates/desktop/src/lib.rs": {
+      "ONE163a": "29ca3dab9c649c9acccc7bc8bac6c4520eac8002a327e06fef028feacd1b892e",
+      "ONE164a": "29ca3dab9c649c9acccc7bc8bac6c4520eac8002a327e06fef028feacd1b892e",
+      "ONE165a": "bbe0251240f0062fdd3050c397873c257340cc0aee75f9e3b687438c838d7a11",
+      "ONE166a": "bbe0251240f0062fdd3050c397873c257340cc0aee75f9e3b687438c838d7a11"
+    },
+    "crates/desktop/src/map_assets_editor.rs": {
+      "ONE163a": "caa8c2e654a4ecebd34bf1f4664bd7f8db720c288a2a4d14ac8988ce5c243079",
+      "ONE164a": "caa8c2e654a4ecebd34bf1f4664bd7f8db720c288a2a4d14ac8988ce5c243079",
+      "ONE165a": "6f711e06614d5d6c054e74a108f50e33b98e1511af692bb76cb7024885220a4e",
+      "ONE166a": "6f711e06614d5d6c054e74a108f50e33b98e1511af692bb76cb7024885220a4e"
+    },
+    "crates/desktop/src/map_objectives_editor.rs": {
+      "ONE163a": "290b0c6c1e0978f31c6d06d3a508e03ce37cc854c5f765e827f9de0d1c7baa59",
+      "ONE164a": "290b0c6c1e0978f31c6d06d3a508e03ce37cc854c5f765e827f9de0d1c7baa59",
+      "ONE165a": "e794b4ed534a1caf13fc1091f9efdd836fb202eefc3afc40c458a6bb19e11a18",
+      "ONE166a": "e794b4ed534a1caf13fc1091f9efdd836fb202eefc3afc40c458a6bb19e11a18"
+    },
+    "crates/desktop/src/map_processors_editor.rs": {
+      "ONE163a": "2fc56ae9b11408a5b8bee2a0c3f35e624a655790f838c49dc586406a647b94b2",
+      "ONE164a": "2fc56ae9b11408a5b8bee2a0c3f35e624a655790f838c49dc586406a647b94b2",
+      "ONE165a": "0bf83cfb97e55ff229b04c71fce49ff08e33e02b0b43cf710bc5f38bb6994872",
+      "ONE166a": "0bf83cfb97e55ff229b04c71fce49ff08e33e02b0b43cf710bc5f38bb6994872"
+    },
+    "crates/desktop/src/native_building_config.rs": {
+      "ONE163a": "b44342815a0494d81aaf043d6506a0d496acfbfcdb63682a690eb371b2038e6a",
+      "ONE164a": "b44342815a0494d81aaf043d6506a0d496acfbfcdb63682a690eb371b2038e6a",
+      "ONE165a": "d46692af95ce9a9b6aaa3a09738c8bdbc93421b9c3dcdba6a11d15a4d17b3373",
+      "ONE166a": "d46692af95ce9a9b6aaa3a09738c8bdbc93421b9c3dcdba6a11d15a4d17b3373"
+    },
+    "crates/desktop/src/native_campaign.rs": {
+      "ONE163a": "223c792622ac1b594451531440ceebeba292523202651c71c8dcbf0851cf782e",
+      "ONE164a": "223c792622ac1b594451531440ceebeba292523202651c71c8dcbf0851cf782e",
+      "ONE165a": "22e8bbf09a96369be25910092e9781ab8927ba2ba37551f1445d0feb93f5d1b0",
+      "ONE166a": "22e8bbf09a96369be25910092e9781ab8927ba2ba37551f1445d0feb93f5d1b0"
+    },
+    "crates/desktop/src/native_placement.rs": {
+      "ONE163a": "bbdbb2784186efb2eb546815e00a1a3261c455d4c2f2a93cad208a128604e5ba",
+      "ONE164a": "bbdbb2784186efb2eb546815e00a1a3261c455d4c2f2a93cad208a128604e5ba",
+      "ONE165a": "b5412ef17f1f03601b328862dfeb82d79eced6f6665e49a0e43a0bd5381d3b99",
+      "ONE166a": "b5412ef17f1f03601b328862dfeb82d79eced6f6665e49a0e43a0bd5381d3b99"
+    },
+    "crates/desktop/src/native_ui_scene.rs": {
+      "ONE163a": "22bbda926d28b1e09cff9e72c0d7055a661ce0ff1108e598dbd699525b0fd9de",
+      "ONE164a": "22bbda926d28b1e09cff9e72c0d7055a661ce0ff1108e598dbd699525b0fd9de",
+      "ONE165a": "6e93a1634f2a82f6e887068827e510edd34bc06efa66002253a8953d95734093",
+      "ONE166a": "16800f6a57494b5bfc208d817a8d2cfb490dc4117ac8f46f92286125629e47e1"
+    },
+    "crates/desktop/src/save_controller.rs": {
+      "ONE163a": "4e81e21bb830dc0afaea25246aa93363117d0460ae55f69792d44b4945fb7e74",
+      "ONE164a": "4e81e21bb830dc0afaea25246aa93363117d0460ae55f69792d44b4945fb7e74",
+      "ONE165a": "b7717dcbbfe88289169afacbff3393911d530c0387b3eb10220922388db8e5f5",
+      "ONE166a": "b7717dcbbfe88289169afacbff3393911d530c0387b3eb10220922388db8e5f5"
+    },
+    "crates/desktop/src/ui_actions.rs": {
+      "ONE163a": "65e33e0cd2629eb6a78403cef17e6c95d0ce0ab51a3a0e63a2aac4e48ece30c9",
+      "ONE164a": "65e33e0cd2629eb6a78403cef17e6c95d0ce0ab51a3a0e63a2aac4e48ece30c9",
+      "ONE165a": "ba3e87350a023c60e3bb5344f4faa71125b6e92ae6193640fd92717ce33ea397",
+      "ONE166a": "ba3e87350a023c60e3bb5344f4faa71125b6e92ae6193640fd92717ce33ea397"
+    },
+    "crates/mindustry/src/content/registry.rs": {
+      "ONE163a": "2cb4fee10705b20be53b1f0b61c7e268d34c1bd9e17f1a44e06aadca66730185",
+      "ONE164a": "288082ac334dbaf2f9098c9e1de28b572901fd67ae7b66047071f4a04c4a90c4",
+      "ONE165a": "288082ac334dbaf2f9098c9e1de28b572901fd67ae7b66047071f4a04c4a90c4",
+      "ONE166a": "288082ac334dbaf2f9098c9e1de28b572901fd67ae7b66047071f4a04c4a90c4"
+    },
+    "crates/mindustry/src/game/rules_json.rs": {
+      "ONE163a": "c9e1b1a12c567f31bcdc8d8e04769a5b89ae9c6f6360e58d72a136792a230cb8",
+      "ONE164a": "359ec7326b158c7636ac96f6b20153ce1482b1769ca283624ff5b47b512ca058",
+      "ONE165a": "359ec7326b158c7636ac96f6b20153ce1482b1769ca283624ff5b47b512ca058",
+      "ONE166a": "359ec7326b158c7636ac96f6b20153ce1482b1769ca283624ff5b47b512ca058"
+    },
+    "crates/mindustry/src/modding/data_patcher.rs": {
+      "ONE163a": "5515e2035cfd24aea88df69b7bec57d2b2b390710a2f010929649e13166063fa",
+      "ONE164a": "7b73fa7d7fc586d3db18624d14ef546ebfcc6733adb2db26103277e4bc4580ff",
+      "ONE165a": "7b73fa7d7fc586d3db18624d14ef546ebfcc6733adb2db26103277e4bc4580ff",
+      "ONE166a": "7b73fa7d7fc586d3db18624d14ef546ebfcc6733adb2db26103277e4bc4580ff"
+    },
+    "crates/mindustry/src/modding/patch_fields.rs": {
+      "ONE163a": "eb7d9c01ab8469347cd25d290303147e2ec1e56241ad1af6bd6edbacd98ca8d0",
+      "ONE164a": "716302a709e38f332ac43bec16d344381276d40d009f349b49dbc1800048543a",
+      "ONE165a": "716302a709e38f332ac43bec16d344381276d40d009f349b49dbc1800048543a",
+      "ONE166a": "716302a709e38f332ac43bec16d344381276d40d009f349b49dbc1800048543a"
+    },
+    "crates/mindustry/src/ui/dialogs/custom_game_dialog.rs": {
+      "ONE163a": "91bc448c41bf071132d31f2d944a83283bae1cdc1941b781961e17d5c7767bbe",
+      "ONE164a": "91bc448c41bf071132d31f2d944a83283bae1cdc1941b781961e17d5c7767bbe",
+      "ONE165a": "91bc448c41bf071132d31f2d944a83283bae1cdc1941b781961e17d5c7767bbe",
+      "ONE166a": "db24351e086f01b93d0b92bdb627c243746c2bbb587d8dec760039d562647cbd"
+    },
+    "crates/mindustry/src/ui/dialogs/join_dialog.rs": {
+      "ONE163a": "2f4cd49c2cc8b01345cfc53daa29fbf1bba49280459c81cae680213b650c77b2",
+      "ONE164a": "2f4cd49c2cc8b01345cfc53daa29fbf1bba49280459c81cae680213b650c77b2",
+      "ONE165a": "85d5135b8ec7ea796fe407b10bfafbc11e136323a68a150c3fbd741e6abdd29f",
+      "ONE166a": "85d5135b8ec7ea796fe407b10bfafbc11e136323a68a150c3fbd741e6abdd29f"
+    },
+    "crates/mindustry/src/ui/dialogs/launch_loadout_dialog.rs": {
+      "ONE163a": "f79f1035c138e6d444782953849423114d98170f5f85860c7990cccade01bfe0",
+      "ONE164a": "8d3aee1e480ee4da543a7a6ced84fa1b236031418aae609b4d0792f6d7d6fae9",
+      "ONE165a": "8d3aee1e480ee4da543a7a6ced84fa1b236031418aae609b4d0792f6d7d6fae9",
+      "ONE166a": "8d3aee1e480ee4da543a7a6ced84fa1b236031418aae609b4d0792f6d7d6fae9"
+    },
+    "crates/mindustry/src/ui/dialogs/load_dialog.rs": {
+      "ONE163a": "69165f0d70112b48602dfad9d8f1cad4504bcc6b67af62e605f8943644d923be",
+      "ONE164a": "c3c199745a75fd6067ac124db60e7b5bc2e914728d1a389933d2728077a52626",
+      "ONE165a": "c3c199745a75fd6067ac124db60e7b5bc2e914728d1a389933d2728077a52626",
+      "ONE166a": "c3c199745a75fd6067ac124db60e7b5bc2e914728d1a389933d2728077a52626"
+    },
+    "crates/mindustry/src/ui/dialogs/logic_dialog.rs": {
+      "ONE163a": "814181bad95616df9cba0f589233f9c2f9add9dd5d52f33d726f4a03f30d8265",
+      "ONE164a": "a1e78bdd479e66722cb0fa6e6edbeee799acdd6248c6e268ee88c271f34dbe08",
+      "ONE165a": "8174cb0ba26c23314d89b6853113df2e5a1d971ddc8ec50f8509a1450b949e52",
+      "ONE166a": "8174cb0ba26c23314d89b6853113df2e5a1d971ddc8ec50f8509a1450b949e52"
+    },
+    "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs": {
+      "ONE163a": "7498d9c50d030b2062c84ea0b80108c88ae75a95696250e67863fb2c324ef821",
+      "ONE164a": "7498d9c50d030b2062c84ea0b80108c88ae75a95696250e67863fb2c324ef821",
+      "ONE165a": "7498d9c50d030b2062c84ea0b80108c88ae75a95696250e67863fb2c324ef821",
+      "ONE166a": "3b7f9f8173dfe33623daedef14a6b4996ab421dd9215ffb9f60818b5f1a15d96"
+    },
+    "crates/mindustry/src/ui/dialogs/map_list_dialog.rs": {
+      "ONE163a": "a68b611689a5f1102fef697afc9ff832fbc133604ec5258804d0e8f92dd72c4b",
+      "ONE164a": "a68b611689a5f1102fef697afc9ff832fbc133604ec5258804d0e8f92dd72c4b",
+      "ONE165a": "a68b611689a5f1102fef697afc9ff832fbc133604ec5258804d0e8f92dd72c4b",
+      "ONE166a": "b2e4d9656931f410065dd147fb9e8e3bb95b1d542f0573f841eaf2599bb6cb8f"
+    },
+    "crates/mindustry/src/ui/dialogs/map_play_dialog.rs": {
+      "ONE163a": "9934d027cdf35d5e142c637a1dd3b201094b2b919150adf46ba4e4fc922d30c2",
+      "ONE164a": "9934d027cdf35d5e142c637a1dd3b201094b2b919150adf46ba4e4fc922d30c2",
+      "ONE165a": "9934d027cdf35d5e142c637a1dd3b201094b2b919150adf46ba4e4fc922d30c2",
+      "ONE166a": "4fb06e2965f14e389a741fbcbc06cbbe5995c4691455752042af791bfb84d7a7"
+    },
+    "crates/mindustry/src/ui/dialogs/planet_dialog.rs": {
+      "ONE163a": "a0e9337b2a81feae7ad62532148d664e659ded6b0d10d1ea057cc8f119ee7bcf",
+      "ONE164a": "899ae4415cebc3d9d9310a2457d1168b6580ba3510e67e95680574cb14eae681",
+      "ONE165a": "010d534621dd02b5175e3d0c6c961a2d6b31bfc8941d999174d9add5adf9ff85",
+      "ONE166a": "175f169545c9e952093c3438c4bb5dbe019a44783c86905dcfdd00ef347e1d0a"
+    },
+    "crates/mindustry/src/ui/dialogs/research_dialog.rs": {
+      "ONE163a": "2c9da5852e244a5ae894cddc5e51ff83a34574317acb3f860310cd4c13ffd679",
+      "ONE164a": "189d186a73d6dc1c570e5af183b727bbc79017767bc3a7098a7eebd50be73a26",
+      "ONE165a": "189d186a73d6dc1c570e5af183b727bbc79017767bc3a7098a7eebd50be73a26",
+      "ONE166a": "189d186a73d6dc1c570e5af183b727bbc79017767bc3a7098a7eebd50be73a26"
+    },
+    "crates/mindustry/src/ui/dialogs/schematic_tags.rs": {
+      "ONE163a": "d1220bb619d240367c35d5ec5b830e32a4306d1996ff31e90dfb6a9a8a46586b",
+      "ONE164a": "d1220bb619d240367c35d5ec5b830e32a4306d1996ff31e90dfb6a9a8a46586b",
+      "ONE165a": "dfe6371b1b6b409fd26e663f188f51a0573e9dcda058ce92fab423e344c429d0",
+      "ONE166a": "dfe6371b1b6b409fd26e663f188f51a0573e9dcda058ce92fab423e344c429d0"
+    },
+    "crates/mindustry/src/ui/dialogs/schematics_dialog.rs": {
+      "ONE163a": "dab7a7442806bcc1202a3eee18bc98991703a73a34466428d97a0875063f1c24",
+      "ONE164a": "dab7a7442806bcc1202a3eee18bc98991703a73a34466428d97a0875063f1c24",
+      "ONE165a": "b5ccfaee6ff871260cca674b11d7ac62dc439757ad735cbdb4c9eebf30ad6637",
+      "ONE166a": "b5ccfaee6ff871260cca674b11d7ac62dc439757ad735cbdb4c9eebf30ad6637"
+    },
+    "crates/mindustry/src/ui/items_display.rs": {
+      "ONE163a": "9ad2664e3bc60188b1a49bc99b0c1ebad3c2300d3be219028cb336bc778a00b6",
+      "ONE164a": "5ad601710e0a36a38611bc248d9efff2f4652bbeba14e7374a8030013d2fd24f",
+      "ONE165a": "5ad601710e0a36a38611bc248d9efff2f4652bbeba14e7374a8030013d2fd24f",
+      "ONE166a": "5ad601710e0a36a38611bc248d9efff2f4652bbeba14e7374a8030013d2fd24f"
+    },
+    "crates/mindustry/src/ui/mod.rs": {
+      "ONE163a": "3f9077f5ae3012474090e53cc6138cf19ebb9be71185fb9bfe123783a952e278",
+      "ONE164a": "3f9077f5ae3012474090e53cc6138cf19ebb9be71185fb9bfe123783a952e278",
+      "ONE165a": "cbd3f58e6fcd2af98f7122d8f92bfe3f2a3672b0a97b3928f9da66e52fe26cbc",
+      "ONE166a": "25609c5f89e5d161b1a7d6d6d547f20ee3d5c20dd520dbb5ccb136efd6a7c4df"
+    },
+    "crates/mindustry/src/ui/notifications.rs": {
+      "ONE163a": "ce83e956201e134394b65764b56ba9a71291a18884135fc0e4ae8300803b68d4",
+      "ONE164a": "ce83e956201e134394b65764b56ba9a71291a18884135fc0e4ae8300803b68d4",
+      "ONE165a": "c1efac9f3c84de7636c724324c4d0951a0298052d09a173bc6071db997c5b411",
+      "ONE166a": "c1efac9f3c84de7636c724324c4d0951a0298052d09a173bc6071db997c5b411"
+    },
+    "crates/mindustry/src/world/blocks/attributes.rs": {
+      "ONE163a": "86961d5540ee29523dd7ef3eb21141f1bb16f04707890324e324fa7e5fa578f2",
+      "ONE164a": "22c2071560411967d995c925bd86001250dc8858396dda68f52a615d8695879c",
+      "ONE165a": "22c2071560411967d995c925bd86001250dc8858396dda68f52a615d8695879c",
+      "ONE166a": "22c2071560411967d995c925bd86001250dc8858396dda68f52a615d8695879c"
+    },
+    "crates/mindustry/src/world/blocks/construction_lifecycle.rs": {
+      "ONE163a": "eb863c6469810aa89267b51d88606c62d3c1ad5ca4dced4e9fcd394e6440dc7c",
+      "ONE164a": "eb863c6469810aa89267b51d88606c62d3c1ad5ca4dced4e9fcd394e6440dc7c",
+      "ONE165a": "f102d6883010c9aa4851ce274077b17633273a0398bf291068ca25700bf3a868",
+      "ONE166a": "f102d6883010c9aa4851ce274077b17633273a0398bf291068ca25700bf3a868"
+    },
+    "crates/mindustry/src/world/meta/attribute.rs": {
+      "ONE163a": "a54de9a8df489f2d8ae47e73b641e0f16ab40f5f917ae9bf61480b7e6c2a0354",
+      "ONE164a": "0c86bfa5ab6d3a7a2df94c44b2c58b439eff2d69ba2f407dc293e583a7840d3e",
+      "ONE165a": "0c86bfa5ab6d3a7a2df94c44b2c58b439eff2d69ba2f407dc293e583a7840d3e",
+      "ONE166a": "0c86bfa5ab6d3a7a2df94c44b2c58b439eff2d69ba2f407dc293e583a7840d3e"
+    },
+    "crates/server/src/maps.rs": {
+      "ONE163a": "747cc5b5634dd220aafe000050ae98051bb7690e36ab00e382ee30b70c80ff9e",
+      "ONE164a": "747cc5b5634dd220aafe000050ae98051bb7690e36ab00e382ee30b70c80ff9e",
+      "ONE165a": "65e6c759e34fd0f5b49a5c0940fee92dddc15f26afdc4d29336ef1d01b6a6517",
+      "ONE166a": "65e6c759e34fd0f5b49a5c0940fee92dddc15f26afdc4d29336ef1d01b6a6517"
+    },
+    "crates/server/src/runtime.rs": {
+      "ONE163a": "bc361550141de264dea8b7c05da89840d51edc1f138ffe65323f86f2747ba972",
+      "ONE164a": "bc361550141de264dea8b7c05da89840d51edc1f138ffe65323f86f2747ba972",
+      "ONE165a": "f2f2f78c2790592d7d69c11b83df46868951a031f02b42b78f3720fdaf572357",
+      "ONE166a": "f2f2f78c2790592d7d69c11b83df46868951a031f02b42b78f3720fdaf572357"
+    },
+    "crates/server/src/server_control.rs": {
+      "ONE163a": "d1fee8d50d22b100a7d124fdcac254df7a83fdbd3c0b611c11d6c5b7b80c2017",
+      "ONE164a": "d1fee8d50d22b100a7d124fdcac254df7a83fdbd3c0b611c11d6c5b7b80c2017",
+      "ONE165a": "7ace8a1a32cba729e3713c544f179c612c987cfe95418f8b3024b82476936538",
+      "ONE166a": "7ace8a1a32cba729e3713c544f179c612c987cfe95418f8b3024b82476936538"
+    }
+  }
+}

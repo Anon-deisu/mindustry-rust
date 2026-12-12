@@ -278,7 +278,7 @@ impl ServerControl {
                         .maps
                         .shuffled(
                             mode,
-                            &self.runtime.logic.state.map.file,
+                            &self.runtime.logic.state.map,
                             &mut self.runtime.map_random,
                         )
                         .ok_or_else(|| {
@@ -301,7 +301,9 @@ impl ServerControl {
                         .maps
                         .all
                         .iter()
-                        .filter(|map| if map.custom { custom } else { builtin })
+                        .filter(|map| {
+                            (custom && map.custom) || (builtin && self.runtime.maps.is_default(map))
+                        })
                         .map(|map| {
                             format!(
                                 "{}: {} / {}x{}",
@@ -584,9 +586,10 @@ impl ServerControl {
                     .runtime
                     .maps
                     .find(args[0])
+                    .cloned()
                     .ok_or_else(|| io::Error::other(format!("No map '{}' found.", args[0])))?;
-                self.runtime.maps.next_override = Some(map.file.clone());
-                output.push(format!("Next map set to '{}'.", args[0]));
+                output.push(format!("Next map set to '{}'.", map.plain_name()));
+                self.runtime.maps.next_override = Some(map);
             }
             "runwave" => {
                 self.require_game()?;
@@ -1093,7 +1096,7 @@ impl ServerControl {
         }
         if let Some(map) = self.runtime.maps.next(
             self.last_mode,
-            &self.runtime.logic.state.map.file,
+            &self.runtime.logic.state.map,
             &mut self.runtime.map_random,
         ) {
             self.log(&format!("Game over! Next map: {}.", map.plain_name()))?;

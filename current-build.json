@@ -1,5 +1,10 @@
 {
-  "snapshot": "ONE163a",
+  "published_baseline": "ONE163a",
+  "build_baseline": "ONE165a",
+  "direct_changed_paths": 7,
+  "published_changed_paths": 35,
+  "source_lineage_sha256": "25a243b52f2b4255b00d4f6caabd04cddfc0de0af1bdc9456993634c33208e2c",
+  "snapshot": "ONE166a",
   "display_version": "release build 160 (Rust port)",
   "game_version": {
     "kind": "official",
@@ -10,33 +15,33 @@
     "distribution_label": "Rust port"
   },
   "executable": "Mindustry.exe",
-  "sha256": "c380b6243a82a9ec009291e4f1e902867d7849433ccfc9b47b1a9138627db442",
+  "sha256": "3d5617e2e950d3638ce36bec2da820434dbe04e3993f36760b0dcd11cdda8702",
   "server_executable": "mindustry-server.exe",
-  "server_sha256": "938a3abe3a49f495bef884fc9104adc59a165a71058f4a9b4a2f75f2a9fc2112",
-  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE163a",
-  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE163a-final.json",
-  "source_manifest_sha256": "73b080ec42e71e844f33e5847134bdaf0d87ec3061e194ec0a534a5cdcc344eb",
+  "server_sha256": "e2ae81e413161a8e0b24e2186abecc1be17cab24c9efecee54414ebd423925e1",
+  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE166a",
+  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE166a-final.json",
+  "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
   "source_files": 2020,
-  "previous_snapshot": "ONE162a",
-  "previous_sha256": "46655cdd48f8692f2e8ea05594d6f880e7af057889c4c5530352a9e98f8f430f",
-  "published_source_parent": "7a8e975ef056ff4ec60c9a951d629a902f492361",
+  "previous_snapshot": "ONE163a",
+  "previous_sha256": "c380b6243a82a9ec009291e4f1e902867d7849433ccfc9b47b1a9138627db442",
+  "published_source_parent": "4e912ae0d02957ba9ba23ec62cd9393e4ac18f48",
   "launcher": "Play-Mindustry.cmd",
   "assets": "target/assets",
-  "root_acceptance_record": "target/verification/wave154/root-native163a-acceptance.json",
-  "root_acceptance_record_sha256": "ad420827526715d4d1b49c6b9f28c2646eef1b1174111d07ff0b8b0a942a9bcb",
+  "root_acceptance_record": "target/verification/wave154/root-native166a-acceptance.json",
+  "root_acceptance_record_sha256": "7b61f9580cc331a61548b4892b89afdffb564b332f86982478c27c27d5e80bfb",
   "versioned_native_acceptance": {
-    "snapshot": "ONE163a",
-    "accepted_utc": "2026-12-12T12:15:02.399007+00:00",
-    "desktop_sha256": "c380b6243a82a9ec009291e4f1e902867d7849433ccfc9b47b1a9138627db442",
-    "source_manifest_sha256": "73b080ec42e71e844f33e5847134bdaf0d87ec3061e194ec0a534a5cdcc344eb",
-    "bundle_sha256": "b7393fe4a6197c975088baf09556c02de7dfaafc4cf22cb9c43864d1da7b4ea3",
+    "snapshot": "ONE166a",
+    "accepted_utc": "2026-12-12T13:42:55.883987+00:00",
+    "desktop_sha256": "3d5617e2e950d3638ce36bec2da820434dbe04e3993f36760b0dcd11cdda8702",
+    "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+    "bundle_sha256": "55dabb6275b95abeb434982e68146b216a84fed6fe5867ec91c08a3e5a8b98e2",
     "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
     "display_version": "release build 160 (Rust port)",
-    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE163a",
-    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE163a-final.json",
+    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE166a",
+    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE166a-final.json",
     "source_files_verified": 2020,
-    "server_sha256": "938a3abe3a49f495bef884fc9104adc59a165a71058f4a9b4a2f75f2a9fc2112",
-    "changed_paths": 10,
+    "server_sha256": "e2ae81e413161a8e0b24e2186abecc1be17cab24c9efecee54414ebd423925e1",
+    "changed_paths": 7,
     "builds": {
       "check": 0,
       "desktop": 0,
@@ -44,72 +49,83 @@
     },
     "evidence": [
       {
-        "path": "target\\verification\\wave154\\root-build163a-verification.json",
-        "sha256": "b9363cc91579b42b7863bd63bacc4f40301711ce90f626af56ea758f731d28cc"
+        "path": "target\\verification\\wave154\\root-build166a-verification.json",
+        "sha256": "4159b9cb482a6baf1113d1857c13aee744d1f61f8a6cbdc98c4bdffeecc33c50"
       },
       {
-        "path": "target\\verification\\wave154\\root-patch163a-acceptance.json",
-        "sha256": "f8cecadeef0dcdeeabd4e0b789df9b803fe07046e385c870e35ac876cf078cb3"
+        "path": "target\\verification\\wave154\\root-ui166a-acceptance.json",
+        "sha256": "7c18332a800ab0fb138e557e912cfbd49e019933d73eec6e51492fbc58c81f73"
       },
       {
-        "path": "target\\verification\\wave154\\root-bundle163a-acceptance.json",
-        "sha256": "c852643106d17b51ce9b4ae2ec8ddb6dc4e749f2f9460f632ffa07a6228fc81b"
+        "path": "target\\verification\\wave154\\root-bundle166a-acceptance.json",
+        "sha256": "47eafa952139a54ce709e1491073733bd83384b449b44f1c029eef6253bf0fdd"
       }
     ],
     "verified": [
-      "给地图中的小型太阳能板增加一件铜输入后，详情页显示铜图标、数量 1 和 10 件物品容量。返回主菜单时，方块已恢复原来的物品输入设置。进入原版 Maze 后，铜输入和容量行都已消失。",
-      "两张地图使用了同一个太阳能板定义。第一份存档保留了补丁，第二份存档的补丁区为空。",
-      "桌面版和服务端均已编译通过。内置资源版首次解压后显示中文主菜单和版本号 160。"
+      "在 1350×1050 的英文战役界面打开 Ground Zero 统计，返回后再次打开。说明、时间、尝试次数和波次逐行显示，受袭提示以红色三角感叹号开头。",
+      "两次打开时，铜、铅、废料、水的图标顺序和位置一致，原存档未变。",
+      "桌面版和服务端均编译通过。内置资源版在隔离目录首次解压后进入中文主菜单，显示版本号 160。"
     ],
     "scope_limits": [
-      "本次验收核对了物品输入配置和卸载还原，未验证实际扣料、持续时间倍率、桥类载荷运输或动态耗电。",
-      "编辑器错误提示与列表位置、服务端内嵌天气和联机行为仍待实机验收。完整玩法和界面仍在移植中。"
+      "这次区块统计验收使用一份英文存档和一种窗口尺寸。其他语言的统计页、滚动和窗口缩放仍待验证。",
+      "自定义选图、蓝图管理与发射、研究和存档列表、编辑器、放置预览、逻辑剪贴板、地形属性、联机和服务端轮换仍待实机验收。完整玩法和界面仍在移植中。"
     ],
     "root_visual_approval": true,
-    "root_visual_approval_scope": "已核对同一进程内两张地图的太阳能板详情页、存档与菜单中的方块定义，以及内置资源版的启动界面。",
+    "root_visual_approval_scope": "已核对英文 Ground Zero 区块统计首次打开与重新打开时的完整排版、资源图标与受袭警告，以及内置资源版首次解压后的中文主菜单。",
     "delivery_authorized": true,
-    "authorization": "允许安装本记录对应的桌面版、服务端、内置资源版和源码包。审核中文提交和说明后，允许从 7a8e975ef056ff4ec60c9a951d629a902f492361 快进更新 Anon-deisu/mindustry-rust 的 main 分支。保留用户资料、工作区源码、默认索引和本地引用。"
+    "authorization": "允许安装本记录对应的桌面版、服务端、内置资源版和源码包。审核中文提交和说明后，允许从 4e912ae0d02957ba9ba23ec62cd9393e4ac18f48 快进更新 Anon-deisu/mindustry-rust 的 main 分支。保留用户资料、工作区源码、默认索引和本地引用。"
   },
   "verified": [
-    "给地图中的小型太阳能板增加一件铜输入后，详情页显示铜图标、数量 1 和 10 件物品容量。返回主菜单时，方块已恢复原来的物品输入设置。进入原版 Maze 后，铜输入和容量行都已消失。",
-    "两张地图使用了同一个太阳能板定义。第一份存档保留了补丁，第二份存档的补丁区为空。",
-    "桌面版和服务端均已编译通过。内置资源版首次解压后显示中文主菜单和版本号 160。"
+    "在 1350×1050 的英文战役界面打开 Ground Zero 统计，返回后再次打开。说明、时间、尝试次数和波次逐行显示，受袭提示以红色三角感叹号开头。",
+    "两次打开时，铜、铅、废料、水的图标顺序和位置一致，原存档未变。",
+    "桌面版和服务端均编译通过。内置资源版在隔离目录首次解压后进入中文主菜单，显示版本号 160。"
   ],
   "scope_limits": [
-    "本次验收核对了物品输入配置和卸载还原，未验证实际扣料、持续时间倍率、桥类载荷运输或动态耗电。",
-    "编辑器错误提示与列表位置、服务端内嵌天气和联机行为仍待实机验收。完整玩法和界面仍在移植中。"
+    "这次区块统计验收使用一份英文存档和一种窗口尺寸。其他语言的统计页、滚动和窗口缩放仍待验证。",
+    "自定义选图、蓝图管理与发射、研究和存档列表、编辑器、放置预览、逻辑剪贴板、地形属性、联机和服务端轮换仍待实机验收。完整玩法和界面仍在移植中。"
   ],
   "root_visual_approval": true,
-  "root_visual_approval_scope": "已核对同一进程内两张地图的太阳能板详情页、存档与菜单中的方块定义，以及内置资源版的启动界面。",
+  "root_visual_approval_scope": "已核对英文 Ground Zero 区块统计首次打开与重新打开时的完整排版、资源图标与受袭警告，以及内置资源版首次解压后的中文主菜单。",
   "vendor_license_review": {
     "record": "target/verification/delivery126c/license-review/review.json",
     "sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933",
     "unchanged_vendor_source": true
   },
   "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
-  "updated_utc": "2026-12-12T12:15:55.718707+00:00",
+  "updated_utc": "2026-12-12T13:47:02.956032+00:00",
   "release_zh": {
-    "subject": "改进地图编辑器提示并保留列表位置，修复桥类载荷更新、消耗器配置和服务端内嵌天气",
+    "subject": "修复区块统计文字重叠、警告图标和选图错位，改进发射蓝图、蓝图管理与联机列表",
+    "version_scope": "与上次公开版 ONE163a 相比，ONE166a 共变更 35 个源码文件。本次一并发布内部快照 ONE164a、ONE165a 的改动。本轮编译直接基于 ONE165a，相对该快照变更 7 个源码文件。",
     "changes": [
-      "地图编辑器把嵌套字段的警告显示在对应的补丁旁。通过文件或剪贴板导入补丁时，如果解析或重载失败，提示会同时说明导入失败和具体原因。从补丁或内容的详情、警告页点击返回或按 Esc，列表会恢复到离开前的滚动位置。",
-      "已有语言包解析出错时，列表仍显示成功读取的条目数，并继续显示后面的语言包。缺失文件的提示改用弹窗，关闭后保留搜索条件和滚动位置。",
-      "物品桥、液体桥等方块作为载荷被搬运时，沿用这些桥放置在地图上时的更新逻辑。载荷装载机可以继续判断桥是否接收物品或液体，不再因桥类载荷更新报错而中断。",
-      "消耗器配置支持用 item 指定单个物品，并补上易燃、爆炸性和放射性物品的持续时间倍率。补丁用 remove: powerDynamic 移除载荷装载机的动态耗电时，不会误删已换上的固定或缓冲耗电配置。撤销补丁时恢复原有耗电方式。",
-      "服务端首次开图和回合换图时，先注册新地图的内嵌内容，再解析最终规则。这样规则就能按名称找到这张地图自带的天气，避免常驻雨天因找不到定义而被移除。"
+      "区块统计按说明实际换行后的高度排列时间和尝试次数，修复 Ground Zero 等区块的文字重叠。已存档区块还会显示当地已发现的资源图标。滚动范围随窗口大小和内容高度调整。",
+      "区块统计页的受袭提示将 `:warning:` 转换为红色警告图标。换行和滚动范围都按转换后的图标和文字计算。",
+      "桌面端自定义游戏的地图列表、筛选窗口和启动窗口使用当前鼠标位置。筛选后结果变少或窗口大小改变时，列表会调整滚动范围。鼠标移到搜索栏或弹窗上时，后方的地图卡片不再高亮。",
+      "发射前先保存当前区块，再按起点最新的核心确定可选蓝图。发射窗口按实际选项数量居中排列蓝图，只有一张时也会居中。材料表按数字宽度分列，过宽时可横向拖动，行数较多时可上下滚动。",
+      "在局内新建或覆盖蓝图后，关闭详情直接回到游戏。从详情页改名后，即使排序改变，仍会回到同一张蓝图。重新打开蓝图库会清空搜索词并保留已选标签。管理标签时，只有点击数量才会切换到单个标签，点击名称或空白不会清除多选。",
+      "科技树的材料列表和节点提示使用同一次刷新取得的库存，投入材料后一起更新。长列表可以用滚轮翻看，点击材料行不会选中背后的研究节点。",
+      "删除存档或改名使搜索结果变少时，读取和保存窗口按剩余卡片调整滚动范围。卡片和点击区域一起移动，仍在有效范围内的位置保持不变。",
+      "从“全局变量”返回时，处理器变量列表保留原来的滚动位置。逻辑编辑器只在“编辑”菜单显示时检查剪贴板。连续读取失败时只提示一次，保留当前程序，关闭提示后可以继续编辑。",
+      "在地图编辑器中从文件或剪贴板导入补丁失败时，可以展开“详情”查看并复制错误原因。解析错误会标出行号和列号，替换补丁后重载失败则恢复原补丁。",
+      "桌面端放置导管桥时，预览用四向虚线标出连接范围。普通导管桥为 4 格，相织布导管桥为 12 格。与可自动连接的上一端相隔超过一格时，还会显示连接轮廓和方向箭头。",
+      "地图和模组可以定义新的地形属性。方块、天气和星球环境按名称共用同一属性。地图补丁可以单独修改已登记属性的数值，卸载地图时恢复原值，并移除该地图新登记的属性。",
+      "在社区服务器卡片上点击“＋”只保存地址和端口，不立即连接。收藏后当前行不跳动，刷新时再按收藏和排序设置排列。编辑、删除或移动已保存的服务器后，迟到的查询结果不会写到其他条目。",
+      "独立服务端不再把模组战役地图当作内置地图自动轮换。用 nextmap 指定的地图在下一局生效一次，关闭随机轮换时也能使用。"
     ],
     "impact": [
-      "地图作者能从补丁列表定位出错的配置，查看原因后可以从原位置继续排查。语言包出错也不会挡住后续条目。",
-      "例如，没有有效连接的液体桥作为载荷进入装载机时，桥仍会拒收液体，装载机不会扣除这部分液体。",
-      "地图作者可以用 item: copper 给方块配置数量为 1 的铜输入。服务器轮换地图时，天气规则使用当前地图的定义。"
+      "查看区块统计时，可以读完多行说明，再看时间、尝试次数和已发现的资源。资源图标反映当地有哪些资源，不代表基地库存。",
+      "升级核心后立即向允许选择蓝图的区块发射，无需先手动保存。蓝图改名后继续加标签或导出，操作的仍是刚才那张蓝图。",
+      "地图作者可以复制补丁报错中的行号和列号来定位问题，也可以给地面和生产建筑指定同一个自定义属性。未设置该属性的旧地面按 0 计算。",
+      "想先收藏社区分组或保存服务器地址时，不用中断当前浏览。取消地址编辑不会改动已保存的服务器记录。",
+      "在自定义游戏中更改排序、按 Esc 关闭筛选窗口后，可以原地点击光标下的地图，无需先移动鼠标。"
     ],
     "verified": [
-      "给地图中的小型太阳能板增加一件铜输入后，详情页显示铜图标、数量 1 和 10 件物品容量。返回主菜单时，方块已恢复原来的物品输入设置。进入原版 Maze 后，铜输入和容量行都已消失。",
-      "两张地图使用了同一个太阳能板定义。第一份存档保留了补丁，第二份存档的补丁区为空。",
-      "桌面版和服务端均已编译通过。内置资源版首次解压后显示中文主菜单和版本号 160。"
+      "在 1350×1050 的英文战役界面打开 Ground Zero 统计，返回后再次打开。说明、时间、尝试次数和波次逐行显示，受袭提示以红色三角感叹号开头。",
+      "两次打开时，铜、铅、废料、水的图标顺序和位置一致，原存档未变。",
+      "桌面版和服务端均编译通过。内置资源版在隔离目录首次解压后进入中文主菜单，显示版本号 160。"
     ],
     "scope_limits": [
-      "本次验收核对了物品输入配置和卸载还原，未验证实际扣料、持续时间倍率、桥类载荷运输或动态耗电。",
-      "编辑器错误提示与列表位置、服务端内嵌天气和联机行为仍待实机验收。完整玩法和界面仍在移植中。"
+      "这次区块统计验收使用一份英文存档和一种窗口尺寸。其他语言的统计页、滚动和窗口缩放仍待验证。",
+      "自定义选图、蓝图管理与发射、研究和存档列表、编辑器、放置预览、逻辑剪贴板、地形属性、联机和服务端轮换仍待实机验收。完整玩法和界面仍在移植中。"
     ]
   }
 }

@@ -102,13 +102,22 @@ pub enum JoinCommand {
 struct RemoteServer {
     address: SavedServer,
     host: Option<HostRef>,
-    refreshing: bool,
+    pending_ping: Option<u64>,
     error: Option<String>,
 }
+impl RemoteServer {
+    fn new(address: SavedServer) -> Self {
+        Self { address, host: None, pending_ping: None, error: None }
+    }
+}
+
+const FAVORITE_COUNT_OFFSET: i32 = 9_999_999;
+
 struct CommunityGroup {
     group: ServerGroup,
     hidden: bool,
     favorite: bool,
+    player_count: i32,
     hosts: Vec<HostRef>,
 }
 enum Popup {
@@ -148,8 +157,11 @@ pub struct JoinDialog {
     frame: DialogFrame,
     version: Version,
     remote: Vec<RemoteServer>,
+    remote_generation: u64,
     local: Vec<HostRef>,
     groups: Vec<CommunityGroup>,
+    // Header order is separate from the catalog indices used by ping replies.
+    community_order: Vec<usize>,
     collapsed: [bool; 3],
     sort_ping: bool,
     show_hidden: bool,
@@ -186,8 +198,10 @@ impl Default for JoinDialog {
             frame: DialogFrame::default(),
             version: Version::current(),
             remote: Vec::new(),
+            remote_generation: 0,
             local: Vec::new(),
             groups: Vec::new(),
+            community_order: Vec::new(),
             collapsed: [false; 3],
             sort_ping: true,
             show_hidden: false,
@@ -224,7 +238,7 @@ impl JoinDialog {
             Some(Popup::Address { .. }) => self.address_editor.as_ref(),
             Some(_) => None,
             None if self.focused == 1 => self.name_editor.as_ref(),
-            None if self.focused == 15 && self.community_enabled && !self.collapsed[2] => self.search_editor.as_ref(),
+            None if self.focused == 15 && self.community_enabled => self.search_editor.as_ref(),
             None => None,
         };
         editor.filter(|editor| editor.focused()).map(TextField::instance_id)
@@ -281,7 +295,7 @@ impl JoinDialog {
             Some(Popup::Address { .. }) => (22, self.address_editor.as_mut()),
             Some(_) => return (false, Vec::new()),
             None if self.focused == 1 => (1, self.name_editor.as_mut()),
-            None if self.focused == 15 && self.community_enabled && !self.collapsed[2] => (15, self.search_editor.as_mut()),
+            None if self.focused == 15 && self.community_enabled => (15, self.search_editor.as_mut()),
             None => return (false, Vec::new()),
         };
         let editor = editor.unwrap();
@@ -316,7 +330,7 @@ impl JoinDialog {
                 TextFieldCommand::TraverseFocus { .. } => {
                     // Only these TextFields participate in this dialog's
                     // traversal; address is the only field in its popup.
-                    if self.popup.is_none() && self.community_enabled && !self.collapsed[2] {
+                    if self.popup.is_none() && self.community_enabled {
                         self.focused = if id == 1 { 15 } else { 1 };
                     }
                 }
@@ -342,15 +356,11 @@ impl JoinDialog {
             self.collapsed[index] = settings.get_bool_or(&format!("collapsed-{key}"), false);
         }
         let saved: Vec<SavedServer> = settings.get_json("servers", Vec::new);
-        self.remote = saved
-            .into_iter()
-            .map(|address| RemoteServer {
-                address,
-                host: None,
-                refreshing: false,
-                error: None,
-            })
-            .collect();
+        // Desktop re-enters load on every show. Keep the existing lastHost
+        // handles when the persisted records are still the same ordered list.
+        if !self.remote.iter().map(|server| &server.address).eq(saved.iter()) {
+            self.remote = saved.into_iter().map(RemoteServer::new).collect();
+        }
     }
     pub fn show(&mut self) {
         self.name_editor = None;
@@ -373,28 +383,46 @@ impl JoinDialog {
         self.error = None;
         self.discovery_running = true;
         self.local.clear();
-        for group in &mut self.groups {
-            group.hosts.clear();
-        }
         let mut commands = vec![JoinCommand::Discover {
             generation: self.generation,
         }];
-        for (index, server) in self.remote.iter_mut().enumerate() {
-            server.refreshing = true;
-            server.error = None;
-            commands.push(JoinCommand::Ping {
-                generation: self.generation,
-                index,
-                ip: server.address.ip.clone(),
-                port: server.address.port,
-            });
+        for index in 0..self.remote.len() {
+            commands.push(self.refresh_server(index));
         }
         if self.community_enabled {
-            commands.push(JoinCommand::RefreshCommunity {
-                generation: self.generation,
-            });
+            commands.push(self.refresh_community());
         }
         commands
+    }
+    fn refresh_server(&mut self, index: usize) -> JoinCommand {
+        self.remote_generation += 1;
+        let server = &mut self.remote[index];
+        server.pending_ping = Some(self.remote_generation);
+        server.error = None;
+        JoinCommand::Ping {
+            generation: self.remote_generation,
+            index,
+            ip: server.address.ip.clone(),
+            port: server.address.port,
+        }
+    }
+    fn save_remote(&mut self, reuse_hosts: bool) -> Vec<JoinCommand> {
+        let mut commands = vec![JoinCommand::SaveServers(self.saved_servers())];
+        for index in 0..self.remote.len() {
+            if reuse_hosts && self.remote[index].host.is_some() {
+                // moveRemote rebuilds a known card from its original lastHost.
+                self.remote[index].pending_ping = None;
+                self.remote[index].error = None;
+            } else {
+                commands.push(self.refresh_server(index));
+            }
+        }
+        commands
+    }
+    fn refresh_community(&mut self) -> JoinCommand {
+        self.groups.clear();
+        self.community_order.clear();
+        JoinCommand::RefreshCommunity { generation: self.generation }
     }
     pub fn add_local_host(&mut self, generation: u64, host: Host) {
         if generation != self.generation {
@@ -420,11 +448,10 @@ impl JoinDialog {
         }
     }
     pub fn ping_result(&mut self, generation: u64, index: usize, result: Result<Host, String>) {
-        if generation != self.generation {
-            return;
-        }
-        let server = &mut self.remote[index];
-        server.refreshing = false;
+        // An edit, deletion, move, or newer ping can retire this exact request.
+        let Some(server) = self.remote.get_mut(index)
+            .filter(|server| server.pending_ping == Some(generation)) else { return; };
+        server.pending_ping = None;
         match result {
             Ok(host) => {
                 server.host = Some(HostRef::new(host));
@@ -438,11 +465,24 @@ impl JoinDialog {
     pub fn set_community_groups(&mut self, groups: Vec<ServerGroup>, settings: &Settings) {
         self.groups = groups
             .into_iter()
-            .map(|group| CommunityGroup {
-                hidden: settings.get_bool_or(&format!("{}-hidden", group.key()), false),
-                favorite: settings.get_bool_or(&format!("{}-favorite", group.key()), false),
-                group,
-                hosts: Vec::new(),
+            .map(|group| {
+                let favorite = settings.get_bool_or(&format!("{}-favorite", group.key()), false);
+                CommunityGroup {
+                    hidden: settings.get_bool_or(&format!("{}-hidden", group.key()), false),
+                    favorite,
+                    player_count: if favorite { FAVORITE_COUNT_OFFSET } else { 0 },
+                    group,
+                    hosts: Vec::new(),
+                }
+            })
+            .collect();
+        // JoinDialog.refreshCommunity starts halfway through the shuffled list.
+        // Prioritized headers reserve their place but stay invisible until a reply.
+        let middle = self.groups.len() / 2;
+        self.community_order = (middle..self.groups.len()).chain(0..middle)
+            .filter(|&index| {
+                let group = &self.groups[index];
+                (!group.hidden || self.show_hidden) && (group.group.prioritized || group.favorite)
             })
             .collect();
     }
@@ -450,7 +490,31 @@ impl JoinDialog {
         if generation != self.generation {
             return;
         }
-        self.groups[group].hosts.push(HostRef::new(host));
+        let entry = &self.groups[group];
+        if (entry.hidden && !self.show_hidden) || !self.matches(entry, &host) {
+            return;
+        }
+        // In ping mode ordinary groups are inserted on their first matching
+        // reply, not reordered later by the minimum ping of any one host.
+        if entry.hosts.is_empty() && !self.community_order.contains(&group) {
+            self.community_order.push(group);
+        }
+        let entry = &mut self.groups[group];
+        let mut needs_sort = false;
+        if !self.sort_ping && !strip_colors(&host.name).to_lowercase().contains("hub") {
+            let count = if entry.player_count >= FAVORITE_COUNT_OFFSET {
+                host.players.wrapping_add(FAVORITE_COUNT_OFFSET)
+            } else {
+                host.players
+            };
+            needs_sort = count > entry.player_count;
+            entry.player_count = entry.player_count.max(count);
+        }
+        entry.hosts.push(HostRef::new(host));
+        if needs_sort {
+            let groups = &self.groups;
+            self.community_order.sort_by_key(|&index| std::cmp::Reverse(groups[index].player_count));
+        }
     }
     /// Source Timer.schedule(1, 1): probe once per second until a real reply.
     pub fn reconnect(&mut self) -> Vec<JoinCommand> {
@@ -577,15 +641,15 @@ impl JoinDialog {
     }
     fn matches(&self, group: &CommunityGroup, host: &Host) -> bool {
         self.search.is_empty()
+            || group.group.name.to_lowercase().contains(&self.search)
             || [
-                group.group.name.as_str(),
                 host.name.as_str(),
                 host.description.as_str(),
                 host.map_name.as_str(),
                 host.mode_name.as_deref().unwrap_or(""),
             ]
             .into_iter()
-            .any(|text| strip_colors(text).to_lowercase().contains(&self.search))
+            .any(|text| strip_colors(&text.to_lowercase()).contains(&self.search))
     }
     fn rows(&self) -> (Vec<Row>, f32) {
         let p = self.pane();
@@ -600,6 +664,14 @@ impl JoinDialog {
                 bounds: Bounds::new(p.x, y, p.width, 52.0 * s),
                 kind: RowKind::Section(section),
             });
+            // The search row belongs to the section, outside the Collapser.
+            if section == 2 {
+                y -= 64.0 * s;
+                rows.push(Row {
+                    bounds: Bounds::new(p.x, y, p.width - 54.0 * s, 54.0 * s),
+                    kind: RowKind::Search,
+                });
+            }
             if self.collapsed[section] {
                 continue;
             }
@@ -642,65 +714,16 @@ impl JoinDialog {
                     });
                 }
             } else {
-                y -= 64.0 * s;
-                rows.push(Row {
-                    bounds: Bounds::new(p.x, y, p.width, 54.0 * s),
-                    kind: RowKind::Search,
-                });
-                let mut groups: Vec<_> = self
-                    .groups
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, group)| self.show_hidden || !group.hidden)
-                    .collect();
-                groups.sort_by(|(_, a), (_, b)| {
-                    b.favorite
-                        .cmp(&a.favorite)
-                        .then_with(|| b.group.prioritized.cmp(&a.group.prioritized))
-                        .then_with(|| {
-                            if self.sort_ping {
-                                a.hosts
-                                    .iter()
-                                    .map(|host| host.borrow().ping)
-                                    .min()
-                                    .cmp(&b.hosts.iter().map(|host| host.borrow().ping).min())
-                            } else {
-                                b.hosts
-                                    .iter()
-                                    .filter(|host| {
-                                        !strip_colors(&host.borrow().name).to_lowercase().contains("hub")
-                                    })
-                                    .map(|host| host.borrow().players)
-                                    .max()
-                                    .cmp(
-                                        &a.hosts
-                                            .iter()
-                                            .filter(|host| {
-                                                !strip_colors(&host.borrow().name)
-                                                    .to_lowercase()
-                                                    .contains("hub")
-                                            })
-                                            .map(|host| host.borrow().players)
-                                            .max(),
-                                    )
-                            }
-                        })
-                });
-                if groups.is_empty() {
+                if self.groups.is_empty() && !self.community_status.is_empty() {
                     y -= 70.0 * s;
                     rows.push(Row {
                         bounds: Bounds::new(p.x, y, p.width, 64.0 * s),
                         kind: RowKind::Message(self.community_status.clone()),
                     });
                 }
-                for (group_index, group) in groups {
-                    let hosts: Vec<_> = group
-                        .hosts
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, host)| self.matches(group, &host.borrow()))
-                        .collect();
-                    if hosts.is_empty() && !group.favorite && !group.group.prioritized {
+                for &group_index in &self.community_order {
+                    let group = &self.groups[group_index];
+                    if group.group.prioritized && group.hosts.is_empty() {
                         continue;
                     }
                     y -= 46.0 * s;
@@ -708,13 +731,13 @@ impl JoinDialog {
                         bounds: Bounds::new(p.x, y, p.width, 42.0 * s),
                         kind: RowKind::Group(group_index),
                     });
-                    for (position, (host_index, _)) in hosts.into_iter().enumerate() {
-                        if position % columns == 0 {
+                    for host_index in 0..group.hosts.len() {
+                        if host_index % columns == 0 {
                             y -= 180.0 * s;
                         }
                         rows.push(Row {
                             bounds: Bounds::new(
-                                p.x + (position % columns) as f32 * width,
+                                p.x + (host_index % columns) as f32 * width,
                                 y,
                                 width - 6.0 * s,
                                 174.0 * s,
@@ -726,6 +749,16 @@ impl JoinDialog {
             }
         }
         (rows, p.y + p.height + self.scroll - y)
+    }
+    fn community_card_id(group: usize, host: usize) -> usize {
+        1_000_000 + 2 * (group * 10_000 + host)
+    }
+    fn community_add_bounds(&self, card: Bounds) -> Bounds {
+        let size = 45.0 * self.frame.scale;
+        Bounds::new(card.x + card.width - size, card.y + card.height - size, size, size)
+    }
+    fn search_button(field: Bounds) -> Bounds {
+        Bounds::new(field.x + field.width, field.y, field.height, field.height)
     }
     fn buttons(&self) -> Vec<(usize, Bounds, bool)> {
         if let Some(popup) = &self.popup {
@@ -818,7 +851,10 @@ impl JoinDialog {
                         ));
                     }
                 }
-                RowKind::Search => buttons.push((15, clip(b), true)),
+                RowKind::Search => {
+                    buttons.push((15, clip(b), true));
+                    buttons.push((16, clip(Self::search_button(b)), true));
+                }
                 RowKind::Group(group) => {
                     buttons.push((
                         200_000 + group * 2,
@@ -841,11 +877,11 @@ impl JoinDialog {
                         true,
                     ));
                 }
-                RowKind::Community(group, host) => buttons.push((
-                    1_000_000 + group * 10_000 + host,
-                    clip(b),
-                    !self.network_active,
-                )),
+                RowKind::Community(group, host) => {
+                    let id = Self::community_card_id(group, host);
+                    buttons.push((id, clip(b), !self.network_active));
+                    buttons.push((id + 1, clip(self.community_add_bounds(b)), true));
+                }
                 RowKind::Message(message) => {
                     if message == "@hosts.none" {
                         buttons.push((
@@ -918,15 +954,16 @@ impl JoinDialog {
         let popup = self.popup.take().unwrap();
         match popup {
             Popup::Address { index, value } => {
-                let server = RemoteServer {
-                    address: SavedServer::parse(&value),
-                    host: None,
-                    refreshing: true,
-                    error: None,
-                };
+                let address = SavedServer::parse(&value);
                 match index {
-                    Some(index) => self.remote[index] = server,
-                    None => self.remote.push(server),
+                    Some(index) => {
+                        let server = &mut self.remote[index];
+                        if server.address != address {
+                            server.address = address;
+                            server.host = None;
+                        }
+                    }
+                    None => self.remote.push(RemoteServer::new(address)),
                 }
             }
             Popup::Delete(index) => {
@@ -934,9 +971,7 @@ impl JoinDialog {
             }
             Popup::Info(_) => return Vec::new(),
         }
-        let mut commands = vec![JoinCommand::SaveServers(self.saved_servers())];
-        commands.extend(self.refresh());
-        commands
+        self.save_remote(false)
     }
     fn activate(&mut self, id: usize, bundle: &Bundle) -> Vec<JoinCommand> {
         match id {
@@ -968,12 +1003,16 @@ impl JoinDialog {
             }
             13 => {
                 self.sort_ping = !self.sort_ping;
-                return vec![JoinCommand::Setting {
-                    key: "sort-servers-ping".into(),
-                    value: self.sort_ping,
-                }];
+                return vec![
+                    JoinCommand::Setting { key: "sort-servers-ping".into(), value: self.sort_ping },
+                    self.refresh_community(),
+                ];
             }
-            14 => self.show_hidden = !self.show_hidden,
+            14 => {
+                self.show_hidden = !self.show_hidden;
+                return vec![self.refresh_community()];
+            }
+            16 => return vec![self.refresh_community()],
             20 => self.popup = None,
             21 => return self.accept_popup(),
             22 => {}
@@ -994,20 +1033,9 @@ impl JoinDialog {
                             index + 1
                         };
                         self.remote.swap(index, other);
-                        let mut commands = vec![JoinCommand::SaveServers(self.saved_servers())];
-                        commands.extend(self.refresh());
-                        return commands;
+                        return self.save_remote(true);
                     }
-                    3 => {
-                        let server = &mut self.remote[index];
-                        server.refreshing = true;
-                        return vec![JoinCommand::Ping {
-                            generation: self.generation,
-                            index,
-                            ip: server.address.ip.clone(),
-                            port: server.address.port,
-                        }];
-                    }
+                    3 => return vec![self.refresh_server(index)],
                     4 => {
                         self.popup = Some(Popup::Address {
                             index: Some(index),
@@ -1024,7 +1052,8 @@ impl JoinDialog {
                 }];
             }
             200_000..=999_999 => {
-                let group = &mut self.groups[(id - 200_000) / 2];
+                let index = (id - 200_000) / 2;
+                let group = &mut self.groups[index];
                 let favorite = (id - 200_000) % 2 == 0;
                 let value = if favorite {
                     &mut group.favorite
@@ -1032,6 +1061,9 @@ impl JoinDialog {
                     &mut group.hidden
                 };
                 *value = !*value;
+                if !favorite && *value && !self.show_hidden {
+                    self.community_order.retain(|&entry| entry != index);
+                }
                 return vec![JoinCommand::Setting {
                     key: format!(
                         "{}-{}",
@@ -1042,11 +1074,17 @@ impl JoinDialog {
                 }];
             }
             1_000_000.. => {
-                let group = (id - 1_000_000) / 10_000;
-                let index = (id - 1_000_000) % 10_000;
-                return vec![JoinCommand::PreConnect {
-                    host: self.groups[group].hosts[index].clone(),
-                }];
+                let card = (id - 1_000_000) / 2;
+                let host = &self.groups[card / 10_000].hosts[card % 10_000];
+                if id % 2 == 1 {
+                    let address = {
+                        let host = host.borrow();
+                        SavedServer { ip: host.address.clone(), port: host.port }
+                    };
+                    self.remote.push(RemoteServer::new(address));
+                    return self.save_remote(false);
+                }
+                return vec![JoinCommand::PreConnect { host: host.clone() }];
             }
             _ => unreachable!(),
         }
@@ -1095,8 +1133,8 @@ impl JoinDialog {
                     || matches!(self.popup, Some(Popup::Delete(_)))
                 {
                     commands = self.accept_popup();
-                } else if self.focused == 15 && self.popup.is_none() {
-                    commands.push(JoinCommand::RefreshCommunity { generation: self.generation });
+                } else if self.focused == 15 && self.community_enabled && self.popup.is_none() {
+                    commands.push(self.refresh_community());
                 }
             }
             UiInput::Scroll { amount } if self.popup.is_none() => {
@@ -1145,7 +1183,7 @@ impl JoinDialog {
             )
         }
     }
-    fn draw_host(&self, list: &mut DrawList, bundle: &Bundle, host: &Host, bounds: Bounds) {
+    fn draw_host(&self, list: &mut DrawList, bundle: &Bundle, host: &Host, bounds: Bounds, right: f32) {
         let s = self.frame.scale;
         list.color = rgba(0x323232dd);
         list.nine_patch("white-pane", bounds.rect(), s);
@@ -1203,7 +1241,7 @@ impl JoinDialog {
             Bounds::new(
                 bounds.x + 10.0 * s,
                 bounds.y + 8.0 * s,
-                bounds.width - 20.0 * s,
+                bounds.width - 20.0 * s - right,
                 bounds.height - 16.0 * s,
             ),
         );
@@ -1211,7 +1249,12 @@ impl JoinDialog {
     }
     pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl TextMetrics) {
         self.prepare_text(bundle, metrics);
-        self.frame.background(list, bundle, styles, "@joingame");
+        let title = match &self.popup {
+            Some(Popup::Address { index: Some(_), .. }) => "@server.edit",
+            Some(Popup::Address { index: None, .. }) => "@server.add",
+            _ => "@joingame",
+        };
+        self.frame.background(list, bundle, styles, title);
         if let Some(popup) = &self.popup {
             match popup {
                 Popup::Address { value, .. } => {
@@ -1387,10 +1430,21 @@ impl JoinDialog {
                         );
                     }
                 }
-                RowKind::Search => self.search_editor.as_mut().unwrap().draw(list, metrics, 1.0),
-                RowKind::Local(index) => self.draw_host(list, bundle, &self.local[index].borrow(), b),
+                RowKind::Search => {
+                    self.search_editor.as_mut().unwrap().draw(list, metrics, 1.0);
+                    self.frame.icon_button(
+                        list, styles, 16, Self::search_button(b), "zoom", "emptyi", true, false,
+                    );
+                }
+                RowKind::Local(index) => self.draw_host(list, bundle, &self.local[index].borrow(), b, 0.0),
                 RowKind::Community(group, host) => {
-                    self.draw_host(list, bundle, &self.groups[group].hosts[host].borrow(), b)
+                    let add = self.community_add_bounds(b);
+                    let card = self.groups[group].hosts[host].borrow();
+                    self.draw_host(list, bundle, &card, b, add.width);
+                    self.frame.icon_button(
+                        list, styles, Self::community_card_id(group, host) + 1,
+                        add, "add", "emptyi", true, false,
+                    );
                 }
                 RowKind::Group(index) => {
                     let group = &self.groups[index];
@@ -1419,12 +1473,12 @@ impl JoinDialog {
                 RowKind::Remote(index) => {
                     let remote = &self.remote[index];
                     let body = Bounds::new(b.x, b.y, b.width, b.height - 36.0 * s);
-                    if remote.refreshing {
+                    if remote.pending_ping.is_some() {
                         self.frame.label(list, bundle, "@server.refreshing", body);
                     } else if let Some(error) = &remote.error {
                         self.frame.label(list, bundle, error, body);
                     } else if let Some(host) = &remote.host {
-                        self.draw_host(list, bundle, &host.borrow(), body);
+                        self.draw_host(list, bundle, &host.borrow(), body, 0.0);
                     } else {
                         self.frame.label(list, bundle, "@host.invalid", body);
                     }

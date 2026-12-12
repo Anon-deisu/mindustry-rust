@@ -265,6 +265,11 @@ impl MapListDialog {
     fn row_height(&self) -> f32 {
         (if self.display_type { 280.0 } else { 256.0 }) * self.scale
     }
+    pub(super) fn clamp_scroll(&mut self) {
+        let rows = self.filtered_indices().len().div_ceil(self.columns());
+        let content_height = rows as f32 * self.row_height();
+        self.scroll = self.scroll.clamp(0.0, (content_height - self.pane().height).max(0.0));
+    }
     fn card(&self, visible_index: usize) -> Bounds {
         let pane = self.pane();
         let columns = self.columns();
@@ -277,6 +282,9 @@ impl MapListDialog {
             200.0 * self.scale,
             self.row_height() - 16.0 * self.scale,
         )
+    }
+    pub(super) fn pointer_in_pane(&self) -> bool {
+        self.pane().contains(self.pointer[0], self.pointer[1])
     }
     fn hit(&self) -> Option<usize> {
         if self
@@ -291,7 +299,7 @@ impl MapListDialog {
         {
             return Some(usize::MAX);
         }
-        if !self.pane().contains(self.pointer[0], self.pointer[1]) {
+        if !self.pointer_in_pane() {
             return None;
         }
         self.filtered_indices()
@@ -335,10 +343,8 @@ impl MapListDialog {
             }
             UiInput::KeyEscape => self.shown = false,
             UiInput::Scroll { amount } => {
-                let content_height = self.filtered_indices().len().div_ceil(self.columns()) as f32
-                    * self.row_height();
-                self.scroll = (self.scroll + amount * 40.0 * self.scale)
-                    .clamp(0.0, (content_height - self.pane().height).max(0.0));
+                self.scroll += amount * 40.0 * self.scale;
+                self.clamp_scroll();
             }
             UiInput::Text(text) if self.search_focused => {
                 for character in text.chars().filter(|character| !character.is_control()) {
@@ -358,6 +364,11 @@ impl MapListDialog {
         None
     }
     pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+        self.draw_with_card_hover(list, bundle, styles, true);
+    }
+    pub(super) fn draw_with_card_hover(
+        &self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, hover_cards: bool,
+    ) {
         styles
             .get("defaultDialog")
             .drawable("stageBackground")
@@ -439,7 +450,7 @@ impl MapListDialog {
             let bounds = self.card(visible);
             let state = if self.pressed == Some(index) {
                 "down"
-            } else if bounds.contains(self.pointer[0], self.pointer[1]) {
+            } else if hover_cards && bounds.contains(self.pointer[0], self.pointer[1]) {
                 "over"
             } else {
                 "up"

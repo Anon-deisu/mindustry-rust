@@ -87,7 +87,6 @@ impl super::Application {
                         eprintln!("[Logic] {error}");
                     }
                     self.sync_native_modal_pause()?;
-                    self.refresh_logic_clipboard()?;
                 }
                 BuildingConfigCommand::OpenCanvas { building } => {
                     self.ui.canvas.show_world(building, &self.logic.world, &self.logic.units);
@@ -157,11 +156,6 @@ impl super::Application {
                 .surface
                 .set_cursor_icon(crate::client_surface::SurfaceCursor::Default);
         }
-        Ok(())
-    }
-
-    pub(super) fn refresh_logic_clipboard(&mut self) -> Result<(), Box<dyn Error>> {
-        self.ui.logic_dialog.clipboard_available = self.clipboard_text()?.is_some();
         Ok(())
     }
 

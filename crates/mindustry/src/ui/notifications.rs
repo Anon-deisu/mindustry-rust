@@ -1,9 +1,16 @@
-// Source: core/src/mindustry/core/UI.java (showErrorMessage, showInfo, showInfoFade)
+// Source: core/src/mindustry/core/UI.java (showErrorMessage, showException, showInfo, showInfoFade)
 use super::{
-    Bundle, Styles, UiInput,
-    element::{Bounds, WHITE, rgba},
+    Bundle, Styles, UiAction, UiInput,
+    element::{Bounds, TextMetrics, WHITE, rgba},
 };
-use crate::graphics::draw::{DrawList, FontKind, align};
+use crate::{
+    arc::scene::ui::{
+        scroll_pane::ScrollPane,
+        text_area::TextArea,
+        text_field::{TextFieldInput, TextFieldKey},
+    },
+    graphics::draw::{DrawList, FontKind, align},
+};
 
 pub struct InfoFade {
     pub text: String,
@@ -38,6 +45,64 @@ impl InfoFade {
 }
 
 #[derive(Default)]
+struct ExceptionDetails {
+    pending: Option<String>,
+    expanded: bool,
+    panel: Bounds,
+    scroll: ScrollPane,
+    area: TextArea,
+    summary_height: f32,
+}
+
+impl ExceptionDetails {
+    fn prepare(&mut self, summary: &str, width: f32, height: f32, s: f32, metrics: &impl TextMetrics) {
+        self.summary_height = metrics.wrapped_height(summary, FontKind::Default, s, width - 30.0 * s);
+        let free_height = height - self.summary_height - 122.0 * s;
+        if !self.expanded {
+            self.panel = Bounds::new(0.0, free_height / 2.0, 0.0, 0.0);
+            return;
+        }
+
+        // The original pane contains a label. Use TextArea's literal layout and selection
+        // without a field background, caret, text input or native keyboard focus.
+        let margin = 14.0 * s;
+        let panel_width = width - 34.0 * s;
+        let area = &mut self.area;
+        area.scale = s;
+        area.bounds.width = panel_width - 2.0 * margin;
+        if let Some(text) = self.pending.take() {
+            area.only_font_chars = false;
+            area.style.font_color = rgba(0xbfbfbfff);
+            area.set_text(&text, metrics);
+        } else {
+            area.prepare(metrics);
+        }
+        let line = metrics.text_field_layout(&[], area.style.font, s).line_height;
+        area.bounds.height = (area.lines() as f32 * line).ceil();
+        let body_height = area.bounds.height + 2.0 * margin;
+        let panel_height = body_height.min((free_height - 30.0 * s).max(0.0));
+        self.panel = Bounds::new(
+            17.0 * s,
+            (free_height - panel_height) / 2.0,
+            panel_width,
+            panel_height,
+        );
+        self.scroll.layout(panel_width, panel_height, [panel_width, body_height]);
+        self.scroll.set_scroll(1, self.scroll.amount[1]);
+        self.scroll.update_visual_scroll();
+        area.bounds.x = self.panel.x + margin;
+        area.bounds.y = self.panel.y + self.scroll.widget_position()[1] + margin;
+        area.prepare(metrics);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Button {
+    Details,
+    Ok,
+}
+
+#[derive(Default)]
 pub struct ErrorMessage {
     pub text: Option<String>,
     pub info: bool,
@@ -45,15 +110,88 @@ pub struct ErrorMessage {
     height: f32,
     scale: f32,
     pointer: [f32; 2],
-    pressed: bool,
+    pressed: Option<Button>,
+    exception: Option<ExceptionDetails>,
 }
 impl ErrorMessage {
+    pub(super) fn show(&mut self, text: String, info: bool) {
+        self.text = Some(text);
+        self.info = info;
+        self.pressed = None;
+        self.exception = None;
+    }
+    pub(super) fn show_exception(&mut self, title: &str, error: &(dyn std::error::Error + 'static)) {
+        self.show(format!("{title}\n[lightgray]({error})"), false);
+        let mut details = format!("{error:#?}");
+        let mut cause = error.source();
+        while let Some(source) = cause {
+            details.push_str(&format!("\n{source:#?}"));
+            cause = source.source();
+        }
+        self.exception = Some(ExceptionDetails {
+            pending: Some(details),
+            ..Default::default()
+        });
+    }
+    fn close(&mut self) {
+        self.text = None;
+        self.exception = None;
+        self.pressed = None;
+    }
+    pub fn details_expanded(&self) -> bool {
+        self.exception.as_ref().is_some_and(|details| details.expanded)
+    }
+    pub(super) fn prepare(&mut self, metrics: &impl TextMetrics) {
+        if let Some(details) = &mut self.exception {
+            details.prepare(self.text.as_deref().unwrap(), self.width, self.height, self.scale, metrics);
+        }
+    }
+    pub fn input_details(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> Option<UiAction> {
+        let details = self.exception.as_mut().unwrap();
+        let inside = details.panel.contains(self.pointer[0], self.pointer[1]);
+        let area = &mut details.area;
+        match event {
+            UiInput::PointerMoved { .. } | UiInput::PointerUp => {
+                area.input(event, metrics);
+            }
+            UiInput::PointerDown if inside => {
+                let [x, y] = self.pointer;
+                area.input(&UiInput::PointerMoved { x, y }, metrics);
+                area.input(event, metrics);
+            }
+            UiInput::Scroll { amount } if inside => {
+                details.scroll.wheel(0.0, *amount);
+            }
+            UiInput::SelectAll => area.select_all(),
+            UiInput::TextField(TextFieldInput::KeyDown {
+                key: TextFieldKey::A | TextFieldKey::C | TextFieldKey::Insert,
+                modifiers,
+            }) if (modifiers.control || (area.mac && modifiers.command)) && !modifiers.alt => {
+                return area.input(event, metrics).commands.into_iter()
+                    .next().map(UiAction::TextFieldCommand);
+            }
+            _ => {}
+        }
+        None
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
         self.height = height;
         self.scale = scale;
     }
-    fn button(&self) -> Bounds {
+    fn button(&self, button: Button) -> Bounds {
+        if let Some(details) = &self.exception {
+            let (offset, width) = match button {
+                Button::Details => (-145.0, 180.0),
+                Button::Ok => (35.0, 110.0),
+            };
+            return Bounds::new(
+                self.width / 2.0 + offset * self.scale,
+                details.panel.y + details.panel.height + 2.0 * self.scale,
+                width * self.scale,
+                50.0 * self.scale,
+            );
+        }
         let width = if self.info { 110.0 } else { 120.0 };
         Bounds::new(
             self.width / 2.0 - width / 2.0 * self.scale,
@@ -62,18 +200,34 @@ impl ErrorMessage {
             50.0 * self.scale,
         )
     }
+    fn hit(&self) -> Option<Button> {
+        let [x, y] = self.pointer;
+        if self.button(Button::Ok).contains(x, y) {
+            Some(Button::Ok)
+        } else if self.exception.is_some() && self.button(Button::Details).contains(x, y) {
+            Some(Button::Details)
+        } else {
+            None
+        }
+    }
     pub fn input(&mut self, input: UiInput) {
         match input {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::KeyEscape => self.text = None,
-            UiInput::PointerDown => {
-                self.pressed = self.button().contains(self.pointer[0], self.pointer[1])
-            }
+            UiInput::KeyEscape => self.close(),
+            UiInput::PointerDown => self.pressed = self.hit(),
             UiInput::PointerUp => {
-                if self.pressed && self.button().contains(self.pointer[0], self.pointer[1]) {
-                    self.text = None;
+                let pressed = self.pressed.take();
+                if pressed == self.hit() {
+                    match pressed {
+                        Some(Button::Ok) => self.close(),
+                        Some(Button::Details) => {
+                            let details = self.exception.as_mut().unwrap();
+                            details.expanded = !details.expanded;
+                            details.area.set_focused(details.expanded);
+                        }
+                        None => {}
+                    }
                 }
-                self.pressed = false;
             }
             _ => {}
         }
@@ -105,11 +259,15 @@ impl ErrorMessage {
                 self.scale,
             );
         }
+        let center_y = match &self.exception {
+            Some(details) => self.button(Button::Ok).y + details.summary_height + 42.0 * self.scale,
+            None => self.height / 2.0,
+        };
         if !self.info {
             list.color = WHITE;
             list.text(
                 bundle.resolve("@error.title"),
-                [self.width / 2.0, self.height / 2.0 + 65.0 * self.scale],
+                [self.width / 2.0, center_y + 65.0 * self.scale],
                 self.scale,
                 0.0,
                 align::CENTER,
@@ -118,7 +276,7 @@ impl ErrorMessage {
             list.color = rgba(0xff341cff);
             list.rect(
                 self.width / 2.0 - 150.0 * self.scale,
-                self.height / 2.0 + 43.0 * self.scale,
+                center_y + 43.0 * self.scale,
                 300.0 * self.scale,
                 4.0 * self.scale,
             );
@@ -126,7 +284,7 @@ impl ErrorMessage {
         list.color = WHITE;
         list.text_wrapped(
             bundle.resolve(text),
-            [self.width / 2.0, self.height / 2.0 + 15.0 * self.scale],
+            [self.width / 2.0, center_y + 15.0 * self.scale],
             if self.info {
                 400.0 * self.scale
             } else {
@@ -136,28 +294,49 @@ impl ErrorMessage {
             align::CENTER | align::TOP,
             FontKind::Default,
         );
-        let button = self.button();
-        let state = if self.pressed {
+        if self.exception.is_some() {
+            self.draw_button(list, bundle, styles, Button::Details);
+        }
+        self.draw_button(list, bundle, styles, Button::Ok);
+        list.reset();
+    }
+    fn draw_button(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, id: Button) {
+        let button = self.button(id);
+        let (style, label) = match id {
+            Button::Details => ("togglet", "@details"),
+            Button::Ok => ("defaultt", "@ok"),
+        };
+        let state = if self.pressed == Some(id) {
             "down"
+        } else if id == Button::Details && self.details_expanded() {
+            "checked"
         } else if button.contains(self.pointer[0], self.pointer[1]) {
             "over"
         } else {
             "up"
         };
         styles
-            .get("defaultt")
+            .get(style)
             .drawable(state)
             .unwrap()
             .draw(list, button, self.scale, 1.0);
         list.color = WHITE;
         list.text(
-            bundle.resolve("@ok"),
-            [self.width / 2.0, button.y + button.height / 2.0],
+            bundle.resolve(label),
+            [button.x + button.width / 2.0, button.y + button.height / 2.0],
             self.scale,
             0.0,
             align::CENTER,
             FontKind::Default,
         );
-        list.reset();
+    }
+    pub(super) fn draw_details(&mut self, list: &mut DrawList, styles: &Styles, metrics: &impl TextMetrics) {
+        if let Some(details) = &mut self.exception && details.expanded {
+            details.area.style.selection = styles.get("areaField").drawable("selection").cloned();
+            list.push_clip(details.panel.rect());
+            details.area.draw(list, metrics, 1.0);
+            list.pop_clip();
+            list.reset();
+        }
     }
 }

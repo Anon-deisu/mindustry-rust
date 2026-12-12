@@ -9,7 +9,7 @@ use crate::{
     world::{BlockStore, meta::AttributeRegistry},
 };
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 macro_rules! scalar_fields {
     ($callback:ident, $rules:ident, $object:ident) => {
@@ -133,7 +133,7 @@ macro_rules! read_scalars {
 
 impl Rules {
     pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore, position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition) -> Result<Value, String> {
-        self.to_json_with_attributes(registry, blocks, &AttributeRegistry::default(), position)
+        self.to_json_with_attributes(registry, blocks, &registry.attributes.read().unwrap(), position)
     }
     pub fn to_json_with_attributes(
         &self,
@@ -248,16 +248,15 @@ impl Rules {
             limits.insert(blocks.resolve(block).name.clone(), limit.into());
         }
         object.insert("blockLimits".into(), Value::Object(limits));
-        let names: Vec<&str> = attributes
-            .all
-            .iter()
-            .map(|attribute| attribute.name.as_str())
-            .collect();
-        object.insert(
-            "attributes".into(),
-            serde_json::to_value(self.attributes.clone().write_values(&names))
-                .map_err(|e| e.to_string())?,
-        );
+        // Attributes.write visits Attribute.all in registration order.
+        let mut values = Map::new();
+        for attribute in &attributes.all {
+            let amount = self.attributes.get(attribute.id);
+            if amount != 0.0 {
+                values.insert(attribute.name.clone(), amount.into());
+            }
+        }
+        object.insert("attributes".into(), Value::Object(values));
         object.insert("objectives".into(), self.objectives.to_json(registry, blocks, position)?);
         object.insert(
             "planetBackground".into(),
@@ -270,7 +269,7 @@ impl Rules {
     }
 
     pub fn from_json(value: &Value, registry: &ContentRegistry, read: &crate::io::json_io::JsonReadContext<'_>) -> Result<Self, String> {
-        Self::from_json_with_attributes(value, registry, &AttributeRegistry::default(), read)
+        Self::from_json_with_attributes(value, registry, &registry.attributes.read().unwrap(), read)
     }
     pub fn from_json_base(
         base: Self,
@@ -278,7 +277,7 @@ impl Rules {
         registry: &ContentRegistry,
         read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<Self, String> {
-        Self::from_json_base_with_attributes(base, value, registry, &AttributeRegistry::default(), read)
+        Self::from_json_base_with_attributes(base, value, registry, &registry.attributes.read().unwrap(), read)
     }
     pub fn from_json_with_attributes(
         value: &Value,
@@ -312,7 +311,7 @@ impl Rules {
             ($rules:ident, $name:ident, $($field:ident => $json:literal,)*) => {
                 if matches!($name, $($json)|*) {
                     return self.read_json_field(
-                        name, value, registry, &AttributeRegistry::default(), read,
+                        name, value, registry, &registry.attributes.read().unwrap(), read,
                     );
                 }
             };
@@ -323,7 +322,7 @@ impl Rules {
             | "loadout" | "weather" | "bannedBlocks" | "revealedBlocks"
             | "bannedUnits" | "researched" | "objectiveFlags" | "blockLimits"
             | "attributes" | "planetBackground" | "objectives" => self.read_json_field(
-                name, value, registry, &AttributeRegistry::default(), read,
+                name, value, registry, &registry.attributes.read().unwrap(), read,
             ),
             _ => Err(format!("Unknown Rules field: {name}")),
         }
@@ -335,7 +334,7 @@ impl Rules {
         registry: &ContentRegistry,
         read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
-        self.read_json_fields_with_attributes(value, registry, &AttributeRegistry::default(), read)
+        self.read_json_fields_with_attributes(value, registry, &registry.attributes.read().unwrap(), read)
     }
     fn read_json_fields_with_attributes(
         &mut self,
@@ -472,14 +471,23 @@ impl Rules {
                 .collect::<Result<_, String>>()?;
         }
         if let Some(value) = object.get("attributes") {
-            let values: BTreeMap<String, f32> =
-                serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-            let names: Vec<&str> = attributes
-                .all
-                .iter()
-                .map(|attribute| attribute.name.as_str())
-                .collect();
-            rules.attributes.read_values(&names, &values);
+            // Attributes.read asks JsonValue.getFloat(name, 0) only for
+            // registered keys. Rules never register names from a saved map.
+            let mut values = crate::world::blocks::Attributes::new(attributes.all.len());
+            for attribute in &attributes.all {
+                let child = value.as_object().and_then(|entries| entries.iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(&attribute.name))
+                    .map(|(_, value)| value));
+                let amount = match child {
+                    Some(Value::Number(n)) => n.as_f64().unwrap() as f32,
+                    Some(Value::Bool(flag)) => if *flag { 1.0 } else { 0.0 },
+                    Some(Value::String(text)) => text.trim_matches(|c: char| c <= ' ')
+                        .parse::<f32>().map_err(|_| format!("Invalid float '{text}'"))?,
+                    _ => 0.0,
+                };
+                values.set(attribute.id, amount);
+            }
+            rules.attributes = values;
         }
         if let Some(value) = object.get("planetBackground") {
             rules.planet_background = if value.is_null() {

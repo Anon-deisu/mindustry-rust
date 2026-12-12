@@ -252,6 +252,12 @@ impl LoadDialog {
         slots.sort_by(|a, b| b.timestamp().cmp(&a.timestamp()));
         slots.into_iter().map(|slot| slot.id).collect()
     }
+    // LoadDialog.rebuild keeps the pane, but deleting a slot or renaming it
+    // out of the search results can remove the last row.
+    fn clamp_scroll(&mut self, slot_count: usize) {
+        let height = slot_count.div_ceil(self.columns()) as f32 * 236.0 * self.scale;
+        self.scroll = self.scroll.clamp(0.0, (height - self.pane().height).max(0.0));
+    }
     fn columns(&self) -> usize {
         ((self.width / (470.0 * self.scale)) as usize).max(1)
     }
@@ -355,7 +361,7 @@ impl LoadDialog {
             50.0 * self.scale,
         )
     }
-    fn hit(&self, saves: &Saves, settings: &Settings) -> Option<Hit> {
+    fn hit(&mut self, saves: &Saves, settings: &Settings) -> Option<Hit> {
         if self.is_busy() {
             return None;
         }
@@ -400,7 +406,9 @@ impl LoadDialog {
             }
         }
         if self.pane().contains(self.pointer[0], self.pointer[1]) {
-            for (index, id) in self.visible_slots(saves, settings).into_iter().enumerate() {
+            let slots = self.visible_slots(saves, settings);
+            self.clamp_scroll(slots.len());
+            for (index, id) in slots.into_iter().enumerate() {
                 let card = self.card(index);
                 if !card.contains(self.pointer[0], self.pointer[1]) {
                     continue;
@@ -610,14 +618,8 @@ impl LoadDialog {
                 }
             }
             UiInput::Scroll { amount } if self.popup.is_none() => {
-                let height = self
-                    .visible_slots(saves, settings)
-                    .len()
-                    .div_ceil(self.columns()) as f32
-                    * 236.0
-                    * self.scale;
-                self.scroll = (self.scroll + amount * 40.0 * self.scale)
-                    .clamp(0.0, (height - self.pane().height).max(0.0));
+                self.scroll += amount * 40.0 * self.scale;
+                self.clamp_scroll(self.visible_slots(saves, settings).len());
             }
             _ => {}
         }
@@ -760,6 +762,7 @@ impl LoadDialog {
         }
         list.push_clip(self.pane().rect());
         let slots = self.visible_slots(saves, settings);
+        self.clamp_scroll(slots.len());
         for (index, id) in slots.iter().copied().enumerate() {
             let slot = saves.slot(id);
             let card = self.card(index);

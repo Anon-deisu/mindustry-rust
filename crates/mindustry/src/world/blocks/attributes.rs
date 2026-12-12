@@ -9,7 +9,7 @@ pub struct Attributes {
 
 impl Default for Attributes {
     fn default() -> Self {
-        Self::new(7)
+        Self::new(crate::world::meta::Attribute::STEAM + 1)
     }
 }
 
@@ -27,19 +27,26 @@ impl Attributes {
         self.values.fill(0.0);
     }
     pub fn get(&self, attribute: usize) -> f32 {
+        // Attributes.check zero-initializes the tail registered after this
+        // floor, weather or environment was created. Reads need no allocation.
+        if attribute >= self.values.len() { return 0.0; }
         self.values[attribute]
     }
     pub fn set(&mut self, attribute: usize, value: f32) {
+        if attribute >= self.values.len() {
+            self.resize(attribute + 1);
+        }
         self.values[attribute] = value;
     }
     pub fn add(&mut self, other: &Self) {
-        for (i, value) in self.values.iter_mut().enumerate() {
-            *value += other.values[i];
-        }
+        self.add_scaled(other, 1.0);
     }
     pub fn add_scaled(&mut self, other: &Self, scale: f32) {
-        for (i, value) in self.values.iter_mut().enumerate() {
-            *value += other.values[i] * scale;
+        if other.values.len() > self.values.len() {
+            self.resize(other.values.len());
+        }
+        for (value, source) in self.values.iter_mut().zip(&other.values) {
+            *value += *source * scale;
         }
     }
     /// The serialized names come from Attribute.all, not from numeric IDs.

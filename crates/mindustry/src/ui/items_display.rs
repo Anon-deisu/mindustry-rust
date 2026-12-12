@@ -6,6 +6,7 @@ use super::{
     format::format_amount,
 };
 use crate::{
+    arc::scene::ui::scroll_pane::ScrollPane,
     graphics::draw::{DrawList, FontKind, align},
     type_::{Item, ItemSeq},
 };
@@ -19,9 +20,10 @@ pub struct DisplayRow {
 pub struct ItemsDisplay {
     pub collapsed: bool,
     pub rows: Vec<DisplayRow>,
-    pub scroll_y: f32,
     pub visible: bool,
     openness: f32,
+    pane: ScrollPane,
+    pane_bounds: Bounds,
 }
 
 impl Default for ItemsDisplay {
@@ -29,9 +31,10 @@ impl Default for ItemsDisplay {
         Self {
             collapsed: false,
             rows: Vec::new(),
-            scroll_y: 0.0,
             visible: true,
             openness: 1.0,
+            pane: ScrollPane { disable: [true, false], ..ScrollPane::default() },
+            pane_bounds: Bounds::default(),
         }
     }
 }
@@ -48,6 +51,9 @@ impl ItemsDisplay {
     }
     pub fn rebuild(&mut self, content: &crate::type_::ItemStore, items: Option<&ItemSeq>, shine: Option<&[bool]>) {
         self.rows.clear();
+        // ItemsDisplay.rebuild creates a new ScrollPane even after a partial spend.
+        self.pane.set_scroll_force(1, 0.0);
+        self.pane_bounds = Bounds::default();
         self.visible = items.is_some();
         self.openness = if self.collapsed { 0.0 } else { 1.0 };
         if let Some(items) = items {
@@ -62,10 +68,17 @@ impl ItemsDisplay {
             }
         }
     }
+    pub(crate) fn contains_rows(&self, x: f32, y: f32) -> bool {
+        self.visible && self.pane_bounds.contains(x, y)
+    }
+    pub(crate) fn scroll_rows(&mut self, amount: f32) -> bool {
+        self.pane.wheel(0.0, amount)
+    }
     pub fn toggle(&mut self) {
         self.collapsed = !self.collapsed;
     }
     pub fn update(&mut self, delta_seconds: f32) {
+        self.pane.act(delta_seconds);
         self.openness = (self.openness
             + if self.collapsed {
                 -delta_seconds / 0.3
@@ -80,7 +93,7 @@ impl ItemsDisplay {
         }
     }
     pub fn draw(
-        &self,
+        &mut self,
         list: &mut DrawList,
         bounds: Bounds,
         items: &crate::type_::ItemStore,
@@ -93,9 +106,18 @@ impl ItemsDisplay {
         if !self.visible {
             return;
         }
-        list.color = alpha(WHITE, parent_alpha);
-        list.nine_patch("button", bounds.rect(), scale);
         let header = Self::header_bounds(bounds, metrics, scale);
+        let row_height = metrics
+            .line_height(FontKind::Default, scale)
+            .max(24.0 * scale);
+        let content_height = row_height * self.rows.len() as f32;
+        let pane_height = header.y - bounds.y - 14.0 * scale;
+        let shown_height = (content_height * self.openness).min(pane_height);
+        // The button table wraps its header and collapser, not the whole tree stack.
+        let bottom = header.y - 14.0 * scale - shown_height;
+        let panel = Bounds::new(bounds.x, bottom, bounds.width, bounds.y + bounds.height - bottom);
+        list.color = alpha(WHITE, parent_alpha);
+        list.nine_patch("button", panel.rect(), scale);
         let style = styles.get("flatTogglet");
         style
             .drawable(if self.collapsed { "checked" } else { "up" })
@@ -118,14 +140,16 @@ impl ItemsDisplay {
                 header.y + header.height / 2.0,
             ],
         );
-        let row_height = metrics
-            .line_height(FontKind::Default, scale)
-            .max(24.0 * scale);
-        let content_height = row_height * self.rows.len() as f32;
-        let shown_height = (content_height * self.openness).min(header.y - bounds.y - 14.0 * scale);
         if shown_height <= 1.0 {
+            self.pane_bounds = Bounds::default();
             return;
         }
+        self.pane_bounds = Bounds::new(
+            bounds.x + 12.0 * scale,
+            header.y - 4.0 * scale - shown_height,
+            bounds.width - 24.0 * scale,
+            shown_height,
+        );
         let numbers_width = self
             .rows
             .iter()
@@ -137,16 +161,13 @@ impl ItemsDisplay {
                 )
             })
             .fold(0.0, f32::max);
-        list.push_clip([
-            bounds.x + 12.0 * scale,
-            header.y - 4.0 * scale - shown_height,
-            bounds.width - 24.0 * scale,
-            shown_height,
-        ]);
+        let width = self.pane_bounds.width;
+        self.pane.layout(width, pane_height.min(content_height), [width, content_height]);
+        list.push_clip(self.pane_bounds.rect());
         for (index, row) in self.rows.iter().enumerate() {
             let view = items.resolve(&row.item);
             let x = bounds.x + 12.0 * scale;
-            let y = header.y - 4.0 * scale - row_height * (index as f32 + 0.5) + self.scroll_y;
+            let y = header.y - 4.0 * scale - row_height * (index as f32 + 0.5) + self.pane.visual_scroll(1);
             let color = match row.shine_age {
                 Some(age) => {
                     let p = (age / 0.75).clamp(0.0, 1.0);

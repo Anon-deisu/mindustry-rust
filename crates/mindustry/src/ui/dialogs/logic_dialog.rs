@@ -117,12 +117,18 @@ enum Hit {
     Search,
 }
 
+enum ClipboardState {
+    Empty,
+    Text,
+    ReadError,
+}
+
 pub struct LogicDialog {
     pub shown: bool,
     pub canvas: LCanvas,
     pub processor: Option<EntityId>,
     pub logic_unit_control: bool,
-    pub clipboard_available: bool,
+    clipboard: ClipboardState,
     pub variables: Vec<VariableRow>,
     pub globals: Vec<GlobalEntry>,
     pub tag: String,
@@ -139,7 +145,8 @@ pub struct LogicDialog {
     original: String,
     force_restart: bool,
     has_executor: bool,
-    globals_from_variables: bool,
+    /// The processor's variables pane stays open underneath GlobalVarsDialog.
+    covered_variables_scroll: Option<f32>,
     variable_counter: f32,
     status_names: HashSet<String>,
     search_editor: Option<TextField>,
@@ -161,7 +168,7 @@ impl Default for LogicDialog {
             canvas: LCanvas::default(),
             processor: None,
             logic_unit_control: true,
-            clipboard_available: false,
+            clipboard: ClipboardState::Empty,
             variables: Vec::new(),
             globals: Vec::new(),
             tag: String::new(),
@@ -177,7 +184,7 @@ impl Default for LogicDialog {
             original: String::new(),
             force_restart: false,
             has_executor: false,
-            globals_from_variables: false,
+            covered_variables_scroll: None,
             variable_counter: -1.0,
             status_names: HashSet::new(),
             search_editor: None,
@@ -315,7 +322,7 @@ impl LogicDialog {
         self.force_restart = false;
         self.page = Page::Canvas;
         self.variable_counter = -1.0;
-        self.globals_from_variables = false;
+        self.covered_variables_scroll = None;
         self.pressed = None;
         self.shown = true;
         result
@@ -348,6 +355,30 @@ impl LogicDialog {
         self.refresh_global_entries();
         result
     }
+
+    /// LogicDialog's load button checks the clipboard only while the edit menu is open.
+    pub fn update_clipboard(
+        &mut self,
+        read: impl FnOnce() -> io::Result<Option<String>>,
+    ) -> Option<io::Error> {
+        if !self.shown || !matches!(self.page, Page::Edit) {
+            self.clipboard = ClipboardState::Empty;
+            return None;
+        }
+        match read() {
+            Ok(Some(_)) => self.clipboard = ClipboardState::Text,
+            Ok(None) => self.clipboard = ClipboardState::Empty,
+            Err(error) => {
+                // Report once per failed read interval so the user can dismiss
+                // the error and still copy the current program.
+                let notify = !matches!(self.clipboard, ClipboardState::ReadError);
+                self.clipboard = ClipboardState::ReadError;
+                return notify.then_some(error);
+            }
+        }
+        None
+    }
+
     pub fn clipboard_loaded(&mut self, text: &str) -> Result<(), ParseError> {
         let mut parser = LParser::new(text, self.canvas.privileged);
         parser.status_names = self.status_names.clone();
@@ -461,7 +492,7 @@ impl LogicDialog {
         self.has_executor = !self.executor_vars.is_empty();
         self.variables.clear();
         self.variable_counter = -1.0;
-        self.globals_from_variables = false;
+        self.covered_variables_scroll = None;
         self.page = Page::Variables {
             globals: !self.has_executor || self.in_editor,
             scroll: 0.0,
@@ -469,7 +500,7 @@ impl LogicDialog {
     }
     pub fn showing_variables(&self) -> bool {
         matches!(self.page, Page::Variables { globals: false, .. })
-            || self.globals_from_variables
+            || self.covered_variables_scroll.is_some()
                 && matches!(self.page, Page::Variables { globals: true, .. })
     }
     pub fn update(&mut self, delta_ticks: f32) {
@@ -720,7 +751,7 @@ impl LogicDialog {
             Page::Edit => {
                 let options = self.edit_options();
                 for (index, (hit, _)) in options.iter().enumerate() {
-                    if (*hit != Hit::Paste || self.clipboard_available)
+                    if (*hit != Hit::Paste || matches!(self.clipboard, ClipboardState::Text))
                         && has(self.menu_button(index, options.len()))
                     {
                         return Some(*hit);
@@ -759,11 +790,10 @@ impl LogicDialog {
     fn back_action(&mut self) -> Option<LogicDialogAction> {
         match self.page {
             Page::Canvas => Some(LogicDialogAction::Apply),
-            Page::Variables { globals: true, .. } if self.globals_from_variables => {
-                self.globals_from_variables = false;
-                self.page = Page::Variables {
-                    globals: false,
-                    scroll: 0.0,
+            Page::Variables { globals: true, .. } => {
+                self.page = match self.covered_variables_scroll.take() {
+                    Some(scroll) => Page::Variables { globals: false, scroll },
+                    None => Page::Canvas,
                 };
                 None
             }
@@ -784,8 +814,11 @@ impl LogicDialog {
             Hit::Add => self.show_add_dialog(self.canvas.statements.len()),
             Hit::Variables => return Some(LogicDialogAction::VariablesShown(true)),
             Hit::Globals => {
+                let Page::Variables { globals: false, scroll } = self.page else {
+                    unreachable!()
+                };
                 self.refresh_global_entries();
-                self.globals_from_variables = true;
+                self.covered_variables_scroll = Some(scroll);
                 self.page = Page::Variables {
                     globals: true,
                     scroll: 0.0,
@@ -1079,7 +1112,7 @@ impl LogicDialog {
                         bundle.resolve(label),
                         self.menu_button(index, options.len()),
                         self.scale,
-                        *hit == Hit::Paste && !self.clipboard_available,
+                        *hit == Hit::Paste && !matches!(self.clipboard, ClipboardState::Text),
                     );
                 }
             }

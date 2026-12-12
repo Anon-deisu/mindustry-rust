@@ -117,6 +117,38 @@ fn bridge_link_valid(
     bridge_state(world, access, b.build.as_ref().unwrap(), detached).link != a.pos()
 }
 
+/// ItemBridge.findLink is shared by drawPlace and playerPlaced.
+fn find_bridge_link(
+    world: &World,
+    access: &UnitCombatAccess<'_>,
+    block: &ContentRef,
+    definition: &ItemBridge,
+    x: i32,
+    y: i32,
+    detached: Option<&Unit>,
+) -> Option<TileRef> {
+    let current = world.tile(x, y)?.object_ref();
+    let last = definition.last_build.as_ref()?;
+    let old_tile = resolve_building(world, access, last, detached, None).tile_ref();
+    (bridge_link_valid(world, access, block, &current, old_tile, detached)
+        && old_tile != &current
+        && bridge_state(world, access, last, detached).link == -1)
+        .then(|| old_tile.clone())
+}
+
+/// The held ItemBridge's range remains visible even without a link target.
+pub fn bridge_placement(
+    world: &World,
+    access: &UnitCombatAccess<'_>,
+    block: &ContentRef,
+    x: i32,
+    y: i32,
+) -> Option<(i32, Option<TileRef>)> {
+    let definition = bridge_definition(world, block)?;
+    let link = find_bridge_link(world, access, block, &definition, x, y, None);
+    Some((definition.range, link))
+}
+
 pub fn player_placed(
     world: &mut World,
     combat: &mut CombatWorld,
@@ -133,33 +165,11 @@ pub fn player_placed(
     let Some(definition) = bridge_definition(world, &block) else {
         return Ok(());
     };
-    let last = definition.last_build.clone();
-    drop(definition);
     let tile = world.resolve_tile(&own_tile);
-    let current_tile = world
-        .tile(tile.x as i32, tile.y as i32)
-        .map(|t| t.object_ref());
-    let link = if let (Some(current), Some(last)) = (current_tile, last) {
-        let old_tile = resolve_building(world, access, &last, detached.as_deref(), None)
-            .tile_ref()
-            .clone();
-        if bridge_link_valid(
-            world,
-            access,
-            &block,
-            &current,
-            &old_tile,
-            detached.as_deref(),
-        ) && old_tile != current
-            && bridge_state(world, access, &last, detached.as_deref()).link == -1
-        {
-            Some(old_tile)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let link = find_bridge_link(
+        world, access, &block, &definition, tile.x as i32, tile.y as i32, detached.as_deref(),
+    );
+    drop(definition);
     if let Some(link) = link {
         if bridge_link_valid(world, access, &block, &own_tile, &link, detached.as_deref()) {
             let target = world.tile_build_ref(&link).unwrap();

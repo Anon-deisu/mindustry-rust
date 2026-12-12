@@ -24,6 +24,8 @@ pub struct ContentRegistry {
     names: [Vec<String>; 18],
     ids: [HashMap<String, ContentId>; 18],
     all_names: HashMap<String, ContentValue>,
+    // Loader copies (including dp name resolution) share Attribute.all and Attribute.map.
+    pub(crate) attributes: std::sync::Arc<std::sync::RwLock<crate::world::meta::AttributeRegistry>>,
     current_mod: Option<String>,
     last_added: Option<ContentKey>,
     item_membership: Vec<ContentRef>,
@@ -50,6 +52,7 @@ impl ContentRegistry {
             names: std::array::from_fn(|_| Vec::new()),
             ids: std::array::from_fn(|_| HashMap::new()),
             all_names: HashMap::new(),
+            attributes: Default::default(),
             current_mod: None,
             last_added: None,
             item_membership: Vec::new(),

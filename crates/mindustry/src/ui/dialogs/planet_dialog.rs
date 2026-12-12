@@ -19,8 +19,8 @@ use crate::{
     type_::{Planet, Sector, SectorId},
     ui::{
         Styles, UiInput,
-        element::{Bounds, WHITE, rgba},
-        fonts::icon_code,
+        element::{Bounds, TextMetrics, WHITE, rgba},
+        fonts::{ContentIconSource, icon_code},
     },
 };
 
@@ -45,9 +45,7 @@ pub enum PlanetCommand {
         from: Option<SectorId>,
     },
     ConfigureLaunch {
-        from: SectorId,
         to: SectorId,
-        core: ContentRef,
     },
     SectorSelected(SectorId),
     RenameSector {
@@ -88,6 +86,16 @@ enum SectorIcon {
     Symbol(&'static str),
     Content(ContentValue),
 }
+enum StatsRow {
+    Text { top: f32, width: f32, text: String },
+    Resources { top: f32 },
+}
+
+struct StatsLayout {
+    rows: Vec<StatsRow>,
+    max_scroll: f32,
+}
+
 const ICONS: &[&str] = &[
     "effect",
     "power",
@@ -1454,28 +1462,28 @@ impl PlanetDialog {
             return Some(PlanetCommand::SectorSelected(key));
         }
         if !sector.has_base(&view.logic.state) {
-            if let Some(from) = self.find_launcher(sector, view) {
-                let source = &*view.sector(from);
-                let planet = &view.planets.all[from.planet as usize];
-                let core = if sector.allow_launch_schematics(
-                    &view.planets.all[key.planet as usize],
-                    sector.preset.map(|id| &view.presets.all[id as usize]),
-                ) {
-                    source.info.borrow().best_core_type.clone()
-                } else {
-                    planet.default_core.clone()
-                };
-                return Some(PlanetCommand::ConfigureLaunch {
-                    from,
-                    to: key,
-                    core,
-                });
-            }
+            return Some(PlanetCommand::ConfigureLaunch { to: key });
         }
         Some(PlanetCommand::PlaySector {
             sector: key,
             from: None,
         })
+    }
+
+    /// PlanetDialog.play saves first: SectorInfo.prepare refreshes the active
+    /// sector's best core before findLauncher and the loadout size check.
+    pub fn launch_configuration(&self, to: SectorId, view: &CampaignView<'_>) -> Option<(SectorId, ContentRef)> {
+        let sector = view.sector(to);
+        let from = self.find_launcher(&sector, view)?;
+        let core = if sector.allow_launch_schematics(
+            &view.planets.all[to.planet as usize],
+            sector.preset.map(|id| &view.presets.all[id as usize]),
+        ) {
+            view.sector(from).info.borrow().best_core_type.clone()
+        } else {
+            view.planets.all[from.planet as usize].default_core.clone()
+        };
+        Some((from, core))
     }
     /// PlanetMap only acts when this dialog, not a child or search field,
     /// is the original scene keyboard target.
@@ -1501,6 +1509,8 @@ impl PlanetDialog {
         event: UiInput,
         view: &CampaignView<'_>,
         saves: &Saves,
+        metrics: &impl TextMetrics,
+        content_icons: &dyn ContentIconSource,
     ) -> Option<PlanetCommand> {
         match event {
             UiInput::PointerMoved { x, y } => {
@@ -1708,8 +1718,10 @@ impl PlanetDialog {
                     let h = self.icons(view).len().div_ceil(cols) as f32 * 52.0 * self.scale;
                     self.icon_scroll = (self.icon_scroll + amount * 32.0 * self.scale)
                         .clamp(0.0, (h - self.viewport[1] + 160.0 * self.scale).max(0.0));
-                } else if self.stats_sector.is_some() {
-                    self.stats_scroll = (self.stats_scroll + amount * 32.0 * self.scale).max(0.0);
+                } else if let Some(key) = self.stats_sector {
+                    let layout = self.stats_layout(&view.sector(key), view, saves, metrics, content_icons);
+                    self.stats_scroll = (self.stats_scroll + amount * 32.0 * self.scale)
+                        .clamp(0.0, layout.max_scroll);
                 } else if self.sectors_shown
                     && self
                         .list_bounds()
@@ -1745,11 +1757,13 @@ impl PlanetDialog {
         );
     }
     pub fn draw(
-        &self,
+        &mut self,
         list: &mut DrawList,
         view: &CampaignView<'_>,
         saves: &Saves,
         styles: &Styles,
+        metrics: &impl TextMetrics,
+        content_icons: &dyn ContentIconSource,
         atlas: &impl crate::ui::menu_builder::MenuAssetSource,
     ) {
         if !self.shown {
@@ -1992,7 +2006,7 @@ impl PlanetDialog {
             );
         }
         if let Some(key) = self.stats_sector {
-            self.draw_stats(list, key, view, saves, styles);
+            self.draw_stats(list, key, view, saves, styles, metrics, content_icons);
         }
         if self.icon_select {
             styles.drawables["black9"].draw(
@@ -2144,31 +2158,14 @@ impl PlanetDialog {
             );
         }
     }
-    fn draw_stats(
+    fn stats_layout(
         &self,
-        list: &mut DrawList,
-        key: SectorId,
+        sector: &Sector,
         view: &CampaignView<'_>,
         saves: &Saves,
-        styles: &Styles,
-    ) {
-        let sector = &*view.sector(key);
-        let p = self.popup();
-        styles.drawables["black9"].draw(
-            list,
-            Bounds::new(0.0, 0.0, self.viewport[0], self.viewport[1]),
-            self.scale,
-            1.0,
-        );
-        list.color = WHITE;
-        list.text(
-            self.name(key, view),
-            [self.viewport[0] / 2.0, self.viewport[1] - 36.0 * self.scale],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
-        );
+        metrics: &impl TextMetrics,
+        content_icons: &dyn ContentIconSource,
+    ) -> StatsLayout {
         let slot = saves.slot(sector.save.unwrap());
         let mut lines = vec![format!(
             "{} [accent]{}",
@@ -2178,11 +2175,15 @@ impl PlanetDialog {
                 saves.get_total_playtime()
             )
         )];
-        if let Some(description) = sector
-            .preset
-            .and_then(|id| view.presets.all[id as usize].description.as_deref())
-        {
-            lines.insert(0, description.into());
+        let description = sector.preset
+            .map(|id| &view.presets.all[id as usize])
+            .filter(|preset| preset.description.is_some())
+            .and_then(|preset| preset.display_description(|name| {
+                view.bundle.format("mod.display", &[name])
+            }));
+        let has_description = description.is_some();
+        if let Some(description) = description {
+            lines.insert(0, description);
         }
         let info = sector.info.borrow();
         if info.attempts > 0 {
@@ -2199,9 +2200,21 @@ impl PlanetDialog {
                 info.wave
             ));
         }
-        if sector.is_frozen(&view.logic.state, view.logic.network_client) {
-            lines.push(view.bundle.resolve("@sector.lockdown").into());
-        }
+        let resource_heading = if sector.has_save() && !info.resources.is_empty() {
+            let index = lines.len();
+            lines.push(view.bundle.resolve("@sectors.resources").into());
+            Some(index)
+        } else {
+            None
+        };
+        let lockdown = sector.is_frozen(&view.logic.state, view.logic.network_client)
+            .then(|| {
+                lines.push(crate::ui::format::format_icons(
+                    view.bundle.resolve("@sector.lockdown"),
+                    content_icons,
+                ));
+                lines.len() - 1
+            });
         for (title, stats) in [
             ("@sectors.production", &info.production),
             ("@sectors.export", &info.export),
@@ -2237,19 +2250,86 @@ impl PlanetDialog {
                 ));
             });
         }
+        // Use the same label widths, font and scale for wheel limits and drawing.
+        let p = self.popup();
+        let mut top = 16.0 * self.scale;
+        let mut rows = Vec::new();
+        for (index, text) in lines.into_iter().enumerate() {
+            let width = if index == 0 && has_description {
+                420.0 * self.scale
+            } else {
+                p.width - 20.0 * self.scale
+            };
+            let height = metrics.wrapped_height(&text, FontKind::Default, self.scale, width);
+            rows.push(StatsRow::Text { top, width, text });
+            let padding = if lockdown == Some(index) { 10.0 } else { 5.0 };
+            top += height + padding * self.scale;
+            if resource_heading == Some(index) {
+                rows.push(StatsRow::Resources { top });
+                top += (24.0 + 5.0) * self.scale;
+            }
+        }
+        StatsLayout { rows, max_scroll: (top - p.height).max(0.0) }
+    }
+
+    fn draw_stats(
+        &mut self,
+        list: &mut DrawList,
+        key: SectorId,
+        view: &CampaignView<'_>,
+        saves: &Saves,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        content_icons: &dyn ContentIconSource,
+    ) {
+        let sector = &*view.sector(key);
+        let p = self.popup();
+        styles.drawables["black9"].draw(
+            list,
+            Bounds::new(0.0, 0.0, self.viewport[0], self.viewport[1]),
+            self.scale,
+            1.0,
+        );
+        list.color = WHITE;
+        list.text(
+            self.name(key, view),
+            [self.viewport[0] / 2.0, self.viewport[1] - 36.0 * self.scale],
+            self.scale,
+            0.0,
+            align::CENTER,
+            FontKind::Default,
+        );
+        let layout = self.stats_layout(sector, view, saves, metrics, content_icons);
+        self.stats_scroll = self.stats_scroll.clamp(0.0, layout.max_scroll);
+        let origin = p.y + p.height + self.stats_scroll;
         list.push_clip(p.rect());
-        let mut y = p.y + p.height - 16.0 * self.scale + self.stats_scroll;
-        for line in lines {
+        for row in layout.rows {
             list.color = WHITE;
-            list.text_wrapped(
-                line,
-                [p.x + 10.0 * self.scale, y],
-                p.width - 20.0 * self.scale,
-                self.scale,
-                align::TOP | align::LEFT,
-                FontKind::Default,
-            );
-            y -= 36.0 * self.scale;
+            match row {
+                StatsRow::Text { top, width, text } => list.text_wrapped(
+                    text,
+                    [p.x + 10.0 * self.scale, origin - top],
+                    width,
+                    self.scale,
+                    align::TOP | align::LEFT,
+                    FontKind::Default,
+                ),
+                StatsRow::Resources { top } => {
+                    let size = 24.0 * self.scale;
+                    let mut x = p.x + 20.0 * self.scale + size / 2.0;
+                    let info = sector.info.borrow();
+                    for resource in &info.resources {
+                        if let Some(icon) = &view.content(resource).ui_icon {
+                            let fit = (size / icon.width).min(size / icon.height);
+                            list.sprite(
+                                &icon.name, x, origin - top - size / 2.0,
+                                icon.width * fit, icon.height * fit, 0.0,
+                            );
+                            x += size + 3.0 * self.scale;
+                        }
+                    }
+                }
+            }
         }
         list.pop_clip();
         self.button(

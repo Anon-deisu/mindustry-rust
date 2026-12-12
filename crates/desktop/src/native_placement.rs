@@ -5,7 +5,7 @@ use crate::renderer::Renderer;
 use mindustry::{
     EntityId,
     ai::block_indexer::BuildingIndexContext,
-    arc::{graphics::Color, math::{Mathf, Rect, Vec2}},
+    arc::{graphics::Color, math::{Mathf, Rect, Vec2, geom::Geometry}},
     core::{Logic, World},
     ctype::ContentRef,
     entities::{UnitCombatAccess, UnitWorld},
@@ -16,6 +16,7 @@ use mindustry::{
     world::{
         TILE_SIZE,
         blocks::{
+            construction_lifecycle::bridge_placement,
             defense::{runtime::DefenseBlock, turrets::base_turret::BaseTurret},
             distribution::runtime::LogisticsBlock,
             logic::runtime::LogicDefinition,
@@ -64,9 +65,65 @@ pub fn draw_place(
         logic, reference, input.cursor_x, input.cursor_y, rotation,
         valid, player_id, config_ui, renderer, lod, laser_opacity, draw,
     );
+    draw_bridge_place(logic, reference, input.cursor_x, input.cursor_y, renderer, draw);
     draw_overlap_check(
         logic, reference, input.cursor_x, input.cursor_y, valid, player_id, renderer, draw,
     );
+}
+
+/// ItemBridge.drawPlace follows Block.drawPlace, including for LiquidBridge.
+fn draw_bridge_place(
+    logic: &mut Logic,
+    reference: &ContentRef,
+    x: i32,
+    y: i32,
+    renderer: &Renderer,
+    draw: &mut DrawList,
+) {
+    let world = &logic.world;
+    let access = UnitCombatAccess::new(&mut logic.units);
+    let Some((range, link)) = bridge_placement(world, &access, reference, x, y) else { return; };
+    let (wx, wy) = (x as f32 * TILE_SIZE, y as f32 * TILE_SIZE);
+    let start = TILE_SIZE / 2.0 + 2.0;
+    let end = range as f32 * TILE_SIZE;
+    for dir in Geometry::D4 {
+        let (dx, dy) = (dir.x as f32, dir.y as f32);
+        Drawf::dash_line_auto(
+            draw, Pal::PLACING,
+            wx + dx * start, wy + dy * start,
+            wx + dx * end, wy + dy * end,
+        );
+    }
+    draw.reset();
+
+    let Some(link) = link else { return; };
+    let link = world.resolve_tile(&link);
+    let dx = (link.x as i32 - x).abs();
+    let dy = (link.y as i32 - y).abs();
+    if dx + dy <= 1 {
+        return;
+    }
+    let width = if dx == 0 { TILE_SIZE } else { (dx - 1) as f32 * TILE_SIZE };
+    let height = if dy == 0 { TILE_SIZE } else { (dy - 1) as f32 * TILE_SIZE };
+    let left = (wx + link.worldx() - width) / 2.0;
+    let bottom = (wy + link.worldy() - height) / 2.0;
+    draw.color = Pal::PLACING;
+    // Arc Lines.rect draws the four strips inside the rectangle.
+    draw.rect(left, bottom, width, 1.0);
+    draw.rect(left, bottom + height, width, -1.0);
+    draw.rect(left + width, bottom, -1.0, height);
+    draw.rect(left, bottom, 1.0, height);
+
+    let rotation = link.absolute_relative_to(x, y, world.resolve_block(&link.block).size) as i32;
+    let dir = Geometry::d4(rotation);
+    let arrow = renderer.region("bridge-arrow");
+    draw.sprite(
+        &arrow.name,
+        link.worldx() + dir.x as f32 * TILE_SIZE,
+        link.worldy() + dir.y as f32 * TILE_SIZE,
+        arrow.width * arrow.scale, arrow.height * arrow.scale, rotation as f32 * 90.0,
+    );
+    draw.reset();
 }
 
 /// DesktopInput.drawBottom calls InputHandler.drawOverlapCheck after drawPlace.

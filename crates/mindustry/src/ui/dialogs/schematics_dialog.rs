@@ -379,7 +379,7 @@ impl SchematicsDialog {
         let contains = |test: fn(&Screen) -> bool| {
             self.shown && (test(&self.screen) || self.history.iter().any(test))
         };
-        [self.shown && self.captured.is_none(),
+        [contains(|screen| matches!(screen, Screen::Library)),
             contains(|screen| matches!(screen, Screen::Info(_))),
             contains(|screen| matches!(screen, Screen::Import)),
             contains(|screen| matches!(screen, Screen::Export(_))),
@@ -532,6 +532,8 @@ impl SchematicsDialog {
         self.reset_editors();
         self.focus = Some(Field::Search);
         self.scroll = 0.0;
+        self.tag_scroll = 0.0;
+        self.label_scroll = 0.0;
         self.pressed = None;
     }
     pub fn hide(&mut self) {
@@ -611,6 +613,16 @@ impl SchematicsDialog {
         });
         self.focus = Some(Field::Name);
     }
+    /// InputHandler.showSchematicSave opens only the saved object's info dialog.
+    pub fn capture_saved(&mut self, index: usize) {
+        self.captured = None;
+        self.replacement = None;
+        self.reset_editors();
+        self.screen = Screen::Info(index);
+        self.scroll = 0.0;
+        self.label_scroll = 0.0;
+        self.focus = None;
+    }
     pub fn imported(&mut self, index: usize) {
         self.captured = None;
         self.replacement = None;
@@ -621,19 +633,34 @@ impl SchematicsDialog {
         self.focus = None;
         self.tags.hide();
     }
+    /// Closing the edit dialog leaves its original info dialog open. saveChanges
+    /// has already sorted the library, so use the edited object's new index.
+    pub fn metadata_saved(&mut self, index: usize) {
+        drop(self.back());
+        if let Screen::Info(selected) = &mut self.screen {
+            *selected = index;
+        } else {
+            self.focus = Some(Field::Search);
+        }
+    }
     /// Call only after the platform command completed, including its disk write.
     pub fn command_succeeded(&mut self, command: &SchematicCommand) {
         match command {
             SchematicCommand::Use(_) => self.hide(),
-            SchematicCommand::SaveMetadata { .. } | SchematicCommand::Delete(_) => {
-                // saveChanges re-sorts the canonical library, invalidating old indices.
+            SchematicCommand::Delete(_) => {
                 self.screen = Screen::Library;
                 self.history.clear();
                 self.focus = Some(Field::Search);
                 self.scroll = 0.0;
             }
-            SchematicCommand::SetLabel { .. } => self.tags.hide(),
+            SchematicCommand::SetLabel { .. } => {
+                self.label_scroll = 0.0;
+                self.tags.hide();
+            }
             SchematicCommand::Tags(command) => {
+                if matches!(command, SchematicTagCommand::Create { schematic: Some(_), .. }) {
+                    self.label_scroll = 0.0;
+                }
                 if let SchematicTagCommand::Rename { from, to } = command {
                     for tag in &mut self.selected_tags {
                         if tag == from {
@@ -730,6 +757,18 @@ impl SchematicsDialog {
             42.0 * self.ui.scale,
         )
     }
+    fn tag_scroll_limit(
+        &self,
+        catalog: &SchematicCatalog<'_>,
+        metrics: &impl TextMetrics,
+        pane: Bounds,
+    ) -> f32 {
+        let s = self.ui.scale;
+        let width = catalog.tags.iter()
+            .map(|tag| metrics.width(tag, FontKind::Default, s) + 28.0 * s)
+            .sum::<f32>();
+        (width - pane.width).max(0.0)
+    }
     fn card(&self, position: usize) -> Bounds {
         let s = self.ui.scale;
         let cols = self.columns();
@@ -785,7 +824,7 @@ impl SchematicsDialog {
         }
     }
     fn controls(
-        &self,
+        &mut self,
         catalog: &SchematicCatalog<'_>,
         context: SchematicContext,
         metrics: &impl TextMetrics,
@@ -854,6 +893,8 @@ impl SchematicsDialog {
                     false,
                 );
                 let pane = self.tag_bounds(metrics, bundle);
+                // tagsChanged rebuilds the buttons in the same horizontal pane.
+                self.tag_scroll = self.tag_scroll.min(self.tag_scroll_limit(catalog, metrics, pane));
                 let mut x = pane.x - self.tag_scroll;
                 for tag in catalog.tags {
                     let width = metrics.width(tag, FontKind::Default, s) + 24.0 * s;
@@ -1148,7 +1189,7 @@ impl SchematicsDialog {
         }
     }
     fn hit(
-        &self,
+        &mut self,
         catalog: &SchematicCatalog<'_>,
         context: SchematicContext,
         metrics: &impl TextMetrics,
@@ -1261,15 +1302,8 @@ impl SchematicsDialog {
                         .tag_bounds(metrics, bundle)
                         .contains(self.ui.pointer[0], self.ui.pointer[1])
                 {
-                    let width = catalog
-                        .tags
-                        .iter()
-                        .map(|tag| metrics.width(tag, FontKind::Default, s) + 28.0 * s)
-                        .sum::<f32>();
-                    self.tag_scroll = (self.tag_scroll + amount * 40.0 * s).clamp(
-                        0.0,
-                        (width - self.tag_bounds(metrics, bundle).width).max(0.0),
-                    );
+                    let limit = self.tag_scroll_limit(catalog, metrics, self.tag_bounds(metrics, bundle));
+                    self.tag_scroll = (self.tag_scroll + amount * 40.0 * s).clamp(0.0, limit);
                 } else if let Some(index) = match self.screen {
                     Screen::Info(index) | Screen::Edit { index, .. } => Some(index),
                     _ => None,

@@ -1,0 +1,40 @@
+{
+  "snapshot": "ONE166a",
+  "status": "STAGED_FOR_ROOT_COMBINED_ACCEPTANCE",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\delivery166\\candidate\\Mindustry-Bundled.exe",
+  "executable_sha256": "55dabb6275b95abeb434982e68146b216a84fed6fe5867ec91c08a3e5a8b98e2",
+  "executable_bytes": 75959296,
+  "embedded_archive_offset": 197018,
+  "embedded_archive_sha256": "107c0c56d1978f984e9752fda271fc526d20b5443122e743d0a284f17a43f370",
+  "embedded_payload_matches_exact_bytes": true,
+  "embedded_files_read_back": 2926,
+  "desktop_sha256": "3d5617e2e950d3638ce36bec2da820434dbe04e3993f36760b0dcd11cdda8702",
+  "server_sha256": "e2ae81e413161a8e0b24e2186abecc1be17cab24c9efecee54414ebd423925e1",
+  "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+  "source_files": 2020,
+  "source_zip_base_sha256": "af06cc2e6b6d6d9783915939fa1e226d9678e6cde362c1541c1316cf1f1af9f0",
+  "source_zip_entries_read_back": 2084,
+  "wrapper_build_evidence_sha256": "cce9a02368a85673a8655d70f6a7c7bdef2e3e7cd8eb44b8838516b9610fa6bd",
+  "unchanged_wrapper_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "default_index_unchanged": true,
+  "root_source_files_unchanged": 1766,
+  "prior_delivery_files_unchanged": 381,
+  "game_rebuilt_by_delivery": false,
+  "delivery_native_executions": 0,
+  "installed": false,
+  "published": false,
+  "pending": [
+    "root combined acceptance including wrapper extraction",
+    "accepted metadata and final source ZIP receipt"
+  ],
+  "scope_limits": [
+    "Bundled startup awaits root review.",
+    "Full original parity remains incomplete.",
+    "Release scope is limited to the supplied desktop and server snapshot."
+  ]
+}

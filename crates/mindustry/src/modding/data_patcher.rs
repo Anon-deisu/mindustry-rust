@@ -165,11 +165,13 @@ impl PatchContext<'_> {
         mut target: PatchTarget,
         path: &[String],
         mut resolved_requirement: impl FnMut(PatchTarget, Vec<String>, Stored),
-    ) -> Result<(PatchTarget, Vec<String>, Vec<PatchTarget>), String> {
+    ) -> Result<(PatchTarget, Vec<String>, Vec<PatchTarget>, bool), String> {
         let mut local = Vec::new();
         let mut visited = Vec::new();
+        let mut attribute_entry = false;
         for part in path {
             let (next, reset) = self.with_field(&target, &local, |field| {
+                attribute_entry = matches!(field, Field::Attributes(_));
                 let reset = if field.requirement_entry() { Some(field.snapshot()?) } else { None };
                 Ok((field.content_target(), reset))
             })?;
@@ -186,7 +188,7 @@ impl PatchContext<'_> {
             }
             local.push(part.clone());
         }
-        Ok((target, local, visited))
+        Ok((target, local, visited, attribute_entry))
     }
     fn after_patch(&mut self, target: &PatchTarget) -> Result<(), String> {
         if let PatchTarget::Block(reference) = target {
@@ -353,6 +355,7 @@ pub struct DataPatcher {
     used_patches: HashSet<PatchTarget>,
     after_callbacks: Vec<PatchTarget>,
     original_registry: Option<ContentRegistry>,
+    original_attribute_count: usize,
     original_items: Vec<ContentRef>,
     original_liquids: Vec<ContentRef>,
     original_blocks: Vec<ContentRef>,
@@ -425,6 +428,7 @@ impl DataPatcher {
         }
         self.applied = true;
         self.original_registry = Some(context.registry.clone());
+        self.original_attribute_count = context.registry.attributes.read().unwrap().all.len();
         self.original_items = context.world.items.snapshot_membership();
         self.original_liquids = context.world.liquids.snapshot_membership();
         self.original_blocks = context.world.blocks.snapshot_membership();
@@ -795,16 +799,18 @@ impl DataPatcher {
         if path.last().is_some_and(String::is_empty) { return Ok(()); }
         let append = path.last().is_some_and(|part| part == "+");
         if append { path.pop(); }
-        let (target, path, visited) = context.canonical_path(target, &path, |content, path, previous| {
-            self.records.push(PatchRecord { content, path, previous });
-        }).inspect_err(|error| {
-            if !error.contains("@NoPatch") { report.unimplemented.push(error.clone()); }
-        })?;
+        let (target, mut path, visited, attribute_entry) =
+            context.canonical_path(target, &path, |content, path, previous| {
+                self.records.push(PatchRecord { content, path, previous });
+            }).inspect_err(|error| {
+                if !error.contains("@NoPatch") { report.unimplemented.push(error.clone()); }
+            })?;
         for visited in visited {
             if self.used_patches.insert(visited.clone()) { self.after_callbacks.push(visited); }
         }
         let key = target.key();
-        let (content_target, nested, attributes, requirement_entry) = context.with_field(&target, &path, |field| {
+        let receiver = if attribute_entry { &path[..path.len() - 1] } else { &path[..] };
+        let (content_target, nested, attributes, requirement_entry) = context.with_field(&target, receiver, |field| {
             Ok((field.content_target(), field.nested(), matches!(field, Field::Attributes(_)),
                 field.requirement_entry()))
         }).inspect_err(|error| {
@@ -812,6 +818,21 @@ impl DataPatcher {
                 report.unimplemented.push(format!("{}#{}.{}: {error}", key.content_type.name(), key.id, path.join(".")));
             }
         })?;
+        // DataPatcher.assign handles an Attributes receiver before reflection.
+        // Each successful set has its own resetter. Unknown names and non-number
+        // values are patch warnings and must not reject the map as unsupported.
+        if attributes && (attribute_entry || append) {
+            // '+' is a literal name on Attributes. Only arrays append.
+            if append { path.push("+".into()); }
+            let previous = context.with_field(&target, &path, |field| {
+                let previous = field.snapshot()?;
+                field.assign(value, registry)?;
+                Ok(previous)
+            })?;
+            self.records.push(PatchRecord { content: target, path, previous });
+            report.assignments += 1;
+            return Ok(());
+        }
         let has_constructor = matches!(value, Jval::Object(values) if values.iter().any(|(name, _)| name == "type"));
         if has_constructor && content_target.is_some() {
             let error = "Constructing replacement content references requires a concrete ContentParser constructor".to_owned();
@@ -1007,6 +1028,10 @@ impl DataPatcher {
         // Recipe and wave appends preceded ordinary field patches. Revert
         // those appends after the later field resetters, on original owners.
         self.map_units.unapply(context.world);
+        // The first resetter registered by apply runs last. Dotted field
+        // resetters above can still resolve names introduced by this map.
+        context.registry.attributes.write().unwrap()
+            .restore_membership(self.original_attribute_count);
         for variable in self.added_vars.drain(..) {
             context.world.processors.globals.vars.remove(&variable);
         }

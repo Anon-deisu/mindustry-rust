@@ -138,6 +138,9 @@ impl Application {
     }
 
     pub(super) fn input_context_ui(&mut self, event: UiInput) -> io::Result<Option<ContextInput>> {
+        if self.ui.custom.list.shown {
+            self.ui.custom.sync_pointer(self.input.pointer);
+        }
         // MenuFragment.checkPlay reads Mods.hasContentErrors at the actual click.
         // Scripts live beside Mods in this launcher; the original predicate includes both.
         self.ui.menu.content_errors = self.mods.has_content_errors()
@@ -147,9 +150,16 @@ impl Application {
         {
             self.ui.editor.consume_shortcut_event();
         }
-        if self.ui.loading.captures_input()
-            || self.ui.error_message.text.is_some()
-        {
+        if self.ui.loading.captures_input() {
+            return Ok(Some((self.ui.input(event), Vec::new())));
+        }
+        if self.ui.error_message.text.is_some() {
+            if self.ui.error_message.details_expanded() {
+                let metrics = self.native.as_ref().unwrap().renderer.font_metrics();
+                if let Some(action) = self.ui.error_message.input_details(&event, metrics) {
+                    return Ok(Some((vec![action], Vec::new())));
+                }
+            }
             return Ok(Some((self.ui.input(event), Vec::new())));
         }
         if self.ui.menus.shown() {
@@ -370,6 +380,7 @@ impl Application {
                     return Ok(Some((action.into_iter().collect(), Vec::new())));
                 }
             }
+            let renderer = &self.native.as_ref().unwrap().renderer;
             return Ok(Some((
                 self.ui.input_campaign(
                     event,
@@ -378,6 +389,8 @@ impl Application {
                     &self.sector_presets,
                     &self.tech_tree,
                     &self.saves,
+                    renderer.font_metrics(),
+                    renderer.content_icons(),
                 ),
                 Vec::new(),
             )));
@@ -658,14 +671,17 @@ impl Application {
         self.draw_list.blend = BlendMode::Normal;
         self.draw_list.text_integer_positions = true;
         self.draw_list.text_markup = true;
-        let clipboard = if self.ui.schematics.shown || self.ui.logic_dialog.shown || self.ui.editor.locales.active() || self.ui.editor.assets.shown || self.ui.editor.generate.shown || self.ui.editor.info_generate.shown {
+        if self.ui.error_message.text.is_none() {
+            let services = &mut self.services;
+            if let Some(error) = self.ui.logic_dialog.update_clipboard(|| services.clipboard_text()) {
+                self.ui.show_error_message(error.to_string());
+            }
+        }
+        let clipboard = if self.ui.schematics.shown || self.ui.editor.locales.active() || self.ui.editor.assets.shown || self.ui.editor.generate.shown || self.ui.editor.info_generate.shown {
             self.clipboard_text()?
         } else {
             None
         };
-        if self.ui.logic_dialog.shown {
-            self.ui.logic_dialog.clipboard_available = clipboard.is_some();
-        }
         if self.ui.editor.locales.active() {
             self.ui.editor.locales.clipboard_available = clipboard.is_some();
         }
@@ -887,6 +903,7 @@ impl Application {
             &self.tech_tree,
             &self.saves,
             native.renderer.font_metrics(),
+            native.renderer.content_icons(),
             &native.renderer,
         );
         self.ui.planet_dialog.loadouts.set_text_styles(&self.ui.styles, &native.renderer);

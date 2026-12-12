@@ -393,8 +393,22 @@ impl super::Application {
                     .settings
                     .put("campaignselect", SettingValue::Bool(true));
             }
-            PlanetCommand::ConfigureLaunch { from, to, core } => {
+            PlanetCommand::ConfigureLaunch { to } => {
                 self.save_before_campaign_selection();
+                let launch = self.ui.planet_dialog.launch_configuration(to, &CampaignView {
+                    logic: &self.logic,
+                    planets: &self.planets,
+                    presets: &self.sector_presets,
+                    tree: &self.tech_tree,
+                    bundle: &self.ui.bundle,
+                });
+                let Some((from, core)) = launch else {
+                    self.universe.clear_loadout_info(
+                        &mut self.ui.settings.settings,
+                        self.logic.world.items.len(),
+                    );
+                    return self.play_campaign_sector_from_self(to);
+                };
                 let core = if self.logic.world.logistics.definitions.get(&core.object_id())
                     .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::Core(_)))
                 {
@@ -416,20 +430,8 @@ impl super::Application {
             }
             PlanetCommand::PlaySector { sector, from } => {
                 self.save_before_campaign_selection();
-                let has_base = self.planets.all[sector.planet as usize].sectors[sector.id as usize].borrow()
-                    .has_base(&self.logic.state);
-                if !has_base && from.is_none() {
-                    // Only PlanetDialog's genuine no-launcher/start-sector branch clears the loadout.
-                    // A configured launch always enters launch_campaign_loadout and pays both costs.
-                    self.universe.clear_loadout_info(
-                        &mut self.ui.settings.settings,
-                        self.logic.world.items.len(),
-                    );
-                }
                 self.play_campaign_sector(from.or(Some(sector)), sector)?;
-                if has_base {
-                    self.ui.planet_dialog.play_completed();
-                }
+                self.ui.planet_dialog.play_completed();
             }
             PlanetCommand::SectorSelected(sector) => {
                 if self.ui.planet_dialog.mode != PlanetMode::Select {

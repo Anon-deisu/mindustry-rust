@@ -1289,6 +1289,18 @@ impl Application {
         }
         let field_focus = self.native_text_focus();
         let modifiers = self.text_modifiers();
+        if !field_focus && self.ui.error_message.details_expanded()
+            && state == ElementState::Pressed && !repeat && !modifiers.alt
+            && (modifiers.control || (cfg!(target_os = "macos") && modifiers.command))
+            && matches!(code, KeyCode::KeyA | KeyCode::KeyC | KeyCode::Insert)
+        {
+            self.ui_input(UiInput::TextField(
+                mindustry::arc::scene::ui::text_field::TextFieldInput::KeyDown {
+                    key: native_text::text_key(code).unwrap(), modifiers,
+                },
+            ), event_loop);
+            return;
+        }
         if !field_focus && self.ui.editor.objectives.accepts_shortcuts()
             && !self.ui.logic_dialog.shown && state == ElementState::Pressed && !repeat
             && (modifiers.control || modifiers.command) && matches!(code, KeyCode::KeyC | KeyCode::KeyV)
@@ -1676,7 +1688,7 @@ impl Application {
                 Ok(Some(action)) => action,
                 Ok(None) => continue,
                 Err(error) => {
-                    self.ui.show_error_message(error.to_string());
+                    self.show_native_ui_error(error.as_ref());
                     continue;
                 }
             };

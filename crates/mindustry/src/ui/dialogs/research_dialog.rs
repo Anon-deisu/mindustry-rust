@@ -411,6 +411,7 @@ enum Hit {
     Info(TechNodeId),
     Research(TechNodeId),
     Items,
+    ItemPane,
 }
 struct ViewNode {
     id: TechNodeId,
@@ -691,6 +692,17 @@ impl ResearchDialog {
     fn shows_requirements(&self, view: &CampaignView<'_>, id: TechNodeId) -> bool {
         !view.node_unlocked(id) || (self.debug_show_requirements && !view.logic.network_client)
     }
+    fn requirement_label(&self, item: &crate::type_::ItemRef, amount: i32, bundle: &Bundle) -> (String, bool) {
+        // ResearchDialog.rebuildItems supplies one inventory to both panels. The
+        // global list omits zero balances, and keeps its rows even when collapsed.
+        let available = self.item_display.rows.iter()
+            .find(|row| &row.item == item)
+            .map_or(0, |row| row.amount);
+        let label = format!(" {} / {}",
+            crate::ui::format::format_amount(available.min(amount) as i64, bundle),
+            crate::ui::format::format_amount(amount as i64, bundle));
+        (label, available > 0)
+    }
     fn requirement_color(&self, id: TechNodeId, index: Option<usize>, target: Color) -> Color {
         if let Some((_, flags, age)) = self.requirement_shine.as_ref().filter(|(node, _, _)| *node == id) {
             let shiny = index.map_or_else(|| flags.iter().any(|flag| *flag), |index| flags[index]);
@@ -802,10 +814,13 @@ impl ResearchDialog {
         if self.show_tech_select(view) && self.title().contains(x, y) {
             return Some(Hit::RootSelect);
         }
-        if !view.logic.network_client
-            && self.item_header.contains(x, y)
-        {
-            return Some(Hit::Items);
+        if !view.logic.network_client {
+            if self.item_header.contains(x, y) {
+                return Some(Hit::Items);
+            }
+            if self.item_display.contains_rows(x, y) {
+                return Some(Hit::ItemPane);
+            }
         }
         if let Some(id) = self.hover_node {
             let info = self.info_bounds(view, id);
@@ -853,6 +868,7 @@ impl ResearchDialog {
                     let previous = self.hover_node;
                     match self.hit(view) {
                         Some(Hit::Node(id)) => self.hover_node = Some(id),
+                        Some(Hit::Items | Hit::ItemPane) => self.hover_node = None,
                         _ if self
                             .hover_node
                             .is_some_and(|id| self.info_bounds(view, id).contains(x, y)) => {}
@@ -930,6 +946,9 @@ impl ResearchDialog {
                 }
             }
             UiInput::Scroll { amount } => {
+                if self.hit(view) == Some(Hit::ItemPane) && self.item_display.scroll_rows(amount) {
+                    return None;
+                }
                 self.zoom = (self.zoom - amount / 10.0 * self.zoom).clamp(0.25, 1.0);
                 self.clamp();
             }
@@ -948,7 +967,6 @@ impl ResearchDialog {
             return;
         }
         self.clamp();
-        let items = view.research_items(self.last_node.unwrap());
         self.measured_description = self.hover_node.and_then(|id| {
             let content = view.content(&view.tree.get(id).content);
             (content.description.is_some() && content.inline_description && view.node_selectable(id))
@@ -1014,11 +1032,8 @@ impl ResearchDialog {
                     };
                     let item_ref = required.borrow().item.as_ref().unwrap().clone();
                     let item = view.logic.world.items.resolve(&item_ref);
-                    let available = items.get(item.id()).min(amount);
-                    body_width = body_width.max(27.0 * scale + width(&format!("{} {} / {}",
-                        item.localized_name,
-                        crate::ui::format::format_amount(available as i64, view.bundle),
-                        crate::ui::format::format_amount(amount as i64, view.bundle))));
+                    let (label, _) = self.requirement_label(&item_ref, amount, view.bundle);
+                    body_width = body_width.max(27.0 * scale + width(&item.localized_name) + width(&label));
                 }
             } else {
                 let count = view.tree.get(id).objectives.len();
@@ -1149,6 +1164,8 @@ impl ResearchDialog {
                 list.transform = parent_transform;
             }
         }
+        // The info table is a child of View, behind the stacked item pane and title.
+        self.draw_node_info(list, view, metrics);
         let item_margin = if self.viewport[1] > self.viewport[0] && self.show_tech_select(view) {
             60.0 * self.scale
         } else {
@@ -1207,6 +1224,14 @@ impl ResearchDialog {
                 FontKind::Default,
             );
         }
+        self.draw_tree_selector(list, view, styles);
+    }
+    fn draw_node_info(
+        &self,
+        list: &mut DrawList,
+        view: &CampaignView<'_>,
+        metrics: &impl crate::ui::element::TextMetrics,
+    ) {
         if let Some(id) = self.hover_node {
             let b = self.info_bounds(view, id);
             let selectable = view.node_selectable(id);
@@ -1290,12 +1315,11 @@ impl ResearchDialog {
                     list.color = rgba(0xbfbfbfff);
                     list.text(&item.localized_name, [text_x + 27.0 * scale, y], scale,
                         0.0, align::LEFT, FontKind::Default);
+                    let (label, has_item) = self.requirement_label(&item_ref, amount, view.bundle);
                     list.color = self.requirement_color(id, Some(index),
-                        if items.has(item.id()) { rgba(0xbfbfbfff) } else { rgba(0xff341cff) });
+                        if has_item { rgba(0xbfbfbfff) } else { rgba(0xff341cff) });
                     list.text(
-                        format!(" {} / {}",
-                            crate::ui::format::format_amount(items.get(item.id()).min(amount) as i64, view.bundle),
-                            crate::ui::format::format_amount(amount as i64, view.bundle)),
+                        label,
                         [text_x + 27.0 * scale + metrics.width(&item.localized_name, FontKind::Default, scale), y],
                         scale, 0.0, align::LEFT, FontKind::Default,
                     );
@@ -1346,6 +1370,8 @@ impl ResearchDialog {
                     align::CENTER, FontKind::Default);
             }
         }
+    }
+    fn draw_tree_selector(&self, list: &mut DrawList, view: &CampaignView<'_>, styles: &Styles) {
         if self.select_tree {
             styles.drawables["black9"].draw(
                 list,

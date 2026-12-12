@@ -61,6 +61,9 @@ impl MapPlayDialog {
         self.shown = true;
         self.help_shown = false;
     }
+    pub(super) fn set_pointer(&mut self, pointer: [f32; 2]) {
+        self.pointer = pointer;
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
         self.height = height;
@@ -298,7 +301,7 @@ impl MapPlayDialog {
     }
     pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<UiAction> {
         match event {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
+            UiInput::PointerMoved { x, y } => self.set_pointer([x, y]),
             UiInput::KeyEscape => {
                 if self.help_shown {
                     self.help_shown = false;

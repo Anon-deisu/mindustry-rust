@@ -1,0 +1,155 @@
+{
+  "task": "integrate_ready",
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_PASSED_PENDING_PARENT_ACCEPTANCE",
+  "snapshot": "ONE166a",
+  "baseline": "ONE165a",
+  "source_manifest": "ONE166a-final.json",
+  "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+  "files": [
+    {
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "base_sha256": "6e93a1634f2a82f6e887068827e510edd34bc06efa66002253a8953d95734093",
+      "overlay_sha256": "16800f6a57494b5bfc208d817a8d2cfb490dc4117ac8f46f92286125629e47e1"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/custom_game_dialog.rs",
+      "base_sha256": "91bc448c41bf071132d31f2d944a83283bae1cdc1941b781961e17d5c7767bbe",
+      "overlay_sha256": "db24351e086f01b93d0b92bdb627c243746c2bbb587d8dec760039d562647cbd"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs",
+      "base_sha256": "7498d9c50d030b2062c84ea0b80108c88ae75a95696250e67863fb2c324ef821",
+      "overlay_sha256": "3b7f9f8173dfe33623daedef14a6b4996ab421dd9215ffb9f60818b5f1a15d96"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/map_list_dialog.rs",
+      "base_sha256": "a68b611689a5f1102fef697afc9ff832fbc133604ec5258804d0e8f92dd72c4b",
+      "overlay_sha256": "b2e4d9656931f410065dd147fb9e8e3bb95b1d542f0573f841eaf2599bb6cb8f"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/map_play_dialog.rs",
+      "base_sha256": "9934d027cdf35d5e142c637a1dd3b201094b2b919150adf46ba4e4fc922d30c2",
+      "overlay_sha256": "4fb06e2965f14e389a741fbcbc06cbbe5995c4691455752042af791bfb84d7a7"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+      "base_sha256": "010d534621dd02b5175e3d0c6c961a2d6b31bfc8941d999174d9add5adf9ff85",
+      "overlay_sha256": "175f169545c9e952093c3438c4bb5dbe019a44783c86905dcfdd00ef347e1d0a"
+    },
+    {
+      "path": "crates/mindustry/src/ui/mod.rs",
+      "base_sha256": "cbd3f58e6fcd2af98f7122d8f92bfe3f2a3672b0a97b3928f9da66e52fe26cbc",
+      "overlay_sha256": "25609c5f89e5d161b1a7d6d6d547f20ee3d5c20dd520dbb5ccb136efd6a7c4df"
+    }
+  ],
+  "patch": {
+    "path": "changes166.patch",
+    "sha256": "5d31cd050d20ad5bc224481d6350fb7d5ae13ccc87d14a283bf6f4604de6e486"
+  },
+  "selected": [
+    {
+      "package": "map_browser165",
+      "manifest_sha256": "4c15e89146db59a07cb97039cef114530070c3df988adc7e90c79d8d54eb0a19",
+      "patch_sha256": "1e385e1fa2f5419be62cada5ac5e324fd80243cfbfd18cffb4bcb6bc9f952317",
+      "handoff_sha256": "5732d8d5081011a7823d408fdfb0683a8e9515ca0b413360249ddce66de6fe90",
+      "source_manifest_sha256": "73b080ec42e71e844f33e5847134bdaf0d87ec3061e194ec0a534a5cdcc344eb",
+      "paths": [
+        "crates/desktop/src/native_ui_scene.rs",
+        "crates/mindustry/src/ui/dialogs/custom_game_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/map_list_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/map_play_dialog.rs"
+      ]
+    },
+    {
+      "package": "sector_warning166",
+      "manifest_sha256": "324ce0d8127ea7e09d8401f56812755674ed38ea31cca348a4392b84a96add29",
+      "patch_sha256": "48b28bf5c7fdaba6fa19427bae71caea5e0312e29e2cad6f3a6d734970e57968",
+      "handoff_sha256": "301c3dd7d49810b8cae56ff9e80dc83d9a517adf79d8c1302a4774f468746858",
+      "source_manifest_sha256": "12c143164b93c0bef143b059d8e42e5adb5c63dd048fbaabadf852ed4eabbace",
+      "paths": [
+        "crates/desktop/src/native_ui_scene.rs",
+        "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+        "crates/mindustry/src/ui/mod.rs"
+      ]
+    }
+  ],
+  "compile_changes": [],
+  "compilation": {
+    "check": {
+      "evidence": "166-check-20261212T210039-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "check",
+        "--workspace",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE166a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": []
+    },
+    "desktop": {
+      "evidence": "166-desktop-20261212T210114-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-desktop",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE166a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin166\\mindustry-desktop.exe",
+          "sha256": "3d5617e2e950d3638ce36bec2da820434dbe04e3993f36760b0dcd11cdda8702"
+        }
+      ]
+    },
+    "server": {
+      "evidence": "166-server-20261212T210449-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-server",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE166a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin166\\mindustry-server.exe",
+          "sha256": "e2ae81e413161a8e0b24e2186abecc1be17cab24c9efecee54414ebd423925e1"
+        }
+      ]
+    }
+  },
+  "prior_source_unchanged": true,
+  "donor_manifests_patches_unchanged": true,
+  "patch_replay_verified": true,
+  "root_source_drift": [],
+  "freeze_sha256": "8e2c07ad1db4523250c55bafed4449c72779fd3ae771ac5de7d3edf6fafb1cd3",
+  "no_default_repeated": false,
+  "excluded": {},
+  "preserved": {
+    "pointer_sync": true,
+    "shared_layout_and_draw_metrics": true,
+    "resource_rows_unchanged": true,
+    "font_source_unchanged": true,
+    "prior_source_verified": true
+  },
+  "tests_run": false,
+  "gui_run": false,
+  "native_target_builds": false,
+  "release_authorized": false
+}

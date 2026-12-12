@@ -367,14 +367,17 @@ impl SchematicTags {
                                 .into(),
                         );
                     }
+                    // SchematicsDialog.showAllTags binds the click to the count label.
+                    let count = bundle.format("schematic.tagged", &[&count.to_string()]);
+                    let line = metrics.line_height(FontKind::Default, s);
                     add(
-                        Bounds::new(x + 46.0 * s, y + 4.0 * s, card_width - 94.0 * s, 80.0 * s),
-                        Hit::Filter(tag.clone()),
-                        format!(
-                            "{}\n{}",
-                            tag,
-                            bundle.format("schematic.tagged", &[&count.to_string()])
+                        Bounds::new(
+                            x + 46.0 * s, y + 29.0 * s - line / 2.0,
+                            metrics.width(&count, FontKind::Default, s).min(card_width - 94.0 * s),
+                            line,
                         ),
+                        Hit::Filter(tag.clone()),
+                        count,
                         None,
                         true,
                         String::new(),
@@ -724,12 +727,12 @@ impl SchematicTags {
                         control.bounds.y + control.bounds.height / 2.0,
                     ],
                 );
-            } else if matches!(control.hit, Hit::Filter(_)) {
-                let (tag, count) = control.label.split_once('\n').unwrap();
+            } else if let Hit::Filter(tag) = &control.hit {
+                let count_y = control.bounds.y + control.bounds.height / 2.0;
                 list.color = WHITE;
                 list.text(
-                    tag,
-                    [control.bounds.x, control.bounds.y + 55.0 * ui.scale],
+                    tag.as_str(),
+                    [control.bounds.x, count_y + 30.0 * ui.scale],
                     ui.scale,
                     0.0,
                     align::LEFT,
@@ -741,8 +744,8 @@ impl SchematicTags {
                     Color::LIGHT_GRAY
                 };
                 list.text(
-                    count,
-                    [control.bounds.x, control.bounds.y + 25.0 * ui.scale],
+                    control.label.as_str(),
+                    [control.bounds.x, count_y],
                     ui.scale,
                     0.0,
                     align::LEFT,

@@ -787,7 +787,7 @@ impl super::Application {
                             Ok(()) => true,
                             Err(error) => {
                                 eprintln!("{error}");
-                                self.ui.show_error_message(error.to_string());
+                                self.show_native_ui_error(error.as_ref());
                                 false
                             }
                         }

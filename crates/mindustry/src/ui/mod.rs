@@ -389,6 +389,7 @@ impl Ui {
     pub fn prepare(&mut self, metrics: &impl element::TextMetrics) {
         self.console.set_margin_bottom(self.menu.platform.margin_bottom);
         self.console.prepare(metrics);
+        self.error_message.prepare(metrics);
         self.logic_dialog.prepare(metrics);
         self.chat.prepare(metrics);
     }
@@ -760,6 +761,8 @@ impl Ui {
         presets: &crate::content::SectorPresets,
         tree: &crate::content::tech_tree::TechTree,
         saves: &crate::game::Saves,
+        metrics: &impl element::TextMetrics,
+        content_icons: &dyn fonts::ContentIconSource,
     ) -> Vec<UiAction> {
         if let Some(actions) = self.input_overlay(&event) {
             return actions;
@@ -794,7 +797,7 @@ impl Ui {
                 .collect();
         }
         self.planet_dialog
-            .input(event, &view, saves)
+            .input(event, &view, saves, metrics, content_icons)
             .map(UiAction::PlanetCommand)
             .into_iter()
             .collect()
@@ -808,6 +811,7 @@ impl Ui {
         tree: &crate::content::tech_tree::TechTree,
         saves: &crate::game::Saves,
         metrics: &impl element::TextMetrics,
+        content_icons: &dyn fonts::ContentIconSource,
         atlas: &impl crate::ui::menu_builder::MenuAssetSource,
     ) {
         let view = dialogs::research_dialog::CampaignView {
@@ -819,7 +823,9 @@ impl Ui {
         };
         list.z = crate::graphics::Layer::MAX + 1.0;
         if self.planet_dialog.shown {
-            self.planet_dialog.draw(list, &view, saves, &self.styles, atlas);
+            self.planet_dialog.draw(
+                list, &view, saves, &self.styles, metrics, content_icons, atlas,
+            );
         }
         if self.research_dialog.shown {
             self.research_dialog
@@ -1810,12 +1816,14 @@ impl Ui {
         );
     }
     pub fn show_error_message(&mut self, text: impl Into<String>) {
-        self.error_message.info = false;
-        self.error_message.text = Some(text.into());
+        self.error_message.show(text.into(), false);
+    }
+    pub fn show_exception(&mut self, text: &str, error: &(dyn std::error::Error + 'static)) {
+        self.loading.hide();
+        self.error_message.show_exception(self.bundle.resolve(text), error);
     }
     pub fn show_info(&mut self, text: impl Into<String>) {
-        self.error_message.info = true;
-        self.error_message.text = Some(text.into());
+        self.error_message.show(text.into(), true);
     }
     pub fn show_info_fade(&mut self, text: impl Into<String>) {
         self.info_fades
@@ -2195,7 +2203,9 @@ impl Ui {
         list.z = crate::graphics::Layer::MAX + 1.0;
         self.loading
             .draw(list, &self.bundle, &self.styles, atlas, metrics);
+        self.error_message.prepare(metrics);
         self.error_message.draw(list, &self.bundle, &self.styles);
+        self.error_message.draw_details(list, &self.styles, metrics);
         for info in &self.info_fades {
             info.draw(list, &self.bundle, self.viewport, self.scale);
         }

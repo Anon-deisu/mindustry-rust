@@ -25,6 +25,21 @@ pub enum MapAssetsFileRequest {
     ImportZip { images_only: bool },
     ExportZip { images_only: bool },
 }
+#[derive(Debug)]
+struct PatchImportError {
+    title: String,
+    cause: Box<dyn Error>,
+}
+impl std::fmt::Display for PatchImportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}\n[lightgray]({})", self.title, self.cause)
+    }
+}
+impl Error for PatchImportError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self.cause.as_ref())
+    }
+}
 struct NativeImageImportCodec;
 impl ImageImportCodec for NativeImageImportCodec {
     fn decode(&mut self, bytes: &[u8]) -> io::Result<RgbaImage> {
@@ -277,17 +292,24 @@ impl super::Application {
         }
         Ok(())
     }
-    fn patch_import_error(&self, error: impl Error) -> io::Error {
-        io::Error::other(format!(
-            "{}\n[lightgray]({error})",
-            self.ui.bundle.resolve("@patch.importerror")
-        ))
+    fn patch_import_error(&self, error: impl Error + 'static) -> PatchImportError {
+        PatchImportError {
+            title: self.ui.bundle.resolve("@patch.importerror").to_owned(),
+            cause: Box::new(error),
+        }
+    }
+    pub(super) fn show_native_ui_error(&mut self, error: &(dyn Error + 'static)) {
+        if let Some(patch) = error.downcast_ref::<PatchImportError>() {
+            self.ui.show_exception(&patch.title, patch.cause.as_ref());
+        } else {
+            self.ui.show_error_message(error.to_string());
+        }
     }
     fn import_editor_asset_text(
         &mut self,
         request: MapAssetImport,
         text: String,
-    ) -> io::Result<()> {
+    ) -> Result<(), Box<dyn Error>> {
         match request.kind {
             DataAssetType::Patch => {
                 let patch = AssetRef::new(Asset::Patch(
@@ -324,7 +346,7 @@ impl super::Application {
                         }
                         data.assets.extend(patches);
                         data.rebuild_ordered_assets();
-                        return Err(self.patch_import_error(error));
+                        return Err(self.patch_import_error(error).into());
                     }
                 }
             }
@@ -358,7 +380,8 @@ impl super::Application {
             }
             _ => unreachable!("only text assets expose clipboard replacement"),
         }
-        self.editor_assets_changed()
+        self.editor_assets_changed()?;
+        Ok(())
     }
     fn remove_editor_asset(&mut self, key: MapAssetKey) -> io::Result<()> {
         if key.kind == DataAssetType::Patch {

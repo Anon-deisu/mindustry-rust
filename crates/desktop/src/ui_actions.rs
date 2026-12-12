@@ -818,7 +818,7 @@ impl super::Application {
                 }
                 self.ui.show_info_fade("@schematic.saved");
                 let index = self.schematics.all().iter().position(|entry| Rc::ptr_eq(entry, &schematic)).unwrap();
-                self.ui.schematics.imported(index);
+                self.ui.schematics.capture_saved(index);
                 // InputHandler.showSchematicSave fires after add and showInfo. Every
                 // listener receives the same object retained by input and the library.
                 self.fire_native_ui_event(&mut mindustry::game::event_type::SchematicCreateEvent::new(schematic))?;
@@ -850,7 +850,7 @@ impl super::Application {
                 }
                 self.ui.show_info_fade("@schematic.saved");
                 let index = self.schematics.all().iter().position(|entry| Rc::ptr_eq(entry, &target)).unwrap();
-                self.ui.schematics.imported(index);
+                self.ui.schematics.capture_saved(index);
                 return Ok(());
             }
             SchematicCommand::Use(index) => {
@@ -934,6 +934,10 @@ impl super::Application {
                     value.tags.insert("description".into(), description.clone());
                 }
                 self.save_schematic_changes(&schematic);
+                let index = self.schematics.all().iter()
+                    .position(|entry| Rc::ptr_eq(entry, &schematic)).unwrap();
+                self.ui.schematics.metadata_saved(index);
+                return Ok(());
             }
             SchematicCommand::Delete(index) => {
                 let schematic = Rc::clone(&self.schematics.all()[*index]);
