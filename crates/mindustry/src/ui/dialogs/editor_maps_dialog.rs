@@ -19,6 +19,13 @@ use crate::{
     },
 };
 
+/// The original nullable import-success callback, retained per confirmation.
+/// Commands carry its intent across the UI/host boundary without capturing a host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorMapImportSuccess {
+    ShowMap,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditorMapsCommand {
     NewMap(String),
@@ -26,7 +33,11 @@ pub enum EditorMapsCommand {
     Open(PathBuf),
     Delete(MapRef),
     ViewWorkshop(PathBuf),
-    ConfirmImport { source: PathBuf, conflict: MapRef },
+    ConfirmImport {
+        source: PathBuf,
+        conflict: MapRef,
+        success: Option<EditorMapImportSuccess>,
+    },
     TextField(TextFieldCommand),
 }
 
@@ -36,6 +47,7 @@ enum Confirmation {
         source: PathBuf,
         conflict: Map,
         imported_name: String,
+        success: Option<EditorMapImportSuccess>,
     },
 }
 
@@ -82,6 +94,13 @@ impl EditorMapsDialog {
         self.name = None;
         self.confirmations.clear();
     }
+    /// EditorMapsDialog.showMap: open information for the imported/listed Map,
+    /// retaining its identity rather than importing or looking it up by name.
+    pub fn show_map(&mut self, map: Map) {
+        self.selected = Some(map);
+        self.description_scroll = 0.0;
+        self.frame.pressed = None;
+    }
     /// The host closes map information after scheduling beginEditMap, or after removeMap succeeds.
     pub fn close_map_info(&mut self) {
         self.selected = None;
@@ -93,11 +112,18 @@ impl EditorMapsDialog {
         self.name = None;
         self.frame.pressed = None;
     }
-    pub fn show_import_conflict(&mut self, source: PathBuf, conflict: Map, imported_name: String) {
+    pub fn show_import_conflict(
+        &mut self,
+        source: PathBuf,
+        conflict: Map,
+        imported_name: String,
+        success: Option<EditorMapImportSuccess>,
+    ) {
         self.confirmations.push(Confirmation::Import {
             source,
             conflict,
             imported_name,
+            success,
         });
         self.frame.pressed = None;
     }
@@ -253,10 +279,11 @@ impl EditorMapsDialog {
         match self.confirmations.pop().unwrap() {
             Confirmation::Delete(map) => vec![EditorMapsCommand::Delete(map.reference())],
             Confirmation::Import {
-                source, conflict, ..
+                source, conflict, success, ..
             } => vec![EditorMapsCommand::ConfirmImport {
                 source,
                 conflict: conflict.reference(),
+                success,
             }],
         }
     }
@@ -418,9 +445,7 @@ impl EditorMapsDialog {
             _ => {}
         }
         if let Some(index) = self.list.input(event) {
-            self.selected = Some(self.list.maps[index].clone());
-            self.description_scroll = 0.0;
-            self.frame.pressed = None;
+            self.show_map(self.list.maps[index].clone());
         }
         Ok(Vec::new())
     }

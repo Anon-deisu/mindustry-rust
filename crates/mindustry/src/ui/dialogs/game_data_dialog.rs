@@ -85,6 +85,12 @@ impl Default for GameDataDialog {
 }
 
 impl GameDataDialog {
+    /// SettingsMenuDialog's data, planet-data and planet-selection BaseDialogs.
+    pub(crate) fn base_dialog_visibility(&self) -> [bool; 3] {
+        [self.shown, self.shown && self.page != Page::Data,
+            self.shown && self.page == Page::PlanetSelection]
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

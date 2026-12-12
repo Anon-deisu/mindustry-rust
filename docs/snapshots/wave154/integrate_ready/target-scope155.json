@@ -1,0 +1,14 @@
+{
+  "installed_targets": [
+    "x86_64-pc-windows-msvc"
+  ],
+  "host_no_default_features": "passed; 155-no-default-20261210T122444-evidence.json",
+  "native_target_builds": false,
+  "android_sdk_env": {
+    "ANDROID_HOME": null,
+    "ANDROID_SDK_ROOT": null,
+    "ANDROID_NDK_HOME": null
+  },
+  "apple_sdk": "Windows host; no Apple SDK/device compilation performed",
+  "installation_performed": false
+}

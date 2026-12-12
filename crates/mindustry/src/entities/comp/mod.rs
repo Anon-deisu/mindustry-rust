@@ -11,6 +11,7 @@ pub mod owner_comp;
 pub mod physics_comp;
 pub mod rot_comp;
 pub mod shield_comp;
+pub mod segment_comp;
 pub mod timed_comp;
 pub mod timer_comp;
 pub mod target_dummy_comp;

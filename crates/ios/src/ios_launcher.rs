@@ -12,6 +12,7 @@ pub enum DeviceIdiom {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InterfaceOrientation {
+    Unknown,
     Portrait,
     PortraitUpsideDown,
     LandscapeLeft,
@@ -81,6 +82,7 @@ pub trait IosHost {
     ) -> io::Result<()>;
     fn dismiss_document_browser(&mut self) -> io::Result<()>;
     fn begin_security_scoped_access(&mut self, url: &DocumentUrl) -> io::Result<()>;
+    /// Returns the persistent Documents copy made INSIDE the coordinator accessor.
     fn coordinate_read_for_uploading(&mut self, url: &DocumentUrl) -> io::Result<PathBuf>;
     fn end_security_scoped_access(&mut self, url: &DocumentUrl) -> io::Result<()>;
     fn choose_result(&mut self, params: &FileChooserParams, files: &[PathBuf]) -> io::Result<()>;
@@ -94,7 +96,6 @@ pub trait IosHost {
     fn attempt_rotation_to_device_orientation(&mut self) -> io::Result<()>;
     fn status_bar_orientation(&self) -> InterfaceOrientation;
     fn show_landscape_overlay(&mut self, visible: bool, message: &str) -> io::Result<()>;
-    fn enter_interpreted_script_context(&mut self, optimization_level: i32) -> io::Result<()>;
     fn install_crash_logging(&mut self) -> io::Result<()>;
 }
 enum Posted {
@@ -202,9 +203,8 @@ impl<H: IosHost> IosLauncher<H> {
             .host
             .temporary_directory()
             .join(format!("{name}.{}", params.extensions[0]));
-        self.host
-            .choose_result(&params, std::slice::from_ref(&result))?;
-        self.share_file(&result)
+        // PendingFileDialog.complete(true) shares only after the actual writer.
+        self.host.choose_result(&params, std::slice::from_ref(&result))
     }
     pub fn did_pick_documents_at_urls(&mut self, urls: &[DocumentUrl]) -> io::Result<()> {
         if urls.is_empty() {
@@ -213,21 +213,11 @@ impl<H: IosHost> IosLauncher<H> {
         let mut files = Vec::new();
         for url in urls {
             self.host.begin_security_scoped_access(url)?;
-            let result = self
-                .host
-                .coordinate_read_for_uploading(url)
-                .and_then(|source| {
-                    let destination = self
-                        .host
-                        .documents_directory()
-                        .join(source.file_name().unwrap());
-                    fs::copy(source, &destination)?;
-                    Ok(destination)
-                });
+            let result = self.host.coordinate_read_for_uploading(url);
             self.host.end_security_scoped_access(url)?;
             files.push(result?);
-            self.host.dismiss_document_browser()?;
         }
+        self.host.dismiss_document_browser()?;
         let params = self
             .chooser
             .take()
@@ -236,7 +226,12 @@ impl<H: IosHost> IosLauncher<H> {
         Ok(())
     }
     pub fn cancel_document_browser(&mut self) -> io::Result<()> {
-        self.host.dismiss_document_browser()
+        let params = self.chooser.take().unwrap();
+        if params.open { self.host.dismiss_document_browser()?; }
+        Ok(())
+    }
+    pub fn chooser_failed(&mut self) -> io::Result<()> {
+        self.cancel_document_browser()
     }
     pub fn share_file(&mut self, file: &Path) -> io::Result<()> {
         let anchor = if self.host.device_idiom() == DeviceIdiom::Pad {
@@ -273,12 +268,9 @@ impl<H: IosHost> IosLauncher<H> {
             .host
             .documents_directory()
             .join(&url.last_path_component);
-        fs::copy(&url.path, &file)?;
+        if url.path != file { fs::copy(&url.path, &file)?; }
         self.posted.push_back(Posted::Import(file));
         // IOSLauncher.openURL returns false even after scheduling the import.
         Ok(false)
-    }
-    pub fn get_script_context(&mut self) -> io::Result<()> {
-        self.host.enter_interpreted_script_context(-1)
     }
 }

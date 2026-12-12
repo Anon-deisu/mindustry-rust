@@ -303,7 +303,8 @@ pub enum TurretSpecialState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurretTargetId {
     Entity(WeaponTargetRef),
-    Fire(EntityId),
+    // LiquidTurret keeps the pooled Fire allocation through removal and reset.
+    Fire(crate::entities::entity_pool::EntityHandle),
 }
 #[derive(Clone, Debug)]
 pub enum TurretEvent {

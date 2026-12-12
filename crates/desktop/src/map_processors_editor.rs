@@ -171,7 +171,7 @@ impl super::Application {
                 self.ui.config.show_config_ref(&self.logic.world, &reference, &unlock, &config_context);
                 let build = self.logic.world.resolve_building_ref(&self.logic.units, &reference, None);
                 let position = mindustry::arc::math::Vec2::new(build.x, build.y);
-                if let Some(position) = self.desktop_input.pan_camera(position, self.native_launch.renderer.is_cutscene()) {
+                if let Some(position) = self.input_controller.pan_camera(position, self.native_launch.renderer.is_cutscene()) {
                     self.camera.x = position.x;
                     self.camera.y = position.y;
                 }
@@ -190,7 +190,7 @@ impl super::Application {
         };
         let native = self.native.as_ref().unwrap();
         let size = native.surface.inner_size();
-        self.ui_actions.map_processors.resize(size.width, size.height, native.surface.scale_factor() as f32 * self.ui_scale);
+        self.ui_actions.map_processors.resize(size.width, size.height, self.ui_scale);
         self.ui_actions.map_processors.icon_select.input(event, &context, native.renderer.content_icons());
         let selected = self.ui_actions.map_processors.selected_icon.borrow_mut().take();
         if let Some((reference, icon)) = selected {

@@ -1,0 +1,37 @@
+{
+  "snapshot": "ONE155a",
+  "status": "PASS_SCOPED_OFFICIAL_JAVA160_ADMISSION",
+  "accepted_utc": "2026-12-12T08:33:02.021423+00:00",
+  "desktop_sha256": "0368427dcfb7f3c23bfe875fbccef50655d7dbfdac904374257983e372fd56a5",
+  "source_manifest_sha256": "92e79428d9e8d88ed4f371484f060fdf6e1174c7e75cd9337c667a087294988a",
+  "server_jar_sha256": "c3e5f934f237d2383febe4ad4ea05d895aabe45a75e1181d0b4363c94f1c41d9",
+  "evidence": {
+    "target\\verification\\wave154\\network155\\runtime\\run.json": "6e50ee83c213e8e9ab99d0b281797906d1e01e7577804c37f51fbfbfc324c7ba",
+    "target\\verification\\wave154\\network155\\runtime\\observations.json": "2dc0a48c7f70e635477ddcc8d196ac2a1989291cb87d6b1ecc1e34dd21a7116e",
+    "target\\verification\\wave154\\network155\\runtime\\client-stderr.log": "5f46b451a9a9e72d00cb182527d3fcbfd16e5cbb9eb74825c12fa1f830cd5192",
+    "target\\verification\\wave154\\network155\\runtime\\server-stdout.log": "5482fc04019130c499640e9dee8a3d8451dfc3eb13074490226f6ac9d9114c05",
+    "target\\verification\\wave154\\network155\\runtime\\server-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "target\\verification\\wave154\\network155\\runtime\\remote-card.png": "0aab695b7ce44d1f9be8154d371cd210e5ce43fdab536feb72c8ad9b372e52de",
+    "target\\verification\\wave154\\network155\\runtime\\join-early.png": "e621b8ea491249e62ca13aa4e73e5e8d75c530856bbab99ed060ee4fe0275aa8",
+    "target\\verification\\wave154\\network155\\runtime\\join-world.png": "4da232a8686601deef93b6fda59f2923d234a753a2090d7a847f85a8fc262df4"
+  },
+  "root_visual_observation": "Join page, loopback Maze server card, actual world, core, player, 200 copper and building HUD at early and later captures.",
+  "paired_server_observation": "Official Java build 160 reported one local player on Maze while client still running, then no player after ordinary client exit.",
+  "client_frames": 560,
+  "playing_frames": [
+    220,
+    500,
+    540
+  ],
+  "core": [
+    111,
+    84
+  ],
+  "player_entity_id": 212,
+  "client_exit_code": 0,
+  "java_exit_code": 0,
+  "launch_count": 1,
+  "scope_limits": [
+    "One localhost server and one Rust client. Public servers, reconnects, multiple players and long-session synchronization remain unverified."
+  ]
+}

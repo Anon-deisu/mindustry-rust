@@ -192,23 +192,29 @@ pub fn generate_preview(
     let air = world.block_ref(crate::content::Blocks::AIR);
     let mut cached = crate::world::Tile::with_blocks(0, 0, air.clone(), air.clone(), air.clone());
     let mut team = crate::game::team::DERELICT;
-    for (index, tile) in stored.tiles.array.iter().enumerate() {
+    let set_block = |cached: &mut crate::world::Tile, block, team,
+                     floors: &mut RgbaImage, walls: &mut RgbaImage| {
+        cached.block = block;
+        let x = cached.x as i32;
+        let y = floors.height as i32 - 1 - cached.y as i32;
+        let color = map_color_for(world, &cached.block, &air, &air, team);
+        if color != 255 {
+            preview_set(walls, x, y, color);
+            preview_set(
+                floors, x, y + 1,
+                crate::arc::graphics::Color::new(0.0, 0.0, 0.0, 0.5).rgba(),
+            );
+        }
+    };
+    let mut index = 0;
+    while index < stored.tiles.array.len() {
+        let tile = &stored.tiles.array[index];
         cached.set_coordinates(tile.x as i32, tile.y as i32);
         let block = resolve_block(&header, registry, tile.block);
         let x = tile.x as i32;
         let y = floors.height as i32 - 1 - tile.y as i32;
         if !stored.linked_building_tiles.contains(&index) {
-            cached.block = world.block_ref(block);
-            let color = map_color_for(world, &cached.block, &air, &air, team);
-            if color != 255 {
-                preview_set(&mut walls, x, y, color);
-                preview_set(
-                    &mut floors,
-                    x,
-                    y + 1,
-                    crate::arc::graphics::Color::new(0.0, 0.0, 0.0, 0.5).rgba(),
-                );
-            }
+            set_block(&mut cached, world.block_ref(block), team, &mut floors, &mut walls);
         }
         if stored.data_tiles.contains(&index) {
             cached.data = tile.data;
@@ -256,6 +262,18 @@ pub fn generate_preview(
                 }
             }
         }
+        if let Some(data) = tile.legacy_data {
+            set_block(&mut cached, world.block_ref(block), team, &mut floors, &mut walls);
+            cached.data = data;
+        }
+        let end = index + tile.block_run as usize + 1;
+        if document.version > 3 || block != crate::content::Blocks::AIR {
+            for next in &stored.tiles.array[index + 1..end] {
+                cached.set_coordinates(next.x as i32, next.y as i32);
+                set_block(&mut cached, world.block_ref(block), team, &mut floors, &mut walls);
+            }
+        }
+        index = end;
     }
     floors.draw(&walls, 0, 0, true);
     Ok(floors)
@@ -647,32 +665,35 @@ pub fn install_stored_map(
                 resolve_block(&header, registry, tile.overlay),
             );
         }
-        for (index, tile) in stored.tiles.iter().enumerate() {
-            let block = resolve_block(&header, registry, tile.block);
+        let mut index = 0;
+        while index < stored.tiles.array.len() {
+            let tile = &stored.tiles.array[index];
+            let block = world.block_ref(resolve_block(&header, registry, tile.block));
+            let original_tile = world.tiles.geti(index).object_ref();
             let building_id = if stored.linked_building_tiles.contains(&index) {
                 None
             } else {
                 // LegacySaveVersion skips placement on occupied proxies, not their saved read.
-                let live = world.tiles.geti(index);
+                let live = world.resolve_tile(&original_tile);
                 let occupied = version <= 3 && live.build_id().is_some_and(|id| {
                     let building = &world.buildings[&id];
                     building.tile_ref() != &live.object_ref()
-                        && (block == 0 || building.block == world.block_ref(block))
+                        && (block == world.block_ref(0) || building.block == block)
                 });
                 if !occupied {
-                    world.set_block(
-                        tile.x as i32,
-                        tile.y as i32,
-                        block,
+                    world.set_block_on_tile(
+                        &original_tile,
+                        block.clone(),
                         0,
                         0,
                         combat,
                         access,
                         frame,
+                        None,
                     )?;
                     // created() and its synchronous listeners can replace tile.build.
                     // SaveVersion reads the tile's object after setBlock, not its return value.
-                    if let Some(id) = world.tiles.geti(index).build_id() {
+                    if let Some(id) = world.resolve_tile(&original_tile).build_id() {
                         if let Some(context) = entities.as_mut() {
                             context
                                 .read_buildings
@@ -681,11 +702,11 @@ pub fn install_stored_map(
                         world.buildings.get_mut(&id).unwrap().enabled = true;
                     }
                 }
-                world.tiles.geti(index).build_id()
+                world.resolve_tile(&original_tile).build_id()
             };
             // Restore each tile after setBlock and before readAll, including multiblock proxies.
             if stored.data_tiles.contains(&index) {
-                let live = world.tiles.geti_mut(index);
+                let live = world.resolve_tile_mut(&original_tile);
                 live.data = tile.data;
                 live.floor_data = tile.floor_data;
                 live.overlay_data = tile.overlay_data;
@@ -716,13 +737,33 @@ pub fn install_stored_map(
                         io::ErrorKind::Unsupported,
                         format!(
                             "block '{}' revision {} has {} unread state bytes",
-                            world.blocks[block as usize].name,
+                            world.resolve_block(&block).name,
                             saved.revision,
                             saved.data.len() - input.position() as usize
                         ),
                     ));
                 }
             }
+            if let Some(data) = tile.legacy_data {
+                // ShortChunkSaveVersion performs this second placement after the
+                // seven-byte assignment, without registering its new building.
+                world.set_block_on_tile(
+                    &original_tile, block.clone(), 0, 0, combat, access, frame, None,
+                )?;
+                world.resolve_tile_mut(&original_tile).data = data;
+            }
+            // Run tails only place blocks: no enabled assignment or allBuildings entry.
+            // LegacySaveVersion skips air tails, but still processes the run head.
+            let end = index + tile.block_run as usize + 1;
+            if version > 3 || block != world.block_ref(0) {
+                for next in index + 1..end {
+                    let target = world.tiles.geti(next).object_ref();
+                    world.set_block_on_tile(
+                        &target, block.clone(), 0, 0, combat, access, frame, None,
+                    )?;
+                }
+            }
+            index = end;
         }
         if entities.is_none() {
             let mut processors = std::mem::take(&mut world.processors);

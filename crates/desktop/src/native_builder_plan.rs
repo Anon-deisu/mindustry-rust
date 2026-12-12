@@ -16,6 +16,101 @@ use mindustry::{
 };
 use std::error::Error;
 
+/// OverlayRenderer.drawBottom invokes InputHandler.drawBuildPlans before the
+/// selected controller's temporary plans. Both controllers use these same
+/// canonical queue members and return their GPU textures to the frame owner.
+pub fn draw_player_plans(
+    logic: &Logic,
+    input: &InputHandler,
+    player_id: EntityId,
+    renderer: &mut Renderer,
+    options: PlanRenderOptions,
+    view: mindustry::graphics::Viewport,
+    draw: &mut DrawList,
+) -> Result<Vec<String>, Box<dyn Error>> {
+    let world = &logic.world;
+    let units = &logic.units;
+    let player = logic.players.player(player_id);
+    if player.dead(world, units) || !player.is_builder(world, units) {
+        return Ok(Vec::new());
+    }
+    let visibility = logic.build_visibility();
+    let environment = BuildEnvironment {
+        state: &logic.state,
+        fog: &logic.fog,
+        visibility: &visibility,
+        advanced_launch_pad_unlocked: logic.advanced_launch_pad_unlocked(),
+        sun_id: mindustry::content::Planets::SUN,
+    };
+    let context = environment.context(world, units);
+    let unit = player.unit(world, units).unwrap();
+    let definition = units.resolve_unit_type(unit.type_ref());
+    let player_plans = &unit.plans;
+    let viewport = mindustry::arc::math::geom::Rect::new(
+        view.x - view.width / 2.0, view.y - view.height / 2.0, view.width, view.height,
+    );
+    let queued: Vec<_> = player_plans.iter().enumerate().map(|(index, reference)| {
+        let mut plan = reference.borrow_mut();
+        let visible = plan.progress <= 0.01
+            && !(index == 0 && plan.initialized && (unit.within(
+                plan.x as f32 * mindustry::world::TILE_SIZE,
+                plan.y as f32 * mindustry::world::TILE_SIZE,
+                definition.build_range,
+            ) || logic.state.is_editor()));
+        if visible && plan.bounds(world).overlaps(viewport) { plan.anim_scale = 1.0; }
+        visible
+    }).collect();
+    let all_guards: Vec<_> = player_plans.iter()
+        .chain(input.line_plans.iter()).chain(input.select_plans.iter())
+        .map(|plan| plan.borrow()).collect();
+    let all_plans: Vec<_> = all_guards.iter().map(|plan| &**plan).collect();
+    let mut plans = PlanRenderer::new(world, renderer, options, "player-plan");
+    draw.z = Layer::PLANS;
+
+    // OverlayRenderer draws the local player's not-yet-started queue before
+    // DesktopInput's temporary plans. Active construction retains its own pass.
+    for (reference, visible) in player_plans.iter().zip(&queued) {
+        if !visible { continue; }
+        let plan = reference.borrow();
+        if !plan.bounds(world).overlaps(viewport) { continue; }
+        if plan.breaking {
+            if let Some(tile) = plan.tile(world) {
+                let block = world.resolve_block(&tile.block);
+                Drawf::selected(draw, plan.x, plan.y, block.size, block.offset,
+                    Pal::REMOVE, &renderer.region("block-select"));
+            }
+        } else {
+            let matches = plan.build(world)
+                .and_then(|building| world.construction.states.get(&building.id))
+                .is_some_and(|state| Some(&state.current) == plan.block.as_ref());
+            let valid = Build::valid_place(&context, plan.block.as_ref().unwrap(), player.team,
+                plan.x, plan.y, plan.rotation, true, true) || matches;
+            plans.draw_plan(&plan, &all_plans, valid, 1.0, logic.time.global_time, draw);
+        }
+    }
+    let render_config: Vec<_> = all_plans[..player_plans.len()].iter().copied()
+        .chain(all_plans[player_plans.len() + input.line_plans.len()..].iter().copied()).collect();
+    for (reference, visible) in player_plans.iter().zip(&queued) {
+        if !visible { continue; }
+        let plan = reference.borrow();
+        if plan.breaking { continue; }
+        draw.reset();
+        draw.mix = Color::WHITE;
+        draw.mix.a = 0.24 + Mathf::absin(logic.time.global_time, 6.0, 0.28);
+        plans.draw_plan_config_top(&plan, &render_config, draw);
+    }
+    draw.reset();
+
+    let images = std::mem::take(&mut plans.textures);
+    drop(plans);
+    let mut textures = Vec::with_capacity(images.len());
+    for image in images {
+        renderer.upload_logic_pixels(&image.region, &image.image)?;
+        textures.push(image.region);
+    }
+    Ok(textures)
+}
+
 /// DesktopInput.drawBottom: these plans have not necessarily entered a
 /// builder's queue. Keep them in the world plan layer, before camera projection.
 pub fn draw_placement_plans(
@@ -24,7 +119,6 @@ pub fn draw_placement_plans(
     player_id: EntityId,
     renderer: &mut Renderer,
     options: PlanRenderOptions,
-    view: mindustry::graphics::Viewport,
     draw: &mut DrawList,
 ) -> Result<Vec<String>, Box<dyn Error>> {
     use mindustry::{entities::units::BuildPlan, input::PlaceMode};
@@ -63,23 +157,7 @@ pub fn draw_placement_plans(
             reference.borrow_mut().cached_valid = valid;
         }
     }
-    let unit = player.unit(world, units).unwrap();
-    let definition = units.resolve_unit_type(unit.type_ref());
-    let player_plans = &unit.plans;
-    let viewport = mindustry::arc::math::geom::Rect::new(
-        view.x - view.width / 2.0, view.y - view.height / 2.0, view.width, view.height,
-    );
-    let queued: Vec<_> = player_plans.iter().enumerate().map(|(index, reference)| {
-        let mut plan = reference.borrow_mut();
-        let visible = player.is_builder(world, units) && plan.progress <= 0.01
-            && !(index == 0 && plan.initialized && (unit.within(
-                plan.x as f32 * mindustry::world::TILE_SIZE,
-                plan.y as f32 * mindustry::world::TILE_SIZE,
-                definition.build_range,
-            ) || logic.state.is_editor()));
-        if visible && plan.bounds(world).overlaps(viewport) { plan.anim_scale = 1.0; }
-        visible
-    }).collect();
+    let player_plans = &player.unit(world, units).unwrap().plans;
     let all_guards: Vec<_> = player_plans.iter()
         .chain(input.line_plans.iter()).chain(input.select_plans.iter())
         .map(|plan| plan.borrow()).collect();
@@ -89,40 +167,6 @@ pub fn draw_placement_plans(
     let selected_lines: Vec<_> = selected_guards.iter().map(|plan| &**plan).collect();
     let mut plans = PlanRenderer::new(world, renderer, options, "placement-plan");
     draw.z = Layer::PLANS;
-
-    // OverlayRenderer draws the local player's not-yet-started queue before
-    // DesktopInput's temporary plans. Active construction retains its own pass.
-    for (reference, visible) in player_plans.iter().zip(&queued) {
-        if !visible { continue; }
-        let plan = reference.borrow();
-        if !plan.bounds(world).overlaps(viewport) { continue; }
-        if plan.breaking {
-            if let Some(tile) = plan.tile(world) {
-                let block = world.resolve_block(&tile.block);
-                Drawf::selected(draw, plan.x, plan.y, block.size, block.offset,
-                    Pal::REMOVE, &renderer.region("block-select"));
-            }
-        } else {
-            let matches = plan.build(world)
-                .and_then(|building| world.construction.states.get(&building.id))
-                .is_some_and(|state| Some(&state.current) == plan.block.as_ref());
-            let valid = Build::valid_place(&context, plan.block.as_ref().unwrap(), player.team,
-                plan.x, plan.y, plan.rotation, true, true) || matches;
-            plans.draw_plan(&plan, &all_plans, valid, 1.0, logic.time.global_time, draw);
-        }
-    }
-    let render_config: Vec<_> = all_plans[..player_plans.len()].iter().copied()
-        .chain(all_plans[player_plans.len() + input.line_plans.len()..].iter().copied()).collect();
-    for (reference, visible) in player_plans.iter().zip(&queued) {
-        if !visible { continue; }
-        let plan = reference.borrow();
-        if plan.breaking { continue; }
-        draw.reset();
-        draw.mix = Color::WHITE;
-        draw.mix.a = 0.24 + Mathf::absin(logic.time.global_time, 6.0, 0.28);
-        plans.draw_plan_config_top(&plan, &render_config, draw);
-    }
-    draw.reset();
 
     // The plan being dragged is an existing queue member; ignore that exact
     // member, not all plans at the same position, in the overlap query.

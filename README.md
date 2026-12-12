@@ -1,4 +1,10 @@
-# Latest release: build 160 (Rust port), ONE154b
+# Latest release: build 160 (Rust port), ONE155a
+
+2015 exact compiled source files and matching desktop/server/bundled artifacts. [Accepted behavior and remaining scope](docs/SNAPSHOT155A.md).
+
+# Historical delivery records
+
+## Earlier release: build 160 (Rust port), ONE154b
 
 1980 exact compiled source files with matching root/server EXEs, bundled assets and source ZIP. [Accepted behavior, artifacts and remaining scope](docs/SNAPSHOT154B.md).
 

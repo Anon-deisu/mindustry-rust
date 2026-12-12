@@ -1,0 +1,656 @@
+{
+  "task": "integrate_ready",
+  "status": "CHECK_NO_DEFAULT_DESKTOP_SERVER_PASSED_PENDING_PARENT_ACCEPTANCE",
+  "snapshot": "ONE155a",
+  "baseline": "ONE154b",
+  "source_manifest": "ONE155a-final.json",
+  "source_manifest_sha256": "92e79428d9e8d88ed4f371484f060fdf6e1174c7e75cd9337c667a087294988a",
+  "files": [
+    {
+      "path": "Cargo.lock",
+      "base_sha256": "a7d9dd32c28857beb514baa1b49f750d7c7a1596dd15647eb0fa4282563fb374",
+      "overlay_sha256": "503118ce011609d26c757a3c57abb82ef969ca3e6239278104fe3d749f5992ac"
+    },
+    {
+      "path": "Cargo.toml",
+      "base_sha256": "bd67de80627b83660391609de3f613a74e4f78b7d24fd92f33bc7c571deb0d64",
+      "overlay_sha256": "fed543cc9350a8648b92cb0827542377b7362f4ec9695c0253580f3232f8ab4d"
+    },
+    {
+      "path": "crates/android/AndroidManifest.xml",
+      "base_sha256": null,
+      "overlay_sha256": "6bb70cb83ad268637dddf3875d46a101798eaa3b6c5319774ecccf259dd4cb19"
+    },
+    {
+      "path": "crates/android/Cargo.toml",
+      "base_sha256": "daec2723ecc71ae6f76ebae3af80111cb08d81541007a8b875e473e8984be5e9",
+      "overlay_sha256": "9dede6229a3527c0f66891054545a1a0e07c9318bc48c8300c81d0f521811c2c"
+    },
+    {
+      "path": "crates/android/build.gradle",
+      "base_sha256": null,
+      "overlay_sha256": "412cb899f698c8a2c10687a71fa32f8db7c90cc878f991010d6cd4eee8c84cd4"
+    },
+    {
+      "path": "crates/android/java/mindustry/rust/AndroidDex.java",
+      "base_sha256": null,
+      "overlay_sha256": "e60f5147f10740fc85d637d4a7f6bea749f6dbb4659a6a5da1c5d61a64c5044a"
+    },
+    {
+      "path": "crates/android/java/mindustry/rust/AndroidServices.java",
+      "base_sha256": null,
+      "overlay_sha256": "6e0bb43a6706065e60eb20db944c1513557ff9104c37d7ab0a76ec8b268b06e2"
+    },
+    {
+      "path": "crates/android/java/mindustry/rust/AndroidStorage.java",
+      "base_sha256": null,
+      "overlay_sha256": "bad66e0921184b06e3f64bc439a82888f1938dd721562fadaa554cdde2327828"
+    },
+    {
+      "path": "crates/android/java/mindustry/rust/RustActivity.java",
+      "base_sha256": null,
+      "overlay_sha256": "888a244d61587748f706fcf4d103bebab5679a5a13fbfaa785da6ad450f07aaa"
+    },
+    {
+      "path": "crates/android/settings.gradle",
+      "base_sha256": null,
+      "overlay_sha256": "6be71e8145506e466483d9a4b45bc97a898d05f0a444d52f0746c92ced1f069f"
+    },
+    {
+      "path": "crates/android/src/android_activity.rs",
+      "base_sha256": null,
+      "overlay_sha256": "265a6204af8fce34b0988ddac40a457e7fdfd34332d0d051a0c00282b1d8ee5a"
+    },
+    {
+      "path": "crates/android/src/android_client_services.rs",
+      "base_sha256": null,
+      "overlay_sha256": "ea281c8d78d90255227ef92513b02c95bca1bc5bdec2ff302767943cd1847d6e"
+    },
+    {
+      "path": "crates/android/src/android_dex_native.rs",
+      "base_sha256": null,
+      "overlay_sha256": "87bfd3e21fef97be320d21a261bc14718aee2cce6ca0ce83f3e33014e032a44f"
+    },
+    {
+      "path": "crates/android/src/android_entry.rs",
+      "base_sha256": null,
+      "overlay_sha256": "d86eb56898a0523b282c365994845161546783a27af1c98bcc0d0eaed34e4e2b"
+    },
+    {
+      "path": "crates/android/src/android_launcher.rs",
+      "base_sha256": "497aac465ee2a10268f95ed14f5eded25a0046b617404c3eb5c78c2a302e3349",
+      "overlay_sha256": "dd7eb1bd35a4c43e524b27769e6c96fcece8ac5ca2b98a6fc16471ca448c6964"
+    },
+    {
+      "path": "crates/android/src/android_rhino_context.rs",
+      "base_sha256": "1c50d1a118e28890ef461f279163aaf09f19c6a55fc0e9b46ad61b118114505c",
+      "overlay_sha256": "ff0b0ee13eedd07e3b7d041c3f90ae1e96d238fc9ceaab290f09d3158d6e6cbd"
+    },
+    {
+      "path": "crates/android/src/android_services.rs",
+      "base_sha256": null,
+      "overlay_sha256": "3844226466ef7a742ea0a73c8eb14d9739f512b58346628e49cafa4196f5b3f7"
+    },
+    {
+      "path": "crates/android/src/android_storage.rs",
+      "base_sha256": null,
+      "overlay_sha256": "d215c9642d7b2bebfcbf4e7cfb7f7223ac5ff4fca720bd2f95d502390016f5cd"
+    },
+    {
+      "path": "crates/android/src/android_surface.rs",
+      "base_sha256": null,
+      "overlay_sha256": "b1febb00650fd62405e886605eb2961afbe70ac35b8a64f36a8d30097653d0ac"
+    },
+    {
+      "path": "crates/android/src/lib.rs",
+      "base_sha256": "86cea2380db5c4fea316b946ad94c181c4bf79a159fa771a3d6f11a2d25a4bbe",
+      "overlay_sha256": "30ecbd1f67a9c3c83aec01d916f1ae5b2391eb731fa721132a284b3c972e5e06"
+    },
+    {
+      "path": "crates/desktop/Cargo.toml",
+      "base_sha256": "edb991ae087f858e180e8090f5630e487e001a7e4ec7d5415d1c39f545a46e4b",
+      "overlay_sha256": "2a90ebdf860efc5b968deb19dfc06be72e7232929b5d23b9447b5589395ca677"
+    },
+    {
+      "path": "crates/desktop/src/capture_save.rs",
+      "base_sha256": "56592fa87a0d6278335a9fe2bf79ca512db369b47afc40cb1fb17de91829292e",
+      "overlay_sha256": "b3efacea0337fb1a1de5fe649e6e03b96cfdd4d4c2b2611adb2daabd12aeb55b"
+    },
+    {
+      "path": "crates/desktop/src/client_runtime.rs",
+      "base_sha256": "b5b797728a0ff3edbed579a88f1ccb8d1c2e0256552a229a748dfc13d31e866c",
+      "overlay_sha256": "6a30a7384b6b374cdf4a3f33fe9cc41b4bfb2a6df5fa1d7f1a74c46b6e1549dd"
+    },
+    {
+      "path": "crates/desktop/src/client_services.rs",
+      "base_sha256": null,
+      "overlay_sha256": "c5c06b0444024f029eeecb9d23f63601bfc5d2b42a9bec8063485a6fe8c5a354"
+    },
+    {
+      "path": "crates/desktop/src/data_patch_editor.rs",
+      "base_sha256": "fb6e264a616b080b872b57b99d2285b7c1ff51b58e4ca1d0d95fe2edc12236c6",
+      "overlay_sha256": "74d2d978c023ab34bd08d5850eebd6ea4d3f26247df2999c8af59c8c52cbd210"
+    },
+    {
+      "path": "crates/desktop/src/desktop_services.rs",
+      "base_sha256": null,
+      "overlay_sha256": "0db37348f949a09d24136eda15cdcab03692858c0db9bec65b0fe672db39df6f"
+    },
+    {
+      "path": "crates/desktop/src/editor_maps.rs",
+      "base_sha256": "d9f3e033fce70ea3a452af7df6efc7ac73d600f80a726dd063047964d4ebdd58",
+      "overlay_sha256": "cf01610330febc7a1ad4f2f914b03758359d83fd38a5c81c6e1ff8a511a59402"
+    },
+    {
+      "path": "crates/desktop/src/lib.rs",
+      "base_sha256": "669d30a0b982a8a500ec3563315866285f0984eae45193cbe473d187a8e3bf12",
+      "overlay_sha256": "86c69427a30fc54aa6ba242d0d8346b4ec59d299aa31406b8f481f4621012120"
+    },
+    {
+      "path": "crates/desktop/src/map_processors_editor.rs",
+      "base_sha256": "46a231e0aff052d047c523afaecb09a1f11f15eacb3f559ea6c26475ae101054",
+      "overlay_sha256": "2fc56ae9b11408a5b8bee2a0c3f35e624a655790f838c49dc586406a647b94b2"
+    },
+    {
+      "path": "crates/desktop/src/mobile_gestures.rs",
+      "base_sha256": null,
+      "overlay_sha256": "bd58474b113922463b91343bda0f5fc946f3fa923ee85c497f233087cd8e67b1"
+    },
+    {
+      "path": "crates/desktop/src/mod_catalog.rs",
+      "base_sha256": "4cadacad7d7cb9ff20c0f80d07f297a61f1b9a9288032fd0cbccb7f73a784ea5",
+      "overlay_sha256": "01fa731c83b4d6c415ed61ce09b16441598168f3f0791d2f08ace96baa2a5ade"
+    },
+    {
+      "path": "crates/desktop/src/native_builder_plan.rs",
+      "base_sha256": "387717ea772182daf83197cee77747a744461177e59cf0c4b4f8eb19851ca5b2",
+      "overlay_sha256": "3fbd66f84f6c1501cb0af044c91181691537f67288b9d2407704d9ff3237d759"
+    },
+    {
+      "path": "crates/desktop/src/native_building_selection.rs",
+      "base_sha256": "e998cee734f847f89d57776670656e3861d36c1686de742f5616159f65d30d76",
+      "overlay_sha256": "d4674c7d7ae08dd9145faed73b901d5c11375a9fcbb9f929c7f1d46113a84ac7"
+    },
+    {
+      "path": "crates/desktop/src/native_command_selection.rs",
+      "base_sha256": "3cd2709cc9603405431d6fe23bd337e8e784786f80895e6694b75b7fcde9c797",
+      "overlay_sha256": "a1792cea18c9a85ddaea87f6fe7a9c7106a4e98f28383c1c6544680916b356cf"
+    },
+    {
+      "path": "crates/desktop/src/native_control.rs",
+      "base_sha256": "bf446c386806ee939d329f721b9c474e7413f593e2514cd27884ed3de3a61398",
+      "overlay_sha256": "f03d7720eff2343d367c538f71a4d25208a9458e09834212803ca2267689e356"
+    },
+    {
+      "path": "crates/desktop/src/native_file_dialog.rs",
+      "base_sha256": "1ed39a9948c3cbb9a1f05ce6e49ff12ce080576fe806dfbb66390758fa502767",
+      "overlay_sha256": "d5c353d98affce2c1fe785d3a24d107806be11e8581cf99fdf58a740baba3a8d"
+    },
+    {
+      "path": "crates/desktop/src/native_input_controller.rs",
+      "base_sha256": null,
+      "overlay_sha256": "7680b0ac4a2b2f7d660efe32b52e86395faedb6914bfd56773f51f5900dce16f"
+    },
+    {
+      "path": "crates/desktop/src/native_minimap.rs",
+      "base_sha256": "99f62011d01fda89cbfc4dfbed9a8025dba73e0d57bbbbb96f5be6f63a54266b",
+      "overlay_sha256": "fe68e35b977abb55a4c34eccf88dc65b6d68d8a0ef96e9e1720bbe7d5f5680d0"
+    },
+    {
+      "path": "crates/desktop/src/native_mobile_destroy.rs",
+      "base_sha256": null,
+      "overlay_sha256": "e9d4447d55a459ac7e88c9d8d6b093ccb8f194263d0a985b66f3ce1bbbdb4918"
+    },
+    {
+      "path": "crates/desktop/src/native_mobile_host.rs",
+      "base_sha256": null,
+      "overlay_sha256": "5a4edc1d7deb46903db65a748d048ef81accff5ce454ee7e1111120499832c55"
+    },
+    {
+      "path": "crates/desktop/src/native_mobile_host_frame.rs",
+      "base_sha256": null,
+      "overlay_sha256": "4e88221274f4c144e416053d032dc48ca2f6f2fae7656f5acd5c347fefa3e4cd"
+    },
+    {
+      "path": "crates/desktop/src/native_mobile_input.rs",
+      "base_sha256": null,
+      "overlay_sha256": "a71a784aaa8074db7cd1d8b7a3e6dd70d46f93568bb8b28a8354b860fe10c33e"
+    },
+    {
+      "path": "crates/desktop/src/native_mobile_render.rs",
+      "base_sha256": null,
+      "overlay_sha256": "bf482dee8825b83322bee81ae22dad6e13cf8ae081cfaf9585758cb0b0cb94f2"
+    },
+    {
+      "path": "crates/desktop/src/native_network.rs",
+      "base_sha256": "a36e0c8d239398e563f1289b93259e09311b4f4f1ae218daaf639a24f7acf710",
+      "overlay_sha256": "e6e0da6e805d3cefea2c3465aa4c316cbe77095bf20aebabd9a60dcfe2af8c6a"
+    },
+    {
+      "path": "crates/desktop/src/native_placement.rs",
+      "base_sha256": "95f8c11306d8c46d36378f26ef6dccea63faafcaefb58b1513b7ebbe648f8ecf",
+      "overlay_sha256": "d2770742997b678ac3c8dd877a2a31c14757b297285a11af16537f941a0cf496"
+    },
+    {
+      "path": "crates/desktop/src/native_text.rs",
+      "base_sha256": "cee99f596bbc06b0bc334250c63c7017baee6d8954d67fabaff261dcedaf9f4f",
+      "overlay_sha256": "cf661f7f942bbec97a4434a44776cd34be3485ca774b83bba0fd7abb8934c1d2"
+    },
+    {
+      "path": "crates/desktop/src/native_tooltips.rs",
+      "base_sha256": "bcb8bb4f416a9503fc9419d56fa91c25284e91dba7152ded93b949cbd3d3d9fd",
+      "overlay_sha256": "d448c66a24b71ca2ec83c6d16e4b03b4e9060462960c23ba13d9788812175468"
+    },
+    {
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "base_sha256": "ab76af83620a5aa66c8eca2b9e09d238e964056c4bda53a90f2a0a504fdcedbb",
+      "overlay_sha256": "0381a99eaec901ed1349ea3eae942d1e5726dc6918065d9d6df933d3b52b6845"
+    },
+    {
+      "path": "crates/desktop/src/save_controller.rs",
+      "base_sha256": "050c8f7344cd03a6a1778653d8703fc6b30974adeb0086aa8801f5d2bbcca985",
+      "overlay_sha256": "4e81e21bb830dc0afaea25246aa93363117d0460ae55f69792d44b4945fb7e74"
+    },
+    {
+      "path": "crates/desktop/src/startup_launcher.rs",
+      "base_sha256": "c57b409017cb928a20e1db6950623aefee84066dd8db24c4e3a76a436694170a",
+      "overlay_sha256": "192a03a5c3c926eec4a7c8732ac7da0dfe07489556f1951f7227501cef3caaf6"
+    },
+    {
+      "path": "crates/desktop/src/ui_actions.rs",
+      "base_sha256": "33b42da308b3f547188dce503339ca0f303496707ca6b671ad89bdff49f0de78",
+      "overlay_sha256": "ace077022fd77f6f4f6dd9664b86754ead86b1322595e3d7a41654f2550b22af"
+    },
+    {
+      "path": "crates/ios/Cargo.toml",
+      "base_sha256": "fcad97db0aa1ad618694bf2e5382939761fa5f4fcbf18922843352799856e9d9",
+      "overlay_sha256": "063c3c72cc0f17d30c9490ef18970be16fca6980ee15af1be585b5ec5b032635"
+    },
+    {
+      "path": "crates/ios/build.rs",
+      "base_sha256": null,
+      "overlay_sha256": "5fac9181869cc000d58c29fcd17bbe1afa8c159427177baea0f881438763ce7c"
+    },
+    {
+      "path": "crates/ios/native/MIAppDelegate.h",
+      "base_sha256": null,
+      "overlay_sha256": "873b08b3bffb728fb898941203d97a9e06db589cf879002cf1e64912d0589fce"
+    },
+    {
+      "path": "crates/ios/native/MIAppDelegate.m",
+      "base_sha256": null,
+      "overlay_sha256": "adb804b148cd9e598df83116c7d9fc6976b5d15a8163888e1d582c12d7c2887f"
+    },
+    {
+      "path": "crates/ios/native/MIPlatformDocuments.h",
+      "base_sha256": null,
+      "overlay_sha256": "53b30131aed8f963bf48717ac137b1216c8d1469db49a77fce086270f66b7dd4"
+    },
+    {
+      "path": "crates/ios/native/MIPlatformDocuments.m",
+      "base_sha256": null,
+      "overlay_sha256": "0ffb931e28c87b56543a0758afab2311f432dd1ca3b2f8e4aa4167f145f2e9a6"
+    },
+    {
+      "path": "crates/ios/native/README.md",
+      "base_sha256": null,
+      "overlay_sha256": "7b7f2ea362a37d5e009ad4136b56910437e0216f9528f8115259abb0c6afb2d0"
+    },
+    {
+      "path": "crates/ios/native/main.m",
+      "base_sha256": null,
+      "overlay_sha256": "326667fe892ce7a80daa080985ee51b874de538e1af99391b573d219751decca"
+    },
+    {
+      "path": "crates/ios/src/ios_launcher.rs",
+      "base_sha256": "7f81ef4a540577950be9de5e5ebe50badd5b77960ee089f4c3b199816d63d52a",
+      "overlay_sha256": "6ccb89672daa49f0a1609746d7d5ce5b9db7abfd9846ba769c198df514f67006"
+    },
+    {
+      "path": "crates/ios/src/ios_surface.rs",
+      "base_sha256": null,
+      "overlay_sha256": "c2403f57f40a7739deb8fe2632febd3f1a80ec72eb0fdc74ea347a09fdc7f2df"
+    },
+    {
+      "path": "crates/ios/src/lib.rs",
+      "base_sha256": "951e73915b07933c1331f7da1681ffd85cf7eb24687f8863040bfc57ea65c709",
+      "overlay_sha256": "f0121e3acbd09a68daa63c45d544d655c618991519e53ec93033e2a745cb288a"
+    },
+    {
+      "path": "crates/ios/src/native_runtime.rs",
+      "base_sha256": null,
+      "overlay_sha256": "a08aa3ae041ff5db45c457bcb2b20919ba57fbfcbc5f58fcdb74ea51cc6f32fe"
+    },
+    {
+      "path": "crates/ios/src/native_services.rs",
+      "base_sha256": null,
+      "overlay_sha256": "dfde3e8415e097cf2f8e463c750d752ab3fb474df3a06a4105d958d881232c2e"
+    },
+    {
+      "path": "crates/mindustry/src/arc/scene/ui/text_field.rs",
+      "base_sha256": "45084898345059d12f4a4dc3f5cbc9efe2f1c5c091a566d64a115732ecf93b7b",
+      "overlay_sha256": "91bc5f78d8b33a5bda7d752ab997d37c6f2900c783c4e4525dd5afd7e61e9fbd"
+    },
+    {
+      "path": "crates/mindustry/src/entities/comp/mod.rs",
+      "base_sha256": "23f7a6e364f6ec419e475b956b109a98257492c5e262191d62e9e3b968fc0862",
+      "overlay_sha256": "f1a34ecf7606b8a19ace33486a1a8e2c65b15acd40c996c66192239dd3815b98"
+    },
+    {
+      "path": "crates/mindustry/src/entities/comp/segment_comp.rs",
+      "base_sha256": null,
+      "overlay_sha256": "74cc4bd2fc1114c7b11a151d6e680767a7129a845fd4e377339b063093f024d9"
+    },
+    {
+      "path": "crates/mindustry/src/entities/comp/unit_comp.rs",
+      "base_sha256": "f1dd66ba0410066a2741a87d4c38f3bf9b1f70cda6a2f23f3e4a1872c9bfde46",
+      "overlay_sha256": "a71a09793c6cce27d5d0fa4c9320bd429c9d4d9acfdc5d944a037d1700a57bdf"
+    },
+    {
+      "path": "crates/mindustry/src/entities/unit_creation.rs",
+      "base_sha256": "9cd06e2dcbadeada1efb75c44e1b438efa6e0fd7036a9cf3b78e9f4ddef156ba",
+      "overlay_sha256": "7cbef223a6f5b468eb58ef9e455871c15116016183e0de67dde1b5ab5e229b6e"
+    },
+    {
+      "path": "crates/mindustry/src/entities/unit_world.rs",
+      "base_sha256": "dfb4a3b970faab1d8638fa3aa230a258683da9d9e7fab8007c29a087c06de918",
+      "overlay_sha256": "011ae2b72cb30576bfd06bee0923d04a354f7290cf649feec1b6ccf0ea785453"
+    },
+    {
+      "path": "crates/mindustry/src/input/mobile_input.rs",
+      "base_sha256": "be77efa3b12d5ad2173aeb169f66eacf713086584caa533c5e0fe0253ca17ebf",
+      "overlay_sha256": "3c8a3b28b23db8af6578516646e33d388cd29f00c2405ba2d4ba1ac76be57641"
+    },
+    {
+      "path": "crates/mindustry/src/input/mobile_input/gestures.rs",
+      "base_sha256": "6c4fab004ddccea3659fde994d38d74d984c6da62a9418ca3f7233b0bcc1f580",
+      "overlay_sha256": "bd74f31d7ee617461625ca5115d956dff011fa0d1f8816b93498e379fef15ab5"
+    },
+    {
+      "path": "crates/mindustry/src/input/mobile_input/ui.rs",
+      "base_sha256": "f6a6dbaf3c46fcbe087071cdeeb25b97b8307e2fffe6463c035b2dde4d102a2f",
+      "overlay_sha256": "94ac36507cdd3f84998d8080c38bcfac0edd6c8b5e58b84ebdf290d0f0855655"
+    },
+    {
+      "path": "crates/mindustry/src/io/map_io.rs",
+      "base_sha256": "f55052f1653d100f7432512d3bd9479e61d85ef22ca671193e4f674c1c4eef95",
+      "overlay_sha256": "fad1f68139da298a214885fdbdb9598329b4b481d016f72022459b380f094710"
+    },
+    {
+      "path": "crates/mindustry/src/io/save_version.rs",
+      "base_sha256": "01abba833325b17b93d77a0cb990f1f0d2a3cda861389ea80160ad89338fd4c5",
+      "overlay_sha256": "5acd158861c96118b00618bf4a84e57db75afff40b11424d8315594d341eee09"
+    },
+    {
+      "path": "crates/mindustry/src/ui/base_dialog.rs",
+      "base_sha256": null,
+      "overlay_sha256": "4994cd9b56f2c025fdfedc960c37386b800b6c904191c5458c3cd39f4577a675"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/about_dialog.rs",
+      "base_sha256": "8f9ca6db5830f1b5b138878e7171f09097f5b5ea382f8aa591e390b79cd351b2",
+      "overlay_sha256": "bc8d22b28212d170eeb0259587db52055810cda0e3671106b14ba5494b8dcd78"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/controls_dialog.rs",
+      "base_sha256": "cefb6e20bdeb568695d838321cfd81b28b3fa1765d523c66c4efd9689c7bfc28",
+      "overlay_sha256": "a03de840d414e4e82fab69b2fd04c454a6843d0de518801809eb015f702a1614"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs",
+      "base_sha256": "5be0ede05e3648686faa099c89afcb8c6337d5cc088f8cfa63e0513dc29d0112",
+      "overlay_sha256": "d9eaa5882c1034338af53d079484e8dc5b14ad39b2e09ccce0e45b68878ce134"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs",
+      "base_sha256": "c5632c550c40ec1b7d784c985afab52dc1f958a2259e6333f0209d01ff778bcd",
+      "overlay_sha256": "058e3189398b6a4a927969994f1bff167636ec5fc6c646411fd1f84b25965254"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/game_data_dialog.rs",
+      "base_sha256": "122fcbc76becb76b4021f530ecceb4b16a92e73da07994857e24838e2e68aae5",
+      "overlay_sha256": "1b1e53727c6549bf42632fc83174b5ebe65efc9c52e9a90d8c34b7fbfac57714"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/load_dialog.rs",
+      "base_sha256": "f6245b7f802e529708920f8c246eb125a22123077b4c1ad44d88e583e2b7ff58",
+      "overlay_sha256": "69165f0d70112b48602dfad9d8f1cad4504bcc6b67af62e605f8943644d923be"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/logic_dialog.rs",
+      "base_sha256": "024e4fea0a2984a3da32925bcc8b35675681512e02697379fb6f68a85e2319d3",
+      "overlay_sha256": "814181bad95616df9cba0f589233f9c2f9add9dd5d52f33d726f4a03f30d8265"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs",
+      "base_sha256": "4e1d0b3e2cfc20febd54d52ba81f9b9600a5c9977c7ea602780f8f772a355764",
+      "overlay_sha256": "83373abafd1ecba30b24d7e80f86b974b222f1b0072ba030421a1920277ade5b"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/mods_dialog.rs",
+      "base_sha256": "2cfaca1037b572eea5f929a83a8e6b1f480954a0217871d7a353b8d30415db12",
+      "overlay_sha256": "b3b81a98564ab3472da8fa306a70c059b2f83594188470a95226a30860d80564"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/schematic_tags.rs",
+      "base_sha256": "bd94e4f907d189bf639da87d254eb31851e7550cf37dce5145ae230a5274a0e1",
+      "overlay_sha256": "d1220bb619d240367c35d5ec5b830e32a4306d1996ff31e90dfb6a9a8a46586b"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/weather_dialog.rs",
+      "base_sha256": "63726a16c0cb877f55790391af7bfebfbb6e826fef4f0ff98e3a2274fc2a9323",
+      "overlay_sha256": "67523a84eefba06a7f6eaae8ae83ce669c9d0562ed2a39c00ae8dd983553f994"
+    },
+    {
+      "path": "crates/mindustry/src/ui/fragments/hint_conditions.rs",
+      "base_sha256": "51c0596046255ee3ec8599949374d64db3a3036d0ed282b098414200e1fa0f35",
+      "overlay_sha256": "7e25fcb7cc39a61100f9dcc07992e97f05df48bc6c13a0c4d7b8e6d053fbb507"
+    },
+    {
+      "path": "crates/mindustry/src/ui/fragments/placement_fragment.rs",
+      "base_sha256": "4de58eb1ae3eefd164fae6795d9cc086a084a7d35fcbb1790df67d6e4fbb3982",
+      "overlay_sha256": "1764419b47cb440d66413cdb0fbd64d4deb6f36da60041206965ffb7e7af805c"
+    },
+    {
+      "path": "crates/mindustry/src/ui/mod.rs",
+      "base_sha256": "849b3a9deaeafdea764e061ac306cb260ce67c703fc6fcbd36a2039ab105c04f",
+      "overlay_sha256": "d1fd597716ee5e30702e4daec89cf6e1ac71ed0d7e5e6e404dfd1df9ffb2497f"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/defense/turrets/runtime.rs",
+      "base_sha256": "54dd560b9d8f720f8bf35131ef4696c633527dc1ed93855e392be7598c07fac4",
+      "overlay_sha256": "f0541d65251f3bc33d6a84f1512d67fa6de8c43123a1774a794703b5efb6dda6"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/defense/turrets/turret.rs",
+      "base_sha256": "02f9f87022926c64677fe27eb8b3b38fa58ff3f962d4dbafea18b9bdc59e9369",
+      "overlay_sha256": "0bf172ea2c5704ef4e412f2c65af4d0d0d030a63291f461a9d6a7649956d7a4b"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/distribution/direction_liquid_bridge.rs",
+      "base_sha256": "35de320011ad114e031f52eee47ca3d9fa0226b3a3a125c55d5552854efa85be",
+      "overlay_sha256": "8f5afc5b1b3f25816707cf9d73310ff03ef0ddac29fb64a6dd920bf472c0fe3f"
+    },
+    {
+      "path": "crates/mindustry/src/world/retained_objects.rs",
+      "base_sha256": "3c5933f3ae6137f16b605f39d54652098080698de4df5cbfc7261b044a658340",
+      "overlay_sha256": "90055df84accd2f67f63000df44a74cf7b81371df515fdd5a0b9089fa0cfbc2e"
+    }
+  ],
+  "patch": {
+    "path": "changes155.patch",
+    "sha256": "712d13773e8c63cdb1f55b26547c34ec941bc62724697bd6395b744e4b829172"
+  },
+  "selected": [
+    {
+      "package": "platform_next",
+      "manifest_sha256": "b6ea8d4cee79569cb194e39cfd7b455ed54639cfae73d2f8ee1173e7ddd2a7d3",
+      "patch_sha256": "e209570414c8a9e296eb000fe7ca70b20941ff9d0e969fabfdf671bec2f48db9"
+    },
+    {
+      "package": "lifecycle_next",
+      "manifest_sha256": "a80049f90ed53119481aa6e0509e4db6b1831d600d878a5affa0115f91470fa6",
+      "patch_sha256": "ddd85dfaa1e8b784cdcc7a5651061e90e0960b698e0fb916969b28e45d6d9a06"
+    },
+    {
+      "package": "mobile_controller_next",
+      "manifest_sha256": "9b657d0c41bd8ff9dd8dc481c7de47bdab584c86d8ea8aa82ab8e9902dcc2e5a",
+      "patch_sha256": "9f64c1f3c2122b23087d98cf5163a9b460f95b0c68f795907911bdbc8aebd1b8"
+    },
+    {
+      "package": "mobile_host_next",
+      "manifest_sha256": "7b207346f04a440245b42625ae4cc2e623d36314c0b3c034972f061aca869c6f",
+      "patch_sha256": "21a8446c4378ecf7ce20b3a441ca320d395be23eed52c76564bcb96b03db9f99"
+    },
+    {
+      "package": "ui_next",
+      "manifest_sha256": "fc6dadac1e5d9c17e9cf928ade349d25c1032e9e0a1783e45b75a47278de6b89",
+      "patch_sha256": "f850fe14ff783a9db17e176d99bfb6eff16c77d11460b710c37f19c55d759467"
+    },
+    {
+      "package": "editor_import_next",
+      "manifest_sha256": "38a814efe0f694c007b2ce03c1fc1dd03500ce56d61b2e52e95f370089db9eea",
+      "patch_sha256": "84dd057eeaba0add5724324dc73a7d3265a95e418dd0365edd7f342fdb270c70"
+    },
+    {
+      "package": "save_next",
+      "manifest_sha256": "588cc4a0a698394adb0a77db5736dc096cc8a980c36ce0bcceccd0a4b5c1bb24",
+      "patch_sha256": "2a2d48eee9a020dd1916a1cebf64b449513ec6840cbbbfd9d20fc30a43476016"
+    },
+    {
+      "package": "segment_next",
+      "manifest_sha256": "9fd044b0facb6ff53cbe179122076ab349f30452af9f781998f3fbbb16b7dbf7",
+      "patch_sha256": "10e4b4251b57dc151c13aff842a6b43f79c79d31ac1a837bd4bbabbfac293175"
+    },
+    {
+      "package": "android_next",
+      "manifest_sha256": "347ce885df4661e18d068d37e7f5acda50aed5b4782cd78c4ee7ee843a9daed0",
+      "patch_sha256": "3c5390c2f2d050df33ebc415994210ee6b103949d780a697e12c575877a137e7"
+    },
+    {
+      "package": "ios_next",
+      "manifest_sha256": "454efd0028a1e9f3c15afbf18dd8283f380bf59a7efd3757df1415a5fad4cbd8",
+      "patch_sha256": "2ca31b8cfffb2d31dfcfa400f24ac11417470f4f1d556fb043748b07c4d4a794"
+    },
+    {
+      "package": "turrets_next",
+      "manifest_sha256": "ff1b184fd8becb040e4c2e26e43466a00b52b7f16853548e629822409ba28ef3",
+      "patch_sha256": "e64fbbd16343d979ff1eee081642ecd5753355c627eb36749d49cb8a1641d3e5"
+    },
+    {
+      "package": "logistics_next",
+      "manifest_sha256": "957bb4b23b89273a35c449bb51bba9ba32da12f4036388b241ccd3a294eb15fd",
+      "patch_sha256": "88437b382e39e9d6c0020ceef5f2a4c4be12de753f773cb822e3b337bf86be07"
+    },
+    {
+      "package": "arc_scene",
+      "manifest_sha256": "87f35c2c74906f5d7bdee5a54c387ec0cb68b6ffec5ee12ec0e0947dde92ccf6",
+      "patch_sha256": "fae9ba441935cf94184289f4a710f7a8341db6ec22c117d0e0155e345eede88e"
+    }
+  ],
+  "compile_changes": [
+    {
+      "path": "crates/mindustry/src/ui/fragments/hint_conditions.rs",
+      "before_sha256": "d8676c135d3009ff0fb5336a9269676d9ef928c88da8ddc388ca4c824855eb52",
+      "after_sha256": "7e25fcb7cc39a61100f9dcc07992e97f05df48bc6c13a0c4d7b8e6d053fbb507",
+      "reason": "Migrate remaining HintContext desktop.handler access to canonical shared handler."
+    }
+  ],
+  "compilation": {
+    "check": {
+      "evidence": "155-check-20261210T122358-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "check",
+        "--workspace",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE155a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": []
+    },
+    "no-default": {
+      "evidence": "155-no-default-20261210T122444-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "check",
+        "-p",
+        "mindustry-desktop",
+        "--lib",
+        "--no-default-features",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE155a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": []
+    },
+    "desktop": {
+      "evidence": "155-desktop-20261210T122514-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-desktop",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE155a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin155\\mindustry-desktop.exe",
+          "sha256": "0368427dcfb7f3c23bfe875fbccef50655d7dbfdac904374257983e372fd56a5"
+        }
+      ]
+    },
+    "server": {
+      "evidence": "155-server-20261210T122841-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-server",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE155a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin155\\mindustry-server.exe",
+          "sha256": "3b6b0612f00c549918562fbff44eb4787ce1ee7524c298d214ec4a82f9127601"
+        }
+      ]
+    }
+  },
+  "prior_source_unchanged": true,
+  "donor_manifests_patches_unchanged": true,
+  "patch_replay_verified": true,
+  "root_source_drift": [],
+  "excluded": [
+    "modding",
+    "services",
+    "memory_next",
+    "memory_lifecycle_next",
+    "ai_next",
+    "effects_next",
+    "native_hide_next",
+    "android_hide_next",
+    "be_control_next",
+    "server_be_next"
+  ],
+  "tests_run": false,
+  "gui_run": false,
+  "native_target_builds": false,
+  "release_authorized": false
+}

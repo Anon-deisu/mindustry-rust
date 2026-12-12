@@ -185,7 +185,11 @@ impl AboutDialog {
                         }
                         Some(index) => {
                             let entry = self.entries().nth(index).unwrap();
-                            return vec![UiAction::OpenUri(entry.link.to_owned())];
+                            return vec![if entry.name == "wiki" {
+                                UiAction::OpenWiki(entry.link.to_owned())
+                            } else {
+                                UiAction::OpenUri(entry.link.to_owned())
+                            }];
                         }
                         None => {}
                     }

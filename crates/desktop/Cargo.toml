@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Native desktop launcher for the Rust Mindustry port"
+description = "Shared native Mindustry client and desktop launcher"
 
 [lib]
 name = "mindustry_client"
@@ -14,19 +14,26 @@ path = "src/lib.rs"
 [[bin]]
 name = "mindustry-desktop"
 path = "src/main.rs"
+required-features = ["desktop-host"]
+
+[features]
+default = ["desktop-host"]
+desktop-host = ["dep:winit", "dep:glutin", "dep:glutin-winit", "dep:raw-window-handle", "dep:arboard", "dep:rfd"]
 
 [dependencies]
 mindustry.workspace = true
-winit.workspace = true
-glutin.workspace = true
-glutin-winit.workspace = true
 glow.workspace = true
-raw-window-handle.workspace = true
 image.workspace = true
 ab_glyph.workspace = true
 flate2.workspace = true
 rodio.workspace = true
-arboard.workspace = true
-rfd.workspace = true
 ureq.workspace = true
 freetype-rs.workspace = true
+
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
+winit = { workspace = true, optional = true }
+glutin = { workspace = true, optional = true }
+glutin-winit = { workspace = true, optional = true }
+raw-window-handle = { workspace = true, optional = true }
+arboard = { workspace = true, optional = true }
+rfd = { workspace = true, optional = true }

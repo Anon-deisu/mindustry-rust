@@ -158,7 +158,9 @@ impl Application {
         }
         if self.ui.controls.shown {
             return Ok(Some((
-                self.ui.input_controls(event, &self.bindings),
+                self.ui.input_controls(
+                    event, &self.bindings, self.native.as_ref().unwrap().renderer.font_metrics(),
+                )?,
                 Vec::new(),
             )));
         }
@@ -608,7 +610,7 @@ impl Application {
             && matches!(&event, UiInput::KeyEnter | UiInput::KeyShiftEnter)
             && self.net.active() && !self.ui.has_dialog() && !self.native_text_focus()
             && !self.ui.minimapfrag.shown() && !self.ui.config.has_keyboard_focus()
-            && !self.desktop_input.handler.plan_config.borrow().has_keyboard_focus();
+            && !self.input_controller.handler().plan_config.borrow().has_keyboard_focus();
         if self.native_chat_input_ready() || open_chat {
             let renderer = &self.native.as_ref().unwrap().renderer;
             self.ui.chat.set_text_styles(&self.ui.styles, renderer);
@@ -917,7 +919,7 @@ impl Application {
             };
             let size = native.surface.inner_size();
             self.ui_actions.map_processors.resize(size.width, size.height,
-                native.surface.scale_factor() as f32 * self.ui_scale);
+                self.ui_scale);
             self.ui_actions.map_processors.icon_select.draw(&mut self.draw_list, &context, &self.ui.bundle, &self.ui.styles);
         }
         self.ui.draw_logic(
@@ -943,7 +945,9 @@ impl Application {
                 &self.ui.bundle, self.logic.time.global_time,
             );
         }
-        self.ui.draw_controls(&mut self.draw_list, &self.bindings);
+        self.ui.draw_controls(
+            &mut self.draw_list, &self.bindings, native.renderer.font_metrics(), &native.renderer,
+        );
         self.ui.draw_rules_content(&mut self.draw_list, &self.logic, native.renderer.font_metrics());
         if self.ui.database.shown {
             let visibility = super::visibility(&self.logic);
@@ -1096,14 +1100,14 @@ impl Application {
                 &mut self.draw_list, &self.ui.styles, native.renderer.font_metrics(), counters,
                 self.ui.settings.settings.get_bool_or("showperformance", false),
                 [performance_size.width as f32, performance_size.height as f32],
-                self.input.pointer, native.surface.scale_factor() as f32 * self.ui_scale,
+                self.input.pointer, self.ui_scale,
             );
         });
         self.performance_overlay.draw(
             &mut self.draw_list,
             native.renderer.font_metrics(),
             [performance_size.width as f32, performance_size.height as f32],
-            native.surface.scale_factor() as f32 * self.ui_scale,
+            self.ui_scale,
             self.ui.bundle.locale(),
         );
         if let Some(mut scene) = scene {
@@ -1144,8 +1148,8 @@ impl Application {
             let player_units = &mut self.player_units;
             let announcements = self.ui.announcements.clone();
             let placement = self.ui.placement.categories_handle();
-            let command_selection = self.desktop_input.handler.command_units.clone();
-            let cutscene = self.desktop_input.handler.cutscene.clone();
+            let command_selection = self.input_controller.handler().command_units.clone();
+            let cutscene = self.input_controller.handler().cutscene.clone();
             let system_language = self.ui.system_locale.split('_').next().unwrap();
             let mobile = self.ui.menu.platform.mobile;
             let blocks = &mut self.blocks;
@@ -1404,6 +1408,7 @@ impl Application {
         let size = native.surface.inner_size();
         let mobile = self.ui.menu.platform.mobile;
         self.ui.hud.mobile = mobile;
+        self.ui.placement.set_mobile(mobile);
         self.ui.hud.core_info.act(
             &self.logic, self.local_player_id, &self.ui.bundle,
             native.renderer.font_metrics(), self.ui.hud.shown(), mobile,
@@ -1411,11 +1416,11 @@ impl Application {
             self.ui.settings.settings.get_bool("coreitems"),
             self.ui.settings.settings.get_bool("macnotch"),
             [size.width as f32, size.height as f32],
-            native.surface.scale_factor() as f32 * self.ui_scale, delta_seconds,
+            self.ui_scale, delta_seconds,
         );
         self.ui.hud_unit_info.update(
             &self.logic, self.local_player_id, self.ui.hud.shown(),
-            size.height as f32, native.surface.scale_factor() as f32 * self.ui_scale,
+            size.height as f32, self.ui_scale,
             mobile, &native.renderer,
         );
     }
@@ -1430,7 +1435,7 @@ impl Application {
         let advanced = super::advanced_launch_unlocked(&self.logic);
         let native = self.native.as_ref().unwrap();
         let size = native.surface.inner_size();
-        let scale = native.surface.scale_factor() as f32 * self.ui_scale;
+        let scale = self.ui_scale;
         let camera = &self.camera;
         let unlock = mindustry::ctype::RuntimeUnlockContext {
             state: &self.logic.state,
@@ -1439,7 +1444,7 @@ impl Application {
             unlocked_event: |key| self.unlock_events.push(key),
         };
         let player = self.logic.players.player(self.local_player_id);
-        self.desktop_input.handler.plan_config.borrow_mut().update(
+        self.input_controller.handler().plan_config.borrow_mut().update(
             delta_seconds, &self.logic.world, &self.logic.units, &unlock,
             &mindustry::world::plan_configuration::PlanConfigurationContext {
                 rules: &self.logic.state.rules.borrow(),
@@ -1448,7 +1453,7 @@ impl Application {
                 planet: Some(self.logic.state.get_planet()),
                 sun: mindustry::content::Planets::SUN,
             },
-            &self.desktop_input.handler.select_plans,
+            &self.input_controller.handler().select_plans,
             player.unit(&self.logic.world, &self.logic.units).map(|unit| &unit.plans),
             player.dead(&self.logic.world, &self.logic.units),
             scale, [self.ui.menu.platform.margin_left, self.ui.menu.platform.margin_bottom],
@@ -1469,7 +1474,7 @@ impl Application {
             presets: &self.sector_presets,
             input: &self.input,
             bindings: &self.bindings,
-            desktop: &self.desktop_input,
+            handler: self.input_controller.handler(),
             player_id: self.local_player_id,
             network_active: self.net.active(),
             is_cutscene: self.native_launch.renderer.is_cutscene(),
@@ -1480,7 +1485,7 @@ impl Application {
             total_playtime_millis: self.saves.get_total_playtime(),
         };
         self.ui.hints.resize(size.width as f32, size.height as f32,
-            native.surface.scale_factor() as f32 * self.ui_scale);
+            self.ui_scale);
         if skip {
             self.ui.hints.complete(&context, &mut self.ui.settings.settings, &self.ui.bundle,
                 native.renderer.content_icons());
@@ -1501,7 +1506,7 @@ impl Application {
         let scene_has_mouse = self.performance_overlay.captures_pointer(self.input.pointer)
             || self.native_world_mouse_captured();
         self.ui.placement.update_building_hover(
-            &self.logic,self.local_player_id,cursor,scene_has_mouse,self.desktop_input.handler.block.as_ref(),
+            &self.logic,self.local_player_id,cursor,scene_has_mouse,self.input_controller.handler().block.as_ref(),
         );
         let objectives = mindustry::game::objective_text::hud_objective_texts(
             &mut self.logic,
@@ -1520,20 +1525,16 @@ impl Application {
                 ),
             },
         );
-        self.desktop_input.draw_schematic_controls(
-            &mut self.draw_list, native_size.width as f32,
-            self.native.as_ref().unwrap().surface.scale_factor() as f32 * self.ui_scale,
-            self.input.pointer, self.ui.hud.shown(), self.ui.settings.settings.get_bool("hints"),
-            &self.bindings, &self.ui.bundle, &self.ui.styles,
-            self.native.as_ref().unwrap().renderer.font_metrics(),
-        );
-        self.desktop_input.draw_schematic_controls(
-            &mut self.draw_list, native_size.width as f32,
-            self.native.as_ref().unwrap().surface.scale_factor() as f32 * self.ui_scale,
-            self.input.pointer, self.ui.hud.shown(), self.ui.settings.settings.get_bool("hints"),
-            &self.bindings, &self.ui.bundle, &self.ui.styles,
-            self.native.as_ref().unwrap().renderer.font_metrics(),
-        );
+        if let Some(desktop) = self.input_controller.as_desktop() {
+            desktop.draw_schematic_controls(
+                &mut self.draw_list, native_size.width as f32,
+                self.ui_scale,
+                self.input.pointer, self.ui.hud.shown(), self.ui.settings.settings.get_bool("hints"),
+                &self.bindings, &self.ui.bundle, &self.ui.styles,
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+            );
+        }
+        let mobile_ui_view = self.mobile_ui_view();
         self.ui.hints.draw(&mut self.draw_list, &self.ui.bundle);
         let player = hud_player_display(&self.logic, self.local_player_id);
         self.ui
@@ -1571,18 +1572,26 @@ impl Application {
         if self.ui.hud.shown() {
             self.ui.placement.draw(
                 &mut self.draw_list,
-                self.desktop_input.handler.block.as_ref(),
+                self.input_controller.handler().block.as_ref(),
                 &context,
                 &self.ui.bundle,
                 &self.ui.styles,
             );
             self.ui.placement.draw_building_hover(
-                &mut self.draw_list,self.desktop_input.handler.block.as_ref(),&self.logic,
+                &mut self.draw_list,self.input_controller.handler().block.as_ref(),&self.logic,
                 self.logic.players.player(self.local_player_id).team,self.net.active(),
                 &self.ui.bundle,&self.ui.styles,self.native.as_ref().unwrap().renderer.font_metrics(),
                 mindustry::graphics::draw::RegionSource::region(&self.native.as_ref().unwrap().renderer, "bar-top").width,
                 &*unlock.settings, self.native.as_ref().unwrap().renderer.content_icons(),
                 &self.planets, &self.sector_presets,
+            );
+        }
+        if let Some(mobile) = self.input_controller.as_mobile() {
+            mobile.controller.draw_mobile_ui(
+                &mut self.draw_list, mobile.pointer, &mobile_ui_view,
+                self.logic.players.player(self.local_player_id),
+                &self.logic.world, &self.logic.units, &*unlock.settings,
+                &self.ui.bundle, &self.ui.styles,
             );
         }
         self.ui
@@ -1606,7 +1615,7 @@ impl Application {
         self.ui
             .inventory
             .draw(&mut self.draw_list, &self.logic.world, &self.logic.units, &self.ui.bundle);
-        let mut plan_config = self.desktop_input.handler.plan_config.borrow_mut();
+        let mut plan_config = self.input_controller.handler().plan_config.borrow_mut();
         plan_config.layout_text(self.native.as_ref().unwrap().renderer.font_metrics());
         plan_config.draw(
             &mut self.draw_list, &self.logic.world, &self.logic.units, &unlock,

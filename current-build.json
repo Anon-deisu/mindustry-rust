@@ -1,5 +1,5 @@
 {
-  "snapshot": "ONE154b",
+  "snapshot": "ONE155a",
   "display_version": "release build 160 (Rust port)",
   "game_version": {
     "kind": "official",
@@ -10,102 +10,99 @@
     "distribution_label": "Rust port"
   },
   "executable": "Mindustry.exe",
-  "sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
-  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE154b",
-  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE154b-final.json",
-  "source_manifest_sha256": "ecf5358b3a00ed48a68ae4702ac95800ff2715fd4e4a5995000a540b3376d51c",
-  "source_files": 1980,
-  "previous_snapshot": "diagnostic149a",
-  "previous_sha256": "8aed73b07139664ac16d9617b48d300795020e43b2b01e76917ee44954353aa0",
+  "sha256": "0368427dcfb7f3c23bfe875fbccef50655d7dbfdac904374257983e372fd56a5",
+  "server_executable": "mindustry-server.exe",
+  "server_sha256": "3b6b0612f00c549918562fbff44eb4787ce1ee7524c298d214ec4a82f9127601",
+  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE155a",
+  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE155a-final.json",
+  "source_manifest_sha256": "92e79428d9e8d88ed4f371484f060fdf6e1174c7e75cd9337c667a087294988a",
+  "source_files": 2015,
+  "previous_snapshot": "ONE154b",
+  "previous_sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
+  "published_source_parent": "d4672a7d74266b9c20a90749731539339cfb9c5f",
   "launcher": "Play-Mindustry.cmd",
   "assets": "target/assets",
-  "root_acceptance_record": "target/verification/wave154/root-native154b-acceptance.json",
-  "root_acceptance_record_sha256": "5b1b79b4328efebd859d55cbb12c29022acf25707ece8edab7fb2d1e54b6a4e0",
+  "root_acceptance_record": "target/verification/wave154/root-native155a-acceptance.json",
+  "root_acceptance_record_sha256": "fdcad283f7f57b2789f903b6ede527ae296440d486c6ca331e6017bf9c38598f",
   "versioned_native_acceptance": {
     "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
-    "snapshot": "ONE154b",
+    "snapshot": "ONE155a",
     "display_version": "release build 160 (Rust port)",
-    "accepted_utc": "2026-12-10T04:22:49.764449+00:00",
-    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE154b",
-    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE154b-final.json",
-    "source_manifest_sha256": "ecf5358b3a00ed48a68ae4702ac95800ff2715fd4e4a5995000a540b3376d51c",
-    "source_files_verified": 1980,
-    "desktop_sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
-    "server_sha256": "602fed986e89423823f03b1d7e58362ff6271e883cb70a73098e2469bc4da45f",
-    "bundle_sha256": "536d949bc65be33b8f3b637aef226e72cbf959c90c588af8b7924822a064194b",
-    "integrated_packages": 30,
-    "changed_paths_vs150b": 66,
+    "accepted_utc": "2026-12-12T08:33:02.093238+00:00",
+    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE155a",
+    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE155a-final.json",
+    "source_manifest_sha256": "92e79428d9e8d88ed4f371484f060fdf6e1174c7e75cd9337c667a087294988a",
+    "source_files_verified": 2015,
+    "desktop_sha256": "0368427dcfb7f3c23bfe875fbccef50655d7dbfdac904374257983e372fd56a5",
+    "server_sha256": "3b6b0612f00c549918562fbff44eb4787ce1ee7524c298d214ec4a82f9127601",
+    "bundle_sha256": "d409d179eb09a7c02942f48840dd7b45cbbd243057027d8aff26b0256bcc4f52",
+    "changed_paths_vs154b": 94,
     "builds": {
       "check": 0,
+      "no-default": 0,
       "desktop": 0,
       "server": 0
     },
     "evidence": [
       {
-        "path": "target\\verification\\wave154\\root-build154b-verification.json",
-        "sha256": "91c501c963cd61ab0a536b8bd9ce86269cfc68de2acfbfff20b33fbd97b54f11"
+        "path": "target\\verification\\wave154\\root-build155a-verification.json",
+        "sha256": "020a84eb7d62eb79505e78475c346242b51d2a0471773101cb8a2d6b7f09107e"
       },
       {
-        "path": "target\\verification\\wave154\\root-join154b-acceptance.json",
-        "sha256": "5a4b357e35d7805365823db006d9e51730b267045a85889e0dd90b45003168b9"
+        "path": "target\\verification\\wave154\\root-ui155a-acceptance.json",
+        "sha256": "d58b6d07dfeee9d07a2fcde94de050e9ad0739cd680bc7c2d2e94cde2be1fe93"
       },
       {
-        "path": "target\\verification\\wave154\\root-world154b-acceptance.json",
-        "sha256": "ffb40d667c8b661f72ba334a5cb2181117c0d311a2a0d2f9d05590c45f2f8535"
+        "path": "target\\verification\\wave154\\root-world155a-acceptance.json",
+        "sha256": "848f31289e9dcf782d9d98709b2bdef7d624ea1fd56a835c5f26d9bc76ece660"
       },
       {
-        "path": "target\\verification\\wave154\\root-network154b-acceptance.json",
-        "sha256": "8bd0f6d934653e18f86e045a42a42eae92dd9732321b4e34ddcf23edd262a231"
+        "path": "target\\verification\\wave154\\root-network155a-acceptance.json",
+        "sha256": "8e1ac6c7d84d84cdca7dcab51cc19199dc9ebf3f87d70b84197c5045aee27cdd"
       },
       {
-        "path": "target\\verification\\wave154\\root-bundle154b-acceptance.json",
-        "sha256": "9355cdad507772ac51b78e5677f2efce2f0149069de88aaa0c92d0c1ac7c21e2"
+        "path": "target\\verification\\wave154\\root-bundle155a-acceptance.json",
+        "sha256": "97e4dafb50129bb70c84128bc688a85c7008e3060892681250ea53ff58158fd7"
       }
     ],
     "verified": [
-      "Join dialog first click/open and Back return through ordinary UI without crash",
-      "Archived saved campaign entry, planet UI and return to Playing; natural exit0",
-      "Real official Java160 Maze server admission/world entry; paired live player/status and rendered client; both exit0",
-      "Bundled fresh extraction with isolated paths launches exact accepted EXE and embedded assets; exit0"
+      "First click Join and Back returned normally. Controls search, cursor edit and reopen reset worked.",
+      "Loaded the archived Serpulo campaign save, opened the planet screen and returned to the same player and core.",
+      "Joined a local official Java build 160 Maze game. The server reported one player and the client stayed in Playing through frame 540.",
+      "A fresh isolated extraction of the bundled executable launched the matching Rust game and rendered the Chinese menu."
     ],
     "scope_limits": [
-      "Full original game/UI port remains incomplete",
-      "No claim all30 package behaviors or full multiplayer protocol have runtime acceptance",
-      "Private committed memory remains about1.1GiB in these observed Windows runs; attribution/fix pending",
-      "Native Android/iOS, pending155a platform/UI/mobile changes excluded",
-      "No full visual parity or audible sound assertion",
-      "Rust server compiled; interoperability run used official Java server, not this Rust server",
-      "Build160 identity retained on pinned upstream19a0f40d; complete equality to official v160 source tag not established"
+      "The full source port and visual parity remain incomplete.",
+      "The Java server check covered admission and world transfer. Extended synchronization and the Rust server runtime still need verification.",
+      "The menu sample showed 1,048.8 MiB of private commit. Startup memory remains open.",
+      "Mobile targets are deferred. OS file drop, focus transitions, native chooser behavior and every gameplay path have not been validated.",
+      "Snapshots 156 and later are outside this release."
     ],
     "root_visual_approval": true,
-    "root_visual_approval_scope": "Directly inspected current Join, returned menu, saved world, planet, world return, official-server Maze and bundled startup captures only",
+    "root_visual_approval_scope": "Direct review of Join, Controls, campaign, planet, Maze world and Chinese bundle startup captures.",
     "delivery_authorized": true,
-    "authorization": "Install exact accepted ONE154b root EXE/server and bundled dist/source ZIP. Publish matching source progress to origin/main non-force using independent index; preserve default index/dirty worktree. Exclude155a and later packages."
+    "authorization": "Install the matched 155 desktop and server, dist bundle and source archive. Publish matching source and progress by a non-force update of origin/main from d4672a7. Preserve existing working tree sources, local refs and default index."
   },
   "verified": [
-    "Join dialog first click/open and Back return through ordinary UI without crash",
-    "Archived saved campaign entry, planet UI and return to Playing; natural exit0",
-    "Real official Java160 Maze server admission/world entry; paired live player/status and rendered client; both exit0",
-    "Bundled fresh extraction with isolated paths launches exact accepted EXE and embedded assets; exit0"
+    "First click Join and Back returned normally. Controls search, cursor edit and reopen reset worked.",
+    "Loaded the archived Serpulo campaign save, opened the planet screen and returned to the same player and core.",
+    "Joined a local official Java build 160 Maze game. The server reported one player and the client stayed in Playing through frame 540.",
+    "A fresh isolated extraction of the bundled executable launched the matching Rust game and rendered the Chinese menu."
   ],
   "scope_limits": [
-    "Full original game/UI port remains incomplete",
-    "No claim all30 package behaviors or full multiplayer protocol have runtime acceptance",
-    "Private committed memory remains about1.1GiB in these observed Windows runs; attribution/fix pending",
-    "Native Android/iOS, pending155a platform/UI/mobile changes excluded",
-    "No full visual parity or audible sound assertion",
-    "Rust server compiled; interoperability run used official Java server, not this Rust server",
-    "Build160 identity retained on pinned upstream19a0f40d; complete equality to official v160 source tag not established"
+    "The full source port and visual parity remain incomplete.",
+    "The Java server check covered admission and world transfer. Extended synchronization and the Rust server runtime still need verification.",
+    "The menu sample showed 1,048.8 MiB of private commit. Startup memory remains open.",
+    "Mobile targets are deferred. OS file drop, focus transitions, native chooser behavior and every gameplay path have not been validated.",
+    "Snapshots 156 and later are outside this release."
   ],
-  "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
+  "root_visual_approval": true,
+  "root_visual_approval_scope": "Direct review of Join, Controls, campaign, planet, Maze world and Chinese bundle startup captures.",
   "vendor_license_review": {
     "record": "target/verification/delivery126c/license-review/review.json",
     "sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933",
     "unchanged_vendor_source": true
   },
-  "updated_utc": "2026-12-10T04:24:29.237684+00:00",
-  "root_visual_approval": true,
-  "root_visual_approval_scope": "Directly inspected current Join, returned menu, saved world, planet, world return, official-server Maze and bundled startup captures only",
-  "server_executable": "mindustry-server.exe",
-  "server_sha256": "602fed986e89423823f03b1d7e58362ff6271e883cb70a73098e2469bc4da45f"
+  "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
+  "updated_utc": "2026-12-12T08:37:22.608199+00:00"
 }

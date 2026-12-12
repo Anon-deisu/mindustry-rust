@@ -1,0 +1,56 @@
+[
+  {
+    "package": "mobile_host_next",
+    "path": "crates/desktop/src/lib.rs",
+    "base_range": [
+      317,
+      317
+    ],
+    "resolution": "combine independent insertions; retain selected controller and final Scl"
+  },
+  {
+    "package": "mobile_host_next",
+    "path": "crates/desktop/src/lib.rs",
+    "base_range": [
+      1427,
+      1436
+    ],
+    "resolution": "combine independent insertions; retain selected controller and final Scl"
+  },
+  {
+    "package": "mobile_host_next",
+    "path": "crates/desktop/src/lib.rs",
+    "base_range": [
+      2661,
+      2663
+    ],
+    "resolution": "combine independent insertions; retain selected controller and final Scl"
+  },
+  {
+    "package": "ui_next",
+    "path": "crates/desktop/src/lib.rs",
+    "base_range": [
+      2592,
+      2592
+    ],
+    "resolution": "combine independent insertions; retain selected controller and final Scl"
+  },
+  {
+    "package": "ui_next",
+    "path": "crates/desktop/src/native_ui_scene.rs",
+    "base_range": [
+      1524,
+      1525
+    ],
+    "resolution": "combine independent insertions; retain selected controller and final Scl"
+  },
+  {
+    "package": "ui_next",
+    "path": "crates/desktop/src/native_ui_scene.rs",
+    "base_range": [
+      1531,
+      1532
+    ],
+    "resolution": "combine independent insertions; retain selected controller and final Scl"
+  }
+]

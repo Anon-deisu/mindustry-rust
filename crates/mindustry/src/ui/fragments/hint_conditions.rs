@@ -10,7 +10,7 @@ use crate::{
     ctype::ContentRef,
     entities::Unit,
     game::{Team, event_type::{BlockBuildBeginEvent, BlockBuildEndEvent, BuildingCommandEvent, ResetEvent, Trigger}, team::DERELICT},
-    input::{Binding, BindingValue, DesktopInput, InputState, KeyBindings},
+    input::{Binding, BindingValue, InputHandler, InputState, KeyBindings},
     type_::{Sector, SectorId, UnitEntityKind},
     world::{Building, blocks::{payloads::PayloadDefinition, storage::core_lifecycle::core_state_in_world}, meta::{BlockFlag, env}},
 };
@@ -21,7 +21,7 @@ pub struct HintContext<'a> {
     pub presets: &'a SectorPresets,
     pub input: &'a InputState,
     pub bindings: &'a KeyBindings,
-    pub desktop: &'a DesktopInput,
+    pub handler: &'a InputHandler,
     pub player_id: EntityId,
     pub network_active: bool,
     pub is_cutscene: bool,
@@ -78,7 +78,7 @@ impl HintContext<'_> {
     }
 
     fn placing(&self, block: ContentId) -> bool {
-        self.desktop.handler.block.as_ref().is_some_and(|selected| *selected == self.logic.world.block_ref(block))
+        self.handler.block.as_ref().is_some_and(|selected| *selected == self.logic.world.block_ref(block))
     }
 
     fn released(&self, binding: Binding) -> bool {
@@ -310,8 +310,8 @@ impl DefaultHintKind {
             Self::DepositItems => ctx.live_player_unit().is_some_and(|unit| !unit.has_item()),
             Self::DesktopPause => ctx.input.tap(ctx.bindings, Binding::Pause),
             Self::UnitControl => ctx.live_player_unit().is_some_and(|unit| !unit.spawned_by_core),
-            Self::UnitSelectControl => ctx.desktop.handler.command_mode
-                && ctx.desktop.handler.command_units.borrow().first().is_some_and(|reference| {
+            Self::UnitSelectControl => ctx.handler.command_mode
+                && ctx.handler.command_units.borrow().first().is_some_and(|reference| {
                     matches!(ctx.logic.units.controller_ref(&ctx.logic.world, reference),
                         Some(ControllerState::Command(ai)) if ai.target_pos.is_some())
                 }),

@@ -177,6 +177,30 @@ impl super::Application {
         action: UiAction,
     ) -> Result<Option<UiAction>, Box<dyn Error>> {
         match action {
+            UiAction::OpenWiki(uri) => {
+                self.with_simulation(|logic, services| {
+                    let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                        event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                        detached_turrets: Vec::new(),
+                        weather: &mut logic.weather,
+                        state: &mut logic.state,
+                        paths: &mut logic.pathfinder,
+                        fog: &mut logic.fog,
+                        players: &mut logic.players,
+                        effects: &mut logic.effects,
+                        spawner: &mut logic.spawner,
+                        unit_physics: &mut logic.physics,
+                        services,
+                    };
+                    frame.fire_trigger(
+                        &mut logic.world,
+                        &mut logic.units,
+                        &mut logic.combat,
+                        mindustry::game::event_type::Trigger::OpenWiki,
+                    )
+                })?;
+                return Ok(Some(UiAction::OpenUri(uri)));
+            }
             UiAction::WaveInfo(command) => {
                 use mindustry::editor::wave_info_dialog::WaveInfoCommand;
                 match command {
@@ -261,7 +285,7 @@ impl super::Application {
             }
             UiAction::Schematics => self.ui.schematics.show(),
             UiAction::SaveCapturedSchematic => self.ui.schematics.show_capture_save(
-                self.desktop_input.last_schematic.as_ref().unwrap().clone(),
+                self.input_controller.last_schematic().unwrap().clone(),
             ),
             UiAction::Editor => {
                 self.show_editor_maps()?;
@@ -336,7 +360,9 @@ impl super::Application {
             )?,
             UiAction::ControlsCommand(command) => self.controls_command(command)?,
             UiAction::SettingsCommand(command) => match command {
-                SettingsCommand::Controls => self.ui.controls.show(),
+                SettingsCommand::Controls => self.ui.controls.show(
+                    self.native.as_ref().unwrap().renderer.font_metrics(),
+                ),
                 SettingsCommand::GameData => {
                     self.ui.game_data.set_planets(&self.planets);
                     self.ui.game_data.show();
@@ -824,9 +850,9 @@ impl super::Application {
                     advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
                     sun_id: mindustry::content::Planets::SUN,
                 };
-                self.desktop_input.use_schematic(
-                    &self.schematics.all()[*index].borrow(),
-                    self.desktop_input.raw_cursor_world,
+                self.input_controller.use_schematic(
+                    self.schematics.all()[*index].clone(),
+                    mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y),
                     &self.logic.world,
                     &environment,
                     self.logic.network_client,
@@ -933,12 +959,12 @@ impl super::Application {
                 let schematic = self.schematics.all()[*index].borrow();
                 let tags = schematic.tags.borrow();
                 let id = &tags["steamid"];
-                super::open_url(&format!(
+                self.services.open_uri(&format!(
                     "https://steamcommunity.com/sharedfiles/filedetails/?id={id}"
                 ))?;
             }
             SchematicCommand::OpenWorkshop => {
-                super::open_url("https://steamcommunity.com/app/1127400/workshop/")?;
+                self.services.open_uri("https://steamcommunity.com/app/1127400/workshop/")?;
             }
             SchematicCommand::Publish(_) => {
                 return Err(
@@ -1126,15 +1152,12 @@ impl super::Application {
                         }
                     }
                 }
-                NativeUiFileRequest::SchematicExport { schematic, index } => {
+                NativeUiFileRequest::SchematicExport { schematic, .. } => {
                     self.schematics
                         .export_file(
                             &schematic, &files[0], &self.content, &self.logic.world.blocks,
                             &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
                         )?;
-                    self.ui
-                        .schematics
-                        .command_succeeded(&SchematicCommand::ExportFile(index));
                 }
                 NativeUiFileRequest::ModsImport => self.import_mod_files(&files)?,
                 NativeUiFileRequest::DataExport => {
@@ -1152,11 +1175,10 @@ impl super::Application {
             };
             Ok(())
         })();
-        if let Some(command) = data_command {
-            match &result {
-                Ok(()) => self.ui.game_data.operation_completed(&command),
-                Err(error) => self.ui.game_data.operation_failed(error.to_string()),
-            }
+        // Success belongs to the file queue after PendingFileDialog::complete
+        // commits the staged output; writing a local file is not that commit.
+        if data_command.is_some() && let Err(error) = &result {
+            self.ui.game_data.operation_failed(error.to_string());
         }
         result
     }
@@ -1404,7 +1426,7 @@ impl super::Application {
                     return Ok(false);
                 }
                 GameDataCommand::OpenFolder => {
-                    super::open_url(
+                    self.services.open_uri(
                         &self
                             .ui
                             .settings
@@ -1577,10 +1599,10 @@ impl super::Application {
                             .set_enabled(&name, true, &mut self.ui.settings.settings)?;
                     }
                 }
-                ModsCommand::OpenFolder(path) => super::open_url(&path.to_string_lossy())?,
-                ModsCommand::OpenUri(uri) => super::open_url(&uri)?,
+                ModsCommand::OpenFolder(path) => self.services.open_uri(&path.to_string_lossy())?,
+                ModsCommand::OpenUri(uri) => self.services.open_uri(&uri)?,
                 ModsCommand::ViewWorkshop(id) => {
-                    super::open_url(&format!(
+                    self.services.open_uri(&format!(
                         "https://steamcommunity.com/sharedfiles/filedetails/?id={id}"
                     ))?;
                 }
@@ -1667,7 +1689,7 @@ impl super::Application {
                     let player = self.logic.players.player(id);
                     if !player.dead(&self.logic.world, &self.logic.units) {
                         let reference = player.unit.as_ref().unwrap().clone();
-                        let position = self.desktop_input.spectate(reference, &self.logic.world, &self.logic.units);
+                        let position = self.input_controller.spectate(reference, &self.logic.world, &self.logic.units);
                         self.camera.x = position.x;
                         self.camera.y = position.y;
                     }
@@ -1742,7 +1764,7 @@ impl super::Application {
             } => {
                 self.submit_menu_builder_choice(menu_id, &mut result)?;
             }
-            MenuCommand::OpenUri(uri) => super::open_url(&uri)?,
+            MenuCommand::OpenUri(uri) => self.services.open_uri(&uri)?,
             MenuCommand::CopyToClipboard(text) => self.copy_text(&text)?,
         }
         Ok(())

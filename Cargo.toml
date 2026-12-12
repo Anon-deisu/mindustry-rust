@@ -11,6 +11,7 @@ repository = "https://github.com/Anon-deisu/mindustry-rust"
 
 [workspace.dependencies]
 mindustry = { path = "crates/mindustry" }
+mindustry-client = { package = "mindustry-desktop", path = "crates/desktop", default-features = false }
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.149", features = ["preserve_order"] }
 winit = "=0.30.13"

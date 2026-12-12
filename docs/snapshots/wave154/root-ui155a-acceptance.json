@@ -1,0 +1,29 @@
+{
+  "snapshot": "ONE155a",
+  "status": "SCOPED_UI_ACCEPTANCE_PASS",
+  "reviewed_utc": "2026-12-10T04:57:39.979476+00:00",
+  "source_manifest_sha256": "92e79428d9e8d88ed4f371484f060fdf6e1174c7e75cd9337c667a087294988a",
+  "desktop_sha256": "0368427dcfb7f3c23bfe875fbccef50655d7dbfdac904374257983e372fd56a5",
+  "run_sha256": "41d7ad1a0dbe0fef1c693e7ec834fb6d222fad5438836bb076ee003e3749e1a8",
+  "exit_code": 0,
+  "root_direct_image_review": {
+    "join.png": "Join dialog visible, local/remote/community sections and Back/Add Server",
+    "join-return.png": "Returned menu",
+    "settings.png": "Settings categories visible",
+    "controls-ab.png": "Search ab",
+    "controls-edited.png": "Search aZb after Left then Z",
+    "controls-cleared.png": "Empty search and populated key bindings after reopening",
+    "settings-return.png": "Escape returned Settings",
+    "controls-back.png": "Back returned Settings",
+    "menu-final.png": "Final main menu, release build160"
+  },
+  "memory_sample_sha256": "10ab90be63d3922f162e9705367b8d8c9d966c1acf97c1064a5e3834ed267b9a",
+  "memory_issue": "Startup private commit remains about1GiB; not fixed",
+  "limits": [
+    "No world/network acceptance for155 yet",
+    "No OS focus/drop-file/native-chooser acceptance",
+    "No full visual parity or full-port completion claim",
+    "Public server catalogue fetch not established"
+  ],
+  "delivery_authorized": false
+}

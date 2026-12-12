@@ -3,7 +3,10 @@
 use mindustry::{
     core::Version,
     graphics::draw::RegionSource,
-    ui::{dialogs::editor_maps_dialog::EditorMapsCommand, file_chooser::FileChooser},
+    ui::{
+        dialogs::editor_maps_dialog::{EditorMapImportSuccess, EditorMapsCommand},
+        file_chooser::FileChooser,
+    },
 };
 use std::{error::Error, io, path::Path};
 
@@ -75,15 +78,15 @@ impl super::Application {
                     .iter()
                     .find(|map| map.file == path)
                     .unwrap();
-                super::open_url(&format!(
+                self.services.open_uri(&format!(
                     "https://steamcommunity.com/sharedfiles/filedetails/?id={}",
                     map.tags["steamid"],
                 ))?;
             }
-            EditorMapsCommand::ConfirmImport { source, conflict } => {
+            EditorMapsCommand::ConfirmImport { source, conflict, success } => {
                 let result = (|| {
                     self.remove_editor_catalog_map(&conflict)?;
-                    self.import_editor_catalog_map(&source)
+                    self.import_editor_catalog_map(&source, success)
                 })();
                 if let Err(error) = result {
                     self.show_editor_map_error(error.as_ref());
@@ -140,9 +143,35 @@ impl super::Application {
         Ok(())
     }
 
+    /// ClientLauncher.handleFileImport's map branch. Only successful imports
+    /// open map information; an overwrite retains that continuation until OK.
+    pub(super) fn import_and_show_editor_catalog_map(
+        &mut self,
+        path: &Path,
+    ) -> Result<(), Box<dyn Error>> {
+        if !self.ui.editor_maps.list.shown {
+            self.show_editor_maps()?;
+        }
+        if let Err(error) = self.try_import_editor_catalog_map_with_success(
+            path,
+            Some(EditorMapImportSuccess::ShowMap),
+        ) {
+            self.show_editor_map_error(error.as_ref());
+        }
+        Ok(())
+    }
+
     pub(super) fn try_import_editor_catalog_map(
         &mut self,
         path: &Path,
+    ) -> Result<(), Box<dyn Error>> {
+        self.try_import_editor_catalog_map_with_success(path, None)
+    }
+
+    fn try_import_editor_catalog_map_with_success(
+        &mut self,
+        path: &Path,
+        success: Option<EditorMapImportSuccess>,
     ) -> Result<(), Box<dyn Error>> {
         if mindustry::io::map_io::is_image(path) {
             self.ui.show_error_message("@editor.errorimage");
@@ -185,15 +214,20 @@ impl super::Application {
                     path.to_owned(),
                     conflict.clone(),
                     map.name().to_owned(),
+                    success,
                 );
             }
         } else {
-            self.import_editor_catalog_map(path)?;
+            self.import_editor_catalog_map(path, success)?;
         }
         Ok(())
     }
 
-    fn import_editor_catalog_map(&mut self, source: &Path) -> Result<(), Box<dyn Error>> {
+    fn import_editor_catalog_map(
+        &mut self,
+        source: &Path,
+        success: Option<EditorMapImportSuccess>,
+    ) -> Result<(), Box<dyn Error>> {
         let data = self.ui.settings.settings.get_data_directory();
         let imported = mindustry::maps::maps::import_map(
             &mut self.ui.custom.list.maps,
@@ -220,6 +254,9 @@ impl super::Application {
             .list
             .previews
             .insert(reference, RegionSource::region(renderer, &name));
+        // Map::clone retains the registered Map identity; never re-read the
+        // source file or register another map to construct the success result.
+        let map = imported.map.clone();
         // The source queues PNG/cache persistence on mainExecutor after the
         // synchronous decoding and Texture upload have registered the map.
         std::thread::Builder::new()
@@ -245,6 +282,9 @@ impl super::Application {
             })?;
         self.refresh_editor_maps();
         self.ui.editor_maps.list.show();
+        if let Some(EditorMapImportSuccess::ShowMap) = success {
+            self.ui.editor_maps.show_map(map);
+        }
         Ok(())
     }
 

@@ -424,6 +424,26 @@ impl LoadDialog {
         }
         None
     }
+    /// LoadDialog.runLoadSave: file imports and slot clicks share cautiousLoad
+    /// and the existing UI.loadAnd application timer. The slot stays in Saves.
+    pub fn run_load_save(
+        &mut self,
+        id: i32,
+        saves: &Saves,
+        bundle: &Bundle,
+    ) -> Vec<SaveDialogCommand> {
+        self.shown = true;
+        let missing = saves.slot(id).missing_mods(&self.installed_mods);
+        if missing.is_empty() {
+            return self.begin(SaveDialogCommand::Load(id));
+        }
+        self.popup = Some(Popup::Confirm {
+            title: "@warning".into(),
+            message: bundle.format("mod.missing", &[&missing.join("\n")]),
+            command: SaveDialogCommand::Load(id),
+        });
+        Vec::new()
+    }
     fn begin(&mut self, command: SaveDialogCommand) -> Vec<SaveDialogCommand> {
         if matches!(command, SaveDialogCommand::Save(_)) {
             self.delayed = Some((timer_deadline(5.0), command));
@@ -582,15 +602,7 @@ impl LoadDialog {
                                     command: SaveDialogCommand::Save(id),
                                 });
                             } else {
-                                let missing = saves.slot(id).missing_mods(&self.installed_mods);
-                                if missing.is_empty() {
-                                    return self.begin(SaveDialogCommand::Load(id));
-                                }
-                                self.popup = Some(Popup::Confirm {
-                                    title: "@warning".into(),
-                                    message: bundle.format("mod.missing", &[&missing.join("\n")]),
-                                    command: SaveDialogCommand::Load(id),
-                                });
+                                return self.run_load_save(id, saves, bundle);
                             }
                         }
                         _ => {}

@@ -17,18 +17,18 @@ impl Application {
     pub(super) fn native_non_hint_mouse_captured(&mut self) -> bool {
         if self.performance_overlay.captures_pointer(self.input.pointer)
             || self.native_minimap_has_mouse() || self.ui.has_dialog()
-            || self.desktop_input.handler.plan_config.borrow().has_config_mouse(self.input.pointer)
+            || self.input_controller.handler().plan_config.borrow().has_config_mouse(self.input.pointer)
             || self.ui.config.has_config_mouse(self.input.pointer)
             || self.ui.inventory.has_mouse(self.input.pointer)
             || self.ui.hud.has_mouse(self.input.pointer, &self.logic)
             || self.ui.hud_unit_info.has_mouse(self.input.pointer)
             || self.ui.console.captures_pointer(self.input.pointer)
-            || self.desktop_input.schematic_controls_has_mouse(
+            || self.input_controller.as_desktop().is_some_and(|desktop| desktop.schematic_controls_has_mouse(
                 self.input.pointer, self.native.as_ref().unwrap().surface.inner_size().width as f32,
-                self.native.as_ref().unwrap().surface.scale_factor() as f32 * self.ui_scale,
+                self.ui_scale,
                 self.ui.hud.shown(), &self.bindings, &self.ui.bundle,
                 self.native.as_ref().unwrap().renderer.font_metrics(),
-            )
+            ))
         {
             return true;
         }
@@ -53,7 +53,7 @@ impl Application {
             sun_id: mindustry::content::Planets::SUN,
         };
         self.ui.hud.shown()
-            && self.ui.placement.has_mouse(self.input.pointer, self.desktop_input.handler.block.as_ref(), &context)
+            && self.ui.placement.has_mouse(self.input.pointer, self.input_controller.handler().block.as_ref(), &context)
     }
 
     pub(super) fn append_native_power_configuration(&mut self) {
@@ -71,7 +71,7 @@ impl Application {
     }
 
     pub(super) fn append_native_item_selection(&mut self) {
-        if self.desktop_input.handler.block.is_some()
+        if self.input_controller.handler().block.is_some()
             || self.native_world_mouse_captured()
         {
             return;
@@ -97,7 +97,7 @@ impl Application {
         mindustry::graphics::building_select_base::draw_select(
             &self.logic.world, &self.logic.units, &self.logic.state, &reference,
             &self.ui.bundle, self.ui.settings.settings.get_bool("pixelate"),
-            native.surface.scale_factor() as f32 * self.ui_scale, &mut self.draw_list,
+            self.ui_scale, &mut self.draw_list,
             |font, text, scale| native.renderer.font_metrics().glyph_layout_metrics(font, text, scale),
         );
         building_selection::draw_item_select(

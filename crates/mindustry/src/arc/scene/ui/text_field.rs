@@ -1293,15 +1293,17 @@ impl TextField {
         self.show_cursor();
         response
     }
-    fn continue_cursor(&self, index: usize) -> bool {
-        if !java_word(self.text[index]) {
+    fn continue_cursor(&self, index: usize, offset: isize) -> bool {
+        // TextArea probes the offset character but compares line ends with the cursor index.
+        let character_index = (index as isize + offset) as usize;
+        if !java_word(self.text[character_index]) {
             return false;
         }
         if let Some(area) = &self.area {
             let flat: Vec<_> = area.lines.iter().flat_map(|&(a, b)| [a, b]).collect();
             let pos = flat
                 .iter()
-                .position(|&value| index <= value)
+                .position(|&value| character_index <= value)
                 .unwrap_or(flat.len());
             pos >= flat.len().saturating_sub(2)
                 || flat[pos + 1] != index
@@ -1342,11 +1344,7 @@ impl TextField {
             if !jump
                 || self.cursor == 0
                 || self.cursor == self.text.len()
-                || !self.continue_cursor(if forward {
-                    self.cursor
-                } else {
-                    self.cursor - 1
-                })
+                || !self.continue_cursor(self.cursor, if forward { 0 } else { -1 })
             {
                 break;
             }

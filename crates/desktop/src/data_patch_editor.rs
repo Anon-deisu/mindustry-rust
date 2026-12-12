@@ -112,8 +112,8 @@ impl super::Application {
         let editor = self.ui.editor.shown;
         let map_editor = &mut self.ui.editor.editor;
         let local_player_id = self.local_player_id;
-        let command_selection = self.desktop_input.handler.command_units.clone();
-        let cutscene = self.desktop_input.handler.cutscene.clone();
+        let command_selection = self.input_controller.handler().command_units.clone();
+        let cutscene = self.input_controller.handler().cutscene.clone();
 
         // The mutable registry is intentionally absent from these captures.
         // DataPatcher supplies its current restored/declared loader at each

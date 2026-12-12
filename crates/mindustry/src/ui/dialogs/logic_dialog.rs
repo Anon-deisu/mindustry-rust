@@ -195,6 +195,16 @@ impl Default for LogicDialog {
     }
 }
 impl LogicDialog {
+    /// Edit, add, variables and globals are separate BaseDialog instances.
+    /// Clear/rename use UI's plain Dialog; the content picker is a scene table.
+    pub(crate) fn base_dialog_visibility(&self) -> [bool; 6] {
+        [self.shown, self.shown && matches!(self.page, Page::Edit),
+            self.shown && matches!(self.page, Page::Add { .. }),
+            self.shown && self.showing_variables(),
+            self.shown && matches!(self.page, Page::Variables { globals: true, .. }),
+            self.effect_color.shown]
+    }
+
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
         self.canvas.cancel_native_repeat(field_id);
         for field in [&mut self.search_editor, &mut self.name_editor].into_iter().flatten() { field.cancel_native_repeat(field_id); }

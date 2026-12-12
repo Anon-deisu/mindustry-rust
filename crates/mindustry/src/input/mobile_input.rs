@@ -84,6 +84,23 @@ impl MobileInput {
             }
         }
     }
+    /// Release UI press ownership without activating the pressed button.
+    pub fn cancel_ui_touch(&mut self) {
+        self.ui_pressed = None;
+    }
+    /// Cancel a native world contact without committing a line, area, or item drop.
+    pub fn cancel_touch(&mut self) {
+        self.down = false;
+        self.manual_shooting = false;
+        self.selecting = false;
+        self.line_mode = false;
+        self.handler.dropping_item = false;
+        self.handler.command_rect = false;
+        if matches!(self.mode, PlaceMode::SchematicSelect | PlaceMode::RebuildSelect) {
+            self.mode = PlaceMode::None;
+        }
+        self.pan_stop();
+    }
     pub const MAX_PAN_SPEED: f32 = 1.3;
     pub fn new(ui_scale: f32) -> Self {
         Self {

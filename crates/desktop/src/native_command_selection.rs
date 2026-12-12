@@ -77,9 +77,9 @@ impl super::Application {
     /// The visible rows are refreshed after command-mode/selection changes and
     /// before Scene delivers an input event to the table.
     pub(super) fn refresh_native_command_panel(&mut self) {
-        let view = self.desktop_input.handler.command_mode.then(|| {
+        let view = self.input_controller.handler().command_mode.then(|| {
             build_command_panel_view(
-                &self.desktop_input.handler.command_units,
+                &self.input_controller.handler().command_units,
                 &self.logic.world,
                 &self.logic.units,
                 &self.ui.bundle,
@@ -97,7 +97,7 @@ impl super::Application {
         if actions.is_empty() {
             return Ok(());
         }
-        let selected = self.desktop_input.handler.command_units.clone();
+        let selected = self.input_controller.handler().command_units.clone();
         let player = self.logic.players.player(self.local_player_id).reference.clone();
         self.with_input_simulation(|_, _, _, _, _, _, logic, services| {
             let mut frame = UnitFrameContext {
@@ -190,13 +190,13 @@ impl super::Application {
             sun_id: mindustry::content::Planets::SUN,
         };
         self.ui.hud.shown()
-            && self.ui.placement.consumes_pointer_down(left, self.input.pointer, self.desktop_input.handler.block.as_ref(), &context)
+            && self.ui.placement.consumes_pointer_down(left, self.input.pointer, self.input_controller.handler().block.as_ref(), &context)
             || left && self.ui.hud.consumes_pointer_down(self.input.pointer, &self.logic)
             || left && self.ui.hints.consumes_pointer_down(self.input.pointer)
     }
 
     pub(super) fn native_command_pointer_motion(&mut self) {
-        if self.command_gesture.scene_focus.is_empty() {
+        if !self.input_controller.is_mobile() && self.command_gesture.scene_focus.is_empty() {
             self.command_gesture.dragged(self.input.pointer);
         }
     }
@@ -207,6 +207,10 @@ impl super::Application {
         button: Key,
         scene_handled: bool,
     ) -> io::Result<()> {
+        // Mobile command gestures are dispatched by the selected MobileInput.
+        if self.input_controller.is_mobile() {
+            return Ok(());
+        }
         // InputMultiplexer dispatches Scene first. A listener's accepted down
         // owns its matching up and all pointer-zero drags, even outside bounds.
         match state {
@@ -226,7 +230,7 @@ impl super::Application {
             }
             ElementState::Released => self.command_gesture.up(self.input.pointer, button, Instant::now()),
         };
-        if !self.desktop_input.handler.command_mode || self.native_world_mouse_captured() {
+        if !self.input_controller.handler().command_mode || self.native_world_mouse_captured() {
             return Ok(());
         }
         let size = self.native.as_ref().unwrap().surface.inner_size();
@@ -234,7 +238,8 @@ impl super::Application {
         let point = Vec2::new(cursor[0], cursor[1]);
         let view = self.camera.view(size.width, size.height);
         let player = self.logic.players.player(self.local_player_id).reference.clone();
-        self.with_input_simulation(|desktop, _, bindings, _, _, _, logic, services| {
+        self.with_input_simulation(|controller, _, bindings, _, _, _, logic, services| {
+            let desktop = controller.as_desktop_mut().unwrap();
             let mut frame = UnitFrameContext {
                 event_owners: mindustry::core::simulation_events::EventOwners::default(),
                 weather: &mut logic.weather,

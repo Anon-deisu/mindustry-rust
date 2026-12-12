@@ -281,8 +281,8 @@ impl crate::Application {
             marker_graphics: Some(resources.marker_graphics),
             player_units: &mut self.player_units,
             local_player_id: Some(self.local_player_id),
-            command_selection: Some(self.desktop_input.handler.command_units.clone()),
-            cutscene: Some(self.desktop_input.handler.cutscene.clone()),
+            command_selection: Some(self.input_controller.handler().command_units.clone()),
+            cutscene: Some(self.input_controller.handler().cutscene.clone()),
             headless: false,
             effect_viewport: Some(effect_viewport),
         };
@@ -298,7 +298,7 @@ impl crate::Application {
             entity_mapping: &self.entity_mapping,
             maps: &self.ui.custom.list.maps,
             mods: &self.mods,
-            input: &self.desktop_input.handler,
+            input: self.input_controller.handler(),
             player_id: self.local_player_id,
         };
         action(&mut self.logic, &mut services, &mut host, &tech_tree)

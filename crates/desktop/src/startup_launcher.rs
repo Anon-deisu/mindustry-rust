@@ -48,7 +48,7 @@ pub(crate) struct StartupLoader {
     pub settings_keys: usize,
     pub mods_count: Option<usize>,
     pub save_slots: Option<usize>,
-    username: String,
+    pub(crate) username: String,
     version: GameVersion,
     version_string: String,
     cores: usize,
@@ -63,21 +63,23 @@ pub(crate) struct StartupLoader {
     assets: std::path::PathBuf,
     tech_scale: Option<f32>,
     pub(crate) application_ready: bool,
+    pub(crate) startup: crate::client_runtime::ClientStartup,
     pub(crate) capture_loading: Option<std::path::PathBuf>,
 }
 impl StartupLoader {
-    pub(crate) fn new(display: Rc<dyn ClientSurface>, gl: Rc<glow::Context>, assets: &Path, native_only: bool, next_frame: Rc<Cell<Instant>>, cancelled: Rc<Cell<bool>>, launch: Rc<crate::loading_launch::LoadingLaunch>) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn new(display: Rc<dyn ClientSurface>, gl: Rc<glow::Context>, assets: &Path, native_only: bool, next_frame: Rc<Cell<Instant>>, cancelled: Rc<Cell<bool>>, launch: Rc<crate::loading_launch::LoadingLaunch>, startup: crate::client_runtime::ClientStartup, username: String) -> Result<Self, Box<dyn Error>> {
         let version = GameVersion::current();
         let gl_version = gl.version();
         let (gles, gl_major, gl_minor) = (gl_version.is_embedded, gl_version.major as i32, gl_version.minor as i32);
+        let ui_scale = crate::client_services::ui_scale(startup.mobile, display.scale_factor() as f32, startup.scale_addition, 1.0);
         Ok(Self {
             gpu: Some(LoadRendererGpu::new_with_target(&gl, assets, display.screen_target())?), scene: LoadRenderer::new(),
             gl, display, tasks: if native_only { &TASKS[RENDERER_TASK..] } else { TASKS },
-            current: None, completed: 0, ui_scale: 1.0, fps_cap: 120, settings_keys: 0,
+            current: None, completed: 0, ui_scale, fps_cap: 120, settings_keys: 0,
             mods_count: None, save_slots: None,
-            username: std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" })?,
+            username,
             version_string: version.build_string(), version, cores: std::thread::available_parallelism()?.get(),
-            gles, gl_major, gl_minor, began: Instant::now(), last_render: None, next_frame, cancelled, launch, assets: assets.to_owned(), tech_scale: None, application_ready: false, capture_loading: None,
+            gles, gl_major, gl_minor, began: Instant::now(), last_render: None, next_frame, cancelled, launch, assets: assets.to_owned(), tech_scale: None, application_ready: false, startup, capture_loading: None,
         })
     }
     pub async fn stage(&mut self, name: &str) -> Result<(), Box<dyn Error>> {
@@ -127,7 +129,7 @@ impl StartupLoader {
         Ok(())
     }
     pub fn load_tech(&mut self, assets: &Path) -> Result<(), Box<dyn Error>> {
-        let scale = self.display.scale_factor() as f32 * self.ui_scale;
+        let scale = self.ui_scale;
         self.gpu.as_mut().unwrap().load_tech(&self.gl, assets, scale)?;
         self.tech_scale = Some(scale);
         Ok(())
@@ -135,7 +137,7 @@ impl StartupLoader {
     fn render(&mut self) -> Result<(), Box<dyn Error>> {
         let size = self.display.inner_size();
         if size.width == 0 || size.height == 0 { return Ok(()); }
-        let scale = self.display.scale_factor() as f32 * self.ui_scale;
+        let scale = self.ui_scale;
         if self.tech_scale.is_some_and(|loaded| loaded != scale) {
             self.gpu.as_mut().unwrap().load_tech(&self.gl, &self.assets, scale)?;
             self.tech_scale = Some(scale);
@@ -151,7 +153,7 @@ impl StartupLoader {
         };
         let gpu = self.gpu.as_ref().unwrap();
         let input = LoadInput {
-            size: [size.width, size.height], ui_scale: self.display.scale_factor() as f32 * self.ui_scale,
+            size: [size.width, size.height], ui_scale: self.ui_scale,
             now_millis: self.began.elapsed().as_millis() as i64, assets_ready: true,
             loaded_count: self.completed, loaded_assets: &loaded,
             progress: self.completed as f32 / self.tasks.len() as f32,
@@ -262,10 +264,12 @@ fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> { Ok(None) }
 
 // The desktop adapter owns WindowId and the concrete native window; the retained
 // client and loading future only own the common current-surface operations.
+#[cfg(all(feature = "desktop-host", any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly")))]
 pub(super) struct ClientLauncher {
     runtime: crate::client_runtime::ClientRuntime,
     desktop: Option<std::rc::Rc<crate::desktop_surface::DesktopSurface>>,
 }
+#[cfg(all(feature = "desktop-host", any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly")))]
 impl ClientLauncher {
     pub fn new(config: crate::desktop_launcher::DesktopConfig) -> Self {
         Self { runtime: crate::client_runtime::ClientRuntime::new(config), desktop: None }
@@ -282,6 +286,7 @@ impl ClientLauncher {
     }
     pub fn result(&mut self) -> Result<(), Box<dyn Error>> { self.runtime.result() }
 }
+#[cfg(all(feature = "desktop-host", any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly")))]
 impl winit::application::ApplicationHandler for ClientLauncher {
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
         if self.runtime.resume() == crate::client_runtime::ClientOutcome::Exit { event_loop.exit(); return; }
@@ -298,6 +303,12 @@ impl winit::application::ApplicationHandler for ClientLauncher {
     fn window_event(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, id: winit::window::WindowId, event: winit::event::WindowEvent) {
         let Some(desktop) = &self.desktop else { return; };
         if id != desktop.window().id() { return; }
+        // SDL dispatches focus changes to ApplicationListener pause/resume.
+        // Keep forwarding Focused(false) below for the original input cleanup.
+        if let winit::event::WindowEvent::Focused(focused) = &event {
+            let outcome = if *focused { self.runtime.resume() } else { self.runtime.pause(false) };
+            if outcome == crate::client_runtime::ClientOutcome::Exit { event_loop.exit(); return; }
+        }
         if self.runtime.is_loaded() {
             if let Some(input) = crate::desktop_input_adapter::window_input(event, self.runtime.text_field_focused()) {
                 if self.runtime.input(input) == crate::client_runtime::ClientOutcome::Exit { event_loop.exit(); }

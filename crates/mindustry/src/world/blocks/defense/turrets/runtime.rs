@@ -1193,13 +1193,16 @@ impl TurretContext<'_, '_, '_> {
                 Some(viewer),
                 Some(detached),
             )),
-            TurretTargetId::Fire(id) => self.world.fires.by_id.get(id).map(|fire| TargetSnapshot {
-                position: Vec2::new(fire.x, fire.y),
-                delta: Vec2::ZERO,
-                hit_size: 0.0,
-                team: u8::MAX,
-                valid: fire.added,
-            }),
+            TurretTargetId::Fire(reference) => {
+                let fire = self.world.fires.resolve(reference);
+                Some(TargetSnapshot {
+                    position: Vec2::new(fire.x, fire.y),
+                    delta: Vec2::ZERO,
+                    hit_size: 0.0,
+                    team: u8::MAX,
+                    valid: true,
+                })
+            }
         }
     }
     fn find_enemy(
@@ -1475,8 +1478,10 @@ impl TurretBuild {
         } else {
             building.team
         };
-        let valid = if let Some(TurretTargetId::Fire(id)) = &self.target {
-            context.world.fires.by_id.contains_key(id)
+        let valid = if let Some(TurretTargetId::Fire(_)) = &self.target {
+            // Fire is Posc, not Healthc or Teamc. Units.invalidateTarget does
+            // not check isAdded; retargeting replaces this captured object.
+            true
         } else {
             self.target
                 .as_ref()
@@ -1557,7 +1562,7 @@ impl TurretBuild {
                                 .build_id()
                                 .is_none_or(|id| context.world.buildings[&id].team == building.team)
                         {
-                            result = Some(fire.id);
+                            result = Some(fire.identity.clone());
                             nearest = distance;
                         }
                     }

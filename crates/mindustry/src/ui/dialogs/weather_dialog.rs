@@ -82,6 +82,10 @@ impl Default for WeatherDialog {
     }
 }
 impl WeatherDialog {
+    pub(crate) fn base_dialog_visibility(&self) -> [bool; 2] {
+        [self.shown, self.shown && self.adding]
+    }
+
     pub fn show(&mut self, entries: &mut Vec<WeatherEntry>) {
         self.shown = true;
         self.adding = false;

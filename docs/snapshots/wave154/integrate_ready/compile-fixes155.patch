@@ -1,0 +1,11 @@
+--- a/crates/mindustry/src/ui/fragments/hint_conditions.rs
++++ b/crates/mindustry/src/ui/fragments/hint_conditions.rs
+@@ -78,7 +78,7 @@
+     }
+ 
+     fn placing(&self, block: ContentId) -> bool {
+-        self.desktop.handler.block.as_ref().is_some_and(|selected| *selected == self.logic.world.block_ref(block))
++        self.handler.block.as_ref().is_some_and(|selected| *selected == self.logic.world.block_ref(block))
+     }
+ 
+     fn released(&self, binding: Binding) -> bool {

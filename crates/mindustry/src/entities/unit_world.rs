@@ -569,16 +569,6 @@ impl UnitWorld {
             services.net_client.as_deref_mut().unwrap().add_removed_entity(unit.id);
         }
         self.update_count(unit.team, unit.type_id(), -1);
-        if let Some(parent) = unit.parent_segment {
-            if let Some(other) = self.units.get_mut(&parent) {
-                other.child_segment = None;
-            }
-        }
-        if let Some(child) = unit.child_segment {
-            if let Some(other) = self.units.get_mut(&child) {
-                other.parent_segment = None;
-            }
-        }
         self.events.append(&mut unit.events);
         self.events.push(UnitEvent::Removed(unit.id));
         unit
@@ -601,16 +591,6 @@ impl UnitWorld {
             services.net_client.as_deref_mut().unwrap().add_removed_entity(unit.id);
         }
         self.update_count(unit.team, unit.type_id(), -1);
-        if let Some(parent) = unit.parent_segment {
-            if let Some(other) = self.units.get_mut(&parent) {
-                other.child_segment = None;
-            }
-        }
-        if let Some(child) = unit.child_segment {
-            if let Some(other) = self.units.get_mut(&child) {
-                other.parent_segment = None;
-            }
-        }
         if let Some(controller) = self.retired_controllers.get_mut(&unit.object_id) {
             controller.removed();
         } else if let Some(controller) = self.ai.controllers.get_mut(&unit.id)
@@ -941,6 +921,9 @@ impl UnitWorld {
             if let Err(error) = unit.update_carried_payloads(world, self, combat, frame, delta) {
                 self.restore_updated_unit(unit, occupied_lookup);
                 return Err(io::Error::other(error));
+            }
+            if unit.entity_kind == UnitEntityKind::Segment {
+                super::comp::segment_comp::SegmentComp::update(&mut unit, self, world, delta);
             }
             let def = self.unit_types.resolve(unit.type_ref());
             unit.shield_comp.update(delta);

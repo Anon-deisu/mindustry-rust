@@ -53,6 +53,7 @@ impl super::Application {
         if focused != self.native_text_focused_field {
             if let Some(old) = self.native_text_focused_field {
                 self.ui.console.cancel_native_repeat(old);
+                self.ui.controls.cancel_native_repeat(old);
                 self.ui.database.cancel_native_repeat(old);
                 self.ui.mod_browser.cancel_native_repeat(old);
                 self.ui.wave_info.cancel_native_repeat(old);
@@ -92,9 +93,10 @@ impl super::Application {
     fn native_text_field_id(&self) -> Option<u64> {
         let ui = &self.ui;
         if let Some(field) = ui.console.focused_text_field_id() { return Some(field); }
-        if ui.loading.captures_input() || ui.error_message.text.is_some()
-            || ui.menus.shown() || ui.controls.shown || ui.difficulty_guide.shown || ui.effects.shown
+        if ui.loading.captures_input() || ui.error_message.text.is_some() || ui.menus.shown()
         { return None; }
+        if ui.controls.shown { return ui.controls.focused_text_field_id(); }
+        if ui.difficulty_guide.shown || ui.effects.shown { return None; }
         if self.ui_actions.map_processors.icon_select.shown { return None; }
         if ui.logic_dialog.shown { return ui.logic_dialog.focused_text_field_id(); }
         if ui.editor.processors.shown { return ui.editor.processors.focused_text_field_id(); }
@@ -209,19 +211,21 @@ impl super::Application {
     }
 
     #[cfg(target_os = "windows")]
-    fn text_clipboard_window(&self) -> Result<*mut std::ffi::c_void, Box<dyn Error>> {
-        Ok(self.native.as_ref().unwrap().surface.clipboard_window_handle()? as *mut std::ffi::c_void)
+    fn text_clipboard_window(&self) -> Result<usize, Box<dyn Error>> {
+        Ok(self.native.as_ref().unwrap().surface.clipboard_window_handle()? as usize)
     }
 
     #[cfg(target_os = "windows")]
     fn write_text_clipboard(&mut self, text: &[u16]) -> Result<(), Box<dyn Error>> {
-        windows_clipboard::write(self.text_clipboard_window()?, text)?;
+        let window = self.text_clipboard_window()?;
+        self.services.set_clipboard_utf16(window, text)?;
         Ok(())
     }
 
     #[cfg(target_os = "windows")]
     fn read_text_clipboard(&mut self) -> Result<Option<Vec<u16>>, Box<dyn Error>> {
-        Ok(windows_clipboard::read(self.text_clipboard_window()?)?)
+        let window = self.text_clipboard_window()?;
+        Ok(self.services.clipboard_utf16(window)?)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -233,123 +237,6 @@ impl super::Application {
 
     #[cfg(not(target_os = "windows"))]
     fn read_text_clipboard(&mut self) -> Result<Option<Vec<u16>>, Box<dyn Error>> {
-        if self.clipboard.is_none() {
-            self.clipboard = Some(arboard::Clipboard::new()?);
-        }
-        match self.clipboard.as_mut().unwrap().get_text() {
-            Ok(text) => Ok(Some(text.encode_utf16().collect())),
-            Err(arboard::Error::ContentNotAvailable) => Ok(None),
-            Err(error) => Err(error.into()),
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-mod windows_clipboard {
-    use std::{ffi::c_void, io, ptr};
-
-    const CF_UNICODETEXT: u32 = 13;
-    const GMEM_MOVEABLE: u32 = 0x0002;
-
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn OpenClipboard(window: *mut c_void) -> i32;
-        fn CloseClipboard() -> i32;
-        fn EmptyClipboard() -> i32;
-        fn IsClipboardFormatAvailable(format: u32) -> i32;
-        fn GetClipboardData(format: u32) -> *mut c_void;
-        fn SetClipboardData(format: u32, memory: *mut c_void) -> *mut c_void;
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
-        fn GlobalFree(memory: *mut c_void) -> *mut c_void;
-        fn GlobalLock(memory: *mut c_void) -> *mut c_void;
-        fn GlobalUnlock(memory: *mut c_void) -> i32;
-        fn GlobalSize(memory: *mut c_void) -> usize;
-    }
-
-    struct Clipboard;
-    impl Clipboard {
-        fn open(window: *mut c_void) -> io::Result<Self> {
-            if unsafe { OpenClipboard(window) } == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(Self)
-        }
-    }
-    impl Drop for Clipboard {
-        fn drop(&mut self) {
-            unsafe {
-                CloseClipboard();
-            }
-        }
-    }
-
-    pub fn write(window: *mut c_void, text: &[u16]) -> io::Result<()> {
-        let _clipboard = Clipboard::open(window)?;
-        if unsafe { EmptyClipboard() } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, (text.len() + 1) * size_of::<u16>()) };
-        if memory.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let target = unsafe { GlobalLock(memory) }.cast::<u16>();
-        if target.is_null() {
-            let error = io::Error::last_os_error();
-            unsafe {
-                GlobalFree(memory);
-            }
-            return Err(error);
-        }
-        unsafe {
-            ptr::copy_nonoverlapping(text.as_ptr(), target, text.len());
-            target.add(text.len()).write(0);
-            GlobalUnlock(memory);
-        }
-        if unsafe { SetClipboardData(CF_UNICODETEXT, memory) }.is_null() {
-            let error = io::Error::last_os_error();
-            unsafe {
-                GlobalFree(memory);
-            }
-            return Err(error);
-        }
-        // SetClipboardData transfers this allocation to the operating system.
-        Ok(())
-    }
-
-    pub fn read(window: *mut c_void) -> io::Result<Option<Vec<u16>>> {
-        let _clipboard = Clipboard::open(window)?;
-        if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) } == 0 {
-            return Ok(None);
-        }
-        let memory = unsafe { GetClipboardData(CF_UNICODETEXT) };
-        if memory.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let bytes = unsafe { GlobalSize(memory) };
-        if bytes == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let source = unsafe { GlobalLock(memory) }.cast::<u16>();
-        if source.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let source = unsafe { std::slice::from_raw_parts(source, bytes / size_of::<u16>()) };
-        let result = source
-            .iter()
-            .position(|&unit| unit == 0)
-            .map(|end| source[..end].to_vec())
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "CF_UNICODETEXT has no terminating NUL",
-                )
-            });
-        unsafe {
-            GlobalUnlock(memory);
-        }
-        result.map(Some)
+        Ok(self.clipboard_text()?.map(|text| text.encode_utf16().collect()))
     }
 }

@@ -132,6 +132,11 @@ impl Default for ModsDialog {
     }
 }
 impl ModsDialog {
+    pub(crate) fn base_dialog_visibility(&self) -> [bool; 3] {
+        [self.shown, self.shown && matches!(self.popup, Some(Popup::Import)),
+            self.shown && matches!(self.popup, Some(Popup::Details(_)))]
+    }
+
     pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
         self.field_style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.frame.scale);
     }

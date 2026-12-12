@@ -1,5 +1,6 @@
 //! Native UI components translated from `mindustry.ui`; game actions are dispatched by core/desktop.
 pub mod announcements;
+mod base_dialog;
 pub mod unlock_notification;
 pub mod unlock_runtime;
 pub mod bar;
@@ -52,6 +53,7 @@ pub enum UiAction {
     ModContentError,
     Custom(u64),
     OpenUri(String),
+    OpenWiki(String),
     CopyToClipboard(String),
     RulesClipboard(dialogs::custom_rules_dialog::RulesClipboardCommand),
     RulesPlanet(crate::ContentId),
@@ -298,6 +300,7 @@ pub struct Ui {
     building_color_target: Option<crate::world::BuildingRef>,
     pending_actions: Vec<UiAction>,
     pub modal_pause: ModalPauseState,
+    base_dialogs: base_dialog::BaseDialogState,
     active_stat_planet: Option<crate::ContentId>,
     pub game_rules: dialogs::custom_rules_dialog::CustomRulesDialog,
     game_rules_value: Option<crate::game::Rules>,
@@ -618,29 +621,31 @@ impl Ui {
         &mut self,
         event: UiInput,
         bindings: &crate::input::binding::KeyBindings,
-    ) -> Vec<UiAction> {
+        metrics: &impl element::TextMetrics,
+    ) -> std::io::Result<Vec<UiAction>> {
         if let Some(actions) = self.input_overlay(&event) {
-            return actions;
+            return Ok(actions);
         }
-        let commands = if let UiInput::KeyBindingEvent(key) = event {
-            self.controls.capture_key(key)
+        if let UiInput::KeyBindingEvent(key) = event {
+            Ok(self.controls.capture_key(key)
+                .into_iter()
+                .map(UiAction::ControlsCommand)
+                .collect())
         } else {
-            self.controls.input(event, bindings, &self.bundle)
-        };
-        commands
-            .into_iter()
-            .map(UiAction::ControlsCommand)
-            .collect()
+            self.controls.input(event, bindings, &self.bundle, metrics)
+        }
     }
     pub fn draw_controls(
-        &self,
+        &mut self,
         list: &mut DrawList,
         bindings: &crate::input::binding::KeyBindings,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
     ) {
         if self.controls.shown {
             list.z = crate::graphics::Layer::MAX + 1.0;
             self.controls
-                .draw(list, &self.bundle, &self.styles, bindings);
+                .draw(list, &self.bundle, &self.styles, bindings, metrics, assets);
         }
     }
     fn input_overlay(&mut self, event: &UiInput) -> Option<Vec<UiAction>> {
@@ -975,6 +980,7 @@ impl Ui {
             building_color_target: None,
             pending_actions: Vec::new(),
             modal_pause: ModalPauseState::default(),
+            base_dialogs: base_dialog::BaseDialogState::default(),
             active_stat_planet: None,
             game_rules: dialogs::custom_rules_dialog::CustomRulesDialog::new(false),
             game_rules_value: None,

@@ -48,7 +48,7 @@ impl Application {
     fn minimap_screen(&self)->([f32;2],f32,[i32;2],[f32;2]) {
         let window=&self.native.as_ref().unwrap().surface;
         let size=window.inner_size();
-        ([size.width as f32,size.height as f32],window.scale_factor() as f32*self.ui_scale,
+        ([size.width as f32,size.height as f32],self.ui_scale,
             [self.logic.world.width(),self.logic.world.height()],
             [self.ui.menu.platform.margin_left,self.ui.menu.platform.margin_bottom])
     }
@@ -85,14 +85,14 @@ impl Application {
         self.ui.minimapfrag.toggle(available,screen,scale,world,center);
     }
     fn minimap_pan_camera(&mut self,position:Vec2) {
-        if let Some(position)=self.desktop_input.pan_camera(position,self.native_launch.renderer.is_cutscene()) {
+        if let Some(position)=self.input_controller.pan_camera(position,self.native_launch.renderer.is_cutscene()) {
             self.camera.x=position.x;self.camera.y=position.y;
         }
     }
     pub(super) fn update_native_minimap_input(&mut self)->io::Result<()> {
         if !self.logic.state.is_game() {return Ok(());}
         let field=self.native_text_focus() || self.ui.config.has_keyboard_focus()
-            || self.desktop_input.handler.plan_config.borrow().has_keyboard_focus() || self.ui.chat.shown;
+            || self.input_controller.handler().plan_config.borrow().has_keyboard_focus() || self.ui.chat.shown;
         if !self.ui.has_dialog() && !field && self.input.tap(&self.bindings,Binding::Minimap) {
             self.toggle_native_minimap();
         }
@@ -133,12 +133,17 @@ impl Application {
         Ok(consumed)
     }
     pub(super) fn touch_native_minimap(&mut self,touch:&crate::client_input::Touch)->io::Result<bool> {
+        let height = self.native.as_ref().unwrap().surface.inner_size().height as f32;
+        let point = [touch.location.x as f32, height - touch.location.y as f32];
+        self.touch_native_minimap_at(touch, point)
+    }
+    /// Mobile input passes the canonical bottom-left point from NativeMobileInput.
+    pub(super) fn touch_native_minimap_at(&mut self,touch:&crate::client_input::Touch,point:[f32;2])->io::Result<bool> {
         use crate::client_input::TouchPhase;
         let owned=self.native_minimap.touches.contains_key(&touch.id);
         let existing_focus=owned || self.native_minimap.mini_touch==Some(touch.id);
         if !existing_focus && (!self.logic.state.is_game() || self.ui.has_dialog()) {return Ok(false);}
         let(screen,scale,world,margins)=self.minimap_screen();
-        let point=[touch.location.x as f32,screen[1]-touch.location.y as f32];
         let mini_owned=self.native_minimap.mini_touch==Some(touch.id);
         if mini_owned || (!self.ui.minimapfrag.shown() && !owned) {
             if !mini_owned && (!self.mini_visible() || touch.phase!=TouchPhase::Started || self.native_minimap.mini_touch.is_some()) {return Ok(false);}

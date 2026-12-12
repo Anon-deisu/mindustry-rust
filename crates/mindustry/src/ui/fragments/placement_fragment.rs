@@ -168,6 +168,7 @@ enum Hit {
 }
 
 pub struct PlacementFragment {
+    mobile: bool,
     command_panel: super::command_panel::CommandPanel,
     command_view: Option<super::command_panel::CommandPanelView>,
     categories: PlacementCategories,
@@ -193,6 +194,7 @@ pub struct PlacementFragment {
 impl Default for PlacementFragment {
     fn default() -> Self {
         Self {
+            mobile: false,
             command_panel: super::command_panel::CommandPanel::default(),
             command_view: None,
             categories: PlacementCategories::default(),
@@ -218,6 +220,26 @@ impl Default for PlacementFragment {
     }
 }
 impl PlacementFragment {
+    /// PlacementFragment.inputTable belongs to the active input controller.
+    pub fn set_mobile(&mut self, mobile: bool) {
+        self.mobile = mobile;
+    }
+    pub fn mobile_controls_visible(&self) -> bool {
+        self.mobile && self.command_view.is_none()
+    }
+    /// Bottom-left of the four 48-unit buildPlacementUI buttons.
+    pub fn mobile_controls_origin(&self) -> [f32; 2] {
+        let bounds = self.toolbar_bounds(0);
+        [bounds.x, bounds.y]
+    }
+    fn toolbar_bounds(&self, index: usize) -> Bounds {
+        Bounds::new(
+            self.frame().x + 4.0 * self.scale + index as f32 * 48.0 * self.scale,
+            0.0,
+            48.0 * self.scale,
+            48.0 * self.scale,
+        )
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
         self.height = height;
@@ -719,18 +741,14 @@ impl PlacementFragment {
                 return Some(Hit::Info);
             }
         }
-        for index in 0..if context.logic.state.is_campaign() {
+        for index in 0..if self.mobile {
+            0
+        } else if context.logic.state.is_campaign() {
             4
         } else {
             2
         } {
-            if Bounds::new(
-                self.frame().x + 4.0 * self.scale + index as f32 * 48.0 * self.scale,
-                0.0,
-                48.0 * self.scale,
-                48.0 * self.scale,
-            )
-            .contains(point[0], point[1])
+            if self.toolbar_bounds(index).contains(point[0], point[1])
             {
                 return Some(Hit::Toolbar(index));
             }
@@ -993,15 +1011,10 @@ impl PlacementFragment {
         }
         for (index, icon) in ["paste", "book", "tree", "map"]
             .into_iter()
-            .take(if state.is_campaign() { 4 } else { 2 })
+            .take(if self.mobile { 0 } else if state.is_campaign() { 4 } else { 2 })
             .enumerate()
         {
-            let bounds = Bounds::new(
-                frame.x + 4.0 * self.scale + index as f32 * 48.0 * self.scale,
-                0.0,
-                48.0 * self.scale,
-                48.0 * self.scale,
-            );
+            let bounds = self.toolbar_bounds(index);
             let state = if self.pressed == Some(Hit::Toolbar(index)) {
                 "down"
             } else if bounds.contains(self.pointer[0], self.pointer[1]) {

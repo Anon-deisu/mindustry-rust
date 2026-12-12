@@ -130,6 +130,12 @@ impl Default for ModBrowserDialog {
 }
 
 impl ModBrowserDialog {
+    /// Dependency prompts use plain Dialog; shown also includes those prompts.
+    pub(crate) fn base_dialog_visibility(&self) -> [bool; 3] {
+        [self.shown && self.browser_shown, self.shown && self.selected.is_some(),
+            self.shown && self.releases.is_some()]
+    }
+
     pub fn show(
         &mut self,
         mods: &Mods,

@@ -70,7 +70,7 @@ impl DirectionLiquidBridge {
         {
             return false;
         }
-        let incoming = crate::world::edges::get_facing_edge(
+        let edge = crate::world::edges::get_facing_edge(
             &world.tiles,
             world.resolve_block(&source.block).size,
             source.tile_x(),
@@ -78,12 +78,14 @@ impl DirectionLiquidBridge {
             b.tile_x(),
             b.tile_y(),
         )
-        .map_or(-1, |tile| tile.relative_to(b.tile_x(), b.tile_y()) as i32);
-        let relative = if incoming == -1 {
-            -1
-        } else {
-            (incoming + 2) % 4
-        };
+        .unwrap();
+        let tile = world.resolve_tile(b.tile_ref());
+        // relativeToEdge is receiver-to-source, including non-adjacent bridge links.
+        let relative = tile.absolute_relative_to(
+            edge.x as i32,
+            edge.y as i32,
+            world.resolve_block(&tile.block).size,
+        ) as i32;
         let fluids = b.liquids.as_ref().unwrap();
         world.resolve_block(&b.block).has_liquids
             && b.team == source.team

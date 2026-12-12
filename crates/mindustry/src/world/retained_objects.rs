@@ -739,8 +739,11 @@ fn scan_unit(g: &mut Graph, unit: &Unit) {
             if let Some(effect) = &entry.borrow().effect { g.status(shared, effect); }
         }
     }
-    if let Some(head) = &unit.head_segment {
-        g.unit(node, head);
+    for segment in unit.parent_segment.iter()
+        .chain(unit.child_segment.iter())
+        .chain(unit.head_segment.iter())
+    {
+        g.unit(node, segment);
     }
     for reference in unit.type_ref.iter().chain(unit.docked_type.iter()) {
         g.unit_type(node, reference);

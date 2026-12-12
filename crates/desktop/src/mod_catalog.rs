@@ -176,7 +176,7 @@ impl super::Application {
                             .unwrap();
                     })?;
             }
-            ModBrowserCommand::OpenUri(uri) => super::open_url(&uri)?,
+            ModBrowserCommand::OpenUri(uri) => self.services.open_uri(&uri)?,
             ModBrowserCommand::DownloadDependencies(names) => {
                 if self.ui.mod_browser.cached_catalog().is_some() {
                     self.schedule_mod_dependencies(names)?;

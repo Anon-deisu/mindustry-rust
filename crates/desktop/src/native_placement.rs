@@ -6,6 +6,7 @@ use mindustry::{
     ai::block_indexer::BuildingIndexContext,
     arc::{graphics::Color, math::{Mathf, Rect}},
     core::{Logic, World},
+    ctype::ContentRef,
     entities::{UnitCombatAccess, UnitWorld},
     game::Team,
     graphics::{DrawList, Drawf, Layer, Lod, Pal, draw::RegionSource},
@@ -45,14 +46,48 @@ pub fn draw_place(
         return;
     }
     let Some(reference) = &input.handler.block else { return; };
+    let visibility = logic.build_visibility();
+    let environment = BuildEnvironment {
+        state: &logic.state, fog: &logic.fog, visibility: &visibility,
+        advanced_launch_pad_unlocked: logic.advanced_launch_pad_unlocked(),
+        sun_id: mindustry::content::Planets::SUN,
+    };
+    let assembler = logic.world.payloads.definitions.get(&reference.object_id())
+        .is_some_and(|definition| matches!(&*definition.borrow(), PayloadDefinition::Units(UnitDefinition::Assembler(_))));
+    let valid = assembler && input.handler.valid_place(
+        &environment.context(&logic.world, &logic.units), player,
+        input.cursor_x, input.cursor_y, reference, input.handler.rotation, false,
+    );
+    draw.z = Layer::PLANS;
+    draw_place_at(
+        logic, reference, input.cursor_x, input.cursor_y, input.handler.rotation,
+        valid, player_id, config_ui, renderer, lod, laser_opacity, draw,
+    );
+}
+
+/// The original block-specific drawPlace dispatch, shared by held desktop
+/// blocks and the mobile controller's last selected plan. The caller supplies
+/// the selected plan's effective rotation and placement validity.
+pub fn draw_place_at(
+    logic: &mut Logic,
+    reference: &ContentRef,
+    x: i32,
+    y: i32,
+    rotation: i32,
+    valid: bool,
+    player_id: EntityId,
+    config_ui: &BlockConfigFragment,
+    renderer: &Renderer,
+    lod: &Lod,
+    laser_opacity: f32,
+    draw: &mut DrawList,
+) {
+    let player = logic.players.player(player_id);
     let world = &logic.world;
     let block = world.resolve_block(reference);
     let team = player.team;
-    let (x, y) = (input.cursor_x, input.cursor_y);
     let (wx, wy) = (x as f32 * TILE_SIZE + block.offset, y as f32 * TILE_SIZE + block.offset);
-    let rotation = input.handler.rotation;
     let fog = logic.state.rules.borrow().fog;
-    draw.z = Layer::PLANS;
     draw.reset();
 
     // These two subclasses replace Block.drawPlace rather than calling super.
@@ -154,15 +189,6 @@ pub fn draw_place(
                 config.draw_place(block, x, y, configured_building(world, units, config_ui), world.time, draw);
             }
             PayloadDefinition::Units(UnitDefinition::Assembler(config)) => {
-                let visibility = logic.build_visibility();
-                let environment = BuildEnvironment {
-                    state: &logic.state, fog: &logic.fog, visibility: &visibility,
-                    advanced_launch_pad_unlocked: logic.advanced_launch_pad_unlocked(),
-                    sun_id: mindustry::content::Planets::SUN,
-                };
-                let valid = input.handler.valid_place(
-                    &environment.context(world, units), player, x, y, reference, rotation, false,
-                );
                 let rect = config.get_rect(block, wx, wy, rotation);
                 Drawf::dash_rect(draw, if valid { Pal::ACCENT } else { Pal::REMOVE }, rect.x, rect.y, rect.width, rect.height);
             }

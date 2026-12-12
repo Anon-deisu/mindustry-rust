@@ -9,7 +9,7 @@
 //! Application-thread save commands. SaveRuntime alone borrows the canonical Logic.
 use crate::{
     asset_runtime::NativeAssetRuntime, campaign_context::DesktopCampaignHooks,
-    native_file_dialog::NativeFileDialog, ui_actions::NativeUiFileRequest,
+    client_services::PendingFileDialog, ui_actions::NativeUiFileRequest,
 };
 use mindustry::{
     arc::math::Vec2,
@@ -27,7 +27,9 @@ use mindustry::{
     ui::{
         dialogs::{
             file_chooser_dialog::FileChooserDialog,
+            game_data_dialog::GameDataCommand,
             load_dialog::{SaveDialogCommand, SaveDialogKind},
+            schematics_dialog::SchematicCommand,
         },
         file_chooser::{FileChooser, FileChooserRequest},
     },
@@ -39,6 +41,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    task::Poll,
 };
 
 pub(super) enum SaveControlTask {
@@ -57,7 +60,7 @@ enum NativeFilePurpose {
 #[derive(Default)]
 pub(super) struct NativeFileQueue {
     requests: VecDeque<(FileChooserRequest, NativeFilePurpose)>,
-    active: Option<(NativeFileDialog, NativeFilePurpose)>,
+    active: Option<(Box<dyn PendingFileDialog>, NativeFilePurpose)>,
 }
 
 struct NativeSavePreviews<'a> {
@@ -163,8 +166,8 @@ impl super::Application {
                 blocks: &mut self.blocks,
                 fog_renderer: &mut self.fog_renderer,
                 local_player_id: self.local_player_id,
-                command_selection: self.desktop_input.handler.command_units.clone(),
-                cutscene: self.desktop_input.handler.cutscene.clone(),
+                command_selection: self.input_controller.handler().command_units.clone(),
+                cutscene: self.input_controller.handler().cutscene.clone(),
                 effect_viewport,
                 world_ui: mindustry::ui::WorldUiReset {
                     announcements: self.ui.announcements.clone(),
@@ -188,7 +191,7 @@ impl super::Application {
                 client: Some(SaveClient {
                     player_id: self.local_player_id,
                     camera_position: &mut camera_position,
-                    input: &mut self.desktop_input.handler,
+                    input: self.input_controller.handler_mut(),
                 }),
                 hooks: &mut hooks,
                 custom_chunks: &mut self.custom_chunks,
@@ -720,62 +723,114 @@ impl super::Application {
     fn start_next_native_file(&mut self) -> io::Result<()> {
         if self.native_files.active.is_none() {
             if let Some((request, purpose)) = self.native_files.requests.pop_front() {
-                let home = PathBuf::from(
-                    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-                        .expect("Desktop user home directory"),
-                );
-                let last = FileChooserDialog::last_directory(&self.ui.settings.settings, &home);
-                self.native_files.active =
-                    Some((NativeFileDialog::launch(request, last)?, purpose));
+                let directory = self.services.file_chooser_directory();
+                let last = FileChooserDialog::last_directory(&self.ui.settings.settings, &directory);
+                match self.services.choose_file(request, last) {
+                    Ok(dialog) => self.native_files.active = Some((dialog, purpose)),
+                    Err(error) => {
+                        self.cancel_native_file(purpose);
+                        return Err(error);
+                    }
+                }
             }
         }
         Ok(())
     }
 
+    fn cancel_native_file(&mut self, purpose: NativeFilePurpose) {
+        match purpose {
+            NativeFilePurpose::Ui(purpose) => self.native_ui_file_cancelled(purpose),
+            NativeFilePurpose::Save { kind, .. } => self.ui.save_command_failed(kind),
+            NativeFilePurpose::Canvas(_) => {}
+        }
+    }
+
     pub(super) fn poll_native_files(&mut self) -> io::Result<()> {
-        if self
-            .native_files
-            .active
-            .as_ref()
-            .is_some_and(|(dialog, _)| dialog.is_finished())
-        {
-            let (dialog, purpose) = self.native_files.active.take().unwrap();
-            let selection = dialog
-                .finish()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            match selection {
-                Some(selection) => {
-                    FileChooserDialog::set_last_directory(
-                        &mut self.ui.settings.settings,
-                        &selection.last_directory,
-                    );
-                    match purpose {
-                        NativeFilePurpose::Ui(purpose) => {
-                            if let Err(error) =
-                                self.complete_native_ui_file(purpose, selection.files)
-                            {
+        let selection = match self.native_files.active.as_mut() {
+            Some((dialog, _)) => dialog.poll(),
+            None => return self.start_next_native_file(),
+        };
+        let Poll::Ready(selection) = selection else { return Ok(()); };
+        let (dialog, purpose) = self.native_files.active.take().unwrap();
+        let save_command = match &purpose {
+            NativeFilePurpose::Save { kind, command } => Some((*kind, command.clone())),
+            _ => None,
+        };
+        // Retain only completion metadata, not a second copy of the consumer or file state.
+        let data_command = match &purpose {
+            NativeFilePurpose::Ui(NativeUiFileRequest::DataExport) => Some(GameDataCommand::ExportData),
+            NativeFilePurpose::Ui(NativeUiFileRequest::DataImport) => Some(GameDataCommand::ImportData),
+            NativeFilePurpose::Ui(NativeUiFileRequest::LogsExport(_)) => Some(GameDataCommand::ExportLogs),
+            _ => None,
+        };
+        let schematic_export = match &purpose {
+            NativeFilePurpose::Ui(NativeUiFileRequest::SchematicExport { index, .. }) => Some(*index),
+            _ => None,
+        };
+        let succeeded = match selection {
+            Ok(Some(selection)) => {
+                FileChooserDialog::set_last_directory(
+                    &mut self.ui.settings.settings,
+                    &selection.last_directory,
+                );
+                match purpose {
+                    NativeFilePurpose::Save { command, .. } => {
+                        self.complete_native_save_file(command, selection.files)
+                    }
+                    purpose => {
+                        let result = match purpose {
+                            NativeFilePurpose::Ui(purpose) => self.complete_native_ui_file(purpose, selection.files),
+                            NativeFilePurpose::Canvas(purpose) => self.complete_native_canvas_file(purpose, selection.files),
+                            NativeFilePurpose::Save { .. } => unreachable!(),
+                        };
+                        match result {
+                            Ok(()) => true,
+                            Err(error) => {
                                 eprintln!("{error}");
                                 self.ui.show_error_message(error.to_string());
-                            }
-                        }
-                        NativeFilePurpose::Save { kind, command } => {
-                            self.complete_native_save_file(kind, command, selection.files);
-                        }
-                        NativeFilePurpose::Canvas(purpose) => {
-                            if let Err(error) =
-                                self.complete_native_canvas_file(purpose, selection.files)
-                            {
-                                eprintln!("{error}");
-                                self.ui.show_error_message(error.to_string());
+                                false
                             }
                         }
                     }
                 }
-                None => match purpose {
-                    NativeFilePurpose::Ui(purpose) => self.native_ui_file_cancelled(purpose),
-                    NativeFilePurpose::Save { kind, .. } => self.ui.save_command_failed(kind),
-                    NativeFilePurpose::Canvas(_) => {}
-                },
+            }
+            Ok(None) => {
+                self.cancel_native_file(purpose);
+                false
+            }
+            Err(error) => {
+                self.cancel_native_file(purpose);
+                eprintln!("{error}");
+                self.ui.show_error_message(error.to_string());
+                false
+            }
+        };
+        // Android commits its ContentResolver output and iOS presents sharing
+        // only after the canonical consumer has written the local staging file.
+        let committed = match dialog.complete(succeeded) {
+            Ok(()) => succeeded,
+            Err(error) => {
+                if data_command.is_some() {
+                    self.ui.game_data.operation_failed(error.to_string());
+                }
+                eprintln!("{error}");
+                self.ui.show_error_message(error.to_string());
+                false
+            }
+        };
+        if committed {
+            if let Some(command) = data_command {
+                self.ui.game_data.operation_completed(&command);
+            }
+            if let Some(index) = schematic_export {
+                self.ui.schematics.command_succeeded(&SchematicCommand::ExportFile(index));
+            }
+        }
+        if let Some((kind, command)) = save_command {
+            if committed {
+                self.ui.save_command_completed(kind, &command);
+            } else {
+                self.ui.save_command_failed(kind);
             }
         }
         self.start_next_native_file()
@@ -783,12 +838,12 @@ impl super::Application {
 
     fn complete_native_save_file(
         &mut self,
-        kind: SaveDialogKind,
         command: SaveDialogCommand,
         files: Vec<PathBuf>,
-    ) {
+    ) -> bool {
         match command {
             SaveDialogCommand::Import => {
+                let mut succeeded = true;
                 for file in files {
                     if !save_io::is_save_valid(
                         &file,
@@ -796,6 +851,7 @@ impl super::Application {
                         Some(&self.ui.custom.list.maps),
                         &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal },
                     ) {
+                        succeeded = false;
                         self.ui.show_error_message("@save.import.invalid");
                         continue;
                     }
@@ -807,6 +863,7 @@ impl super::Application {
                             &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal },
                         )?;
                         if meta.rules.sector.is_some() {
+                            succeeded = false;
                             self.ui.show_error_message("@save.nocampaign");
                         } else {
                             self.saves.import_save(
@@ -820,6 +877,7 @@ impl super::Application {
                         Ok::<_, io::Error>(())
                     })();
                     if let Err(error) = result {
+                        succeeded = false;
                         eprintln!("{error}");
                         self.ui.show_error_message(format!(
                             "{}\n{error}",
@@ -827,7 +885,7 @@ impl super::Application {
                         ));
                     }
                 }
-                self.ui.save_command_completed(kind, &command);
+                succeeded
             }
             SaveDialogCommand::Export(id) => {
                 let result = match self.saves.prepare_export(id, &files[0]) {
@@ -839,11 +897,11 @@ impl super::Application {
                     }
                 };
                 match result {
-                    Ok(()) => self.ui.save_command_completed(kind, &command),
+                    Ok(()) => true,
                     Err(error) => {
                         eprintln!("{error}");
-                        self.ui.save_command_failed(kind);
                         self.ui.show_error_message(error.to_string());
+                        false
                     }
                 }
             }

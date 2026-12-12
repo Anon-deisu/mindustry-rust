@@ -223,6 +223,10 @@ pub struct CustomRulesDialog {
     pub color_picker: ColorPicker,
 }
 impl CustomRulesDialog {
+    pub(crate) fn base_dialog_visibility(&self) -> [bool; 2] {
+        [self.shown, self.shown && self.edit_shown]
+    }
+
     pub fn new(show_rule_edit_rule: bool) -> Self {
         Self {
             shown: false,

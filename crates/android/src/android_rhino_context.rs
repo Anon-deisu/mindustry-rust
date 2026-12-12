@@ -1,10 +1,20 @@
 // Source: android/src/mindustry/android/AndroidRhinoContext.java
-//! DEX class-loader lifecycle. Java bytecode translation and Android VM class
-//! definition are required host operations; no Rust/desktop script stand-in exists.
+//! Android generated-class context and process-wide factory lifecycle.
+//!
+//! ECMAScript execution belongs to `mindustry::modding::scripts::Scripts` (Boa).
+//! This module implements the Android bytecode/class-loader boundary; entering
+//! it neither creates a second script realm nor replaces the native JS bindings.
 use std::{
+    any::Any,
+    cell::RefCell,
     fs, io,
+    marker::PhantomData,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU32, Ordering},
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, AtomicU64, Ordering},
+    },
 };
 
 pub trait AndroidDexHost {
@@ -18,7 +28,7 @@ pub trait AndroidDexHost {
         dex: &Path,
         code_cache: &Path,
     ) -> io::Result<Self::Class>;
-    fn find_loaded_class(&mut self, name: &str) -> Option<Self::Class>;
+    fn find_loaded_class(&mut self, name: &str) -> io::Result<Option<Self::Class>>;
     fn parent_load_class(&mut self, name: &str) -> io::Result<Self::Class>;
 }
 pub enum DexStorage {
@@ -77,7 +87,7 @@ impl<H: AndroidDexHost> AndroidClassLoader<H> {
         }
     }
     pub fn load_class(&mut self, name: &str) -> io::Result<H::Class> {
-        if let Some(class) = self.host.find_loaded_class(name) {
+        if let Some(class) = self.host.find_loaded_class(name)? {
             return Ok(class);
         }
         if let Some(dex) = self.previous()? {
@@ -85,6 +95,8 @@ impl<H: AndroidDexHost> AndroidClassLoader<H> {
         }
         self.host.parent_load_class(name)
     }
+    /// GeneratedClassLoader.linkClass is intentionally empty in the original.
+    pub fn link_class(&self, _class: &H::Class) {}
     pub fn reset(&mut self) -> io::Result<()> {
         match &mut self.storage {
             DexStorage::InMemory(last) => *last = None,
@@ -96,4 +108,186 @@ impl<H: AndroidDexHost> AndroidClassLoader<H> {
         }
         Ok(())
     }
+}
+
+type ExplicitFactory = Arc<dyn Any + Send + Sync>;
+static GLOBAL_FACTORY: Mutex<Option<ExplicitFactory>> = Mutex::new(None);
+static NEXT_CONTEXT: AtomicU64 = AtomicU64::new(1);
+
+struct ActiveContext {
+    id: u64,
+    enters: usize,
+}
+thread_local! {
+    static ACTIVE_CONTEXT: RefCell<Option<ActiveContext>> = const { RefCell::new(None) };
+}
+
+/// Installs an explicit process-wide factory, matching ContextFactory's global
+/// setter. Once installed, another factory cannot replace it.
+pub fn install_global_context_factory<F: Any + Send + Sync>(factory: F) -> io::Result<()> {
+    let mut global = GLOBAL_FACTORY.lock().unwrap();
+    if global.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "ContextFactory already has an explicit global factory",
+        ));
+    }
+    *global = Some(Arc::new(factory));
+    Ok(())
+}
+
+/// The first Android enter fixes the cache directory and application loader.
+/// Later enters reuse that factory, even when supplied another cache path.
+pub struct AndroidContextFactory<H: AndroidDexHost> {
+    application_class_loader: Mutex<AndroidClassLoader<H>>,
+    sdk: i32,
+    cache_directory: PathBuf,
+    code_cache_directory: PathBuf,
+}
+impl<H: AndroidDexHost> AndroidContextFactory<H> {
+    pub fn new(host: H, sdk: i32, cache: &Path, code_cache: PathBuf) -> io::Result<Self> {
+        Ok(Self {
+            application_class_loader: Mutex::new(AndroidClassLoader::new(
+                host,
+                sdk,
+                cache,
+                code_cache.clone(),
+            )?),
+            sdk,
+            cache_directory: cache.to_path_buf(),
+            code_cache_directory: code_cache,
+        })
+    }
+    pub fn cache_directory(&self) -> &Path {
+        &self.cache_directory
+    }
+    /// The caller supplies a host bound to the requested parent class loader.
+    pub fn create_class_loader(&self, host: H) -> io::Result<AndroidClassLoader<H>> {
+        AndroidClassLoader::new(
+            host,
+            self.sdk,
+            &self.cache_directory,
+            self.code_cache_directory.clone(),
+        )
+    }
+    pub fn with_application_class_loader<R>(
+        &self,
+        action: impl FnOnce(&mut AndroidClassLoader<H>) -> io::Result<R>,
+    ) -> io::Result<R> {
+        action(&mut self.application_class_loader.lock().unwrap())
+    }
+    fn on_context_released(&self) -> io::Result<()> {
+        self.with_application_class_loader(AndroidClassLoader::reset)
+    }
+}
+
+/// A thread's entered context. Nested enters share its identity and loader;
+/// only the final explicit release resets generated DEX, like Context.exit().
+/// The token is thread-affine because Rhino enter/exit are thread-affine.
+#[must_use = "release the entered Android context when its owner exits"]
+pub struct AndroidScriptContext<H: AndroidDexHost> {
+    id: u64,
+    factory: Arc<AndroidContextFactory<H>>,
+    thread: PhantomData<Rc<()>>,
+}
+impl<H: AndroidDexHost> AndroidScriptContext<H> {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+    pub fn factory(&self) -> &Arc<AndroidContextFactory<H>> {
+        &self.factory
+    }
+    pub fn define_class(&self, name: &str, bytecode: &[u8]) -> io::Result<H::Class> {
+        self.factory
+            .with_application_class_loader(|loader| loader.define_class(name, bytecode))
+    }
+    pub fn load_class(&self, name: &str) -> io::Result<H::Class> {
+        self.factory
+            .with_application_class_loader(|loader| loader.load_class(name))
+    }
+    pub fn release(self) -> io::Result<()> {
+        let released = ACTIVE_CONTEXT.with(|slot| {
+            let mut active = slot.borrow_mut();
+            let context = active.as_mut().unwrap();
+            context.enters -= 1;
+            if context.enters == 0 {
+                *active = None;
+                true
+            } else {
+                false
+            }
+        });
+        if released {
+            self.factory.on_context_released()?;
+        }
+        Ok(())
+    }
+}
+
+pub fn enter_with_host<H: AndroidDexHost + Send + 'static>(
+    sdk: i32,
+    cache_directory: &Path,
+    code_cache_directory: PathBuf,
+    make_host: impl FnOnce() -> io::Result<H>,
+) -> io::Result<AndroidScriptContext<H>> {
+    let factory =
+        {
+            let mut global = GLOBAL_FACTORY.lock().unwrap();
+            if global.is_none() {
+                *global = Some(Arc::new(AndroidContextFactory::new(
+                    make_host()?,
+                    sdk,
+                    cache_directory,
+                    code_cache_directory,
+                )?));
+            }
+            Arc::clone(global.as_ref().unwrap())
+            .downcast::<AndroidContextFactory<H>>()
+            .map_err(|_| io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Cannot initialize factory for Android Rhino: There is already another factory",
+            ))?
+        };
+    let id = ACTIVE_CONTEXT.with(|slot| {
+        let mut active = slot.borrow_mut();
+        let context = active.get_or_insert_with(|| ActiveContext {
+            id: NEXT_CONTEXT.fetch_add(1, Ordering::Relaxed),
+            enters: 0,
+        });
+        context.enters += 1;
+        context.id
+    });
+    Ok(AndroidScriptContext {
+        id,
+        factory,
+        thread: PhantomData,
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn enter(
+    cache_directory: &Path,
+    activity: &crate::android_activity::AndroidActivity,
+) -> io::Result<AndroidScriptContext<crate::android_dex_native::NativeAndroidDexHost>> {
+    use crate::android_dex_native::NativeAndroidDexHost;
+    use jni::objects::JString;
+    let (sdk, code_cache, host) = activity.with_env(|env, activity| {
+        let sdk = env
+            .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?
+            .i()?;
+        let cache = env
+            .call_method(activity, "getCodeCacheDir", "()Ljava/io/File;", &[])?
+            .l()?;
+        let path = JString::from(
+            env.call_method(cache, "getPath", "()Ljava/lang/String;", &[])?
+                .l()?,
+        );
+        let code_cache = PathBuf::from(String::from(env.get_string(&path)?));
+        let parent = env
+            .call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+            .l()?;
+        let parent = env.new_global_ref(parent)?;
+        Ok((sdk, code_cache, NativeAndroidDexHost::new(env, parent)?))
+    })?;
+    enter_with_host(sdk, cache_directory, code_cache, || Ok(host))
 }

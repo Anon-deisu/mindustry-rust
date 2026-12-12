@@ -17,6 +17,7 @@ pub struct AndroidConfiguration {
 }
 #[derive(Clone, Debug)]
 pub struct FileChooserParams {
+    pub request_id: u64,
     pub open: bool,
     pub extensions: Vec<String>,
     pub file_name: String,
@@ -65,6 +66,8 @@ pub struct Touch {
 /// Required Android SDK and canonical ClientLauncher operations. No desktop
 /// backend or default implementation is substituted for an absent JNI owner.
 pub trait AndroidHost {
+    type ScriptContext;
+    type JarClassLoader;
     fn sdk_version(&self) -> i32;
     fn phone_type(&self) -> Option<i32>;
     fn external_files_directory(&self) -> io::Result<PathBuf>;
@@ -84,10 +87,12 @@ pub trait AndroidHost {
     fn text_client(&mut self, text: &str) -> io::Result<()>;
     fn move_task_to_back(&mut self, non_root: bool) -> io::Result<()>;
     fn set_requested_orientation(&mut self, orientation: Orientation) -> io::Result<()>;
-    fn permission_granted(&self, permission: &str) -> bool;
+    fn permission_granted(&self, permission: &str) -> io::Result<bool>;
     fn request_permissions(&mut self, permissions: &[&str], code: i32) -> io::Result<()>;
     fn start_document_activity(&mut self, intent: &DocumentIntent) -> io::Result<i32>;
-    fn show_legacy_file_chooser(&mut self, params: &FileChooserParams) -> io::Result<()>;
+    fn show_legacy_file_chooser(&mut self, params: &FileChooserParams) -> io::Result<i32>;
+    fn cancel_choose(&mut self, params: &FileChooserParams);
+    fn log_error(&self, error: &io::Error);
     fn read_content_uri(&mut self, uri: &str) -> io::Result<Vec<u8>>;
     fn write_content_uri(&mut self, uri: &str, mode: &str, bytes: &[u8]) -> io::Result<()>;
     fn choose_result(
@@ -101,10 +106,10 @@ pub trait AndroidHost {
     fn load_dex_jar_child_first(
         &mut self,
         jar: &Path,
-        optimized_directory: &Path,
-    ) -> io::Result<()>;
+        parent: Option<&Self::JarClassLoader>,
+    ) -> io::Result<Self::JarClassLoader>;
     fn internal_files_directory(&self) -> PathBuf;
-    fn enter_android_script_context(&mut self, cache_directory: &Path) -> io::Result<()>;
+    fn enter_android_script_context(&mut self, cache_directory: &Path) -> io::Result<Self::ScriptContext>;
 }
 
 enum Posted<H: AndroidHost> {
@@ -127,6 +132,7 @@ pub struct AndroidLauncher<H: AndroidHost> {
     permission_callback: Option<Box<dyn FnOnce(&mut H) -> io::Result<()>>>,
     posted: VecDeque<Posted<H>>,
     document_requests: BTreeMap<i32, FileChooserParams>,
+    next_import: u64,
 }
 impl<H: AndroidHost> AndroidLauncher<H> {
     pub fn new(host: H) -> Self {
@@ -138,6 +144,7 @@ impl<H: AndroidHost> AndroidLauncher<H> {
             permission_callback: None,
             posted: VecDeque::new(),
             document_requests: BTreeMap::new(),
+            next_import: 0,
         }
     }
     pub fn on_create(&mut self, intent: Option<IntentData>) -> io::Result<()> {
@@ -153,11 +160,16 @@ impl<H: AndroidHost> AndroidLauncher<H> {
         if let Some(intent) = intent {
             self.posted.push_back(Posted::ClientLoadIntent(intent));
         }
+        // Upstream logs storage migration failures while retaining the running client.
+        if let Err(error) = self.migrate_storage() { self.host.log_error(&error); }
+        Ok(())
+    }
+    fn migrate_storage(&mut self) -> io::Result<()> {
         let data = self.host.external_files_directory()?;
         self.host.set_data_directory(&data)?;
         let cache = data.join("cache");
         if cache.exists() {
-            fs::remove_dir_all(&cache)?;
+            if let Err(error) = fs::remove_dir_all(&cache) { self.host.log_error(&error); }
         }
         let local = self.host.local_storage_directory();
         if !local.join("files_moved").exists() {
@@ -209,7 +221,10 @@ impl<H: AndroidHost> AndroidLauncher<H> {
                 Posted::Choose { params, files, .. } => self.host.choose_result(&params, files)?,
                 Posted::Connect(host, port) => self.host.confirm_connect(&host, port)?,
                 Posted::Import(file) => self.host.import_file(&file)?,
-                Posted::LegacyChooser(params) => self.host.show_legacy_file_chooser(&params)?,
+                Posted::LegacyChooser(params) => {
+                    let request = self.host.show_legacy_file_chooser(&params)?;
+                    self.document_requests.insert(request, params);
+                }
                 Posted::PermissionCallback(callback) => callback(&mut self.host)?,
             }
         }
@@ -227,7 +242,7 @@ impl<H: AndroidHost> AndroidLauncher<H> {
     pub fn hide(&mut self) -> io::Result<()> {
         self.host.move_task_to_back(true)
     }
-    pub fn get_script_context(&mut self) -> io::Result<()> {
+    pub fn get_script_context(&mut self) -> io::Result<H::ScriptContext> {
         self.host
             .enter_android_script_context(&self.host.cache_directory())
     }
@@ -261,18 +276,19 @@ impl<H: AndroidHost> AndroidLauncher<H> {
             let request = self.host.start_document_activity(&intent)?;
             self.document_requests.insert(request, params);
         } else if self.host.sdk_version() >= 23
-            && (!self.host.permission_granted(WRITE_EXTERNAL_STORAGE)
-                || !self.host.permission_granted(READ_EXTERNAL_STORAGE))
+            && (!self.host.permission_granted(WRITE_EXTERNAL_STORAGE)?
+                || !self.host.permission_granted(READ_EXTERNAL_STORAGE)?)
         {
-            let permissions: Vec<_> = [WRITE_EXTERNAL_STORAGE, READ_EXTERNAL_STORAGE]
-                .into_iter()
-                .filter(|permission| !self.host.permission_granted(permission))
-                .collect();
+            let mut permissions = Vec::new();
+            for permission in [WRITE_EXTERNAL_STORAGE, READ_EXTERNAL_STORAGE] {
+                if !self.host.permission_granted(permission)? { permissions.push(permission); }
+            }
             self.chooser = Some(params);
             self.host
                 .request_permissions(&permissions, PERMISSION_REQUEST_CODE)?;
         } else {
-            self.host.show_legacy_file_chooser(&params)?;
+            let request = self.host.show_legacy_file_chooser(&params)?;
+            self.document_requests.insert(request, params);
         }
         Ok(())
     }
@@ -288,6 +304,7 @@ impl<H: AndroidHost> AndroidLauncher<H> {
             .remove(&request)
             .ok_or_else(|| io::Error::other("Document activity has no file chooser request"))?;
         if !result_ok || data_uri.is_none() {
+            self.host.cancel_choose(&params);
             return Ok(());
         }
         let files = match clip_data {
@@ -295,6 +312,7 @@ impl<H: AndroidHost> AndroidLauncher<H> {
             None => vec![data_uri.unwrap()],
         };
         if files.is_empty() || files[0].path.contains("(invalid)") {
+            self.host.cancel_choose(&params);
             return Ok(());
         }
         self.posted.push_back(Posted::Choose {
@@ -316,9 +334,11 @@ impl<H: AndroidHost> AndroidLauncher<H> {
         grant_results: &[bool],
     ) -> io::Result<()> {
         if code == PERMISSION_REQUEST_CODE && grant_results.iter().all(|granted| *granted) {
-            if let Some(params) = &self.chooser {
-                self.posted.push_back(Posted::LegacyChooser(params.clone()));
+            if let Some(params) = self.chooser.take() {
+                self.posted.push_back(Posted::LegacyChooser(params));
             }
+        } else if code == PERMISSION_REQUEST_CODE {
+            if let Some(params) = self.chooser.take() { self.host.cancel_choose(&params); }
             if let Some(callback) = self.permission_callback.take() {
                 self.posted.push_back(Posted::PermissionCallback(callback));
             }
@@ -332,7 +352,12 @@ impl<H: AndroidHost> AndroidLauncher<H> {
         self.permission_callback = Some(Box::new(callback));
     }
     pub fn on_new_intent(&mut self, intent: IntentData) -> io::Result<()> {
-        self.handle_intent(intent)
+        if self.client_loaded {
+            self.handle_intent(intent)
+        } else {
+            self.posted.push_back(Posted::ClientLoadIntent(intent));
+            Ok(())
+        }
     }
     fn handle_intent(&mut self, intent: IntentData) -> io::Result<()> {
         self.host.consume_intent_data()?;
@@ -350,48 +375,17 @@ impl<H: AndroidHost> AndroidLauncher<H> {
                 self.posted.push_back(Posted::Connect(host, port));
             }
         } else {
-            let file = self.host.cache_directory().join("imported");
+            self.next_import += 1;
+            let file = self.host.cache_directory().join(format!("imported-{}", self.next_import));
             fs::write(&file, self.host.read_content_uri(&intent.source.uri)?)?;
             self.posted.push_back(Posted::Import(file));
         }
         Ok(())
     }
-    pub fn load_jar(&mut self, jar: &Path) -> io::Result<()> {
-        let loaded = (|| {
-            let mut permissions = fs::metadata(jar)?.permissions();
-            permissions.set_readonly(true);
-            fs::set_permissions(jar, permissions)?;
-            self.host
-                .load_dex_jar_child_first(jar, &self.host.internal_files_directory())
-        })();
-        match loaded {
-            Ok(()) => Ok(()),
-            Err(error)
-                if error.kind() == io::ErrorKind::PermissionDenied
-                    && self.host.sdk_version() >= 27 =>
-            {
-                let directory = self
-                    .host
-                    .cache_directory()
-                    .join("mods")
-                    .join(jar.file_stem().unwrap());
-                if jar.parent() == Some(directory.as_path()) {
-                    return Err(error);
-                }
-                fs::create_dir_all(&directory)?;
-                let modified = fs::metadata(jar)?
-                    .modified()?
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_err(io::Error::other)?
-                    .as_millis();
-                let cached = directory.join(format!("{modified:x}.zip"));
-                if !cached.exists() || fs::metadata(jar)?.len() != fs::metadata(&cached)?.len() {
-                    fs::copy(jar, &cached)?;
-                }
-                self.load_jar(&cached)
-            }
-            Err(error) => Err(error),
-        }
+    pub fn load_jar(&mut self, jar: &Path, parent: Option<&H::JarClassLoader>) -> io::Result<H::JarClassLoader> {
+        // SecurityException must remain distinguishable from IOException; the SDK
+        // bridge performs upstream's Android 14 private-cache retry before JNI translation.
+        self.host.load_dex_jar_child_first(jar, parent)
     }
     /// The upstream Android override is intentionally empty; Android exports
     /// files through ACTION_CREATE_DOCUMENT, unlike iOS's activity sheet.

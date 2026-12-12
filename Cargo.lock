@@ -2198,6 +2198,12 @@ dependencies = [
 [[package]]
 name = "mindustry-android"
 version = "0.1.0"
+dependencies = [
+ "glow",
+ "jni 0.21.1",
+ "mindustry",
+ "mindustry-desktop",
+]
 
 [[package]]
 name = "mindustry-desktop"
@@ -2222,6 +2228,12 @@ dependencies = [
 [[package]]
 name = "mindustry-ios"
 version = "0.1.0"
+dependencies = [
+ "cc",
+ "glow",
+ "mindustry",
+ "mindustry-desktop",
+]
 
 [[package]]
 name = "mindustry-server"

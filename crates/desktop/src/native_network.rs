@@ -1219,8 +1219,8 @@ impl super::Application {
                                 minimap: Some(resources.minimap),
                                 player_units: &mut self.player_units,
                                 local_player_id: Some(self.local_player_id),
-                                command_selection: Some(self.desktop_input.handler.command_units.clone()),
-                                cutscene: Some(self.desktop_input.handler.cutscene.clone()),
+                                command_selection: Some(self.input_controller.handler().command_units.clone()),
+                                cutscene: Some(self.input_controller.handler().cutscene.clone()),
                                 headless: false,
                                 effect_viewport: Some(viewport),
                             };
@@ -1339,18 +1339,19 @@ impl super::Application {
             .update_client_commands(&mut self.net, &self.logic, |message| {
                 present_command(chat, audio.as_mut(), message)
             })?;
-        // Source: InputHandler.getSyncedPlans reads the plans recorded by input
-        // drawing, not the unit's accepted construction queue.
-        let plans = self
-            .desktop_input
-            .handler
-            .last_plans
-            .iter()
-            .filter_map(|plan| {
-                let plan = plan.borrow();
-                (!plan.breaking).then(|| plan.clone())
-            })
-            .collect::<Vec<_>>();
+        // Source: InputHandler.getSyncedPlans and MobileInput.getSyncedPlans.
+        // Both read the active controller's actual plan references. Mobile also
+        // publishes the plans selected on the touch interface.
+        let mut synced_plans = Vec::new();
+        if let Some(mobile) = self.input_controller.as_mobile() {
+            mobile.controller.get_synced_plans(&mut synced_plans);
+        } else {
+            synced_plans.extend(
+                self.input_controller.handler().last_plans.iter()
+                    .filter(|plan| !plan.borrow().breaking).cloned(),
+            );
+        }
+        let plans = synced_plans.iter().map(|plan| plan.borrow().clone()).collect::<Vec<_>>();
         let fps = self.network_state.fps;
         let local_player = self.local_player_id;
         self.with_simulation(|logic, services| {
@@ -1361,7 +1362,7 @@ impl super::Application {
             &mut self.net,
             &mut self.logic,
             self.local_player_id,
-            &self.desktop_input.handler,
+            self.input_controller.handler(),
             self.ui.chat.shown,
             self.camera.view(size.width, size.height),
         )?;
@@ -1423,7 +1424,7 @@ impl super::Application {
                 saves: &mut self.saves,
                 planet_renderer: &mut self.planet_renderer,
                 landing_buildings: &mut self.landing_buildings,
-                input: &mut self.desktop_input.handler,
+                input: self.input_controller.handler_mut(),
                 blocks: &mut self.blocks,
                 fog_renderer: &mut self.fog_renderer,
             },
@@ -1484,7 +1485,7 @@ impl super::Application {
                 self.fog_renderer.world_loaded();
                 self.ui
                     .placement
-                    .world_loaded(&mut self.desktop_input.handler.block);
+                    .world_loaded(&mut self.input_controller.handler_mut().block);
                 self.ui.placement.reset();
                 self.ui.hud.core_info.reset_used();
                 let player = self.logic.players.player(self.local_player_id);
@@ -1923,8 +1924,8 @@ impl super::Application {
                 bundle: &self.ui.bundle, layout: resources.layout, icons: resources.icons,
             },
             fog_renderer: &mut self.fog_renderer,
-            command_selection: self.desktop_input.handler.command_units.clone(),
-            cutscene: self.desktop_input.handler.cutscene.clone(),
+            command_selection: self.input_controller.handler().command_units.clone(),
+            cutscene: self.input_controller.handler().cutscene.clone(),
         };
         self.net_server.send_chat_message(
             &mut self.net,

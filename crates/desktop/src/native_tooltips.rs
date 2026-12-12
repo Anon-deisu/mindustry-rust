@@ -11,7 +11,8 @@ use mindustry::{
 
 impl Application {
     fn native_tooltip_touched(&self) -> bool {
-        [Key::MouseLeft, Key::MouseRight, Key::MouseMiddle, Key::MouseBack, Key::MouseForward]
+        self.input_controller.as_mobile().is_some_and(|mobile| mobile.touched_primary())
+            || [Key::MouseLeft, Key::MouseRight, Key::MouseMiddle, Key::MouseBack, Key::MouseForward]
             .into_iter().any(|key| self.input.pressed(key))
     }
 
@@ -25,12 +26,12 @@ impl Application {
             && !self.ui.menus.shown() && !self.ui.effects.shown && !self.ui.menu.console_shown;
         let in_game = self.logic.state.is_game() && !self.ui.planet_dialog.shown && self.ui.hud.shown();
         let hover_enabled = in_game && !self.ui.has_dialog()
-            && !self.desktop_input.handler.plan_config.borrow().has_config_mouse(self.input.pointer)
+            && !self.input_controller.handler().plan_config.borrow().has_config_mouse(self.input.pointer)
             && !self.ui.config.has_config_mouse(self.input.pointer)
             && !self.ui.inventory.has_mouse(self.input.pointer);
         let plan_hover = self.logic.state.is_game() && !self.ui.planet_dialog.shown
             && !self.ui.has_dialog() && !self.ui.minimapfrag.shown()
-            && self.desktop_input.handler.plan_config.borrow().has_mouse(self.input.pointer);
+            && self.input_controller.handler().plan_config.borrow().has_mouse(self.input.pointer);
         // The input-owned plan actor is above placement/inventory/config, and
         // its ItemSelection buttons retain their own Arc Tooltip listeners.
         let mut targets = if in_game && !self.ui.menu.platform.mobile && !plan_hover {
@@ -40,7 +41,7 @@ impl Application {
             targets
         } else { Vec::new() };
         if self.logic.state.is_game() && !self.ui.planet_dialog.shown {
-            targets.extend(self.desktop_input.handler.plan_config.borrow().tooltip_targets());
+            targets.extend(self.input_controller.handler().plan_config.borrow().tooltip_targets());
         }
         if self.ui.logic_dialog.shown {
             targets = if logic_hover && !self.ui.menu.platform.mobile {
@@ -71,7 +72,7 @@ impl Application {
             };
             self.ui.hud.core_info.attack_hit(self.input.pointer)
                 || self.ui.placement.consumption_hand_cursor_at(
-                    self.input.pointer, self.desktop_input.handler.block.as_ref(), &context)
+                    self.input.pointer, self.input_controller.handler().block.as_ref(), &context)
         } else { false };
         let clickable = clickable || (hover_enabled && self.ui.tooltips.mouse_over_scene()
             && !self.ui.menu.platform.mobile && self.ui.hints.consumes_pointer_down(self.input.pointer));
@@ -89,7 +90,7 @@ impl Application {
         let mobile = self.ui.menu.platform.mobile;
         let metrics = self.native.as_ref().unwrap().renderer.font_metrics();
         match event {
-            UiInput::PointerMoved { x, y } => self.ui.tooltips.pointer_moved([*x, *y], -1, touched, mobile, metrics),
+            UiInput::PointerMoved { x, y } => self.ui.tooltips.pointer_moved([*x, *y], if mobile { 0 } else { -1 }, touched, mobile, metrics),
             _ => {},
         }
     }
@@ -122,6 +123,11 @@ impl Application {
     pub(super) fn touch_native_tooltips(&mut self, touch: crate::client_input::Touch) {
         let height = self.native.as_ref().unwrap().surface.inner_size().height as f32;
         let point = [touch.location.x as f32, height - touch.location.y as f32];
+        self.touch_native_tooltips_at(touch, point);
+    }
+
+    /// Mobile input passes the canonical bottom-left point from NativeMobileInput.
+    pub(super) fn touch_native_tooltips_at(&mut self, touch: crate::client_input::Touch, point: [f32; 2]) {
         self.input.pointer = point;
         self.sync_native_tooltips();
         let native = self.native.as_ref().unwrap();

@@ -159,6 +159,11 @@ pub struct StoredTile {
     pub floor_data: i8,
     pub overlay_data: i8,
     pub extra_data: i32,
+    /// Number of following block-run tiles. Only the run head has a wire record.
+    pub block_run: u8,
+    /// ShortChunkSaveVersion's trailing byte, applied after a second setBlock.
+    /// None for an old-data bit on a record with a building: it reads no byte.
+    pub legacy_data: Option<i8>,
 }
 #[derive(Clone, Debug)]
 pub struct StoredTiles {
@@ -182,6 +187,8 @@ impl StoredTiles {
                     floor_data: 0,
                     overlay_data: 0,
                     extra_data: 0,
+                    block_run: 0,
+                    legacy_data: None,
                 })
                 .collect(),
         }
@@ -222,7 +229,8 @@ pub struct StoredMap {
     pub tiles: StoredTiles,
     pub buildings: BTreeMap<usize, StoredBuilding>,
     pub linked_building_tiles: BTreeSet<usize>,
-    /// Tiles whose floor, overlay, or block declares saveData, even when all data is zero.
+    /// Records with seven-byte tile data (or live tiles declaring saveData).
+    /// The legacy one-byte write is kept separately in StoredTile::legacy_data.
     pub data_tiles: BTreeSet<usize>,
 }
 
@@ -272,6 +280,7 @@ pub fn read_legacy_map<R: Read>(
             buildings.insert(index, StoredBuilding { revision, data });
         } else {
             let run = input.read_u8()? as usize;
+            tiles.array[index].block_run = run as u8;
             let end = index + run + 1;
             let slice = tiles.array.get_mut(index + 1..end).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "block run exceeds world size")
@@ -319,7 +328,7 @@ fn read_map_format<R: Read>(input: &mut Reads<R>, legacy_short: bool) -> io::Res
         let had_building = flags & 1 != 0;
         let old_data = legacy_short && flags & 2 != 0;
         let data = flags & 4 != 0;
-        if data || old_data {
+        if data {
             data_tiles.insert(index);
         }
         let tile = &mut tiles.array[index];
@@ -347,10 +356,11 @@ fn read_map_format<R: Read>(input: &mut Reads<R>, legacy_short: bool) -> io::Res
             }
         } else if old_data || data {
             if old_data {
-                tile.data = input.read_i8()?;
+                tile.legacy_data = Some(input.read_i8()?);
             }
         } else {
             let run = input.read_u8()? as usize;
+            tiles.array[index].block_run = run as u8;
             let end = index + run + 1;
             let slice = tiles.array.get_mut(index + 1..end).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "block run exceeds world size")

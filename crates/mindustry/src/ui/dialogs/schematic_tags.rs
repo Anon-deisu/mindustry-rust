@@ -137,6 +137,14 @@ pub struct SchematicTags {
 }
 
 impl SchematicTags {
+    pub(crate) fn base_dialog_visibility(&self) -> [bool; 2] {
+        let contains = |test: fn(&Page) -> bool| {
+            self.page.as_ref().is_some_and(test) || self.history.iter().any(test)
+        };
+        [contains(|page| matches!(page, Page::All)),
+            contains(|page| matches!(page, Page::Add(_)))]
+    }
+
     pub(super) fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource, scale: f32) {
         self.field_style = TextFieldStyle::from_style(styles.get("defaultField"), assets, scale);
     }

@@ -39,6 +39,8 @@ pub enum MobileUiAction {
 pub struct MobileUiView {
     pub scale: f32,
     pub placement_origin: [f32; 2],
+    /// PlacementFragment inputTable is hidden with the HUD or command table.
+    pub placement_visible: bool,
     pub margin_bottom: f32,
     pub console_shown: bool,
     pub logic_hide_hud: bool,
@@ -105,58 +107,60 @@ impl MobileInput {
                 flip,
             })
         };
-        for (index, action, icon, checked) in [
-            (0, Break, "hammer", self.mode == PlaceMode::Breaking),
-            (1, Diagonal, "diagonal", settings.get_bool("swapdiagonal")),
-            (
-                2,
-                RotateOrSchematic,
-                if arrow { "right" } else { "copy" },
-                !arrow && self.schematic_mode,
-            ),
-        ] {
-            add(
-                action,
-                Bounds::new(
-                    view.placement_origin[0] + index as f32 * 48.0 * s,
-                    view.placement_origin[1],
-                    48.0 * s,
-                    48.0 * s,
+        if view.placement_visible {
+            for (index, action, icon, checked) in [
+                (0, Break, "hammer", self.mode == PlaceMode::Breaking),
+                (1, Diagonal, "diagonal", settings.get_bool("swapdiagonal")),
+                (
+                    2,
+                    RotateOrSchematic,
+                    if arrow { "right" } else { "copy" },
+                    !arrow && self.schematic_mode,
                 ),
-                icon,
-                None,
-                checked,
-                false,
-                "clearNoneTogglei",
-                if action == RotateOrSchematic && arrow {
-                    self.handler.rotation as f32 * 90.0
-                } else {
-                    0.0
-                },
-                false,
-            );
-        }
-        if !self.handler.select_plans.is_empty() || self.schematic_mode || self.rebuild_mode {
-            add(
-                Confirm,
-                Bounds::new(
-                    view.placement_origin[0] + 144.0 * s,
-                    view.placement_origin[1],
-                    48.0 * s,
-                    48.0 * s,
-                ),
-                if self.schematic_mode || self.rebuild_mode {
-                    "wrench"
-                } else {
-                    "ok"
-                },
-                None,
-                self.rebuild_mode,
-                dead,
-                "clearNoneTogglei",
-                0.0,
-                false,
-            );
+            ] {
+                add(
+                    action,
+                    Bounds::new(
+                        view.placement_origin[0] + index as f32 * 48.0 * s,
+                        view.placement_origin[1],
+                        48.0 * s,
+                        48.0 * s,
+                    ),
+                    icon,
+                    None,
+                    checked,
+                    false,
+                    "clearNoneTogglei",
+                    if action == RotateOrSchematic && arrow {
+                        self.handler.rotation as f32 * 90.0
+                    } else {
+                        0.0
+                    },
+                    false,
+                );
+            }
+            if !self.handler.select_plans.is_empty() || self.schematic_mode || self.rebuild_mode {
+                add(
+                    Confirm,
+                    Bounds::new(
+                        view.placement_origin[0] + 144.0 * s,
+                        view.placement_origin[1],
+                        48.0 * s,
+                        48.0 * s,
+                    ),
+                    if self.schematic_mode || self.rebuild_mode {
+                        "wrench"
+                    } else {
+                        "ok"
+                    },
+                    None,
+                    self.rebuild_mode,
+                    dead,
+                    "clearNoneTogglei",
+                    0.0,
+                    false,
+                );
+            }
         }
         let cancel = self.show_cancel(player, world, units, view.console_shown);
         if cancel {
@@ -321,6 +325,15 @@ impl MobileInput {
             list.rect(0.0, 0.0, 155.0 * view.scale, view.margin_bottom);
         }
         for button in self.ui_buttons(view, player, world, units, settings) {
+            // Placement controls are children of PlacementFragment's pane;
+            // left-side controls retain the independent MobileInput UI layer.
+            list.z = match button.action {
+                MobileUiAction::Break
+                | MobileUiAction::Diagonal
+                | MobileUiAction::RotateOrSchematic
+                | MobileUiAction::Confirm => Layer::MAX + 1.0,
+                _ => Layer::MAX,
+            };
             let style = styles.get(button.style);
             let state = if button.disabled && style.drawable("disabled").is_some() {
                 "disabled"

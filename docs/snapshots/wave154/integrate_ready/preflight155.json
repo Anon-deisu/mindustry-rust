@@ -1,0 +1,1898 @@
+{
+  "selected": [
+    {
+      "package": "platform_next",
+      "manifest_sha256": "b6ea8d4cee79569cb194e39cfd7b455ed54639cfae73d2f8ee1173e7ddd2a7d3",
+      "patch_sha256": "e209570414c8a9e296eb000fe7ca70b20941ff9d0e969fabfdf671bec2f48db9"
+    },
+    {
+      "package": "lifecycle_next",
+      "manifest_sha256": "a80049f90ed53119481aa6e0509e4db6b1831d600d878a5affa0115f91470fa6",
+      "patch_sha256": "ddd85dfaa1e8b784cdcc7a5651061e90e0960b698e0fb916969b28e45d6d9a06"
+    },
+    {
+      "package": "mobile_controller_next",
+      "manifest_sha256": "9b657d0c41bd8ff9dd8dc481c7de47bdab584c86d8ea8aa82ab8e9902dcc2e5a",
+      "patch_sha256": "9f64c1f3c2122b23087d98cf5163a9b460f95b0c68f795907911bdbc8aebd1b8"
+    },
+    {
+      "package": "mobile_host_next",
+      "manifest_sha256": "7b207346f04a440245b42625ae4cc2e623d36314c0b3c034972f061aca869c6f",
+      "patch_sha256": "21a8446c4378ecf7ce20b3a441ca320d395be23eed52c76564bcb96b03db9f99"
+    },
+    {
+      "package": "ui_next",
+      "manifest_sha256": "fc6dadac1e5d9c17e9cf928ade349d25c1032e9e0a1783e45b75a47278de6b89",
+      "patch_sha256": "f850fe14ff783a9db17e176d99bfb6eff16c77d11460b710c37f19c55d759467"
+    },
+    {
+      "package": "editor_import_next",
+      "manifest_sha256": "38a814efe0f694c007b2ce03c1fc1dd03500ce56d61b2e52e95f370089db9eea",
+      "patch_sha256": "84dd057eeaba0add5724324dc73a7d3265a95e418dd0365edd7f342fdb270c70"
+    },
+    {
+      "package": "save_next",
+      "manifest_sha256": "588cc4a0a698394adb0a77db5736dc096cc8a980c36ce0bcceccd0a4b5c1bb24",
+      "patch_sha256": "2a2d48eee9a020dd1916a1cebf64b449513ec6840cbbbfd9d20fc30a43476016"
+    },
+    {
+      "package": "segment_next",
+      "manifest_sha256": "9fd044b0facb6ff53cbe179122076ab349f30452af9f781998f3fbbb16b7dbf7",
+      "patch_sha256": "10e4b4251b57dc151c13aff842a6b43f79c79d31ac1a837bd4bbabbfac293175"
+    },
+    {
+      "package": "android_next",
+      "manifest_sha256": "347ce885df4661e18d068d37e7f5acda50aed5b4782cd78c4ee7ee843a9daed0",
+      "patch_sha256": "3c5390c2f2d050df33ebc415994210ee6b103949d780a697e12c575877a137e7"
+    },
+    {
+      "package": "ios_next",
+      "manifest_sha256": "454efd0028a1e9f3c15afbf18dd8283f380bf59a7efd3757df1415a5fad4cbd8",
+      "patch_sha256": "2ca31b8cfffb2d31dfcfa400f24ac11417470f4f1d556fb043748b07c4d4a794"
+    },
+    {
+      "package": "turrets_next",
+      "manifest_sha256": "ff1b184fd8becb040e4c2e26e43466a00b52b7f16853548e629822409ba28ef3",
+      "patch_sha256": "e64fbbd16343d979ff1eee081642ecd5753355c627eb36749d49cb8a1641d3e5"
+    },
+    {
+      "package": "logistics_next",
+      "manifest_sha256": "957bb4b23b89273a35c449bb51bba9ba32da12f4036388b241ccd3a294eb15fd",
+      "patch_sha256": "88437b382e39e9d6c0020ceef5f2a4c4be12de753f773cb822e3b337bf86be07"
+    },
+    {
+      "package": "arc_scene",
+      "manifest_sha256": "87f35c2c74906f5d7bdee5a54c387ec0cb68b6ffec5ee12ec0e0947dde92ccf6",
+      "patch_sha256": "fae9ba441935cf94184289f4a710f7a8341db6ec22c117d0e0155e345eede88e"
+    }
+  ],
+  "prior_manifest_sha256": "ecf5358b3a00ed48a68ae4702ac95800ff2715fd4e4a5995000a540b3376d51c",
+  "audit": [
+    {
+      "package": "platform_next",
+      "path": "Cargo.toml",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "platform_next",
+      "path": "crates/android/Cargo.toml",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "platform_next",
+      "path": "crates/desktop/Cargo.toml",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "platform_next",
+      "path": "crates/desktop/src/client_services.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "platform_next",
+      "path": "crates/desktop/src/desktop_services.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "platform_next",
+      "path": "crates/desktop/src/lib.rs",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              5,
+              4
+            ],
+            "current_lines": [
+              5,
+              4
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "18c4c3355f04d74c7237a88b201590745f7e9c06310ea90f111f4e42098f0e95"
+          },
+          {
+            "base_lines": [
+              8,
+              7
+            ],
+            "current_lines": [
+              8,
+              7
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "d0d433f2d176a7e6eee68f278520e80a5d33d66b2df94d43d13712f9d7dd128f"
+          },
+          {
+            "base_lines": [
+              50,
+              49
+            ],
+            "current_lines": [
+              50,
+              49
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "18c4c3355f04d74c7237a88b201590745f7e9c06310ea90f111f4e42098f0e95"
+          },
+          {
+            "base_lines": [
+              98,
+              97
+            ],
+            "current_lines": [
+              98,
+              97
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "18c4c3355f04d74c7237a88b201590745f7e9c06310ea90f111f4e42098f0e95"
+          },
+          {
+            "base_lines": [
+              172,
+              172
+            ],
+            "current_lines": [
+              172,
+              172
+            ],
+            "old_sha256_lf": "f58e23809e7e0617c6a50cc938753f73939bd69ebdb5f99ca1bd1ad011d20922",
+            "new_sha256_lf": "7568e8a7495e77cf2996d947b8a2fb61e527d0b63d4d749ec32d32a01f08ec14"
+          },
+          {
+            "base_lines": [
+              174,
+              173
+            ],
+            "current_lines": [
+              174,
+              173
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "5dbce917d67e751e5b1261274a01cbd29b057f4631e096d526f12b4086280894"
+          },
+          {
+            "base_lines": [
+              197,
+              197
+            ],
+            "current_lines": [
+              197,
+              197
+            ],
+            "old_sha256_lf": "37d20b1515b3b9265e56395d7310f0614181170ea397d63dc8d05c9d03a1c848",
+            "new_sha256_lf": "b1bdb1bb6c3cbced20986e758307d03f108f160817370715b03c4c442e036ab2"
+          },
+          {
+            "base_lines": [
+              202,
+              201
+            ],
+            "current_lines": [
+              202,
+              201
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "f0df6b5e2933b98dff414da63a0e8ae91f39de805e5a20c726fc4a88258750ba"
+          },
+          {
+            "base_lines": [
+              264,
+              265
+            ],
+            "current_lines": [
+              264,
+              265
+            ],
+            "old_sha256_lf": "ba91f1e7465417fb54ebd1c9e4215978a0515c14921d9ddd1ae42ece9d505605",
+            "new_sha256_lf": "5f6b693b330d8225b42e653a50193812b5e92b928f8b0673269e7634e2af3b98"
+          },
+          {
+            "base_lines": [
+              318,
+              317
+            ],
+            "current_lines": [
+              318,
+              317
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "e2d176cc238b685f6131f92f7ccf80e0cb5e86757beb5628d97cc9e25e278c4c"
+          },
+          {
+            "base_lines": [
+              354,
+              354
+            ],
+            "current_lines": [
+              354,
+              354
+            ],
+            "old_sha256_lf": "974ceb3b7a845201015bf52c3fb4dc041c981acf407cca6135cd27d5fe591b46",
+            "new_sha256_lf": "9279e3c98ea76522273c9ed77344bc6571e1521a7fa5f863e250c3ee901bbffe"
+          },
+          {
+            "base_lines": [
+              430,
+              430
+            ],
+            "current_lines": [
+              431,
+              431
+            ],
+            "old_sha256_lf": "aeeef9909bb464ef5235bbbb19af40ec35839dc2f4ccc81bd6bb1bb380a8efb3",
+            "new_sha256_lf": "78e1f52b033602353a0395c88787396781c21f47abdba74d6ab9b59bbb199620"
+          },
+          {
+            "base_lines": [
+              634,
+              634
+            ],
+            "current_lines": [
+              635,
+              635
+            ],
+            "old_sha256_lf": "4e78bb924ec9bd222ee6262f87f9546a9ec04e6576c1e46fceaec9412e099a41",
+            "new_sha256_lf": "caaeee40322ebc0c4993f1268e2e06c4babd307abf47794d24d7dec9bf662fed"
+          },
+          {
+            "base_lines": [
+              636,
+              635
+            ],
+            "current_lines": [
+              637,
+              636
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "2592c7f579b971688bfd6cd875eb66f58d9fd70787e4a6d58a64acf96350f045"
+          },
+          {
+            "base_lines": [
+              764,
+              764
+            ],
+            "current_lines": [
+              765,
+              765
+            ],
+            "old_sha256_lf": "78994eac6704bcf5c72ddb3ad8baf8017e2b42eb9b8c87d2f9b228a480fdb937",
+            "new_sha256_lf": "9598c2b7772b7b9e4951e361bbdae5e35848df139c8c51c8d6275288bd5ca69a"
+          },
+          {
+            "base_lines": [
+              943,
+              943
+            ],
+            "current_lines": [
+              944,
+              944
+            ],
+            "old_sha256_lf": "78994eac6704bcf5c72ddb3ad8baf8017e2b42eb9b8c87d2f9b228a480fdb937",
+            "new_sha256_lf": "9598c2b7772b7b9e4951e361bbdae5e35848df139c8c51c8d6275288bd5ca69a"
+          },
+          {
+            "base_lines": [
+              1079,
+              1079
+            ],
+            "current_lines": [
+              1080,
+              1080
+            ],
+            "old_sha256_lf": "3e50ddb6ec2795dd854c4d30ccb7b4dd7b2aa6f71e3c66e829d1f3e4ff1c99cd",
+            "new_sha256_lf": "9598c2b7772b7b9e4951e361bbdae5e35848df139c8c51c8d6275288bd5ca69a"
+          },
+          {
+            "base_lines": [
+              1431,
+              1431
+            ],
+            "current_lines": [
+              1432,
+              1432
+            ],
+            "old_sha256_lf": "32548000506a98f36e18f55cf2c2c3e6cb380913f2a0fcfa256113cfba89f002",
+            "new_sha256_lf": "4130fa6ec12d156389134149d77a8fcb6708bee4a6ac616845a73dbee837671c"
+          },
+          {
+            "base_lines": [
+              1617,
+              1617
+            ],
+            "current_lines": [
+              1618,
+              1618
+            ],
+            "old_sha256_lf": "77b40a648c6c52b3720118fc4c1eb0ec6fcbf508a2948478467d43d2f81e0b3d",
+            "new_sha256_lf": "0e1ec93512cb370d30a14a0c6295595979a31aa118e8ec5d91973450c093b144"
+          },
+          {
+            "base_lines": [
+              1716,
+              1719
+            ],
+            "current_lines": [
+              1717,
+              1720
+            ],
+            "old_sha256_lf": "f40f1aca4b533a33f635fea8338fd9a64ccc776b91c54fb4932165e8ef3ce0d3",
+            "new_sha256_lf": "e3ff19f49a42c473619565ad1b97eab0b677d19e7f292768c8b957b33b6c2c8d"
+          },
+          {
+            "base_lines": [
+              1723,
+              1730
+            ],
+            "current_lines": [
+              1724,
+              1731
+            ],
+            "old_sha256_lf": "ca915662fa087a902de496167cd48505773753344e793dc8a068642136e3d259",
+            "new_sha256_lf": "4b1111776af3d1cbb9f119405043519d1b0bd6f241693a602df09cbc3a6cf1e2"
+          },
+          {
+            "base_lines": [
+              1978,
+              1977
+            ],
+            "current_lines": [
+              1979,
+              1978
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "07fc55981a1f5fc1711f7ed0e99c464180472148582698e5dc2c511a52276fc6"
+          },
+          {
+            "base_lines": [
+              1982,
+              1982
+            ],
+            "current_lines": [
+              1983,
+              1983
+            ],
+            "old_sha256_lf": "a5af75434d97075a69f40ae1e701f64f692a88819766cfebce687a393b88c520",
+            "new_sha256_lf": "1abd8a9acd9c742973be5d240945f1450d874f1380115ab03586c090632e6a5b"
+          },
+          {
+            "base_lines": [
+              2109,
+              2109
+            ],
+            "current_lines": [
+              2110,
+              2110
+            ],
+            "old_sha256_lf": "838ebc39066c8448383b28b9673b8837fb75a464e418faef6f8538fbac6bf857",
+            "new_sha256_lf": "397b480a4be395bf236092ba6add8e7114fff2cda4ae66287950cbd892ca04f0"
+          },
+          {
+            "base_lines": [
+              2161,
+              2161
+            ],
+            "current_lines": [
+              2162,
+              2162
+            ],
+            "old_sha256_lf": "40ab4b26b656b5e91b4653e8b3bdc78532bd6ca29f792faf628f0588fcc7c9bb",
+            "new_sha256_lf": "4130fa6ec12d156389134149d77a8fcb6708bee4a6ac616845a73dbee837671c"
+          },
+          {
+            "base_lines": [
+              2206,
+              2206
+            ],
+            "current_lines": [
+              2207,
+              2207
+            ],
+            "old_sha256_lf": "060200ea774da52ba8704713a984d36198ac46967006987e9570a1dc6581c1f2",
+            "new_sha256_lf": "f384f94b6eb18246262af7c872f72eb2ad6cb039250c8b7879805fc556a89c0c"
+          },
+          {
+            "base_lines": [
+              2662,
+              2662
+            ],
+            "current_lines": [
+              2663,
+              2663
+            ],
+            "old_sha256_lf": "5732e3988657608e4de16990b57038ec1f9c7c216d4bd3034bc85fc98689cb26",
+            "new_sha256_lf": "ca98607b9960ec61241518ef9cb62d30520f1157d7a93e9ac10ce858011497b2"
+          },
+          {
+            "base_lines": [
+              2690,
+              2690
+            ],
+            "current_lines": [
+              2691,
+              2691
+            ],
+            "old_sha256_lf": "9ecbeeb9aaebae5eeaff56d9fe545892f1d5e25fc722dc188acec196ba60808b",
+            "new_sha256_lf": "ca98607b9960ec61241518ef9cb62d30520f1157d7a93e9ac10ce858011497b2"
+          },
+          {
+            "base_lines": [
+              2726,
+              2726
+            ],
+            "current_lines": [
+              2727,
+              2727
+            ],
+            "old_sha256_lf": "32548000506a98f36e18f55cf2c2c3e6cb380913f2a0fcfa256113cfba89f002",
+            "new_sha256_lf": "4130fa6ec12d156389134149d77a8fcb6708bee4a6ac616845a73dbee837671c"
+          },
+          {
+            "base_lines": [
+              2819,
+              2819
+            ],
+            "current_lines": [
+              2820,
+              2820
+            ],
+            "old_sha256_lf": "564b931e13e89c8d658233edfae99867c6829f36316ab50807d6c090afbb4fbb",
+            "new_sha256_lf": "50b84d1e227224c4fe56765236327303569def76fffe1ae610d54de376a8be7e"
+          },
+          {
+            "base_lines": [
+              2842,
+              2842
+            ],
+            "current_lines": [
+              2843,
+              2843
+            ],
+            "old_sha256_lf": "85023f97c1ce2d8f7f237059be8530bbb3c4e630868fbb3b931a4f0e7dce18e9",
+            "new_sha256_lf": "41fd30c08e5dfb4fb31bf113e450891c13493939772dc1231f822e4756fbe726"
+          },
+          {
+            "base_lines": [
+              2844,
+              2844
+            ],
+            "current_lines": [
+              2845,
+              2845
+            ],
+            "old_sha256_lf": "3e472ae224e961470e0f796f847397b67987125d2ab5a9a1b5f7ddb960195009",
+            "new_sha256_lf": "5663d8fa2e2bba66ea74d34a8e9286966406a74716cabe5232bc70b2f0bf7ff0"
+          },
+          {
+            "base_lines": [
+              2852,
+              2852
+            ],
+            "current_lines": [
+              2853,
+              2853
+            ],
+            "old_sha256_lf": "85d1e088a64a63fd85c2b25e9b3814f9bbdf9f8e20c9bc9ac9d5081855888c4a",
+            "new_sha256_lf": "80531181be089fd158adfa690eef9e4d33946f71eb83843666e72fa1d7babdae"
+          },
+          {
+            "base_lines": [
+              2944,
+              2944
+            ],
+            "current_lines": [
+              2945,
+              2945
+            ],
+            "old_sha256_lf": "384444f962de938186a50bc6680b9a8f227aed8b28f11ca5a168e76cee1df981",
+            "new_sha256_lf": "a93941bc196e733f0c3da10ba87163a8b7d50c277e5f2cd80348903e8995d5f9"
+          },
+          {
+            "base_lines": [
+              3078,
+              3078
+            ],
+            "current_lines": [
+              3079,
+              3079
+            ],
+            "old_sha256_lf": "85023f97c1ce2d8f7f237059be8530bbb3c4e630868fbb3b931a4f0e7dce18e9",
+            "new_sha256_lf": "41fd30c08e5dfb4fb31bf113e450891c13493939772dc1231f822e4756fbe726"
+          },
+          {
+            "base_lines": [
+              3080,
+              3080
+            ],
+            "current_lines": [
+              3081,
+              3081
+            ],
+            "old_sha256_lf": "3e472ae224e961470e0f796f847397b67987125d2ab5a9a1b5f7ddb960195009",
+            "new_sha256_lf": "5663d8fa2e2bba66ea74d34a8e9286966406a74716cabe5232bc70b2f0bf7ff0"
+          },
+          {
+            "base_lines": [
+              3092,
+              3092
+            ],
+            "current_lines": [
+              3093,
+              3093
+            ],
+            "old_sha256_lf": "55573ea40e6e5041f05c0bc654c8d5e3a4e99ccd8e913fe428b992f85b465f4b",
+            "new_sha256_lf": "985670d00f45c2c058d7c4a2f87df7342277a7dd7bcca2dac03e048d12955610"
+          },
+          {
+            "base_lines": [
+              3103,
+              3103
+            ],
+            "current_lines": [
+              3104,
+              3104
+            ],
+            "old_sha256_lf": "103586c63dac8914a6a0d6892017506a345c3705044fc4cf981c43422aa97469",
+            "new_sha256_lf": "62215a1ff506484bbf25c2e855ff8d03471591ed4fb805ba6ae04dc54761e0a2"
+          },
+          {
+            "base_lines": [
+              3354,
+              3354
+            ],
+            "current_lines": [
+              3355,
+              3355
+            ],
+            "old_sha256_lf": "c1169d2f21c2cd1a0b1a54515e66f9aa0c7bce7b291b9c96e84b72f44e3a5a54",
+            "new_sha256_lf": "56b4e0d508f1d4ddb83d406470b45ccb8b77cc35f22cbd2affcc5b318784af72"
+          },
+          {
+            "base_lines": [
+              3358,
+              3357
+            ],
+            "current_lines": [
+              3359,
+              3358
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "851ba8e5ca5141bc9dc2bd5d35c14fc382815f410cf2b4b63dcad795dd88c2e9"
+          },
+          {
+            "base_lines": [
+              3359,
+              3359
+            ],
+            "current_lines": [
+              3360,
+              3360
+            ],
+            "old_sha256_lf": "5f7817434e04d09526ae376f721a48a8885d5edb481ef19a7c0480038fc4d6a2",
+            "new_sha256_lf": "145a1ee7376fdc5ba9e8ad90933c30b71dd4a5ad91928ead925b52f70a8c68eb"
+          },
+          {
+            "base_lines": [
+              3516,
+              3533
+            ],
+            "current_lines": [
+              3517,
+              3534
+            ],
+            "old_sha256_lf": "b5243d4d1b1b4f3a42f0695a845e02723e870af618be7014c83fa82c2ff27e80",
+            "new_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "base_lines": [
+              3575,
+              3574
+            ],
+            "current_lines": [
+              3576,
+              3575
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "18c4c3355f04d74c7237a88b201590745f7e9c06310ea90f111f4e42098f0e95"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "package": "platform_next",
+      "path": "crates/desktop/src/native_file_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "platform_next",
+      "path": "crates/desktop/src/native_text.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "platform_next",
+      "path": "crates/desktop/src/save_controller.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "lifecycle_next",
+      "path": "crates/desktop/src/client_runtime.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "lifecycle_next",
+      "path": "crates/desktop/src/startup_launcher.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_controller_next",
+      "path": "crates/desktop/src/mobile_gestures.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_controller_next",
+      "path": "crates/desktop/src/native_mobile_destroy.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_controller_next",
+      "path": "crates/desktop/src/native_mobile_input.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_controller_next",
+      "path": "crates/desktop/src/native_mobile_render.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_controller_next",
+      "path": "crates/desktop/src/native_placement.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_controller_next",
+      "path": "crates/mindustry/src/input/mobile_input/gestures.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_controller_next",
+      "path": "crates/mindustry/src/input/mobile_input.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_controller_next",
+      "path": "crates/mindustry/src/input/mobile_input/ui.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/capture_save.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/data_patch_editor.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/lib.rs",
+      "proof": {
+        "conflicts": [
+          {
+            "donor": [
+              317,
+              317,
+              [
+                "        ui.placement.set_mobile(loading.startup.mobile);\n"
+              ]
+            ],
+            "existing": [
+              [
+                317,
+                317,
+                [
+                  "        ui.menu.platform.mobile = loading.startup.mobile;\n",
+                  "        ui.menu.platform.ios = loading.startup.ios;\n",
+                  "        ui.about.ios = loading.startup.ios;\n",
+                  "        ui.mod_browser.mobile = loading.startup.mobile;\n",
+                  "        ui.mod_browser.ios = loading.startup.ios;\n",
+                  "        ui.hud.mobile = loading.startup.mobile;\n",
+                  "        ui.chat.mobile = loading.startup.mobile;\n",
+                  "        ui.players.mobile = loading.startup.mobile;\n",
+                  "        ui.database.mobile = loading.startup.mobile;\n",
+                  "        ui.join.mobile = loading.startup.mobile;\n",
+                  "        ui.mods.mobile = loading.startup.mobile;\n",
+                  "        ui.game_data.mobile = loading.startup.mobile;\n",
+                  "        ui.canvas.mobile = loading.startup.mobile;\n",
+                  "        ui.paused_dialog.mobile = loading.startup.mobile;\n",
+                  "        ui.research_dialog.mobile = loading.startup.mobile;\n",
+                  "        ui.difficulty_guide.mobile = loading.startup.mobile;\n",
+                  "        ui.planet_dialog.loadouts.mobile = loading.startup.mobile;\n",
+                  "        ui.planet_dialog.loadouts.loadout.mobile = loading.startup.mobile;\n"
+                ]
+              ]
+            ]
+          },
+          {
+            "donor": [
+              1427,
+              1436,
+              [
+                "            let mobile_view = self.mobile_ui_view();\n",
+                "            if let Some(desktop) = self.input_controller.as_desktop_mut() {\n",
+                "                let native = self.native.as_ref().unwrap();\n",
+                "                let (consumed, save) = desktop.schematic_controls_input(\n",
+                "                    &event, self.input.pointer, native.surface.inner_size().width as f32,\n",
+                "                    self.ui_scale,\n",
+                "                    self.ui.hud.shown(), &self.bindings, &self.ui.bundle, native.renderer.font_metrics(),\n",
+                "                );\n",
+                "                if consumed {\n",
+                "                    if save { self.dispatch_ui_actions(vec![UiAction::SaveCapturedSchematic], event_loop); }\n",
+                "                    return;\n",
+                "                }\n",
+                "            } else if let Some(mobile) = self.input_controller.as_mobile_mut() {\n",
+                "                match mobile.ui_input(\n",
+                "                    &event, self.input.pointer, &mobile_view, &mut self.logic,\n",
+                "                    self.local_player_id, &mut self.ui.settings.settings,\n",
+                "                ) {\n",
+                "                    Ok((consumed, save)) => {\n",
+                "                        if let Some(schematic) = save {\n",
+                "                            self.ui.schematics.show_capture_save(schematic);\n",
+                "                        }\n",
+                "                        if consumed {\n",
+                "                            if pointer_down { self.mark_mobile_ui_consumed(); }\n",
+                "                            return;\n",
+                "                        }\n",
+                "                    }\n",
+                "                    Err(error) => {\n",
+                "                        if pointer_down { self.mark_mobile_ui_consumed(); }\n",
+                "                        self.ui.show_error_message(error.to_string());\n",
+                "                        return;\n",
+                "                    }\n",
+                "                }\n"
+              ]
+            ],
+            "existing": [
+              [
+                1430,
+                1431,
+                [
+                  "                self.ui_scale,\n"
+                ]
+              ]
+            ]
+          },
+          {
+            "donor": [
+              2661,
+              2663,
+              [
+                "            let ui_scale = self.ui_scale;\n",
+                "            self.camera.update(self.logic.time.delta, &self.input_controller.handler().cutscene, ui_scale);\n"
+              ]
+            ],
+            "existing": [
+              [
+                2661,
+                2662,
+                [
+                  "            let ui_scale = self.ui_scale;\n"
+                ]
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/map_processors_editor.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/native_builder_plan.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/native_building_selection.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/native_command_selection.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/native_control.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/native_input_controller.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/native_minimap.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/native_mobile_host.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/native_mobile_host_frame.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/native_tooltips.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "mobile_host_next",
+      "path": "crates/mindustry/src/ui/fragments/hint_conditions.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/desktop/src/editor_maps.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/desktop/src/lib.rs",
+      "proof": {
+        "conflicts": [
+          {
+            "donor": [
+              2592,
+              2592,
+              [
+                "        self.sync_native_modal_pause()?;\n"
+              ]
+            ],
+            "existing": [
+              [
+                2592,
+                2592,
+                [
+                  "        if let Some(mobile) = self.input_controller.as_mobile_mut() {\n",
+                  "            mobile.drain_simulation_events();\n",
+                  "        }\n"
+                ]
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/desktop/src/mod_catalog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "proof": {
+        "conflicts": [
+          {
+            "donor": [
+              1524,
+              1525,
+              [
+                "            self.ui_scale,\n"
+              ]
+            ],
+            "existing": [
+              [
+                1522,
+                1536,
+                [
+                  "        if let Some(desktop) = self.input_controller.as_desktop() {\n",
+                  "            desktop.draw_schematic_controls(\n",
+                  "                &mut self.draw_list, native_size.width as f32,\n",
+                  "                self.ui_scale,\n",
+                  "                self.input.pointer, self.ui.hud.shown(), self.ui.settings.settings.get_bool(\"hints\"),\n",
+                  "                &self.bindings, &self.ui.bundle, &self.ui.styles,\n",
+                  "                self.native.as_ref().unwrap().renderer.font_metrics(),\n",
+                  "            );\n",
+                  "        }\n",
+                  "        let mobile_ui_view = self.mobile_ui_view();\n"
+                ]
+              ]
+            ]
+          },
+          {
+            "donor": [
+              1531,
+              1532,
+              [
+                "            self.ui_scale,\n"
+              ]
+            ],
+            "existing": [
+              [
+                1522,
+                1536,
+                [
+                  "        if let Some(desktop) = self.input_controller.as_desktop() {\n",
+                  "            desktop.draw_schematic_controls(\n",
+                  "                &mut self.draw_list, native_size.width as f32,\n",
+                  "                self.ui_scale,\n",
+                  "                self.input.pointer, self.ui.hud.shown(), self.ui.settings.settings.get_bool(\"hints\"),\n",
+                  "                &self.bindings, &self.ui.bundle, &self.ui.styles,\n",
+                  "                self.native.as_ref().unwrap().renderer.font_metrics(),\n",
+                  "            );\n",
+                  "        }\n",
+                  "        let mobile_ui_view = self.mobile_ui_view();\n"
+                ]
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/desktop/src/ui_actions.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/base_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/dialogs/about_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/dialogs/controls_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/dialogs/game_data_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/dialogs/load_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/dialogs/logic_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/dialogs/mods_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/dialogs/schematic_tags.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/dialogs/schematics_dialog.rs",
+      "proof": {
+        "deduplicated": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/dialogs/weather_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/fragments/placement_fragment.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/mindustry/src/ui/mod.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "editor_import_next",
+      "path": "crates/desktop/src/editor_maps.rs",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              6,
+              6
+            ],
+            "current_lines": [
+              6,
+              6
+            ],
+            "old_sha256_lf": "05816848a27f5f01eecf3917a65ccdad1c67fbaf257e1b0d5f8b86ce173b98f4",
+            "new_sha256_lf": "d1c2f7f91623a47a35a26498904f403253c4653ab966f77949f47e6ee459880c"
+          },
+          {
+            "base_lines": [
+              83,
+              83
+            ],
+            "current_lines": [
+              83,
+              83
+            ],
+            "old_sha256_lf": "5686edce773b33d20b69725144176c445a6ff2ace22d0855b80df4abeb3c58e3",
+            "new_sha256_lf": "99e6ed8516edcda8c9cfcb01c54b8c233bd21ba27485b9c57c97367518de6727"
+          },
+          {
+            "base_lines": [
+              86,
+              86
+            ],
+            "current_lines": [
+              86,
+              86
+            ],
+            "old_sha256_lf": "b30ea65b9561a82c111a9b6ca83a398091569d9b97723c3e7fd41731b0f2492a",
+            "new_sha256_lf": "0fba7cf155b0f3d3a95d3b7be731b1db0dba09ee488a0ea5a13333f5a6ef4cb4"
+          },
+          {
+            "base_lines": [
+              143,
+              142
+            ],
+            "current_lines": [
+              143,
+              142
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "4aef04b0bc2c1ecaede96ae5a11b5604c7b950d80b03c5349187466f10657fd4"
+          },
+          {
+            "base_lines": [
+              146,
+              145
+            ],
+            "current_lines": [
+              146,
+              145
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "8958c1a1bd11a07923c84f7938a4ed82146edf8cfed6911f59d27c0df497dcea"
+          },
+          {
+            "base_lines": [
+              188,
+              187
+            ],
+            "current_lines": [
+              188,
+              187
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "71b01f222d01061436f5804f18f83fe3e964338961186883d774f6e294ce6ffe"
+          },
+          {
+            "base_lines": [
+              191,
+              191
+            ],
+            "current_lines": [
+              191,
+              191
+            ],
+            "old_sha256_lf": "06cc7ea8175ac4b0e72fd7de0ed08a84d4ee72c2b01d8310a517f083b0c7af98",
+            "new_sha256_lf": "faafd6c6fad3e35bc5f51b548ef9039a247ed84f758a4106c749553e87c83de0"
+          },
+          {
+            "base_lines": [
+              196,
+              196
+            ],
+            "current_lines": [
+              196,
+              196
+            ],
+            "old_sha256_lf": "0eda582915b527cfd0aa3b009b4ebac053d86a898bdee253504c6ffb17d11ce5",
+            "new_sha256_lf": "5f907b8eb6c21f2b61b938199a3f04f3718147d36150f5b868687fe16f2b8093"
+          },
+          {
+            "base_lines": [
+              223,
+              222
+            ],
+            "current_lines": [
+              223,
+              222
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "2a724fa15054eeb07487ff19cd8fa951c73d6ccdd6cd9e7b05e8950f1d755142"
+          },
+          {
+            "base_lines": [
+              248,
+              247
+            ],
+            "current_lines": [
+              248,
+              247
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "f98e2a45f530c1b46c199b7bab4baf72d9c3fb6643c723bb6eaa8aa03965d67d"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "package": "editor_import_next",
+      "path": "crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "save_next",
+      "path": "crates/mindustry/src/io/save_version.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "save_next",
+      "path": "crates/mindustry/src/io/map_io.rs",
+      "proof": {
+        "authorized_cumulative_save_replacement": true
+      }
+    },
+    {
+      "package": "segment_next",
+      "path": "crates/mindustry/src/entities/comp/unit_comp.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "segment_next",
+      "path": "crates/mindustry/src/entities/comp/mod.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "segment_next",
+      "path": "crates/mindustry/src/entities/unit_creation.rs",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              427,
+              427
+            ],
+            "current_lines": [
+              429,
+              429
+            ],
+            "old_sha256_lf": "bae816fdc3b940363a21424c102852a3eb9e33b702b97c0a6911eda956cc83e6",
+            "new_sha256_lf": "8c332f39b3223eefb4fce2637805c345e4e89a3423fe3cb2332c966d49ae30e7"
+          },
+          {
+            "base_lines": [
+              449,
+              459
+            ],
+            "current_lines": [
+              451,
+              461
+            ],
+            "old_sha256_lf": "eae176d56550638d323e72f3f4156e8a25c317e6efa8f50d4b9735e94a1f4935",
+            "new_sha256_lf": "4b147556bdd88ef8e76cec98929a52d12ecce60189b423622e3c971fb80f7d90"
+          },
+          {
+            "base_lines": [
+              463,
+              463
+            ],
+            "current_lines": [
+              465,
+              465
+            ],
+            "old_sha256_lf": "5ce8ebe55ca5754e2e96088724e4b3e4b7058d2ce930252fbe7a07969eecdffe",
+            "new_sha256_lf": "bb3f459c5286c78fbc58d9c01cca42babdad984165a83cc543ded4b0aa7c9e4e"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "package": "segment_next",
+      "path": "crates/mindustry/src/entities/unit_world.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "segment_next",
+      "path": "crates/mindustry/src/world/retained_objects.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "segment_next",
+      "path": "crates/mindustry/src/entities/comp/segment_comp.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/AndroidManifest.xml",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/build.gradle",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/Cargo.toml",
+      "proof": {
+        "deduplicated": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/java/mindustry/rust/AndroidDex.java",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/java/mindustry/rust/AndroidServices.java",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/java/mindustry/rust/AndroidStorage.java",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/java/mindustry/rust/RustActivity.java",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/settings.gradle",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/src/android_activity.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/src/android_client_services.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/src/android_dex_native.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/src/android_entry.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/src/android_launcher.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/src/android_rhino_context.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/src/android_services.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/src/android_storage.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/src/android_surface.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "android_next",
+      "path": "crates/android/src/lib.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ios_next",
+      "path": "crates/ios/build.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ios_next",
+      "path": "crates/ios/Cargo.toml",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ios_next",
+      "path": "crates/ios/native/main.m",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ios_next",
+      "path": "crates/ios/native/MIAppDelegate.h",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ios_next",
+      "path": "crates/ios/native/MIAppDelegate.m",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ios_next",
+      "path": "crates/ios/native/MIPlatformDocuments.h",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ios_next",
+      "path": "crates/ios/native/MIPlatformDocuments.m",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ios_next",
+      "path": "crates/ios/native/README.md",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ios_next",
+      "path": "crates/ios/src/ios_launcher.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ios_next",
+      "path": "crates/ios/src/ios_surface.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ios_next",
+      "path": "crates/ios/src/lib.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ios_next",
+      "path": "crates/ios/src/native_runtime.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "ios_next",
+      "path": "crates/ios/src/native_services.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "turrets_next",
+      "path": "crates/mindustry/src/world/blocks/defense/turrets/runtime.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "turrets_next",
+      "path": "crates/mindustry/src/world/blocks/defense/turrets/turret.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "logistics_next",
+      "path": "crates/mindustry/src/world/blocks/distribution/direction_liquid_bridge.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "arc_scene",
+      "path": "crates/mindustry/src/arc/scene/ui/text_field.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "required_network_hook",
+      "path": "crates/desktop/src/native_network.rs",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              1222,
+              1223
+            ],
+            "current_lines": [
+              1222,
+              1223
+            ],
+            "old_sha256_lf": "c46faac1ff6081037d909cb1e3996cffef96a3af7563364e9f7bad689ca0996f",
+            "new_sha256_lf": "26a5f231a18453b2df2edd8ccbb084268945fa73ba4416e323ffe4102b4b6f04"
+          },
+          {
+            "base_lines": [
+              1339,
+              1350
+            ],
+            "current_lines": [
+              1342,
+              1353
+            ],
+            "old_sha256_lf": "0a7bc0564949ecd925c2e9315cd286e0ec5fce02d5d9482c21d24a57fd4af74f",
+            "new_sha256_lf": "94885e071186199a8805be021bdd6478d495d8065ac0cfb66d250890bea5d3a4"
+          },
+          {
+            "base_lines": [
+              1361,
+              1361
+            ],
+            "current_lines": [
+              1364,
+              1364
+            ],
+            "old_sha256_lf": "cd13f7e551ad859a0c6baaaadb023f84d24dcafeb3dded8c1f17b99a560bc329",
+            "new_sha256_lf": "f216c35a37638a8e2ce0ddc16784b1aa267a03833eddb6b6942bfe66e980e9c7"
+          },
+          {
+            "base_lines": [
+              1423,
+              1423
+            ],
+            "current_lines": [
+              1426,
+              1426
+            ],
+            "old_sha256_lf": "430c8e59d60f6413db6f47ea97c875cca3e67749bf192bf59681bfdd37232764",
+            "new_sha256_lf": "995292b23f8c9f712f830bda2aaa8eaff88eb381e9f6ff4227fff9c7922f848e"
+          },
+          {
+            "base_lines": [
+              1484,
+              1484
+            ],
+            "current_lines": [
+              1487,
+              1487
+            ],
+            "old_sha256_lf": "1f77db713046878297bb1569e520b5041e5f471a9060af4861c5baadfa846b04",
+            "new_sha256_lf": "64e65d0d485f20457a5709e6869d8ee36e03b34034ab040364403222afee4942"
+          },
+          {
+            "base_lines": [
+              1923,
+              1924
+            ],
+            "current_lines": [
+              1926,
+              1927
+            ],
+            "old_sha256_lf": "1b038fff045e2ca0f1f33ca2be82722c95844717d5e36df543a2324ac61592e6",
+            "new_sha256_lf": "8bf206659fbb700f1c34658c2bb37d9e299a06bc08e065352778d8b71151c9ad"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    }
+  ],
+  "conflicts": [
+    {
+      "package": "mobile_host_next",
+      "path": "crates/desktop/src/lib.rs",
+      "conflicts": [
+        {
+          "donor": [
+            317,
+            317,
+            [
+              "        ui.placement.set_mobile(loading.startup.mobile);\n"
+            ]
+          ],
+          "existing": [
+            [
+              317,
+              317,
+              [
+                "        ui.menu.platform.mobile = loading.startup.mobile;\n",
+                "        ui.menu.platform.ios = loading.startup.ios;\n",
+                "        ui.about.ios = loading.startup.ios;\n",
+                "        ui.mod_browser.mobile = loading.startup.mobile;\n",
+                "        ui.mod_browser.ios = loading.startup.ios;\n",
+                "        ui.hud.mobile = loading.startup.mobile;\n",
+                "        ui.chat.mobile = loading.startup.mobile;\n",
+                "        ui.players.mobile = loading.startup.mobile;\n",
+                "        ui.database.mobile = loading.startup.mobile;\n",
+                "        ui.join.mobile = loading.startup.mobile;\n",
+                "        ui.mods.mobile = loading.startup.mobile;\n",
+                "        ui.game_data.mobile = loading.startup.mobile;\n",
+                "        ui.canvas.mobile = loading.startup.mobile;\n",
+                "        ui.paused_dialog.mobile = loading.startup.mobile;\n",
+                "        ui.research_dialog.mobile = loading.startup.mobile;\n",
+                "        ui.difficulty_guide.mobile = loading.startup.mobile;\n",
+                "        ui.planet_dialog.loadouts.mobile = loading.startup.mobile;\n",
+                "        ui.planet_dialog.loadouts.loadout.mobile = loading.startup.mobile;\n"
+              ]
+            ]
+          ]
+        },
+        {
+          "donor": [
+            1427,
+            1436,
+            [
+              "            let mobile_view = self.mobile_ui_view();\n",
+              "            if let Some(desktop) = self.input_controller.as_desktop_mut() {\n",
+              "                let native = self.native.as_ref().unwrap();\n",
+              "                let (consumed, save) = desktop.schematic_controls_input(\n",
+              "                    &event, self.input.pointer, native.surface.inner_size().width as f32,\n",
+              "                    self.ui_scale,\n",
+              "                    self.ui.hud.shown(), &self.bindings, &self.ui.bundle, native.renderer.font_metrics(),\n",
+              "                );\n",
+              "                if consumed {\n",
+              "                    if save { self.dispatch_ui_actions(vec![UiAction::SaveCapturedSchematic], event_loop); }\n",
+              "                    return;\n",
+              "                }\n",
+              "            } else if let Some(mobile) = self.input_controller.as_mobile_mut() {\n",
+              "                match mobile.ui_input(\n",
+              "                    &event, self.input.pointer, &mobile_view, &mut self.logic,\n",
+              "                    self.local_player_id, &mut self.ui.settings.settings,\n",
+              "                ) {\n",
+              "                    Ok((consumed, save)) => {\n",
+              "                        if let Some(schematic) = save {\n",
+              "                            self.ui.schematics.show_capture_save(schematic);\n",
+              "                        }\n",
+              "                        if consumed {\n",
+              "                            if pointer_down { self.mark_mobile_ui_consumed(); }\n",
+              "                            return;\n",
+              "                        }\n",
+              "                    }\n",
+              "                    Err(error) => {\n",
+              "                        if pointer_down { self.mark_mobile_ui_consumed(); }\n",
+              "                        self.ui.show_error_message(error.to_string());\n",
+              "                        return;\n",
+              "                    }\n",
+              "                }\n"
+            ]
+          ],
+          "existing": [
+            [
+              1430,
+              1431,
+              [
+                "                self.ui_scale,\n"
+              ]
+            ]
+          ]
+        },
+        {
+          "donor": [
+            2661,
+            2663,
+            [
+              "            let ui_scale = self.ui_scale;\n",
+              "            self.camera.update(self.logic.time.delta, &self.input_controller.handler().cutscene, ui_scale);\n"
+            ]
+          ],
+          "existing": [
+            [
+              2661,
+              2662,
+              [
+                "            let ui_scale = self.ui_scale;\n"
+              ]
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/desktop/src/lib.rs",
+      "conflicts": [
+        {
+          "donor": [
+            2592,
+            2592,
+            [
+              "        self.sync_native_modal_pause()?;\n"
+            ]
+          ],
+          "existing": [
+            [
+              2592,
+              2592,
+              [
+                "        if let Some(mobile) = self.input_controller.as_mobile_mut() {\n",
+                "            mobile.drain_simulation_events();\n",
+                "        }\n"
+              ]
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "package": "ui_next",
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "conflicts": [
+        {
+          "donor": [
+            1524,
+            1525,
+            [
+              "            self.ui_scale,\n"
+            ]
+          ],
+          "existing": [
+            [
+              1522,
+              1536,
+              [
+                "        if let Some(desktop) = self.input_controller.as_desktop() {\n",
+                "            desktop.draw_schematic_controls(\n",
+                "                &mut self.draw_list, native_size.width as f32,\n",
+                "                self.ui_scale,\n",
+                "                self.input.pointer, self.ui.hud.shown(), self.ui.settings.settings.get_bool(\"hints\"),\n",
+                "                &self.bindings, &self.ui.bundle, &self.ui.styles,\n",
+                "                self.native.as_ref().unwrap().renderer.font_metrics(),\n",
+                "            );\n",
+                "        }\n",
+                "        let mobile_ui_view = self.mobile_ui_view();\n"
+              ]
+            ]
+          ]
+        },
+        {
+          "donor": [
+            1531,
+            1532,
+            [
+              "            self.ui_scale,\n"
+            ]
+          ],
+          "existing": [
+            [
+              1522,
+              1536,
+              [
+                "        if let Some(desktop) = self.input_controller.as_desktop() {\n",
+                "            desktop.draw_schematic_controls(\n",
+                "                &mut self.draw_list, native_size.width as f32,\n",
+                "                self.ui_scale,\n",
+                "                self.input.pointer, self.ui.hud.shown(), self.ui.settings.settings.get_bool(\"hints\"),\n",
+                "                &self.bindings, &self.ui.bundle, &self.ui.styles,\n",
+                "                self.native.as_ref().unwrap().renderer.font_metrics(),\n",
+                "            );\n",
+                "        }\n",
+                "        let mobile_ui_view = self.mobile_ui_view();\n"
+              ]
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

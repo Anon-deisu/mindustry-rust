@@ -426,7 +426,7 @@ impl UnitWorld {
         if self.resolve_unit_type(type_ref).segment_units > 1
             && self.resolve_ref(context.world, &reference, None).entity_kind == UnitEntityKind::Segment
         {
-            let mut last = id;
+            let mut last = reference.clone();
             let segment_type = self.resolve_unit_type(type_ref).segment_unit.clone()
                 .unwrap_or_else(|| type_ref.clone());
             let mut index = 0;
@@ -448,21 +448,14 @@ impl UnitWorld {
                 next.unit.y = y - Angles::trnsy(rotation, spacing * (index + 1) as f32) + offset.y;
                 next.unit.rotation = rotation;
                 let next_reference = next.unit.unit_ref();
-                let next_id = self.add_detached(next, context)?;
-                if let Some(child) = self.units[&last].child_segment {
-                    self.units.get_mut(&child).unwrap().parent_segment = None;
-                }
-                if self.units[&next_id].entity_kind == UnitEntityKind::Segment {
-                    if let Some(parent) = self.units[&next_id].parent_segment {
-                        self.units.get_mut(&parent).unwrap().child_segment = None;
-                    }
-                    self.units.get_mut(&last).unwrap().child_segment = Some(next_id);
-                    self.units.get_mut(&next_id).unwrap().parent_segment = Some(last);
-                }
+                self.add_detached(next, context)?;
+                super::comp::segment_comp::SegmentComp::add_child(
+                    self, context.world, &last, &next_reference,
+                );
                 if let Some(consumer) = &mut consumer {
                     consumer(self, &next_reference, context)?;
                 }
-                last = next_id;
+                last = next_reference;
                 index += 1;
             }
         }

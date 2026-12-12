@@ -1,0 +1,21 @@
+{
+  "snapshot": "ONE155a",
+  "status": "PASS_SCOPED_BUNDLED_EXTRACTION_AND_LAUNCH",
+  "accepted_utc": "2026-12-12T04:33:55.050115+00:00",
+  "bundle_sha256": "d409d179eb09a7c02942f48840dd7b45cbbd243057027d8aff26b0256bcc4f52",
+  "desktop_sha256": "0368427dcfb7f3c23bfe875fbccef50655d7dbfdac904374257983e372fd56a5",
+  "source_manifest_sha256": "92e79428d9e8d88ed4f371484f060fdf6e1174c7e75cd9337c667a087294988a",
+  "extracted_game_sha256": "0368427dcfb7f3c23bfe875fbccef50655d7dbfdac904374257983e372fd56a5",
+  "evidence": {
+    "target\\verification\\wave154\\bundle155\\runtime\\run.json": "393d654b400497b4c1d42116da5adf257919edf9eadc631f10d1b15b0e6eba08",
+    "target\\verification\\wave154\\bundle155\\runtime\\menu.png": "2b48247d9de8a624740d2dc0365a27bc76e4fdb3677044ce0af1db32309643e3",
+    "target\\verification\\wave154\\bundle155\\runtime\\stderr.log": "b9d2d2791b652bad30576663a1e67393f0a972f01ade058f7a2905f601f306f3"
+  },
+  "root_visual_observation": "Freshly extracted child rendered Chinese main menu, release build 160 (Rust port), background terrain and UI during startup fade; frame 18 Menu",
+  "frames": 22,
+  "launch_count": 1,
+  "exit_code": 0,
+  "canonical_profile_access": false,
+  "assets_override": false,
+  "scope": "Verification of isolated offline bundle bootstrap + desktop launch; other 155 acceptance uses identical child binary."
+}
