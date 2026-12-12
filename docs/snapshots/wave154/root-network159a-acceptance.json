@@ -1,0 +1,77 @@
+{
+  "snapshot": "ONE159a",
+  "status": "PASS_OFFICIAL_JAVA160_COPPER_ROUND_TRIP",
+  "accepted_utc": "2026-12-12T09:33:11.840786+00:00",
+  "desktop_sha256": "f44301cd44a5d7f06826fcfeb6c346be6a844b216f1b20ad77e3eed78e78999a",
+  "source_manifest_sha256": "bd7d3051660c242b45e36c7db248950505dcaa7aed18a42493eee7ba1a12207c",
+  "server_jar_sha256": "c3e5f934f237d2383febe4ad4ea05d895aabe45a75e1181d0b4363c94f1c41d9",
+  "observed": [
+    {
+      "frame": 290,
+      "player_unit_id": 212,
+      "core_building_id": 1,
+      "core_module_copper": 200,
+      "carried": 0,
+      "inventory_copper": 200
+    },
+    {
+      "frame": 348,
+      "player_unit_id": 212,
+      "core_building_id": 1,
+      "core_module_copper": 200,
+      "carried": 0,
+      "inventory_copper": 200
+    },
+    {
+      "frame": 425,
+      "player_unit_id": 212,
+      "core_building_id": 1,
+      "core_module_copper": 170,
+      "carried": 30,
+      "inventory_copper": 170
+    },
+    {
+      "frame": 510,
+      "player_unit_id": 212,
+      "core_building_id": 1,
+      "core_module_copper": 170,
+      "carried": 30,
+      "inventory_copper": 170
+    },
+    {
+      "frame": 620,
+      "player_unit_id": 212,
+      "core_building_id": 1,
+      "core_module_copper": 200,
+      "carried": 0,
+      "inventory_copper": 200
+    },
+    {
+      "frame": 710,
+      "player_unit_id": 212,
+      "core_building_id": 1,
+      "core_module_copper": 200,
+      "carried": 0,
+      "inventory_copper": 200
+    }
+  ],
+  "evidence": {
+    "run.json": "45d2a99bc79d419210afbffdcc52ced2919f0af32cf47d8c346e9336109f75e0",
+    "observations.json": "e3ca11fa71a44fab668c16222b0ba9a0a7a78db8747ad9e95015b449dea90da7",
+    "open.png": "2c09421323de8dda4c14c25ae2aaa5df33d420557f7c5f0377a32f599eec1960",
+    "taken.png": "8b41a474b9f36576f7d5fd882f202ed7585bcab590cd2489adcf1d3edfbfc602",
+    "returned.png": "944f9bd7e24bb748a70029d817b9454c7e01a73657f76928ffe8a32fa7729b30",
+    "client-stderr.log": "7ab83cebca2ffcd1df6c11fbd6acfa455ec5910ab6c74127284b9807c993c9ad",
+    "server-stdout.log": "a11c5a489b2cfc9b3f8f32f6f7984508f02dd89352386e5f35664a6965b1cab6",
+    "server-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "root_visual_observation": "At the same shard the core shows 200 copper, then 170 with 30 on the unit, then 200 again after the return gesture. The popup stayed in position.",
+  "paired_server_observation": "Official Java 160 Maze reported one connected client while the player held the copper.",
+  "client_exit_code": 0,
+  "java_exit_code": 0,
+  "launch_count": 1,
+  "scope_limits": [
+    "Observed client inventories and live server membership. The stock server status did not expose its item counts.",
+    "A six-frame sample sequence cannot isolate the ordering and delivery of individual RPCs. Other players, mods and extended synchronization remain open."
+  ]
+}

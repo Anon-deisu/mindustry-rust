@@ -908,6 +908,16 @@ impl DesktopClientContext<'_> {
 }
 
 impl super::Application {
+    pub(super) fn submit_editor_team(&mut self, team: TeamId) -> io::Result<()> {
+        use mindustry::net::input_calls::{InputCall, call_input};
+        let player = self.local_player_id;
+        self.with_network_client(|client, logic, net, context| {
+            context.with_frame(client, logic, net, |world, units, combat, frame| {
+                call_input(frame, world, units, combat, Some(player), InputCall::SetPlayerTeamEditor { team })
+            })
+        })
+    }
+
     /// Building.configure keeps the original receiver through local dispatch
     /// and serialization; the shared provider owns lastConfig and ConfigEvent.
     pub(super) fn submit_tile_configuration(
@@ -920,6 +930,29 @@ impl super::Application {
                 mindustry::net::input_calls::building_configure(
                     frame, world, units, combat, &building, &value,
                 )
+            })
+        })
+    }
+
+    pub(super) fn submit_item_request(
+        &mut self,
+        mut request: mindustry::game::event_type::WithdrawEvent,
+    ) -> io::Result<()> {
+        use mindustry::net::input_calls::{InputCall, call_input};
+        self.with_network_client(|client, logic, net, context| {
+            context.with_frame(client, logic, net, |world, units, combat, frame| {
+                call_input(frame, world, units, combat, Some(request.player().id()),
+                    InputCall::RequestItem {
+                        build: Some(request.tile()),
+                        item: Some(request.item()),
+                        amount: request.amount(),
+                    },
+                )?;
+                // BlockInventoryFragment.takeItem additionally fires the local client event.
+                if frame.services.net.client() {
+                    frame.fire_event(world, units, combat, &mut request, None, None)?;
+                }
+                Ok(())
             })
         })
     }
@@ -1082,6 +1115,14 @@ impl super::Application {
     }
 
     fn poll_native_network(&mut self, delta_seconds: f32) -> io::Result<()> {
+        // Consume this frame's inventory taps before processing connection changes.
+        for position in self.ui.inventory.snapshot_requests.drain(..) {
+            if self.net.transmits(RpcId::RequestBlockSnapshot) {
+                self.net.send_rpc(&RpcPacket::new(RpcId::RequestBlockSnapshot, |out| {
+                    out.write_i32(position)
+                })?)?;
+            }
+        }
         if self.network_state.cancel_loading.replace(false) {
             self.cancel_native_connect()?;
         }
@@ -1704,6 +1745,13 @@ impl super::Application {
                 &mut self.net,
                 connection,
                 packet.read(|input| input.read_i64())?,
+            ),
+            RpcId::RequestBlockSnapshot => self.net_server.request_block_snapshot(
+                &mut self.net,
+                &self.logic,
+                connection,
+                &packet,
+                &self.content,
             ),
             RpcId::ClientPlanSnapshot => self.net_server.client_plan_snapshot(
                 &self.net,
@@ -2412,6 +2460,34 @@ fn receive_client_rpc(
                 );
             });
         }
+        RpcId::CreateMarker | RpcId::RemoveMarker | RpcId::UpdateMarker
+        | RpcId::UpdateMarkerText | RpcId::UpdateMarkerTexture => {
+            context.with_services(client, logic, net, |logic, services| {
+                mindustry::net::logic_media_calls::read_marker_call(logic, services, &packet)
+            })?;
+        }
+        RpcId::SetFlag => {
+            let (flag, add) = packet.read(|input| {
+                Ok((type_io::read_string(input)?, input.read_bool()?))
+            })?;
+            mindustry::net::logic_media_calls::set_flag_body(&logic.state.rules.borrow(), flag, add)?;
+        }
+        RpcId::InfoPopup | RpcId::InfoPopup2
+        | RpcId::InfoPopupReliable | RpcId::InfoPopupReliable2 => {
+            context.with_services(client, logic, net, |_, services| {
+                mindustry::net::hud_calls::read_info_popup(&packet, services)
+            })?;
+        }
+        RpcId::InfoToast => {
+            context.with_services(client, logic, net, |logic, services| {
+                mindustry::net::hud_calls::read_info_toast(&packet, logic.state.is_menu(), services)
+            })?;
+        }
+        RpcId::WarningToast => {
+            context.with_services(client, logic, net, |logic, services| {
+                mindustry::net::hud_calls::read_warning_toast(&packet, logic, services)
+            })?;
+        }
         RpcId::SyncVariable => {
             context.with_services(client, logic, net, |logic, services| {
                 mindustry::net::logic_media_calls::read_sync_variable(logic, services, &packet)
@@ -2460,6 +2536,16 @@ fn receive_client_rpc(
                 mindustry::net::map_area_calls::read_set_map_area(world, units, frame, &packet)
             })?;
         }
+        RpcId::FillTileBlocks
+        | RpcId::FillTileFloors
+        | RpcId::FillTileOverlays
+        | RpcId::SetTileBlocks
+        | RpcId::SetTileFloors
+        | RpcId::SetTileOverlays => {
+            context.with_editor_services(client, logic, net, |logic, services, editor| {
+                mindustry::net::tile_calls::read_bulk_tiles(editor, logic, services, &packet)
+            })?;
+        }
         RpcId::SetTeams => {
             let (positions, team) = packet.read(|input| {
                 Ok((type_io::read_ints(input)?, input.read_u8()?))
@@ -2481,7 +2567,8 @@ fn receive_client_rpc(
                 })?;
             }
         }
-        RpcId::SetTile => {
+        RpcId::SetTile | RpcId::RemoveTile | RpcId::SetFloor | RpcId::SetOverlay
+        | RpcId::SetTeam | RpcId::BuildDestroyed => {
             context.with_editor_services(client, logic, net, |logic, services, editor| {
                 let mut frame = UnitFrameContext {
                     event_owners: mindustry::core::simulation_events::EventOwners::default(),
@@ -2497,7 +2584,7 @@ fn receive_client_rpc(
                     services,
                 };
                 let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
-                mindustry::net::tile_calls::read_set_tile(
+                mindustry::net::tile_calls::read_single_tile(
                     editor,
                     &mut logic.world,
                     &mut logic.combat,
@@ -2788,6 +2875,34 @@ fn receive_client_rpc(
             false,
             packet.read(|input| input.read_u8())?,
         ),
+        RpcId::Researched => {
+            use mindustry::ctype::{ContentKey, ContentType};
+
+            let (content_type, id) = packet.read(|input| type_io::read_content(input))?;
+            // ContentLoader.getByID may return null. Logic.researched accepts only UnlockableContent.
+            if id as usize >= context.registry.count(content_type)
+                || !matches!(content_type,
+                    ContentType::Item | ContentType::Block | ContentType::Liquid
+                    | ContentType::Status | ContentType::Unit | ContentType::Weather
+                    | ContentType::Sector | ContentType::Planet | ContentType::Team)
+            {
+                return Ok(());
+            }
+            let content = context.registry.value(ContentKey { content_type, id });
+            let was = mindustry::content::runtime_context::unlockable_content_value(
+                &logic.world, &logic.units, &logic.weather.definitions,
+                context.planets, context.presets, &content,
+            ).unlocked_now_host_rules(
+                logic.state.is_campaign(), net.client(), &logic.state.rules.borrow().researched,
+            );
+            logic.state.rules.borrow().researched.insert(content.clone());
+            if !was {
+                let mut event = mindustry::game::event_type::UnlockEvent::new(content);
+                context.with_frame(client, logic, net, |world, units, combat, frame| {
+                    frame.fire_combat_event(world, units, combat, &mut event, None, None, None)
+                })?;
+            }
+        }
         RpcId::PlayerDisconnect => {
             client.player_disconnect(logic, packet.read(|input| input.read_i32())?)?
         }

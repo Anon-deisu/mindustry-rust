@@ -63,6 +63,9 @@ struct NativeUniverseMinimap<'scope, 'renderer> {
     renderer: &'scope std::cell::RefCell<&'renderer mut crate::renderer::Renderer>,
 }
 impl mindustry::graphics::minimap_renderer::MinimapMutation for NativeUniverseMinimap<'_, '_> {
+    fn tile_pre_change(&mut self, world: &mindustry::core::World, tile: &mindustry::world::Tile) {
+        self.renderer.borrow_mut().minimap.tile_pre_change(world, tile);
+    }
     fn update_tile(
         &mut self, world: &mindustry::core::World, tile: &mindustry::world::Tile, is_game: bool,
     ) {
@@ -1714,6 +1717,7 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
         health_fraction
     };
     HudPlayerDisplay {
+        team: player.team,
         icon,
         health_fraction,
         shield_fraction,

@@ -1366,25 +1366,18 @@ impl UnitWorld {
                 } = outcome
                 {
                     self.events.append(&mut unit.events);
-                    match self.enter_unit_payload(world, combat, unit, building, controller, frame)
-                    {
-                        Ok(()) => {
-                            continue;
-                        }
-                        Err(super::comp::payload_comp::UnitPayloadEnterError::BeforeRemoval {
-                            error,
-                            unit: returned,
-                            controller,
-                        }) => {
-                            let reference = returned.unit_ref();
-                            self.restore_updated_unit(returned, occupied_lookup);
-                            self.put_controller_ref(world, &reference, controller);
-                            return Err(io::Error::other(error));
-                        }
-                        Err(super::comp::payload_comp::UnitPayloadEnterError::AfterRemoval(
-                            error,
-                        )) => return Err(io::Error::other(error)),
-                    }
+                    // Return the two objects held by this AI update before the
+                    // shared RPC body removes the unit and retains its controller.
+                    let reference = unit.unit_ref();
+                    self.restore_updated_unit(unit, occupied_lookup);
+                    self.put_controller_ref(world, &reference, controller);
+                    crate::input::remote_payload::call(
+                        frame, world, self, combat,
+                        crate::input::remote_payload::PayloadCall::Entered {
+                            unit: Some(reference), build: Some(building),
+                        },
+                    )?;
+                    continue;
                 }
             }
             if unit.spawned_by_core && !unit.is_player() && !unit.dead {

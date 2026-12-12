@@ -52,6 +52,7 @@ pub enum InputCall {
         unit: Option<UnitRef>,
     },
     UnitClear,
+    SetPlayerTeamEditor { team: crate::TeamId },
     DropItem {
         angle: f32,
     },
@@ -87,6 +88,26 @@ pub enum InputCall {
         x: i32,
         y: i32,
         breaking: bool,
+    },
+    RequestItem {
+        build: Option<BuildingRef>,
+        item: Option<crate::ctype::ContentRef>,
+        amount: i32,
+    },
+    TransferInventory {
+        build: Option<BuildingRef>,
+    },
+    TransferItemEffect {
+        item: Option<crate::ctype::ContentRef>,
+        x: f32,
+        y: f32,
+        to: Option<UnitRef>,
+    },
+    TransferItemToUnit {
+        item: Option<crate::ctype::ContentRef>,
+        x: f32,
+        y: f32,
+        to: Option<UnitRef>,
     },
     SetItem {
         build: Option<BuildingRef>,
@@ -131,6 +152,7 @@ impl InputCall {
             Self::RotateBlock { .. } => RpcId::RotateBlock,
             Self::UnitControl { .. } => RpcId::UnitControl,
             Self::UnitClear => RpcId::UnitClear,
+            Self::SetPlayerTeamEditor { .. } => RpcId::SetPlayerTeamEditor,
             Self::DropItem { .. } => RpcId::DropItem,
             Self::CommandUnits { .. } => RpcId::CommandUnits,
             Self::CommandBuilding { .. } => RpcId::CommandBuilding,
@@ -139,6 +161,10 @@ impl InputCall {
             Self::DeletePlans { .. } => RpcId::DeletePlans,
             Self::AutoDoorToggle { .. } => RpcId::AutoDoorToggle,
             Self::RemoveQueueBlock { .. } => RpcId::RemoveQueueBlock,
+            Self::RequestItem { .. } => RpcId::RequestItem,
+            Self::TransferInventory { .. } => RpcId::TransferInventory,
+            Self::TransferItemEffect { .. } => RpcId::TransferItemEffect,
+            Self::TransferItemToUnit { .. } => RpcId::TransferItemToUnit,
             Self::SetItem { .. } => RpcId::SetItem,
             Self::SetItems { .. } => RpcId::SetItems,
             Self::SetTileItems { .. } => RpcId::SetTileItems,
@@ -159,6 +185,7 @@ pub fn handles(id: RpcId) -> bool {
             | RpcId::RotateBlock
             | RpcId::UnitControl
             | RpcId::UnitClear
+            | RpcId::SetPlayerTeamEditor
             | RpcId::DropItem
             | RpcId::CommandUnits
             | RpcId::CommandBuilding
@@ -167,6 +194,10 @@ pub fn handles(id: RpcId) -> bool {
             | RpcId::DeletePlans
             | RpcId::AutoDoorToggle
             | RpcId::RemoveQueueBlock
+            | RpcId::RequestItem
+            | RpcId::TransferInventory
+            | RpcId::TransferItemEffect
+            | RpcId::TransferItemToUnit
             | RpcId::SetItem
             | RpcId::SetItems
             | RpcId::SetTileItems
@@ -195,15 +226,24 @@ pub fn read_input_call(
     if crate::input::remote_payload::handles(packet.id) {
         return crate::input::remote_payload::read_call(frame, world, units, combat, connection, packet);
     }
-    let (player, call) = packet.read(|input| {
+    let (player_reference, call) = packet.read(|input| {
         let player = if !has_caller(packet.id) {
             None
         } else {
             match connection {
-                Some(connection) => frame.services.net.connections.get(&connection).unwrap().player,
+                Some(connection) => frame.services.net.connections.get(&connection).unwrap().player
+                    .map(|id| frame.players.player(id).reference.clone()),
+                None if matches!(packet.id, RpcId::RequestItem | RpcId::TransferInventory) => {
+                    match world.sync_entities.get_by_id(input.read_i32()?) {
+                        Some(crate::entities::sync_group::SyncEntity::Player(actor)) => Some(actor),
+                        None => None,
+                        Some(_) => return Err(io::Error::new(io::ErrorKind::InvalidData,
+                            "Item request caller is not a Player")),
+                    }
+                }
                 None => {
                     let id = input.read_i32()?;
-                    frame.players.player_group.contains(id).then_some(id)
+                    frame.players.player_group.contains(id).then(|| frame.players.player(id).reference.clone())
                 }
             }
         };
@@ -229,6 +269,9 @@ pub fn read_input_call(
                 )?,
             },
             RpcId::UnitClear => InputCall::UnitClear,
+            RpcId::SetPlayerTeamEditor => InputCall::SetPlayerTeamEditor {
+                team: crate::game::Team::get(i32::from(input.read_i8()?)).id,
+            },
             RpcId::DropItem => InputCall::DropItem {
                 angle: input.read_f32()?,
             },
@@ -280,6 +323,31 @@ pub fn read_input_call(
                 y: input.read_i32()?,
                 breaking: input.read_bool()?,
             },
+            RpcId::RequestItem => InputCall::RequestItem {
+                build: read_building(input, world)?,
+                item: world.items.get(input.read_i16()? as usize).map(|item| item.reference()),
+                amount: input.read_i32()?,
+            },
+            RpcId::TransferInventory => InputCall::TransferInventory {
+                build: read_building(input, world)?,
+            },
+            RpcId::TransferItemEffect | RpcId::TransferItemToUnit => {
+                let item = world.items.get(input.read_i16()? as usize).map(|item| item.reference());
+                let x = input.read_f32()?;
+                let y = input.read_f32()?;
+                // Itemsc uses TypeIO.readEntity (Groups.sync), a single int without a Unit tag.
+                let to = match world.sync_entities.get_by_id(input.read_i32()?) {
+                    Some(crate::entities::sync_group::SyncEntity::Unit(unit)) => Some(unit),
+                    None => None,
+                    Some(_) => return Err(io::Error::new(io::ErrorKind::InvalidData,
+                        "Item transfer target does not implement Itemsc")),
+                };
+                if packet.id == RpcId::TransferItemEffect {
+                    InputCall::TransferItemEffect { item, x, y, to }
+                } else {
+                    InputCall::TransferItemToUnit { item, x, y, to }
+                }
+            }
             RpcId::SetItem => InputCall::SetItem {
                 build: read_building(input, world)?,
                 item: world
@@ -335,8 +403,7 @@ pub fn read_input_call(
         };
         Ok((player, call))
     })?;
-    let player_reference = player.map(|player| frame.players.player(player).reference.clone());
-    input_body(frame, world, units, combat, player, &call)?;
+    input_body(frame, world, units, combat, player_reference.as_ref(), &call)?;
     if let Some(connection) = connection {
         if packet.schema().forward {
             let forwarded = encode_call(
@@ -380,7 +447,7 @@ fn call_input_detached(
             tile_config_body_detached(frame, world, units, combat, player,
                 build.as_ref(), value, detached_unit.as_deref_mut())?;
         } else {
-            input_body(frame, world, units, combat, player, &call)?;
+            input_body(frame, world, units, combat, player_reference.as_ref(), &call)?;
         }
     }
     if frame.services.net.transmits(call.id()) {
@@ -605,6 +672,7 @@ fn encode_call_detached(
                 output.write_bool(*direction)
             }
             InputCall::UnitControl { .. } | InputCall::UnitClear => unreachable!(),
+            InputCall::SetPlayerTeamEditor { team } => output.write_u8(*team),
             InputCall::DropItem { angle } => output.write_f32(*angle),
             InputCall::CommandUnits {
                 unit_ids,
@@ -659,11 +727,15 @@ fn encode_call_detached(
                 output.write_i32(*y)?;
                 output.write_bool(*breaking)
             }
-            InputCall::SetItem {
-                build,
-                item,
-                amount,
-            } => {
+            InputCall::TransferItemEffect { item, x, y, to }
+            | InputCall::TransferItemToUnit { item, x, y, to } => {
+                type_io::write_content_id(output, item.as_ref().map(|item| item.id()))?;
+                output.write_f32(*x)?;
+                output.write_f32(*y)?;
+                output.write_i32(to.as_ref().map_or(-1, UnitRef::id))
+            }
+            InputCall::RequestItem { build, item, amount }
+            | InputCall::SetItem { build, item, amount } => {
                 write_building(output, world, units, build.as_ref())?;
                 type_io::write_content_id(output, item.as_ref().map(|item| world.items.resolve(item).id()))?;
                 output.write_i32(*amount)
@@ -681,7 +753,8 @@ fn encode_call_detached(
                 output.write_i32(*amount)?;
                 type_io::write_ints(output, positions)
             }
-            InputCall::ClearItems { build } | InputCall::ClearLiquids { build } => {
+            InputCall::TransferInventory { build }
+            | InputCall::ClearItems { build } | InputCall::ClearLiquids { build } => {
                 write_building(output, world, units, build.as_ref())
             }
             InputCall::SetLiquid {
@@ -715,9 +788,10 @@ fn input_body(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
-    player: Option<EntityId>,
+    caller: Option<&crate::entities::entity_pool::EntityHandle>,
     call: &InputCall,
 ) -> io::Result<()> {
+    let player = caller.map(|actor| actor.id());
     match call {
         InputCall::TileConfig { build, value } => {
             tile_config_body(frame, world, units, combat, player, build.as_ref(), value)
@@ -759,6 +833,33 @@ fn input_body(
         ),
         InputCall::UnitClear => {
             crate::input::remote_control::unit_clear(world, units, combat, frame, player)
+        }
+        // HudFragment.setPlayerTeamEditor -> PlayerComp.team -> Unitc.team.
+        InputCall::SetPlayerTeamEditor { team } => {
+            let Some(id) = player.filter(|_| frame.state.is_editor()) else {
+                return Ok(());
+            };
+            let actor = frame.players.player_mut(id);
+            // BlockUnitComp.team only propagates a change from a bound proxy.
+            // Keep the proxy registered while Building.changeTeam fires events.
+            let building = match actor.unit(world, units) {
+                Some(unit) if unit.entity_kind == crate::type_::UnitEntityKind::Block => {
+                    let Some(tile) = units.unit_block_building(&unit.reference) else {
+                        actor.team = *team;
+                        return Ok(());
+                    };
+                    (unit.team != *team && world.resolve_building_ref(units, &tile, None).team != *team)
+                        .then_some(tile)
+                }
+                _ => None,
+            };
+            actor.set_team(*team, world, units);
+            if let Some(building) = building {
+                crate::world::blocks::defense::block_unit_world::change_team(
+                    world, combat, units, frame, &building, *team, true, None, None,
+                )?;
+            }
+            Ok(())
         }
         InputCall::DropItem { angle } => {
             let Some(player) = player else {
@@ -884,6 +985,96 @@ fn input_body(
                     .unwrap()
                     .remove_build(*x, *y, *breaking);
             }
+            Ok(())
+        }
+        InputCall::RequestItem { build, item, amount } => {
+            let (Some(player_ref), Some(build)) = (caller, build) else { return Ok(()) };
+            let actor = frame.players.resolve_handle(player_ref);
+            let target = world.resolve_building_ref(units, build, None);
+            if !Teams::can_interact(actor.team, target.team)
+                || !crate::arc::math::Mathf::within(actor.x, actor.y, target.x, target.y,
+                    crate::input::InputHandler::ITEM_TRANSFER_RANGE)
+                || actor.dead(world, units) || *amount <= 0
+            {
+                return Ok(());
+            }
+            if frame.services.net.server() {
+                let mut request = action(player, ActionType::WithdrawItem);
+                request.tile = Some(target.tile);
+                request.item = item.as_ref().map(|item| item.id());
+                request.item_amount = *amount;
+                if !can_interact(frame, world, units, player, build) || !allow_action(frame, &request)? {
+                    return Err(ValidateException::io(player, "Player cannot request items."));
+                }
+            }
+            let item = item.as_ref().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "requestItem requires an item")
+            })?;
+            let unit = frame.players.resolve_handle(player_ref).unit(world, units).unwrap();
+            let accepted = unit.max_accepted(item, units.resolve_unit_type(unit.type_ref())).min(*amount);
+            let to = unit.unit_ref();
+            super::item_transfer_calls::take_items_ref(
+                world, units, frame, build, item.clone(), accepted, &to, None,
+            )?;
+            let mut event = crate::game::event_type::WithdrawEvent::new(
+                build.clone(), player_ref.clone(), item.clone(), *amount,
+            );
+            frame.fire_event(world, units, combat, &mut event, None, None)
+        }
+        InputCall::TransferInventory { build } => {
+            let (Some(player_ref), Some(build)) = (caller, build) else { return Ok(()) };
+            let actor = frame.players.resolve_handle(player_ref);
+            let target = world.resolve_building_ref(units, build, None);
+            if !crate::arc::math::Mathf::within(actor.x, actor.y, target.x, target.y,
+                crate::input::InputHandler::ITEM_TRANSFER_RANGE)
+                || target.items.is_none() || actor.dead(world, units)
+                || !(world.resolve_block(&target.block).always_allow_deposit
+                    || !frame.state.rules.borrow().only_deposit_core)
+            {
+                return Ok(());
+            }
+            if frame.services.net.server() {
+                let local = actor.local;
+                let unit = actor.unit(world, units).unwrap();
+                let mut deposit = action(player, ActionType::DepositItem);
+                deposit.tile = Some(target.tile);
+                deposit.item_amount = unit.stack.amount();
+                deposit.item = unit.stack.borrow().item.as_ref().map(|item| item.id());
+                let spacing = (frame.state.rules.borrow().item_deposit_cooldown * 1000.0 * 2.0) as i64;
+                if deposit.item_amount <= 0 || !can_interact(frame, world, units, player, build)
+                    || (!local && !frame.players.resolve_handle_mut(player_ref)
+                        .item_deposit_rate.allow(now_millis(), spacing, 2))
+                    || !allow_action(frame, &deposit)?
+                {
+                    return Err(ValidateException::io(player, "Player cannot transfer an item."));
+                }
+            }
+            let unit = frame.players.resolve_handle(player_ref).unit(world, units).unwrap();
+            let item = unit.stack.borrow().item.as_ref().unwrap().clone();
+            let source = unit.unit_ref();
+            let (amount, team, x, y) = (unit.stack.amount(), unit.team, unit.x, unit.y);
+            let accepted = crate::world::blocks::distribution::stack_refs::accept_stack_ref(
+                world, &crate::entities::UnitCombatAccess::new(units), frame, build,
+                &item, amount, Some(team), None, None,
+            );
+            super::item_transfer_calls::transfer_item_to_ref(
+                world, units, combat, frame, &source, item.clone(), accepted, x, y, build, None,
+            )?;
+            let mut event = crate::game::event_type::DepositEvent::new(
+                build.clone(), player_ref.clone(), item, accepted,
+            );
+            frame.fire_event(world, units, combat, &mut event, None, None)
+        }
+        InputCall::TransferItemEffect { item, x, y, to }
+        | InputCall::TransferItemToUnit { item, x, y, to } => {
+            let Some(to) = to else { return Ok(()) };
+            let item = item.as_ref().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "Item transfer requires an item")
+            })?;
+            crate::entities::comp::miner_comp::transfer_unit_item(
+                world, units, frame, item.clone(), *x, *y, to.clone(),
+                matches!(call, InputCall::TransferItemToUnit { .. }), None,
+            );
             Ok(())
         }
         InputCall::SetItem {

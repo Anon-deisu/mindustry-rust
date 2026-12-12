@@ -17,22 +17,6 @@ use crate::{
 };
 use std::collections::HashSet;
 
-#[derive(Clone, Debug)]
-pub enum InputEvent {
-    Withdraw {
-        building: EntityId,
-        player: EntityId,
-        item: ContentRef,
-        requested: i32,
-    },
-    Deposit {
-        building: EntityId,
-        player: EntityId,
-        item: ContentRef,
-        amount: i32,
-    },
-}
-
 pub struct InputHandler {
     pub block: Option<ContentRef>,
     pub controlled_type: Option<ContentRef>,
@@ -62,7 +46,8 @@ pub struct InputHandler {
     pub item_deposit_cooldown: f32,
     pub line_plans: Vec<BuildPlanRef>,
     pub select_plans: Vec<BuildPlanRef>,
-    pub events: Vec<InputEvent>,
+    // Consumed by the enclosing input dispatch while the same simulation is live.
+    pub pending_withdrawal: Option<crate::game::event_type::WithdrawEvent>,
 }
 impl Default for InputHandler {
     fn default() -> Self {
@@ -94,7 +79,7 @@ impl Default for InputHandler {
             item_deposit_cooldown: 0.0,
             line_plans: Vec::new(),
             select_plans: Vec::new(),
-            events: Vec::new(),
+            pending_withdrawal: None,
         }
     }
 }
@@ -382,168 +367,6 @@ impl InputHandler {
         false
     }
 
-    /// Authoritative requestItem/takeItems path. Network RPC validation is
-    /// performed by the server before invoking the same inventory mutation.
-    pub fn request_item(
-        &mut self,
-        world: &mut World,
-        units: &mut UnitWorld,
-        player_handle: &EntityHandle,
-        building: EntityId,
-        item: ContentRef,
-        amount: i32,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> i32 {
-        let Some(build) = world.buildings.get(&building) else { return 0; };
-        let reference = build.object_ref();
-        self.request_item_ref(world, units, player_handle, &reference, item, amount, frame)
-    }
-
-    pub fn request_item_ref(
-        &mut self,
-        world: &mut World,
-        units: &mut UnitWorld,
-        player_handle: &EntityHandle,
-        building: &crate::world::BuildingRef,
-        item: ContentRef,
-        amount: i32,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> i32 {
-        let player = frame.players.resolve_handle(player_handle);
-        let build = world.resolve_building_ref(units, building, None);
-        if !crate::game::Teams::can_interact(player.team, build.team)
-            || (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
-                > Self::ITEM_TRANSFER_RANGE.powi(2)
-            || player.dead(world, units)
-            || amount <= 0
-        {
-            return 0;
-        }
-        let reference = building.clone();
-        let target_unit = player.unit(world, units).unwrap().unit_ref();
-        let definition = units.resolve_unit_type(player.unit(world, units).unwrap().type_ref());
-        let accepted = player
-            .unit(world, units)
-            .unwrap()
-            .max_accepted(&item, definition)
-            .min(amount);
-        let removed = crate::world::blocks::distribution::stack_refs::remove_stack_ref(
-            world,
-            &mut UnitCombatAccess::new(units),
-            frame,
-            &reference,
-            &item,
-            accepted,
-            None,
-            None,
-        );
-        if removed > 0 {
-            units.with_unit_ref_mut_access(world, &target_unit, |unit, _world, units| {
-                let definition = units.resolve_unit_type(unit.type_ref());
-                unit.add_item(item.clone(), removed, definition);
-            });
-            use crate::entities::{
-                comp::miner_comp::MiningTask,
-                simulation_timers::SimulationTask,
-            };
-            for index in 0..(removed / 3).clamp(1, 8) {
-                world.timers.run(
-                    index as f32 * 3.0,
-                    SimulationTask::Mining(MiningTask::TakeEffect {
-                        building: reference.clone(), unit: target_unit.clone(), item: item.clone(),
-                    }),
-                );
-            }
-        }
-        self.events.push(InputEvent::Withdraw {
-            building: building.current_id(),
-            player: frame.players.resolve_handle(player_handle).id,
-            item,
-            requested: amount,
-        });
-        removed
-    }
-
-    /// transferInventory/transferItemTo share the canonical building subclass
-    /// acceptStack/handleStack dispatch, including turret ammunition.
-    pub fn transfer_inventory(
-        &mut self,
-        world: &mut World,
-        units: &mut UnitWorld,
-        player_handle: &EntityHandle,
-        building: EntityId,
-        combat: &mut CombatWorld,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> std::io::Result<i32> {
-        let player = frame.players.resolve_handle(player_handle);
-        let Some(build) = world.buildings.get(&building) else {
-            return Ok(0);
-        };
-        if (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
-            > Self::ITEM_TRANSFER_RANGE.powi(2)
-            || build.items.is_none()
-            || player.dead(world, units)
-            || !(world.resolve_block(&build.block).always_allow_deposit
-                || !frame.state.rules.borrow().only_deposit_core)
-        {
-            return Ok(0);
-        }
-        let reference = build.object_ref();
-        let unit = player.unit(world, units).unwrap();
-        let (item, amount, x, y, team) = (
-            unit.stack.borrow().item.as_ref().unwrap().clone(),
-            unit.stack.borrow().amount,
-            unit.x,
-            unit.y,
-            unit.team,
-        );
-        let accepted = crate::world::blocks::distribution::stack_refs::accept_stack_ref(
-            world,
-            &UnitCombatAccess::new(units),
-            frame,
-            &reference,
-            &item,
-            amount,
-            Some(team),
-            None,
-            None,
-        );
-        let unit = player.unit_mut(world, units).unwrap();
-        { let mut stack = unit.stack.borrow_mut(); stack.amount = (stack.amount - accepted).max(0); }
-        use crate::entities::{
-            comp::miner_comp::MiningTask,
-            simulation_timers::SimulationTask,
-        };
-        for index in 0..(accepted / 3).clamp(1, 8) {
-            world.timers.run(
-                index as f32 * 3.0,
-                SimulationTask::Mining(MiningTask::DepositEffect {
-                    building: reference.clone(), item: item.clone(), amount: accepted, x, y,
-                }),
-            );
-        }
-        if accepted > 0 {
-            crate::world::blocks::distribution::stack_refs::handle_stack_ref(
-                world,
-                combat,
-                &mut UnitCombatAccess::new(units),
-                frame,
-                &reference,
-                &item,
-                accepted,
-                Some(team),
-                None,
-                None,
-            )?;
-        }
-        self.events.push(InputEvent::Deposit {
-            building,
-            player: frame.players.resolve_handle(player_handle).id,
-            item,
-            amount: accepted,
-        });
-        Ok(accepted)
-    }
     pub fn drop_item(
         &mut self,
         world: &mut World,
@@ -654,7 +477,11 @@ impl InputHandler {
                 || !frame.state.rules.borrow().only_deposit_core)
                 && self.can_deposit_item(build, world, &frame.state.rules.borrow())
             {
-                self.transfer_inventory(world, units, player_handle, id, combat, frame)?;
+                let build = build.object_ref();
+                crate::net::input_calls::call_input(
+                    frame, world, units, combat, Some(player_handle.id()),
+                    crate::net::input_calls::InputCall::TransferInventory { build: Some(build) },
+                )?;
                 self.item_deposit_cooldown = frame.state.rules.borrow().item_deposit_cooldown;
             }
         } else {

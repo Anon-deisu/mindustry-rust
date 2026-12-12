@@ -147,8 +147,9 @@ impl BlockInventoryFragment {
         let unit = player.unit(world, units).unwrap();
         let definition = units.resolve_unit_type(unit.type_ref());
         unit.accepts_item(item, definition)
-            && (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
-                <= Self::ITEM_TRANSFER_RANGE.powi(2)
+            && crate::arc::math::Mathf::within(
+                player.x, player.y, build.x, build.y, Self::ITEM_TRANSFER_RANGE,
+            )
     }
     fn valid_click(
         &self,
@@ -185,15 +186,9 @@ impl BlockInventoryFragment {
         let unit = player.unit(world, units).unwrap();
         let amount = requested.min(unit.max_accepted(&item, units.resolve_unit_type(unit.type_ref())));
         if amount > 0 {
-            handler.request_item_ref(
-                world,
-                units,
-                player_handle,
-                self.target_ref.as_ref().unwrap(),
-                item,
-                amount,
-                frame,
-            );
+            handler.pending_withdrawal = Some(crate::game::event_type::WithdrawEvent::new(
+                self.target_ref.as_ref().unwrap().clone(), player_handle.clone(), item, amount,
+            ));
             self.holding = false;
             self.hold_time = 0.0;
             self.held = true;

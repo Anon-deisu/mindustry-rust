@@ -188,7 +188,9 @@ impl ObjectiveMarker {
                 draw.stroke = scale; draw.color = marker.color;
                 poly(draw, marker.pos.x, marker.pos.y, marker.sides.min(300), (marker.radius + 1.0) * scale, marker.rotation, marker.rotation + 360.0);
                 draw.reset();
-                let text = marker.fetched_text.get_or_insert_with(|| fetch_text(&marker.text));
+                let text = marker.fetched_text.get_or_insert_with(|| {
+                    marker.text.as_deref().map_or_else(String::new, &mut *fetch_text)
+                });
                 if !Mathf::equal(marker.font_size, 0.0) {
                     WorldLabel::draw_at(Some(text), marker.pos.x, marker.pos.y + marker.radius * scale + marker.text_height * scale,
                         layer, marker.flags as i32, marker.font_size * scale, marker.text_align, marker.line_align,
@@ -219,7 +221,9 @@ impl ObjectiveMarker {
             }
             MarkerKind::Text(marker) => {
                 if !Mathf::equal(marker.font_size, 0.0) {
-                    let text = marker.fetched_text.get_or_insert_with(|| fetch_text(&marker.text));
+                    let text = marker.fetched_text.get_or_insert_with(|| {
+                        marker.text.as_deref().map_or_else(String::new, &mut *fetch_text)
+                    });
                     WorldLabel::draw_at(Some(text), marker.pos.x, marker.pos.y, layer, marker.flags as i32,
                         marker.font_size * scale, marker.text_align, marker.line_align, context.label, draw,
                         &mut |font, text, size| graphics.measure(font, text, size));

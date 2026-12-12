@@ -33,7 +33,7 @@ pub fn set_marker(
         LMarkerControl::FlushText => {
             let text = String::from_utf16_lossy(text_buffer);
             let fetch = p1.borrow().bool();
-            marker.set_text(text, fetch, fetch_text);
+            marker.set_text(Some(text), fetch, fetch_text);
             text_buffer.clear();
         }
         LMarkerControl::Texture => {
@@ -43,26 +43,48 @@ pub fn set_marker(
                 text_buffer.clear();
             } else {
                 let texture = TextureReference::from_logic(p2.borrow().obj().cloned());
-                // Only a real Texture/Quad receiver resolves its virtual texture.
-                // The original headless setter stores the value without looking up an icon.
-                let icon = if graphics.is_some() && marker.texture_mut().is_some() {
-                    texture.unlockable_content().and_then(|value| content_icon(value, world, units))
-                } else { None };
-                marker.set_texture(texture, icon.as_ref(), world, units, graphics)?;
+                update_marker_texture(marker, texture, world, units, graphics, content_icon)?;
             }
         }
         _ => {
-            let p1 = p1.borrow().num_or_nan();
-            let p2 = p2.borrow().num_or_nan();
-            let p3 = p3.borrow().num_or_nan();
-            // MapMarkers owns the original indexed world/minimap/light membership.
-            markers.control(id, kind, p1, p2, p3);
-            if kind == LMarkerControl::Uvi && !p1.is_nan() {
-                markers.get_mut(id).unwrap().set_uv(p1 as i32, p2, p3, world, units, graphics)?;
-            }
+            let params = [p1, p2, p3].map(|param| param.borrow().num_or_nan());
+            update_marker(markers, id, kind, params, world, units, graphics)?;
         }
     }
     Ok(())
+}
+
+/// LExecutor.updateMarker and SetMarkerI share the numeric controls. The
+/// registry owns channel membership and QuadMarker maps UVs into its live region.
+pub(crate) fn update_marker(
+    markers: &mut MapMarkers,
+    id: i32,
+    kind: LMarkerControl,
+    [p1, p2, p3]: [f64; 3],
+    world: &mut World,
+    units: &mut UnitWorld,
+    graphics: Option<&mut dyn MarkerGraphics>,
+) -> io::Result<()> {
+    markers.control(id, kind, p1, p2, p3);
+    if kind == LMarkerControl::Uvi && !p1.is_nan() {
+        markers.get_mut(id).unwrap().set_uv(p1 as i32, p2, p3, world, units, graphics)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn update_marker_texture(
+    marker: &mut ObjectiveMarker,
+    texture: TextureReference,
+    world: &mut World,
+    units: &mut UnitWorld,
+    graphics: Option<&mut dyn MarkerGraphics>,
+    content_icon: impl FnOnce(&crate::ctype::ContentValue, &World, &UnitWorld) -> Option<crate::graphics::draw::TextureRegion>,
+) -> io::Result<()> {
+    // Only a rendered Texture/Quad resolves the full icon on assignment.
+    let icon = if graphics.is_some() && marker.texture_mut().is_some() {
+        texture.unlockable_content().and_then(|value| content_icon(value, world, units))
+    } else { None };
+    marker.set_texture(texture, icon.as_ref(), world, units, graphics)
 }
 
 pub fn make_marker(

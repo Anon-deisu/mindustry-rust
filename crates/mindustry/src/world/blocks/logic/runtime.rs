@@ -1426,14 +1426,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
         let rules = self.frame.state.rules.clone();
         crate::net::call::set_flag(self.frame.services.net, &name, value, || {
-            let mut rules = rules.borrow_mut();
-            let flags = &mut rules.objective_flags;
-            if value {
-                flags.insert(name.clone());
-            } else {
-                flags.remove(&name);
-            }
-            Ok(())
+            crate::net::logic_media_calls::set_flag_body(&rules.borrow(), Some(name.clone()), value)
         })?;
         Ok(())
     }
@@ -1695,14 +1688,11 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         match layer {
             TileLayer::Ore => {
                 if (block.is_overlay() || block.is_air()) && &tile.overlay != reference {
+                    let tile = tile.object_ref();
                     std::mem::swap(&mut self.world.processors, self.runtime);
-                    let result = self.world.set_overlay_ref(
-                        x,
-                        y,
-                        reference.clone(),
-                        &mut crate::entities::UnitCombatAccess::new(self.units),
-                        self.combat,
-                        self.frame,
+                    let result = crate::net::tile_calls::set_terrain_net(
+                        self.world, &tile, None, reference, self.combat,
+                        &mut crate::entities::UnitCombatAccess::new(self.units), self.frame,
                     );
                     std::mem::swap(&mut self.world.processors, self.runtime);
                     result?;
@@ -1710,14 +1700,12 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             }
             TileLayer::Floor => {
                 if block.is_floor() && !block.is_overlay() && !block.is_air() && &tile.floor != reference {
+                    let tile = tile.object_ref();
+                    let air = self.world.block_ref(crate::content::Blocks::AIR);
                     std::mem::swap(&mut self.world.processors, self.runtime);
-                    let result = self.world.set_floor_ref(
-                        x,
-                        y,
-                        reference.clone(),
-                        &mut crate::entities::UnitCombatAccess::new(self.units),
-                        self.combat,
-                        self.frame,
+                    let result = crate::net::tile_calls::set_terrain_net(
+                        self.world, &tile, Some(reference), &air, self.combat,
+                        &mut crate::entities::UnitCombatAccess::new(self.units), self.frame,
                     );
                     std::mem::swap(&mut self.world.processors, self.runtime);
                     result?;

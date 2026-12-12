@@ -135,7 +135,7 @@ impl FullTextDialog {
 
 /// Arc Label.setText localizes both prefixes, retaining the supplied text when
 /// its key is absent. FullTextDialog accepts arbitrary server/map text.
-fn label_text<'a>(text: &'a str, bundle: &'a Bundle) -> &'a str {
+pub(crate) fn label_text<'a>(text: &'a str, bundle: &'a Bundle) -> &'a str {
     match text.strip_prefix('@').or_else(|| text.strip_prefix('$')) {
         Some(key) => bundle.get(key).unwrap_or(text),
         None => text,

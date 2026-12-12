@@ -27,7 +27,7 @@ marker_fields!(MarkerCommon {
     draw_layer: f32 = 120.0,
 });
 marker_fields!(ShapeTextMarker {
-    pos: Vec2 = Vec2::default(), text: String = "frog".into(), font_size: f32 = 1.0, text_height: f32 = 7.0,
+    pos: Vec2 = Vec2::default(), text: Option<String> = Some("frog".into()), font_size: f32 = 1.0, text_height: f32 = 7.0,
     flags: i8 = 3, text_align: i32 = 1, line_align: i32 = 1, radius: f32 = 6.0, rotation: f32 = 0.0,
     sides: i32 = 4, color: Color = Color::rgba8888(0xffd37fff), #[serde(skip)] fetched_text: Option<String> = None,
 });
@@ -50,7 +50,7 @@ marker_fields!(ShapeMarker {
     color: Color = Color::rgba8888(0xffd37fff),
 });
 marker_fields!(TextMarker {
-    pos: Vec2 = Vec2::default(), text: String = "uwu".into(), font_size: f32 = 1.0,
+    pos: Vec2 = Vec2::default(), text: Option<String> = Some("uwu".into()), font_size: f32 = 1.0,
     flags: i8 = 3, text_align: i32 = 1, line_align: i32 = 1, #[serde(skip)] fetched_text: Option<String> = None,
 });
 marker_fields!(LineMarker {
@@ -282,26 +282,19 @@ impl ObjectiveMarker {
             _ => None,
         }
     }
-    pub fn set_text(&mut self, text: String, fetch: bool, fetch_text: impl FnOnce(&str) -> String) {
-        match &mut self.kind {
-            MarkerKind::ShapeText(value) => {
-                value.text = text;
-                value.fetched_text = Some(if fetch {
-                    fetch_text(&value.text)
-                } else {
-                    value.text.clone()
-                });
-            }
-            MarkerKind::Text(value) => {
-                value.text = text;
-                value.fetched_text = Some(if fetch {
-                    fetch_text(&value.text)
-                } else {
-                    value.text.clone()
-                });
-            }
-            _ => {}
-        }
+    pub fn set_text(&mut self, text: Option<String>, fetch: bool, fetch_text: impl FnOnce(&str) -> String) {
+        let (raw, fetched) = match &mut self.kind {
+            MarkerKind::ShapeText(value) => (&mut value.text, &mut value.fetched_text),
+            MarkerKind::Text(value) => (&mut value.text, &mut value.fetched_text),
+            _ => return,
+        };
+        *raw = text;
+        *fetched = if fetch {
+            // ObjectiveMarker.fetchText(null) returns the empty string.
+            Some(raw.as_deref().map_or_else(String::new, fetch_text))
+        } else {
+            raw.clone()
+        };
     }
     pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore, position: &dyn Fn(&BuildingRef) -> TilePosition) -> Result<Value, String> {
         serde_json::to_value(self.serialized(registry, blocks, position)?).map_err(|error| error.to_string())

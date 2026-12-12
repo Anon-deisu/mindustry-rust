@@ -2,15 +2,13 @@
 // Source: core/src/mindustry/entities/Units.java, closest / nearby
 use super::LogicExecutionError;
 use crate::{
-    EntityId, arc::math::Rect, core::World, entities::UnitWorld, type_::UnitEntityKind,
+    EntityId, arc::math::Rect, core::World, entities::UnitWorld,
+    input::remote_payload::{self, PayloadCall},
     world::meta::BuildVisibility,
 };
 
 pub(super) fn is_payload_unit(units: &UnitWorld, id: EntityId) -> bool {
-    matches!(
-        units.units[&id].entity_kind,
-        UnitEntityKind::Payload | UnitEntityKind::BuildingTetherPayload
-    )
+    remote_payload::is_payload_unit(&units.units[&id])
 }
 
 pub(super) fn drop(
@@ -20,10 +18,9 @@ pub(super) fn drop(
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     id: EntityId,
 ) -> Result<(), LogicExecutionError> {
-    let mut unit = units.units.remove(&id).unwrap();
-    let result = units.drop_last_carried_payload(world, combat, &mut unit, frame);
-    units.units.insert(id, unit);
-    result.map(|_| ()).map_err(Into::into)
+    let unit = &units.units[&id];
+    let call = PayloadCall::Dropped { unit: Some(unit.unit_ref()), x: unit.x, y: unit.y };
+    remote_payload::call(frame, world, units, combat, call).map_err(Into::into)
 }
 
 pub(super) fn take_unit(
@@ -68,10 +65,8 @@ pub(super) fn take_unit(
         }
     }
     if let Some(target) = closest {
-        let mut carrier = units.units.remove(&id).unwrap();
-        let result = units.pickup_unit_payload_ref(world, combat, &mut carrier, &target, frame);
-        units.restore_updated_unit(carrier, true);
-        result?;
+        let call = PayloadCall::PickedUnit { unit: Some(carrier.unit_ref()), target: Some(target) };
+        remote_payload::call(frame, world, units, combat, call)?;
     }
     Ok(())
 }
@@ -107,10 +102,10 @@ pub(super) fn take_building(
             }
             true
         };
-    let mut carrier = units.units.remove(&id).unwrap();
-    let result = units.pickup_build_payload_ref(world, &mut carrier, &target, whole_building, combat, frame);
-    units.restore_updated_unit(carrier, true);
-    result.map_err(Into::into)
+    let call = PayloadCall::PickedBuild {
+        unit: Some(carrier.unit_ref()), build: Some(target), on_ground: whole_building,
+    };
+    remote_payload::call(frame, world, units, combat, call).map_err(Into::into)
 }
 
 pub(super) fn enter(

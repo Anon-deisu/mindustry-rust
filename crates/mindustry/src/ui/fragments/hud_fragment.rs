@@ -4,6 +4,7 @@
 use crate::{
     arc::graphics::Color,
     core::Logic,
+    game::Team,
     graphics::{
         Drawf, Pal,
         draw::{DrawList, FontKind, TextureRegion, align},
@@ -118,6 +119,7 @@ impl SideBar {
 
 /// Presentation sampled from the controlled canonical unit; no substitute player is constructed.
 pub struct HudPlayerDisplay<'a> {
+    pub team: crate::TeamId,
     pub icon: &'a TextureRegion,
     pub health_fraction: f32,
     pub shield_fraction: Option<f32>,
@@ -142,6 +144,7 @@ pub struct HudFragment {
     delta: f32,
     pointer: [f32; 2],
     pressed: bool,
+    pressed_team: Option<crate::TeamId>,
     health: SideBar,
     shields: SideBar,
     right: SideBar,
@@ -163,6 +166,7 @@ impl Default for HudFragment {
             delta: 1.0,
             pointer: [0.0, 0.0],
             pressed: false,
+            pressed_team: None,
             health: SideBar::new(true, true, Pal::HEALTH),
             shields: SideBar::new(true, false, Pal::ACCENT),
             right: SideBar::new(false, true, Pal::HEALTH),
@@ -309,12 +313,32 @@ impl HudFragment {
             80.0 * self.scale,
         )
     }
+    fn editor_team_panel(&self) -> Bounds {
+        // The editor table replaces the wave pane. button-edge-4 has 12px
+        // top and bottom insets around the 45px button row.
+        Bounds::new(0.0, self.height - 69.0 * self.scale, 329.0 * self.scale, 69.0 * self.scale)
+    }
+    fn editor_team_bounds(&self, index: usize) -> Bounds {
+        // Six base teams precede the block-selector column in the original row.
+        let panel = self.editor_team_panel();
+        let side = 45.0 * self.scale;
+        let left = (panel.width - (Team::base_teams().len() + 1) as f32 * side) / 2.0;
+        Bounds::new(left + index as f32 * side, panel.y + 12.0 * self.scale, side, side)
+    }
+    fn editor_team_at(&self, point: [f32; 2], logic: &Logic) -> Option<crate::TeamId> {
+        if self.mobile || !logic.state.is_editor() { return None; }
+        Team::base_teams().iter().enumerate()
+            .find(|(index, _)| self.editor_team_bounds(*index).contains(point[0], point[1]))
+            .map(|(_, team)| team.id)
+    }
     /// makeStatusTable is touchable even without an enabled skip action; both
     /// the original wave pane and its button prevent clicks reaching the world.
     pub fn has_mouse(&self, point: [f32; 2], logic: &Logic) -> bool {
         if !self.shown() || logic.state.is_menu() { return false; }
         if self.core_info.has_mouse(point) { return true; }
-        if logic.state.is_editor() { return false; }
+        if logic.state.is_editor() {
+            return !self.mobile && self.editor_team_panel().contains(point[0], point[1]);
+        }
         let skip = self.skip_bounds();
         Bounds::new(0.0, skip.y, skip.x + skip.width, skip.height).contains(point[0], point[1])
     }
@@ -322,7 +346,8 @@ impl HudFragment {
     /// The wave-status background is touchable but has no active click listener.
     pub fn consumes_pointer_down(&self, point: [f32; 2], logic: &Logic) -> bool {
         self.shown() && !logic.state.is_menu()
-            && (self.core_info.attack_hit(point) || (!logic.state.is_editor() && self.skip_bounds().contains(point[0], point[1])))
+            && (self.core_info.attack_hit(point) || self.editor_team_at(point, logic).is_some()
+                || (!logic.state.is_editor() && self.skip_bounds().contains(point[0], point[1])))
     }
     pub fn input(&mut self, event: &UiInput, logic: &Logic) -> Vec<UiAction> {
         if !self.shown() || logic.state.is_menu() { return Vec::new(); }
@@ -330,13 +355,20 @@ impl HudFragment {
             UiInput::PointerMoved { x, y } => self.pointer = [*x, *y],
             UiInput::PointerDown => {
                 self.core_info.pointer_down(self.pointer);
+                self.pressed_team = self.editor_team_at(self.pointer, logic);
                 self.pressed = !logic.state.is_editor() && self.skip_bounds().contains(self.pointer[0], self.pointer[1])
             }
             UiInput::PointerUp => {
+                let pressed_team = self.pressed_team.take();
                 if let Some(core) = self.core_info.pointer_up(self.pointer) {
                     return vec![UiAction::PanToCore(core)];
                 }
                 let pressed = std::mem::take(&mut self.pressed);
+                if let Some(team) = pressed_team {
+                    if self.editor_team_at(self.pointer, logic) == Some(team) {
+                        return vec![UiAction::SetPlayerTeamEditor(team)];
+                    }
+                }
                 if pressed
                     && self.can_skip_wave(logic)
                     && self
@@ -359,6 +391,7 @@ impl HudFragment {
         list: &mut DrawList,
         logic: &Logic,
         bundle: &Bundle,
+        styles: &crate::ui::Styles,
         objective_texts: &[String],
         player: Option<&HudPlayerDisplay<'_>>,
         metrics: &impl TextMetrics,
@@ -467,6 +500,21 @@ impl HudFragment {
                     [skip.x + skip.width / 2.0, skip.y + skip.height / 2.0],
                 );
             }
+        } else if !self.mobile {
+            list.nine_patch("button-edge-4", self.editor_team_panel().rect(), self.scale);
+            let style = styles.get("clearNoneTogglei");
+            for (index, team) in Team::base_teams().iter().enumerate() {
+                let bounds = self.editor_team_bounds(index);
+                let over = bounds.contains(self.pointer[0], self.pointer[1]);
+                let state = if over && self.pressed_team == Some(team.id) { "down" }
+                    else if player.is_some_and(|player| player.team == team.id) { "checked" }
+                    else if over { "over" } else { "up" };
+                style.drawable(state).unwrap().draw(list, bounds, self.scale, 1.0);
+                list.color = team.color;
+                let pad = 6.0 * self.scale;
+                list.rect(bounds.x + pad, bounds.y + pad, 33.0 * self.scale, 33.0 * self.scale);
+            }
+            list.color = WHITE;
         }
         if logic.state.is_paused()
             && !self.waiting_for_players

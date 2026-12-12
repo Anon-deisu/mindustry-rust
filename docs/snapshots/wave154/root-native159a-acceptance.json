@@ -1,0 +1,47 @@
+{
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "snapshot": "ONE159a",
+  "display_version": "release build 160 (Rust port)",
+  "accepted_utc": "2026-12-12T09:37:02.000623+00:00",
+  "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE159a",
+  "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE159a-final.json",
+  "source_manifest_sha256": "bd7d3051660c242b45e36c7db248950505dcaa7aed18a42493eee7ba1a12207c",
+  "source_files_verified": 2020,
+  "desktop_sha256": "f44301cd44a5d7f06826fcfeb6c346be6a844b216f1b20ad77e3eed78e78999a",
+  "server_sha256": "bbd83078673c114a7a2a7ff7c81c1caea92056e9bd9dfc4bb3b580b965fd0be8",
+  "bundle_sha256": "f5f73f6f1ee5d99cb26a2df8800d8e1c4d2c80d6fbdba4862b01cb61c9b0bb39",
+  "changed_paths": 34,
+  "builds": {
+    "check": 0,
+    "desktop": 0,
+    "server": 0
+  },
+  "evidence": [
+    {
+      "path": "target\\verification\\wave154\\root-build159a-verification.json",
+      "sha256": "e97db73481247b63375cb4cff3e41222639a8cb0c73a6bdd541dcb6e64059b89"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-network159a-acceptance.json",
+      "sha256": "6a86bad4f09a6c847892eba619560db2c7526d305699d0e68306452afc3574bf"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-bundle159a-acceptance.json",
+      "sha256": "88f97166f013dd206d4e2ff4e1fd6844f1bf28b416ec41bf293a30f8394a026d"
+    }
+  ],
+  "verified": [
+    "The client joined a local official Java 160 server. The server reported a live player in Maze during withdrawal.",
+    "Opening the shard showed 200 copper. Taking 30 produced 170 at the shard and 30 on the unit. Returning the 30 restored 200 at the shard and 0 on the same unit. Counts remained stable through subsequent samples.",
+    "The packaged client extracted the matching executable and assets and displayed its Chinese menu."
+  ],
+  "scope_limits": [
+    "Inventory values were observed on the connected Rust client. Stock server status reported the player and map only.",
+    "This session did not exercise every message type, multiple clients or the Rust server runtime.",
+    "Full port, visual and multiplayer parity remain incomplete. Mobile work and memory investigation remain deferred."
+  ],
+  "root_visual_approval": true,
+  "root_visual_approval_scope": "Reviewed initial inventory, withdrawal, deposit and fresh bundled menu captures.",
+  "delivery_authorized": true,
+  "authorization": "Install matching accepted products and publish the exact Rust source from 896bcf4 via a fast-forward update of main. Preserve existing user data, source worktree, local refs and default index."
+}

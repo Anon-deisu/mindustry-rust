@@ -214,10 +214,7 @@ impl MiningRuntime {
         x: f32,
         y: f32,
     ) {
-        create_item_transfer(world, units, frame, item.clone(), 1, x, y,
-            std::rc::Rc::new(unit.unit_ref()), Some(MiningTask::AddItem {
-                unit: unit.unit_ref(), item,
-            }), Some(unit));
+        transfer_unit_item(world, units, frame, item, x, y, unit.unit_ref(), true, Some(unit));
     }
     pub fn update_unit(
         &mut self,
@@ -370,6 +367,27 @@ impl MiningRuntime {
         Ok(())
     }
 }
+
+/// InputHandler.transferItemEffect and transferItemToUnit retain the same target
+/// for the visual and the optional one-item handoff at Fx.itemTransfer.lifetime.
+pub(crate) fn transfer_unit_item(
+    world: &World,
+    units: &UnitWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    item: ContentRef,
+    x: f32,
+    y: f32,
+    unit: UnitRef,
+    deliver: bool,
+    detached: Option<&Unit>,
+) {
+    let done = deliver.then(|| MiningTask::AddItem {
+        unit: unit.clone(),
+        item: item.clone(),
+    });
+    create_item_transfer(world, units, frame, item, 1, x, y, std::rc::Rc::new(unit), done, detached);
+}
+
 /// InputHandler.createItemTransfer: create the effect before scheduling done.
 /// A non-null empty Runnable still occupies the original shared Time queue.
 pub fn create_item_transfer(
@@ -415,8 +433,7 @@ pub fn run_task(world: &mut World, units: &mut UnitWorld, frame: &mut UnitFrameC
         MiningTask::TakeEffect { building, unit, item } => {
             let building = world.resolve_building_ref(units, &building, None);
             let (x, y) = (building.x, building.y);
-            create_item_transfer(world, units, frame, item, 1, x, y,
-                std::rc::Rc::new(unit), None, None);
+            transfer_unit_item(world, units, frame, item, x, y, unit, false, None);
         }
         MiningTask::DepositEffect { building, item, amount, x, y } => {
             create_item_transfer(world, units, frame, item, amount, x, y,

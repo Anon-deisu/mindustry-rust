@@ -39,11 +39,15 @@ pub struct MinimapWorld<'a> {
 /// Mutations used by synchronous simulation listeners. Native compound render
 /// callbacks implement this interface by briefly borrowing their one Renderer.
 pub trait MinimapMutation {
+    fn tile_pre_change(&mut self, world: &World, tile: &Tile);
     fn update_tile(&mut self, world: &World, tile: &Tile, is_game: bool);
     fn update_pixel(&mut self, tile: &Tile);
     fn update_all(&mut self, context: &MinimapWorld<'_>);
 }
 impl MinimapMutation for MinimapRenderer {
+    fn tile_pre_change(&mut self, world: &World, tile: &Tile) {
+        MinimapRenderer::tile_pre_change(self, world, tile);
+    }
     fn update_tile(&mut self, world: &World, tile: &Tile, is_game: bool) {
         MinimapRenderer::update_tile(self, world, tile, is_game);
     }

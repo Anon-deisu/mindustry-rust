@@ -79,6 +79,24 @@ pub fn run_hud_toast(task: HudToastTask, random: &mut Rand, services: &mut Runti
     task.show(services.announcement_text.unwrap());
 }
 
+/// HudFragment.showToast shares one reservation queue for logic and remote warnings.
+pub(crate) fn schedule_hud_toast(
+    toast: HudToastTask, world: &mut World, services: &mut RuntimeServices<'_>,
+) -> io::Result<()> {
+    match toast.owner.schedule_notification() {
+        ToastSchedule::Immediate => run_hud_toast(toast, &mut world.rng, services),
+        ToastSchedule::Delayed { delay_ticks } => {
+            let owner = toast.owner.clone();
+            let timer = world.wall_timers.instance()?;
+            let task = world.wall_timers.task(ApplicationTask::HudToast(toast));
+            timer.schedule_task(task, delay_ticks / 60.0, 0.0, 0)
+                .map_err(io::Error::other)?;
+            owner.notification_scheduled();
+        }
+    }
+    Ok(())
+}
+
 pub fn flush_message(
     world: &mut World,
     state: &mut GameState,
@@ -106,18 +124,7 @@ pub fn flush_message(
             // HudFragment.showToast checks the menu before scheduling or playing.
             if !state.is_menu() {
                 let owner = services.announcements.as_ref().unwrap().clone();
-                let schedule = owner.schedule_notification();
-                let toast = HudToastTask::new(owner.clone(), text);
-                match schedule {
-                    ToastSchedule::Immediate => run_hud_toast(toast, &mut world.rng, services),
-                    ToastSchedule::Delayed { delay_ticks } => {
-                        let timer = world.wall_timers.instance()?;
-                        let task = world.wall_timers.task(ApplicationTask::HudToast(toast));
-                        timer.schedule_task(task, delay_ticks / 60.0, 0.0, 0)
-                            .map_err(io::Error::other)?;
-                        owner.notification_scheduled();
-                    }
-                }
+                schedule_hud_toast(HudToastTask::new(owner, text), world, services)?;
             }
         }
         MessageType::Announce => {

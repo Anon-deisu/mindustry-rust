@@ -1,4 +1,4 @@
-// Source: core/src/mindustry/core/UI.java (announce, hasAnnouncement, showInfoToast)
+// Source: core/src/mindustry/core/UI.java (announce, hasAnnouncement, showInfoToast, showInfoPopup)
 // Source: core/src/mindustry/ui/fragments/HudFragment.java (scheduleToast, hasToast, showToast)
 // Source: core/src/mindustry/world/blocks/storage/CoreBlock.java (beginLaunch)
 use super::{Bundle, element::TextMetrics, fonts::{ContentIconSource, icon_code}};
@@ -42,6 +42,10 @@ struct Announcement {
 }
 enum AnnouncementKind {
     Center { fade: Fade, remove: bool },
+    InfoPopup {
+        id: Option<Vec<u16>>, duration: f32, elapsed: f32, remove: bool,
+        alignment: i32, padding: [f32; 4],
+    },
     InfoToast { phase: InfoToastPhase, duration: f32, margin_top: f32 },
     Notification { phase: NotificationPhase, icon: ToastIcon, icon_size: f32, table_attached: bool },
     Unlock {
@@ -197,6 +201,32 @@ impl Announcements {
             kind: AnnouncementKind::Center { fade, remove },
         });
     }
+    /// The popup actor owns its exact Java string ID. Anonymous popups coexist
+    /// and never participate in hasAnnouncement or the scheduled HUD toast queue.
+    pub fn show_info_popup(
+        &self, message: Option<String>, id: Option<Vec<u16>>, duration: f32,
+        alignment: i32, padding: [i32; 4], source: AnnouncementText<'_>,
+    ) {
+        let mut state = self.0.borrow_mut();
+        if let Some(key) = &id {
+            state.entries.retain(|entry| !matches!(
+                &entry.kind, AnnouncementKind::InfoPopup { id: Some(old), .. } if old == key
+            ));
+        }
+        // UI.showInfoPopup(null, id, ...) is an explicit removal.
+        let Some(message) = message else { return; };
+        let scale = state.scale;
+        let text = super::dialogs::full_text_dialog::label_text(&message, source.bundle);
+        let size = label_size(text, FontKind::Outline, scale, source.layout);
+        state.entries.push(Announcement {
+            parent: Rc::new(Cell::new(true)), visible: true, text: text.to_owned(), scale,
+            size: [size[0] + 8.0 * scale, size[1] + 8.0 * scale],
+            kind: AnnouncementKind::InfoPopup {
+                id, duration, elapsed: 0.0, remove: false, alignment,
+                padding: padding.map(|value| value as f32 * scale),
+            },
+        });
+    }
     pub fn show_info_toast(&self, text: String, duration: f32, in_menu: bool, source: AnnouncementText<'_>) {
         let (scale, core_info) = {
             let state = self.0.borrow();
@@ -275,6 +305,19 @@ impl Announcements {
                     if *remove { entry.parent.set(false); } else { *remove = fade.act(delta_seconds); }
                     if in_menu || !hud_shown { entry.parent.set(false); }
                 }
+                AnnouncementKind::InfoPopup { duration, elapsed, remove, .. } => {
+                    // Group.act updates visibility even if the HUD is hidden.
+                    // Actions.delay and Actions.remove run on consecutive acts.
+                    if in_menu { entry.parent.set(false); }
+                    entry.visible = hud_shown;
+                    if !entry.visible { continue; }
+                    if *remove {
+                        entry.parent.set(false);
+                    } else {
+                        if *elapsed < *duration { *elapsed += delta_seconds; }
+                        *remove = !(*elapsed < *duration);
+                    }
+                }
                 AnnouncementKind::InfoToast { phase, duration, .. } => {
                     // Group.act evaluates visibility before invoking actor.act.
                     // A hidden top toast retains its parent and pauses its actions.
@@ -349,6 +392,25 @@ impl Announcements {
                 AnnouncementKind::Center { fade, .. } => {
                     let alpha = 1.0 - (fade.progress as f64).powi(4) as f32;
                     draw_label_panel(&mut overlay, entry, [viewport[0] / 2.0, viewport[1] / 2.0], alpha);
+                }
+                AnnouncementKind::InfoPopup { alignment, padding, .. } => {
+                    // Arc Table.layout aligns the padded cell in top-left space,
+                    // rounds the actor bounds, then converts to scene coordinates.
+                    let [top, left, bottom, right] = *padding;
+                    let dx = viewport[0] - (width + left + right);
+                    let dy = viewport[1] - (height + top + bottom);
+                    let x = left + if alignment & align::RIGHT != 0 { dx }
+                        else if alignment & align::LEFT == 0 { dx / 2.0 } else { 0.0 };
+                    let y = top + if alignment & align::BOTTOM != 0 { dy }
+                        else if alignment & align::TOP == 0 { dy / 2.0 } else { 0.0 };
+                    let x = (x + 0.5).floor();
+                    let y = viewport[1] - (y + 0.5).floor() - height.round();
+                    overlay.color = Color::new(0.0, 0.0, 0.0, 0.3);
+                    overlay.rect(x, y, width.round(), height.round());
+                    overlay.color = Color::WHITE;
+                    overlay.text(entry.text.clone(),
+                        [x + (4.0 * entry.scale).round(), y + height.round() / 2.0],
+                        entry.scale, 0.0, align::LEFT, FontKind::Outline);
                 }
                 AnnouncementKind::InfoToast { phase, margin_top, .. } => {
                     let alpha = match phase { InfoToastPhase::Delay(_) => 1.0, InfoToastPhase::Fade(progress) => 1.0 - fade(progress.progress), InfoToastPhase::Remove => 0.0 };

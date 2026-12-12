@@ -401,6 +401,7 @@ impl super::Application {
                     .put("color-0", SettingValue::Int(color.rgba() as i32));
                 self.ui.settings.settings.force_save()?;
             }
+            UiAction::SetPlayerTeamEditor(team) => self.submit_editor_team(team)?,
             UiAction::RequestAdminWave => self.submit_admin_request(
                 self.local_player_id,
                 mindustry::net::packets::AdminAction::Wave,

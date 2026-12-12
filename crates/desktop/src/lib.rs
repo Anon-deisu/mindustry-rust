@@ -2021,7 +2021,7 @@ impl Application {
         let effect_viewport = self.camera.view(size.width, size.height);
         let script_mouse_world = self.script_mouse_world();
         let script_tree = std::cell::RefCell::new(&mut self.tech_tree);
-        self.native.as_mut().unwrap().renderer.with_marker_resources(|resources| {
+        let result = self.native.as_mut().unwrap().renderer.with_marker_resources(|resources| {
         let declared_sounds = self.logic.declared_sounds.clone();
         let mut sound = crate::native_audio_host::NativeSoundHost::new(
             &mut self.audio, &mut self.sound, &declared_sounds, &self.disabled_music,
@@ -2073,7 +2073,12 @@ impl Application {
             &mut self.ui.config, &mut self.ui.inventory, &mut self.unlock_events,
             &mut self.logic, &mut services,
         )
-        })
+        })?;
+        // The inventory callback has released its UI and renderer borrows.
+        if let Some(request) = self.input_controller.handler_mut().pending_withdrawal.take() {
+            self.submit_item_request(request)?;
+        }
+        Ok(result)
     }
     pub(crate) fn refresh_ui_scale(&mut self, density: f32) {
         self.ui_scale = client_services::ui_scale(

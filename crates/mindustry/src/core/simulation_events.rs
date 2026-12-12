@@ -1405,6 +1405,11 @@ pub fn register_block_renderer(events: &SimulationEventBus) {
                 darkness,
                 center,
             );
+            // MinimapRenderer queues the floor below the old solid block
+            // while the original tile still describes the pre-change state.
+            context.render.as_mut().unwrap().minimap.tile_pre_change(
+                context.world, context.world.resolve_tile(tile),
+            );
             Ok(())
         },
     ));
@@ -1456,6 +1461,20 @@ pub fn register_block_renderer(events: &SimulationEventBus) {
                 darkness,
                 visible,
                 center,
+            );
+            // Tile.remove and Building.killed fire this for each cleared cell.
+            let cleared = context.world.resolve_tile(tile);
+            if context.world.resolve_block(&cleared.block).is_air() {
+                render.minimap.update_tile(context.world, cleared, context.state.is_game());
+            }
+            Ok(())
+        },
+    ));
+    events.on(&EventListener::<SimulationEvents, crate::game::event_type::BuildTeamChangeEvent>::new(
+        |_, context, event| {
+            let tile = context.building(&event.build().unwrap()).tile_ref().clone();
+            context.render.as_mut().unwrap().minimap.update_tile(
+                context.world, context.world.resolve_tile(&tile), context.state.is_game(),
             );
             Ok(())
         },

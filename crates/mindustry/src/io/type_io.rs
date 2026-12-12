@@ -1020,6 +1020,57 @@ pub fn read_rules<R: Read>(
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
+pub fn write_marker_control<W: Write>(
+    output: &mut Writes<W>,
+    control: crate::logic::LMarkerControl,
+) -> io::Result<()> {
+    output.write_u8(control as u8)
+}
+
+pub fn read_marker_control<R: Read>(input: &mut Reads<R>) -> io::Result<crate::logic::LMarkerControl> {
+    let ordinal = input.read_u8()?;
+    crate::logic::LMarkerControl::ALL.get(ordinal as usize).copied().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, format!("Invalid marker control ordinal {ordinal}"))
+    })
+}
+
+/// TypeIO.writeObjectiveMarker uses one polymorphic JSON value with a byte count.
+pub fn write_objective_marker<W: Write>(
+    output: &mut Writes<W>,
+    marker: Option<&crate::game::ObjectiveMarker>,
+    registry: &crate::content::ContentRegistry,
+    blocks: &crate::world::BlockStore,
+    position: &dyn Fn(&BuildingRef) -> TilePosition,
+) -> io::Result<()> {
+    let value = marker.map(|marker| marker.serialized(registry, blocks, position))
+        .transpose().map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let bytes = serde_json::to_vec(&value)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    output.write_i32(bytes.len() as i32)?;
+    output.write_all(&bytes)
+}
+
+pub fn read_objective_marker<R: Read>(
+    input: &mut Reads<R>,
+    registry: &crate::content::ContentRegistry,
+    building: &dyn Fn(TilePosition) -> Option<BuildingRef>,
+    textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
+) -> io::Result<Option<crate::game::ObjectiveMarker>> {
+    let length = array_length(input.read_i32()?)?;
+    if length > MAX_BYTE_ARRAY_SIZE {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Objective marker too long"));
+    }
+    let bytes = input.read_bytes(length)?;
+    let text = String::from_utf8_lossy(&bytes).replace("io.anuke.", "");
+    let value = super::json_reader::parse(&text)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    crate::game::ObjectiveMarker::from_json(&value, registry, building, textures)
+        .map(Some).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
 /// Source rejects exactly 60,000 bytes as well as larger objective payloads.
 pub fn read_objectives<R: Read>(
     input: &mut Reads<R>,

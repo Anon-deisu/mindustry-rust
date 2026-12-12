@@ -5,7 +5,7 @@ use crate::{
     EntityId,
     arc::{graphics::Color, math::{Mathf, Rect, Vec2}},
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, Unit, UnitCombatAccess, UnitRef, UnitWorld},
+    entities::{CombatWorld, Unit, UnitCombatAccess, UnitRef, UnitWorld, entity_pool::EntityHandle},
     game::Teams,
     io::{data::Writes, player_serialization},
     net::{administration::{ActionType, PlayerAction}, arc_net_provider::ConnectionId,
@@ -19,13 +19,14 @@ pub fn is_payload_unit(unit: &Unit) -> bool {
     matches!(unit.entity_kind, UnitEntityKind::Payload | UnitEntityKind::BuildingTetherPayload)
 }
 
-enum PayloadCall {
-    RequestUnit { player: Option<EntityId>, target: Option<UnitRef> },
-    RequestBuild { player: Option<EntityId>, build: Option<BuildingRef> },
-    RequestDrop { player: Option<EntityId>, x: f32, y: f32 },
+pub(crate) enum PayloadCall {
+    RequestUnit { player: Option<EntityHandle>, target: Option<UnitRef> },
+    RequestBuild { player: Option<EntityHandle>, build: Option<BuildingRef> },
+    RequestDrop { player: Option<EntityHandle>, x: f32, y: f32 },
     PickedUnit { unit: Option<UnitRef>, target: Option<UnitRef> },
     PickedBuild { unit: Option<UnitRef>, build: Option<BuildingRef>, on_ground: bool },
     Dropped { unit: Option<UnitRef>, x: f32, y: f32 },
+    Entered { unit: Option<UnitRef>, build: Option<BuildingRef> },
 }
 impl PayloadCall {
     fn id(&self) -> RpcId {
@@ -36,6 +37,7 @@ impl PayloadCall {
             Self::PickedUnit { .. } => RpcId::PickedUnitPayload,
             Self::PickedBuild { .. } => RpcId::PickedBuildPayload,
             Self::Dropped { .. } => RpcId::PayloadDropped,
+            Self::Entered { .. } => RpcId::UnitEnteredPayload,
         }
     }
 }
@@ -43,7 +45,7 @@ impl PayloadCall {
 pub fn handles(id: RpcId) -> bool {
     matches!(id, RpcId::RequestUnitPayload | RpcId::RequestBuildPayload
         | RpcId::RequestDropPayload | RpcId::PickedUnitPayload
-        | RpcId::PickedBuildPayload | RpcId::PayloadDropped)
+        | RpcId::PickedBuildPayload | RpcId::PayloadDropped | RpcId::UnitEnteredPayload)
 }
 
 /// The existing input dispatcher supplies the server connection's Player;
@@ -57,11 +59,9 @@ pub fn read_call(
             | RpcId::RequestBuildPayload | RpcId::RequestDropPayload)
         {
             match connection {
-                Some(connection) => frame.services.net.connections.get(&connection).unwrap().player,
-                None => {
-                    let id = input.read_i32()?;
-                    frame.players.player_group.contains(id).then_some(id)
-                }
+                Some(connection) => frame.services.net.connections.get(&connection).unwrap().player
+                    .map(|id| frame.players.player(id).reference.clone()),
+                None => frame.players.player_group.get_by_id(input.read_i32()?),
             }
         } else { None };
         Ok(match packet.id {
@@ -86,22 +86,35 @@ pub fn read_call(
                 unit: player_serialization::read_unit_reference(input, world, units,
                     &frame.state.rules.borrow(), frame.services.player_units)?,
                 x: input.read_f32()?, y: input.read_f32()? },
-            _ => unreachable!("payload dispatcher accepts its six generated RPCs"),
+            RpcId::UnitEnteredPayload => PayloadCall::Entered {
+                unit: player_serialization::read_unit_reference(input, world, units,
+                    &frame.state.rules.borrow(), frame.services.player_units)?,
+                build: world.build_at(input.read_i32()?).map(|build| build.object_ref()),
+            },
+            _ => unreachable!("payload dispatcher accepts its seven generated RPCs"),
         })
     })?;
     // These methods are not forward RPCs. Requests emit their own picked/drop call.
-    apply(frame, world, units, combat, &call)
+    apply(frame, world, units, combat, &call, None)
 }
 
-fn call(
+pub(crate) fn call(
     frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld,
     combat: &mut CombatWorld, call: PayloadCall,
 ) -> io::Result<()> {
+    call_detached(frame, world, units, combat, call, None)
+}
+
+/// CommandAI already holds the canonical carrier for the duration of its update.
+pub(crate) fn call_detached(
+    frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld,
+    combat: &mut CombatWorld, call: PayloadCall, mut detached: Option<&mut Unit>,
+) -> io::Result<()> {
     if frame.services.net.invokes_locally(call.id()) {
-        apply(frame, world, units, combat, &call)?;
+        apply(frame, world, units, combat, &call, detached.as_deref_mut())?;
     }
     if frame.services.net.transmits(call.id()) {
-        let packet = encode(frame, world, units, &call)?;
+        let packet = encode(frame, world, units, &call, detached.as_deref())?;
         frame.services.net.send_rpc(&packet)?;
     }
     Ok(())
@@ -109,38 +122,44 @@ fn call(
 
 fn encode(
     frame: &UnitFrameContext<'_, '_>, world: &World, units: &UnitWorld, call: &PayloadCall,
+    detached: Option<&Unit>,
 ) -> io::Result<RpcPacket> {
     RpcPacket::new(call.id(), |output| {
         match call {
             PayloadCall::RequestUnit { player, target } => {
-                write_player(output, *player, frame.services.net.server())?;
+                write_player(output, player.as_ref(), frame.services.net.server())?;
                 player_serialization::write_unit_reference(output, target.as_ref(), world,
                     units, frame.services.player_units)?;
             }
             PayloadCall::RequestBuild { player, build } => {
-                write_player(output, *player, frame.services.net.server())?;
+                write_player(output, player.as_ref(), frame.services.net.server())?;
                 write_building(output, build.as_ref(), world, units)?;
             }
             PayloadCall::RequestDrop { player, x, y } => {
-                write_player(output, *player, frame.services.net.server())?;
+                write_player(output, player.as_ref(), frame.services.net.server())?;
                 output.write_f32(*x)?;
                 output.write_f32(*y)?;
             }
             PayloadCall::PickedUnit { unit, target } => {
-                player_serialization::write_unit_reference(output, unit.as_ref(), world,
-                    units, frame.services.player_units)?;
+                player_serialization::write_unit_reference_with_detached(output, unit.as_ref(), world,
+                    units, frame.services.player_units, detached)?;
                 player_serialization::write_unit_reference(output, target.as_ref(), world,
                     units, frame.services.player_units)?;
             }
             PayloadCall::PickedBuild { unit, build, on_ground } => {
-                player_serialization::write_unit_reference(output, unit.as_ref(), world,
-                    units, frame.services.player_units)?;
+                player_serialization::write_unit_reference_with_detached(output, unit.as_ref(), world,
+                    units, frame.services.player_units, detached)?;
                 write_building(output, build.as_ref(), world, units)?;
                 output.write_bool(*on_ground)?;
             }
-            PayloadCall::Dropped { unit, x, y } => {
+            PayloadCall::Entered { unit, build } => {
                 player_serialization::write_unit_reference(output, unit.as_ref(), world,
                     units, frame.services.player_units)?;
+                write_building(output, build.as_ref(), world, units)?;
+            }
+            PayloadCall::Dropped { unit, x, y } => {
+                player_serialization::write_unit_reference_with_detached(output, unit.as_ref(), world,
+                    units, frame.services.player_units, detached)?;
                 output.write_f32(*x)?;
                 output.write_f32(*y)?;
             }
@@ -148,8 +167,8 @@ fn encode(
         Ok(())
     })
 }
-fn write_player(output: &mut Writes<Vec<u8>>, player: Option<EntityId>, server: bool) -> io::Result<()> {
-    if server { output.write_i32(player.unwrap_or(-1))?; }
+fn write_player(output: &mut Writes<Vec<u8>>, player: Option<&EntityHandle>, server: bool) -> io::Result<()> {
+    if server { output.write_i32(player.map_or(-1, EntityHandle::id))?; }
     Ok(())
 }
 fn write_building(
@@ -159,19 +178,19 @@ fn write_building(
 }
 
 fn player_carrier(
-    frame: &UnitFrameContext<'_, '_>, world: &World, units: &UnitWorld, player: Option<EntityId>,
+    frame: &UnitFrameContext<'_, '_>, world: &World, units: &UnitWorld, player: Option<&EntityHandle>,
 ) -> Option<UnitRef> {
-    frame.players.player(player?).unit(world, units)
+    frame.players.resolve_handle(player?).unit(world, units)
         .filter(|unit| is_payload_unit(unit)).map(Unit::unit_ref)
 }
 
 fn apply(
     frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld,
-    combat: &mut CombatWorld, operation: &PayloadCall,
+    combat: &mut CombatWorld, operation: &PayloadCall, detached: Option<&mut Unit>,
 ) -> io::Result<()> {
     match operation {
         PayloadCall::RequestUnit { player, target } => {
-            let (Some(carrier), Some(target)) = (player_carrier(frame, world, units, *player), target) else {
+            let (Some(carrier), Some(target)) = (player_carrier(frame, world, units, player.as_ref()), target) else {
                 return Ok(());
             };
             let unit = units.resolve_ref(world, &carrier, None);
@@ -188,7 +207,7 @@ fn apply(
             }
         }
         PayloadCall::RequestBuild { player, build } => {
-            let (Some(carrier), Some(build)) = (player_carrier(frame, world, units, *player), build) else {
+            let (Some(carrier), Some(build)) = (player_carrier(frame, world, units, player.as_ref()), build) else {
                 return Ok(());
             };
             let unit = units.resolve_ref(world, &carrier, None);
@@ -197,11 +216,12 @@ fn apply(
                 TILE_SIZE * world.resolve_block(&building.block).size as f32 * 1.2 + TILE_SIZE * 5.0)
             { return Ok(()); }
             if frame.services.net.server() {
-                let mut action = action(*player, ActionType::PickupBlock);
+                let player = player.as_ref().unwrap().id();
+                let mut action = action(Some(player), ActionType::PickupBlock);
                 action.tile = Some(building.tile);
                 action.unit = Some(unit.id);
                 if !crate::net::input_calls::allow_action(frame, &action)? {
-                    return Err(ValidateException::io(player.unwrap(), "Player cannot pick up a block."));
+                    return Err(ValidateException::io(player, "Player cannot pick up a block."));
                 }
             }
             let unit = units.resolve_ref(world, &carrier, None);
@@ -222,81 +242,110 @@ fn apply(
         }
         PayloadCall::RequestDrop { player, x, y } => {
             let Some(player) = player else { return Ok(()); };
-            if frame.services.net.client() || frame.players.player(*player).dead(world, units) {
+            if frame.services.net.client() || frame.players.resolve_handle(player).dead(world, units) {
                 return Ok(());
             }
-            let carrier = frame.players.player(*player).unit.as_ref().unwrap().clone();
+            let carrier = frame.players.resolve_handle(player).unit.as_ref().unwrap().clone();
             let unit = units.resolve_ref(world, &carrier, None);
-            assert!(is_payload_unit(unit), "requestDropPayload casts the controlled unit to Payloadc");
+            if !is_payload_unit(unit) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData,
+                    "requestDropPayload requires a Payloadc unit"));
+            }
             if unit.payloads.is_empty() { return Ok(()); }
             if frame.services.net.server() {
-                let mut action = action(Some(*player), ActionType::DropPayload);
+                let mut action = action(Some(player.id()), ActionType::DropPayload);
                 action.tile = world.tile_world(unit.x, unit.y).map(|tile| tile.pos());
                 action.payload = unit.payloads.last();
                 if !crate::net::input_calls::allow_action(frame, &action)? {
-                    return Err(ValidateException::io(*player, "Player cannot drop a payload."));
+                    return Err(ValidateException::io(player.id(), "Player cannot drop a payload."));
                 }
             }
             let unit = units.resolve_ref(world, &carrier, None);
             let mut offset = Vec2::new(*x - unit.x, *y - unit.y);
             offset.limit(TILE_SIZE * 4.0);
             let (x, y) = (unit.x + offset.x, unit.y + offset.y);
-            call(frame, world, units, combat, PayloadCall::Dropped { unit: Some(carrier), x, y })?;
+            let unit = frame.players.resolve_handle(player).unit.clone();
+            call(frame, world, units, combat, PayloadCall::Dropped { unit, x, y })?;
         }
         PayloadCall::PickedUnit { unit, target } => {
             let Some(target) = target else { return Ok(()); };
-            if let Some(carrier) = unit.as_ref().filter(|reference| is_payload_unit(units.resolve_ref(world, reference, None))) {
-                let (mut unit, occupied) = units.take_group_unit(carrier);
-                let result = units.pickup_unit_payload_ref(world, combat, &mut unit, target, frame);
-                units.restore_updated_unit(unit, occupied);
-                result?;
+            if let Some(carrier) = unit.as_ref().filter(|reference|
+                is_payload_unit(units.resolve_ref(world, reference, detached.as_deref())))
+            {
+                with_carrier(units, carrier, detached, |units, carrier| {
+                    units.pickup_unit_payload_ref(world, combat, carrier, target, frame)
+                })?;
             } else {
                 units.remove_ref(world, combat, frame.services, target, None);
             }
         }
         PayloadCall::PickedBuild { unit, build, on_ground } => {
             let Some(build) = build else { return Ok(()); };
-            if let Some(carrier) = unit.as_ref().filter(|reference| is_payload_unit(units.resolve_ref(world, reference, None))) {
-                let original = units.resolve_ref(world, carrier, None);
+            if let Some(carrier) = unit.as_ref().filter(|reference|
+                is_payload_unit(units.resolve_ref(world, reference, detached.as_deref())))
+            {
+                let original = units.resolve_ref(world, carrier, detached.as_deref());
                 let pick_up = if *on_ground {
                     can_pickup_building(world, units, original, build)?
                 } else {
-                    world.building_payload_ref(units, build, None).map_err(io::Error::other)?
+                    world.building_payload_ref(units, build, Some(original)).map_err(io::Error::other)?
                         .is_some_and(|payload| original.can_pickup_payload(&payload, units.resolve_unit_type(original.type_ref()), world, units))
                 };
                 if pick_up {
-                    let (mut unit, occupied) = units.take_group_unit(carrier);
-                    let result = units.pickup_build_payload_ref(world, &mut unit, build, *on_ground, combat, frame)
-                        .map_err(io::Error::other);
-                    units.restore_updated_unit(unit, occupied);
-                    result?;
-                } else if *on_ground {
-                    remove_picked_build(frame, world, units, combat, unit.as_ref().unwrap(), build)?;
+                    return with_carrier(units, carrier, detached, |units, carrier| {
+                        units.pickup_build_payload_ref(world, carrier, build, *on_ground, combat, frame)
+                            .map_err(io::Error::other)
+                    });
                 }
-            } else if *on_ground {
-                remove_picked_build(frame, world, units, combat, unit.as_ref().unwrap(), build)?;
+            }
+            if *on_ground {
+                let source = unit.as_ref().ok_or_else(|| io::Error::new(
+                    io::ErrorKind::InvalidData, "pickedBuildPayload has no pickup sound source",
+                ))?;
+                remove_picked_build(frame, world, units, combat, source, build, detached)?;
             }
         }
         PayloadCall::Dropped { unit, x, y } => {
-            if let Some(reference) = unit.as_ref().filter(|reference| is_payload_unit(units.resolve_ref(world, reference, None))) {
-                let (mut unit, occupied) = units.take_group_unit(reference);
-                let previous = (unit.x, unit.y);
-                (unit.x, unit.y) = (*x, *y);
-                let result = units.drop_last_carried_payload(world, combat, &mut unit, frame);
-                (unit.x, unit.y) = previous;
-                units.restore_updated_unit(unit, occupied);
-                result?;
+            if let Some(reference) = unit.as_ref().filter(|reference|
+                is_payload_unit(units.resolve_ref(world, reference, detached.as_deref())))
+            {
+                with_carrier(units, reference, detached, |units, carrier| {
+                    let previous = (carrier.x, carrier.y);
+                    (carrier.x, carrier.y) = (*x, *y);
+                    let result = units.drop_last_carried_payload(world, combat, carrier, frame);
+                    (carrier.x, carrier.y) = previous;
+                    result.map(|_| ())
+                })?;
+            }
+        }
+        PayloadCall::Entered { unit, build } => {
+            if let (Some(unit), Some(build)) = (unit, build) {
+                units.enter_unit_payload(world, combat, unit, build, frame)
+                    .map_err(io::Error::other)?;
             }
         }
     }
     Ok(())
 }
 
+fn with_carrier(
+    units: &mut UnitWorld, reference: &UnitRef, detached: Option<&mut Unit>,
+    action: impl FnOnce(&mut UnitWorld, &mut Unit) -> io::Result<()>,
+) -> io::Result<()> {
+    if let Some(carrier) = detached {
+        return action(units, carrier);
+    }
+    let (mut carrier, occupied) = units.take_group_unit(reference);
+    let result = action(units, &mut carrier);
+    units.restore_updated_unit(carrier, occupied);
+    result
+}
+
 fn can_pickup_building(world: &World, units: &UnitWorld, unit: &Unit, reference: &BuildingRef) -> io::Result<bool> {
     let building = world.resolve_building_ref(units, reference, None);
     let block = world.resolve_block(&building.block);
     Ok(!matches!(block.build_visibility, BuildVisibility::Hidden)
-        && world.building_can_pickup_ref(units, reference, None).map_err(io::Error::other)?
+        && world.building_can_pickup_ref(units, reference, Some(unit)).map_err(io::Error::other)?
         && building.team == unit.team
         && unit.payload_used(world, units) + (block.size * block.size) as f32 * TILE_SIZE * TILE_SIZE
             <= units.resolve_unit_type(unit.type_ref()).payload_capacity + 0.001)
@@ -304,15 +353,15 @@ fn can_pickup_building(world: &World, units: &UnitWorld, unit: &Unit, reference:
 
 fn remove_picked_build(
     frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld,
-    combat: &mut CombatWorld, unit: &UnitRef, build: &BuildingRef,
+    combat: &mut CombatWorld, unit: &UnitRef, build: &BuildingRef, detached: Option<&mut Unit>,
 ) -> io::Result<()> {
-    let carrier = units.resolve_ref(world, unit, None);
+    let carrier = units.resolve_ref(world, unit, detached.as_deref());
     let (x, y) = (carrier.x, carrier.y);
     let pitch = world.rng.random(0.9, 1.1);
     frame.services.sound_at(&mut world.rng, "payloadPickup", x, y, pitch, 1.0);
     let building = world.resolve_building_ref(units, build, None);
     frame.emit_plain_effect(&world.timers, "unitPickup", building.x, building.y, 0.0, Color::WHITE);
-    world.remove_building_with_context(build.id(), combat, &mut UnitCombatAccess::new(units), frame, None)
+    world.remove_building_with_context(build.id(), combat, &mut UnitCombatAccess::new(units), frame, detached)
 }
 
 fn action<'a>(player: Option<EntityId>, action_type: ActionType) -> PlayerAction<'a> {
@@ -327,6 +376,7 @@ pub fn request_build_payload(
     frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld,
     combat: &mut CombatWorld, player: EntityId, build: BuildingRef,
 ) -> io::Result<()> {
+    let player = frame.players.player(player).reference.clone();
     call(frame, world, units, combat, PayloadCall::RequestBuild { player: Some(player), build: Some(build) })
 }
 
@@ -334,6 +384,7 @@ pub fn request_unit_payload(
     frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld,
     combat: &mut CombatWorld, player: EntityId, target: UnitRef,
 ) -> io::Result<()> {
+    let player = frame.players.player(player).reference.clone();
     call(frame, world, units, combat, PayloadCall::RequestUnit { player: Some(player), target: Some(target) })
 }
 
@@ -341,7 +392,8 @@ pub fn try_pickup_payload(
     frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld,
     combat: &mut CombatWorld, player: EntityId,
 ) -> io::Result<()> {
-    let Some(carrier) = player_carrier(frame, world, units, Some(player)) else { return Ok(()); };
+    let player = frame.players.player(player).reference.clone();
+    let Some(carrier) = player_carrier(frame, world, units, Some(&player)) else { return Ok(()); };
     let unit = units.resolve_ref(world, &carrier, None);
     let definition = units.resolve_unit_type(unit.type_ref());
     let range = definition.hit_size * 2.0;
@@ -376,7 +428,8 @@ pub fn try_drop_payload(
     frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld,
     combat: &mut CombatWorld, player: EntityId,
 ) -> io::Result<()> {
-    let Some(carrier) = player_carrier(frame, world, units, Some(player)) else { return Ok(()); };
+    let player = frame.players.player(player).reference.clone();
+    let Some(carrier) = player_carrier(frame, world, units, Some(&player)) else { return Ok(()); };
     let (mut unit, occupied) = units.take_group_unit(&carrier);
     // DesktopInput.updateMovement calls WeaponsComp.aim immediately before
     // cargo input. Its clamped aim vector is the Tmp.v1 read by canDropPayload.
@@ -384,7 +437,7 @@ pub fn try_drop_payload(
     let can_drop = can_drop_payload(frame, world, units, combat, &mut unit, aim_offset);
     units.restore_updated_unit(unit, occupied);
     if can_drop? {
-        let player_unit = frame.players.player(player);
+        let player_unit = frame.players.resolve_handle(&player);
         let (x, y) = (player_unit.x, player_unit.y);
         call(frame, world, units, combat, PayloadCall::RequestDrop { player: Some(player), x, y })?;
     }

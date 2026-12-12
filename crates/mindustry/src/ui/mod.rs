@@ -99,6 +99,7 @@ pub enum UiAction {
     SetPaused(bool),
     PauseCommand(dialogs::paused_dialog::PauseCommand),
     SkipWave,
+    SetPlayerTeamEditor(crate::TeamId),
     SkipHint,
     RequestAdminWave,
     PanToCore(crate::world::building_ref::BuildingRef),
@@ -1523,7 +1524,7 @@ impl Ui {
         bar_top_width: f32,
     ) {
         self.hud
-            .draw(list, logic, &self.bundle, objective_texts, player, metrics, icons, bar_top_width);
+            .draw(list, logic, &self.bundle, &self.styles, objective_texts, player, metrics, icons, bar_top_width);
         self.hud_unit_info.draw(list);
     }
     pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {

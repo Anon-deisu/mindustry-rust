@@ -930,15 +930,54 @@ impl NetServer {
         building: &crate::world::Building,
         write_sync: impl FnOnce(&mut Writes<Vec<u8>>) -> io::Result<()>,
     ) -> io::Result<()> {
+        Self::send_building_snapshot(net, None, building, write_sync)
+    }
+    pub fn request_block_snapshot(
+        &mut self,
+        net: &mut Net,
+        logic: &Logic,
+        connection: ConnectionId,
+        packet: &RpcPacket,
+        registry: &crate::content::ContentRegistry,
+    ) -> io::Result<()> {
+        let position = packet.read(|input| input.read_i32())?;
+        let Some(building) = logic.world.build_at(position) else {
+            return Ok(());
+        };
+        // The client sends only the position. Net dispatch binds the sender.
+        let player = net.connections.get(&connection).unwrap().player.unwrap();
+        if building.team != logic.players.player(player).team {
+            return Ok(());
+        }
+        let writer = crate::io::entity_save::EntityWriter {
+            world: &logic.world,
+            units: &logic.units,
+            registry,
+            fog: logic.state.rules.borrow().fog,
+        };
+        Self::send_building_snapshot(net, Some(connection), building, |out| {
+            crate::io::building_sync::write_building_sync(&writer, building, out)
+        })
+    }
+    fn send_building_snapshot(
+        net: &mut Net,
+        recipient: Option<ConnectionId>,
+        building: &crate::world::Building,
+        write_sync: impl FnOnce(&mut Writes<Vec<u8>>) -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut data = Writes::new(Vec::new());
         data.write_i32(building.pos())?;
         data.write_i16(building.block.id())?;
         write_sync(&mut data)?;
         if net.transmits(RpcId::BlockSnapshot) {
-            net.send_rpc(&RpcPacket::new(RpcId::BlockSnapshot, |out| {
+            let packet = RpcPacket::new(RpcId::BlockSnapshot, |out| {
                 out.write_i16(1)?;
                 type_io::write_bytes(out, data.get_ref())
-            })?)?;
+            })?;
+            match recipient {
+                Some(connection) => net.send_rpc_to(connection, &packet)?,
+                None => net.send_rpc(&packet)?,
+            }
         }
         Ok(())
     }

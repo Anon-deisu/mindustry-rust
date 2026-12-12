@@ -518,6 +518,13 @@ impl ServerRuntime {
                 let message = packet.read(|input| mindustry::io::type_io::read_string(input))?;
                 self.receive_chat(connection, message.as_deref())
             }
+            RpcId::RequestBlockSnapshot => self.net_server.request_block_snapshot(
+                &mut self.network,
+                &self.logic,
+                connection,
+                packet,
+                &self.content,
+            ),
             RpcId::ClientPlanSnapshot => self.net_server.client_plan_snapshot(
                 &self.network,
                 &mut self.logic,

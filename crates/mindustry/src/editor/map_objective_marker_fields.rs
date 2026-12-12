@@ -143,7 +143,7 @@ pub fn fields(
         MarkerKind::ShapeText(value) => {
             position(&mut out, "pos", value.pos);
             out.extend([
-                MarkerField::text("text", value.text.clone(), true),
+                MarkerField::text("text", value.text.clone().unwrap_or_default(), true),
                 MarkerField::float("fontSize", value.font_size),
                 MarkerField::float("textHeight", value.text_height),
                 MarkerField::flags(value.flags),
@@ -180,7 +180,7 @@ pub fn fields(
         MarkerKind::Text(value) => {
             position(&mut out, "pos", value.pos);
             out.extend([
-                MarkerField::text("text", value.text.clone(), true),
+                MarkerField::text("text", value.text.clone().unwrap_or_default(), true),
                 MarkerField::float("fontSize", value.font_size),
                 MarkerField::flags(value.flags),
                 MarkerField::alignment("textAlign", value.text_align, true),
@@ -312,7 +312,7 @@ pub fn set(marker: &mut ObjectiveMarker, path: &str, value: MarkerValue) {
     }
     match &mut marker.kind {
         MarkerKind::ShapeText(marker) => match path {
-            "text" => marker.text = value.text(),
+            "text" => marker.text = Some(value.text()),
             "fontSize" => marker.font_size = value.float(),
             "textHeight" => marker.text_height = value.float(),
             "flags" => marker.flags = value.int() as i8,
@@ -343,7 +343,7 @@ pub fn set(marker: &mut ObjectiveMarker, path: &str, value: MarkerValue) {
             _ => unreachable!(),
         },
         MarkerKind::Text(marker) => match path {
-            "text" => marker.text = value.text(),
+            "text" => marker.text = Some(value.text()),
             "fontSize" => marker.font_size = value.float(),
             "flags" => marker.flags = value.int() as i8,
             "textAlign" => marker.text_align = value.int(),

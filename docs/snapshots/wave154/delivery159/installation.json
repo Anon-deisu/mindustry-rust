@@ -1,0 +1,268 @@
+{
+  "snapshot": "ONE159a",
+  "installed_utc": "2026-12-12T09:38:32.811339+00:00",
+  "acceptance_sha256": "d148d1ed71c09105e275138fb55a232acda1f1ad2c2d9c975100885e678a98ce",
+  "source_manifest_sha256": "bd7d3051660c242b45e36c7db248950505dcaa7aed18a42493eee7ba1a12207c",
+  "files": {
+    "current-build.json": {
+      "sha256": "1a105af848f6109499efe725e402dbcde451380b3d72f6c95b1b7be2a912ae4e",
+      "previous_sha256": "f41030ad8f85f72f67e07c495360ebfc7885c952e310cf2332944f99e1ef4377",
+      "bytes": 5493
+    },
+    "dist/docs/licenses/ARC-LICENSE": {
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "previous_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "bytes": 11357
+    },
+    "dist/docs/licenses/bootstrap/adler2-2.0.1/LICENSE-0BSD": {
+      "sha256": "861399f8c21c042b110517e76dc6b63a2b334276c8cf17412fc3c8908ca8dc17",
+      "previous_sha256": "861399f8c21c042b110517e76dc6b63a2b334276c8cf17412fc3c8908ca8dc17",
+      "bytes": 665
+    },
+    "dist/docs/licenses/bootstrap/adler2-2.0.1/LICENSE-APACHE": {
+      "sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb",
+      "previous_sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb",
+      "bytes": 10860
+    },
+    "dist/docs/licenses/bootstrap/adler2-2.0.1/LICENSE-MIT": {
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+      "previous_sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+      "bytes": 1023
+    },
+    "dist/docs/licenses/bootstrap/block-buffer-0.10.4/LICENSE-APACHE": {
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "previous_sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "bytes": 10849
+    },
+    "dist/docs/licenses/bootstrap/block-buffer-0.10.4/LICENSE-MIT": {
+      "sha256": "d5c22aa3118d240e877ad41c5d9fa232f9c77d757d4aac0c2f943afc0a95e0ef",
+      "previous_sha256": "d5c22aa3118d240e877ad41c5d9fa232f9c77d757d4aac0c2f943afc0a95e0ef",
+      "bytes": 1082
+    },
+    "dist/docs/licenses/bootstrap/cfg-if-1.0.5/LICENSE-APACHE": {
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "previous_sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "bytes": 10847
+    },
+    "dist/docs/licenses/bootstrap/cfg-if-1.0.5/LICENSE-MIT": {
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
+      "previous_sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
+      "bytes": 1057
+    },
+    "dist/docs/licenses/bootstrap/cpufeatures-0.2.17/LICENSE-APACHE": {
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "previous_sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "bytes": 10849
+    },
+    "dist/docs/licenses/bootstrap/cpufeatures-0.2.17/LICENSE-MIT": {
+      "sha256": "ae9baa7beea910273c2f384c2a6b721fb7bd02bda3436074a1072e4ee689f985",
+      "previous_sha256": "ae9baa7beea910273c2f384c2a6b721fb7bd02bda3436074a1072e4ee689f985",
+      "bytes": 1082
+    },
+    "dist/docs/licenses/bootstrap/crc32fast-1.5.0/LICENSE-APACHE": {
+      "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+      "previous_sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+      "bytes": 11358
+    },
+    "dist/docs/licenses/bootstrap/crc32fast-1.5.0/LICENSE-MIT": {
+      "sha256": "61d383b05b87d78f94d2937e2580cce47226d17823c0430fbcad09596537efcf",
+      "previous_sha256": "61d383b05b87d78f94d2937e2580cce47226d17823c0430fbcad09596537efcf",
+      "bytes": 1097
+    },
+    "dist/docs/licenses/bootstrap/crypto-common-0.1.7/LICENSE-APACHE": {
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "previous_sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "bytes": 10849
+    },
+    "dist/docs/licenses/bootstrap/crypto-common-0.1.7/LICENSE-MIT": {
+      "sha256": "3521672491a3479422d5fe1aca6645dd2984090f85da6e5205abfb18fb7a6897",
+      "previous_sha256": "3521672491a3479422d5fe1aca6645dd2984090f85da6e5205abfb18fb7a6897",
+      "bytes": 1065
+    },
+    "dist/docs/licenses/bootstrap/digest-0.10.7/LICENSE-APACHE": {
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "previous_sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "bytes": 10849
+    },
+    "dist/docs/licenses/bootstrap/digest-0.10.7/LICENSE-MIT": {
+      "sha256": "9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba",
+      "previous_sha256": "9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba",
+      "bytes": 1057
+    },
+    "dist/docs/licenses/bootstrap/flate2-1.1.9/LICENSE-APACHE": {
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "previous_sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "bytes": 10847
+    },
+    "dist/docs/licenses/bootstrap/flate2-1.1.9/LICENSE-MIT": {
+      "sha256": "025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112",
+      "previous_sha256": "025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112",
+      "bytes": 1062
+    },
+    "dist/docs/licenses/bootstrap/generic-array-0.14.7/LICENSE": {
+      "sha256": "c09aae9d3c77b531f56351a9947bc7446511d6b025b3255312d3e3442a9a7583",
+      "previous_sha256": "c09aae9d3c77b531f56351a9947bc7446511d6b025b3255312d3e3442a9a7583",
+      "bytes": 1107
+    },
+    "dist/docs/licenses/bootstrap/libc-0.2.191/LICENSE-APACHE": {
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "previous_sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "bytes": 9723
+    },
+    "dist/docs/licenses/bootstrap/libc-0.2.191/LICENSE-MIT": {
+      "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e",
+      "previous_sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e",
+      "bytes": 1066
+    },
+    "dist/docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE": {
+      "sha256": "4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b",
+      "previous_sha256": "4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b",
+      "bytes": 1213
+    },
+    "dist/docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE-APACHE.md": {
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "previous_sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "bytes": 10174
+    },
+    "dist/docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE-MIT.md": {
+      "sha256": "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d",
+      "previous_sha256": "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d",
+      "bytes": 1212
+    },
+    "dist/docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE-ZLIB.md": {
+      "sha256": "0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39",
+      "previous_sha256": "0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39",
+      "bytes": 984
+    },
+    "dist/docs/licenses/bootstrap/sha2-0.10.9/LICENSE-APACHE": {
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "previous_sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "bytes": 10849
+    },
+    "dist/docs/licenses/bootstrap/sha2-0.10.9/LICENSE-MIT": {
+      "sha256": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1",
+      "previous_sha256": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1",
+      "bytes": 1138
+    },
+    "dist/docs/licenses/bootstrap/simd-adler32-0.3.10/LICENSE.md": {
+      "sha256": "42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d",
+      "previous_sha256": "42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d",
+      "bytes": 1078
+    },
+    "dist/docs/licenses/bootstrap/typenum-1.20.0/LICENSE": {
+      "sha256": "db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a",
+      "previous_sha256": "db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a",
+      "bytes": 17
+    },
+    "dist/docs/licenses/bootstrap/typenum-1.20.0/LICENSE-APACHE": {
+      "sha256": "516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406",
+      "previous_sha256": "516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406",
+      "bytes": 10835
+    },
+    "dist/docs/licenses/bootstrap/typenum-1.20.0/LICENSE-MIT": {
+      "sha256": "a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f",
+      "previous_sha256": "a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f",
+      "bytes": 1083
+    },
+    "dist/docs/licenses/bootstrap/version_check-0.9.5/LICENSE-APACHE": {
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "previous_sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "bytes": 10847
+    },
+    "dist/docs/licenses/bootstrap/version_check-0.9.5/LICENSE-MIT": {
+      "sha256": "b7e650f3fce5c53249d1cdc608b54df156a97edd636cf9d23498d0cfe7aec63e",
+      "previous_sha256": "b7e650f3fce5c53249d1cdc608b54df156a97edd636cf9d23498d0cfe7aec63e",
+      "bytes": 1085
+    },
+    "dist/docs/licenses/FREETYPE-LICENSE": {
+      "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f",
+      "previous_sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f",
+      "bytes": 6743
+    },
+    "dist/docs/licenses/FREETYPE-SYS-SOURCES.json": {
+      "sha256": "9c0d19eb698b49304d2c6a777955524d8ca11844afa3ea77a88b83dab5e1b553",
+      "previous_sha256": "9c0d19eb698b49304d2c6a777955524d8ca11844afa3ea77a88b83dab5e1b553",
+      "bytes": 1615
+    },
+    "dist/docs/licenses/OPENJDK17-LICENSE": {
+      "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726",
+      "previous_sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726",
+      "bytes": 19274
+    },
+    "dist/docs/licenses/OPENJDK17-SOURCES.json": {
+      "sha256": "6c12d7ad84136430fb12c5c6c074191238f170e2f6567f59d477020e271978f1",
+      "previous_sha256": "6c12d7ad84136430fb12c5c6c074191238f170e2f6567f59d477020e271978f1",
+      "bytes": 3240
+    },
+    "dist/docs/licenses/SOURCES.json": {
+      "sha256": "a6b8d6d82750dd58d7a94bc6528738083c3d7e62340f9e5620b44328618a463d",
+      "previous_sha256": "a6b8d6d82750dd58d7a94bc6528738083c3d7e62340f9e5620b44328618a463d",
+      "bytes": 2247
+    },
+    "dist/docs/licenses/vendor/boa_gc-0.20.0/LICENSE-MIT": {
+      "sha256": "60d7cf4b66cef6bab24701e25f87829c4ce01fb734def53c41e5ed79ab434cb3",
+      "previous_sha256": "60d7cf4b66cef6bab24701e25f87829c4ce01fb734def53c41e5ed79ab434cb3",
+      "bytes": 1071
+    },
+    "dist/docs/licenses/vendor/boa_gc-0.20.0/LICENSE-UNLICENSE": {
+      "sha256": "88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd",
+      "previous_sha256": "88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd",
+      "bytes": 1210
+    },
+    "dist/docs/licenses/vendor/boa_gc-0.20.0/source-lock.json": {
+      "sha256": "97d4a71e52c66935ceb4cf3129724e11c0076927dd2fe0467a0e2d51349bcd22",
+      "previous_sha256": "97d4a71e52c66935ceb4cf3129724e11c0076927dd2fe0467a0e2d51349bcd22",
+      "bytes": 3665
+    },
+    "dist/LICENSE": {
+      "sha256": "963392e038d7bea128e55cc67dd691c204593db3527060667f0c82f0f0a1be64",
+      "previous_sha256": "963392e038d7bea128e55cc67dd691c204593db3527060667f0c82f0f0a1be64",
+      "bytes": 32422
+    },
+    "dist/Mindustry-Bundled-manifest.json": {
+      "sha256": "f2649f6404f64d4975e9f0c74bfc32f248f9ab85ad1dca865c23aa434c7421f5",
+      "previous_sha256": "5057da06dd25c3124e647bbf43a68e4b3ba699160eed8f799e528dd6ed622f7c",
+      "bytes": 2912
+    },
+    "dist/Mindustry-Bundled-README.txt": {
+      "sha256": "8213e245cf2e7388c7b5be0563fbb040268c2dd1f76c26a930d4292247d7cb39",
+      "previous_sha256": "41ab40aa9e1a707f70cc63c06fe2f0d0c54387afe45b4696129dc17a2dec23ef",
+      "bytes": 1638
+    },
+    "dist/Mindustry-Bundled-Source.zip": {
+      "sha256": "54d4a99b4281ddb95982a9a5b37216c14eb781fe62d1b2722e555ecc3a55a2e9",
+      "previous_sha256": "96f0da6d4f4cde12a4c086ab4819eb72bc6c9db2f358be910796a48fb4bffaf0",
+      "bytes": 6910561
+    },
+    "dist/Mindustry-Bundled.exe": {
+      "sha256": "f5f73f6f1ee5d99cb26a2df8800d8e1c4d2c80d6fbdba4862b01cb61c9b0bb39",
+      "previous_sha256": "bdac41768b684d8d4d406a1ef6c6c3c884b2d505616afa7b358a3c10edc504b2",
+      "bytes": 75850752
+    },
+    "mindustry-server.exe": {
+      "sha256": "bbd83078673c114a7a2a7ff7c81c1caea92056e9bd9dfc4bb3b580b965fd0be8",
+      "previous_sha256": "404b70c487247e1ed9376ecef46d42e5a98875335f84ed1c3377c2ac1f341a04",
+      "bytes": 33882624
+    },
+    "Mindustry.exe": {
+      "sha256": "f44301cd44a5d7f06826fcfeb6c346be6a844b216f1b20ad77e3eed78e78999a",
+      "previous_sha256": "c4b5b187bf77b8dccc614d93287a39902e545e8aa1e127a1a5e2c70e3b000aa5",
+      "bytes": 55559168
+    },
+    "dist/NOTICE": {
+      "sha256": "803536bd9f3c2a851de91731dceaade4f1ae9588dde15be000ae7659e0ea39ad",
+      "previous_sha256": "945a6d3257dbb2f17dee420f9eb0acfd1cf921f5a0926d642e5bc9a635d6758e",
+      "bytes": 5977
+    }
+  },
+  "preservation": {
+    "default_index_unchanged": true,
+    "local_HEAD_preserved": "339f42e13298d0ad073ea0902b655880888ee97b",
+    "local_refs_unchanged": true,
+    "root_source_hashes_unchanged": 1766,
+    "prior_delivery_files_unchanged": 397
+  },
+  "user_data_written": false,
+  "backup": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\delivery159\\installed-backup",
+  "game_launched": false
+}

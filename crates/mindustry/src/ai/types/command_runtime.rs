@@ -35,6 +35,7 @@ use crate::{
             ai_controller::AIController, unit_controller::UnitController,
         },
     },
+    input::remote_payload::{self, PayloadCall},
     type_::{ControllerFactory, UnitType},
 };
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -344,9 +345,11 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         carrier: &mut Unit,
         target: &crate::entities::UnitRef,
     ) -> Result<(), CommandError> {
-        self.units
-            .pickup_unit_payload_ref(self.world, self.combat, carrier, target, self.frame)
-            .map_err(|error| CommandError::Operation(error.to_string()))
+        remote_payload::call_detached(
+            self.frame, self.world, self.units, self.combat,
+            PayloadCall::PickedUnit { unit: Some(carrier.unit_ref()), target: Some(target.clone()) },
+            Some(carrier),
+        ).map_err(|error| CommandError::Operation(error.to_string()))
     }
     fn can_pickup_build_payload(
         &self,
@@ -390,18 +393,23 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         whole_building: bool,
     ) -> Result<(), CommandError> {
         let reference = self.world.buildings[&building].object_ref();
-        self.units
-            .pickup_build_payload_ref(self.world, carrier, &reference, whole_building, self.combat, self.frame)
-            .map_err(CommandError::Payload)
+        remote_payload::call_detached(
+            self.frame, self.world, self.units, self.combat,
+            PayloadCall::PickedBuild {
+                unit: Some(carrier.unit_ref()), build: Some(reference), on_ground: whole_building,
+            },
+            Some(carrier),
+        ).map_err(|error| CommandError::Operation(error.to_string()))
     }
     fn drop_payload(
         &mut self,
         carrier: &mut Unit,
     ) -> Result<(), CommandError> {
-        self.units
-            .drop_last_carried_payload(self.world, self.combat, carrier, self.frame)
-            .map(|_| ())
-            .map_err(|error| CommandError::Operation(error.to_string()))
+        remote_payload::call_detached(
+            self.frame, self.world, self.units, self.combat,
+            PayloadCall::Dropped { unit: Some(carrier.unit_ref()), x: carrier.x, y: carrier.y },
+            Some(carrier),
+        ).map_err(|error| CommandError::Operation(error.to_string()))
     }
     fn can_enter_payload(
         &mut self,
