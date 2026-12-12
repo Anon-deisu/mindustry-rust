@@ -240,6 +240,7 @@ impl ServerRuntime {
             &mut waves,
             &mut loader.registry,
             None,
+            &mut logic.combat,
             &mut logic.effects,
             &logic.declared_sounds,
             true,

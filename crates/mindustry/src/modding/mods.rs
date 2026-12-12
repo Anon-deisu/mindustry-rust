@@ -998,11 +998,12 @@ impl Mods {
         weather: &mut crate::entities::WeatherWorld,
         waves: &mut crate::game::Waves,
         registry: &mut crate::content::ContentRegistry,
+        combat: &mut crate::entities::CombatWorld,
         effects: &mut crate::entities::effect::EffectSystem,
         sounds: &super::declared_sounds::DeclaredSounds,
         headless: bool,
     ) -> io::Result<ModLoadReport> {
-        self.load_content_with_bundle(world, units, weather, waves, registry, None, effects, sounds, headless)
+        self.load_content_with_bundle(world, units, weather, waves, registry, None, combat, effects, sounds, headless)
     }
     pub fn load_content_with_bundle(
         &mut self,
@@ -1012,11 +1013,12 @@ impl Mods {
         waves: &mut crate::game::Waves,
         registry: &mut crate::content::ContentRegistry,
         bundle: Option<&mut crate::ui::Bundle>,
+        combat: &mut crate::entities::CombatWorld,
         effects: &mut crate::entities::effect::EffectSystem,
         sounds: &super::declared_sounds::DeclaredSounds,
         headless: bool,
     ) -> io::Result<ModLoadReport> {
-        let mut report = self.prepare_content_with_bundle(world, units.as_deref_mut(), weather, waves, registry, bundle, effects, sounds, headless)?;
+        let mut report = self.prepare_content_with_bundle(world, units.as_deref_mut(), weather, waves, registry, bundle, combat, effects, sounds, headless)?;
         let initialized = self.initialize_content(world, units)?;
         report.failures.extend(initialized.failures);
         report.warnings.extend(initialized.warnings);
@@ -1031,12 +1033,13 @@ impl Mods {
         waves: &mut crate::game::Waves,
         registry: &mut crate::content::ContentRegistry,
         bundle: Option<&mut crate::ui::Bundle>,
+        combat: &mut crate::entities::CombatWorld,
         effects: &mut crate::entities::effect::EffectSystem,
         sounds: &super::declared_sounds::DeclaredSounds,
         headless: bool,
     ) -> io::Result<ModLoadReport> {
         self.prepare_campaign_content_with_bundle(
-            world, units, weather, None, waves, registry, bundle, effects, sounds, headless,
+            world, units, weather, None, waves, registry, bundle, combat, effects, sounds, headless,
         )
     }
 
@@ -1049,6 +1052,7 @@ impl Mods {
         waves: &mut crate::game::Waves,
         registry: &mut crate::content::ContentRegistry,
         mut bundle: Option<&mut crate::ui::Bundle>,
+        combat: &mut crate::entities::CombatWorld,
         effects: &mut crate::entities::effect::EffectSystem,
         sounds: &super::declared_sounds::DeclaredSounds,
         headless: bool,
@@ -1059,7 +1063,11 @@ impl Mods {
             ContentParser::read_effect(value, &mut effects.borrow_mut(), sounds, warnings, true)
         };
         let loaded_sounds = HashSet::new();
+        // Built-in unit and turret constructors already allocated their anonymous bullets.
+        registry.bind_bullets((registry.count(ContentType::Bullet)..combat.bullet_types.len())
+            .map(|id| id as crate::ContentId));
         let mut assets = super::declared_assets::DeclaredReadAssets {
+            bullets: Some(super::patch_bullets::read::BulletReads::new(combat, super::patch_bullets::read::Phase::Mod)),
             effect: &effect_reader, sounds, headless, allow_asset_loading: true,
             loaded_sounds: &loaded_sounds,
         };
@@ -1174,6 +1182,9 @@ impl Mods {
                 }
             }
         }
+        // Nested mod BulletTypes become loader members after their fields are
+        // read and join the original ordered global init/postInit pass.
+        assets.bullets.take().unwrap().publish(combat, registry);
         for (run, content) in initialized {
             if let Some(entry) = self.pending_initialization.iter_mut().find(|entry| entry.1 == content.target) {
                 entry.0 = run;

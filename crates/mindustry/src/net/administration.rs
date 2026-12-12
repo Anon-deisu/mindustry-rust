@@ -135,7 +135,7 @@ pub struct Administration {
 }
 impl Administration {
     pub fn load(settings: &Settings) -> io::Result<Self> {
-        let result = Self {
+        let mut result = Self {
             player_info: settings.get_json("player-data", BTreeMap::new),
             banned_ips: settings.get_json("ip-bans", Vec::new),
             whitelist_ids: settings.get_json("whitelist-ids", Vec::new),
@@ -146,15 +146,23 @@ impl Administration {
                 .map(|(key, tagged)| (key, tagged.value))
                 .collect(),
             dos_blacklist: BTreeSet::new(),
-            banned_names: settings.get_json("banned-names", Vec::new),
+            banned_names: Vec::new(),
             events: Vec::new(),
             modified: false,
             encountered_ids_for_ip: BTreeMap::new(),
             chat_filters: Vec::new(),
             action_filters: Vec::new(),
         };
-        for pattern in &result.banned_names {
-            compile_pattern(pattern)?;
+        for pattern in settings.get_json::<Vec<String>>("banned-names", Vec::new) {
+            match name_ban::compile(&pattern) {
+                Ok(_) => result.banned_names.push(pattern),
+                // Administration.load skips malformed entries individually. An
+                // unsupported Java feature is not evidence of a bad saved rule.
+                Err(error) if error.kind() == io::ErrorKind::InvalidInput => continue,
+                Err(error) => {
+                    return Err(io::Error::new(error.kind(), format!("banned-names {pattern:?}: {error}")));
+                }
+            }
         }
         Ok(result)
     }
@@ -386,14 +394,14 @@ impl Administration {
             .any(|prefix| address.starts_with(prefix))
     }
     pub fn add_name_ban(&mut self, pattern: &str) -> io::Result<()> {
-        compile_pattern(pattern)?;
+        name_ban::compile(pattern)?;
         self.banned_names.push(pattern.into());
         self.save();
         Ok(())
     }
     pub fn is_name_banned(&self, name: &str) -> io::Result<bool> {
         for pattern in &self.banned_names {
-            if compile_pattern(pattern)?.is_match(name) {
+            if name_ban::compile(pattern)?.is_match(name) {
                 return Ok(true);
             }
         }
@@ -637,20 +645,348 @@ impl Administration {
     }
 }
 
-fn compile_pattern(pattern: &str) -> io::Result<regex::Regex> {
-    // Java CASE_INSENSITIVE alone uses ASCII folding. Java lookaround/backrefs
-    // are not implemented by this backend and produce an explicit syntax error.
-    regex::RegexBuilder::new(pattern)
-        .case_insensitive(true)
-        .unicode(false)
-        .build()
-        .map_err(|error| {
-            io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("Java name-ban pattern is not supported: {error}"),
-            )
+// Source: Administration.addNameBan/load/isNameBanned. Java enables only
+// CASE_INSENSITIVE: fold ASCII letters, but match complete Unicode characters.
+// Never pass the administrator's source through as Rust regex syntax.
+mod name_ban {
+    use std::{fmt::Write, io, iter::Peekable, str::Chars};
+
+    type Input<'a> = Peekable<Chars<'a>>;
+
+    #[derive(Clone, Copy)]
+    struct Flags {
+        fold: bool,
+        dot_all: bool,
+        unix_lines: bool,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum End {
+        Strict,
+        FinalLine { unix: bool },
+    }
+
+    pub(super) struct Pattern {
+        regex: regex::Regex,
+        end: Option<End>,
+    }
+
+    impl Pattern {
+        pub(super) fn is_match(&self, name: &str) -> bool {
+            if self.regex.is_match(name) {
+                return true;
+            }
+            // A terminal Java $ or \Z may also match immediately before the
+            // final line terminator. CRLF is one terminator, never two.
+            let prefix = match self.end {
+                None | Some(End::Strict) => return false,
+                Some(End::FinalLine { unix: true }) => name.strip_suffix('\n'),
+                Some(End::FinalLine { unix: false }) => name.strip_suffix("\r\n")
+                    .or_else(|| name.strip_suffix('\n'))
+                    .or_else(|| name.strip_suffix('\r'))
+                    .or_else(|| name.strip_suffix('\u{85}'))
+                    .or_else(|| name.strip_suffix('\u{2028}'))
+                    .or_else(|| name.strip_suffix('\u{2029}')),
+            };
+            prefix.is_some_and(|text| self.regex.is_match(text))
+        }
+    }
+
+    fn invalid(reason: &str) -> io::Error {
+        io::Error::new(io::ErrorKind::InvalidInput, format!("Invalid name-ban pattern: {reason}"))
+    }
+
+    fn unsupported(feature: &str) -> io::Error {
+        io::Error::new(io::ErrorKind::Unsupported, format!("Unsupported Java name-ban syntax: {feature}"))
+    }
+
+    // Quoting ends at the next \E or at end of input. An escaped backslash
+    // outside a quote must not turn a following Q into a quote opener.
+    fn expand_quotes(source: &str) -> String {
+        let mut input = source.chars().peekable();
+        let mut out = String::new();
+        let mut quoted = false;
+        while let Some(ch) = input.next() {
+            if quoted {
+                if ch == '\\' && input.next_if_eq(&'E').is_some() {
+                    quoted = false;
+                } else {
+                    write!(out, r"\x{{{:X}}}", ch as u32).unwrap();
+                }
+            } else if ch == '\\' && input.next_if_eq(&'Q').is_some() {
+                quoted = true;
+            } else {
+                out.push(ch);
+                if ch == '\\' {
+                    out.extend(input.next());
+                }
+            }
+        }
+        out
+    }
+
+    enum Atom {
+        Literal(char),
+        Class(&'static str),
+    }
+
+    fn hex(input: &mut Input<'_>, kind: char) -> io::Result<char> {
+        let braced = kind == 'x' && input.next_if_eq(&'{').is_some();
+        let mut value = 0;
+        let mut count = 0;
+        let width = if kind == 'x' { 2 } else { 4 };
+        while braced || count < width {
+            if braced && count != 0 && input.next_if_eq(&'}').is_some() {
+                break;
+            }
+            let digit = input.next().and_then(|ch| ch.to_digit(16))
+                .ok_or_else(|| invalid("malformed hexadecimal escape"))?;
+            value = value * 16 + digit;
+            if value > 0x10ffff {
+                return Err(invalid("invalid Unicode code point"));
+            }
+            count += 1;
+        }
+        char::from_u32(value).ok_or_else(|| unsupported("UTF-16 surrogate escape"))
+    }
+
+    fn escape(input: &mut Input<'_>) -> io::Result<Atom> {
+        use Atom::{Class, Literal};
+        Ok(match input.next().ok_or_else(|| invalid("trailing backslash"))? {
+            'd' => Class("[0-9]"),
+            'D' => Class("[^0-9]"),
+            'w' => Class("[a-zA-Z0-9_]"),
+            'W' => Class("[^a-zA-Z0-9_]"),
+            's' => Class(r"[\x09-\x0D ]"),
+            'S' => Class(r"[^\x09-\x0D ]"),
+            'v' => Class(r"[\x0A-\x0D\x{85}\x{2028}\x{2029}]"),
+            'V' => Class(r"[^\x0A-\x0D\x{85}\x{2028}\x{2029}]"),
+            'h' => Class(r"[\t \x{A0}\x{1680}\x{180E}\x{2000}-\x{200A}\x{202F}\x{205F}\x{3000}]"),
+            'H' => Class(r"[^\t \x{A0}\x{1680}\x{180E}\x{2000}-\x{200A}\x{202F}\x{205F}\x{3000}]"),
+            'n' => Literal('\n'),
+            'r' => Literal('\r'),
+            't' => Literal('\t'),
+            'f' => Literal('\x0c'),
+            'e' => Literal('\x1b'),
+            'a' => Literal('\x07'),
+            kind @ ('u' | 'x') => Literal(hex(input, kind)?),
+            ch if !ch.is_ascii_alphanumeric() => Literal(ch),
+            ch @ ('0'..='9' | 'A' | 'b' | 'B' | 'G' | 'k' | 'N' | 'p' | 'P' | 'R' | 'X' | 'c' | 'Z' | 'z') => {
+                return Err(unsupported(&format!(r"\{ch}")));
+            }
+            _ => return Err(invalid("illegal alphabetic escape")),
         })
+    }
+
+    fn literal(out: &mut String, ch: char, fold: bool) {
+        if fold && ch.is_ascii_alphabetic() {
+            write!(out, "[{}{}]", ch.to_ascii_lowercase(), ch.to_ascii_uppercase()).unwrap();
+        } else {
+            write!(out, r"\x{{{:X}}}", ch as u32).unwrap();
+        }
+    }
+
+    fn class_atom(input: &mut Input<'_>) -> io::Result<Atom> {
+        match input.next().ok_or_else(|| invalid("unclosed character class"))? {
+            '\\' => escape(input),
+            '[' => Err(unsupported("nested character class")),
+            '&' if input.peek() == Some(&'&') => Err(unsupported("class intersection")),
+            ch => Ok(Atom::Literal(ch)),
+        }
+    }
+
+    fn class(input: &mut Input<'_>, out: &mut String, fold: bool) -> io::Result<()> {
+        out.push('[');
+        if input.next_if_eq(&'^').is_some() {
+            out.push('^');
+        }
+        // A closing bracket at the start of a Java class is literal.
+        loop {
+            let start = class_atom(input)?;
+            if input.peek() == Some(&'-') && input.clone().nth(1) != Some(']') {
+                input.next();
+                let (Atom::Literal(first), Atom::Literal(last)) = (start, class_atom(input)?) else {
+                    return Err(unsupported("predefined class in a range"));
+                };
+                if first > last {
+                    return Err(invalid("descending character range"));
+                }
+                write!(out, r"\x{{{:X}}}-\x{{{:X}}}", first as u32, last as u32).unwrap();
+                if fold {
+                    // Intersect with ASCII before folding. [A-z] also includes punctuation.
+                    let (a, b) = (first.max('A'), last.min('Z'));
+                    if a <= b {
+                        write!(out, "{}-{}", a.to_ascii_lowercase(), b.to_ascii_lowercase()).unwrap();
+                    }
+                    let (a, b) = (first.max('a'), last.min('z'));
+                    if a <= b {
+                        write!(out, "{}-{}", a.to_ascii_uppercase(), b.to_ascii_uppercase()).unwrap();
+                    }
+                }
+            } else {
+                match start {
+                    Atom::Literal(ch) => literal(out, ch, fold),
+                    Atom::Class(text) => out.push_str(text),
+                }
+            }
+            if input.next_if_eq(&']').is_some() {
+                out.push(']');
+                return Ok(());
+            }
+        }
+    }
+
+    fn group(input: &mut Input<'_>, flags: &mut Flags) -> io::Result<bool> {
+        if input.next_if_eq(&'?').is_none() || input.next_if_eq(&':').is_some() {
+            return Ok(true);
+        }
+        // A flag-only group changes the rest of the current scope. A colon
+        // starts a new scope whose previous flags are restored at its ')'.
+        let mut enable = true;
+        loop {
+            match input.next().ok_or_else(|| invalid("unclosed group"))? {
+                'i' => flags.fold = enable,
+                's' => flags.dot_all = enable,
+                'd' => flags.unix_lines = enable,
+                '-' if enable => enable = false,
+                ':' => return Ok(true),
+                ')' => return Ok(false),
+                ch @ ('=' | '!' | '<' | '>' | 'm' | 'u' | 'U' | 'x' | 'c') => {
+                    return Err(unsupported(&format!("group or flag '(?{ch}'")));
+                }
+                _ => return Err(invalid("unknown group or flag")),
+            }
+        }
+    }
+
+    fn count(input: &mut Input<'_>) -> io::Result<i32> {
+        let mut digits = String::new();
+        while let Some(ch) = input.next_if(char::is_ascii_digit) {
+            digits.push(ch);
+        }
+        digits.parse().map_err(|_| invalid("invalid repetition count"))
+    }
+
+    fn repetition(input: &mut Input<'_>, out: &mut String, ch: char) -> io::Result<()> {
+        if ch == '{' {
+            let min = count(input)?;
+            write!(out, "{{{min}").unwrap();
+            if input.next_if_eq(&',').is_some() {
+                out.push(',');
+                if input.peek() != Some(&'}') {
+                    let max = count(input)?;
+                    if max < min {
+                        return Err(invalid("descending repetition range"));
+                    }
+                    write!(out, "{max}").unwrap();
+                }
+            }
+            if input.next_if_eq(&'}').is_none() {
+                return Err(invalid("unclosed repetition"));
+            }
+            out.push('}');
+        } else {
+            out.push(ch);
+        }
+        if input.next_if_eq(&'?').is_some() {
+            out.push('?');
+        } else if input.peek() == Some(&'+') {
+            return Err(unsupported("possessive quantifier"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn compile(source: &str) -> io::Result<Pattern> {
+        let source = expand_quotes(source);
+        let mut input = source.chars().peekable();
+        let mut flags = Flags { fold: true, dot_all: false, unix_lines: false };
+        let mut groups = Vec::new();
+        let mut out = String::new();
+        let mut repeatable = false;
+        let mut end = None;
+
+        while let Some(ch) = input.next() {
+            match ch {
+                '(' => {
+                    let saved = flags;
+                    if group(&mut input, &mut flags)? {
+                        groups.push(saved);
+                        out.push_str("(?:");
+                    }
+                    repeatable = false;
+                    continue;
+                }
+                ')' => {
+                    flags = groups.pop().ok_or_else(|| invalid("unmatched closing parenthesis"))?;
+                    out.push(')');
+                }
+                '|' => {
+                    out.push('|');
+                    repeatable = false;
+                    continue;
+                }
+                '*' | '+' | '?' | '{' => {
+                    if !repeatable {
+                        if ch == '{' && input.peek().is_some_and(char::is_ascii_digit) {
+                            return Err(unsupported("standalone counted repetition"));
+                        }
+                        return Err(invalid("quantifier without a preceding atom"));
+                    }
+                    repetition(&mut input, &mut out, ch)?;
+                    repeatable = false;
+                    continue;
+                }
+                '[' => class(&mut input, &mut out, flags.fold)?,
+                '.' => out.push_str(if flags.dot_all {
+                    "(?s:.)"
+                } else if flags.unix_lines {
+                    "."
+                } else {
+                    r"[^\r\n\x{85}\x{2028}\x{2029}]"
+                }),
+                '^' => out.push_str(r"\A"),
+                // Each name starts a fresh Matcher and calls find() once, so
+                // the previous-match position for \G is the start of input.
+                '\\' if input.next_if(|&ch| matches!(ch, 'A' | 'G')).is_some() => out.push_str(r"\A"),
+                '\\' if input.next_if_eq(&'z').is_some() => {
+                    if matches!(end, Some(End::FinalLine { .. })) {
+                        return Err(unsupported("mixed strict and final-line anchors"));
+                    }
+                    end = Some(End::Strict);
+                    out.push_str(r"\z");
+                }
+                '$' | '\\' if ch == '$' || input.next_if_eq(&'Z').is_some() => {
+                    // The prefix check is exact only at the end of a branch,
+                    // with no subsequent consuming group or strict end test.
+                    let mut tail = input.clone();
+                    for _ in 0..groups.len() {
+                        if tail.next() != Some(')') {
+                            return Err(unsupported("nonterminal end anchor"));
+                        }
+                    }
+                    let anchor = End::FinalLine { unix: flags.unix_lines };
+                    if !matches!(tail.next(), None | Some('|')) || end.is_some_and(|old| old != anchor) {
+                        return Err(unsupported("nonterminal or mixed end anchors"));
+                    }
+                    end = Some(anchor);
+                    out.push_str(r"\z");
+                }
+                '\\' => match escape(&mut input)? {
+                    Atom::Literal(ch) => literal(&mut out, ch, flags.fold),
+                    Atom::Class(text) => out.push_str(text),
+                },
+                ch => literal(&mut out, ch, flags.fold),
+            }
+            repeatable = true;
+        }
+        if !groups.is_empty() {
+            return Err(invalid("unclosed group"));
+        }
+        let regex = regex::Regex::new(&out).map_err(|error| unsupported(&error.to_string()))?;
+        Ok(Pattern { regex, end })
+    }
 }
+
 #[derive(Clone, Debug)]
 pub enum ChatDecision {
     Allowed(String),

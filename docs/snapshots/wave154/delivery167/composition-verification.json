@@ -1,0 +1,50 @@
+{
+  "snapshot": "ONE167a",
+  "status": "STAGED_FOR_ROOT_COMBINED_ACCEPTANCE",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\delivery167\\candidate\\Mindustry-Bundled.exe",
+  "executable_sha256": "54bffaec3f0da995859e033e69a513d339a8bcfffdae7f85904a419759baa25c",
+  "executable_bytes": 75997696,
+  "embedded_archive_offset": 197018,
+  "embedded_archive_sha256": "e9952203c4fc9d75c023d87f2fb073cbe8f8b353dde59e1b6e87b59b1b7d6058",
+  "embedded_payload_matches_exact_bytes": true,
+  "embedded_files_read_back": 2926,
+  "desktop_sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342",
+  "server_sha256": "bb00480dee34880cee9eb030bb18177b062b78a78937413d28228759274d835c",
+  "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "source_files": 2021,
+  "source_zip_base_sha256": "393d31be33e9f7bae1bbede0285a33c8f6406d79c034c4e1b8e27a8df34a0a8a",
+  "source_zip_entries_read_back": 2090,
+  "wrapper_build_evidence_sha256": "ea8b3dcbe9742b5353346c4faff9689ab292e76eb3241a94d3258f5628124931",
+  "unchanged_wrapper_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "default_index_accessed": false,
+  "root_source_accessed": false,
+  "display_version": "release build 160.8 (Rust port)",
+  "game_version": {
+    "kind": "official",
+    "modifier": "release",
+    "number": 8,
+    "build": 160,
+    "revision": 8,
+    "distribution_label": "Rust port"
+  },
+  "network_build": 160,
+  "version_projection_sha256": "057ee4f23ed30981d0a7ae217774ca0c51706ce7de8315f013eb2e9f7e4d1c37",
+  "menu_acceptance_sha256": "2038dd0b3a31c5f7845ae09c7b1674bc4d6e6e697db986f8e94f746f4d6010c5",
+  "prior_delivery_files_unchanged": 411,
+  "game_rebuilt_by_delivery": false,
+  "delivery_native_executions": 0,
+  "installed": false,
+  "published": false,
+  "pending": [
+    "根任务后续验收及正式交付授权",
+    "正式元数据和最终源码包回执"
+  ],
+  "scope_limits": [
+    "仅通过工作区检查、桌面版和服务端构建，以及桌面版菜单版本验收。内置资源版只核对文件和载荷字节。"
+  ]
+}

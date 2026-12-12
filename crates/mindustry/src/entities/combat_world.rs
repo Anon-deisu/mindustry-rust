@@ -685,23 +685,33 @@ impl CombatWorld {
     }
     /// ContentLoader's ordered init pass, after every constructor/initializer ran.
     pub fn initialize_definitions(&mut self, mut unit_range: impl FnMut(&crate::ctype::ContentRef) -> f32, registry: &crate::content::ContentRegistry) {
-        let special = self.special_bullets.unwrap();
         for id in 0..self.bullet_types.len() {
-            if let Some(frag) = self.bullet_types[id].frag_bullet {
-                self.bullet_types[frag as usize].keep_velocity = false;
-                self.bullet_types[frag as usize].scale_keep_velocity = false;
-            }
-            if self.bullet_types[id].lightning_type.is_none() {
-                self.bullet_types[id].lightning_type = Some(special.lightning_for(
-                    self.bullet_types[id].collides_air,
-                    self.bullet_types[id].collides_ground,
-                ));
-            }
-            self.bullet_types[id].initialize(registry);
-            let range = self.bullet_types[id]
-                .range_with_units(&self.bullet_types, &mut |unit| Some(unit_range(unit)));
-            self.bullet_types[id].range = range;
+            self.initialize_definition(id, &mut unit_range, registry);
         }
+    }
+    /// DataPatcher.created and the dp content pass initialize only newly
+    /// constructed definitions. Existing fragments keep their shared identity.
+    pub(crate) fn initialize_definition(
+        &mut self,
+        id: usize,
+        mut unit_range: impl FnMut(&crate::ctype::ContentRef) -> f32,
+        registry: &crate::content::ContentRegistry,
+    ) {
+        let special = self.special_bullets.unwrap();
+        if let Some(frag) = self.bullet_types[id].frag_bullet {
+            self.bullet_types[frag as usize].keep_velocity = false;
+            self.bullet_types[frag as usize].scale_keep_velocity = false;
+        }
+        if self.bullet_types[id].lightning_type.is_none() {
+            self.bullet_types[id].lightning_type = Some(special.lightning_for(
+                self.bullet_types[id].collides_air,
+                self.bullet_types[id].collides_ground,
+            ));
+        }
+        self.bullet_types[id].initialize(registry);
+        let range = self.bullet_types[id]
+            .range_with_units(&self.bullet_types, &mut |unit| Some(unit_range(unit)));
+        self.bullet_types[id].range = range;
     }
     pub fn register_definitions(&mut self, definitions: Vec<BulletDefinition>, registry: &crate::content::ContentRegistry) -> Vec<ContentId> {
         let start = self.bullet_types.len();

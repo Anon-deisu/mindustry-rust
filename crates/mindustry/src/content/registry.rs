@@ -40,6 +40,9 @@ pub struct ContentRegistry {
     unit_builtins: BTreeMap<ContentId, ContentRef>,
     weather_membership: Vec<ContentRef>,
     team_entry_membership: Vec<ContentRef>,
+    // BulletType is unnamed. Loader order can change while fired bullets
+    // and resetters still hold their CombatWorld definition indices.
+    bullet_membership: Vec<ContentId>,
 }
 impl Default for ContentRegistry {
     fn default() -> Self {
@@ -67,6 +70,7 @@ impl ContentRegistry {
             unit_builtins: BTreeMap::new(),
             weather_membership: Vec::new(),
             team_entry_membership: Vec::new(),
+            bullet_membership: Vec::new(),
         }
     }
     pub fn set_current_mod(&mut self, name: Option<String>) {
@@ -139,6 +143,9 @@ impl ContentRegistry {
     /// Binds an ordinal at a loader / wire boundary. Retained receivers store this value.
     pub fn value(&self, key: ContentKey) -> ContentValue {
         match key.content_type {
+            ContentType::Bullet => ContentValue::Other(ContentKey {
+                content_type: ContentType::Bullet, id: self.bullet_membership[key.id as usize],
+            }),
             ContentType::Item => ContentValue::Item(self.item_reference(key.id)),
             ContentType::Liquid => ContentValue::Liquid(self.liquid_reference(key.id)),
             ContentType::Status => ContentValue::Status(self.status_reference(key.id)),
@@ -222,7 +229,11 @@ impl ContentRegistry {
     pub fn by_name_value(&self, name: &str) -> Option<ContentValue> {
         self.all_names.get(name).cloned()
     }
+    pub(crate) fn bind_bullets(&mut self, ids: impl IntoIterator<Item = ContentId>) {
+        self.bullet_membership.extend(ids);
+    }
     pub fn count(&self, kind: ContentType) -> usize {
+        if kind == ContentType::Bullet { return self.bullet_membership.len(); }
         self.names[kind as usize].len()
     }
     pub fn names(&self, kind: ContentType) -> &[String] {

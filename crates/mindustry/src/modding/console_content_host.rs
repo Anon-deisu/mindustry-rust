@@ -112,6 +112,10 @@ impl CanonicalRuntime<'_> {
     }
 
     fn loader_value(&self, kind: ContentType, id: ContentId) -> Option<ContentValue> {
+        if kind == ContentType::Bullet {
+            return (id >= 0 && (id as usize) < self.services.registry.count(kind))
+                .then(|| self.services.registry.value(ContentKey { content_type: kind, id }));
+        }
         self.services.registry.name(kind, id)?;
         Some(match kind {
             ContentType::Block => ContentValue::Block(self.services.registry.block_reference(id)),

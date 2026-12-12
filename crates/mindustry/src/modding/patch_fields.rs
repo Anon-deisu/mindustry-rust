@@ -12,7 +12,10 @@ use crate::{
         ControllerFactory, ControllerSelection, ItemStack, ItemStackRef, ItemStackArrayRef, LiquidStack, UnitEngine, UnitEntityKind,
         Weapon, weapon_array::WeaponArray, weapon_ref::{WeaponRef, WeaponColorRef},
     },
-    world::{blocks::{Attributes, payloads::PayloadContent}, consumers::{RequirementArray, RequirementRef}},
+    world::{
+        blocks::{Attributes, payloads::PayloadContent, defense::turrets::TurretCoolant},
+        consumers::{RequirementArray, RequirementRef},
+    },
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::entities::pattern::{PatternRef, PatternArray, BarrelArray};
@@ -108,6 +111,7 @@ pub(crate) enum Field<'a> {
     Engines(&'a mut Vec<UnitEngine>),
     Attributes(&'a mut Attributes),
     Attribute(&'a mut Attributes, usize),
+    TurretCoolant(&'a mut Option<TurretCoolant>),
     Object(&'a mut dyn PatchObject),
     Consumers(&'a mut crate::core::World, ContentRef),
 }
@@ -186,6 +190,7 @@ pub(crate) enum Stored {
     Shared(SharedField, Box<Stored>),
     Engines(Vec<UnitEngine>),
     Attributes(Attributes),
+    TurretCoolant(Option<TurretCoolant>),
     Consumers(super::patch_consumers::Snapshot),
 }
 
@@ -264,18 +269,15 @@ impl<'a> Field<'a> {
             _ => None,
         }
     }
-    /// BulletType strings refer to fields of Bullets, not ContentLoader's
-    /// MappableContent name table. The IDs come from the live CombatWorld.
     pub fn assign_with_assets(
         self,
         value: &Jval,
         registry: &ContentRegistry,
-        bullets: Option<crate::content::bullets::Bullets>,
         sound_assets: &HashSet<String>,
         headless: bool,
     ) -> Result<Option<String>, String> {
         match self {
-            Self::Shared(field) => return field.with_field(|field| field.assign_with_assets(value, registry, bullets, sound_assets, headless)),
+            Self::Shared(field) => return field.with_field(|field| field.assign_with_assets(value, registry, sound_assets, headless)),
             Self::SoundName(target) => {
                 if headless {
                     *target = "none".into();
@@ -297,7 +299,7 @@ impl<'a> Field<'a> {
                 // references from direct field writes are retained separately.
                 let mut binding = String::new();
                 let warning = Field::SoundName(&mut binding).assign_with_assets(
-                    value, registry, bullets, sound_assets, headless,
+                    value, registry, sound_assets, headless,
                 )?;
                 *target = Some(binding);
                 return Ok(warning);
@@ -305,7 +307,7 @@ impl<'a> Field<'a> {
             Self::BlockDestroySound(target, choices) => {
                 let mut name = String::new();
                 let warning = Field::SoundName(&mut name).assign_with_assets(
-                    value, registry, bullets, sound_assets, headless,
+                    value, registry, sound_assets, headless,
                 )?;
                 *target = name;
                 *choices = Vec::new().into();
@@ -331,92 +333,9 @@ impl<'a> Field<'a> {
                     return Ok(Some(warnings.join("\n")));
                 }
             }
-            Self::Content(target, ContentType::Bullet) => {
-                *target = builtin_bullet(value, bullets)?;
-            }
-            Self::OptionalContent(target, ContentType::Bullet) => {
-                *target = if matches!(value, Jval::Null) {
-                    None
-                } else {
-                    Some(builtin_bullet(value, bullets)?)
-                };
-            }
-            Self::ContentVec(target, ContentType::Bullet) => {
-                *target = array(value)?
-                    .iter()
-                    .map(|value| builtin_bullet(value, bullets))
-                    .collect::<Result<_, _>>()?;
-            }
-            Self::ResourceBulletEntry(target, key) => {
-                if matches!(value, Jval::String(value) if value == "-") {
-                    if let Some(index) = target.iter().position(|entry| entry.0 == key) {
-                        target.remove(index);
-                    }
-                } else {
-                    let bullet = builtin_bullet(value, bullets)?;
-                    if let Some(entry) = target.iter_mut().find(|entry| entry.0 == key) {
-                        entry.1 = bullet;
-                    } else {
-                        target.push((key, bullet));
-                    }
-                }
-            }
-            Self::ContentMapEntry(target, key, ContentType::Bullet) => {
-                if matches!(value, Jval::String(value) if value == "-") {
-                    if let Some(index) = target.iter().position(|entry| entry.0 == key) {
-                        target.remove(index);
-                    }
-                } else {
-                    let bullet = builtin_bullet(value, bullets)?;
-                    if let Some(entry) = target.iter_mut().find(|entry| entry.0 == key) {
-                        entry.1 = bullet;
-                    } else {
-                        target.push((key, bullet));
-                    }
-                }
-            }
-            Self::UnlockableBulletEntry(target, key) => {
-                if matches!(value, Jval::String(value) if value == "-") {
-                    if let Some(index) = target.iter().position(|entry| entry.0 == key) {
-                        target.remove(index);
-                    }
-                } else {
-                    let bullet = builtin_bullet(value, bullets)?;
-                    if let Some(entry) = target.iter_mut().find(|entry| entry.0 == key) {
-                        entry.1 = bullet;
-                    } else {
-                        target.push((key, bullet));
-                    }
-                }
-            }
             field => return field.assign(value, registry).map(|()| None),
         }
         Ok(None)
-    }
-    pub fn append_with_bullets(
-        self,
-        value: &Jval,
-        registry: &ContentRegistry,
-        bullets: Option<crate::content::bullets::Bullets>,
-    ) -> Result<(), String> {
-        if let Self::Shared(field) = self {
-            return field.with_field(|field| field.append_with_bullets(value, registry, bullets));
-        }
-        if let Self::ContentVec(target, ContentType::Bullet) = self {
-            let values = match value {
-                Jval::Array(values) => values.as_slice(),
-                value => std::slice::from_ref(value),
-            };
-            target.extend(
-                values
-                    .iter()
-                    .map(|value| builtin_bullet(value, bullets))
-                    .collect::<Result<Vec<_>, _>>()?,
-            );
-            Ok(())
-        } else {
-            self.append(value, registry)
-        }
     }
     pub fn content_target(&self) -> Option<super::data_patcher::PatchTarget> {
         use super::data_patcher::PatchTarget;
@@ -496,6 +415,12 @@ impl<'a> Field<'a> {
                 member.with_field(|_| Ok(()))?;
                 Ok(Self::Shared(member))
             }
+            Self::TurretCoolant(Some(coolant)) => {
+                let member = SharedField::Consumer(coolant.consumer().clone(), name.to_owned());
+                member.with_field(|_| Ok(()))?;
+                Ok(Self::Shared(member))
+            }
+            Self::TurretCoolant(None) => Err("Cannot resolve field on null turret coolant".into()),
             Self::Shared(field) => Ok(Self::Shared(field.child(name, registry)?)),
             Self::Patterns(values) => {
                 let index = index(name, values.len())?;
@@ -662,6 +587,7 @@ impl<'a> Field<'a> {
                 | Self::I32Vec(_)
                 | Self::BoolVec(_)
                 | Self::Attributes(_)
+                | Self::TurretCoolant(Some(_))
         )
     }
     pub fn snapshot(&self) -> Result<Stored, String> {
@@ -749,6 +675,7 @@ impl<'a> Field<'a> {
             Self::Engines(v) => Stored::Engines((**v).clone()),
             Self::Attributes(v) => Stored::Attributes((**v).clone()),
             Self::Attribute(v, index) => Stored::F32(v.get(*index)),
+            Self::TurretCoolant(v) => Stored::TurretCoolant((**v).clone()),
             Self::Consumers(world, reference) => {
                 Stored::Consumers(super::patch_consumers::snapshot(world, reference))
             }
@@ -853,6 +780,7 @@ impl<'a> Field<'a> {
             (Self::Engines(v), Stored::Engines(p)) => *v = p,
             (Self::Attributes(v), Stored::Attributes(p)) => *v = p,
             (Self::Attribute(v, index), Stored::F32(p)) => v.set(index, p),
+            (Self::TurretCoolant(v), Stored::TurretCoolant(previous)) => *v = previous,
             (Self::Consumers(world, reference), Stored::Consumers(previous)) => {
                 super::patch_consumers::restore(world, &reference, previous, registry)
             }
@@ -970,7 +898,7 @@ impl<'a> Field<'a> {
             Self::OptionalContentRef(v, kind) => *v = if matches!(value, Jval::Null) { None } else { Some(resource_ref(value, kind, registry)?) },
             Self::ContentRefSet(v, kind) => *v = array(value)?.iter().map(|value| resource_ref(value, kind, registry)).collect::<Result<_, _>>()?,
             Self::Content(v, kind) => *v = content(value, kind, registry)?,
-            Self::MassDriverBoltRef(_) => return Err("MassDriverBolt replacement constructor is not implemented; existing bullet fields can be patched".into()),
+            Self::MassDriverBoltRef(_) => unreachable!("declared assets read the MassDriverBolt class"),
             Self::OptionalContent(v, kind) => {
                 *v = if matches!(value, Jval::Null) {
                     None
@@ -1145,6 +1073,9 @@ impl<'a> Field<'a> {
                     return Err(format!("Attribute value must be a number: '{}'", value.to_plain()));
                 };
                 v.set(index, n.as_f64().unwrap() as f32);
+            }
+            Self::TurretCoolant(_) => {
+                return Err("TurretCoolant requires the original ConsumeLiquidBase parser".into());
             }
             Self::Attributes(v) => {
                 let Jval::Object(values) = value else {
@@ -1427,9 +1358,6 @@ fn content(
     kind: ContentType,
     registry: &ContentRegistry,
 ) -> Result<ContentId, String> {
-    if kind == ContentType::Bullet {
-        return Err("BulletType symbol resolution in this constructor is not implemented".into());
-    }
     let name = string(value)?;
     // StatusEffect has a dedicated class parser using locate (vanilla first).
     // Other Content fields use internalRead, which prefers the current mod.
@@ -1445,15 +1373,12 @@ fn content(
     };
     id.ok_or_else(|| format!("Unknown {} content '{name}'", kind.name()))
 }
-fn builtin_bullet(
-    value: &Jval,
+pub(super) fn builtin_bullet(
+    name: &str,
     bullets: Option<crate::content::bullets::Bullets>,
 ) -> Result<ContentId, String> {
-    let Jval::String(name) = value else {
-        return Err("Inline BulletType constructor is not implemented".into());
-    };
     let bullets = bullets.ok_or("BulletType symbol resolution requires the live CombatWorld")?;
-    Ok(match name.as_str() {
+    Ok(match name {
         "placeholder" => bullets.placeholder,
         "damageLightning" => bullets.damage_lightning,
         "damageLightningGround" => bullets.damage_lightning_ground,
@@ -1854,7 +1779,7 @@ pub(crate) fn parse_team(value: &Jval) -> Result<crate::TeamId, String> {
     })
 }
 
-fn resource_ref(value: &Jval, kind: ContentType, registry: &ContentRegistry) -> Result<ContentRef, String> {
+pub(super) fn resource_ref(value: &Jval, kind: ContentType, registry: &ContentRegistry) -> Result<ContentRef, String> {
     let id = content(value, kind, registry)?;
     Ok(match kind {
         ContentType::Item => registry.item_reference(id),

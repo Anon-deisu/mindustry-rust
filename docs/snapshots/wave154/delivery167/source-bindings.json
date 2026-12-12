@@ -1,0 +1,99 @@
+{
+  "snapshot": "ONE167a",
+  "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "compilation_records": {
+    "check": {
+      "path": "167-check-20261213T000052-evidence.json",
+      "sha256": "ffa44fddf2f5190f124c2686f8e057841d5f60c2d6a7d1f63c8a9f95efc8688e",
+      "exit_code": 0
+    },
+    "desktop": {
+      "path": "167-desktop-20261213T000125-evidence.json",
+      "sha256": "578b057131893af2dcc4348684cb10e1405ec59dd2918bc71dbff2d2e0021393",
+      "exit_code": 0
+    },
+    "server": {
+      "path": "167-server-20261213T000458-evidence.json",
+      "sha256": "ef60843fa5dcc1566deeb22982a09dddbba035a30d10ce66657cd0f1def8cce5",
+      "exit_code": 0
+    }
+  },
+  "build_receipt_sha256": "47fdc7fea3333476bccab1674d22752b5642ec0f507b0e4312ba7312cdf999e2",
+  "published_parent": "0a2ccb835320b4fd459401a15a22353cf3582cb6",
+  "display_version": "release build 160.8 (Rust port)",
+  "game_version": {
+    "kind": "official",
+    "modifier": "release",
+    "number": 8,
+    "build": 160,
+    "revision": 8,
+    "distribution_label": "Rust port"
+  },
+  "network_build": 160,
+  "version_projection_sha256": "057ee4f23ed30981d0a7ae217774ca0c51706ce7de8315f013eb2e9f7e4d1c37",
+  "menu_acceptance_sha256": "2038dd0b3a31c5f7845ae09c7b1674bc4d6e6e697db986f8e94f746f4d6010c5",
+  "published_parent_tree": "67d397d51027fcde791afc6b9775633519e403c9",
+  "source_diff_vs_published_parent": {
+    "added": [
+      "crates/mindustry/src/modding/patch_bullets/read.rs"
+    ],
+    "modified": [
+      "crates/desktop/src/lib.rs",
+      "crates/mindustry/src/content/registry.rs",
+      "crates/mindustry/src/core/version.rs",
+      "crates/mindustry/src/entities/combat_world.rs",
+      "crates/mindustry/src/modding/console_content_host.rs",
+      "crates/mindustry/src/modding/data_patcher.rs",
+      "crates/mindustry/src/modding/declared_assets.rs",
+      "crates/mindustry/src/modding/mods.rs",
+      "crates/mindustry/src/modding/patch_bullets.rs",
+      "crates/mindustry/src/modding/patch_consumers.rs",
+      "crates/mindustry/src/modding/patch_fields.rs",
+      "crates/mindustry/src/modding/patch_turrets.rs",
+      "crates/mindustry/src/modding/patch_weapons.rs",
+      "crates/mindustry/src/net/administration.rs",
+      "crates/mindustry/src/net/dns.rs",
+      "crates/server/src/runtime.rs"
+    ],
+    "removed": []
+  },
+  "build_baseline": "ONE166a",
+  "published_baseline": "ONE166a",
+  "source_diff_vs_build_baseline": {
+    "added": [
+      "crates/mindustry/src/modding/patch_bullets/read.rs"
+    ],
+    "modified": [
+      "crates/desktop/src/lib.rs",
+      "crates/mindustry/src/content/registry.rs",
+      "crates/mindustry/src/core/version.rs",
+      "crates/mindustry/src/entities/combat_world.rs",
+      "crates/mindustry/src/modding/console_content_host.rs",
+      "crates/mindustry/src/modding/data_patcher.rs",
+      "crates/mindustry/src/modding/declared_assets.rs",
+      "crates/mindustry/src/modding/mods.rs",
+      "crates/mindustry/src/modding/patch_bullets.rs",
+      "crates/mindustry/src/modding/patch_consumers.rs",
+      "crates/mindustry/src/modding/patch_fields.rs",
+      "crates/mindustry/src/modding/patch_turrets.rs",
+      "crates/mindustry/src/modding/patch_weapons.rs",
+      "crates/mindustry/src/net/administration.rs",
+      "crates/mindustry/src/net/dns.rs",
+      "crates/server/src/runtime.rs"
+    ],
+    "removed": []
+  },
+  "published_changed_paths": 17,
+  "direct_changed_paths": 17,
+  "source_lineage_sha256": "fa4e5c2b2103028095a3dab598e45936389afcb795387c2fdc1b11bf13c602c5",
+  "unchanged_wrapper_source_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "asset_manifest_sha256": "fd7a64dddf157e5ee6586758bd74e14e839c8c0b7326ef2b06263813112e4a0d",
+  "license_and_notice_files": 43,
+  "parent_manifest_sha256": "05b7275ad32cb60ecce7135adc1f077529b88c359291e4a4c86743787729051a",
+  "parent_receipt_sha256": "b05ac592f1ba61027ea66e3962c57618365ddd4a1d8ca46ebe12d50eae90075b"
+}

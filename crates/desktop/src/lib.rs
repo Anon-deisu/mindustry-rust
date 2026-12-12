@@ -567,7 +567,7 @@ impl Application {
         mod_messages.extend(mod_load_messages(mods.prepare_campaign_content_with_bundle(
             &mut logic.world, Some(&mut logic.units), &mut logic.weather, Some(&mut campaign),
             &mut waves, &mut loader.registry, Some(&mut ui.bundle),
-            &mut logic.effects, &logic.declared_sounds, false,
+            &mut logic.combat, &mut logic.effects, &logic.declared_sounds, false,
         )?));
         loading.stage_settings("research", &mut ui.settings.settings).await?;
         {

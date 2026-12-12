@@ -60,9 +60,7 @@ impl BlockPatch for BaseTurret {
             "activationTime" => Field::F32(&mut self.activation_time),
             "coolEffect" => Field::EffectName(&mut self.cool_effect),
             "coolantMultiplier" => Field::F32(&mut self.coolant_multiplier),
-            "coolant" => {
-                return Err("ConsumeLiquidBase object patch provider is not implemented".into());
-            }
+            "coolant" => Field::TurretCoolant(&mut self.coolant),
             _ => return canonical.field(name),
         })
     }

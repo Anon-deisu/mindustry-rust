@@ -1,0 +1,289 @@
+{
+  "task": "integrate_ready",
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_PASSED_PENDING_PARENT_ACCEPTANCE",
+  "snapshot": "ONE167a",
+  "baseline": "ONE166a",
+  "source_manifest": "ONE167a-final.json",
+  "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "files": [
+    {
+      "path": "crates/desktop/src/lib.rs",
+      "base_sha256": "bbe0251240f0062fdd3050c397873c257340cc0aee75f9e3b687438c838d7a11",
+      "overlay_sha256": "5a43ddeb2bde3c832af769458fd8b46f288c693983bc86ef683b8da8ceb7f769"
+    },
+    {
+      "path": "crates/mindustry/src/content/registry.rs",
+      "base_sha256": "288082ac334dbaf2f9098c9e1de28b572901fd67ae7b66047071f4a04c4a90c4",
+      "overlay_sha256": "adcefa5990a3fff1abfacbfa09a9b8c90cc5d0a7643fa326ea845c3e07f249cf"
+    },
+    {
+      "path": "crates/mindustry/src/core/version.rs",
+      "base_sha256": "352385d494c1d30380d4256c275f1d76a65e8e93f253daa4e5a7a245a3372c05",
+      "overlay_sha256": "0db57d3dab93cd9187a592b09e330bb1dceba328ae23b8a0e08aac07c2300ae4"
+    },
+    {
+      "path": "crates/mindustry/src/entities/combat_world.rs",
+      "base_sha256": "8567385df503b29143902c472b58eeb3c0f707341eb9de6652f1dae56ebd4004",
+      "overlay_sha256": "fdcd0139cf8a90368d1cab1ac1dc5d5dbdb0642b6f6f8d1bef565667e6d4327f"
+    },
+    {
+      "path": "crates/mindustry/src/modding/console_content_host.rs",
+      "base_sha256": "55dae82498530dedcf3beb4220caffaacd7bc5ae84961ed9793fa12a0481e49f",
+      "overlay_sha256": "e5f8b6701bce19344c00c4bc0fdcfd3dc7eef2e605885ac4c169996171c65a4a"
+    },
+    {
+      "path": "crates/mindustry/src/modding/data_patcher.rs",
+      "base_sha256": "7b73fa7d7fc586d3db18624d14ef546ebfcc6733adb2db26103277e4bc4580ff",
+      "overlay_sha256": "7da77a2296983c2f254e5ad21234c5d8ab7aad7596bd1514b40b55719bfce567"
+    },
+    {
+      "path": "crates/mindustry/src/modding/declared_assets.rs",
+      "base_sha256": "7255f0b477fb06388c53e14993b2f3469097b5125fcace4596711264fbefbc46",
+      "overlay_sha256": "d5c9615bc52b4c33efec695b579cc538777238088e5672f29eb594f4ec84acb6"
+    },
+    {
+      "path": "crates/mindustry/src/modding/mods.rs",
+      "base_sha256": "596baa702be9879d4e5229154ea1962f970ab77519bc98132fafcda668452d3b",
+      "overlay_sha256": "47fd1098cfd8eaae03a02b1115229b37468d77b892e615b8073a3791a31c36fc"
+    },
+    {
+      "path": "crates/mindustry/src/modding/patch_bullets.rs",
+      "base_sha256": "64b7774a643794e396dc05a14005edbab94162d4c00a9424ebd4f5bbdf272e9f",
+      "overlay_sha256": "7a5a1c7390fcf41568978d32e9bd8061ddf7b2c9e9109afceb99fd044afcae1a"
+    },
+    {
+      "path": "crates/mindustry/src/modding/patch_bullets/read.rs",
+      "base_sha256": null,
+      "overlay_sha256": "ce2a9d842f5acc62c057c17872b3c309f49da7b6ed0e718b2904224824c05c01"
+    },
+    {
+      "path": "crates/mindustry/src/modding/patch_consumers.rs",
+      "base_sha256": "7ab67f08fd59687ed70fa73cb9800940fe003647944c7019ce364070c1b3e931",
+      "overlay_sha256": "c49f4407845bb04a6c46d9b67f849e36596a449c28f016e8d15760828f4b92b4"
+    },
+    {
+      "path": "crates/mindustry/src/modding/patch_fields.rs",
+      "base_sha256": "716302a709e38f332ac43bec16d344381276d40d009f349b49dbc1800048543a",
+      "overlay_sha256": "059a1eddbc6f6fb432fc590e51e96ade37e812666cba3e75dab46f440d53bc74"
+    },
+    {
+      "path": "crates/mindustry/src/modding/patch_turrets.rs",
+      "base_sha256": "94b82ce94f126a93790545007857a27afae80d7fe2eebfee36211b738edd709f",
+      "overlay_sha256": "85560945964dda780671c610d3f6fd3939ff4e5484b56dd825bbdc5ca46409ac"
+    },
+    {
+      "path": "crates/mindustry/src/modding/patch_weapons.rs",
+      "base_sha256": "3f8ae9833861ee74ab26003da74edc8dc93a8534738c85a3e1362709bc74d155",
+      "overlay_sha256": "992ca85c93ff2e81856a682fed6cab00cdfd09629ef1e3f578d798d79b753953"
+    },
+    {
+      "path": "crates/mindustry/src/net/administration.rs",
+      "base_sha256": "e77b21f4916a9225c4e88f1537b78e3f01ba5ab668cba270dd277d4b3e2e3e4a",
+      "overlay_sha256": "1df1c41a0e495d63090194bc21614e034a0933063927fdfd3b27f1cdf7629e55"
+    },
+    {
+      "path": "crates/mindustry/src/net/dns.rs",
+      "base_sha256": "548798b73c01381bd6da2ccd9df0d150bdcf55620880aed0cbb8ac12a78fa72e",
+      "overlay_sha256": "5812ddc1337e31ecff08d7f6215b80d47b3b93e1dc00b2623c4e3e6e3cdd5905"
+    },
+    {
+      "path": "crates/server/src/runtime.rs",
+      "base_sha256": "f2f2f78c2790592d7d69c11b83df46868951a031f02b42b78f3720fdaf572357",
+      "overlay_sha256": "a2d098235a1b4e5dec5ecc5408519d73aa030d9fcd0f3432cefb6012eb9df9f5"
+    }
+  ],
+  "patch": {
+    "path": "changes167.patch",
+    "sha256": "40e2e95b3ac073548cae4a476d4fd2e6f8dc340543916b94ef788ffcef2aa0cb"
+  },
+  "selected": [
+    {
+      "package": "version_release167",
+      "manifest_sha256": "e394a90a044afe61f1831e9107f0167811250bbc232b1f6e0d925022122690f4",
+      "patch_sha256": "ee325921cd59e3f91e85c6b39d8c7a07ef96dee91b59360b17c9303a956ad634",
+      "handoff_sha256": "3f6fe1295eedcc3b9768c676cd8fc6e782bf012f57afa81371aac9c2cbc19b22",
+      "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+      "paths": [
+        "crates/mindustry/src/core/version.rs"
+      ]
+    },
+    {
+      "package": "patch_object_fields167",
+      "manifest_sha256": "af73b62c78e2c922057ec3239207cb8e8df6346cef8225a091344c8ef894a10e",
+      "patch_sha256": "62ad82a2d67b86253730c2aa12117d8f9b3e9ce64006db579db5b128b0dcb134",
+      "handoff_sha256": "92f204a690403f6d666de8fcab75910864a586511da3f280ac30a810bf8197b4",
+      "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+      "paths": [
+        "crates/desktop/src/lib.rs",
+        "crates/mindustry/src/content/registry.rs",
+        "crates/mindustry/src/entities/combat_world.rs",
+        "crates/mindustry/src/modding/console_content_host.rs",
+        "crates/mindustry/src/modding/data_patcher.rs",
+        "crates/mindustry/src/modding/declared_assets.rs",
+        "crates/mindustry/src/modding/mods.rs",
+        "crates/mindustry/src/modding/patch_bullets.rs",
+        "crates/mindustry/src/modding/patch_fields.rs",
+        "crates/server/src/runtime.rs",
+        "crates/mindustry/src/modding/patch_bullets/read.rs"
+      ]
+    },
+    {
+      "package": "consume_liquid_base167",
+      "manifest_sha256": "d6be67155bd239afe11fd5429a13b44acb75eda14b1b5c8aa9c33c9e4223d479",
+      "patch_sha256": "30a04d2d13fc51b26b09751979e0e6d26449b2c4e763efb010025893bdaaca1f",
+      "handoff_sha256": "91eaff8953143ee12311b595ad66683e65f1470a722fa7a755347d4d964d99a3",
+      "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+      "paths": [
+        "crates/mindustry/src/modding/patch_consumers.rs"
+      ]
+    },
+    {
+      "package": "patch_turret_coolant167",
+      "manifest_sha256": "5028e70f3835e4ca702765729ab240d23cf540bae40a06844f90a953a61685eb",
+      "patch_sha256": "f0e8e57ce4a79d95ebca4e8a53fad15ee721ca29b9805e8bab89925f383d46e6",
+      "handoff_sha256": "edc6da6068aa9301cc0c1c24cf458e6934841fa5edbc9261af1ad81eb3ca1cd4",
+      "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+      "paths": [
+        "crates/mindustry/src/modding/patch_turrets.rs",
+        "crates/mindustry/src/modding/patch_weapons.rs",
+        "crates/mindustry/src/modding/data_patcher.rs"
+      ]
+    },
+    {
+      "package": "dns_srv167",
+      "manifest_sha256": "ae87924708e1b5d24a953cb25387e89655f0c6b94c0f1243bad1e681021ee164",
+      "patch_sha256": "b567b16be62a728ea300cf72a97c53571349305610c57d771af43c7424788192",
+      "handoff_sha256": "6d4fa3251988c1b729f2eb395be8369aee37ade9f8230bc8afb80e14849bebad",
+      "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+      "paths": [
+        "crates/mindustry/src/net/dns.rs"
+      ]
+    },
+    {
+      "package": "java_name_regex167",
+      "manifest_sha256": "4090c78af0e861ef5a458c29f53f2a2f81fc1ddf8bed57fb92c97f61da975726",
+      "patch_sha256": "728f39fba74d203e61654283dd9f72ac69fa8c956eae2b8f22b8f433b6cd6d32",
+      "handoff_sha256": "cdd3a5a5698e4850d09565e9b062f07d33f9ed377e56855d096f4db240ee73da",
+      "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+      "paths": [
+        "crates/mindustry/src/net/administration.rs"
+      ]
+    }
+  ],
+  "merge_order": [
+    "version_release167",
+    "patch_object_fields167",
+    "consume_liquid_base167",
+    "patch_turret_coolant167",
+    "dns_srv167",
+    "java_name_regex167"
+  ],
+  "compile_repair": "compile-repair167.json",
+  "compile_changes": [
+    {
+      "path": "crates/mindustry/src/modding/declared_assets.rs",
+      "before_sha256": "0158b098ec583c32748105d6303578437421b4f2bb3a10002dea36748796f4b0",
+      "after_sha256": "d5c9615bc52b4c33efec695b579cc538777238088e5672f29eb594f4ec84acb6",
+      "reason": "Workspace check found BulletReads initialization/publish callers while DeclaredReadAssets lacked the optional reader field; add that field in the isolated snapshot."
+    }
+  ],
+  "compilation": {
+    "check": {
+      "evidence": "167-check-20261213T000052-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "check",
+        "--workspace",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE167a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": []
+    },
+    "desktop": {
+      "evidence": "167-desktop-20261213T000125-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-desktop",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE167a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin167\\mindustry-desktop.exe",
+          "sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342"
+        }
+      ]
+    },
+    "server": {
+      "evidence": "167-server-20261213T000458-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-server",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE167a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin167\\mindustry-server.exe",
+          "sha256": "bb00480dee34880cee9eb030bb18177b062b78a78937413d28228759274d835c"
+        }
+      ]
+    }
+  },
+  "prior_source_unchanged": true,
+  "donor_manifests_patches_unchanged": true,
+  "patch_replay_verified": true,
+  "root_source_drift": [],
+  "freeze_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "preflight_sha256": "4630e97b1338ea24940e06e1288f93c817cf10e7aa4c8503664686650008a340",
+  "initial_failed_check": {
+    "stage": "workspace check",
+    "evidence": "167-check-20261212T235721-evidence.json",
+    "evidence_sha256": "947548c853e29b80767aaed955db1a738dce3887d373888e68879240878a5083",
+    "exit_code": 101,
+    "errors": 13,
+    "stderr": "167-check-20261212T235721-stderr.log",
+    "stderr_sha256": "e00133a251d5eba3288ab71f844254d423f46604b1bb1a68558b6b94f6f5e6ad",
+    "errors_json": "167-check-20261212T235721-errors.json",
+    "errors_json_sha256": "a62f4c50c8668702256addd9dab0da3756bfee44b6fda46ae5b72cdce0f6153b",
+    "diagnosis": "DeclaredReadAssets lacked the optional bullets field required by BulletReads callers; 12 related field/type errors followed."
+  },
+  "version_metadata_projection": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\version_release167\\version-metadata167.json",
+  "version_metadata_projection_sha256": "057ee4f23ed30981d0a7ae217774ca0c51706ce7de8315f013eb2e9f7e4d1c37",
+  "delivery_current_build_version_requirement": "Use version_release167 projection (release build 160.8, build 160, revision 8) for the next delivery. Preserve historical ONE166a metadata.",
+  "coolant_call_path": {
+    "packages": [
+      "patch_object_fields167",
+      "consume_liquid_base167",
+      "patch_turret_coolant167"
+    ],
+    "integrated": true,
+    "data_patcher_provider_overlay_sha256": "15c69c55d8ce75c0eee7708b6082740b025dfca74a9c60ba6db31d8eacd08e70",
+    "final_data_patcher_sha256": "7da77a2296983c2f254e5ad21234c5d8ab7aad7596bd1514b40b55719bfce567",
+    "blocked_placeholder_used": false,
+    "runtime_acceptance": false
+  },
+  "excluded": {
+    "turret_coolant_patch167": "Blocked empty placeholder superseded by patch_turret_coolant167."
+  },
+  "tests_run": false,
+  "gui_run": false,
+  "native_target_builds": false,
+  "release_authorized": false
+}

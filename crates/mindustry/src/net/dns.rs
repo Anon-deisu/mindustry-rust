@@ -94,49 +94,46 @@ pub fn read_srv_response(bytes: &[u8], id: u16) -> io::Result<Vec<SrvRecord>> {
         ));
     }
     input.read_u16()?;
-    input.read_u16()?;
+    let questions = input.read_u16()?;
     let answers = input.read_u16()?;
     input.read_u16()?;
     input.read_u16()?;
-    loop {
-        let length = input.read_u8()?;
-        if length == 0 {
-            break;
-        }
-        input.read_bytes(length as usize)?;
+    for _ in 0..questions {
+        let start = input.position() as usize;
+        let (_, end) = read_dns_name(bytes, start, bytes.len())?;
+        input.read_bytes(end - start)?;
+        input.read_u16()?;
+        input.read_u16()?;
     }
-    input.read_u16()?;
-    input.read_u16()?;
     let mut records = Vec::new();
     for _ in 0..answers {
-        input.read_u16()?;
-        input.read_u16()?;
+        let owner_start = input.position() as usize;
+        let (_, owner_end) = read_dns_name(bytes, owner_start, bytes.len())?;
+        input.read_bytes(owner_end - owner_start)?;
+        let record_type = input.read_u16()?;
         input.read_u16()?;
         let ttl = input.read_i32()? as u32;
-        input.read_u16()?;
-        let priority = input.read_u16()?;
-        let weight = input.read_u16()?;
-        let port = input.read_u16()?;
-        let mut labels = Vec::new();
-        loop {
-            let length = input.read_i8()?;
-            if length == 0 {
-                break;
-            }
-            if length < 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "Compressed SRV target is not supported by ArcDns",
-                ));
-            }
-            let label = input
-                .read_bytes(length as usize)?
-                .iter()
-                .map(|&byte| char::from_u32(byte as i8 as i32 as u16 as u32).unwrap())
-                .collect::<String>();
-            labels.push(label);
+        let rdlength = input.read_u16()? as usize;
+        let rdata_start = input.position() as usize;
+        let rdata = input.read_bytes(rdlength)?;
+        if record_type != 33 {
+            continue;
         }
-        if labels.is_empty() {
+        let mut fields = Reads::new(rdata.as_slice());
+        let priority = fields.read_u16()?;
+        let weight = fields.read_u16()?;
+        let port = fields.read_u16()?;
+        let target_start = rdata_start + fields.position() as usize;
+        let rdata_end = rdata_start + rdlength;
+        let (target, target_end) = read_dns_name(bytes, target_start, rdata_end)?;
+        if target_end != rdata_end {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "SRV target does not consume RDATA",
+            ));
+        }
+        fields.read_bytes(target_end - target_start)?;
+        if target.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Empty SRV target",
@@ -147,12 +144,88 @@ pub fn read_srv_response(bytes: &[u8], id: u16) -> io::Result<Vec<SrvRecord>> {
             priority,
             weight,
             port,
-            target: labels.join("."),
+            target,
         });
     }
     records.sort_by_key(|record| (record.priority, record.weight));
     Ok(records)
 }
+
+// RFC 1035 §4.1.4. The name's wire end and its expanded labels have
+// different cursors when a pointer is present.
+fn read_dns_name(bytes: &[u8], start: usize, limit: usize) -> io::Result<(String, usize)> {
+    let mut cursor = start;
+    let mut segment_limit = limit;
+    let mut encoded_end = None;
+    let mut name = String::new();
+    let mut wire_length = 1; // Root label.
+
+    loop {
+        if cursor >= bytes.len() || cursor >= segment_limit {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Truncated DNS name",
+            ));
+        }
+        let length = bytes[cursor];
+        match length & 0xc0 {
+            0x00 => {
+                let length = length as usize;
+                if length == 0 {
+                    if encoded_end.is_none() {
+                        encoded_end = Some(cursor + 1);
+                    }
+                    return Ok((name, encoded_end.unwrap()));
+                }
+                if cursor + 1 + length > bytes.len() || cursor + 1 + length > segment_limit {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "Truncated DNS label",
+                    ));
+                }
+                wire_length += 1 + length;
+                if wire_length > 255 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "DNS name too long",
+                    ));
+                }
+                if !name.is_empty() {
+                    name.push('.');
+                }
+                for byte in &bytes[cursor + 1..cursor + 1 + length] {
+                    name.push(char::from_u32(*byte as i8 as i32 as u16 as u32).unwrap());
+                }
+                cursor += 1 + length;
+            }
+            0xc0..=0xff => {
+                if cursor + 2 > bytes.len() || cursor + 2 > segment_limit {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "Truncated DNS compression pointer",
+                    ));
+                }
+                let offset = (((length as usize) & 0x3f) << 8) | bytes[cursor + 1] as usize;
+                if offset < 12 || offset >= cursor {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Invalid DNS compression pointer",
+                    ));
+                }
+                encoded_end.get_or_insert(cursor + 2);
+                segment_limit = cursor;
+                cursor = offset;
+            }
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Invalid DNS label type",
+                ));
+            }
+        }
+    }
+}
+
 /// Mindustry's default-port SRV behavior; both discovery probes remain real UDP.
 pub fn ping_host_name(address: &str, port: u16, resolver: &DnsResolver) -> io::Result<Host> {
     let direct = first_address(address, port).and_then(ping_host);

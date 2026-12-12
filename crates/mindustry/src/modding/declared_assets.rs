@@ -1,6 +1,10 @@
 // Source: core/src/mindustry/mod/ContentParser.java (classParsers/internalRead)
 use super::patch_fields::{Field, Stored, array};
-use crate::{content::ContentRegistry, io::json_reader::Jval};
+use crate::{
+    content::ContentRegistry,
+    io::json_reader::Jval,
+    world::{blocks::defense::turrets::TurretCoolant, consumers::Consumer},
+};
 use std::collections::HashSet;
 
 pub type EffectReader<'a> = dyn Fn(&Jval, &EffectSoundContext<'_>, &mut Vec<String>) -> Result<String, String> + 'a;
@@ -26,6 +30,7 @@ impl EffectSoundContext<'_> {
 /// Parser services borrow the actual effect owner and share the application's
 /// sound declarations. Nested reflected constructors use the same reader.
 pub struct DeclaredReadAssets<'a> {
+    pub(super) bullets: Option<super::patch_bullets::read::BulletReads>,
     pub effect: &'a EffectReader<'a>,
     pub sounds: &'a super::declared_sounds::DeclaredSounds,
     pub headless: bool,
@@ -52,6 +57,46 @@ impl DeclaredReadAssets<'_> {
         warnings: &mut Vec<String>,
     ) -> Result<(), String> {
         match field {
+            Field::TurretCoolant(target) => {
+                match (target.as_ref(), value) {
+                    (Some(coolant), Jval::Object(children))
+                        if !children.iter().any(|(name, _)| name.eq_ignore_ascii_case("type")) =>
+                    {
+                        let class = match &*coolant.consumer().borrow() {
+                            Consumer::Coolant(_) => "ConsumeCoolant",
+                            Consumer::Liquid(_) => "ConsumeLiquid",
+                            Consumer::LiquidFilter(_) => "ConsumeLiquidFilter",
+                            Consumer::LiquidFlammable(_) => "ConsumeLiquidFlammable",
+                            Consumer::LandingPadLiquid(_) => "ConsumeLiquid",
+                            _ => unreachable!("TurretCoolant stores ConsumeLiquidBase"),
+                        };
+                        'coolant_fields: for (name, child) in children {
+                            if name.eq_ignore_ascii_case("research") {
+                                continue;
+                            }
+                            let mut field = Field::TurretCoolant(target);
+                            for segment in name.replace(' ', "_").split('.') {
+                                field = match field.child(segment, registry) {
+                                    Ok(field) => field,
+                                    Err(error) if error.starts_with("Consumer field '") => {
+                                        warnings.push(format!("Unknown field '{name}' for class '{class}'"));
+                                        continue 'coolant_fields;
+                                    }
+                                    Err(error) => return Err(error),
+                                };
+                            }
+                            if let Err(error) = self.assign(field, child, registry, warnings) {
+                                warnings.push(format!("Failed to assign coolant field '{name}': {error}"));
+                            }
+                        }
+                    }
+                    _ => {
+                        *target = Some(TurretCoolant::from_consumer(
+                            super::patch_consumers::read_liquid_base(value, registry, self, warnings)?,
+                        ));
+                    }
+                }
+            }
             Field::Shared(reference) => {
                 enum Read { Effect, OptionalEffect, Sound, NullableSound, SoundChoice, DestroySound, Weapon, Plain }
                 let reader = reference.with_field(|field| Ok(match field {
@@ -123,11 +168,10 @@ impl DeclaredReadAssets<'_> {
         field: Field<'_>,
         value: &Jval,
         registry: &ContentRegistry,
-        bullets: Option<crate::content::bullets::Bullets>,
         warnings: &mut Vec<String>,
     ) -> Result<(), String> {
         match field {
-            Field::Shared(reference) => reference.with_field(|field| self.append(field, value, registry, bullets, warnings)),
+            Field::Shared(reference) => reference.with_field(|field| self.append(field, value, registry, warnings)),
             Field::Weapons(target) => {
                 let values = match value {
                     Jval::Array(values) => values.as_slice(),
@@ -138,7 +182,15 @@ impl DeclaredReadAssets<'_> {
                 }).collect::<Result<Vec<_>, _>>()?);
                 Ok(())
             }
-            field => field.append_with_bullets(value, registry, bullets),
+            Field::ContentVec(target, crate::ctype::ContentType::Bullet) => {
+                let values = match value {
+                    Jval::Array(values) => values.as_slice(),
+                    value => std::slice::from_ref(value),
+                };
+                target.extend(self.read_bullet_array(values, registry, warnings)?);
+                Ok(())
+            }
+            field => field.append(value, registry),
         }
     }
 }

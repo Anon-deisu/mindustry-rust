@@ -1,0 +1,24 @@
+{
+  "initial_failed_check": {
+    "stage": "workspace check",
+    "evidence": "167-check-20261212T235721-evidence.json",
+    "evidence_sha256": "947548c853e29b80767aaed955db1a738dce3887d373888e68879240878a5083",
+    "exit_code": 101,
+    "errors": 13,
+    "stderr": "167-check-20261212T235721-stderr.log",
+    "stderr_sha256": "e00133a251d5eba3288ab71f844254d423f46604b1bb1a68558b6b94f6f5e6ad",
+    "errors_json": "167-check-20261212T235721-errors.json",
+    "errors_json_sha256": "a62f4c50c8668702256addd9dab0da3756bfee44b6fda46ae5b72cdce0f6153b",
+    "diagnosis": "DeclaredReadAssets lacked the optional bullets field required by BulletReads callers; 12 related field/type errors followed."
+  },
+  "patch": "compile-fixes167.patch",
+  "patch_sha256": "5447e659cd92d39d54cde6cad1558c75f8e947f86bbc38323af6935aa28494e2",
+  "changes": [
+    {
+      "path": "crates/mindustry/src/modding/declared_assets.rs",
+      "before_sha256": "0158b098ec583c32748105d6303578437421b4f2bb3a10002dea36748796f4b0",
+      "after_sha256": "d5c9615bc52b4c33efec695b579cc538777238088e5672f29eb594f4ec84acb6",
+      "reason": "Workspace check found BulletReads initialization/publish callers while DeclaredReadAssets lacked the optional reader field; add that field in the isolated snapshot."
+    }
+  ]
+}

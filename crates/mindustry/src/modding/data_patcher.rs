@@ -3,6 +3,7 @@ use super::{
     data::{AssetRef, ContentAsset},
     patch_fields::{Field, Stored, RequirementFieldIdentity, string},
     patch_weapons::SharedFieldIdentity,
+    patch_bullets::read::{BulletReads, Phase as BulletPhase, initialize as initialize_bullets},
 };
 use crate::{
     ContentId,
@@ -356,6 +357,7 @@ pub struct DataPatcher {
     after_callbacks: Vec<PatchTarget>,
     original_registry: Option<ContentRegistry>,
     original_attribute_count: usize,
+    original_bullet_count: usize,
     original_items: Vec<ContentRef>,
     original_liquids: Vec<ContentRef>,
     original_blocks: Vec<ContentRef>,
@@ -427,6 +429,13 @@ impl DataPatcher {
             return Ok(report);
         }
         self.applied = true;
+        if let Some(combat) = context.combat.as_deref() {
+            context.registry.bind_bullets(
+                (context.registry.count(ContentType::Bullet)..combat.bullet_types.len())
+                    .map(|id| id as ContentId),
+            );
+            self.original_bullet_count = combat.bullet_types.len();
+        }
         self.original_registry = Some(context.registry.clone());
         self.original_attribute_count = context.registry.attributes.read().unwrap().all.len();
         self.original_items = context.world.items.snapshot_membership();
@@ -497,8 +506,10 @@ impl DataPatcher {
         // All declarations must remain visible until the deferred reads finish.
         let loaded_sounds: HashSet<_> = context.world.processors.globals.vars.keys()
             .filter_map(|name| name.strip_prefix("@sfx-").map(str::to_owned)).collect();
+        let mut map_bullets = Vec::new();
         for value in &pending {
             let mut assets = super::declared_assets::DeclaredReadAssets {
+                bullets: context.combat.as_deref().map(|combat| BulletReads::new(combat, BulletPhase::Map)),
                 effect: context.effect_reader, sounds: &context.sounds,
                 headless: context.headless, allow_asset_loading: false,
                 loaded_sounds: &loaded_sounds,
@@ -518,6 +529,9 @@ impl DataPatcher {
                 ),
             };
             context.registry.set_current_mod(None);
+            if let Some(reads) = assets.bullets {
+                map_bullets.extend(reads.publish(context.combat.as_deref_mut().unwrap(), context.registry));
+            }
             match result {
                 Ok(warnings) => {
                     content[value.asset_index].content_mut().warnings.extend(warnings.iter().cloned());
@@ -556,7 +570,14 @@ impl DataPatcher {
             }
         }
         self.map_units.refresh_factories(context.world);
-        for target in &all {
+        // ContentType.bullet is between block and liquid. Its anonymous
+        // definitions have no UnlockableContent, globals or asset icons.
+        let bullet_slot = all.partition_point(|target| target.key().content_type < ContentType::Bullet);
+        for (index, target) in all.iter().enumerate() {
+            if index == bullet_slot && !map_bullets.is_empty() {
+                initialize_bullets(&map_bullets, context.combat.as_deref_mut().unwrap(),
+                    context.units.as_deref(), context.registry)?;
+            }
             let result = match target {
                 PatchTarget::Unit(r) => super::content_parser::unit_content::initialize_map_unit(
                     context.units.as_deref_mut(), context.combat.as_deref_mut(),
@@ -574,6 +595,10 @@ impl DataPatcher {
                 self.remove_failed_content(context, target);
                 context.mark_content_error(target, ContentFailure::InitOrLoad, error, &mut report)?;
             }
+        }
+        if bullet_slot == all.len() && !map_bullets.is_empty() {
+            initialize_bullets(&map_bullets, context.combat.as_deref_mut().unwrap(),
+                context.units.as_deref(), context.registry)?;
         }
         for target in &all {
             let result = match target {
@@ -834,7 +859,8 @@ impl DataPatcher {
             return Ok(());
         }
         let has_constructor = matches!(value, Jval::Object(values) if values.iter().any(|(name, _)| name == "type"));
-        if has_constructor && content_target.is_some() {
+        if has_constructor && content_target.as_ref().is_some_and(|target|
+            target.key().content_type != ContentType::Bullet) {
             let error = "Constructing replacement content references requires a concrete ContentParser constructor".to_owned();
             report.unimplemented.push(error.clone());
             return Err(error);
@@ -884,7 +910,6 @@ impl DataPatcher {
                 return Ok(());
             }
         }
-        let bullets = context.combat.as_deref().and_then(|combat| combat.special_bullets);
         let headless = context.headless;
         let sound_assets: HashSet<_> = context.world.processors.globals.vars.keys()
             .filter_map(|name| name.strip_prefix("@sfx-").map(str::to_owned)).collect();
@@ -893,6 +918,7 @@ impl DataPatcher {
         let mut assets = super::declared_assets::DeclaredReadAssets {
             effect: effect_reader, sounds: &sounds, headless,
             allow_asset_loading: false, loaded_sounds: &sound_assets,
+            bullets: context.combat.as_deref().map(|combat| BulletReads::new(combat, BulletPhase::Patch)),
         };
         let mut asset_warnings = Vec::new();
         let result = context.with_field(&target, &path, |field| {
@@ -932,18 +958,28 @@ impl DataPatcher {
                 self.records.push(PatchRecord { content: target.clone(), path: path.clone(), previous });
             }
             if append {
-                assets.append(field, value, registry, bullets, &mut asset_warnings).map(|()| None)
+                assets.append(field, value, registry, &mut asset_warnings).map(|()| None)
             } else {
                 match field {
                     field @ (Field::EffectName(_) | Field::OptionalEffectName(_)
                         | Field::SoundName(_) | Field::NullableSoundName(_) | Field::SoundChoice(_) | Field::BlockDestroySound(_, _) | Field::Weapons(_)
-                        | Field::Consumers(_, _) | Field::Shared(_)) => {
+                        | Field::Consumers(_, _) | Field::Shared(_) | Field::TurretCoolant(_)) => {
                         assets.assign(field, value, registry, &mut asset_warnings).map(|()| None)
                     }
-                    field => field.assign_with_assets(value, registry, bullets, &sound_assets, headless),
+                    field if field.bullet_field() => {
+                        assets.assign(field, value, registry, &mut asset_warnings).map(|()| None)
+                    }
+                    field => field.assign_with_assets(value, registry, &sound_assets, headless),
                 }
             }
         });
+        // Release the field borrow before growing the definition vector.
+        // Completed nested reads survive a later constructor error.
+        if let Some(reads) = assets.bullets {
+            let combat = context.combat.as_deref_mut().unwrap();
+            let created = reads.publish(combat, context.registry);
+            initialize_bullets(&created, combat, context.units.as_deref(), context.registry)?;
+        }
         report.warnings.extend(asset_warnings);
         match result {
             Ok(warning) => {
@@ -1032,6 +1068,9 @@ impl DataPatcher {
         // resetters above can still resolve names introduced by this map.
         context.registry.attributes.write().unwrap()
             .restore_membership(self.original_attribute_count);
+        if let Some(combat) = context.combat.as_deref_mut() {
+            combat.bullet_types.truncate(self.original_bullet_count);
+        }
         for variable in self.added_vars.drain(..) {
             context.world.processors.globals.vars.remove(&variable);
         }

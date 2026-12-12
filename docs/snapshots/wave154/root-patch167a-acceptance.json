@@ -1,0 +1,35 @@
+{
+  "snapshot": "ONE167a",
+  "status": "PASS_SCOPED_MOD_MAP_COOLANT_RESTORE",
+  "accepted_utc": "2026-12-12T17:24:15.507354+00:00",
+  "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "desktop_sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342",
+  "exit_code": 0,
+  "launch_count": 1,
+  "verified": [
+    "同一进程内，建造塔图鉴从每秒 6 单位水变成每秒 12 单位水和 18 单位冷冻液。退出补丁地图后，图鉴恢复为每秒 6 单位水。"
+  ],
+  "scope_limits": [
+    "仅覆盖图鉴与切换地图后的还原，未测建筑实际运行时的液体消耗。"
+  ],
+  "source_record_sha256": "32a0f4db7586c6e98130751bd46efe83de4a8200db82738f1ee097bc9af8636c",
+  "checks": {
+    "exit_zero": true,
+    "hidden": true,
+    "same_block": true,
+    "declared": true,
+    "declared_capture": true,
+    "declared_water_only": true,
+    "world": true,
+    "patched": true,
+    "patched_capture": true,
+    "two_boosters": true,
+    "unloaded": true,
+    "restored": true,
+    "restored_capture": true,
+    "restored_water_only": true,
+    "water_badge_widens_then_returns": true,
+    "real_map_and_patch": true,
+    "logs": true
+  }
+}

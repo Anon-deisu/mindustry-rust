@@ -4,6 +4,7 @@ use crate::{
     content::ContentRegistry,
     entities::pattern::{BarrelArray, PatternArray, PatternRef},
     type_::{ItemStackRef, ItemStackArrayRef, weapon_array::WeaponArray, weapon_ref::{WeaponColorRef, WeaponRef}},
+    world::consumers::ConsumerRef,
 };
 
 #[derive(Clone)]
@@ -16,6 +17,8 @@ pub(crate) enum SharedField {
     WeaponEntry(WeaponArray, usize),
     PatternEntry(PatternArray, usize),
     BarrelEntry(BarrelArray, usize),
+    // Child fields borrow the exact consumer allocation retained by the turret.
+    Consumer(ConsumerRef, String),
 }
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub(crate) struct SharedFieldIdentity {
@@ -36,6 +39,10 @@ impl SharedField {
             }
             Self::StackEntry(array, index) => operation(Field::ItemStackObject(&mut array.borrow_mut()[*index])),
             Self::Weapon(reference, name) => operation(reference.borrow_mut().field(name)?),
+            Self::Consumer(reference, name) => {
+                let mut consumer = reference.borrow_mut();
+                operation(consumer.field(name)?)
+            }
             Self::Pattern(reference, name) => match reference {
                 PatternRef::Single(value) => operation(value.borrow_mut().field(name)?),
                 PatternRef::Alternate(value) => operation(value.borrow_mut().field(name)?),
@@ -58,6 +65,7 @@ impl SharedField {
             Self::Weapon(reference, name) => (0, reference.allocation_id(), name),
             Self::Pattern(reference, name) => (1, reference.allocation_id(), name),
             Self::Color(reference, name) => (2, reference.allocation_id(), name),
+            Self::Consumer(reference, name) => (4, reference.allocation_id(), name),
             Self::StackEntry(..) | Self::WeaponEntry(..) | Self::PatternEntry(..) | Self::BarrelEntry(..) => return None,
         };
         Some(SharedFieldIdentity { kind, allocation, field: field.clone() })

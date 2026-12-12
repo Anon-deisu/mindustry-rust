@@ -65,15 +65,14 @@ impl Version {
 
     /// Shared metadata for the shipped Rust port. `official` is the original
     /// release protocol channel, not a claim that this binary is built by Anuken.
-    /// The fixed upstream source supplies major version 8; build 160 is the
-    /// selected release build parameter, just as in upstream's buildversion.
+    /// The upstream v160.8 release keeps build 160 and hotfix revision 8.
     pub fn current() -> Self {
         Self {
             kind: "official".into(),
             modifier: "release".into(),
             number: 8,
             build: 160,
-            revision: 0,
+            revision: 8,
             ..Self::default()
         }
     }

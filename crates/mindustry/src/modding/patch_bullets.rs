@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/mod/DataPatcher.java
 // Source: core/src/mindustry/mod/ContentParser.java
+pub(crate) mod read;
 use super::patch_fields::{Field, PatchObject};
 use crate::{ctype::ContentType, entities::bullet::*};
 impl PatchObject for BulletType {

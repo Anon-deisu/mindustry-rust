@@ -1,47 +1,64 @@
 {
-  "published_baseline": "ONE163a",
-  "build_baseline": "ONE165a",
-  "direct_changed_paths": 7,
-  "published_changed_paths": 35,
-  "source_lineage_sha256": "25a243b52f2b4255b00d4f6caabd04cddfc0de0af1bdc9456993634c33208e2c",
-  "snapshot": "ONE166a",
-  "display_version": "release build 160 (Rust port)",
+  "published_baseline": "ONE166a",
+  "build_baseline": "ONE166a",
+  "direct_changed_paths": 17,
+  "published_changed_paths": 17,
+  "source_lineage_sha256": "fa4e5c2b2103028095a3dab598e45936389afcb795387c2fdc1b11bf13c602c5",
+  "display_version": "release build 160.8 (Rust port)",
   "game_version": {
     "kind": "official",
     "modifier": "release",
     "number": 8,
     "build": 160,
-    "revision": 0,
+    "revision": 8,
     "distribution_label": "Rust port"
   },
+  "network_build": 160,
+  "version_projection_sha256": "057ee4f23ed30981d0a7ae217774ca0c51706ce7de8315f013eb2e9f7e4d1c37",
+  "menu_acceptance_sha256": "2038dd0b3a31c5f7845ae09c7b1674bc4d6e6e697db986f8e94f746f4d6010c5",
+  "bundle_acceptance_sha256": "0b5adabe6288482f4c933248bea797dae238a2ce35ec29a59edbf703d70ad01d",
+  "network_acceptance_sha256": "d8c75f8ad99ca66789a1bdd822b09a1a3834bf9e444ab2ed4a7b4d18db6bfa11",
+  "scope_evidence_sha256": {
+    "root-native167a-acceptance.json": "2038dd0b3a31c5f7845ae09c7b1674bc4d6e6e697db986f8e94f746f4d6010c5",
+    "root-bundle167a-acceptance.json": "0b5adabe6288482f4c933248bea797dae238a2ce35ec29a59edbf703d70ad01d",
+    "root-network167a-acceptance.json": "d8c75f8ad99ca66789a1bdd822b09a1a3834bf9e444ab2ed4a7b4d18db6bfa11",
+    "root-patch167a-acceptance.json": "32a0f4db7586c6e98130751bd46efe83de4a8200db82738f1ee097bc9af8636c"
+  },
+  "public_evidence_sha256": {
+    "root-native167a-acceptance.json": "2038dd0b3a31c5f7845ae09c7b1674bc4d6e6e697db986f8e94f746f4d6010c5",
+    "root-bundle167a-acceptance.json": "0b5adabe6288482f4c933248bea797dae238a2ce35ec29a59edbf703d70ad01d",
+    "root-network167a-acceptance.json": "e3385b027352544aba0aa35060342849d2a67e64df3dadc794b77f45f6cd6ecf",
+    "root-patch167a-acceptance.json": "2dd6a0229bc2711d1901f5f57ab4101f5c3e185bd06b4a0340eb0d97ce1dc791"
+  },
+  "snapshot": "ONE167a",
   "executable": "Mindustry.exe",
-  "sha256": "3d5617e2e950d3638ce36bec2da820434dbe04e3993f36760b0dcd11cdda8702",
+  "sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342",
   "server_executable": "mindustry-server.exe",
-  "server_sha256": "e2ae81e413161a8e0b24e2186abecc1be17cab24c9efecee54414ebd423925e1",
-  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE166a",
-  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE166a-final.json",
-  "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
-  "source_files": 2020,
-  "previous_snapshot": "ONE163a",
-  "previous_sha256": "c380b6243a82a9ec009291e4f1e902867d7849433ccfc9b47b1a9138627db442",
-  "published_source_parent": "4e912ae0d02957ba9ba23ec62cd9393e4ac18f48",
+  "server_sha256": "bb00480dee34880cee9eb030bb18177b062b78a78937413d28228759274d835c",
+  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE167a",
+  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE167a-final.json",
+  "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "source_files": 2021,
+  "previous_snapshot": "ONE166a",
+  "previous_sha256": "3d5617e2e950d3638ce36bec2da820434dbe04e3993f36760b0dcd11cdda8702",
+  "published_source_parent": "0a2ccb835320b4fd459401a15a22353cf3582cb6",
   "launcher": "Play-Mindustry.cmd",
   "assets": "target/assets",
-  "root_acceptance_record": "target/verification/wave154/root-native166a-acceptance.json",
-  "root_acceptance_record_sha256": "7b61f9580cc331a61548b4892b89afdffb564b332f86982478c27c27d5e80bfb",
+  "root_acceptance_record": "target/verification/wave154/root-release167a-acceptance.json",
+  "root_acceptance_record_sha256": "598979e07f20f05bff8dbcf6fe4d6b60946f3f3524d80670d98dc6e467ea416d",
   "versioned_native_acceptance": {
-    "snapshot": "ONE166a",
-    "accepted_utc": "2026-12-12T13:42:55.883987+00:00",
-    "desktop_sha256": "3d5617e2e950d3638ce36bec2da820434dbe04e3993f36760b0dcd11cdda8702",
-    "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
-    "bundle_sha256": "55dabb6275b95abeb434982e68146b216a84fed6fe5867ec91c08a3e5a8b98e2",
+    "snapshot": "ONE167a",
+    "accepted_utc": "2026-12-12T17:24:15.512495+00:00",
+    "desktop_sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342",
+    "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+    "bundle_sha256": "54bffaec3f0da995859e033e69a513d339a8bcfffdae7f85904a419759baa25c",
     "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
-    "display_version": "release build 160 (Rust port)",
-    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE166a",
-    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE166a-final.json",
-    "source_files_verified": 2020,
-    "server_sha256": "e2ae81e413161a8e0b24e2186abecc1be17cab24c9efecee54414ebd423925e1",
-    "changed_paths": 7,
+    "display_version": "release build 160.8 (Rust port)",
+    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE167a",
+    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE167a-final.json",
+    "source_files_verified": 2021,
+    "server_sha256": "bb00480dee34880cee9eb030bb18177b062b78a78937413d28228759274d835c",
+    "changed_paths": 17,
     "builds": {
       "check": 0,
       "desktop": 0,
@@ -49,83 +66,191 @@
     },
     "evidence": [
       {
-        "path": "target\\verification\\wave154\\root-build166a-verification.json",
-        "sha256": "4159b9cb482a6baf1113d1857c13aee744d1f61f8a6cbdc98c4bdffeecc33c50"
+        "path": "target/verification/wave154/root-native167a-acceptance.json",
+        "sha256": "2038dd0b3a31c5f7845ae09c7b1674bc4d6e6e697db986f8e94f746f4d6010c5"
       },
       {
-        "path": "target\\verification\\wave154\\root-ui166a-acceptance.json",
-        "sha256": "7c18332a800ab0fb138e557e912cfbd49e019933d73eec6e51492fbc58c81f73"
+        "path": "target/verification/wave154/root-bundle167a-acceptance.json",
+        "sha256": "0b5adabe6288482f4c933248bea797dae238a2ce35ec29a59edbf703d70ad01d"
       },
       {
-        "path": "target\\verification\\wave154\\root-bundle166a-acceptance.json",
-        "sha256": "47eafa952139a54ce709e1491073733bd83384b449b44f1c029eef6253bf0fdd"
+        "path": "target/verification/wave154/root-network167a-acceptance.json",
+        "sha256": "d8c75f8ad99ca66789a1bdd822b09a1a3834bf9e444ab2ed4a7b4d18db6bfa11"
+      },
+      {
+        "path": "target/verification/wave154/root-patch167a-acceptance.json",
+        "sha256": "32a0f4db7586c6e98130751bd46efe83de4a8200db82738f1ee097bc9af8636c"
       }
     ],
     "verified": [
-      "在 1350×1050 的英文战役界面打开 Ground Zero 统计，返回后再次打开。说明、时间、尝试次数和波次逐行显示，受袭提示以红色三角感叹号开头。",
-      "两次打开时，铜、铅、废料、水的图标顺序和位置一致，原存档未变。",
-      "桌面版和服务端均编译通过。内置资源版在隔离目录首次解压后进入中文主菜单，显示版本号 160。"
+      "桌面版和内置资源版在独立目录启动，英文及中文主菜单均显示 160.8。内置资源版首次解压出的程序与桌面版一致。",
+      "Rust 客户端通过加入游戏进入本机官方 v160.8 服务端的 Maze 地图。取出 30 铜后，核心库存从 200 降至 170，归还后恢复为 200。",
+      "同一进程内，建造塔图鉴从每秒 6 单位水变成每秒 12 单位水和 18 单位冷冻液。退出补丁地图后，图鉴恢复为每秒 6 单位水。"
     ],
     "scope_limits": [
-      "这次区块统计验收使用一份英文存档和一种窗口尺寸。其他语言的统计页、滚动和窗口缩放仍待验证。",
-      "自定义选图、蓝图管理与发射、研究和存档列表、编辑器、放置预览、逻辑剪贴板、地形属性、联机和服务端轮换仍待实机验收。完整玩法和界面仍在移植中。"
+      "库存数字来自客户端画面和记录，官方服务端确认了在线人数和地图。本次未覆盖公网、多客户端、Rust 服务端托管、域名解析和名称规则。",
+      "冷却液用量核对了图鉴。实际扣液、动态子弹类型、更多模组组合与完整战役仍待验证。"
     ],
     "root_visual_approval": true,
-    "root_visual_approval_scope": "已核对英文 Ground Zero 区块统计首次打开与重新打开时的完整排版、资源图标与受袭警告，以及内置资源版首次解压后的中文主菜单。",
+    "root_visual_approval_scope": "中英文菜单、Maze 核心取还铜、建造塔冷却液声明以及加载和退出补丁地图后的图鉴。",
     "delivery_authorized": true,
-    "authorization": "允许安装本记录对应的桌面版、服务端、内置资源版和源码包。审核中文提交和说明后，允许从 4e912ae0d02957ba9ba23ec62cd9393e4ac18f48 快进更新 Anon-deisu/mindustry-rust 的 main 分支。保留用户资料、工作区源码、默认索引和本地引用。"
+    "authorization": "同意安装经核对的 ONE167a 桌面版、服务端、内置资源包和源码包。核对中文稿后从 0a2ccb835320b4fd459401a15a22353cf3582cb6 快进更新 Anon-deisu/mindustry-rust 的 main 分支，保留用户资料、根源码、默认索引和本地引用。"
+  },
+  "desktop_menu_acceptance": {
+    "snapshot": "ONE167a",
+    "status": "PASS_BUILD_AND_VERSION_MENU_ONLY",
+    "accepted_utc": "2026-12-12T16:25:02.102140+00:00",
+    "upstream_release": "Mindustry v8 Build 160.8",
+    "upstream_commit": "19a0f40d44514f4802a8b79770456e7e32e34da0",
+    "arc_commit": "7445105cd2683daf5b9ac7033ebb07265d3e814d",
+    "manifest_sha256": "b03aa918eb465fa89df8861717ba849c17299c2af5ff650a944dfb80892f27db",
+    "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+    "source_files": 2021,
+    "changed_paths": 17,
+    "selected_packages": [
+      "version_release167",
+      "patch_object_fields167",
+      "consume_liquid_base167",
+      "patch_turret_coolant167",
+      "dns_srv167",
+      "java_name_regex167"
+    ],
+    "checks": {
+      "workspace_check_exit0": true,
+      "desktop_build_exit0": true,
+      "server_build_exit0": true,
+      "all_builds_same_2021_file_source_hashes": true,
+      "root_source_drift": true,
+      "version_projection_matches_release": true,
+      "hidden_desktop_launch_exit0": true,
+      "menu_screenshot_visually_shows_expected_version": true,
+      "isolated_profile": true,
+      "full_gameplay_acceptance": false
+    },
+    "observed_menu_text": "release build 160.8 (Rust port)",
+    "version_fields": {
+      "kind": "official",
+      "modifier": "release",
+      "number": 8,
+      "build": 160,
+      "revision": 8,
+      "distribution_label": "Rust port"
+    },
+    "wire_build": 160,
+    "artifacts": {
+      "desktop": {
+        "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin167\\mindustry-desktop.exe",
+        "sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342"
+      },
+      "server": {
+        "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin167\\mindustry-server.exe",
+        "sha256": "bb00480dee34880cee9eb030bb18177b062b78a78937413d28228759274d835c"
+      },
+      "menu_capture": "target/verification/wave154/version_acceptance167/runtime/menu.png"
+    },
+    "compile_repair": {
+      "file": "crates/mindustry/src/modding/declared_assets.rs",
+      "before_sha256": "0158b098ec583c32748105d6303578437421b4f2bb3a10002dea36748796f4b0",
+      "after_sha256": "d5c9615bc52b4c33efec695b579cc538777238088e5672f29eb594f4ec84acb6",
+      "workspace_check_errors_before_repair": 13,
+      "rebuild_after_repair": {
+        "workspace_check": 0,
+        "desktop": 0,
+        "server": 0
+      }
+    },
+    "evidence_sha256": {
+      "receipt167.json": "47fdc7fea3333476bccab1674d22752b5642ec0f507b0e4312ba7312cdf999e2",
+      "manifest167.json": "b03aa918eb465fa89df8861717ba849c17299c2af5ff650a944dfb80892f27db",
+      "ONE167a-final.json": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+      "ONE167a-freeze.json": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+      "compile-fixes167.patch": "5447e659cd92d39d54cde6cad1558c75f8e947f86bbc38323af6935aa28494e2",
+      "compile-repair167.json": "ba7b6e8eb86831fd72e743cd8dae57f3e624c00ad5b6280a74bdeb98e54cee87",
+      "workspace_check.json": "ffa44fddf2f5190f124c2686f8e057841d5f60c2d6a7d1f63c8a9f95efc8688e",
+      "desktop_build.json": "578b057131893af2dcc4348684cb10e1405ec59dd2918bc71dbff2d2e0021393",
+      "server_build.json": "ef60843fa5dcc1566deeb22982a09dddbba035a30d10ce66657cd0f1def8cce5",
+      "version_projection.json": "057ee4f23ed30981d0a7ae217774ca0c51706ce7de8315f013eb2e9f7e4d1c37",
+      "desktop_executable": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342",
+      "server_executable": "bb00480dee34880cee9eb030bb18177b062b78a78937413d28228759274d835c",
+      "menu_capture.png": "f11b8d7e8c0bc2820e63d7d4e8e80fecfc577e079e2551c7c845900e37e665a0",
+      "runtime_run.json": "5d2db3cf8b737924f4da374d732f8d57a3cf5bfb3c2f3bb38adb7dfad42e98bb",
+      "runtime_manifest.json": "19fc48e0f4430fdc8dceeefe1d8f2d0e1b77f2f567563b15132217106d5b3ec1",
+      "runtime_stderr.log": "2d05174b219e984be66b6605e1ed631c3c34eb57d7c01284f2ac62346a49797c",
+      "runtime_stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "scope_limits": [
+      "Version was visually verified on the actual ONE167a desktop menu.",
+      "Coolant and dynamic BulletType paths are compile-verified; no runtime content-patch round trip was run.",
+      "DNS and Java regex changes were compiled; no live network/server compatibility session was run.",
+      "No full gameplay, campaign, multiplayer, mod matrix or server-hosting parity is claimed.",
+      "Not installed or published."
+    ]
+  },
+  "bundled_launch_acceptance": {
+    "snapshot": "ONE167a",
+    "status": "PASS_SCOPED_BUNDLED_LAUNCH",
+    "accepted_utc": "2026-12-12T16:37:54.217759+00:00",
+    "desktop_sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342",
+    "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+    "bundle_sha256": "54bffaec3f0da995859e033e69a513d339a8bcfffdae7f85904a419759baa25c",
+    "extracted_game_sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342",
+    "frames": 38,
+    "launch_count": 1,
+    "exit_code": 0,
+    "assets_override": false,
+    "canonical_profile_access": false,
+    "evidence": {
+      "input.events": "2e6778afb4c286404ee3377991582b2b72b24a612f34694074a2f714befc3e12",
+      "menu.png": "b7ea326ebb6774c91071d20d92479058bd1f1a2e5cad579ba7cc09d0f5856942",
+      "stderr.log": "31eaff9e8b71677b0b09289df29478e161c7f04a2af3960cf468a46c350216f1",
+      "stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "run.json": "c9fb170b9f1916509b3ea9af681446368819247a726d1bc7bc458d2e292e539a"
+    },
+    "root_visual_observation": "首次解压后进入 1350×1050 中文主菜单，六项文字、图标及 release build 160.8 (Rust port) 正常显示。"
   },
   "verified": [
-    "在 1350×1050 的英文战役界面打开 Ground Zero 统计，返回后再次打开。说明、时间、尝试次数和波次逐行显示，受袭提示以红色三角感叹号开头。",
-    "两次打开时，铜、铅、废料、水的图标顺序和位置一致，原存档未变。",
-    "桌面版和服务端均编译通过。内置资源版在隔离目录首次解压后进入中文主菜单，显示版本号 160。"
+    "桌面版和内置资源版在独立目录启动，英文及中文主菜单均显示 160.8。内置资源版首次解压出的程序与桌面版一致。",
+    "Rust 客户端通过加入游戏进入本机官方 v160.8 服务端的 Maze 地图。取出 30 铜后，核心库存从 200 降至 170，归还后恢复为 200。",
+    "同一进程内，建造塔图鉴从每秒 6 单位水变成每秒 12 单位水和 18 单位冷冻液。退出补丁地图后，图鉴恢复为每秒 6 单位水。"
   ],
   "scope_limits": [
-    "这次区块统计验收使用一份英文存档和一种窗口尺寸。其他语言的统计页、滚动和窗口缩放仍待验证。",
-    "自定义选图、蓝图管理与发射、研究和存档列表、编辑器、放置预览、逻辑剪贴板、地形属性、联机和服务端轮换仍待实机验收。完整玩法和界面仍在移植中。"
+    "库存数字来自客户端画面和记录，官方服务端确认了在线人数和地图。本次未覆盖公网、多客户端、Rust 服务端托管、域名解析和名称规则。",
+    "冷却液用量核对了图鉴。实际扣液、动态子弹类型、更多模组组合与完整战役仍待验证。"
   ],
   "root_visual_approval": true,
-  "root_visual_approval_scope": "已核对英文 Ground Zero 区块统计首次打开与重新打开时的完整排版、资源图标与受袭警告，以及内置资源版首次解压后的中文主菜单。",
+  "root_visual_approval_scope": "中英文菜单、Maze 核心取还铜、建造塔冷却液声明以及加载和退出补丁地图后的图鉴。",
   "vendor_license_review": {
     "record": "target/verification/delivery126c/license-review/review.json",
     "sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933",
     "unchanged_vendor_source": true
   },
   "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
-  "updated_utc": "2026-12-12T13:47:02.956032+00:00",
+  "updated_utc": "2026-12-12T17:32:16.137818+00:00",
   "release_zh": {
-    "subject": "修复区块统计文字重叠、警告图标和选图错位，改进发射蓝图、蓝图管理与联机列表",
-    "version_scope": "与上次公开版 ONE163a 相比，ONE166a 共变更 35 个源码文件。本次一并发布内部快照 ONE164a、ONE165a 的改动。本轮编译直接基于 ONE165a，相对该快照变更 7 个源码文件。",
+    "subject": "将版本修正为 160.8，补齐模组和地图补丁读取，改进服务器列表与名称规则",
+    "version_scope": "ONE167a 基于上次公开版 ONE166a，新增 1 个源码文件，修改 16 个源码文件。",
     "changes": [
-      "区块统计按说明实际换行后的高度排列时间和尝试次数，修复 Ground Zero 等区块的文字重叠。已存档区块还会显示当地已发现的资源图标。滚动范围随窗口大小和内容高度调整。",
-      "区块统计页的受袭提示将 `:warning:` 转换为红色警告图标。换行和滚动范围都按转换后的图标和文字计算。",
-      "桌面端自定义游戏的地图列表、筛选窗口和启动窗口使用当前鼠标位置。筛选后结果变少或窗口大小改变时，列表会调整滚动范围。鼠标移到搜索栏或弹窗上时，后方的地图卡片不再高亮。",
-      "发射前先保存当前区块，再按起点最新的核心确定可选蓝图。发射窗口按实际选项数量居中排列蓝图，只有一张时也会居中。材料表按数字宽度分列，过宽时可横向拖动，行数较多时可上下滚动。",
-      "在局内新建或覆盖蓝图后，关闭详情直接回到游戏。从详情页改名后，即使排序改变，仍会回到同一张蓝图。重新打开蓝图库会清空搜索词并保留已选标签。管理标签时，只有点击数量才会切换到单个标签，点击名称或空白不会清除多选。",
-      "科技树的材料列表和节点提示使用同一次刷新取得的库存，投入材料后一起更新。长列表可以用滚轮翻看，点击材料行不会选中背后的研究节点。",
-      "删除存档或改名使搜索结果变少时，读取和保存窗口按剩余卡片调整滚动范围。卡片和点击区域一起移动，仍在有效范围内的位置保持不变。",
-      "从“全局变量”返回时，处理器变量列表保留原来的滚动位置。逻辑编辑器只在“编辑”菜单显示时检查剪贴板。连续读取失败时只提示一次，保留当前程序，关闭提示后可以继续编辑。",
-      "在地图编辑器中从文件或剪贴板导入补丁失败时，可以展开“详情”查看并复制错误原因。解析错误会标出行号和列号，替换补丁后重载失败则恢复原补丁。",
-      "桌面端放置导管桥时，预览用四向虚线标出连接范围。普通导管桥为 4 格，相织布导管桥为 12 格。与可自动连接的上一端相隔超过一格时，还会显示连接轮廓和方向箭头。",
-      "地图和模组可以定义新的地形属性。方块、天气和星球环境按名称共用同一属性。地图补丁可以单独修改已登记属性的数值，卸载地图时恢复原值，并移除该地图新登记的属性。",
-      "在社区服务器卡片上点击“＋”只保存地址和端口，不立即连接。收藏后当前行不跳动，刷新时再按收藏和排序设置排列。编辑、删除或移动已保存的服务器后，迟到的查询结果不会写到其他条目。",
-      "独立服务端不再把模组战役地图当作内置地图自动轮换。用 nextmap 指定的地图在下一局生效一次，关闭随机轮换时也能使用。"
+      "主菜单显示 release build 160.8 (Rust port)。游戏版本保留 build=160，修订号改为 revision=8。联机协议仍使用编号 160。",
+      "模组和地图补丁支持读取动态 BulletType 定义及冷却液配置。修改已有配置或替换整个对象时，补丁会记录原值，供卸载时恢复。",
+      "修正桌面服务器列表读取 DNS SRV 应答时对压缩域名和记录长度的处理。直接连接的流程保持不变。",
+      "服务端的 name-ban 规则支持更多 Java 正则写法，修正含中文等 Unicode 字符的名称匹配。添加不支持的表达式时会报告错误。"
     ],
     "impact": [
-      "查看区块统计时，可以读完多行说明，再看时间、尝试次数和已发现的资源。资源图标反映当地有哪些资源，不代表基地库存。",
-      "升级核心后立即向允许选择蓝图的区块发射，无需先手动保存。蓝图改名后继续加标签或导出，操作的仍是刚才那张蓝图。",
-      "地图作者可以复制补丁报错中的行号和列号来定位问题，也可以给地面和生产建筑指定同一个自定义属性。未设置该属性的旧地面按 0 计算。",
-      "想先收藏社区分组或保存服务器地址时，不用中断当前浏览。取消地址编辑不会改动已保存的服务器记录。",
-      "在自定义游戏中更改排序、按 Esc 关闭筛选窗口后，可以原地点击光标下的地图，无需先移动鼠标。"
+      "玩家可以在主菜单确认修订号。模组最低版本检查会将 160.8 和 160 区分开来。",
+      "地图和模组作者可以在内容定义中使用新增的对象字段。",
+      "服务器管理员需要留意旧名称规则。当前只支持部分 Java 正则语法，含有环视或反向引用等不支持语法的已保存规则可能导致配置加载失败。"
+    ],
+    "build_repair": [
+      "首次工作区检查报告 13 个错误。在 crates/mindustry/src/modding/declared_assets.rs 中补上 DeclaredReadAssets 缺少的 bullets 字段后，工作区检查、桌面版和服务端构建均通过，三阶段使用同一份含 2,021 个文件的源码快照。"
     ],
     "verified": [
-      "在 1350×1050 的英文战役界面打开 Ground Zero 统计，返回后再次打开。说明、时间、尝试次数和波次逐行显示，受袭提示以红色三角感叹号开头。",
-      "两次打开时，铜、铅、废料、水的图标顺序和位置一致，原存档未变。",
-      "桌面版和服务端均编译通过。内置资源版在隔离目录首次解压后进入中文主菜单，显示版本号 160。"
+      "桌面版和内置资源版在独立目录启动，英文及中文主菜单均显示 160.8。内置资源版首次解压出的程序与桌面版一致。",
+      "Rust 客户端通过加入游戏进入本机官方 v160.8 服务端的 Maze 地图。取出 30 铜后，核心库存从 200 降至 170，归还后恢复为 200。",
+      "同一进程内，建造塔图鉴从每秒 6 单位水变成每秒 12 单位水和 18 单位冷冻液。退出补丁地图后，图鉴恢复为每秒 6 单位水。"
     ],
     "scope_limits": [
-      "这次区块统计验收使用一份英文存档和一种窗口尺寸。其他语言的统计页、滚动和窗口缩放仍待验证。",
-      "自定义选图、蓝图管理与发射、研究和存档列表、编辑器、放置预览、逻辑剪贴板、地形属性、联机和服务端轮换仍待实机验收。完整玩法和界面仍在移植中。"
+      "库存数字来自客户端画面和记录，官方服务端确认了在线人数和地图。本次未覆盖公网、多客户端、Rust 服务端托管、域名解析和名称规则。",
+      "冷却液用量核对了图鉴。实际扣液、动态子弹类型、更多模组组合与完整战役仍待验证。"
     ]
   }
 }

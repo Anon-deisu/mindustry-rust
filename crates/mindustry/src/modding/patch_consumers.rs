@@ -169,6 +169,71 @@ pub(crate) fn read_declared_with_assets(
     read_declared_using(block, value, registry, assets, None)
 }
 
+/// ContentParser.classParsers[ConsumeLiquidBase] for mod block declarations
+/// and DataPatcher. Both resolve liquids through the active content registry.
+pub(super) fn read_liquid_base(
+    value: &Jval,
+    registry: &ContentRegistry,
+    assets: &mut DeclaredReadAssets<'_>,
+    warnings: &mut Vec<String>,
+) -> Result<ConsumerRef, String> {
+    const ABSTRACT: &str = "Cannot instantiate abstract class ConsumeLiquidBase";
+    let Jval::Object(entries) = value else {
+        return Err("ConsumeLiquidBase constructor requires an object with a concrete type".into());
+    };
+    // JsonValue.getString/remove use the first case-insensitive key. ClassMap
+    // accepts lower-initial short names; DataPatcher disables Class.forName.
+    let type_index = entries.iter().position(|(key, _)| key.eq_ignore_ascii_case("type"))
+        .ok_or(ABSTRACT)?;
+    let raw = match &entries[type_index].1 {
+        Jval::Null | Jval::Array(_) | Jval::Object(_) => return Err(ABSTRACT.into()),
+        value => string(value)?,
+    };
+    let mut class = raw.clone();
+    if let Some(initial) = class.get_mut(..1) {
+        initial.make_ascii_uppercase();
+    }
+    let mut consumer = match class.as_str() {
+        "ConsumeLiquid" => Consumer::Liquid(ConsumeLiquid::serialization()),
+        // ConsumeLiquidFilter() inherits amount = 0 and initializes filter = l -> false.
+        "ConsumeLiquidFilter" => Consumer::LiquidFilter(ConsumeLiquidFilter::new(|_| false, 0.0)),
+        "ConsumeLiquidFlammable" => Consumer::LiquidFlammable(ConsumeLiquidFlammable::default()),
+        "ConsumeCoolant" => Consumer::Coolant(ConsumeCoolant::default()),
+        "" | "ConsumeLiquidBase" => return Err(ABSTRACT.into()),
+        _ if super::block_class_map::CLASSES.iter().any(|(simple, _)| *simple == class) => {
+            return Err(format!("Class '{class}' is not a ConsumeLiquidBase"));
+        }
+        _ => {
+            warnings.push(format!("No type '{raw}' found, defaulting to type 'ConsumeLiquidBase'"));
+            return Err(format!("{ABSTRACT} (unknown type '{raw}')"));
+        }
+    };
+
+    let research = entries.iter().position(|(key, _)| key.eq_ignore_ascii_case("research"));
+    for (index, (name, value)) in entries.iter().enumerate() {
+        if index == type_index || Some(index) == research {
+            continue;
+        }
+        // These are real function fields. The restricted parser cannot
+        // construct a Floatf or Boolf implementation from patch data.
+        if name == "multiplier" || (name == "filter" && !matches!(&consumer, Consumer::Liquid(_))) {
+            return Err(format!("Cannot construct function field '{name}' on {class}"));
+        }
+        let field = match consumer.field(&name.replace(' ', "_")) {
+            Ok(field) => field,
+            Err(_) => {
+                warnings.push(format!("Unknown field '{name}' for class '{class}'"));
+                continue;
+            }
+        };
+        assets.assign(field, value, registry, warnings)?;
+    }
+    if matches!(&consumer, Consumer::Liquid(liquid) if liquid.liquid.is_none()) {
+        return Err("'liquid' in ConsumeLiquid is missing!".into());
+    }
+    Ok(ConsumerRef::new(consumer))
+}
+
 /// Both entry points execute the same constructor and source-order mutations.
 /// The declaration reader adds real assets; the original scalar entry point
 /// retains its existing Field.assign semantics.
