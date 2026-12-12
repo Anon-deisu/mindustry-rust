@@ -1,0 +1,283 @@
+{
+  "status": "FROZEN",
+  "prior_manifest_sha256": "bd7d3051660c242b45e36c7db248950505dcaa7aed18a42493eee7ba1a12207c",
+  "selected": [
+    {
+      "package": "unit_icons160",
+      "manifest_sha256": "529b2f547948772d4e9977ab43cd7dce6ac36e6569464707f20e586675e4ed54",
+      "patch_sha256": "8c77be195e7b62cf39285e2e7c19684c61fc4b21362c587f05de208cdf3c5578",
+      "paths": [
+        "crates/desktop/src/renderer.rs",
+        "crates/desktop/src/mod_atlas.rs",
+        "crates/mindustry/src/graphics/unit_icons.rs"
+      ]
+    },
+    {
+      "package": "planet_generator160",
+      "manifest_sha256": "73381fd416532a133f6c7ce440364faf56695d5d07375f5bfe7e8110622385c8",
+      "patch_sha256": "d2fb99027c25bd452febc6adb22f99f4cb21c90904bdd698ea75cd2f3421bd02",
+      "paths": [
+        "crates/mindustry/src/content/planets.rs",
+        "crates/mindustry/src/maps/generators/basic_generator.rs",
+        "crates/mindustry/src/maps/generators/world_generator.rs",
+        "crates/mindustry/src/maps/planet/asteroid_generator.rs",
+        "crates/mindustry/src/modding/planet_content.rs",
+        "crates/mindustry/src/type_/planet.rs"
+      ]
+    },
+    {
+      "package": "server_assets160",
+      "manifest_sha256": "85165f7a3ff4feafe948ada49dcbdf6ebdf6c565c1b4b6979754c9de228db3df",
+      "patch_sha256": "354f0514f142d86ac9486e1dd9e11fe1a971010949b3845cf19bb66e63623249",
+      "paths": [
+        "crates/server/src/server_launcher.rs"
+      ]
+    },
+    {
+      "package": "text_area160",
+      "manifest_sha256": "aabb5c9364cdc24de31cc4c4a478e84bbd4d84166af97771193f2abe2b7e0ba5",
+      "patch_sha256": "c9d3c72fd74fd1cae0d461a0de287cf92d8ba9740fa58ae5c0004e70ee3fc866",
+      "paths": [
+        "crates/mindustry/src/arc/scene/ui/text_field.rs"
+      ]
+    },
+    {
+      "package": "weather_status160",
+      "manifest_sha256": "ad3799176903c9b4d0fc0a57914a9c564e1e7fd604f01006c5e63176e357d3a3",
+      "patch_sha256": "be24b1fc7bff1e7b5bea82beeb2174b04bdb51c1250b38bdbe9ecd7919c6316b",
+      "paths": [
+        "crates/mindustry/src/modding/content_parser/weather_content.rs",
+        "crates/mindustry/src/modding/content_parser.rs",
+        "crates/mindustry/src/modding/mods.rs"
+      ]
+    },
+    {
+      "package": "unit_recipes160",
+      "manifest_sha256": "247836dee07247b2c79554bd85149e0715b4455d0a97f5c3bcfac20b2e3b30e0",
+      "patch_sha256": "da7f0731307ebabbd83dddc3279d9ddbb65b7c90945db98435a2eced53d6236b",
+      "paths": [
+        "crates/desktop/src/lib.rs",
+        "crates/mindustry/src/modding/content_parser/unit_content.rs",
+        "crates/mindustry/src/modding/content_parser.rs",
+        "crates/mindustry/src/modding/mods.rs",
+        "crates/server/src/runtime.rs"
+      ]
+    }
+  ],
+  "audit": [
+    {
+      "package": "unit_icons160",
+      "path": "crates/desktop/src/renderer.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "unit_icons160",
+      "path": "crates/desktop/src/mod_atlas.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "unit_icons160",
+      "path": "crates/mindustry/src/graphics/unit_icons.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_generator160",
+      "path": "crates/mindustry/src/content/planets.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_generator160",
+      "path": "crates/mindustry/src/maps/generators/basic_generator.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_generator160",
+      "path": "crates/mindustry/src/maps/generators/world_generator.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_generator160",
+      "path": "crates/mindustry/src/maps/planet/asteroid_generator.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_generator160",
+      "path": "crates/mindustry/src/modding/planet_content.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "planet_generator160",
+      "path": "crates/mindustry/src/type_/planet.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "server_assets160",
+      "path": "crates/server/src/server_launcher.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "text_area160",
+      "path": "crates/mindustry/src/arc/scene/ui/text_field.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "weather_status160",
+      "path": "crates/mindustry/src/modding/content_parser/weather_content.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "unit_recipes160",
+      "path": "crates/desktop/src/lib.rs",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              560,
+              559
+            ],
+            "current_lines": [
+              560,
+              559
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "7db13f50dfb21de17ea354154e5e4275ebca8ec1ea738c6eb733c47a88711620"
+          },
+          {
+            "base_lines": [
+              568,
+              568
+            ],
+            "current_lines": [
+              568,
+              568
+            ],
+            "old_sha256_lf": "1cc3ba09fafa967f56214e5bd31074b204c6264134418ddcda57ed4275ede22c",
+            "new_sha256_lf": "aa0dda92ac999d655a4320ca5a8753e35612e4095c1a6a035fb21c8f03b8da30"
+          },
+          {
+            "base_lines": [
+              678,
+              678
+            ],
+            "current_lines": [
+              678,
+              678
+            ],
+            "old_sha256_lf": "d7d301249fed6264a6f6251a92637b05793dc75f3ac7c77c9ab967da9895896f",
+            "new_sha256_lf": "035380e3e73b1332a3a91ca40e8cffe6a04a5c2baf54c73fce73b663f450c040"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "package": "unit_recipes160",
+      "path": "crates/mindustry/src/modding/content_parser/unit_content.rs",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "unit_recipes160",
+      "path": "crates/server/src/runtime.rs",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              228,
+              227
+            ],
+            "current_lines": [
+              228,
+              227
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "7db13f50dfb21de17ea354154e5e4275ebca8ec1ea738c6eb733c47a88711620"
+          },
+          {
+            "base_lines": [
+              239,
+              238
+            ],
+            "current_lines": [
+              239,
+              238
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "f7187bd302da12c89cd8143098d69b6e287891e171084138793d0f9a68796f79"
+          },
+          {
+            "base_lines": [
+              322,
+              322
+            ],
+            "current_lines": [
+              322,
+              322
+            ],
+            "old_sha256_lf": "d7d301249fed6264a6f6251a92637b05793dc75f3ac7c77c9ab967da9895896f",
+            "new_sha256_lf": "035380e3e73b1332a3a91ca40e8cffe6a04a5c2baf54c73fce73b663f450c040"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "package": "weather_status160 + unit_recipes160",
+      "path": "crates/mindustry/src/modding/content_parser.rs",
+      "proof": "preserve Unit read_mod_fields, expose Weather module, remove only internal Weather parameter and arm",
+      "merged_sha256": "a80165cae2b5fe4ee61bd74e0cb30d234ad4d743eeb9d3e0f7f108e81755a159"
+    },
+    {
+      "package": "weather_status160 + unit_recipes160",
+      "path": "crates/mindustry/src/modding/mods.rs",
+      "proof": "retain both host owners, dispatch Weather with StatusContext and forward Waves and changed_factories to deferred Unit reader",
+      "merged_sha256": "689d7b7763c79fa2ad0f48e235d3fa9d245345fc7b91386b7be74d644bd6ea0d"
+    }
+  ],
+  "changed_paths": [
+    "crates/desktop/src/lib.rs",
+    "crates/desktop/src/mod_atlas.rs",
+    "crates/desktop/src/renderer.rs",
+    "crates/mindustry/src/arc/scene/ui/text_field.rs",
+    "crates/mindustry/src/content/planets.rs",
+    "crates/mindustry/src/graphics/unit_icons.rs",
+    "crates/mindustry/src/maps/generators/basic_generator.rs",
+    "crates/mindustry/src/maps/generators/world_generator.rs",
+    "crates/mindustry/src/maps/planet/asteroid_generator.rs",
+    "crates/mindustry/src/modding/content_parser.rs",
+    "crates/mindustry/src/modding/mods.rs",
+    "crates/mindustry/src/modding/planet_content.rs",
+    "crates/mindustry/src/modding/content_parser/unit_content.rs",
+    "crates/mindustry/src/modding/content_parser/weather_content.rs",
+    "crates/mindustry/src/type_/planet.rs",
+    "crates/server/src/runtime.rs",
+    "crates/server/src/server_launcher.rs"
+  ]
+}

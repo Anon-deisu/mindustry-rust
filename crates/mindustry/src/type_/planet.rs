@@ -11,6 +11,7 @@ use crate::{
     ctype::{ContentRef, ContentType, ContentValue, UnlockableContent},
     game::{CampaignRules, CampaignStats, GameState, Rules},
     graphics::g3d::planet_grid::PlanetGrid,
+    maps::planet::asteroid_generator::{AsteroidGenerator, AsteroidGeneratorRef},
     world::{BlockStore, blocks::Attributes, meta::env},
 };
 use std::{
@@ -20,20 +21,19 @@ use std::{
     sync::Arc,
 };
 
-/// Source generator factory identity; the map generator owner executes its concrete algorithm.
+/// The asteroid declaration and campaign runtime share one configured generator.
 #[derive(Clone, Debug)]
 pub enum PlanetGeneratorKind {
     Serpulo,
     Erekir,
     Tantros,
-    Asteroid {
-        min: i32,
-        max: i32,
-        carbon_chance: f32,
-        ice_chance: f32,
-        beryl_chance: f32,
-        ferric_chance: f32,
-    },
+    Asteroid(AsteroidGeneratorRef),
+}
+
+impl PlanetGeneratorKind {
+    pub fn asteroid(generator: AsteroidGenerator) -> Self {
+        Self::Asteroid(std::rc::Rc::new(std::cell::RefCell::new(generator)))
+    }
 }
 
 /// ContentParser's recursive GenericMesh factories, consumed by PlanetMeshJob.
@@ -356,7 +356,7 @@ impl Planet {
             PlanetGeneratorKind::Serpulo => 3200.0,
             PlanetGeneratorKind::Erekir => 2000.0 * 1.07 * 6.0 / 5.0,
             PlanetGeneratorKind::Tantros => 2000.0,
-            PlanetGeneratorKind::Asteroid { .. } => return 500,
+            PlanetGeneratorKind::Asteroid(_) => return AsteroidGenerator::SECTOR_SIZE,
         };
         let size = (sector.rect.radius * scale) as i32;
         if size % 2 == 0 { size } else { size + 1 }

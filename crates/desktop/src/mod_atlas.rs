@@ -622,6 +622,53 @@ impl Renderer {
                 }
             }
         }
+        // ContentType order places Unit after Item, Block, Liquid and Status.
+        // UnitType.createIcons reads the actual packed mod/base pixels here,
+        // before MultiPacker publishes and disposes these pages.
+        let mod_unit_membership = units.unit_types.snapshot_membership();
+        for reference in mod_unit_membership.values() {
+            let unit = units.unit_types.resolve_mut(reference);
+            let Some(ModOrigin::Mod { name, .. }) = unit.minfo.origin.clone() else {
+                continue;
+            };
+            let pregenerated = enabled
+                .iter()
+                .find(|loaded| loaded.name == name)
+                .unwrap()
+                .meta
+                .pregenerated;
+            let shadow = Shadow { packers: &*packers, atlas: self };
+            unit.load_icon(&shadow);
+            unit.load_regions(&shadow, linear);
+            if unit.generate_icons && !pregenerated {
+                let parts = mindustry::graphics::unit_icons::IconParts::from_unit(unit);
+                let sources = std::cell::RefCell::new(ModIconPacker {
+                    packers: &mut *packers,
+                    atlas: self,
+                });
+                let icons = mindustry::graphics::unit_icons::create_icons(
+                    unit,
+                    |region| sources.borrow_mut().pixels(region).unwrap(),
+                    |region| sources.borrow().has_region(region),
+                    &parts,
+                    linear,
+                    Some(&name),
+                    outlined,
+                );
+                drop(sources);
+                let ui_icon = unit.unlockable.ui_icon_name();
+                let full_icon = format!("unit-{}-full", unit.name);
+                for (region, image) in icons {
+                    if (region == ui_icon || region == full_icon)
+                        && packers.iter().any(|packer| packer.has(&region))
+                    {
+                        continue;
+                    }
+                    let page = if region == ui_icon { IconPage::Ui } else { IconPage::Main };
+                    packers[page.index()].pack(region, image).map_err(io::Error::other)?;
+                }
+            }
+        }
         world.team_entries.for_each_active_mut(|entry| {
             if matches!(&entry.minfo.origin, Some(ModOrigin::Mod { .. })) {
                 entry.load_icon(&Shadow { packers: &*packers, atlas: self });

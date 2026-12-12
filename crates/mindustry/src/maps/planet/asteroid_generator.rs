@@ -1,24 +1,47 @@
 // Source: core/src/mindustry/maps/planet/AsteroidGenerator.java
 // Source: core/src/mindustry/maps/generators/BlankPlanetGenerator.java
 use crate::{
-    ContentId,
     arc::{
         math::{Mathf, Rand, Vec3, geom::Geometry},
         util::noise::{Ridged, Simplex},
     },
-    content::{Blocks, ContentRegistry},
+    content::{Blocks, ContentRegistry, Loadouts},
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, UnitCombatAccess},
-    game::Waves,
+    game::{SchematicHandle, Waves},
     graphics::g3d::PlanetParams,
     maps::generators::{BasicGenerator, PlanetGenerator},
     type_::{Sector, SectorId},
     world::WorldParams,
 };
-use std::io;
+use std::{cell::RefCell, io, rc::Rc};
 
+pub type AsteroidGeneratorRef = Rc<RefCell<AsteroidGenerator>>;
+
+/// Resolve the chosen Loadouts field against the campaign's original schematics.
+#[derive(Clone, Copy, Debug)]
+pub enum AsteroidLoadout {
+    Shard,
+    Foundation,
+    Nucleus,
+    Bastion,
+}
+
+impl AsteroidLoadout {
+    pub fn resolve(self, loadouts: &Loadouts) -> SchematicHandle {
+        Rc::clone(match self {
+            Self::Shard => &loadouts.basic_shard,
+            Self::Foundation => &loadouts.basic_foundation,
+            Self::Nucleus => &loadouts.basic_nucleus,
+            Self::Bastion => &loadouts.basic_bastion,
+        })
+    }
+}
+
+#[derive(Debug)]
 pub struct AsteroidGenerator {
     pub base: PlanetGenerator,
+    pub default_loadout: AsteroidLoadout,
     pub min: i32,
     pub max: i32,
     pub octaves: i32,
@@ -32,6 +55,7 @@ pub struct AsteroidGenerator {
     pub fmag: f32,
     pub fscl: f32,
     pub fper: f32,
+    /// Stored by the parser. Stone is selected after the four chance checks.
     pub stone_chance: f32,
     pub ice_chance: f32,
     pub carbon_chance: f32,
@@ -52,6 +76,7 @@ impl Default for AsteroidGenerator {
     fn default() -> Self {
         Self {
             base: PlanetGenerator::new(0),
+            default_loadout: AsteroidLoadout::Nucleus,
             min: 20,
             max: 30,
             octaves: 2,
@@ -83,13 +108,14 @@ impl Default for AsteroidGenerator {
 
 impl AsteroidGenerator {
     pub const DEFAULT_LOADOUT: &'static str = "basicNucleus";
+    pub const SECTOR_SIZE: i32 = 500;
 
     pub fn new() -> Self {
         Self::default()
     }
 
     pub fn get_sector_size(&self, _sector: &Sector) -> i32 {
-        500
+        Self::SECTOR_SIZE
     }
 
     pub fn asteroid(
@@ -117,7 +143,7 @@ impl AsteroidGenerator {
         } else {
             Blocks::STONE
         };
-        let floor = world.block_ref(floor);
+        let floor = frame.services.registry.block_builtin_reference(floor);
         for x in ax - radius..=ax + radius {
             for y in ay - radius..=ay + radius {
                 if world.tiles.in_bounds(x, y)
@@ -166,18 +192,18 @@ impl AsteroidGenerator {
         );
         world.tiles.fill();
 
-        self.seed = frame
-            .state
-            .rules.borrow()
-            .sector
+        let planet = frame.state.rules.borrow().sector
             .expect("Asteroid generation requires a campaign sector")
-            .planet as i32;
+            .planet;
+        self.seed = frame.services.planets[planet as usize].id() as i32;
         self.rand = Some(Rand::new(self.seed as i64));
         let (width, height) = (world.width(), world.height());
         let (sx, sy) = (width / 2, height / 2);
+        let background = registry.block_builtin_reference(Blocks::EMPTY);
+        let stone = registry.block_builtin_reference(Blocks::STONE);
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
-            world.set_floor(tile.x as i32, tile.y as i32, Blocks::EMPTY, access, combat, frame)?;
+            world.set_floor_ref(tile.x as i32, tile.y as i32, background.clone(), access, combat, frame)?;
         }
         let radius = self.rand.as_mut().unwrap().random_int(30, 50);
         self.asteroid(world, access, combat, frame, sx, sy, radius)?;
@@ -213,8 +239,8 @@ impl AsteroidGenerator {
             access,
             frame,
             &mut self.base.rand,
-            |world, _, x, y, tile| {
-                if tile.floor != world.block_ref(Blocks::EMPTY)
+            |_, _, x, y, tile| {
+                if tile.floor != background
                     && Ridged::noise2d(
                         seed,
                         x as f64,
@@ -225,7 +251,7 @@ impl AsteroidGenerator {
                     ) - Ridged::noise2d(seed, x as f64, y as f64, 1, 1.0, 5.0) / 2.7
                         > floor_magnitude
                 {
-                    tile.floor = world.block_ref(Blocks::STONE);
+                    tile.floor = stone.clone();
                 }
             },
         )?;
@@ -236,7 +262,7 @@ impl AsteroidGenerator {
             frame,
             &mut self.base.rand,
             |world, _, x, y, tile| {
-                if tile.floor == world.block_ref(Blocks::EMPTY)
+                if tile.floor == background
                     || Ridged::noise2d(
                         seed.wrapping_add(1),
                         x as f64,
@@ -266,7 +292,7 @@ impl AsteroidGenerator {
                     for dy in y - 6..=y + 6 {
                         if Mathf::within(dx as f32, dy as f32, x as f32, y as f32, 6.0 + 0.0001)
                             && world.tiles.in_bounds(dx, dy)
-                            && world.tiles.getn(dx, dy).floor == world.block_ref(Blocks::EMPTY)
+                            && world.tiles.getn(dx, dy).floor == background
                         {
                             return;
                         }
@@ -275,6 +301,9 @@ impl AsteroidGenerator {
                 tile.block = world.floor(&tile.floor).unwrap().wall.clone().unwrap();
             },
         )?;
+        let ferric_stone = registry.block_builtin_reference(Blocks::FERRIC_STONE);
+        let ferric_craters = registry.block_builtin_reference(Blocks::FERRIC_CRATERS);
+        let craters = registry.block_builtin_reference(Blocks::CRATERS);
         let random = self.rand.as_mut().unwrap();
         BasicGenerator::pass(
             world,
@@ -282,12 +311,12 @@ impl AsteroidGenerator {
             access,
             frame,
             &mut self.base.rand,
-            |world, _, _, _, tile| {
-                if tile.floor == world.block_ref(Blocks::FERRIC_STONE) && random.chance(0.02) {
-                    tile.floor = world.block_ref(Blocks::FERRIC_CRATERS);
+            |_, _, _, _, tile| {
+                if tile.floor == ferric_stone && random.chance(0.02) {
+                    tile.floor = ferric_craters.clone();
                 }
-                if tile.floor == world.block_ref(Blocks::STONE) && random.chance(0.02) {
-                    tile.floor = world.block_ref(Blocks::CRATERS);
+                if tile.floor == stone && random.chance(0.02) {
+                    tile.floor = craters.clone();
                 }
             },
         )?;
@@ -299,17 +328,16 @@ impl AsteroidGenerator {
         let noise = |x, y, octaves, falloff, scale, magnitude| {
             PlanetGenerator::noise(&rect, x, y, octaves, falloff, scale, magnitude)
         };
-        let ore_lead = world.block_ref(Blocks::ORE_LEAD);
-        let stone_wall = world.block_ref(Blocks::STONE_WALL);
-        let ore_copper = world.block_ref(Blocks::ORE_COPPER);
-        let ferric_stone = world.block_ref(Blocks::FERRIC_STONE);
-        let ore_thorium = world.block_ref(Blocks::ORE_THORIUM);
-        let beryllic_stone = world.block_ref(Blocks::BERYLLIC_STONE);
-        let carbon_stone = world.block_ref(Blocks::CARBON_STONE);
-        let carbon_wall = world.block_ref(Blocks::CARBON_WALL);
-        let graphitic_wall = world.block_ref(Blocks::GRAPHITIC_WALL);
-        let beryllic_stone_wall = world.block_ref(Blocks::BERYLLIC_STONE_WALL);
-        let wall_ore_beryllium = world.block_ref(Blocks::WALL_ORE_BERYLLIUM);
+        let ore_lead = registry.block_builtin_reference(Blocks::ORE_LEAD);
+        let stone_wall = registry.block_builtin_reference(Blocks::STONE_WALL);
+        let ore_copper = registry.block_builtin_reference(Blocks::ORE_COPPER);
+        let ore_thorium = registry.block_builtin_reference(Blocks::ORE_THORIUM);
+        let beryllic_stone = registry.block_builtin_reference(Blocks::BERYLLIC_STONE);
+        let carbon_stone = registry.block_builtin_reference(Blocks::CARBON_STONE);
+        let carbon_wall = registry.block_builtin_reference(Blocks::CARBON_WALL);
+        let graphitic_wall = registry.block_builtin_reference(Blocks::GRAPHITIC_WALL);
+        let beryllic_stone_wall = registry.block_builtin_reference(Blocks::BERYLLIC_STONE_WALL);
+        let wall_ore_beryllium = registry.block_builtin_reference(Blocks::WALL_ORE_BERYLLIUM);
         BasicGenerator::ore_around(
             world,
             access,
@@ -383,8 +411,8 @@ impl AsteroidGenerator {
             access,
             frame,
             &mut self.base.rand,
-            |world, _, x, y, tile| {
-                if tile.floor != world.block_ref(Blocks::STONE) {
+            |_, _, x, y, tile| {
+                if tile.floor != stone {
                     return;
                 }
                 let i = 4;
@@ -400,17 +428,17 @@ impl AsteroidGenerator {
                 .abs()
                     > 0.26 * 1.0
                 {
-                    tile.overlay = world.block_ref(Blocks::ORE_TITANIUM);
+                    tile.overlay = registry.block_builtin_reference(Blocks::ORE_TITANIUM);
                 }
             },
         )?;
         let spawn_side = self.rand.as_mut().unwrap().random_int_max(3) as usize;
         let size_offset = width / 2 - 1;
         let edge = Geometry::D8_EDGE[spawn_side];
-        world.set_overlay(
+        world.set_overlay_ref(
             size_offset * edge.x + width / 2,
             size_offset * edge.y + height / 2,
-            Blocks::SPAWN,
+            registry.block_builtin_reference(Blocks::SPAWN),
             access,
             combat,
             frame,

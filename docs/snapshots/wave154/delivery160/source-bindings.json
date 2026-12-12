@@ -1,0 +1,61 @@
+{
+  "snapshot": "ONE160a",
+  "source_manifest_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
+  "compilation_records": {
+    "check": {
+      "path": "160-check-20261212T174326-evidence.json",
+      "sha256": "719d34c0d8e014ed0e10b92da34cca139140534cf207f673c5bdbd45cb57cbc0",
+      "exit_code": 0
+    },
+    "desktop": {
+      "path": "160-desktop-20261212T174401-evidence.json",
+      "sha256": "cbc86118b4dfc626c628c00f1bb7de0dae830dc55c8b6b79ac9432d517ef8b72",
+      "exit_code": 0
+    },
+    "server": {
+      "path": "160-server-20261212T174728-evidence.json",
+      "sha256": "60cab2cdc6cfaef942dfd95baa53862b77c3163e03b8d0093c47865c34aefdfe",
+      "exit_code": 0
+    }
+  },
+  "build_receipt_sha256": "7036570def30affd176c2ce83db5666955d8406cf48e48e8b3cedf1e735f6e5c",
+  "published_parent": "0edbdd5e02c1b3b10c1f80a51a13a2e853e128e6",
+  "published_parent_tree": "e8c8d67fd433197588ba7191c603b0819d2143ab",
+  "parent_manifest_sha256": "0b7b276cc11126bd440b8fdf309bf1c31282ce155206465d2749a1b405776574",
+  "parent_receipt_sha256": "66a6f06250f64c78c0b97b74bfb726a1b41e132d2b8885cafc0a1b83846ad458",
+  "source_diff_vs_published_parent": {
+    "added": [],
+    "modified": [
+      "crates/desktop/src/lib.rs",
+      "crates/desktop/src/mod_atlas.rs",
+      "crates/desktop/src/renderer.rs",
+      "crates/mindustry/src/arc/scene/ui/text_field.rs",
+      "crates/mindustry/src/content/planets.rs",
+      "crates/mindustry/src/graphics/unit_icons.rs",
+      "crates/mindustry/src/maps/generators/basic_generator.rs",
+      "crates/mindustry/src/maps/generators/world_generator.rs",
+      "crates/mindustry/src/maps/planet/asteroid_generator.rs",
+      "crates/mindustry/src/modding/content_parser.rs",
+      "crates/mindustry/src/modding/content_parser/unit_content.rs",
+      "crates/mindustry/src/modding/content_parser/weather_content.rs",
+      "crates/mindustry/src/modding/mods.rs",
+      "crates/mindustry/src/modding/planet_content.rs",
+      "crates/mindustry/src/type_/planet.rs",
+      "crates/server/src/runtime.rs",
+      "crates/server/src/server_launcher.rs"
+    ],
+    "removed": []
+  },
+  "unchanged_wrapper_source_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "asset_manifest_sha256": "fd7a64dddf157e5ee6586758bd74e14e839c8c0b7326ef2b06263813112e4a0d",
+  "license_and_notice_files": 43,
+  "game_rebuild": false,
+  "root_runtime_approval": "pending",
+  "install_authorized": false,
+  "publication_authorized": false
+}

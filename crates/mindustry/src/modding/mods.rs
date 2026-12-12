@@ -996,25 +996,27 @@ impl Mods {
         world: &mut crate::core::World,
         units: Option<&mut crate::entities::UnitWorld>,
         weather: &mut crate::entities::WeatherWorld,
+        waves: &mut crate::game::Waves,
         registry: &mut crate::content::ContentRegistry,
         effects: &mut crate::entities::effect::EffectSystem,
         sounds: &super::declared_sounds::DeclaredSounds,
         headless: bool,
     ) -> io::Result<ModLoadReport> {
-        self.load_content_with_bundle(world, units, weather, registry, None, effects, sounds, headless)
+        self.load_content_with_bundle(world, units, weather, waves, registry, None, effects, sounds, headless)
     }
     pub fn load_content_with_bundle(
         &mut self,
         world: &mut crate::core::World,
         mut units: Option<&mut crate::entities::UnitWorld>,
         weather: &mut crate::entities::WeatherWorld,
+        waves: &mut crate::game::Waves,
         registry: &mut crate::content::ContentRegistry,
         bundle: Option<&mut crate::ui::Bundle>,
         effects: &mut crate::entities::effect::EffectSystem,
         sounds: &super::declared_sounds::DeclaredSounds,
         headless: bool,
     ) -> io::Result<ModLoadReport> {
-        let mut report = self.prepare_content_with_bundle(world, units.as_deref_mut(), weather, registry, bundle, effects, sounds, headless)?;
+        let mut report = self.prepare_content_with_bundle(world, units.as_deref_mut(), weather, waves, registry, bundle, effects, sounds, headless)?;
         let initialized = self.initialize_content(world, units)?;
         report.failures.extend(initialized.failures);
         report.warnings.extend(initialized.warnings);
@@ -1026,6 +1028,7 @@ impl Mods {
         world: &mut crate::core::World,
         units: Option<&mut crate::entities::UnitWorld>,
         weather: &mut crate::entities::WeatherWorld,
+        waves: &mut crate::game::Waves,
         registry: &mut crate::content::ContentRegistry,
         bundle: Option<&mut crate::ui::Bundle>,
         effects: &mut crate::entities::effect::EffectSystem,
@@ -1033,7 +1036,7 @@ impl Mods {
         headless: bool,
     ) -> io::Result<ModLoadReport> {
         self.prepare_campaign_content_with_bundle(
-            world, units, weather, None, registry, bundle, effects, sounds, headless,
+            world, units, weather, None, waves, registry, bundle, effects, sounds, headless,
         )
     }
 
@@ -1043,6 +1046,7 @@ impl Mods {
         mut units: Option<&mut crate::entities::UnitWorld>,
         weather: &mut crate::entities::WeatherWorld,
         mut campaign: Option<&mut super::planet_content::ModCampaignContent<'_>>,
+        waves: &mut crate::game::Waves,
         registry: &mut crate::content::ContentRegistry,
         mut bundle: Option<&mut crate::ui::Bundle>,
         effects: &mut crate::entities::effect::EffectSystem,
@@ -1110,6 +1114,7 @@ impl Mods {
             }
         }
         let mut initialized = Vec::new();
+        let mut changed_factories = HashSet::new();
         for (run, mut content) in pending {
             let research = content
                 .fields
@@ -1123,8 +1128,19 @@ impl Mods {
                 ContentType::Sector => super::sector_content::finish_mod(
                     &content, &run.mod_name, world, registry, &mut assets, campaign.as_deref_mut().unwrap(),
                 ),
+                ContentType::Weather => {
+                    use super::content_parser::weather_content::{self, StatusContext};
+                    let loaded = self.mods.iter().find(|loaded| loaded.name == run.mod_name).unwrap();
+                    weather_content::finish_mod(
+                        &content, weather, units.as_deref_mut(), registry, &mut assets,
+                        StatusContext {
+                            loaded, run: &run, bundle: bundle.as_deref(), research: &mut self.research,
+                        },
+                    )
+                }
                 _ => ContentParser::finish_mod_content(
-                    &content, &run.mod_name, world, units.as_deref_mut(), weather, registry, &mut assets,
+                    &content, &run.mod_name, world, units.as_deref_mut(), waves,
+                    &mut changed_factories, registry, &mut assets,
                 ),
             };
             match result {
@@ -1169,6 +1185,16 @@ impl Mods {
         world.item_count = world.items.len();
         world.liquid_count = world.liquids.len();
         world.blocks.for_each_active_mut(|block| {
+            // Base factories already ran Block.init. After all UnitReq appends,
+            // derive capacities once per affected factory from its final plans.
+            if changed_factories.contains(&block.reference()) {
+                use crate::world::blocks::{payloads::PayloadDefinition, units::UnitDefinition};
+                let mut definition = world.payloads.definitions[&block.object_id()].borrow_mut();
+                let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &mut *definition else {
+                    unreachable!("only UnitFactory plans enter changed_factories")
+                };
+                factory.init_capacities(block, &world.items);
+            }
             if !self.pending_initialization.iter().any(|(_, target)| matches!(target,
                 super::data_patcher::PatchTarget::Block(reference) if reference == &block.reference()
             )) {

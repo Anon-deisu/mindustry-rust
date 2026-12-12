@@ -1,0 +1,45 @@
+{
+  "snapshot": "ONE160a",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "executable_sha256": "c03d96b18c18bfb7d4bbbba694aeb981b96b2b2a2ba58a7fab8db80a02257fab",
+  "executable_bytes": 75882496,
+  "embedded_archive_offset": 197018,
+  "embedded_archive_sha256": "6e7f596a319e137b065a9a18e3143fbdd6d12cee907168f23560df0c5fda6445",
+  "embedded_payload_matches_exact_bytes": true,
+  "embedded_files_read_back": 2926,
+  "desktop_sha256": "e72b1b40836f42f8527361f19c40139f210e3563412aea78d19f2fd61c234959",
+  "server_sha256": "5e220e930ed1a745d5ce666c621719b2266df72f282922eb7469f53faaee3e3f",
+  "source_manifest_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
+  "source_files": 2020,
+  "source_zip_base_sha256": "cd531146e7743f78fdb487617ad3d5c20c5bfaa077349ca63e5b1ce4b96fd794",
+  "source_zip_entries_read_back": 2083,
+  "wrapper_build_evidence_sha256": "0e3abb8e6da1ae67283249de2cb08df20a426516ca7ac4fc1b4b1ceb5f15e2ee",
+  "unchanged_wrapper_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "default_index_unchanged": true,
+  "root_source_files_unchanged": 1766,
+  "prior_delivery_files_unchanged": 409,
+  "game_rebuilt_by_delivery": false,
+  "delivery_native_executions": 0,
+  "scope_limits": [
+    "No actual unit production cycle, weather effects, asteroid generation or wave spawn was observed in this run.",
+    "The server startup check used a hard link for the executable and a directory junction to staged assets. It did not host a network game.",
+    "Full port, visual and multiplayer parity remain incomplete. Mobile work and memory investigation remain deferred."
+  ],
+  "executable": "Mindustry-Bundled.exe",
+  "source_archive_sha256": "29b31f961db5c5b58cbabec161a9c61a8d395c894b12c8a52eb67cf7abd68fbf",
+  "source_archive_bytes": 6906538,
+  "source_archive_entries_readback": 2093,
+  "acceptance_sha256": "ce6039f00f2bb1510cebfbcce79cc4917d68a19b99c1942b6cf75855d4e659e6",
+  "acceptance": "target/verification/wave154/root-native160a-acceptance.json",
+  "verified": [
+    "A new ordinary flying unit was visible in the Chinese database. Its generated outline matched the 32 by 32 pixel expectation. Its description, statistics and recipe quantities 43 and 7 appeared in the detail view.",
+    "The modified air factory capacity reached 86. In an isolated install layout the Rust server found the staged assets without an override and reported the same mod enabled.",
+    "The packaged client extracted the matching executable and assets and displayed its Chinese menu."
+  ],
+  "root_visual_approval_scope": "Inspected the filtered everyday unit icon, its outline and localized recipe details and bundled startup screen."
+}

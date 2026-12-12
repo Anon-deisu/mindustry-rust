@@ -1,0 +1,30 @@
+{
+  "snapshot": "ONE160a",
+  "status": "PASS_MOD_ICON_AND_RECIPE_AND_SERVER_ASSETS",
+  "accepted_utc": "2026-12-12T09:57:31.408058+00:00",
+  "desktop_sha256": "e72b1b40836f42f8527361f19c40139f210e3563412aea78d19f2fd61c234959",
+  "server_sha256": "5e220e930ed1a745d5ce666c621719b2266df72f282922eb7469f53faaee3e3f",
+  "source_manifest_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
+  "evidence": {
+    "target\\verification\\wave154\\mod_acceptance160\\runtime\\run.json": "be930b380255582445a32a030cc9288a2fc28dfec065eb8888d7a4fdaa22133b",
+    "target\\verification\\wave154\\mod_acceptance160\\runtime\\observations.json": "e03e3e5047ae73f1081fd8a2b9a40e6c85d19d30ae3dcedd5fa7176802a5b77e",
+    "target\\verification\\wave154\\mod_acceptance160\\runtime\\grid.png": "74d3854392cea0a443c18e94dd564f4005764ce9c5872c23fff6ff5a093bdb13",
+    "target\\verification\\wave154\\mod_acceptance160\\runtime\\details.png": "94f8459331545f44066591cc6dae37c69c2f31401b29fa5357d1e9d910ae389d",
+    "target\\verification\\wave154\\mod_acceptance160\\runtime\\courier.png": "da2d4cd881dde7927e1570e7e3a366d70139815b313f4c8564dd39fb8eba34a7",
+    "target\\verification\\wave154\\mod_acceptance160\\runtime\\courier.atlas.txt": "3bbea3d1a19af9e6d2fd7b521589a6d69136332ff6d40d3a99b1296a45f5827c",
+    "target\\verification\\wave154\\mod_acceptance160\\runtime\\stderr.log": "b0138ae8ffc382e3efd4da5e915b5f8474ddc65b02843b5289e5f3aafad598cb",
+    "target\\verification\\wave154\\server_acceptance160\\runtime\\run.json": "7ca10f4f9ac6a4f0b19a601bafa8caf55eb00022e1bad7bb339cd02cca4ea584",
+    "target\\verification\\wave154\\server_acceptance160\\runtime\\stdout.log": "e6c987a8b5d201051e4c01dcb5e1575f1529823ab3fa5a01dbaafb5668799c0b",
+    "target\\verification\\wave154\\server_acceptance160\\runtime\\stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "root_visual_review": "The grid and details view showed a turquoise flying courier outlined in coral. The detail card showed the localized title, health 815, speed 9, capacity 50, and recipe quantities of 43 and 7.",
+  "factory_item_capacity": 86,
+  "crop_mismatches": 0,
+  "server_observation": "A separate installation layout used a hard link for the verified executable and a target/assets junction to the staged assets. With no MINDUSTRY_ASSETS setting, the process initialized from a different working directory and listed the same mod as enabled.",
+  "desktop_exit_code": 0,
+  "server_exit_code": 0,
+  "scope_limits": [
+    "No production cycle or wave spawn was observed.",
+    "No live asteroid generation, weather changes or long session synchronization was exercised."
+  ]
+}

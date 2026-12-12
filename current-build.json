@@ -1,5 +1,5 @@
 {
-  "snapshot": "ONE159a",
+  "snapshot": "ONE160a",
   "display_version": "release build 160 (Rust port)",
   "game_version": {
     "kind": "official",
@@ -10,33 +10,33 @@
     "distribution_label": "Rust port"
   },
   "executable": "Mindustry.exe",
-  "sha256": "f44301cd44a5d7f06826fcfeb6c346be6a844b216f1b20ad77e3eed78e78999a",
+  "sha256": "e72b1b40836f42f8527361f19c40139f210e3563412aea78d19f2fd61c234959",
   "server_executable": "mindustry-server.exe",
-  "server_sha256": "bbd83078673c114a7a2a7ff7c81c1caea92056e9bd9dfc4bb3b580b965fd0be8",
-  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE159a",
-  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE159a-final.json",
-  "source_manifest_sha256": "bd7d3051660c242b45e36c7db248950505dcaa7aed18a42493eee7ba1a12207c",
+  "server_sha256": "5e220e930ed1a745d5ce666c621719b2266df72f282922eb7469f53faaee3e3f",
+  "source_snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE160a",
+  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE160a-final.json",
+  "source_manifest_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
   "source_files": 2020,
-  "previous_snapshot": "ONE158a",
-  "previous_sha256": "c4b5b187bf77b8dccc614d93287a39902e545e8aa1e127a1a5e2c70e3b000aa5",
-  "published_source_parent": "896bcf4960dfd5f680dcbb90f69dac4450ad2b7d",
+  "previous_snapshot": "ONE159a",
+  "previous_sha256": "f44301cd44a5d7f06826fcfeb6c346be6a844b216f1b20ad77e3eed78e78999a",
+  "published_source_parent": "0edbdd5e02c1b3b10c1f80a51a13a2e853e128e6",
   "launcher": "Play-Mindustry.cmd",
   "assets": "target/assets",
-  "root_acceptance_record": "target/verification/wave154/root-native159a-acceptance.json",
-  "root_acceptance_record_sha256": "d148d1ed71c09105e275138fb55a232acda1f1ad2c2d9c975100885e678a98ce",
+  "root_acceptance_record": "target/verification/wave154/root-native160a-acceptance.json",
+  "root_acceptance_record_sha256": "ce6039f00f2bb1510cebfbcce79cc4917d68a19b99c1942b6cf75855d4e659e6",
   "versioned_native_acceptance": {
     "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
-    "snapshot": "ONE159a",
+    "snapshot": "ONE160a",
     "display_version": "release build 160 (Rust port)",
-    "accepted_utc": "2026-12-12T09:37:02.000623+00:00",
-    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE159a",
-    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE159a-final.json",
-    "source_manifest_sha256": "bd7d3051660c242b45e36c7db248950505dcaa7aed18a42493eee7ba1a12207c",
+    "accepted_utc": "2026-12-12T09:58:53.677070+00:00",
+    "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE160a",
+    "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE160a-final.json",
+    "source_manifest_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
     "source_files_verified": 2020,
-    "desktop_sha256": "f44301cd44a5d7f06826fcfeb6c346be6a844b216f1b20ad77e3eed78e78999a",
-    "server_sha256": "bbd83078673c114a7a2a7ff7c81c1caea92056e9bd9dfc4bb3b580b965fd0be8",
-    "bundle_sha256": "f5f73f6f1ee5d99cb26a2df8800d8e1c4d2c80d6fbdba4862b01cb61c9b0bb39",
-    "changed_paths": 34,
+    "desktop_sha256": "e72b1b40836f42f8527361f19c40139f210e3563412aea78d19f2fd61c234959",
+    "server_sha256": "5e220e930ed1a745d5ce666c621719b2266df72f282922eb7469f53faaee3e3f",
+    "bundle_sha256": "c03d96b18c18bfb7d4bbbba694aeb981b96b2b2a2ba58a7fab8db80a02257fab",
+    "changed_paths": 17,
     "builds": {
       "check": 0,
       "desktop": 0,
@@ -44,50 +44,50 @@
     },
     "evidence": [
       {
-        "path": "target\\verification\\wave154\\root-build159a-verification.json",
-        "sha256": "e97db73481247b63375cb4cff3e41222639a8cb0c73a6bdd541dcb6e64059b89"
+        "path": "target\\verification\\wave154\\root-build160a-verification.json",
+        "sha256": "101e737a0c5f3aff3f31865cc6f4d08a3051163dc4daa394e1776b4513bef86e"
       },
       {
-        "path": "target\\verification\\wave154\\root-network159a-acceptance.json",
-        "sha256": "6a86bad4f09a6c847892eba619560db2c7526d305699d0e68306452afc3574bf"
+        "path": "target\\verification\\wave154\\root-mod160a-acceptance.json",
+        "sha256": "9ea0f05e79d875282dbf254bad8681fb513bbd95458dc00a291c059447eba8be"
       },
       {
-        "path": "target\\verification\\wave154\\root-bundle159a-acceptance.json",
-        "sha256": "88f97166f013dd206d4e2ff4e1fd6844f1bf28b416ec41bf293a30f8394a026d"
+        "path": "target\\verification\\wave154\\root-bundle160a-acceptance.json",
+        "sha256": "1974408c249d791f974db7ecc62efd8a629678d8d5f10b70a7ff6b450d071090"
       }
     ],
     "verified": [
-      "The client joined a local official Java 160 server. The server reported a live player in Maze during withdrawal.",
-      "Opening the shard showed 200 copper. Taking 30 produced 170 at the shard and 30 on the unit. Returning the 30 restored 200 at the shard and 0 on the same unit. Counts remained stable through subsequent samples.",
+      "A new ordinary flying unit was visible in the Chinese database. Its generated outline matched the 32 by 32 pixel expectation. Its description, statistics and recipe quantities 43 and 7 appeared in the detail view.",
+      "The modified air factory capacity reached 86. In an isolated install layout the Rust server found the staged assets without an override and reported the same mod enabled.",
       "The packaged client extracted the matching executable and assets and displayed its Chinese menu."
     ],
     "scope_limits": [
-      "Inventory values were observed on the connected Rust client. Stock server status reported the player and map only.",
-      "This session did not exercise every message type, multiple clients or the Rust server runtime.",
+      "No actual unit production cycle, weather effects, asteroid generation or wave spawn was observed in this run.",
+      "The server startup check used a hard link for the executable and a directory junction to staged assets. It did not host a network game.",
       "Full port, visual and multiplayer parity remain incomplete. Mobile work and memory investigation remain deferred."
     ],
     "root_visual_approval": true,
-    "root_visual_approval_scope": "Reviewed initial inventory, withdrawal, deposit and fresh bundled menu captures.",
+    "root_visual_approval_scope": "Inspected the filtered everyday unit icon, its outline and localized recipe details and bundled startup screen.",
     "delivery_authorized": true,
-    "authorization": "Install matching accepted products and publish the exact Rust source from 896bcf4 via a fast-forward update of main. Preserve existing user data, source worktree, local refs and default index."
+    "authorization": "Install matching accepted products and publish the exact Rust source from 0edbdd5 via a fast-forward update of main. Preserve existing user data, source worktree, local refs and default index."
   },
   "verified": [
-    "The client joined a local official Java 160 server. The server reported a live player in Maze during withdrawal.",
-    "Opening the shard showed 200 copper. Taking 30 produced 170 at the shard and 30 on the unit. Returning the 30 restored 200 at the shard and 0 on the same unit. Counts remained stable through subsequent samples.",
+    "A new ordinary flying unit was visible in the Chinese database. Its generated outline matched the 32 by 32 pixel expectation. Its description, statistics and recipe quantities 43 and 7 appeared in the detail view.",
+    "The modified air factory capacity reached 86. In an isolated install layout the Rust server found the staged assets without an override and reported the same mod enabled.",
     "The packaged client extracted the matching executable and assets and displayed its Chinese menu."
   ],
   "scope_limits": [
-    "Inventory values were observed on the connected Rust client. Stock server status reported the player and map only.",
-    "This session did not exercise every message type, multiple clients or the Rust server runtime.",
+    "No actual unit production cycle, weather effects, asteroid generation or wave spawn was observed in this run.",
+    "The server startup check used a hard link for the executable and a directory junction to staged assets. It did not host a network game.",
     "Full port, visual and multiplayer parity remain incomplete. Mobile work and memory investigation remain deferred."
   ],
   "root_visual_approval": true,
-  "root_visual_approval_scope": "Reviewed initial inventory, withdrawal, deposit and fresh bundled menu captures.",
+  "root_visual_approval_scope": "Inspected the filtered everyday unit icon, its outline and localized recipe details and bundled startup screen.",
   "vendor_license_review": {
     "record": "target/verification/delivery126c/license-review/review.json",
     "sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933",
     "unchanged_vendor_source": true
   },
   "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
-  "updated_utc": "2026-12-12T09:37:56.594898+00:00"
+  "updated_utc": "2026-12-12T09:59:47.179445+00:00"
 }

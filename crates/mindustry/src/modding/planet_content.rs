@@ -12,7 +12,7 @@ use crate::{
     ctype::{ContentKey, ContentType, ModOrigin, UnlockableContent},
     graphics::g3d::{PlanetGrid, Ptile},
     io::json_reader::{Jval, parse_hjson_document},
-    maps::planet::AsteroidGenerator,
+    maps::planet::{AsteroidGenerator, asteroid_generator::AsteroidLoadout},
     type_::{Planet, PlanetGeneratorKind, Sector, SectorRef, planet::PlanetMeshSpec},
     ui::Bundle,
 };
@@ -157,6 +157,70 @@ pub(crate) fn finish_mod(
     result
 }
 
+// ContentParser registers one class reader for PlanetGenerator. A scalar
+// selects the default asteroid generator and an object assigns its fields.
+fn read_asteroid_generator(
+    value: &Jval,
+    warnings: &mut Vec<String>,
+) -> Result<AsteroidGenerator, String> {
+    let mut generator = AsteroidGenerator::new();
+    let Jval::Object(fields) = value else { return Ok(generator) };
+    for (name, value) in fields {
+        match name.as_str() {
+            "min" => generator.min = generator_int(value)?,
+            "max" => generator.max = generator_int(value)?,
+            "octaves" => generator.octaves = generator_int(value)?,
+            "foct" => generator.foct = generator_int(value)?,
+            "radMin" => generator.rad_min = number(value)? as f32,
+            "radMax" => generator.rad_max = number(value)? as f32,
+            "persistence" => generator.persistence = number(value)? as f32,
+            "scale" => generator.scale = number(value)? as f32,
+            "mag" => generator.mag = number(value)? as f32,
+            "thresh" => generator.thresh = number(value)? as f32,
+            "fmag" => generator.fmag = number(value)? as f32,
+            "fscl" => generator.fscl = number(value)? as f32,
+            "fper" => generator.fper = number(value)? as f32,
+            "stoneChance" => generator.stone_chance = number(value)? as f32,
+            "iceChance" => generator.ice_chance = number(value)? as f32,
+            "carbonChance" => generator.carbon_chance = number(value)? as f32,
+            "berylChance" => generator.beryl_chance = number(value)? as f32,
+            "ferricChance" => generator.ferric_chance = number(value)? as f32,
+            "thoriumScl" => generator.thorium_scl = number(value)? as f32,
+            "copperScale" => generator.copper_scale = number(value)? as f32,
+            "leadScale" => generator.lead_scale = number(value)? as f32,
+            "graphiteScale" => generator.graphite_scale = number(value)? as f32,
+            "berylliumScale" => generator.beryllium_scale = number(value)? as f32,
+            "baseSeed" => generator.base.base_seed = generator_int(value)?,
+            // Arc Json.getFields traverses subclasses last. The asteroid seed
+            // shadows PlanetGenerator.seed and generate() overwrites it.
+            "seed" => generator.seed = generator_int(value)?,
+            "defaultLoadout" => {
+                generator.default_loadout = match string(value)?.as_str() {
+                    "basicShard" => AsteroidLoadout::Shard,
+                    "basicFoundation" => AsteroidLoadout::Foundation,
+                    AsteroidGenerator::DEFAULT_LOADOUT => AsteroidLoadout::Nucleus,
+                    "basicBastion" => AsteroidLoadout::Bastion,
+                    name => return Err(format!("Unsupported asteroid loadout schematic '{name}'")),
+                };
+            }
+            _ => warnings.push(format!("Unknown field '{name}' for class 'AsteroidGenerator'")),
+        }
+    }
+    Ok(generator)
+}
+
+fn generator_int(value: &Jval) -> Result<i32, String> {
+    let Jval::Array(flags) = value else { return integer(value) };
+    let mut bits = 0;
+    for flag in flags {
+        let Jval::String(name) = flag else {
+            return Err("Integer bitfield values must all be strings".into());
+        };
+        bits |= super::block_content_fields::env_bits(name)?;
+    }
+    Ok(bits)
+}
+
 fn read_fields(
     planet: &mut Planet,
     fields: &[(String, Jval)],
@@ -185,26 +249,9 @@ fn read_fields(
                 planet.field(name)?.append(add, registry)?;
             }
             "generator" => {
-                // The PlanetGenerator class parser constructs an AsteroidGenerator.
-                let mut generator = AsteroidGenerator::new();
-                if let Jval::Object(fields) = value {
-                    for (name, value) in fields {
-                        match name.as_str() {
-                            "min" => generator.min = integer(value)?,
-                            "max" => generator.max = integer(value)?,
-                            "carbonChance" => generator.carbon_chance = number(value)? as f32,
-                            "iceChance" => generator.ice_chance = number(value)? as f32,
-                            "berylChance" => generator.beryl_chance = number(value)? as f32,
-                            "ferricChance" => generator.ferric_chance = number(value)? as f32,
-                            _ => return Err(format!("Unsupported asteroid generator field '{name}'")),
-                        }
-                    }
-                }
-                planet.generator = Some(PlanetGeneratorKind::Asteroid {
-                    min: generator.min, max: generator.max, carbon_chance: generator.carbon_chance,
-                    ice_chance: generator.ice_chance, beryl_chance: generator.beryl_chance,
-                    ferric_chance: generator.ferric_chance,
-                });
+                planet.generator = Some(PlanetGeneratorKind::asteroid(
+                    read_asteroid_generator(value, &mut warnings)?,
+                ));
             }
             "unlockedOnLand" => {
                 let add = match value {

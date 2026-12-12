@@ -10,6 +10,7 @@ use crate::{
         g3d::planet_grid::{PlanetGrid, Ptile},
         pal::Pal,
     },
+    maps::planet::AsteroidGenerator,
     type_::{
         Planet, Sector, SectorRef,
         planet::{CloudMeshSpec, PlanetGeneratorKind, PlanetMeshSpec},
@@ -162,14 +163,14 @@ impl Planets {
             7,
             1.0,
             item_count,
-            PlanetGeneratorKind::Asteroid {
+            PlanetGeneratorKind::asteroid(AsteroidGenerator {
                 min: 25,
                 max: 35,
                 carbon_chance: 0.6,
                 ice_chance: 0.0,
                 beryl_chance: 0.1,
-                ferric_chance: 1.0,
-            },
+                ..AsteroidGenerator::default()
+            }),
         )?;
         all.push(gier);
         let notva_base = registry.block_reference(Blocks::FERRIC_STONE_WALL);
@@ -186,14 +187,13 @@ impl Planets {
             9,
             1.3,
             item_count,
-            PlanetGeneratorKind::Asteroid {
-                min: 20,
-                max: 32,
-                carbon_chance: 0.01,
-                ice_chance: 0.0,
+            PlanetGeneratorKind::asteroid(AsteroidGenerator {
                 beryl_chance: 0.8,
-                ferric_chance: 1.0,
-            },
+                ice_chance: 0.0,
+                carbon_chance: 0.01,
+                max: 32,
+                ..AsteroidGenerator::default()
+            }),
         )?;
         all.push(notva);
         let mut tantros = Planet::new(
@@ -311,14 +311,13 @@ impl Planets {
             12,
             2.0,
             item_count,
-            PlanetGeneratorKind::Asteroid {
-                min: 20,
-                max: 30,
-                carbon_chance: 0.1,
-                ice_chance: 0.6,
+            PlanetGeneratorKind::asteroid(AsteroidGenerator {
                 beryl_chance: 0.0,
+                ice_chance: 0.6,
+                carbon_chance: 0.1,
                 ferric_chance: 0.0,
-            },
+                ..AsteroidGenerator::default()
+            }),
         )?;
         all.push(verilus);
         Ok(Self { all })

@@ -10,7 +10,8 @@ use crate::{
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
     game::{GameState, Rules, SchematicHandle, Waves},
     maps::planet::{
-        AsteroidGenerator, ErekirPlanetGenerator, SerpuloPlanetGenerator, TantrosPlanetGenerator,
+        ErekirPlanetGenerator, SerpuloPlanetGenerator, TantrosPlanetGenerator,
+        asteroid_generator::AsteroidGeneratorRef,
     },
     type_::{ItemSeq, Planet, PlanetGeneratorKind, Sector, SectorId, SectorPreset, Weather},
     world::WorldParams,
@@ -21,32 +22,16 @@ pub enum PlanetGeneratorRuntime {
     Serpulo(SerpuloPlanetGenerator),
     Erekir(ErekirPlanetGenerator),
     Tantros(TantrosPlanetGenerator),
-    Asteroid(AsteroidGenerator),
+    Asteroid(AsteroidGeneratorRef),
 }
 
 impl PlanetGeneratorRuntime {
     pub fn from_kind(kind: &PlanetGeneratorKind) -> Self {
-        match *kind {
+        match kind {
             PlanetGeneratorKind::Serpulo => Self::Serpulo(SerpuloPlanetGenerator::new()),
             PlanetGeneratorKind::Erekir => Self::Erekir(ErekirPlanetGenerator::new()),
             PlanetGeneratorKind::Tantros => Self::Tantros(TantrosPlanetGenerator::new()),
-            PlanetGeneratorKind::Asteroid {
-                min,
-                max,
-                carbon_chance,
-                ice_chance,
-                beryl_chance,
-                ferric_chance,
-            } => {
-                let mut generator = AsteroidGenerator::default();
-                generator.min = min;
-                generator.max = max;
-                generator.carbon_chance = carbon_chance;
-                generator.ice_chance = ice_chance;
-                generator.beryl_chance = beryl_chance;
-                generator.ferric_chance = ferric_chance;
-                Self::Asteroid(generator)
-            }
+            PlanetGeneratorKind::Asteroid(generator) => Self::Asteroid(Rc::clone(generator)),
         }
     }
 
@@ -59,14 +44,14 @@ impl PlanetGeneratorRuntime {
             Self::Tantros(generator) => {
                 PlanetGenerator::sector_size_with_scale(sector, generator.get_size_scl())
             }
-            Self::Asteroid(generator) => generator.get_sector_size(sector),
+            Self::Asteroid(generator) => generator.borrow().get_sector_size(sector),
         }
     }
 
     pub fn default_loadout(&self, loadouts: &Loadouts) -> SchematicHandle {
         match self {
             Self::Erekir(_) => Rc::clone(&loadouts.basic_bastion),
-            Self::Asteroid(_) => Rc::clone(&loadouts.basic_nucleus),
+            Self::Asteroid(generator) => generator.borrow().default_loadout.resolve(loadouts),
             Self::Serpulo(_) | Self::Tantros(_) => Rc::clone(&loadouts.basic_shard),
         }
     }
@@ -392,7 +377,7 @@ impl PlanetGeneratorRuntime {
                 darkness,
                 place_launch_loadout,
             ),
-            Self::Asteroid(generator) => generator.generate(
+            Self::Asteroid(generator) => generator.borrow_mut().generate(
                 world,
                 combat,
                 access,

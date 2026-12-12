@@ -1,0 +1,28 @@
+{
+  "snapshot": "ONE160a",
+  "verified_utc": "2026-12-12T09:51:55.160122+00:00",
+  "source_files": 2020,
+  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE160a-final.json",
+  "source_manifest_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
+  "desktop_sha256": "e72b1b40836f42f8527361f19c40139f210e3563412aea78d19f2fd61c234959",
+  "server_sha256": "5e220e930ed1a745d5ce666c621719b2266df72f282922eb7469f53faaee3e3f",
+  "status": "EXACT_COMPILED_SOURCE_VERIFIED_BEFORE_NATIVE_RUN",
+  "stages": {
+    "check": {
+      "exit_code": 0,
+      "evidence": "160-check-20261212T174326-evidence.json",
+      "sha256": "719d34c0d8e014ed0e10b92da34cca139140534cf207f673c5bdbd45cb57cbc0"
+    },
+    "desktop": {
+      "exit_code": 0,
+      "evidence": "160-desktop-20261212T174401-evidence.json",
+      "sha256": "cbc86118b4dfc626c628c00f1bb7de0dae830dc55c8b6b79ac9432d517ef8b72"
+    },
+    "server": {
+      "exit_code": 0,
+      "evidence": "160-server-20261212T174728-evidence.json",
+      "sha256": "60cab2cdc6cfaef942dfd95baa53862b77c3163e03b8d0093c47865c34aefdfe"
+    }
+  },
+  "receipt_sha256": "7036570def30affd176c2ce83db5666955d8406cf48e48e8b3cedf1e735f6e5c"
+}

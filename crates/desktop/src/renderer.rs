@@ -1917,7 +1917,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             );
         }
         let mut generated = Vec::new();
-        for unit in units.values().filter(|_| !self.packed_atlas && !self.base_generated) {
+        for unit in units.values().filter(|unit| {
+            !self.packed_atlas
+                && !self.base_generated
+                && !matches!(&unit.minfo.origin, Some(mindustry::ctype::ModOrigin::Mod { .. }))
+        }) {
             generated.extend(unit_icons::generate(
                 unit,
                 |name| images.get(name).cloned(),

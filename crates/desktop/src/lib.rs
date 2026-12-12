@@ -557,6 +557,7 @@ impl Application {
             }
         }
         loading.stage_settings("modcontent", &mut ui.settings.settings).await?;
+        let mut waves = Waves::default();
         let mut campaign = mindustry::modding::planet_content::ModCampaignContent {
             planets: &mut planets,
             presets: &mut sector_presets,
@@ -565,7 +566,7 @@ impl Application {
         };
         mod_messages.extend(mod_load_messages(mods.prepare_campaign_content_with_bundle(
             &mut logic.world, Some(&mut logic.units), &mut logic.weather, Some(&mut campaign),
-            &mut loader.registry, Some(&mut ui.bundle),
+            &mut waves, &mut loader.registry, Some(&mut ui.bundle),
             &mut logic.effects, &logic.declared_sounds, false,
         )?));
         loading.stage_settings("research", &mut ui.settings.settings).await?;
@@ -675,7 +676,7 @@ impl Application {
             serpulo_items,
             erekir_items,
             erekir_only_items,
-            waves: Waves::default(),
+            waves,
             blocks,
             debug_collision_renderer: mindustry::graphics::debug_collision_renderer::DebugCollisionRenderer::default(),
             camera,

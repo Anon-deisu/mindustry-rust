@@ -1,0 +1,22 @@
+{
+  "snapshot": "ONE160a",
+  "status": "PASS_SCOPED_BUNDLED_LAUNCH",
+  "accepted_utc": "2026-12-12T09:58:53.674567+00:00",
+  "desktop_sha256": "e72b1b40836f42f8527361f19c40139f210e3563412aea78d19f2fd61c234959",
+  "source_manifest_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
+  "bundle_sha256": "c03d96b18c18bfb7d4bbbba694aeb981b96b2b2a2ba58a7fab8db80a02257fab",
+  "extracted_game_sha256": "e72b1b40836f42f8527361f19c40139f210e3563412aea78d19f2fd61c234959",
+  "frames": 38,
+  "launch_count": 1,
+  "exit_code": 0,
+  "assets_override": false,
+  "canonical_profile_access": false,
+  "evidence": {
+    "input.events": "891dc422db2abe0821fa79bdf9d662c3fa5c63675efce756fb7679d2870fe446",
+    "menu.png": "05550eed39ab05c774fe67d7c27811ca5ee75edbf849429b8697382be405e57c",
+    "run.json": "8d1754e5961dba5eb7337634f4379dc4b9d113099065b0330c6f7011556fe542",
+    "stderr.log": "3656a3ac3742621985cc384e3d9f7f73c58aff589cdd218722fc018aef35732c",
+    "stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "root_visual_observation": "The bundled client rendered the Chinese main menu with icons and release build 160 after a fresh isolated extraction."
+}

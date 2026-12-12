@@ -15,8 +15,20 @@ impl ServerLauncher {
         let mut graphics = crate::headless_clock::HeadlessClock::new();
         let assets = match std::env::var_os("MINDUSTRY_ASSETS") {
             Some(path) => PathBuf::from(path),
-            None => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../reference/Mindustry/core/assets"),
+            None => {
+                let executable = std::env::current_exe()?;
+                let bin = executable.parent().unwrap();
+                // Cargo places the profile directly under target or one build directory deeper.
+                let target = if bin.ends_with("debug") || bin.ends_with("release") {
+                    bin.ancestors().skip(1).take(2).find(|dir| dir.ends_with("target"))
+                } else {
+                    None
+                };
+                match target {
+                    Some(dir) => dir.join("assets"),
+                    None => bin.join("target/assets"),
+                }
+            }
         };
         let runtime = ServerRuntime::initialize(PathBuf::from("config"), assets)?;
         let mut server = ServerControl::new(runtime)?;

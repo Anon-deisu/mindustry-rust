@@ -1,0 +1,38 @@
+{
+  "started_utc": "2026-12-12T09:57:12.394631+00:00",
+  "completed_utc": "2026-12-12T09:57:16.329140+00:00",
+  "elapsed_seconds": 3.937999999965541,
+  "build_exit": 0,
+  "command": [
+    "C:/Users/yuyu/.cargo/bin/cargo.exe",
+    "build",
+    "--release",
+    "--offline",
+    "--locked",
+    "--manifest-path",
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\delivery160\\bundle\\package\\Cargo.toml"
+  ],
+  "CARGO_TARGET_DIR": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\delivery160\\bundle\\wrapper-target",
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "650be9383415ebe37127c52aa2a42245f4c7e206cd25fee4ab6f8b44d588e437"
+  },
+  "archive_sha256": "6e7f596a319e137b065a9a18e3143fbdd6d12cee907168f23560df0c5fda6445",
+  "bundle_meta_sha256": "4ecf612ed1cb0ed8061d63e3ad41dcc2195d20040cc177fd5286c67ca4856549",
+  "asset_index": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\delivery160\\bundle\\package\\bundle-index.json",
+  "asset_index_sha256": "7d1020401938c1748ff8b1d74700f0742e3ff109911a1418a99cbeac833b9268",
+  "build_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "build_stderr_sha256": "8fc2da1885276627fe35b753e273a3f5528ac93c4cb719d8646793f5d05c51c7",
+  "game_snapshot": "ONE160a",
+  "game_sha256": "e72b1b40836f42f8527361f19c40139f210e3563412aea78d19f2fd61c234959",
+  "source_commit": null,
+  "source_manifest_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
+  "root_executable_changed": false,
+  "dist_executable_changed": false,
+  "native_validation": "pending",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\delivery160\\candidate\\Mindustry-Bundled.exe",
+  "executable_bytes": 75882496,
+  "executable_sha256": "c03d96b18c18bfb7d4bbbba694aeb981b96b2b2a2ba58a7fab8db80a02257fab"
+}

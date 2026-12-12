@@ -272,7 +272,7 @@ impl BasicGenerator {
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
             let (x, y) = (tile.x as i32, tile.y as i32);
-            if tile.block != world.block_ref(Blocks::AIR)
+            if tile.block != Self::builtin_air(world)
                 || !world
                     .floor(&tile.floor)
                     .unwrap()
@@ -326,13 +326,13 @@ impl BasicGenerator {
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
             let (x, y) = (tile.x as i32, tile.y as i32);
-            if tile.block == world.block_ref(Blocks::AIR) {
+            if tile.block == Self::builtin_air(world) {
                 continue;
             }
             let empty = Geometry::D8.iter().any(|offset| {
                 world
                     .tile(x + offset.x, y + offset.y)
-                    .is_some_and(|other| other.block == world.block_ref(Blocks::AIR))
+                    .is_some_and(|other| other.block == Self::builtin_air(world))
             });
             if empty
                 && noise(

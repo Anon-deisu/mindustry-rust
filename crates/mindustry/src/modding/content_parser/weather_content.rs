@@ -1,16 +1,23 @@
 // Source: core/src/mindustry/mod/ContentParser.java (Weather parser)
 // Source: core/src/mindustry/type/Weather.java and type/weather/{ParticleWeather,RainWeather}.java
+use super::PendingContent;
 use crate::{
     content::ContentRegistry,
-    ctype::{ContentRef, ContentType},
-    entities::WeatherWorld,
+    ctype::{ContentRef, ContentType, ContentValue, ModOrigin},
+    entities::{UnitWorld, WeatherWorld},
     io::json_reader::Jval,
     modding::{
         block_class_map::CLASSES,
+        content_research::PendingResearch,
         declared_assets::DeclaredReadAssets,
-        patch_fields::{Field, string, unlockable_field},
+        mods::{ContentLoadRun, LoadedMod},
+        patch_fields::{Field, PatchObject, string, unlockable_field},
     },
-    type_::weather::{ParticleWeather, RainWeather, Weather, WeatherKind},
+    type_::{
+        StatusEffect, StatusEffectStore,
+        weather::{ParticleWeather, RainWeather, Weather, WeatherKind},
+    },
+    ui::Bundle,
 };
 
 pub(super) fn declare(
@@ -60,11 +67,39 @@ pub(super) fn declare(
     Ok(reference)
 }
 
-pub(super) fn read_fields(
+/// The declaring mod belongs to the pending read. In particular, the owner
+/// of a patched vanilla Weather is not the mod declaring its nested status.
+pub(in crate::modding) struct StatusContext<'a> {
+    pub loaded: &'a LoadedMod,
+    pub run: &'a ContentLoadRun,
+    pub bundle: Option<&'a Bundle>,
+    pub research: &'a mut Vec<PendingResearch>,
+}
+
+pub(in crate::modding) fn finish_mod(
+    pending: &PendingContent,
+    weather: &mut WeatherWorld,
+    units: Option<&mut UnitWorld>,
+    registry: &mut ContentRegistry,
+    assets: &mut DeclaredReadAssets<'_>,
+    mut context: StatusContext<'_>,
+) -> Result<Vec<String>, String> {
+    let ContentValue::Weather(reference) = &pending.target else { unreachable!() };
+    registry.set_current_mod(Some(context.run.mod_name.clone()));
+    let result = read_fields(
+        weather.definition_mut(reference), &pending.fields, units, registry, assets, &mut context,
+    );
+    registry.set_current_mod(None);
+    result
+}
+
+fn read_fields(
     weather: &mut Weather,
     fields: &[(String, Jval)],
-    registry: &ContentRegistry,
+    mut units: Option<&mut UnitWorld>,
+    registry: &mut ContentRegistry,
     assets: &mut DeclaredReadAssets<'_>,
+    context: &mut StatusContext<'_>,
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
     // Java reflection exposes subclass and inherited fields at the same level.
@@ -81,12 +116,18 @@ pub(super) fn read_fields(
             (_, "soundVolOscMag") => Field::F32(&mut weather.sound_vol_osc_mag),
             (_, "soundVolOscScl") => Field::F32(&mut weather.sound_vol_osc_scl),
             (_, "hidden") => Field::Bool(&mut weather.hidden),
-            (_, "status") => {
-                if !matches!(value, Jval::String(_)) {
-                    return Err("Weather status requires a named StatusEffect".into());
+            (_, "status") => match value {
+                Jval::String(_) => Field::OptionalContentRef(&mut weather.status, ContentType::Status),
+                Jval::Object(fields) => {
+                    let units = units.as_deref_mut().ok_or("Inline weather status requires UnitWorld")?;
+                    let reference = context.declare_status(
+                        fields, &mut units.status_effects, registry, assets, &mut warnings,
+                    )?;
+                    weather.status = Some(reference);
+                    continue;
                 }
-                Field::OptionalContentRef(&mut weather.status, ContentType::Status)
-            }
+                _ => return Err("Weather status must be a status name or an object".into()),
+            },
             (_, "statusDuration") => Field::F32(&mut weather.status_duration),
             (_, "statusAir") => Field::Bool(&mut weather.status_air),
             (_, "statusGround") => Field::Bool(&mut weather.status_ground),
@@ -155,4 +196,104 @@ pub(super) fn read_fields(
         assets.assign(field, value, registry, &mut warnings)?;
     }
     Ok(warnings)
+}
+
+impl StatusContext<'_> {
+    // ContentParser.java:144-154 constructs inline effects during readValue.
+    // Its top-level status parser's delayed transition initializer does not run.
+    fn declare_status(
+        &mut self,
+        fields: &[(String, Jval)],
+        statuses: &mut StatusEffectStore,
+        registry: &mut ContentRegistry,
+        assets: &mut DeclaredReadAssets<'_>,
+        warnings: &mut Vec<String>,
+    ) -> Result<ContentRef, String> {
+        let (_, name) = fields.iter().find(|(key, _)| key.eq_ignore_ascii_case("name"))
+            .ok_or("Named value not found: name")?;
+        let declared_name = registry.transform_name(&string(name)?);
+        let id = registry.register(ContentType::Status, &declared_name)
+            .map_err(|error| error.to_string())?;
+        let reference = statuses.declare(StatusEffect::new(id, declared_name));
+        registry.bind_status(reference.clone());
+        let effect = statuses.resolve_mut(&reference);
+        if let Some(bundle) = self.bundle {
+            effect.load_services(bundle, None);
+        }
+        effect.minfo.origin = Some(ModOrigin::Mod {
+            name: self.loaded.name.clone(),
+            display_name: self.loaded.meta.display_name.clone().unwrap(),
+        });
+
+        let research = fields.iter().position(|(key, _)| key.eq_ignore_ascii_case("research"));
+        for (index, (key, value)) in fields.iter().enumerate() {
+            if Some(index) == research { continue; }
+            let name = key.replace(' ', "_");
+            // readFields sees the original name property, after the constructor
+            // has published the prefixed lookup key and read its bundle entries.
+            if name == "name" {
+                statuses.resolve_mut(&reference).name = string(value)?;
+                continue;
+            }
+            if matches!(name.as_str(), "affinities" | "opposites") {
+                let add = property(value, "add");
+                let input = add.unwrap_or(value);
+                let entries = match input {
+                    Jval::Array(entries) => entries.as_slice(),
+                    Jval::Object(_) => match property(input, "values") {
+                        Some(Jval::Array(entries)) => entries.as_slice(),
+                        None => &[],
+                        _ => return Err(format!("StatusEffect.{name}.values must be an array")),
+                    },
+                    _ => return Err(format!("Invalid StatusEffect set in {name}")),
+                };
+                // Finish each nested constructor before assigning the set, without
+                // borrowing its parent body across another store insertion.
+                let mut resolved = std::collections::HashSet::new();
+                for entry in entries {
+                    match entry {
+                        Jval::String(_) => Field::ContentRefSet(&mut resolved, ContentType::Status)
+                            .append(entry, registry)?,
+                        Jval::Object(nested) => {
+                            let other = self.declare_status(nested, statuses, registry, assets, warnings)?;
+                            resolved.insert(other);
+                        }
+                        _ => return Err(format!("Invalid StatusEffect in {name}")),
+                    }
+                }
+                let effect = statuses.resolve_mut(&reference);
+                let target = if name == "affinities" { &mut effect.affinities } else { &mut effect.opposites };
+                if add.is_some() { target.extend(resolved); } else { *target = resolved; }
+                continue;
+            }
+            let field = match statuses.resolve_mut(&reference).field(&name) {
+                Ok(field) => field,
+                Err(error) if matches!(name.as_str(),
+                    "id" | "minfo" | "removed" | "stats" | "techNode" | "techNodes" | "unlocked"
+                ) => return Err(error),
+                Err(_) => {
+                    warnings.push(format!("Unknown field '{key}' for class 'StatusEffect'"));
+                    continue;
+                }
+            };
+            if let (Field::ContentSet(..), Some(add)) = (&field, property(value, "add")) {
+                field.append(add, registry)?;
+            } else {
+                assets.assign(field, value, registry, warnings)?;
+            }
+        }
+        if let Some(index) = research {
+            self.research.push(PendingResearch {
+                run: self.run.clone(),
+                content: ContentValue::Status(reference.clone()),
+                value: fields[index].1.clone(),
+            });
+        }
+        Ok(reference)
+    }
+}
+
+fn property<'a>(value: &'a Jval, name: &str) -> Option<&'a Jval> {
+    let Jval::Object(fields) = value else { return None };
+    fields.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value)
 }

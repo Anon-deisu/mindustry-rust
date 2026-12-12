@@ -632,12 +632,12 @@ pub fn create_icons(
     parts: &IconParts,
     linear: bool,
     mod_name: Option<&str>,
+    outlined: &mut HashSet<String>,
 ) -> Images {
     if !unit.generate_icons {
         return Vec::new();
     }
     let mut images = HashMap::<String, RgbaImage>::new();
-    let mut outlined = HashSet::<String>::new();
     let mut make = |name: &str, target: String| {
         if has(name) && outlined.insert(target.clone()) {
             let mut image = read(name).outline_region(unit.outline_color, unit.outline_radius, 0);

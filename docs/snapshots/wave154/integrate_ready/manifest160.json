@@ -1,0 +1,237 @@
+{
+  "task": "integrate_ready",
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_PASSED_PENDING_PARENT_ACCEPTANCE",
+  "snapshot": "ONE160a",
+  "baseline": "ONE159a",
+  "source_manifest": "ONE160a-final.json",
+  "source_manifest_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
+  "files": [
+    {
+      "path": "crates/desktop/src/lib.rs",
+      "base_sha256": "6f5c9edb127c59c2abe29ba4a4ae75461b07817cf4b54dfd37af9dafe470c948",
+      "overlay_sha256": "94e481ddc49c4cb09aa3b5d204529201a4d39ff635d740999a70fb5ad7cc8d09"
+    },
+    {
+      "path": "crates/desktop/src/mod_atlas.rs",
+      "base_sha256": "5068bd6c757bff5295f3a23ae952df7babe69da1faf2997bbf43bba50ee2d324",
+      "overlay_sha256": "ba0f35276588f2c0a3edc5be34a2b06062c42d0228e7c45a7bd1455e3974735d"
+    },
+    {
+      "path": "crates/desktop/src/renderer.rs",
+      "base_sha256": "4a0ddf45e233136b29ec438a81d6bca8118bab036f738c404c36b2ea80d8608b",
+      "overlay_sha256": "2f85f53b9944d726ba3c4f6cee76d64c03ed81d94fae652ade1ef221ca8776c7"
+    },
+    {
+      "path": "crates/mindustry/src/arc/scene/ui/text_field.rs",
+      "base_sha256": "8d82ebf78aca089d8e01ba853b5042e4d95097c16eb135d60b17b8a3ccc54293",
+      "overlay_sha256": "42b414843034a48c5d14fc210c55b64fce2e977bc6183e6530a7613369a8b3f8"
+    },
+    {
+      "path": "crates/mindustry/src/content/planets.rs",
+      "base_sha256": "11ebc75a916d82af4f9aadbc7a8c3f7b6ca34d9da50c9909f038bf3c24ae799e",
+      "overlay_sha256": "24b504906451a872a97f7cb78fb533e1be0c5350f64c22a4d7ec3df4a4bf9f33"
+    },
+    {
+      "path": "crates/mindustry/src/graphics/unit_icons.rs",
+      "base_sha256": "9741e9f96a6325c9c7a8cfc20d19dbbbeb49ae8bda4c3de116f2ba5d399f6bf8",
+      "overlay_sha256": "e02c711b8c7e1385a6e14eede59c158a08317298849bd8e7b9c2755cc5245010"
+    },
+    {
+      "path": "crates/mindustry/src/maps/generators/basic_generator.rs",
+      "base_sha256": "d907a5e8cde3616b6206e6ac952425bb4c280add00ce57f6ecb5038e9ca62e5f",
+      "overlay_sha256": "3949143cbb23c3c8dfe11e67a7dc3001ea0f80fffdd63c9ed0ba1e7b32c74346"
+    },
+    {
+      "path": "crates/mindustry/src/maps/generators/world_generator.rs",
+      "base_sha256": "b27004ad4353d7a319c3774fcbb7f548152bc0bdadabed3358bc9e7849578d4e",
+      "overlay_sha256": "eddf8320bcce9ed16820b0bb34b90cbc8bc2a3c84fe096c7d2f3e13e96987d3a"
+    },
+    {
+      "path": "crates/mindustry/src/maps/planet/asteroid_generator.rs",
+      "base_sha256": "dc6092ee79d20bdf194b543ddbb3337af35a025f0cef877e34cb97073f0e02a5",
+      "overlay_sha256": "fff244d89ecabbf09db2f8355eb13cd7df40d9c8dd7aba8630c625bb6e52b33d"
+    },
+    {
+      "path": "crates/mindustry/src/modding/content_parser.rs",
+      "base_sha256": "b37877b429380249f5609065e5630d9f0b078402ca4e46ab254e4db86ca4c16b",
+      "overlay_sha256": "a80165cae2b5fe4ee61bd74e0cb30d234ad4d743eeb9d3e0f7f108e81755a159"
+    },
+    {
+      "path": "crates/mindustry/src/modding/content_parser/unit_content.rs",
+      "base_sha256": "fda1ad2aad033ce3abcbb113496580059699dee04dabd159cff73c2e58238830",
+      "overlay_sha256": "c9e45e02d00acab08e3f8c661f06a164731805e96ab2f456ec60863304e32695"
+    },
+    {
+      "path": "crates/mindustry/src/modding/content_parser/weather_content.rs",
+      "base_sha256": "429643e95bc97bd0c4730367e1e2674976010704e4a95e3b3701236980a133dd",
+      "overlay_sha256": "1b382655ecdd32de574daefadcc39917142a2aeafccdf823b5e675c35f7a571c"
+    },
+    {
+      "path": "crates/mindustry/src/modding/mods.rs",
+      "base_sha256": "15edf1479533ca296954dd48118cdc6abf2793dae08bef4cc7d9f98119ccb434",
+      "overlay_sha256": "689d7b7763c79fa2ad0f48e235d3fa9d245345fc7b91386b7be74d644bd6ea0d"
+    },
+    {
+      "path": "crates/mindustry/src/modding/planet_content.rs",
+      "base_sha256": "0e30973a984d4d6c6ba5860ca2b66f5e9a9175125af8ca664f64d322e4c2e225",
+      "overlay_sha256": "5eb205682981e26f66c94da94c3ec21a62360944c49dcde66b3dfcda588547ca"
+    },
+    {
+      "path": "crates/mindustry/src/type_/planet.rs",
+      "base_sha256": "444f6d9c300d21a40de6450e542cdb95c1502f58b4a583643c7e8f3c8398a2e2",
+      "overlay_sha256": "6aeb47eeb9db6e88c9dcccae0fdc274dadf5e108fa35a91f3dca125dbb2323e0"
+    },
+    {
+      "path": "crates/server/src/runtime.rs",
+      "base_sha256": "d685ebe75f7ca12876b1351737ed75e086165c99c9ea876cd14d4473b37d447c",
+      "overlay_sha256": "db5dfe6bb8de36be9983b423e4b7ea0c8e9adec27bd701aae2838838c7995d66"
+    },
+    {
+      "path": "crates/server/src/server_launcher.rs",
+      "base_sha256": "89e3f281594412a50345292be3f73a9becfd644e90658741152699231911bc65",
+      "overlay_sha256": "5cdc9ff8300d878be5ca6c57f0e0248441d8f08e29c349f727c03c02e558ec82"
+    }
+  ],
+  "patch": {
+    "path": "changes160.patch",
+    "sha256": "7f91c31efcf7f999d152fa8baf2ece47b7900755cc542f97624cac5dc3fc0f7d"
+  },
+  "selected": [
+    {
+      "package": "unit_icons160",
+      "manifest_sha256": "529b2f547948772d4e9977ab43cd7dce6ac36e6569464707f20e586675e4ed54",
+      "patch_sha256": "8c77be195e7b62cf39285e2e7c19684c61fc4b21362c587f05de208cdf3c5578",
+      "paths": [
+        "crates/desktop/src/renderer.rs",
+        "crates/desktop/src/mod_atlas.rs",
+        "crates/mindustry/src/graphics/unit_icons.rs"
+      ]
+    },
+    {
+      "package": "planet_generator160",
+      "manifest_sha256": "73381fd416532a133f6c7ce440364faf56695d5d07375f5bfe7e8110622385c8",
+      "patch_sha256": "d2fb99027c25bd452febc6adb22f99f4cb21c90904bdd698ea75cd2f3421bd02",
+      "paths": [
+        "crates/mindustry/src/content/planets.rs",
+        "crates/mindustry/src/maps/generators/basic_generator.rs",
+        "crates/mindustry/src/maps/generators/world_generator.rs",
+        "crates/mindustry/src/maps/planet/asteroid_generator.rs",
+        "crates/mindustry/src/modding/planet_content.rs",
+        "crates/mindustry/src/type_/planet.rs"
+      ]
+    },
+    {
+      "package": "server_assets160",
+      "manifest_sha256": "85165f7a3ff4feafe948ada49dcbdf6ebdf6c565c1b4b6979754c9de228db3df",
+      "patch_sha256": "354f0514f142d86ac9486e1dd9e11fe1a971010949b3845cf19bb66e63623249",
+      "paths": [
+        "crates/server/src/server_launcher.rs"
+      ]
+    },
+    {
+      "package": "text_area160",
+      "manifest_sha256": "aabb5c9364cdc24de31cc4c4a478e84bbd4d84166af97771193f2abe2b7e0ba5",
+      "patch_sha256": "c9d3c72fd74fd1cae0d461a0de287cf92d8ba9740fa58ae5c0004e70ee3fc866",
+      "paths": [
+        "crates/mindustry/src/arc/scene/ui/text_field.rs"
+      ]
+    },
+    {
+      "package": "weather_status160",
+      "manifest_sha256": "ad3799176903c9b4d0fc0a57914a9c564e1e7fd604f01006c5e63176e357d3a3",
+      "patch_sha256": "be24b1fc7bff1e7b5bea82beeb2174b04bdb51c1250b38bdbe9ecd7919c6316b",
+      "paths": [
+        "crates/mindustry/src/modding/content_parser/weather_content.rs",
+        "crates/mindustry/src/modding/content_parser.rs",
+        "crates/mindustry/src/modding/mods.rs"
+      ]
+    },
+    {
+      "package": "unit_recipes160",
+      "manifest_sha256": "247836dee07247b2c79554bd85149e0715b4455d0a97f5c3bcfac20b2e3b30e0",
+      "patch_sha256": "da7f0731307ebabbd83dddc3279d9ddbb65b7c90945db98435a2eced53d6236b",
+      "paths": [
+        "crates/desktop/src/lib.rs",
+        "crates/mindustry/src/modding/content_parser/unit_content.rs",
+        "crates/mindustry/src/modding/content_parser.rs",
+        "crates/mindustry/src/modding/mods.rs",
+        "crates/server/src/runtime.rs"
+      ]
+    }
+  ],
+  "compile_changes": [],
+  "compilation": {
+    "check": {
+      "evidence": "160-check-20261212T174326-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "check",
+        "--workspace",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE160a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": []
+    },
+    "desktop": {
+      "evidence": "160-desktop-20261212T174401-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-desktop",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE160a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin160\\mindustry-desktop.exe",
+          "sha256": "e72b1b40836f42f8527361f19c40139f210e3563412aea78d19f2fd61c234959"
+        }
+      ]
+    },
+    "server": {
+      "evidence": "160-server-20261212T174728-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-server",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE160a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin160\\mindustry-server.exe",
+          "sha256": "5e220e930ed1a745d5ce666c621719b2266df72f282922eb7469f53faaee3e3f"
+        }
+      ]
+    }
+  },
+  "prior_source_unchanged": true,
+  "donor_manifests_patches_unchanged": true,
+  "patch_replay_verified": true,
+  "root_source_drift": [],
+  "freeze_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
+  "no_default_repeated": false,
+  "excluded": [
+    "sector_shields160",
+    "mobile",
+    "unselected packages"
+  ],
+  "tests_run": false,
+  "gui_run": false,
+  "native_target_builds": false,
+  "release_authorized": false
+}

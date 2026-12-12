@@ -225,6 +225,7 @@ impl ServerRuntime {
             };
             initial_messages.extend(report_mod_load(scripts.load_mods_with_runtime(&mods, &mut host)?));
         }
+        let mut waves = Waves::default();
         let mut campaign = mindustry::modding::planet_content::ModCampaignContent {
             planets: &mut planets,
             presets: &mut sector_presets,
@@ -236,6 +237,7 @@ impl ServerRuntime {
             Some(&mut logic.units),
             &mut logic.weather,
             Some(&mut campaign),
+            &mut waves,
             &mut loader.registry,
             None,
             &mut logic.effects,
@@ -319,7 +321,7 @@ impl ServerRuntime {
             network,
             menus,
             maps,
-            waves: Waves::default(),
+            waves,
             version,
             data_directory,
             asset_cache,

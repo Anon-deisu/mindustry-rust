@@ -1249,6 +1249,8 @@ impl TextField {
                 TextFieldKey::X => return self.cut(true, metrics),
                 TextFieldKey::A => {
                     self.select_all();
+                    // TextAreaListener calls showCursor after the base keyDown returns.
+                    self.show_cursor();
                     return response;
                 }
                 TextFieldKey::Z => {

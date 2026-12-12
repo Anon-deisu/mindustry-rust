@@ -18,7 +18,7 @@ use crate::{
 use std::path::Path;
 
 mod unit_content;
-mod weather_content;
+pub(super) mod weather_content;
 
 pub struct PendingContent {
     pub key: ContentKey,
@@ -355,15 +355,19 @@ impl ContentParser {
         mod_name: &str,
         world: &mut World,
         units: Option<&mut UnitWorld>,
-        weather: &mut WeatherWorld,
+        waves: &mut crate::game::Waves,
+        changed_factories: &mut std::collections::HashSet<crate::ctype::ContentRef>,
         registry: &mut ContentRegistry,
         assets: &mut super::declared_assets::DeclaredReadAssets<'_>,
     ) -> Result<Vec<String>, String> {
         registry.set_current_mod(Some(mod_name.into()));
         let result = match &pending.target {
-            PatchTarget::Weather(reference) => weather_content::read_fields(
-                weather.definition_mut(reference), &pending.fields, registry, assets,
-            ),
+            PatchTarget::Unit(reference) => match units {
+                Some(units) => unit_content::read_mod_fields(
+                    world, reference, &pending.fields, units, registry, assets, waves, changed_factories,
+                ),
+                None => Err("Missing unit owner".into()),
+            },
             _ => Self::read_definition_fields(world, units, &pending.target, &pending.fields, registry, assets),
         };
         registry.set_current_mod(None);
