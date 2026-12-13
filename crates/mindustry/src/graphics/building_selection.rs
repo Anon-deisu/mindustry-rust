@@ -316,6 +316,57 @@ pub fn draw_item_select(
             config.draw_select(building, draw);
             return true;
         }
+        if let crate::world::blocks::defense::runtime::DefenseBlock::Radar(config) = &*config {
+            let crate::world::blocks::defense::runtime::DefenseState::Radar(state) =
+                &world.defense.states[&building.id]
+            else {
+                unreachable!()
+            };
+            state.draw_select(building, block, draw);
+            let _ = config;
+            return true;
+        }
+        if let crate::world::blocks::defense::runtime::DefenseBlock::BaseShield(config) =
+            &*config
+        {
+            let crate::world::blocks::defense::runtime::DefenseState::BaseShield(state) =
+                &world.defense.states[&building.id]
+            else {
+                unreachable!()
+            };
+            state.draw_select(
+                building,
+                config,
+                crate::game::Team::get(building.team as i32).color,
+                draw,
+            );
+            return true;
+        }
+        if let crate::world::blocks::defense::runtime::DefenseBlock::Regen(config) = &*config {
+            let crate::world::blocks::defense::runtime::DefenseState::Regen(state) =
+                &world.defense.states[&building.id]
+            else {
+                unreachable!()
+            };
+            let targets: Vec<_> = state
+                .targets
+                .iter()
+                .filter_map(|reference| {
+                    let target = world.resolve_building_ref(units, reference, None);
+                    let definition = world.resolve_block(&target.block);
+                    Some((target, definition))
+                })
+                .collect();
+            state.draw_select(
+                building,
+                config,
+                &targets,
+                &regions.region("block-select"),
+                world.time,
+                draw,
+            );
+            return true;
+        }
         if let crate::world::blocks::defense::runtime::DefenseBlock::Shockwave(config) = &*config
         {
             let crate::world::blocks::defense::runtime::DefenseState::Shockwave(state) =
