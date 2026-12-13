@@ -317,6 +317,81 @@ pub fn draw_item_select(
             config.draw_select(building, draw);
             return true;
         }
+        if let crate::world::blocks::defense::runtime::DefenseBlock::Mend(config) = &*config {
+            let crate::world::blocks::defense::runtime::DefenseState::Mend {
+                phase_heat, ..
+            } = &world.defense.states[&building.id]
+            else {
+                unreachable!()
+            };
+            let range = config.range + phase_heat * config.phase_range_boost;
+            let context = crate::ai::block_indexer::BuildingIndexContext::new(world, units);
+            let targets = world.block_indexer.each_block(
+                world,
+                &context,
+                Some(building.team),
+                building.x,
+                building.y,
+                range,
+                |_| true,
+            );
+            let mut color = config.base_color;
+            color.a = crate::arc::math::Mathf::absin(world.time, 4.0, 1.0);
+            let selection = regions.region("block-select");
+            for id in targets {
+                let target = &world.buildings[&id];
+                let definition = world.resolve_block(&target.block);
+                Drawf::selected(
+                    draw,
+                    target.tile_x(),
+                    target.tile_y(),
+                    definition.size,
+                    definition.offset,
+                    color,
+                    &selection,
+                );
+            }
+            Drawf::dash_circle(draw, building.x, building.y, range, config.base_color);
+            return true;
+        }
+        if let crate::world::blocks::defense::runtime::DefenseBlock::Overdrive(config) = &*config
+        {
+            let crate::world::blocks::defense::runtime::DefenseState::Overdrive {
+                phase_heat, ..
+            } = &world.defense.states[&building.id]
+            else {
+                unreachable!()
+            };
+            let range = config.range + phase_heat * config.phase_range_boost;
+            let context = crate::ai::block_indexer::BuildingIndexContext::new(world, units);
+            let targets = world.block_indexer.each_block(
+                world,
+                &context,
+                Some(building.team),
+                building.x,
+                building.y,
+                range,
+                |target| world.resolve_block(&target.block).can_overdrive,
+            );
+            let mut color = config.base_color;
+            color.a = crate::arc::math::Mathf::absin(world.time, 4.0, 1.0);
+            let selection = regions.region("block-select");
+            for id in targets {
+                let target = &world.buildings[&id];
+                let definition = world.resolve_block(&target.block);
+                Drawf::selected(
+                    draw,
+                    target.tile_x(),
+                    target.tile_y(),
+                    definition.size,
+                    definition.offset,
+                    color,
+                    &selection,
+                );
+            }
+            Drawf::dash_circle(draw, building.x, building.y, range, config.base_color);
+            return true;
+        }
         if let crate::world::blocks::defense::runtime::DefenseBlock::Radar(config) = &*config {
             let crate::world::blocks::defense::runtime::DefenseState::Radar(state) =
                 &world.defense.states[&building.id]

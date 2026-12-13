@@ -199,15 +199,17 @@ impl Rules {
                     .collect())
             },
         );
-        object.insert(
-            "weather".into(),
-            Value::Array(
-                self.weather
-                    .iter()
-                    .map(|weather| weather_to_json(weather, registry))
-                    .collect::<Result<_, _>>()?,
-            ),
-        );
+        if !self.weather.is_empty() {
+            object.insert(
+                "weather".into(),
+                Value::Array(
+                    self.weather
+                        .iter()
+                        .map(|weather| weather_to_json(weather, registry))
+                        .collect::<Result<_, _>>()?,
+                ),
+            );
+        }
         for (field, values) in [
             ("bannedBlocks", &self.banned_blocks),
             ("revealedBlocks", &self.revealed_blocks),
@@ -275,13 +277,12 @@ impl Rules {
         }
         object.insert("attributes".into(), Value::Object(values));
         object.insert("objectives".into(), self.objectives.to_json(registry, blocks, position)?);
-        object.insert(
-            "planetBackground".into(),
-            match &self.planet_background {
-                Some(background) => planet_to_json(background, registry)?,
-                None => Value::Null,
-            },
-        );
+        if let Some(background) = &self.planet_background {
+            object.insert(
+                "planetBackground".into(),
+                planet_to_json(background, registry)?,
+            );
+        }
         Ok(Value::Object(object))
     }
 
