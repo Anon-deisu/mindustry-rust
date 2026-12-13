@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/ui/dialogs/CanvasEditDialog.java
+// Source: core/src/mindustry/ui/dialogs/BaseDialog.java (close button)
+// Source: Arc/arc-core/src/arc/scene/ui/{Dialog,Button,layout/Table}.java
 // Source: Arc/arc-core/src/arc/graphics/Pixmap.java (nearest-neighbor import)
 use crate::{
     EntityId,
@@ -17,6 +19,7 @@ use crate::{
         file_chooser::{FileChooser, FileChooserRequest},
         fonts::icon_code,
         grid_image::GridImage,
+        menu_builder::MenuAssetSource,
     },
     world::{
         BuildingRef, Definition,
@@ -81,6 +84,104 @@ enum Hit {
     Image,
 }
 
+const FOOTER: [(Hit, &str, &str); 3] = [
+    (Hit::Back, "@back", "left"),
+    (Hit::Import, "@import", "image"),
+    (Hit::Export, "@export", "export"),
+];
+
+#[derive(Default)]
+struct CanvasLayout {
+    pane: Bounds,
+    image: Bounds,
+    palette: Bounds,
+    tools: [Bounds; 2],
+    buttons: [Bounds; 3],
+    button_padding: [f32; 4],
+    icon_sizes: [f32; 3],
+    cell: f32,
+}
+
+impl CanvasLayout {
+    fn new(dialog: &CanvasEditDialog, colors: usize, assets: &impl MenuAssetSource) -> Self {
+        let scale = dialog.scale;
+        let size = if dialog.mobile && dialog.width > dialog.height {
+            290.0_f32.min(dialog.height / scale - 75.0 / scale)
+        } else {
+            480.0
+        } * scale;
+        let padding = |name| assets.drawable_padding(name).map(|v| v * scale);
+        let [left, right, top, bottom] = padding("window-empty");
+        let [pl, pr, pt, pb] = padding("pane");
+        let button_padding = padding("button");
+        let [bl, br, bt, bb] = button_padding;
+        // Dialog and its two tables each pad their cells by 3. The close
+        // button sets the 160x64 defaults inherited by Import and Export.
+        let gap = 6.0 * scale;
+        let button_w = 160.0 * scale;
+        let button_h = 64.0 * scale;
+        let cx = (dialog.width + left - right) / 2.0;
+        let cy = (dialog.height + bottom - top + button_h + 2.0 * gap) / 2.0;
+        let buttons = std::array::from_fn(|i| Bounds::new(
+            (cx - button_w / 2.0 + (i as f32 - 1.0) * (button_w + gap)).round(),
+            (bottom + gap).round(),
+            button_w.round(),
+            button_h.round(),
+        ));
+        let cell = 44.0 * scale;
+        let palette_w = colors.min(8) as f32 * cell + bl + br;
+        let palette_h = colors.div_ceil(8) as f32 * cell + bt + bb;
+        let pane_w = size + pl + pr;
+        let pane_h = size + pt + pb;
+        let pane = Bounds::new(
+            (cx - pane_w / 2.0).round(),
+            (cy + (palette_h + gap - pane_h) / 2.0).floor(),
+            pane_w.round(),
+            pane_h.round(),
+        );
+        let image = Bounds::new(
+            pane.x + pl.round(),
+            pane.y + pane.height - pt.round() - size.round(),
+            size.round(),
+            size.round(),
+        );
+        let palette = Bounds::new(
+            (cx - palette_w / 2.0).round(),
+            (cy - (pane_h + gap + palette_h) / 2.0).floor(),
+            palette_w.round(),
+            palette_h.round(),
+        );
+        // The pane spans all three columns. Arc distributes any surplus
+        // width equally and centers the two one-cell tools on the whole row.
+        let tool_w = cell + bl + br;
+        let tool_h = cell + bt + bb;
+        let extra = (pane_w - palette_w - 2.0 * (tool_w + gap)).max(0.0) / 3.0;
+        let offset = (palette_w + tool_w) / 2.0 + gap + extra;
+        let tools = [-offset, offset].map(|dx| Bounds::new(
+            (cx + dx - tool_w / 2.0).round(),
+            (cy - (pane_h + gap + tool_h) / 2.0).floor(),
+            tool_w.round(),
+            tool_h.round(),
+        ));
+        Self {
+            pane, image, palette, tools, buttons, button_padding, cell,
+            icon_sizes: FOOTER.map(|(_, _, icon)| {
+                assets.glyph_min_size(icon_code(icon).unwrap(), FontKind::Icon)
+            }),
+        }
+    }
+
+    fn cell_bounds(&self, panel: Bounds, index: usize) -> Bounds {
+        let [left, _, top, _] = self.button_padding;
+        Bounds::new(
+            panel.x + (left + (index % 8) as f32 * self.cell).round(),
+            panel.y + panel.height - (top + (index / 8) as f32 * self.cell).round() - self.cell.round(),
+            self.cell.round(),
+            self.cell.round(),
+        )
+    }
+}
+
 pub struct CanvasEditDialog {
     pub shown: bool,
     pub building: Option<EntityId>,
@@ -97,9 +198,11 @@ pub struct CanvasEditDialog {
     width: f32,
     height: f32,
     scale: f32,
+    layout: CanvasLayout,
     pointer: [f32; 2],
     pressed: Option<Hit>,
-    last_pixel: Option<(i32, i32)>,
+    right_drag: bool,
+    last_pixel: (i32, i32),
 }
 impl Default for CanvasEditDialog {
     fn default() -> Self {
@@ -119,19 +222,30 @@ impl Default for CanvasEditDialog {
             width: 0.0,
             height: 0.0,
             scale: 1.0,
+            layout: CanvasLayout::default(),
             pointer: [0.0; 2],
             pressed: None,
-            last_pixel: None,
+            right_drag: false,
+            last_pixel: (0, 0),
         }
     }
 }
 impl CanvasEditDialog {
-    pub fn show_world(&mut self, reference: BuildingRef, world: &World, units: &UnitWorld) {
+    pub fn show_world(
+        &mut self,
+        reference: BuildingRef,
+        world: &World,
+        units: &UnitWorld,
+        pointer: [f32; 2],
+        assets: &impl MenuAssetSource,
+    ) {
         let building = world.resolve_building_ref(units, &reference, None);
         let definition = world.processors.definitions[&building.block.object_id()].clone();
         let LogicState::Canvas(canvas) = super::building_view::logic_state(world, units, &reference) else {
             unreachable!()
         };
+        self.layout = CanvasLayout::new(self, canvas_definition(&definition).palette.len(), assets);
+        self.pointer = pointer;
         self.show(building.id, definition, canvas);
         self.target_ref = Some(building.reference.clone());
     }
@@ -151,7 +265,8 @@ impl CanvasEditDialog {
         self.fill = false;
         self.grid = true;
         self.elapsed = 0.0;
-        self.last_pixel = None;
+        self.last_pixel = (0, 0);
+        self.right_drag = false;
         self.pressed = None;
         self.shown = true;
     }
@@ -184,7 +299,7 @@ impl CanvasEditDialog {
     pub fn begin_hidden(&mut self) {
         self.shown = false;
         self.pressed = None;
-        self.last_pixel = None;
+        self.right_drag = false;
     }
     /// Upstream hides and saves the dialog on a viewport resize.
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) -> Option<CanvasEditAction> {
@@ -211,9 +326,7 @@ impl CanvasEditDialog {
     pub fn saved(&mut self, close: bool) {
         self.modified.set(false);
         if close {
-            self.shown = false;
-            self.pressed = None;
-            self.last_pixel = None;
+            self.begin_hidden();
             *self.pixmap.borrow_mut() = None;
             self.definition = None;
             self.building = None;
@@ -304,51 +417,8 @@ impl CanvasEditDialog {
         let color = self.pixmap().get(x, y);
         self.current_color = color;
     }
-    fn image_bounds(&self) -> Bounds {
-        let size = if self.mobile && self.width > self.height {
-            290.0_f32.min(self.height / self.scale - 75.0 / self.scale)
-        } else {
-            480.0
-        } * self.scale;
-        let rows = canvas_definition(self.definition.as_ref().unwrap()).palette.len().div_ceil(8) as f32;
-        let total_height = size + rows * 44.0 * self.scale;
-        Bounds::new(
-            (self.width - size) / 2.0,
-            (self.height - 72.0 * self.scale - total_height) / 2.0
-                + 72.0 * self.scale
-                + rows * 44.0 * self.scale,
-            size,
-            size,
-        )
-    }
-    fn palette_bounds(&self, index: usize) -> Bounds {
-        let image = self.image_bounds();
-        Bounds::new(
-            self.width / 2.0 - 176.0 * self.scale + (index % 8) as f32 * 44.0 * self.scale,
-            image.y - (index / 8 + 1) as f32 * 44.0 * self.scale,
-            44.0 * self.scale,
-            44.0 * self.scale,
-        )
-    }
-    fn toggle_bounds(&self, fill: bool) -> Bounds {
-        let image = self.image_bounds();
-        Bounds::new(
-            self.width / 2.0 + if fill { 176.0 } else { -220.0 } * self.scale,
-            image.y - 44.0 * self.scale,
-            44.0 * self.scale,
-            44.0 * self.scale,
-        )
-    }
-    fn button_bounds(&self, index: usize) -> Bounds {
-        Bounds::new(
-            self.width / 2.0 - 225.0 * self.scale + index as f32 * 150.0 * self.scale,
-            4.0 * self.scale,
-            150.0 * self.scale,
-            64.0 * self.scale,
-        )
-    }
     fn pixel_at_pointer(&self) -> (i32, i32) {
-        let bounds = self.image_bounds();
+        let bounds = self.layout.image;
         let image = self.pixmap();
         (
             ((self.pointer[0] - bounds.x) / (bounds.width / image.width as f32)) as i32,
@@ -359,35 +429,31 @@ impl CanvasEditDialog {
     }
     fn hit(&self) -> Option<Hit> {
         let has = |bounds: Bounds| bounds.contains(self.pointer[0], self.pointer[1]);
-        for (index, hit) in [Hit::Back, Hit::Import, Hit::Export]
-            .into_iter()
-            .enumerate()
-        {
-            if has(self.button_bounds(index)) {
+        for ((hit, _, _), bounds) in FOOTER.into_iter().zip(self.layout.buttons) {
+            if has(bounds) {
                 return Some(hit);
             }
         }
-        if has(self.toggle_bounds(false)) {
-            return Some(Hit::Grid);
-        }
-        if has(self.toggle_bounds(true)) {
-            return Some(Hit::Fill);
+        for (hit, panel) in [Hit::Grid, Hit::Fill].into_iter().zip(self.layout.tools) {
+            if has(self.layout.cell_bounds(panel, 0)) {
+                return Some(hit);
+            }
         }
         for index in 0..canvas_definition(self.definition.as_ref().unwrap()).palette.len() {
-            if has(self.palette_bounds(index)) {
+            if has(self.layout.cell_bounds(self.layout.palette, index)) {
                 return Some(Hit::Color(index));
             }
         }
-        has(self.image_bounds()).then_some(Hit::Image)
+        has(self.layout.image).then_some(Hit::Image)
     }
     pub fn input(&mut self, event: UiInput) -> Option<CanvasEditAction> {
         match event {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
-                if let Some(previous) = self.last_pixel {
+                if !self.fill && (self.pressed == Some(Hit::Image) || self.right_drag) {
                     let next = self.pixel_at_pointer();
-                    self.draw_line(previous, next);
-                    self.last_pixel = Some(next);
+                    self.draw_line(self.last_pixel, next);
+                    self.last_pixel = next;
                 }
             }
             UiInput::PointerDown => {
@@ -396,12 +462,17 @@ impl CanvasEditDialog {
                     let (x, y) = self.pixel_at_pointer();
                     if self.fill {
                         self.flood_fill(x, y);
+                        self.pressed = None;
                     } else {
                         self.draw_pixel(x, y);
-                        self.last_pixel = Some((x, y));
+                        self.last_pixel = (x, y);
                     }
                 }
             }
+            // The source listener accepts right-button focus without changing
+            // lastX/lastY. Only the subsequent touchDragged paints.
+            UiInput::PointerRightDown => self.right_drag = self.hit() == Some(Hit::Image),
+            UiInput::PointerRightUp => self.right_drag = false,
             UiInput::PointerMiddleDown => {
                 if self.hit() == Some(Hit::Image) {
                     let (x, y) = self.pixel_at_pointer();
@@ -409,7 +480,6 @@ impl CanvasEditDialog {
                 }
             }
             UiInput::PointerUp => {
-                self.last_pixel = None;
                 let pressed = self.pressed.take();
                 if pressed == self.hit() {
                     match pressed {
@@ -431,29 +501,16 @@ impl CanvasEditDialog {
         None
     }
     pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
-        styles
-            .get("defaultDialog")
-            .drawable("stageBackground")
-            .unwrap()
-            .draw(
-                list,
-                Bounds::new(0.0, 0.0, self.width, self.height),
-                self.scale,
-                1.0,
-            );
+        let dialog = styles.get("defaultDialog");
+        let screen = Bounds::new(0.0, 0.0, self.width, self.height);
+        for layer in ["stageBackground", "background"] {
+            dialog.drawable(layer).unwrap().draw(list, screen, self.scale, 1.0);
+        }
         let image = self.pixmap();
-        let bounds = self.image_bounds();
+        let layout = &self.layout;
+        let bounds = layout.image;
         list.color = WHITE;
-        list.nine_patch(
-            "pane",
-            [
-                bounds.x - 8.0 * self.scale,
-                bounds.y - 8.0 * self.scale,
-                bounds.width + 16.0 * self.scale,
-                bounds.height + 16.0 * self.scale,
-            ],
-            self.scale,
-        );
+        list.nine_patch("pane", layout.pane.rect(), self.scale);
         let step_x = bounds.width / image.width as f32;
         let step_y = bounds.height / image.height as f32;
         for y in 0..image.height {
@@ -472,39 +529,64 @@ impl CanvasEditDialog {
             GridImage::new(image.width, image.height).draw(list, bounds);
         }
         if !self.mobile && bounds.contains(self.pointer[0], self.pointer[1]) {
-            let x = ((self.pointer[0] - bounds.x) / step_x).round() * step_x + bounds.x;
-            let y = ((self.pointer[1] - bounds.y) / step_y).round() * step_y + bounds.y;
+            // Mathf.round(value, step) truncates, just like convertX/convertY.
+            let (column, row) = self.pixel_at_pointer();
+            let stroke = 6.0 * self.scale;
+            let space = stroke - 1.0;
+            let x = bounds.x + column as f32 * step_x - space;
+            let y = bounds.y + (image.height - 1 - row) as f32 * step_y - space;
+            let w = step_x + 2.0 * space;
+            let h = step_y + 2.0 * space;
             list.color = Pal::ACCENT;
-            list.stroke = 6.0 * self.scale;
-            outline(list, Bounds::new(x, y, step_x, step_y));
+            list.rect(x, y, w, stroke);
+            list.rect(x, y + h - stroke, w, stroke);
+            list.rect(x + w - stroke, y, stroke, h);
+            list.rect(x, y, stroke, h);
         }
+        let hovered = self.hit();
+        let state = |hit, checked| {
+            if hovered == Some(hit) && self.pressed == Some(hit) {
+                "down"
+            } else if checked {
+                "checked"
+            } else if hovered == Some(hit) {
+                "over"
+            } else {
+                "up"
+            }
+        };
+        list.color = WHITE;
+        list.nine_patch("button", layout.palette.rect(), self.scale);
+        let swatch = (30.0 * self.scale).round();
         for (index, color) in canvas_definition(self.definition.as_ref().unwrap())
             .palette
             .iter()
             .copied()
             .enumerate()
         {
-            let bounds = self.palette_bounds(index);
-            list.color = WHITE;
-            list.nine_patch("button", bounds.rect(), self.scale);
+            let bounds = layout.cell_bounds(layout.palette, index);
+            styles.get("squareTogglei")
+                .drawable(state(Hit::Color(index), color == self.current_color))
+                .unwrap()
+                .draw(list, bounds, self.scale, 1.0);
             list.color = Color::rgba8888(color);
             list.rect(
-                bounds.x + 7.0 * self.scale,
-                bounds.y + 7.0 * self.scale,
-                30.0 * self.scale,
-                30.0 * self.scale,
+                bounds.x + (bounds.width - swatch) / 2.0,
+                bounds.y + (bounds.height - swatch) / 2.0,
+                swatch,
+                swatch,
             );
-            if color == self.current_color {
-                list.color = Pal::ACCENT;
-                list.stroke = 3.0 * self.scale;
-                outline(list, bounds);
-            }
         }
-        for (fill, icon, checked) in [(false, "grid", self.grid), (true, "fill", self.fill)] {
-            let bounds = self.toggle_bounds(fill);
+        let tools = [(Hit::Grid, "grid", self.grid), (Hit::Fill, "fill", self.fill)];
+        for ((hit, icon, checked), panel) in tools.into_iter().zip(layout.tools) {
+            let bounds = layout.cell_bounds(panel, 0);
             list.color = WHITE;
-            list.nine_patch("button", bounds.rect(), self.scale);
-            list.color = if checked { Pal::ACCENT } else { WHITE };
+            list.nine_patch("button", panel.rect(), self.scale);
+            styles.get("clearNoneTogglei")
+                .drawable(state(hit, checked))
+                .unwrap()
+                .draw(list, bounds, self.scale, 1.0);
+            list.color = WHITE;
             crate::ui::icon_draw::centered(
                 list,
                 icon_code(icon).unwrap(),
@@ -514,22 +596,27 @@ impl CanvasEditDialog {
                 ],
             );
         }
-        for (index, label) in ["@back", "@import", "@export"].iter().enumerate() {
-            let bounds = self.button_bounds(index);
-            styles
-                .get("defaultt")
-                .drawable("up")
+        let [left, right, top, bottom] = layout.button_padding;
+        let style = styles.get("defaultt");
+        for (index, (hit, label, icon)) in FOOTER.into_iter().enumerate() {
+            let bounds = layout.buttons[index];
+            style.drawable(state(hit, false))
                 .unwrap()
                 .draw(list, bounds, self.scale, 1.0);
+            let x = bounds.x + left;
+            let y = bounds.y + (bounds.height + bottom - top) / 2.0;
+            let icon_size = layout.icon_sizes[index];
             list.color = WHITE;
-            list.text(
+            crate::ui::icon_draw::centered(
+                list, icon_code(icon).unwrap(), [x + icon_size / 2.0, y],
+            );
+            let width = bounds.width - left - right - icon_size;
+            list.color = style.color("fontColor").unwrap();
+            list.text_wrapped(
                 bundle.resolve(label),
-                [
-                    bounds.x + bounds.width / 2.0,
-                    bounds.y + bounds.height / 2.0,
-                ],
+                [x + icon_size + width / 2.0, y],
+                width,
                 self.scale,
-                0.0,
                 align::CENTER,
                 FontKind::Default,
             );
@@ -543,18 +630,6 @@ fn canvas_definition(definition: &Definition<LogicDefinition>) -> Ref<'_, Canvas
         LogicDefinition::Canvas(canvas) => canvas,
         _ => unreachable!("Canvas dialog retains its original CanvasBlock definition"),
     })
-}
-
-fn outline(list: &mut DrawList, b: Bounds) {
-    let points = [
-        [b.x, b.y],
-        [b.x + b.width, b.y],
-        [b.x + b.width, b.y + b.height],
-        [b.x, b.y + b.height],
-    ];
-    for index in 0..4 {
-        list.line(points[index], points[(index + 1) % 4]);
-    }
 }
 
 fn find_closest(definition: &CanvasBlock, mut color: u32) -> u32 {

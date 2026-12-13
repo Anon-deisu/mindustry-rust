@@ -124,8 +124,13 @@ pub fn build_metadata(
         ),
         (
             "rules",
-            serde_json::to_string(&state.rules.borrow().to_json(registry, blocks, building_position).map_err(invalid)?)
-                .map_err(invalid)?,
+            // MapIO.writeMap supplies the editor tags and rewrites rules from
+            // the live state. Both the catalog and this tag must keep presets.
+            if !context.headless && context.extra_tags.is_some() {
+                state.rules.borrow().map_rules_tag(registry, blocks, building_position)
+            } else {
+                super::json_io::write(&*state.rules.borrow(), registry, blocks, building_position)
+            }.map_err(invalid)?,
         ),
         (
             "sectorPreset",

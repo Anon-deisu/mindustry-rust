@@ -341,10 +341,10 @@ impl UnitRenderer {
         for side in [-1.0, 1.0] {
             let mut color = def.mech_leg_color;
             color.lerp(Color::WHITE, unit.hit_time.clamp(0.0, 1.0));
-            color.a = (side * extension / def.mech_stride)
+            let alpha = (side * extension / def.mech_stride)
                 .max(0.0)
                 .max(unit.hit_time);
-            draw.mix = color;
+            draw.mix = mix_color(color, alpha);
             draw.sprite(
                 &leg.name,
                 unit.x
@@ -356,10 +356,7 @@ impl UnitRenderer {
                 unit.base_rotation - 90.0 + 35.0 * side * elevation,
             );
         }
-        draw.mix = Color {
-            a: unit.hit_time,
-            ..Color::WHITE
-        };
+        draw.mix = mix_color(Color::WHITE, unit.hit_time);
         draw.color = Color::WHITE;
         if let Some(floor) = &unit.last_drown_floor {
             let mut color = world.resolve_block(floor).map_color;
@@ -401,6 +398,7 @@ impl UnitRenderer {
         if unit.hidden_in_fog {
             return;
         }
+        Self::apply_color(unit, def, draw);
         let mounts = unit.mounts.clone();
         for mount_ref in &mounts {
             let weapon_ref = mount_ref.borrow().weapon.clone();
@@ -655,6 +653,7 @@ impl UnitRenderer {
         if def.draw_body {
             Self::draw_outline(unit, def, regions, draw);
         }
+        Self::apply_color(unit, def, draw);
         for mount_ref in &unit.mounts {
             let mount = mount_ref.borrow();
             let weapon_ref = mount.weapon.clone();
@@ -665,6 +664,7 @@ impl UnitRenderer {
                 draw.z = z;
             }
         }
+        draw.reset();
         if def.engine_layer > 0.0 {
             draw.z = def.engine_layer;
         }
@@ -741,6 +741,7 @@ impl UnitRenderer {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
+        draw.reset();
         let outline = def
             .outline_region
             .as_ref()
@@ -1054,8 +1055,7 @@ impl UnitRenderer {
             if let Some(floor) = &unit.last_drown_floor {
                 let mut color = world.resolve_block(floor).map_color;
                 color.mul(0.83);
-                color.a = unit.drown_time * 0.9;
-                draw.mix = color;
+                draw.mix = mix_color(color, unit.drown_time * 0.9);
             }
         }
     }
@@ -1068,13 +1068,14 @@ impl UnitRenderer {
                 (unit.heal_time - unit.hit_time).clamp(0.0, 1.0),
             );
         }
-        mix.a = unit.hit_time.max(if def.heal_flash {
-            unit.heal_time.clamp(0.0, 1.0)
-        } else {
-            0.0
-        });
-        draw.mix = mix;
+        let heal = if def.heal_flash { Mathf::clamp(unit.heal_time) } else { 0.0 };
+        draw.mix = mix_color(mix, unit.hit_time.max(heal));
     }
+}
+// Arc Draw.mixcol clamps the amount before packing the batch mix color.
+fn mix_color(mut color: Color, amount: f32) -> Color {
+    color.a = Mathf::clamp(amount);
+    super::drawf::packed_vertex_color(color.to_float_bits())
 }
 fn part_params(
     _unit: &Unit,

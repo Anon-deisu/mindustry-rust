@@ -142,9 +142,7 @@ impl Renderer {
 
     pub fn unload_save_preview(&mut self, asset_path: &Path) {
         let region = self.save_previews.remove(asset_path).unwrap();
-        let metadata = self.regions.remove(&region.name).unwrap();
-        let texture = self.textures.remove(&metadata.image).unwrap();
-        unsafe { texture.dispose(); }
+        self.remove_generated_texture(&region.name);
     }
 
     pub fn load_save_preview(&mut self, asset_path: &Path) -> Result<(), Box<dyn Error>> {

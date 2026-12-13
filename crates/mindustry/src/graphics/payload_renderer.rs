@@ -46,10 +46,10 @@ use crate::{
         Building, TILE_SIZE,
         blocks::{
             defense::{runtime::DefenseRuntime, target_dummy::TargetDummyDisplay},
-            distribution::runtime::LogisticsRuntime,
+            distribution::runtime::{LogisticsRuntime, LogisticsState},
             logic::runtime::LogicState,
             payloads::{
-                BuildingOwnedState, Payload, PayloadRef, PayloadDefinition, PayloadState, UnitPayload,
+                BuildingOwnedState, Payload, PayloadRef, PayloadState, UnitPayload,
                 render::{PayloadDraw, PayloadTransform},
             },
         },
@@ -60,6 +60,7 @@ use crate::{
 /// The exact carried state is passed to that owner, never inserted into a
 /// substitute World or represented by a content icon.
 pub trait PayloadGraphics: RegionSource + TargetDummyDisplay {
+    fn overlay_icon(&self, name: &str) -> TextureRegion;
     fn draw_logic_payload(
         &mut self,
         world: &World,
@@ -159,15 +160,17 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
             1.0,
         );
         draw.z = previous_z;
-        draw.set_z_transform(Some(ZTransform::BuildPayload { base_z: previous_z }));
+        // Arc applies zTransform on the next Draw.z(), not on Draw.rect().
+        // Full-icon overrides keep the batch depth just selected by the parent.
+        let conveyor = payload.payloads.as_deref().is_some_and(PayloadState::uses_payload_icon);
+        if !conveyor && !payload.logistics.as_deref().is_some_and(LogisticsState::uses_payload_icon) {
+            draw.set_z_transform(Some(ZTransform::BuildPayload { base_z: previous_z }));
+        }
         payload.build.bind_tile_ref(world.empty_tile_ref());
 
         let block = world.resolve_block(&payload.build.block);
         let regions = BackendRegions(Rc::clone(&self.backend));
-        if world.payloads.definitions.get(&payload.build.block.object_id()).is_some_and(|handle| {
-            matches!(&*handle.borrow(), PayloadDefinition::Conveyor(_) | PayloadDefinition::Router(_))
-        }) {
-            // PayloadConveyor.payloadDraw is inherited by PayloadRouter.
+        if conveyor {
             let icon = block
                 .full_icon
                 .as_ref()
@@ -317,6 +320,9 @@ impl<B: PayloadGraphics> PayloadDraw for PayloadRenderer<'_, '_, B> {
                 PayloadTransform { x: building.x, y: building.y, rotation: building.rotation as f32 * 90.0 }
             }
         }
+    }
+    fn overlay_icon(&self, name: &str) -> TextureRegion {
+        self.backend.borrow().overlay_icon(name)
     }
     fn payload_icon(&mut self, payload: &PayloadRef) -> TextureRegion {
         match &*payload.borrow() {

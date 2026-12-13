@@ -44,6 +44,7 @@ pub struct FloorRenderer {
     chunks_x: i32,
     chunks_y: i32,
     cache_loaded: bool,
+    editor: bool,
     pub cache_layers: CacheLayers,
 }
 
@@ -51,7 +52,7 @@ impl Default for FloorRenderer {
     fn default() -> Self {
         Self {
             cache: BTreeMap::new(), dirty: BTreeSet::new(),
-            chunks_x: 0, chunks_y: 0, cache_loaded: false,
+            chunks_x: 0, chunks_y: 0, cache_loaded: false, editor: false,
             cache_layers: CacheLayers::init(),
         }
     }
@@ -86,6 +87,9 @@ impl FloorRenderer {
     pub const CHUNK_UNITS: f32 = 240.0;
     pub fn new() -> Self {
         Self::default()
+    }
+    pub(crate) fn for_editor() -> Self {
+        Self { editor: true, ..Self::default() }
     }
     pub fn is_loaded(&self) -> bool {
         self.cache_loaded
@@ -242,10 +246,10 @@ impl FloorRenderer {
                     let block = world.resolve_block(&tile.block);
                     let floor = world.floor(&tile.floor).unwrap();
                     let floor_block = world.resolve_block(&tile.floor);
-                    let darkened = world.environment.is_darkened(tile).unwrap_or_else(|| {
-                        block.solid
-                            && ((!block.synthetic() && block.fills_tile) || block.force_dark)
-                    });
+                    // EditorTile.isDarkened is false on the canvas. During in-game
+                    // editing the same tiles use the normal world renderer.
+                    let darkened = !(self.editor && tile.is_editor_tile())
+                        && world.environment.is_darkened(tile).unwrap_or_else(|| block.is_darkened());
                     if block.cache_layer == layer
                         && layer == CacheLayer::WALLS
                         && !(darkened && tile.data >= 5)

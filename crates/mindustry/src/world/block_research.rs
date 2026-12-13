@@ -7,10 +7,14 @@ impl Block {
         if !self.research_cost.is_null() { return self.research_cost.clone(); }
         if self.research_cost_multiplier <= 0.0 { return crate::type_::ItemStackArrayRef::empty(); }
         crate::type_::ItemStackArrayRef::from_stacks(self.requirements.iter().map(|stack| {
-            let item_multiplier = self.research_cost_multipliers.get(stack.borrow().item.as_ref().unwrap()).copied().unwrap_or(1.0);
-            let quantity = Mathf::round_step(60.0 * self.research_cost_multiplier
-                + (stack.amount() as f32).powf(1.11) * 20.0 * self.research_cost_multiplier * item_multiplier, 10.0) as i32;
-            crate::type_::ItemStackRef::from_item(stack.borrow().item.as_ref().unwrap().clone(), crate::ui::format::round_amount(quantity))
+            let stack = stack.borrow();
+            let item = stack.item.as_ref().unwrap();
+            let item_multiplier = self.research_cost_multipliers.get(item).copied().unwrap_or(1.0);
+            let cost = 60.0 * self.research_cost_multiplier
+                + Mathf::pow(stack.amount as f32, 1.11) * 20.0 * self.research_cost_multiplier * item_multiplier;
+            // Arc Mathf.round(float, int) truncates before multiplying by the integer step.
+            let quantity = ((cost / 10.0) as i32).wrapping_mul(10);
+            crate::type_::ItemStackRef::from_item(item.clone(), crate::ui::format::round_amount(quantity))
         }).collect())
     }
     pub fn get_dependencies(&self, mut consumer: impl FnMut(crate::ctype::ContentRef)) {

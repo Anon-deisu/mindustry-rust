@@ -32,6 +32,9 @@ impl TargetDummyDisplay for NativePayloadGraphics<'_> {
     }
 }
 impl PayloadGraphics for NativePayloadGraphics<'_> {
+    fn overlay_icon(&self, name: &str) -> TextureRegion {
+        self.renderer.icon_region(name)
+    }
     fn draw_logic_payload(
         &mut self,
         world: &World,
@@ -70,9 +73,16 @@ pub fn draw_unit_reference(
         renderer, bundle, draw_displays: !settings.get_bool("hidedisplays"), screen_size,
     };
     let context = frame_settings(&logic.state, logic.world.time, logic.time.delta, lod, settings, ui_scale);
-    payload_renderer::draw_unit_reference(
-        &mut logic.world, &mut logic.units, reference, context, &mut backend, random, draw,
-    )?;
+    // UnitType.draw checks the live team before drawing the body and its payload.
+    // WaterMoveComp.draw follows UnitComp.draw independently.
+    let unit = logic.units.resolve_ref(&logic.world, reference, None);
+    if !mindustry::input::command_selection_queries::unit_in_fog(
+        unit, logic.player_team, &logic.fog, &logic.state.rules.borrow(), logic.state.is_campaign(),
+    ) {
+        payload_renderer::draw_unit_reference(
+            &mut logic.world, &mut logic.units, reference, context, &mut backend, random, draw,
+        )?;
+    }
     logic.units.with_unit_ref_mut_access(&mut logic.world, reference, |unit, world, units| {
         let definition = units.resolve_unit_type(unit.type_ref());
         let rules = logic.state.rules.borrow();

@@ -1577,7 +1577,7 @@ impl Logic {
             count_payloads(&mut self.state.teams, &unit.payloads, type_count, &self.world, &self.units);
         }
         for player in self.players.iter_group() {
-            self.state.teams.record_player(player.team, player.id);
+            self.state.teams.record_player(player);
         }
         self.state.teams.finish_stats_update(&self.state.rules.borrow());
         self.units

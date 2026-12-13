@@ -77,11 +77,18 @@ pub enum HostObject {
     ItemStackClass,
     ItemStack(crate::type_::ItemStackRef),
     ItemStackArray(crate::type_::ItemStackArrayRef),
+    BlockRequirement(crate::type_::ItemStackRef),
+    BlockRequirements(crate::type_::ItemStackArrayRef),
+    BlockMeta(super::console_content_host::BlockMeta),
     ItemStackList(std::rc::Rc<std::cell::RefCell<Vec<Option<crate::type_::ItemStackRef>>>>),
     Groups,
     UnitGroup,
     PlayerGroup,
     TeamClass,
+    Teams,
+    TeamData(TeamId),
+    // All access paths share this live Seq, including across event callbacks.
+    TeamCores(TeamId),
     ContentLoader,
     ContentTypeClass,
     ContentType(ContentType),
@@ -134,6 +141,9 @@ impl HostObject {
             Self::RuleSequence(v) => v.identity_key(),
             Self::ItemStack(v) => format!("itemstack:{}", v.allocation_id()),
             Self::ItemStackArray(v) => format!("itemstackarray:{}", v.allocation_id()),
+            // Keep read-only views distinct from writable TechNode and ItemStack proxies.
+            Self::BlockRequirement(v) => format!("blockrequirement:{}", v.allocation_id()),
+            Self::BlockRequirements(v) => format!("blockrequirements:{}", v.allocation_id()),
             Self::ItemStackList(v) => format!("itemstacklist:{}", std::rc::Rc::as_ptr(v) as usize),
             Self::FloorChange(v) => format!("floorchange:{}", v.allocation_id()),
             Self::OverlayChange(v) => format!("overlaychange:{}", v.allocation_id()),
@@ -206,8 +216,9 @@ impl HostObject {
             Self::RuleIterator(v) => v.class_name(),
             Self::RuleEntry(v) => v.class_name(),
             Self::RuleSequence(_) => "arc.struct.Seq",
-            Self::ItemStackClass | Self::ItemStack(_) => "mindustry.type.ItemStack",
-            Self::ItemStackArray(_) => "mindustry.type.ItemStack[]",
+            Self::ItemStackClass | Self::ItemStack(_) | Self::BlockRequirement(_) => "mindustry.type.ItemStack",
+            Self::ItemStackArray(_) | Self::BlockRequirements(_) => "mindustry.type.ItemStack[]",
+            Self::BlockMeta(meta) => meta.class_name(),
             Self::ItemStackList(_) => "arc.struct.Seq",
             Self::Vars => "mindustry.Vars",
             Self::Menus => "mindustry.ui.Menus",
@@ -223,6 +234,9 @@ impl HostObject {
             Self::Groups => "mindustry.gen.Groups",
             Self::UnitGroup | Self::PlayerGroup => "mindustry.entities.EntityGroup",
             Self::TeamClass | Self::Team(_) => "mindustry.game.Team",
+            Self::Teams => "mindustry.game.Teams",
+            Self::TeamData(_) => "mindustry.game.Teams.TeamData",
+            Self::TeamCores(_) => "arc.struct.Seq",
             Self::ContentLoader => "mindustry.core.ContentLoader",
             Self::ContentTypeClass | Self::ContentType(_) => "mindustry.ctype.ContentType",
             Self::ContentSequence(_) => "arc.struct.Seq",
@@ -279,14 +293,15 @@ impl HostObject {
             Self::RuleEntry(_) => &["key", "value"],
             Self::RuleSequence(_) => &["size"],
             Self::ItemStackClass => &["empty"],
-            Self::ItemStack(_) => &["item", "amount"],
-            Self::ItemStackArray(_) => &["length"],
+            Self::ItemStack(_) | Self::BlockRequirement(_) => &["item", "amount"],
+            Self::ItemStackArray(_) | Self::BlockRequirements(_) => &["length"],
+            Self::BlockMeta(meta) => meta.fields(),
             Self::ItemStackList(_) => &["size"],
             Self::Vars => &[
                 "player", "world", "state", "content", "net", "tilesize", "headless", "logicVars",
             ],
             Self::Core => &["input", "settings", "bundle"],
-            Self::State => &["wave", "wavetime", "tick", "gameOver", "enemies", "rules"],
+            Self::State => &["wave", "wavetime", "tick", "gameOver", "enemies", "rules", "teams"],
             Self::Groups => &["unit", "player"],
             Self::TeamClass => &[
                 "derelict",
@@ -297,8 +312,11 @@ impl HostObject {
                 "blue",
                 "neoplastic",
                 "all",
+                "baseTeams",
             ],
-            Self::Team(_) => &["id", "name"],
+            Self::Team(_) => &["id", "name", "emoji", "color", "palette", "palettei", "hasPalette"],
+            Self::TeamData(_) => &["team", "cores"],
+            Self::TeamCores(_) => &["size"],
             Self::Player(_) => &[
                 "id", "x", "y", "name", "admin", "typing", "shooting", "boosting", "mouseX",
                 "mouseY",
@@ -340,11 +358,7 @@ impl HostObject {
             Self::ResourcePart(part) => part.fields(),
             Self::Content(ContentValue::Item(_)) => super::console_resource_host::ITEM_FIELDS,
             Self::Content(ContentValue::Liquid(_)) => super::console_resource_host::LIQUID_FIELDS,
-            Self::Content(ContentValue::Block(_)) => &[
-                "id", "name", "localizedName", "description", "details",
-                "alwaysUnlocked", "techNode", "hidden", "health", "itemCapacity", "size",
-                "configureSound",
-            ],
+            Self::Content(ContentValue::Block(_)) => super::console_content_host::BLOCK_FIELDS,
             Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet => &[
                 "id", "name", "localizedName", "description", "details", "alwaysUnlocked",
                 "techNode", "hidden", "sectors",
@@ -448,6 +462,9 @@ impl HostObject {
             Self::ItemStackClass => &["<init>", "with", "list", "mult", "copy"],
             Self::ItemStack(_) => &["set", "copy", "equals", "compareTo", "toString"],
             Self::ItemStackArray(_) => &["get", "set", "__references"],
+            Self::BlockRequirement(_) => &["copy", "equals", "compareTo", "toString"],
+            Self::BlockRequirements(_) => &["get", "__references"],
+            Self::BlockMeta(meta) => meta.methods(),
             Self::ItemStackList(_) => &[
                 "get",
                 "set",
@@ -480,7 +497,14 @@ impl HostObject {
             Self::Bundle => &["get", "has"],
             Self::Net => &["active", "client", "server"],
             Self::TeamClass => &["get"],
-            Self::Team(_) => &["core", "cores", "items", "active"],
+            Self::Team(_) => &[
+                "localized", "coloredName", "data", "core", "cores", "items", "active", "isAlive",
+            ],
+            Self::Teams => &["get", "cores", "playerCores"],
+            Self::TeamData(_) => &["hasCore", "noCores", "isAlive", "core"],
+            Self::TeamCores(_) => &[
+                "get", "first", "firstOpt", "peek", "isEmpty", "any", "contains",
+            ],
             Self::Player(_) => &["unit", "team", "core", "dead", "set", "isLocal", "isAdded"],
             Self::Unit(_) => &[
                 "set",
@@ -550,6 +574,7 @@ impl HostObject {
             Self::ResourcePart(part) => part.methods(),
             Self::Content(ContentValue::Item(_)) => super::console_resource_host::ITEM_METHODS,
             Self::Content(ContentValue::Liquid(_)) => super::console_resource_host::LIQUID_METHODS,
+            Self::Content(ContentValue::Block(_)) => super::console_content_host::BLOCK_METHODS,
             Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet => &[
                 "getContentType", "unlocked", "unlockedNow", "locked", "isHidden", "getSector",
             ],
@@ -931,6 +956,9 @@ impl HostRuntime for CanonicalRuntime<'_> {
             "Team" => HostObject::TeamClass,
             "Groups" => HostObject::Groups,
             "ContentType" => HostObject::ContentTypeClass,
+            "Category" => HostObject::BlockMeta(super::console_content_host::BlockMeta::CategoryClass),
+            "BlockGroup" => HostObject::BlockMeta(super::console_content_host::BlockMeta::GroupClass),
+            "BuildVisibility" => HostObject::BlockMeta(super::console_content_host::BlockMeta::VisibilityClass),
             "TechTree" => HostObject::TechTree,
             "Items" => HostObject::ContentConstants(ContentType::Item),
             "Blocks" => HostObject::ContentConstants(ContentType::Block),
@@ -1032,7 +1060,14 @@ impl HostRuntime for CanonicalRuntime<'_> {
                 _ => return Err(missing(receiver, name)),
             },
             TeamClass => match name {
-                "all" => HostValue::Array((0..256).map(|id| object(Team(id as TeamId))).collect()),
+                "all" | "baseTeams" => {
+                    let teams: &[crate::game::Team] = if name == "all" {
+                        crate::game::Team::all()
+                    } else {
+                        crate::game::Team::base_teams()
+                    };
+                    HostValue::Array(teams.iter().map(|t| object(Team(t.id))).collect())
+                }
                 _ => object(Team(match name {
                     "derelict" => 0,
                     "sharded" => 1,
@@ -1044,11 +1079,30 @@ impl HostRuntime for CanonicalRuntime<'_> {
                     _ => return Err(missing(receiver, name)),
                 })),
             },
-            Team(id) => match name {
-                "id" => n(*id),
-                "name" => s(crate::game::Team::get(*id as i32).name.clone()),
+            Team(id) => {
+                use super::console_resource_host::ResourcePart::{TeamColor, TeamPalette};
+                let t = crate::game::Team::get(i32::from(*id));
+                match name {
+                    "id" => n(t.id),
+                    "name" => s(t.name.clone()),
+                    "emoji" => s(t.emoji().clone()),
+                    "color" => object(ResourcePart(TeamColor(*id))),
+                    "palette" => HostValue::Array(
+                        (0..t.palette.len())
+                            .map(|i| object(ResourcePart(TeamPalette(*id, i))))
+                            .collect(),
+                    ),
+                    "palettei" => HostValue::Array(t.palettei.into_iter().map(n).collect()),
+                    "hasPalette" => b(t.has_palette),
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            TeamData(id) => match name {
+                "team" => object(Team(*id)),
+                "cores" => object(TeamCores(*id)),
                 _ => return Err(missing(receiver, name)),
             },
+            TeamCores(id) if name == "size" => n(self.logic.state.teams.cores(*id).len() as i32),
             Player(reference) => {
                 let p = self.logic.players.resolve_handle(reference);
                 match name {
@@ -1124,6 +1178,7 @@ impl HostRuntime for CanonicalRuntime<'_> {
                     "tick" => n(v.tick),
                     "gameOver" => b(v.game_over),
                     "enemies" => n(v.enemies),
+                    "teams" => object(Teams),
                     "rules" => object(EventField(
                         super::console_event_objects::EventFieldObject::Rules(v.rules.clone()),
                     )),
@@ -1135,6 +1190,9 @@ impl HostRuntime for CanonicalRuntime<'_> {
             | ContentConstants(_)
             | ContentType(_)
             | ContentTypeClass
+            | BlockMeta(_)
+            | BlockRequirement(_)
+            | BlockRequirements(_)
             | ContentSequence(_)
             | TechTree
             | TechNode(_)
@@ -1467,14 +1525,50 @@ impl HostRuntime for CanonicalRuntime<'_> {
             Unit(reference) => self.unit_call(reference, name, args),
             Building(reference) => self.building_call(reference, name, args),
             Tile(reference) => self.tile_call(reference, name, args),
-            TeamClass => {
-                if name == "get" {
-                    Ok(object(Team(num(args, 0)? as i32 as u8)))
-                } else {
-                    Err(missing(receiver, name))
-                }
-            }
+            TeamClass => match (name, args) {
+                ("get", [id]) => Ok(object(Team(crate::game::Team::get(number(id)? as i32).id))),
+                _ => Err(missing(receiver, name)),
+            },
             Team(id) => self.team_call(*id, name, args),
+            Teams => Ok(match (name, args) {
+                ("get", [value]) => object(TeamData(team(value)?)),
+                ("cores", [value]) => object(TeamCores(team(value)?)),
+                ("playerCores", []) => {
+                    object(TeamCores(self.logic.state.rules.borrow().default_team))
+                }
+                _ => return Err(missing(receiver, name)),
+            }),
+            TeamData(id) => Ok(match (name, args) {
+                ("hasCore" | "isAlive", []) => {
+                    b(crate::game::Team::get(i32::from(*id)).is_alive(&self.logic.state.teams))
+                }
+                ("noCores", []) => b(self.logic.state.teams.cores(*id).is_empty()),
+                ("core", []) => nullable(self.logic.state.teams.cores(*id).first().cloned(), Building),
+                _ => return Err(missing(receiver, name)),
+            }),
+            TeamCores(id) => {
+                let cores = self.logic.state.teams.cores(*id);
+                Ok(match (name, args) {
+                    ("get", [index]) => {
+                        let index = number(index)? as i32;
+                        let core = cores.get(index as usize).ok_or_else(|| {
+                            error(format!("Core index {index} out of bounds for size {}", cores.len()))
+                        })?;
+                        object(Building(core.clone()))
+                    }
+                    ("first" | "peek", []) => {
+                        let core = if name == "first" { cores.first() } else { cores.last() };
+                        object(Building(core.ok_or_else(|| error("Array is empty."))?.clone()))
+                    }
+                    ("firstOpt", []) => nullable(cores.first().cloned(), Building),
+                    ("isEmpty", []) => b(cores.is_empty()),
+                    ("any", []) => b(!cores.is_empty()),
+                    ("contains", [value] | [value, HostValue::Bool(_)]) => {
+                        b(matches!(value, HostValue::Object(Building(core)) if cores.contains(core)))
+                    }
+                    _ => return Err(missing(receiver, name)),
+                })
+            }
             Items(module) => self.items_call(module, name, args),
             Units => self.units_call(name, args),
             UnitGroup | PlayerGroup => self.group_call(receiver, name, args),
@@ -1514,6 +1608,9 @@ impl HostRuntime for CanonicalRuntime<'_> {
             Content(_)
             | ContentLoader
             | ContentType(_)
+            | BlockMeta(_)
+            | BlockRequirement(_)
+            | BlockRequirements(_)
             | ContentSequence(_)
             | TechNode(_)
             | TechNodes { .. }
@@ -1537,6 +1634,17 @@ impl CanonicalRuntime<'_> {
                 planet.sector_ref(key.id),
             ))
         })
+    }
+
+    fn building_string(&self, reference: &BuildingRef) -> String {
+        let v = self.logic.building(reference);
+        format!(
+            "Building#{}[{},{}]:{}",
+            v.id,
+            v.tile_x(),
+            v.tile_y(),
+            v.block.declared_name()
+        )
     }
 
     fn to_string(&mut self, receiver: &HostObject) -> Result<String, HostError> {
@@ -1573,7 +1681,10 @@ impl CanonicalRuntime<'_> {
             RuleIterator(value) => value.identity_key(),
             RuleEntry(value) => value.text(self)?,
             RuleSequence(value) => value.text(self)?,
+            BlockMeta(meta) => meta.display_string(),
             Content(_)
+            | BlockRequirement(_)
+            | BlockRequirements(_)
             | ItemStack(_)
             | ItemStackArray(_)
             | ItemStackList(_)
@@ -1620,17 +1731,20 @@ impl CanonicalRuntime<'_> {
                     float_to_java_string(u.y)
                 )
             }
-            Building(reference) => {
-                let v = self.logic.building(reference);
-                format!(
-                    "Building#{}[{},{}]:{}",
-                    v.id,
-                    v.tile_x(),
-                    v.tile_y(),
-                    v.block.declared_name()
-                )
-            }
+            Building(reference) => self.building_string(reference),
             Team(id) => crate::game::Team::get(*id as i32).name.clone(),
+            TeamData(id) => format!(
+                "TeamData{{cores={}, team={}}}",
+                self.to_string(&TeamCores(*id))?,
+                crate::game::Team::get(i32::from(*id))
+            ),
+            TeamCores(id) => {
+                let names = self.logic.state.teams.cores(*id)
+                    .iter()
+                    .map(|core| self.building_string(core))
+                    .collect::<Vec<_>>();
+                format!("[{}]", names.join(", "))
+            }
             Tile(reference) => {
                 let tile = self.logic.world.resolve_tile(reference);
                 let (entity, team) = match &tile.build {
@@ -1680,6 +1794,7 @@ impl CanonicalRuntime<'_> {
                     OverlayChange(event) => event.allocation_id() as u32,
                     World => self.logic.world as *const crate::core::World as usize as u32,
                     State => self.logic.state as *const crate::game::GameState as usize as u32,
+                    Teams => &self.logic.state.teams as *const crate::game::Teams as usize as u32,
                     Settings => {
                         self.services.settings as *const crate::arc::settings::Settings as usize
                             as u32
@@ -1851,10 +1966,14 @@ impl CanonicalRuntime<'_> {
         &mut self,
         id: TeamId,
         name: &str,
-        _args: &[HostValue],
+        args: &[HostValue],
     ) -> Result<HostValue, HostError> {
         let t = Team::get(id as i32);
         Ok(match name {
+            "localized" if args.is_empty() => s(t.localized(self.services.bundle)),
+            "coloredName" if args.is_empty() => s(t.colored_name(t.localized(self.services.bundle))),
+            "data" if args.is_empty() => object(HostObject::TeamData(id)),
+            "isAlive" if args.is_empty() => b(t.is_alive(&self.logic.state.teams)),
             "core" => nullable(
                 t.core(
                     &self.logic.state.teams,
@@ -1864,14 +1983,7 @@ impl CanonicalRuntime<'_> {
                 .map(|v| v.object_ref()),
                 HostObject::Building,
             ),
-            "cores" => HostValue::Array(
-                t.cores(&self.logic.state.teams)
-                    .iter()
-                    .cloned()
-                    .map(HostObject::Building)
-                    .map(object)
-                    .collect(),
-            ),
+            "cores" => object(HostObject::TeamCores(id)),
             "items" => {
                 let empty = ItemModule::canonical_empty(self.logic.world.item_count);
                 object(HostObject::Items(

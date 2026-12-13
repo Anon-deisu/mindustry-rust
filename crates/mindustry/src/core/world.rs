@@ -1610,7 +1610,17 @@ impl World {
     ) {
         if !frame.services.headless && !self.generating {
             let tile = self.resolve_tile(source);
-            frame.services.blocks.as_deref_mut().unwrap().floor.recache_tile(tile.x as i32, tile.y as i32);
+            // EditorTile.recache delegates here during history replay. Send the
+            // full Tile.recache neighborhood to the canvas while in the menu.
+            let editing = tile.is_editor_tile() && frame.state.is_menu();
+            let recache = |tile: &Tile, floor: &mut crate::graphics::FloorRenderer| {
+                if editing {
+                    self.environment.recache_tiles.borrow_mut().push(tile.pos());
+                } else {
+                    floor.recache_tile(tile.x as i32, tile.y as i32);
+                }
+            };
+            recache(tile, &mut frame.services.blocks.as_deref_mut().unwrap().floor);
             frame.services.minimap.as_deref_mut().unwrap().update_tile(self, tile, frame.state.is_game());
             let view = frame.services.effect_viewport.unwrap();
             frame.services.blocks.as_deref_mut().unwrap().invalidate_tile(source, view);
@@ -1618,7 +1628,7 @@ impl World {
             frame.services.blocks.as_deref_mut().unwrap().add_floor_index(self, source, darkness);
             for offset in crate::arc::math::geom::Geometry::D8 {
                 if let Some(other) = self.tile(tile.x as i32 + offset.x, tile.y as i32 + offset.y) {
-                    frame.services.blocks.as_deref_mut().unwrap().floor.recache_tile(other.x as i32, other.y as i32);
+                    recache(other, &mut frame.services.blocks.as_deref_mut().unwrap().floor);
                 }
             }
         }

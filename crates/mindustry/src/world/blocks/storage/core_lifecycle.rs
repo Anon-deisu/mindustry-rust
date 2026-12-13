@@ -10,7 +10,7 @@ pub struct CoreLandingTask {
 /// CoreBuild.beginLaunch(false)'s closure on the single Arc Time.run queue.
 pub fn run_core_landing(
     world: &mut crate::core::World,
-    combat: &mut crate::entities::CombatWorld,
+    _combat: &mut crate::entities::CombatWorld,
     access: &mut crate::entities::UnitCombatAccess<'_>,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     task: CoreLandingTask,
@@ -25,7 +25,7 @@ pub fn run_core_landing(
         config.launch_effect.clone()
     };
     frame.emit_position_effect(world, &launch_effect, x, y, 0.0, Color::WHITE);
-    combat.events.push(CombatEvent::Shake { x, y, intensity: 5.0, duration: 5.0 });
+    frame.services.shake_at(5.0, 5.0, x, y);
     let LogisticsState::Core(core) = crate::world::blocks::distribution::state_refs::state_mut(
         world, access, &task.source, None, None,
     ).unwrap() else {
@@ -70,7 +70,7 @@ use crate::{
     arc::graphics::Color,
     core::{World, runtime_context::UnitFrameContext},
     entities::{
-        CombatWorld, Unit, UnitCombatAccess, UnitWorld, combat_world::CombatEvent,
+        CombatWorld, Unit, UnitCombatAccess, UnitWorld,
         simulation_timers::SimulationTask,
     },
     game::{GameState, event_type::CoreChangeEvent, team::Team},

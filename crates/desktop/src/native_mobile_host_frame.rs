@@ -15,7 +15,6 @@ impl Application {
             return Ok(());
         }
         let size = self.native.as_ref().unwrap().surface.inner_size();
-        let (accessible, can_withdraw) = self.inventory_access();
         let scale = self.ui_scale;
         let margins = [
             self.ui.menu.platform.margin_left,
@@ -31,40 +30,6 @@ impl Application {
             .player(self.local_player_id)
             .reference
             .clone();
-        self.with_input_simulation(|controller, _, _, _, inventory, _, logic, services| {
-            let mut frame = UnitFrameContext {
-                event_owners: mindustry::core::simulation_events::EventOwners::default(),
-                detached_turrets: Vec::new(),
-                weather: &mut logic.weather,
-                state: &mut logic.state,
-                paths: &mut logic.pathfinder,
-                fog: &mut logic.fog,
-                players: &mut logic.players,
-                effects: &mut logic.effects,
-                spawner: &mut logic.spawner,
-                unit_physics: &mut logic.physics,
-                services,
-            };
-            inventory.update(
-                delta * 60.0,
-                &mut frame,
-                &player,
-                controller.handler_mut(),
-                &mut logic.world,
-                &mut logic.units,
-                accessible,
-                can_withdraw,
-                scale,
-                margins,
-                |x, y| {
-                    [
-                        (0.5 + (x - projection.x) / projection.width) * size.width as f32,
-                        (0.5 + (y - projection.y) / projection.height) * size.height as f32,
-                    ]
-                },
-            );
-            Ok(())
-        })?;
         let visibility = crate::visibility(&self.logic);
         let advanced = crate::advanced_launch_unlocked(&self.logic);
         let overlay_captured = self.performance_overlay_input_captured

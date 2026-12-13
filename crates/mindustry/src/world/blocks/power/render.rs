@@ -30,6 +30,15 @@ impl LogisticsRuntime {
             return;
         };
         let mut definition = handle.borrow_mut();
+        // Block.load resolves @Load("@-lights") before PowerGenerator loads its drawer.
+        if let LogisticsBlock::VariableReactor(config) = &mut *definition {
+            for name in config.declared_lights_regions.drain(..) {
+                if !regions.is_found(&regions.region(&name)) {
+                    eprintln!("Sprite not found: '{name}'");
+                }
+            }
+            definition.init(world.blocks.resolve_mut(reference));
+        }
         let drawer = match &mut *definition {
             LogisticsBlock::Core(config) => {
                 config.load_regions(regions);
@@ -48,6 +57,8 @@ impl LogisticsRuntime {
             LogisticsBlock::SolarGenerator(config) => &mut config.generator.drawer,
             LogisticsBlock::ThermalGenerator(config) => &mut config.generator.drawer,
             LogisticsBlock::ConsumeGenerator(config) => &mut config.generator.drawer,
+            LogisticsBlock::VariableReactor(config) => &mut config.generator.drawer,
+            LogisticsBlock::ImpactReactor(config) => &mut config.generator.drawer,
             _ => return,
         };
         drawer.load(world.blocks.resolve_mut(reference), regions);

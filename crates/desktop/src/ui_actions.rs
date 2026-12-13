@@ -284,13 +284,12 @@ impl super::Application {
             UiAction::Editor => {
                 self.show_editor_maps()?;
             }
-            UiAction::PlayMap { path, mode }
+            UiAction::PlayMap { path, .. }
                 if self.ui.editor.shown
                     && self.ui_actions.editor_playtest.as_ref() == Some(&path) =>
             {
-                let map = self.ui.custom.play.last_map.as_ref().unwrap().clone();
-                let rules = self.ui.custom.play.rules().cloned();
-                self.start_editor_playtest(map, mode, rules)?;
+                let (map, rules) = self.ui.custom.play.take_selection();
+                self.start_editor_playtest(map, rules)?;
             }
             UiAction::PauseCommand(PauseCommand::CustomizeRules) => {
                 self.ui.show_game_rules(
@@ -545,10 +544,12 @@ impl super::Application {
                     } else {
                         Gamemode::Sandbox
                     };
-                    self.start_editor_playtest(map, mode, None)?;
+                    let rules = self.map_rules(&map, mode)?;
+                    self.start_editor_playtest(map, rules)?;
                 } else {
                     self.ui_actions.editor_playtest = Some(map.file.clone());
                     self.ui.custom.play.show(map, None);
+                    self.prepare_map_rules()?;
                 }
             }
             EditorCommand::Exit => {
@@ -589,8 +590,7 @@ impl super::Application {
             self.logic.state.stats = mindustry::game::GameStats::default();
             self.ui.editor.editor.tags.insert(
                 "rules".into(),
-                mindustry::io::json_io::write(
-                    &*self.logic.state.rules.borrow(),
+                self.logic.state.rules.borrow().map_rules_tag(
                     &self.content,
                     &self.logic.world.blocks,
                     &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
@@ -684,14 +684,13 @@ impl super::Application {
     fn start_editor_playtest(
         &mut self,
         map: mindustry::maps::Map,
-        mode: mindustry::game::Gamemode,
-        rules: Option<mindustry::game::Rules>,
+        rules: mindustry::game::Rules,
     ) -> Result<(), Box<dyn Error>> {
         let path = map.file.clone();
         self.ui_actions.editor_playtest = None;
         self.ui.editor.hide_completed();
         // Control.playMap publishes the testing map before RulesLoadEvent and savecreate.
-        self.play_map_with_rules(&path, mode, rules, Some(map))?;
+        self.play_map(map, rules, true)?;
         if self.logic.world.is_invalid_map() {
             // World.loadMap already posted the return to the menu and showed the error.
             self.schedule_editor_load(EditorLoadTask::OpenMap(path));

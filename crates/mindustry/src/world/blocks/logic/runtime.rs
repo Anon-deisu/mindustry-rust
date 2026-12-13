@@ -1336,8 +1336,8 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     .cloned().map(LogicObject::Unit));
             }
             FetchType::Player => {
-                output.setobj(data.players.get(index as usize)
-                    .and_then(|id| self.frame.players.player(*id).unit.as_ref())
+                output.setobj(data.player_refs.get(index as usize)
+                    .and_then(|player| self.frame.players.resolve_handle(player).unit.as_ref())
                     .and_then(|reference| {
                         let unit = self.units.resolve_ref(self.world, reference, None);
                         if unit.entity_kind == crate::type_::UnitEntityKind::Block {
@@ -1351,12 +1351,11 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 output.setobj(data.cores.get(index as usize).cloned().map(LogicObject::Building));
             }
             FetchType::Build => {
-                let buildings = match extra {
-                    Some(LogicObject::Block(block)) => data.get_buildings(block),
-                    _ => std::cell::RefMut::map(data.building_index.borrow_mut(), |index| &mut index.buildings),
+                let block = match extra {
+                    Some(LogicObject::Block(block)) => Some(block),
+                    _ => None,
                 };
-                output.setobj(buildings.get(index as usize)
-                    .map(|id| LogicObject::Building(self.world.buildings[id].object_ref())));
+                output.setobj(data.building_at(block, index as usize).map(LogicObject::Building));
             }
             FetchType::UnitCount => {
                 let count = match extra {
@@ -1367,7 +1366,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 };
                 output.setnum(count as f64);
             }
-            FetchType::PlayerCount => output.setnum(data.players.len() as f64),
+            FetchType::PlayerCount => output.setnum(data.player_refs.len() as f64),
             FetchType::CoreCount => output.setnum(data.cores.len() as f64),
             FetchType::BuildCount => {
                 let count = match extra {

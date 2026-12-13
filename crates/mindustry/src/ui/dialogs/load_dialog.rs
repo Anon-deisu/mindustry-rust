@@ -47,10 +47,8 @@ enum Hit {
     Rename(i32),
     Export(i32),
     Mode(Gamemode),
-    Search,
     Accept,
     Cancel,
-    Name,
 }
 enum Popup {
     Confirm {
@@ -60,10 +58,30 @@ enum Popup {
     },
     Name {
         slot: Option<i32>,
-        value: String,
-        max_length: usize,
+        field: Box<TextField>,
     },
     Info(String),
+}
+
+impl Popup {
+    fn name(slot: Option<i32>, initial: &str, metrics: &impl TextMetrics) -> Self {
+        // UI.showTextInput sets the limit after constructing the field with its default text.
+        let mut field = TextField::new(initial, metrics);
+        field.max_length = if slot.is_some() { 32 } else { 30 };
+        field.set_cursor_position(field.text_utf16().len());
+        field.set_focused(true);
+        Self::Name { slot, field: Box::new(field) }
+    }
+
+    fn can_accept(&self) -> bool {
+        match self {
+            // A native IME preedit is the field's temporary selection, not an accepted name.
+            Self::Name { field, .. } => {
+                field.composition.is_none() && !field.text_utf16().is_empty()
+            }
+            _ => true,
+        }
+    }
 }
 
 pub struct LoadDialog {
@@ -79,9 +97,7 @@ pub struct LoadDialog {
     scroll: f32,
     pointer: [f32; 2],
     pressed: Option<Hit>,
-    search_editor: Option<TextField>,
-    search_source: String,
-    name_editor: Option<TextField>,
+    search_editor: TextField,
     field_style: TextFieldStyle,
     text_commands: Vec<TextFieldCommand>,
     popup: Option<Popup>,
@@ -108,9 +124,7 @@ impl LoadDialog {
             scroll: 0.0,
             pointer: [0.0, 0.0],
             pressed: None,
-            search_editor: None,
-            search_source: String::new(),
-            name_editor: None,
+            search_editor: TextField::default(),
             field_style: TextFieldStyle::default(),
             text_commands: Vec::new(),
             popup: None,
@@ -124,15 +138,16 @@ impl LoadDialog {
     pub fn focused_text_field_id(&self) -> Option<u64> {
         if !self.shown || self.is_busy() { return None; }
         let editor = match &self.popup {
-            None => self.search_editor.as_ref(),
-            Some(Popup::Name { .. }) => self.name_editor.as_ref(),
-            _ => None,
+            None => &self.search_editor,
+            Some(Popup::Name { field, .. }) => field.as_ref(),
+            _ => return None,
         };
-        editor.filter(|editor| editor.focused()).map(TextField::instance_id)
+        editor.focused().then(|| editor.instance_id())
     }
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
-        for editor in [&mut self.search_editor, &mut self.name_editor].into_iter().flatten() {
-            editor.cancel_native_repeat(field_id);
+        self.search_editor.cancel_native_repeat(field_id);
+        if let Some(Popup::Name { field, .. }) = &mut self.popup {
+            field.cancel_native_repeat(field_id);
         }
     }
     pub fn take_text_commands(&mut self) -> Vec<TextFieldCommand> {
@@ -142,72 +157,46 @@ impl LoadDialog {
         let search_bounds = self.search();
         let name_bounds = self.name_field();
         let enabled = self.shown && !self.is_busy();
-        if self.search_editor.is_none() {
-            let mut field = TextField::new(&self.search_string, metrics);
-            field.max_length = 50;
-            field.set_cursor_position(self.search_string.encode_utf16().count());
-            self.search_source = self.search_string.clone();
-            self.search_editor = Some(field);
-        }
-        let search = self.search_editor.as_mut().unwrap();
-        // Only external committed-value changes replace the editor text. A
-        // normal key or IME preedit keeps its cursor, selection and composition.
-        if self.search_source != self.search_string {
-            search.set_text(&self.search_string, metrics);
-            self.search_source = self.search_string.clone();
-        }
-        search.scale = self.scale;
-        search.style = self.field_style.clone();
-        search.disabled = !enabled;
-        search.message_text = Some(bundle.resolve("@save.search").into());
-        search.set_focused(enabled && self.popup.is_none());
-        search.set_bounds(search_bounds, metrics);
-        search.prepare(metrics);
-        search.input(&UiInput::PointerMoved { x: self.pointer[0], y: self.pointer[1] }, metrics);
-        if let Some(Popup::Name { value, max_length, .. }) = &self.popup {
-            let field = self.name_editor.get_or_insert_with(|| {
-                let mut field = TextField::new(value, metrics);
-                field.max_length = *max_length;
-                // UI.showTextInput focuses at the end of the default value,
-                // unlike dialogs which explicitly select all on entry.
-                field.set_cursor_position(value.encode_utf16().count());
-                field
-            });
+        let pointer = UiInput::PointerMoved { x: self.pointer[0], y: self.pointer[1] };
+        let prepare = |field: &mut TextField, bounds| {
             field.scale = self.scale;
             field.style = self.field_style.clone();
             field.disabled = !enabled;
-            field.set_focused(enabled);
-            field.set_bounds(name_bounds, metrics);
-            field.prepare(metrics);
-            field.input(&UiInput::PointerMoved { x: self.pointer[0], y: self.pointer[1] }, metrics);
-        } else {
-            self.name_editor = None;
+            field.set_bounds(bounds, metrics);
+            field.input(&pointer, metrics);
+        };
+        self.search_editor.max_length = 50;
+        self.search_editor.message_text = Some(bundle.resolve("@save.search").into());
+        prepare(&mut self.search_editor, search_bounds);
+        if let Some(Popup::Name { field, .. }) = &mut self.popup {
+            prepare(field, name_bounds);
         }
     }
     fn input_text(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> bool {
         if !self.shown || self.is_busy() { return false; }
-        let (field, value) = match &mut self.popup {
-            None => (self.search_editor.as_mut().unwrap(), &mut self.search_string),
-            Some(Popup::Name { value, .. }) => (self.name_editor.as_mut().unwrap(), value),
+        let field = match &mut self.popup {
+            None => &mut self.search_editor,
+            Some(Popup::Name { field, .. }) => field.as_mut(),
             _ => return false,
         };
         let response = field.input(event, metrics);
-        if response.changed {
-            *value = field.text().unwrap();
-            if self.popup.is_none() {
-                self.search_source = self.search_string.clone();
-                if self.kind == SaveDialogKind::Save {
-                    self.scroll = 0.0;
-                }
-            }
+        // UI.update clears keyboard focus on a left press outside the text field.
+        if matches!(event, UiInput::PointerDown) && !response.handled && field.focused() {
+            field.text_input(&TextFieldInput::NativeFocusLost, metrics);
+            field.set_focused(false);
+        }
+        if response.changed && self.popup.is_none() {
+            self.search_string = self.search_editor.text().unwrap();
         }
         for command in response.commands {
             match command {
                 TextFieldCommand::Typed(_) => {},
-                // Each active page has one field. The text-input host's
-                // traversal ends at that field rather than a covered parent.
+                // Arc's onscreen keyboard is mobile-only. Tab stays on this
+                // dialog's sole field; disabling desktop IME would strand it.
                 TextFieldCommand::TraverseFocus { .. } => {
-                    self.text_commands.push(TextFieldCommand::OnscreenKeyboard(false));
+                    if self.mobile {
+                        self.text_commands.push(TextFieldCommand::OnscreenKeyboard(false));
+                    }
                 }
                 command => self.text_commands.push(command),
             }
@@ -216,11 +205,16 @@ impl LoadDialog {
     }
     pub fn show(&mut self) {
         self.shown = true;
+        self.pressed = None;
+        self.popup = None;
         self.search_string.clear();
-        self.search_editor = None;
         self.setup();
+        self.search_editor.set_focused(!self.mobile);
     }
     fn setup(&mut self) {
+        // setup() replaces the widget, including after Add. Only show() clears
+        // the filter and gives the new search field desktop keyboard focus.
+        self.search_editor = TextField::default();
         self.hidden.clear();
         self.scroll = 0.0;
     }
@@ -228,7 +222,9 @@ impl LoadDialog {
         self.width = width;
         self.height = height;
         self.scale = scale;
-        self.setup();
+        if self.shown && self.popup.is_none() {
+            self.setup();
+        }
     }
     pub fn title(&self) -> &'static str {
         if self.kind == SaveDialogKind::Save {
@@ -342,20 +338,19 @@ impl LoadDialog {
             64.0 * self.scale,
         )
     }
-    fn mod_warning_width(&self) -> f32 {
+    fn confirm_width(&self) -> f32 {
         self.scale * if self.mobile { 400.0 } else { 500.0 }
     }
-    // SaveSlot.cautiousLoad uses UI.showConfirm. Pack the wrapped list before
-    // hit testing and drawing, using the same dialog spacing as PausedDialog.
-    fn mod_warning_panel(&self, metrics: &impl TextMetrics) -> Option<Bounds> {
-        let Popup::Confirm { command: SaveDialogCommand::Load(_), message, .. } =
-            self.popup.as_ref()?
-        else {
+    // Overwrite, delete and missing mods all use UI.showConfirm. Measure the
+    // localized message for both the panel and its two 200 x 54 buttons.
+    fn confirm_panel(&self, bundle: &Bundle, metrics: &impl TextMetrics) -> Option<Bounds> {
+        let Popup::Confirm { message, .. } = self.popup.as_ref()? else {
             return None;
         };
         let s = self.scale;
-        let width = self.mod_warning_width();
-        let height = 126.0 * s + metrics.wrapped_height(message, FontKind::Default, s, width);
+        let width = self.confirm_width();
+        let height = 126.0 * s
+            + metrics.wrapped_height(bundle.resolve(message), FontKind::Default, s, width);
         let panel_width = width + 20.0 * s;
         Some(Bounds::new(
             (self.width - panel_width) / 2.0,
@@ -364,8 +359,8 @@ impl LoadDialog {
             height,
         ))
     }
-    fn popup_button(&self, accept: bool, warning: Option<Bounds>) -> Bounds {
-        if let Some(panel) = warning {
+    fn popup_button(&self, accept: bool, confirmation: Option<Bounds>) -> Bounds {
+        if let Some(panel) = confirmation {
             let offset = if accept { 2.0 } else { -202.0 };
             return Bounds::new(
                 self.width / 2.0 + offset * self.scale,
@@ -400,32 +395,27 @@ impl LoadDialog {
         &mut self,
         saves: &Saves,
         settings: &Settings,
+        bundle: &Bundle,
         metrics: &impl TextMetrics,
     ) -> Option<Hit> {
         if self.is_busy() {
             return None;
         }
         if let Some(popup) = &self.popup {
-            let warning = self.mod_warning_panel(metrics);
+            let confirmation = self.confirm_panel(bundle, metrics);
             if !matches!(popup, Popup::Info(_))
                 && self
-                    .popup_button(false, warning)
+                    .popup_button(false, confirmation)
                     .contains(self.pointer[0], self.pointer[1])
             {
                 return Some(Hit::Cancel);
             }
-            let allow_accept = !matches!(popup,Popup::Name{value,..}if value.is_empty());
-            if allow_accept
+            if popup.can_accept()
                 && self
-                    .popup_button(true, warning)
+                    .popup_button(true, confirmation)
                     .contains(self.pointer[0], self.pointer[1])
             {
                 return Some(Hit::Accept);
-            }
-            if matches!(popup, Popup::Name { .. })
-                && self.name_field().contains(self.pointer[0], self.pointer[1])
-            {
-                return Some(Hit::Name);
             }
             return None;
         }
@@ -434,9 +424,6 @@ impl LoadDialog {
         }
         if self.extra().contains(self.pointer[0], self.pointer[1]) {
             return Some(Hit::Extra);
-        }
-        if self.search().contains(self.pointer[0], self.pointer[1]) {
-            return Some(Hit::Search);
         }
         let modes = self.modes();
         let mut hits = (0..modes.len()).filter(|&index| {
@@ -527,34 +514,28 @@ impl LoadDialog {
             })
     }
     fn confirm(&mut self, saves: &Saves, settings: &mut Settings) -> Vec<SaveDialogCommand> {
-        let Some(popup) = self.popup.take() else {
-            return Vec::new();
-        };
-        self.name_editor = None;
-        match popup {
+        self.pressed = None;
+        match self.popup.take().unwrap() {
             Popup::Confirm { command, .. } => self.begin(command),
-            Popup::Name {
-                slot: Some(id),
-                value,
-                ..
-            } => {
-                saves.slot(id).set_name(value, settings);
-                vec![SaveDialogCommand::PersistSettings]
+            Popup::Name { slot, field } => {
+                let name = field.text().unwrap();
+                if let Some(id) = slot {
+                    saves.slot(id).set_name(name, settings);
+                    vec![SaveDialogCommand::PersistSettings]
+                } else {
+                    self.begin(SaveDialogCommand::Add(name))
+                }
             }
-            Popup::Name {
-                slot: None, value, ..
-            } => self.begin(SaveDialogCommand::Add(value)),
             Popup::Info(_) => Vec::new(),
         }
     }
     /// Called for the native Enter key while the original text/confirm dialog has keyboard focus.
     pub fn enter(&mut self, saves: &Saves, settings: &mut Settings) -> Vec<SaveDialogCommand> {
-        if matches!(&self.popup, Some(Popup::Confirm { .. }))
-            || matches!(&self.popup,Some(Popup::Name{value,..})if !value.is_empty())
-        {
-            self.confirm(saves, settings)
-        } else {
-            Vec::new()
+        match &self.popup {
+            Some(popup) if !matches!(popup, Popup::Info(_)) && popup.can_accept() => {
+                self.confirm(saves, settings)
+            }
+            _ => Vec::new(),
         }
     }
     pub fn input(
@@ -570,40 +551,35 @@ impl LoadDialog {
         if matches!(&event, UiInput::KeyEnter | UiInput::KeyShiftEnter
             | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }))
         {
-            let commands = self.enter(saves, settings);
-            self.prepare_text(metrics, bundle);
-            return commands;
+            return self.enter(saves, settings);
         }
-        if !matches!(&event, UiInput::KeyEscape) && self.input_text(&event, metrics) {
-            self.pressed = None;
+        if matches!(&event, UiInput::PointerDown) {
+            // Hit-test before blur cancels a preedit and changes the OK state.
+            self.pressed = self.hit(saves, settings, bundle, metrics);
+        }
+        if self.input_text(&event, metrics) {
+            if matches!(event, UiInput::PointerDown) {
+                self.pressed = None;
+            }
             return Vec::new();
         }
         match event {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => {
-                if self.popup.is_some() {
-                    self.popup = None;
-                } else {
+                self.pressed = None;
+                if self.popup.take().is_none() {
                     self.shown = false;
                 }
             }
-            UiInput::PointerDown => {
-                self.pressed = self.hit(saves, settings, metrics);
-            }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
-                if pressed == self.hit(saves, settings, metrics) {
+                if pressed == self.hit(saves, settings, bundle, metrics) {
                     match pressed {
                         Some(Hit::Back) => self.shown = false,
                         Some(Hit::Cancel) => self.popup = None,
                         Some(Hit::Accept) => return self.confirm(saves, settings),
                         Some(Hit::Extra) => {
                             if self.kind == SaveDialogKind::Save {
-                                self.popup = Some(Popup::Name {
-                                    slot: None,
-                                    value: String::new(),
-                                    max_length: 30,
-                                });
+                                self.popup = Some(Popup::name(None, "", metrics));
                             } else {
                                 return vec![SaveDialogCommand::Import];
                             }
@@ -626,11 +602,9 @@ impl LoadDialog {
                             return vec![SaveDialogCommand::PersistSettings];
                         }
                         Some(Hit::Rename(id)) => {
-                            self.popup = Some(Popup::Name {
-                                slot: Some(id),
-                                value: saves.slot(id).name(settings).to_owned(),
-                                max_length: 32,
-                            });
+                            self.popup = Some(Popup::name(
+                                Some(id), saves.slot(id).name(settings), metrics,
+                            ));
                         }
                         Some(Hit::Delete(id)) => {
                             self.popup = Some(Popup::Confirm {
@@ -670,7 +644,6 @@ impl LoadDialog {
             }
             _ => {}
         }
-        self.prepare_text(metrics, bundle);
         Vec::new()
     }
     pub fn update(&mut self, is_menu: bool) -> Vec<SaveDialogCommand> {
@@ -739,7 +712,7 @@ impl LoadDialog {
         let mut x = bounds.x + bounds.width / 2.0;
         let y = bounds.y + bounds.height / 2.0;
         if matches!(hit, Hit::Accept | Hit::Cancel)
-            && matches!(self.popup, Some(Popup::Confirm { command: SaveDialogCommand::Load(_), .. }))
+            && matches!(self.popup, Some(Popup::Confirm { .. }))
         {
             let icon = if hit == Hit::Accept { "ok" } else { "cancel" };
             crate::ui::icon_draw::centered(
@@ -795,7 +768,7 @@ impl LoadDialog {
             3.0 * self.scale,
         );
         let search = self.search();
-        self.search_editor.as_mut().unwrap().draw(list, metrics, 1.0);
+        self.search_editor.draw(list, metrics, 1.0);
         list.color = WHITE;
         crate::ui::icon_draw::centered(
             list,
@@ -968,7 +941,7 @@ impl LoadDialog {
             true,
         );
         if let Some(popup) = &self.popup {
-            let warning = self.mod_warning_panel(metrics);
+            let confirmation = self.confirm_panel(bundle, metrics);
             let (title, message) = match popup {
                 Popup::Confirm { title, message, .. } => (title.as_str(), message.as_str()),
                 Popup::Name { slot, .. } => {
@@ -981,7 +954,7 @@ impl LoadDialog {
                 Popup::Info(message) => ("", message.as_str()),
             };
             let s = self.scale;
-            let (title_y, line, text_y, width) = if let Some(panel) = warning {
+            let (title_y, line, text_y, width) = if let Some(panel) = confirmation {
                 let style = styles.get("defaultDialog");
                 list.color = WHITE;
                 style.drawable("stageBackground").unwrap().draw(
@@ -993,7 +966,7 @@ impl LoadDialog {
                     top - 24.0 * s,
                     Bounds::new(panel.x + 4.0 * s, top - 48.0 * s, panel.width - 8.0 * s, 3.0 * s),
                     top - 54.0 * s,
-                    self.mod_warning_width(),
+                    self.confirm_width(),
                 )
             } else {
                 list.color = rgba(0x000000e6);
@@ -1025,15 +998,12 @@ impl LoadDialog {
                 align::CENTER | align::TOP,
                 FontKind::Default,
             );
-            if matches!(popup, Popup::Name { .. }) {
-                self.name_editor.as_mut().unwrap().draw(list, metrics, 1.0);
-            }
             if !matches!(popup, Popup::Info(_)) {
                 self.draw_button(
                     list,
                     styles,
                     bundle,
-                    self.popup_button(false, warning),
+                    self.popup_button(false, confirmation),
                     "@cancel",
                     Hit::Cancel,
                     true,
@@ -1043,11 +1013,14 @@ impl LoadDialog {
                 list,
                 styles,
                 bundle,
-                self.popup_button(true, warning),
+                self.popup_button(true, confirmation),
                 "@ok",
                 Hit::Accept,
-                !matches!(popup,Popup::Name{value,..}if value.is_empty()),
+                popup.can_accept(),
             );
+            if let Some(Popup::Name { field, .. }) = &mut self.popup {
+                field.draw(list, metrics, 1.0);
+            }
         }
         list.reset();
     }

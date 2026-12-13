@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/world/blocks/production/BeamDrill.java
-use super::{BuildingLease, ProductionBlock, ProductionContext, approach, lerp_delta, read_f32};
+use super::{BuildingLease, ProductionBlock, ProductionContext, lerp_delta, read_f32};
 use crate::{
+    arc::math::Mathf,
     type_::ItemRef,
     core::World,
     world::{
@@ -214,10 +215,11 @@ impl BeamDrillBuild {
         facing: BeamFacing,
         context: &mut impl ProductionContext,
     ) -> std::io::Result<()> {
-        self.state.warmup = approach(
+        self.state.warmup = Mathf::approach_delta(
             self.state.warmup,
             if self.base.efficiency > 0.0 { 1.0 } else { 0.0 },
-            delta / 60.0,
+            1.0 / 60.0,
+            delta,
         );
         self.state.facing = facing;
         let (multiplier, drill_time) = {

@@ -238,21 +238,7 @@ impl MapEditorDialog {
         access.world.rules = frame.state.rules.clone();
         world.processors.rules = frame.state.rules.clone();
         self.saved = false;
-        self.editor.invalidations.resized = Some((world.width(), world.height()));
-        self.editor
-            .invalidations
-            .static_tiles
-            .extend(world.tiles.iter().map(|tile| tile.pos()));
-        self.editor
-            .invalidations
-            .block_tiles
-            .extend(world.tiles.iter().map(|tile| tile.pos()));
-        if !frame.services.headless {
-            let blocks = frame.services.blocks.as_deref_mut().unwrap();
-            for tile in &world.tiles {
-                blocks.floor.recache_tile(tile.x as i32, tile.y as i32);
-            }
-        }
+        self.renderer.request_recache();
         Ok(())
     }
 

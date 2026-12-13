@@ -1,14 +1,16 @@
 // Source: core/src/mindustry/ui/fragments/MenuFragment.java
 //! Menu definitions, layout, submenu actions, and input. Background world rendering belongs to MenuRenderer.
-use crate::arc::math::Interp;
+use crate::arc::{math::Interp, scene::ui::scroll_pane::ScrollPane};
 use crate::graphics::draw::{DrawList, FontKind, align};
 use crate::ui::{
     UiAction, UiInput,
     bundle::Bundle,
     element::{Bounds, WHITE, alpha, rgba},
     fonts::icon_code,
+    menu_builder::PaneGesture,
     styles::Styles,
 };
+use std::time::Instant;
 
 #[derive(Clone, Debug)]
 pub struct MenuButton {
@@ -151,7 +153,9 @@ pub struct MenuFragment {
     pointer: [f32; 2],
     pressed: Option<u64>,
     submenu: Vec<MenuButton>,
-    submenu_top: f32,
+    submenu_offset: f32,
+    desktop_pane: ScrollPane,
+    gesture: Option<PaneGesture>,
     submenu_alpha: f32,
     submenu_action: SubmenuAction,
     dialog: Option<(MenuDialog, DialogAction)>,
@@ -203,7 +207,12 @@ impl MenuFragment {
             pointer: [-1.0, -1.0],
             pressed: None,
             submenu: Vec::new(),
-            submenu_top: 0.0,
+            submenu_offset: 0.0,
+            desktop_pane: ScrollPane {
+                overscroll: [false; 2],
+                ..ScrollPane::default()
+            },
+            gesture: None,
             submenu_alpha: 0.0,
             submenu_action: SubmenuAction::Idle,
             dialog: None,
@@ -220,10 +229,14 @@ impl MenuFragment {
         self.submenu.clear();
         self.submenu_alpha = 0.0;
         self.submenu_action = SubmenuAction::Idle;
+        self.gesture = None;
+        self.desktop_pane.panning = false;
+        self.layout_desktop_pane();
     }
 
     pub fn add_button(&mut self, button: MenuButton) {
         self.custom_buttons.push(button);
+        self.layout_desktop_pane();
     }
 
     fn main_buttons(&self) -> Vec<MenuButton> {
@@ -237,6 +250,48 @@ impl MenuFragment {
         result.extend(self.custom_buttons.iter().cloned());
         result.push(MenuButton::new(7, "@quit", "exit", UiAction::Quit));
         result
+    }
+
+    fn desktop_viewport(&self) -> Bounds {
+        let p = self.platform;
+        Bounds::new(
+            p.margin_left,
+            p.margin_bottom,
+            self.width - p.margin_left - p.margin_right,
+            self.height - p.margin_bottom - p.margin_top,
+        )
+    }
+
+    // buildDesktop replaces the tables inside the same noBarPane. Cell.width
+    // scales the leading graphics-width spacer as well as both button columns.
+    fn layout_desktop_pane(&mut self) {
+        if self.platform.mobile {
+            return;
+        }
+        let view = self.desktop_viewport();
+        let count = self.desktop_buttons.len() + self.custom_buttons.len()
+            + self.platform.steam as usize + 1;
+        let row = 70.0 * self.scale;
+        let mut height = count as f32 * row;
+        if !self.submenu.is_empty() {
+            height = height.max(self.submenu_offset + self.submenu.len() as f32 * row);
+        }
+        self.desktop_pane.layout(
+            view.width, view.height, [(self.width / 10.0 + 460.0) * self.scale, height],
+        );
+    }
+
+    fn desktop_column(&self, submenu: bool) -> Bounds {
+        let view = self.desktop_viewport();
+        let [dx, dy] = self.desktop_pane.widget_position();
+        let width = 230.0 * self.scale;
+        let spacer = self.width / 10.0 * self.scale;
+        Bounds::new(
+            view.x + dx + (if submenu { spacer + width } else { spacer }).round(),
+            view.y + dy,
+            width.round(),
+            self.desktop_pane.widget_size[1],
+        )
     }
 
     fn mobile_rows(&self) -> Vec<Vec<MenuButton>> {
@@ -304,32 +359,20 @@ impl MenuFragment {
             }
         } else {
             let buttons = self.main_buttons();
-            let width = 230.0 * self.scale;
             let height = 70.0 * self.scale;
-            let top = (self.height + buttons.len() as f32 * height) / 2.0;
+            let row = |col: Bounds, offset: f32| {
+                let top = col.y + col.height - offset.round();
+                Bounds::new(col.x, top - height.round(), col.width, height.round())
+            };
+            let main = self.desktop_column(false);
+            let centered = (main.height - buttons.len() as f32 * height) / 2.0;
             for (index, button) in buttons.into_iter().enumerate() {
-                result.push((
-                    button,
-                    Bounds::new(
-                        self.width / 10.0,
-                        top - (index + 1) as f32 * height,
-                        width,
-                        height,
-                    ),
-                    false,
-                ));
+                result.push((button, row(main, centered + index as f32 * height), false));
             }
+            let sub = self.desktop_column(true);
             for (index, button) in self.submenu.iter().enumerate() {
-                result.push((
-                    button.clone(),
-                    Bounds::new(
-                        self.width / 10.0 + width,
-                        self.submenu_top - (index + 1) as f32 * height,
-                        width,
-                        height,
-                    ),
-                    true,
-                ));
+                let bounds = row(sub, self.submenu_offset + index as f32 * height);
+                result.push((button.clone(), bounds, true));
             }
         }
         result
@@ -353,6 +396,8 @@ impl MenuFragment {
         }
         if self.covered || self.dialog.is_some() {
             self.pressed = None;
+            self.gesture = None;
+            self.desktop_pane.panning = false;
         }
     }
 
@@ -379,6 +424,10 @@ impl MenuFragment {
         self.dialog = self.dialog.and_then(|(id, action)| {
             action.act(delta_seconds).map(|next| (id, next))
         });
+        if self.visible && !self.platform.mobile {
+            self.layout_desktop_pane();
+            self.desktop_pane.act(delta_seconds);
+        }
         // Arc SequenceAction advances a single child per act. clearChildren
         // follows the fade, not the click or the last alpha interpolation.
         match self.submenu_action {
@@ -412,6 +461,7 @@ impl MenuFragment {
                     self.pressed = None;
                 }
                 self.submenu.clear();
+                self.layout_desktop_pane();
                 self.submenu_action = SubmenuAction::Idle;
             }
         }
@@ -423,6 +473,12 @@ impl MenuFragment {
         }
     }
 
+    pub fn scroll(&mut self, dx: f32, dy: f32) {
+        if self.visible && !self.platform.mobile && !self.covered && self.dialog.is_none() {
+            self.desktop_pane.wheel(dx, dy);
+        }
+    }
+
     pub fn input(&mut self, input: UiInput) -> Vec<UiAction> {
         if !self.visible || self.covered || self.dialog.is_some() {
             return Vec::new();
@@ -430,14 +486,29 @@ impl MenuFragment {
         match input {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
+                if let Some(gesture) = &mut self.gesture {
+                    let pane = &mut self.desktop_pane;
+                    if let Some([dx, dy]) = gesture.dragged(
+                        self.pointer, 0, Instant::now(), pane.half_tap_square_size,
+                    ) {
+                        pane.panning = true;
+                        if pane.pan(dx, dy) {
+                            self.pressed = None;
+                        }
+                    }
+                }
+                return Vec::new();
+            }
+            UiInput::Scroll { amount } => {
+                self.scroll(0.0, amount);
                 return Vec::new();
             }
             UiInput::PointerDown | UiInput::PointerUp => {}
             _ => return Vec::new(),
         }
-        let hit = self.layout().into_iter().find(|(_, bounds, _)| {
-            bounds.contains(self.pointer[0], self.pointer[1])
-        });
+        let [x, y] = self.pointer;
+        let inside = self.platform.mobile || self.desktop_viewport().contains(x, y);
+        let hit = self.layout().into_iter().find(|(_, bounds, _)| inside && bounds.contains(x, y));
         match input {
             UiInput::PointerDown => {
                 self.pressed = hit.as_ref().map(|(button, _, _)| button.id);
@@ -447,9 +518,17 @@ impl MenuFragment {
                         .contains(self.pointer[0], self.pointer[1])
                 {
                     self.pressed = Some(u64::MAX);
+                } else if inside && !self.platform.mobile && self.desktop_pane.scroll != [false; 2] {
+                    self.desktop_pane.gesture_touch_down();
+                    self.gesture = Some(PaneGesture::new(0, self.pointer, 0, Instant::now()));
                 }
             }
             UiInput::PointerUp => {
+                if let Some(mut gesture) = self.gesture.take() {
+                    if gesture.up(self.pointer, 0, Instant::now(), &mut self.desktop_pane) {
+                        self.pressed = None;
+                    }
+                }
                 let pressed = self.pressed.take();
                 if pressed == Some(u64::MAX)
                     && self
@@ -468,7 +547,10 @@ impl MenuFragment {
                     } else if !self.platform.mobile && !button.submenu.is_empty() {
                         self.current_menu = Some(button.id);
                         self.submenu = button.submenu;
-                        self.submenu_top = bounds.y + bounds.height;
+                        // getY(Align.topLeft) is local to the button's table.
+                        let local_top = bounds.y + bounds.height - self.desktop_column(false).y;
+                        self.submenu_offset = (self.desktop_viewport().height - local_top).max(0.0);
+                        self.layout_desktop_pane();
                         self.submenu_action = SubmenuAction::FadeIn {
                             from: self.submenu_alpha,
                             elapsed: 0.0,
@@ -512,22 +594,22 @@ impl MenuFragment {
         if !self.visible {
             return;
         }
+        let viewport = self.desktop_viewport();
         if !self.platform.mobile {
+            list.push_clip(viewport.rect());
+            let main = self.desktop_column(false);
             list.color = alpha(rgba(0x000000ff), 0.6);
-            list.rect(self.width / 10.0, 0.0, 230.0 * self.scale, self.height);
+            list.rect(main.x, main.y, main.width, main.height);
             if !self.submenu.is_empty() {
+                let sub = self.desktop_column(true);
                 list.color.a *= self.submenu_alpha;
-                list.rect(
-                    self.width / 10.0 + 230.0 * self.scale,
-                    0.0,
-                    230.0 * self.scale,
-                    self.height,
-                );
+                list.rect(sub.x, sub.y, sub.width, sub.height);
             }
         }
         for (button, bounds, submenu) in self.layout() {
             let opacity = if submenu { self.submenu_alpha } else { 1.0 };
             let hover = !self.covered && self.dialog.is_none()
+                && (self.platform.mobile || viewport.contains(self.pointer[0], self.pointer[1]))
                 && bounds.contains(self.pointer[0], self.pointer[1]);
             let style = styles.get(if self.platform.mobile {
                 "defaulti"
@@ -583,6 +665,9 @@ impl MenuFragment {
                     FontKind::Default,
                 );
             }
+        }
+        if !self.platform.mobile {
+            list.pop_clip();
         }
         let logo_width =
             (self.logo_size[0] * self.scale * self.logo_scale).min(self.width - 20.0 * self.scale);

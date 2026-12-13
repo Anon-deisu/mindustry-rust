@@ -132,6 +132,24 @@ macro_rules! read_scalars {
 }
 
 impl Rules {
+    /// Arc Json.writeFields omits scalar prototype values. In a map tag,
+    /// explicitly writing them would override the selected gamemode.
+    pub fn map_rules_tag(
+        &self,
+        registry: &ContentRegistry,
+        blocks: &BlockStore,
+        position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition,
+    ) -> Result<String, String> {
+        let mut value = self.to_json(registry, blocks, position)?;
+        let defaults = Self::default();
+        let mut prototype = Map::new();
+        scalar_fields!(write_scalars, defaults, prototype);
+        value.as_object_mut().unwrap().retain(|key, field| {
+            !(field.is_boolean() || field.is_number()) || prototype.get(key) != Some(&*field)
+        });
+        serde_json::to_string(&value).map_err(|e| e.to_string())
+    }
+
     pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore, position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition) -> Result<Value, String> {
         self.to_json_with_attributes(registry, blocks, &registry.attributes.read().unwrap(), position)
     }

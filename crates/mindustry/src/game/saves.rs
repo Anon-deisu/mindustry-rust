@@ -130,14 +130,12 @@ impl SaveSlot {
             return None;
         }
         let asset = self.load_preview_file(directory);
-        if backend.loaded(&asset) {
-            return backend.texture(&asset);
-        }
-        if !self.requested_preview {
+        if !self.requested_preview && !backend.loaded(&asset) {
             backend.load_preview(&asset);
             self.requested_preview = true;
         }
-        None
+        // Desktop publishes the region during load_preview. A queued load still returns None.
+        backend.texture(&asset)
     }
     pub fn play_time(&self, current: Option<i32>, total_playtime: i64) -> String {
         let millis = if current == Some(self.id) {
@@ -676,6 +674,8 @@ impl Saves {
         }
         let _ = fs::remove_file(&slot.file);
         let asset = slot.load_preview_file(&self.preview_directory);
+        // The next slot can reuse this file name while the detached slot still owns its id.
+        self.preview_queue.retain(|&queued| queued != id);
         let index = self.saves.iter().position(|slot| slot.id == id).unwrap();
         let slot = self.saves.remove(index);
         self.detached_slots.insert(id, slot);

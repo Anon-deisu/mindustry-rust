@@ -8,6 +8,7 @@
 use crate::{
     arc::{
         scene::ui::{
+            scroll_pane::ScrollPane,
             text_area::TextArea,
             text_field::{
                 TextField, TextFieldCommand, TextFieldFocusTarget, TextFieldStyle, next_focus,
@@ -305,6 +306,12 @@ impl SettingTextWidget {
     }
 }
 
+struct SettingRow {
+    bottom: f32,
+    height: f32,
+    slider_label: Option<(String, f32)>,
+}
+
 pub struct SettingsMenuDialog {
     pub shown: bool,
     pub settings: Settings,
@@ -319,7 +326,8 @@ pub struct SettingsMenuDialog {
     width: f32,
     height: f32,
     scale: f32,
-    scroll: f32,
+    scroll: ScrollPane,
+    rows: Vec<SettingRow>,
     pub(in crate::ui) pointer: [f32; 2],
     pressed: Option<Hit>,
     dragging: Option<usize>,
@@ -348,7 +356,8 @@ impl SettingsMenuDialog {
             width: 0.0,
             height: 0.0,
             scale: 1.0,
-            scroll: 0.0,
+            scroll: ScrollPane::default(),
+            rows: Vec::new(),
             pointer: [0.0, 0.0],
             pressed: None,
             dragging: None,
@@ -546,11 +555,14 @@ impl SettingsMenuDialog {
         self.width = width;
         self.height = height;
         self.scale = scale;
-        self.scroll = self.scroll.min(self.max_scroll());
+    }
+    pub(in crate::ui) fn act(&mut self, delta: f32) {
+        if self.shown {
+            self.scroll.act(delta);
+        }
     }
     fn back_to_menu(&mut self) {
         self.page = Page::Menu;
-        self.scroll = 0.0;
         self.pressed = None;
         self.dragging = None;
         self.focused_text = None;
@@ -626,60 +638,76 @@ impl SettingsMenuDialog {
             64.0 * self.scale,
         )
     }
-    fn row_height(&self, setting: &Setting) -> f32 {
-        (match setting.kind {
-            SettingKind::Check => 52.0,
-            SettingKind::Slider { .. } => 54.0,
-            SettingKind::Text { multiline: false } => 76.0,
-            SettingKind::Text { multiline: true } => 160.0,
-        }) * self.scale
-    }
-    fn content_height(&self) -> f32 {
-        match self.page {
-            Page::Menu => self.menu_entries().len() as f32 * 60.0 * self.scale,
-            Page::Category(index) => {
-                self.table(index)
-                    .settings
-                    .iter()
-                    .map(|setting| self.row_height(setting))
-                    .sum::<f32>()
-                    + 70.0 * self.scale
+    // SliderSetting stacks the slider and its wrapped outline label. Both
+    // input and draw need the new cell sizes before locating any following row.
+    fn layout(
+        &mut self, bundle: &Bundle, metrics: &impl TextMetrics, assets: &impl MenuAssetSource,
+    ) {
+        let pane = self.pane();
+        let s = self.scale;
+        let height = match self.page {
+            Page::Menu => self.menu_entries().len() as f32 * 60.0 * s,
+            Page::Category(category) => {
+                let slider_height = assets.region("slider-knob").height
+                    .max(assets.region("slider-back").height) * s;
+                let mut bottom = 0.0;
+                let settings = &self.table(category).settings;
+                let mut rows = Vec::with_capacity(settings.len());
+                for setting in settings {
+                    let mut slider_label = None;
+                    let height = match setting.kind {
+                        SettingKind::Check => {
+                            bottom += 7.0 * s;
+                            45.0 * s
+                        }
+                        SettingKind::Text { multiline: false } => 76.0 * s,
+                        SettingKind::Text { multiline: true } => 160.0 * s,
+                        SettingKind::Slider { format, .. } => {
+                            bottom += 4.0 * s;
+                            let value = format.format(self.settings.get_int(&setting.name), bundle);
+                            let font = FontKind::Outline;
+                            let width = (pane.width - (33.0 * 2.0 + 10.0) * s
+                                - metrics.width(&value, font, s)).max(0.0);
+                            let title_height = metrics.wrapped_height(setting.title(bundle), font, s, width);
+                            slider_label = Some((value, width));
+                            slider_height.max(title_height + 6.0 * s)
+                        }
+                    };
+                    bottom += height;
+                    rows.push(SettingRow { bottom, height, slider_label });
+                }
+                self.rows = rows;
+                bottom + 66.0 * s
             }
-        }
+        };
+        // prefs.margin(14) surrounds both the menu and the selected table.
+        self.scroll.layout(pane.width, pane.height, [pane.width, height + 28.0 * s]);
+        self.prepare_text(metrics);
     }
-    fn max_scroll(&self) -> f32 {
-        (self.content_height() - self.pane().height).max(0.0)
+    fn content_top(&self) -> f32 {
+        self.pane().y + self.scroll.widget_position()[1] + self.scroll.widget_size[1]
+            - 14.0 * self.scale
     }
     fn row_bounds(&self, index: usize) -> Bounds {
         let pane = self.pane();
         match self.page {
             Page::Menu => Bounds::new(
                 (self.width - 300.0 * self.scale) / 2.0,
-                pane.y + pane.height + self.scroll - (index + 1) as f32 * 60.0 * self.scale,
+                self.content_top() - (index + 1) as f32 * 60.0 * self.scale,
                 300.0 * self.scale,
                 60.0 * self.scale,
             ),
-            Page::Category(category) => {
-                let table = self.table(category);
-                let offset: f32 = table.settings[..index]
-                    .iter()
-                    .map(|item| self.row_height(item))
-                    .sum();
-                let height = self.row_height(&table.settings[index]);
-                Bounds::new(
-                    pane.x,
-                    pane.y + pane.height + self.scroll - offset - height,
-                    pane.width,
-                    height,
-                )
+            Page::Category(_) => {
+                let row = &self.rows[index];
+                Bounds::new(pane.x, self.content_top() - row.bottom, pane.width, row.height)
             }
         }
     }
     fn reset_bounds(&self) -> Bounds {
-        let pane = self.pane();
+        let bottom = self.rows.last().map_or(0.0, |row| row.bottom);
         Bounds::new(
-            pane.x + 6.0 * self.scale,
-            pane.y + pane.height + self.scroll - self.content_height() + 6.0 * self.scale,
+            self.pane().x + 6.0 * self.scale,
+            self.content_top() - bottom - 60.0 * self.scale,
             240.0 * self.scale,
             54.0 * self.scale,
         )
@@ -751,7 +779,9 @@ impl SettingsMenuDialog {
     fn actions(changes: Vec<SettingsChange>) -> Vec<UiAction> {
         changes.into_iter().map(UiAction::SettingsChanged).collect()
     }
-    fn slide(&mut self, index: usize, fire_unchanged: bool) -> Vec<UiAction> {
+    fn slide(
+        &mut self, index: usize, fire_unchanged: bool, assets: &impl MenuAssetSource,
+    ) -> Vec<UiAction> {
         let Page::Category(category) = self.page else {
             return Vec::new();
         };
@@ -760,8 +790,10 @@ impl SettingsMenuDialog {
             return Vec::new();
         };
         let bounds = self.row_bounds(index);
-        let position = ((self.pointer[0] - bounds.x - 16.0 * self.scale)
-            / (bounds.width - 32.0 * self.scale))
+        let [left, right, _, _] = assets.drawable_padding("slider-back");
+        let knob = assets.region("slider-knob").width;
+        let position = ((self.pointer[0] - bounds.x - (left + knob / 2.0) * self.scale)
+            / (bounds.width - (left + right + knob) * self.scale))
             .clamp(0.0, 1.0);
         let raw = min as f32 + position * (max - min) as f32;
         let value = slider_value(raw, min, max, step);
@@ -929,9 +961,11 @@ impl SettingsMenuDialog {
     pub fn input(
         &mut self,
         event: UiInput,
+        bundle: &Bundle,
         metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
     ) -> Result<Vec<UiAction>, FromUtf16Error> {
-        self.prepare_text(metrics);
+        self.layout(bundle, metrics, assets);
         if let Some(actions) = self.input_text(&event, metrics)? {
             return Ok(actions);
         }
@@ -939,7 +973,7 @@ impl SettingsMenuDialog {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
                 if let Some(index) = self.dragging {
-                    return Ok(self.slide(index, false));
+                    return Ok(self.slide(index, false, assets));
                 }
             }
             UiInput::KeyEscape => self.back(),
@@ -963,8 +997,7 @@ impl SettingsMenuDialog {
             // Focused text events were consumed by the shared widget above.
             UiInput::Text(_) | UiInput::KeyBackspace | UiInput::TextField(_) => {}
             UiInput::Scroll { amount } => {
-                self.scroll =
-                    (self.scroll + amount * 40.0 * self.scale).clamp(0.0, self.max_scroll())
+                self.scroll.wheel(0.0, amount);
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit();
@@ -977,14 +1010,14 @@ impl SettingsMenuDialog {
                         SettingKind::Slider { .. }
                     ) {
                         self.dragging = Some(index);
-                        return Ok(self.slide(index, false));
+                        return Ok(self.slide(index, false, assets));
                     }
                 }
             }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
                 if let Some(index) = self.dragging.take() {
-                    return Ok(self.slide(index, true));
+                    return Ok(self.slide(index, true, assets));
                 }
                 if pressed == self.hit() {
                     match pressed {
@@ -993,7 +1026,6 @@ impl SettingsMenuDialog {
                             let (_, _, category, command) = self.menu_entries()[index];
                             if let Some(category) = category {
                                 self.page = Page::Category(category);
-                                self.scroll = 0.0;
                                 self.text_widgets.clear();
                             }
                             if let Some(command) = command {
@@ -1054,7 +1086,7 @@ impl SettingsMenuDialog {
         metrics: &impl TextMetrics,
         assets: &impl MenuAssetSource,
     ) {
-        self.prepare_text(metrics);
+        self.layout(bundle, metrics, assets);
         styles
             .get("defaultDialog")
             .drawable("stageBackground")
@@ -1101,7 +1133,8 @@ impl SettingsMenuDialog {
                 let settings = self.table(category).settings.clone();
                 for (index, setting) in settings.iter().enumerate() {
                     let bounds = self.row_bounds(index);
-                    let hover = bounds.contains(self.pointer[0], self.pointer[1]);
+                    let hover = pane.contains(self.pointer[0], self.pointer[1])
+                        && bounds.contains(self.pointer[0], self.pointer[1]);
                     match setting.kind {
                         SettingKind::Check => {
                             let checked = self.settings.get_bool(&setting.name);
@@ -1115,7 +1148,7 @@ impl SettingsMenuDialog {
                                 list,
                                 Bounds::new(
                                     bounds.x + 2.0 * self.scale,
-                                    bounds.y + 10.0 * self.scale,
+                                    bounds.y + (bounds.height - 32.0 * self.scale) / 2.0,
                                     32.0 * self.scale,
                                     32.0 * self.scale,
                                 ),
@@ -1132,26 +1165,12 @@ impl SettingsMenuDialog {
                                 FontKind::Default,
                             );
                         }
-                        SettingKind::Slider {
-                            min, max, format, ..
-                        } => {
+                        SettingKind::Slider { min, max, .. } => {
                             let style = styles.get("defaultSlider");
-                            style.drawable("background").unwrap().draw(
-                                list,
-                                Bounds::new(
-                                    bounds.x,
-                                    bounds.y + 5.0 * self.scale,
-                                    bounds.width,
-                                    bounds.height - 10.0 * self.scale,
-                                ),
-                                self.scale,
-                                1.0,
-                            );
+                            style.drawable("background").unwrap().draw(list, bounds, self.scale, 1.0);
                             let value = self.settings.get_int(&setting.name);
                             let progress = (value - min) as f32 / (max - min) as f32;
-                            let knob_x = bounds.x
-                                + 16.0 * self.scale
-                                + progress * (bounds.width - 32.0 * self.scale);
+                            let center_y = bounds.y + bounds.height / 2.0;
                             let state = if self.dragging == Some(index) {
                                 "knobDown"
                             } else if hover {
@@ -1159,32 +1178,33 @@ impl SettingsMenuDialog {
                             } else {
                                 "knob"
                             };
+                            let knob = assets.region("slider-knob");
+                            let width = knob.width * self.scale;
+                            let height = knob.height * self.scale;
                             style.drawable(state).unwrap().draw(
                                 list,
                                 Bounds::new(
-                                    knob_x - 12.0 * self.scale,
-                                    bounds.y + 6.0 * self.scale,
-                                    24.0 * self.scale,
-                                    bounds.height - 12.0 * self.scale,
+                                    bounds.x + progress * (bounds.width - width),
+                                    center_y - height / 2.0,
+                                    width,
+                                    height,
                                 ),
                                 self.scale,
                                 1.0,
                             );
+                            let (value, title_width) = self.rows[index].slider_label.as_ref().unwrap();
                             list.color = WHITE;
-                            list.text(
+                            list.text_wrapped(
                                 setting.title(bundle),
-                                [bounds.x + 33.0 * self.scale, bounds.y + bounds.height / 2.0],
+                                [bounds.x + 33.0 * self.scale, center_y],
+                                *title_width,
                                 self.scale,
-                                0.0,
                                 align::LEFT,
                                 FontKind::Outline,
                             );
                             list.text(
-                                format.format(value, bundle),
-                                [
-                                    bounds.x + bounds.width - 33.0 * self.scale,
-                                    bounds.y + bounds.height / 2.0,
-                                ],
+                                value.as_str(),
+                                [bounds.x + bounds.width - 33.0 * self.scale, center_y],
                                 self.scale,
                                 0.0,
                                 align::RIGHT,

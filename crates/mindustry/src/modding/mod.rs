@@ -26,6 +26,7 @@ mod separator_content;
 mod power_base_content;
 mod power_content;
 mod energy_content;
+mod reactor_content;
 pub mod content_parser;
 mod payload_content;
 mod unit_factory_content;

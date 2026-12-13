@@ -46,7 +46,7 @@ enum OverlayAction {
     Delay,
     Fade,
     RemovalDelay,
-    Removed,
+    Remove,
 }
 impl LaunchOverlay {
     fn launch(delay: f32, fade: f32, removal_delay: f32) -> Self {
@@ -73,11 +73,7 @@ impl LaunchOverlay {
     }
     /// SequenceAction invokes only its current child each scene act, discarding
     /// excess delta when a child completes, as in Arc's original action classes.
-    fn act(&mut self, delta: f32, menu: bool) {
-        if menu {
-            self.action = OverlayAction::Removed;
-            return;
-        }
+    fn act(&mut self, delta: f32) -> bool {
         self.time += delta;
         match self.action {
             OverlayAction::Delay => {
@@ -98,17 +94,18 @@ impl LaunchOverlay {
                     self.action = if self.launching {
                         OverlayAction::RemovalDelay
                     } else {
-                        OverlayAction::Removed
+                        OverlayAction::Remove
                     };
                 }
             }
             OverlayAction::RemovalDelay => {
                 if self.time >= self.removal_delay {
-                    self.action = OverlayAction::Removed;
+                    self.action = OverlayAction::Remove;
                 }
             }
-            OverlayAction::Removed => {}
+            OverlayAction::Remove => return true,
         }
+        false
     }
 }
 #[derive(Default)]
@@ -135,11 +132,7 @@ impl NativeLaunchState {
     }
 
     pub(super) fn act_overlay(&mut self, delta_seconds: f32, menu: bool) {
-        for overlay in &mut self.overlays {
-            overlay.act(delta_seconds, menu);
-        }
-        self.overlays
-            .retain(|overlay| !matches!(overlay.action, OverlayAction::Removed));
+        self.overlays.retain_mut(|overlay| !menu && !overlay.act(delta_seconds));
     }
     pub(super) fn draw_overlay(&self, draw: &mut DrawList, width: f32, height: f32) {
         let mut overlay_draw = DrawList::default();
@@ -158,6 +151,7 @@ impl NativeLaunchState {
 impl super::Application {
     pub(super) fn show_launch(&mut self, source: BuildingRef) -> io::Result<()> {
         self.ui.config.hide_config();
+        self.input_controller.handler().plan_config.borrow_mut().hide();
         self.ui.inventory.hide();
         self.begin_native_launch(source, true)
     }
@@ -547,19 +541,6 @@ impl super::Application {
             _ => unreachable!(),
         }
         self.draw_list.reset();
-    }
-    /// The native scene calls this after HUD/dialogs and before LoadFrag, matching
-    /// Image.toFront followed by ui.loadfrag.toFront in the source update.
-    pub(super) fn draw_native_launch_overlay(
-        &mut self,
-        delta_seconds: f32,
-        width: f32,
-        height: f32,
-    ) {
-        self.native_launch
-            .act_overlay(delta_seconds, self.logic.state.is_menu());
-        self.native_launch
-            .draw_overlay(&mut self.draw_list, width, height);
     }
 }
 fn draw_cloud(draw: &mut DrawList, cloud: AcceleratorCloud, regions: &impl RegionSource) {

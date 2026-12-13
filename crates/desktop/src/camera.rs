@@ -17,18 +17,17 @@ pub struct Camera {
     /// position. Input must unproject through that same last rendered view.
     pub pixelated_view: Option<Viewport>,
 }
-impl Default for Camera {
-    fn default() -> Self {
+impl Camera {
+    pub fn new(ui_scale: f32) -> Self {
+        let scale = 4.0 * ui_scale;
         Self {
             x: 0.0,
             y: 0.0,
-            scale: 4.0,
-            target_scale: 4.0,
+            scale,
+            target_scale: scale,
             pixelated_view: None,
         }
     }
-}
-impl Camera {
     /// Renderer.minScale/maxScale use the unmodified range during logic cutscenes.
     pub fn scale_bounds(settings: &Settings, ui_scale: f32, cutscene: &LogicCutscene) -> [f32; 2] {
         let (min, max) = if cutscene.active() {
@@ -41,15 +40,13 @@ impl Camera {
         };
         [min * ui_scale, Mathf::round(max * ui_scale) as f32]
     }
-    pub fn update(&mut self, delta: f32, cutscene: &LogicCutscene, [min, max]: [f32; 2], desktop: bool) {
-        let target = if cutscene.active() {
-            Mathf::clamp_range(Mathf::lerp(1.5, 6.0, cutscene.zoom()), min, max)
-        } else if desktop {
-            // Renderer.update clamps the display destination even without a new scroll event.
-            Mathf::clamp_range(self.target_scale, min, max)
+    pub fn update(&mut self, delta: f32, cutscene: &LogicCutscene, [min, max]: [f32; 2]) {
+        let base = if cutscene.active() {
+            Mathf::lerp(1.5, 6.0, cutscene.zoom())
         } else {
             self.target_scale
         };
+        let target = Mathf::clamp_range(base, min, max);
         self.scale = Mathf::lerp_delta(self.scale, target, 0.1, delta);
         if Mathf::equal_tolerance(self.scale, target, 0.001) {
             self.scale = target;

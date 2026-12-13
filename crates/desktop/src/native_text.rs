@@ -98,6 +98,7 @@ impl super::Application {
         let ui = &self.ui;
         if let Some(field) = ui.console.focused_text_field_id() { return Some(field); }
         if ui.loading.captures_input() || ui.error_message.text.is_some() || ui.menus.shown()
+            || self.desktop_game_over_menu_focused()
         { return None; }
         if ui.controls.shown { return ui.controls.focused_text_field_id(); }
         if ui.difficulty_guide.shown || ui.effects.shown { return None; }

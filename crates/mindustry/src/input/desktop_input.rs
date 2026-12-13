@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     ContentId, EntityId, TilePosition,
-    arc::math::{Angles, Mathf, Vec2},
+    arc::math::{Angles, Mat, Mathf, Vec2},
     core::{World, runtime_context::UnitFrameContext},
     ctype::{ContentValue, RuntimeUnlockContext, UnlockContext},
     entities::{CombatWorld, UnitWorld, comp::Player, entity_pool::EntityHandle, units::{BuildPlan, BuildPlanRef}},
@@ -34,6 +34,7 @@ pub struct DesktopInput {
     pub cursor_x: i32,
     pub cursor_y: i32,
     pub raw_cursor_world: Vec2,
+    camera_inv: Mat,
     pub select_x: i32,
     pub select_y: i32,
     pub schem_x: i32,
@@ -72,6 +73,7 @@ impl Default for DesktopInput {
             cursor_x: 0,
             cursor_y: 0,
             raw_cursor_world: Vec2::new(0.0, 0.0),
+            camera_inv: Mat::new(),
             select_x: -1,
             select_y: -1,
             schem_x: -1,
@@ -389,6 +391,23 @@ impl DesktopInput {
         }
     }
 
+    /// Arc Camera.update leaves this inverse in effect until the next world draw,
+    /// including after the renderer restores shake and pixel snapping.
+    pub fn update_camera_projection(&mut self, view: crate::graphics::Viewport) {
+        self.camera_inv.set_ortho(
+            view.x - view.width / 2.0, view.y - view.height / 2.0, view.width, view.height,
+        ).inv();
+    }
+
+    /// Keep Camera.unproject's operation order at half-tile boundaries.
+    pub fn sample_mouse_world(&mut self, pointer: [f32; 2], width: u32, height: u32) -> [f32; 2] {
+        self.raw_cursor_world.set(
+            2.0 * pointer[0] / width as f32 - 1.0,
+            2.0 * pointer[1] / height as f32 - 1.0,
+        ).mul(&self.camera_inv);
+        [self.raw_cursor_world.x, self.raw_cursor_world.y]
+    }
+
     fn release(input: &InputState, bindings: &KeyBindings, binding: Binding) -> bool {
         match bindings.get(binding) {
             BindingValue::Key(key) => input.released(key),
@@ -397,8 +416,9 @@ impl DesktopInput {
     }
     fn axis_tap(input: &InputState, bindings: &KeyBindings, binding: Binding) -> f32 {
         match bindings.get(binding) {
-            BindingValue::Key(super::Key::Scroll) => input.scroll,
-            BindingValue::Key(key) => input.tapped(key) as u8 as f32,
+            // KeyboardDevice.getAxis only records the wheel for single keys.
+            BindingValue::Key(Key::Scroll) => input.scroll,
+            BindingValue::Key(_) => 0.0,
             // Arc Input.axisTap checks min first, unlike the continuous axis.
             BindingValue::Axis(min, max) => {
                 if input.tapped(min) { -1.0 } else if input.tapped(max) { 1.0 } else { 0.0 }

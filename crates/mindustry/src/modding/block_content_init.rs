@@ -130,6 +130,10 @@ pub(crate) fn construct(
             let (name, definition) = super::energy_content::construct(class);
             (name, Some(definition))
         }
+        BlockClass::VariableReactor | BlockClass::ImpactReactor => {
+            let (name, definition) = super::reactor_content::construct(class, &mut base, registry);
+            (name, Some(definition))
+        }
         BlockClass::LongPowerNode => (
             "LongPowerNode",
             Some(LogisticsBlock::LongPowerNode(
@@ -327,6 +331,11 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             LogisticsBlock::Battery(_) => BlockClass::Battery,
             LogisticsBlock::PowerGenerator(_) => BlockClass::PowerGenerator,
             LogisticsBlock::SolarGenerator(_) => BlockClass::SolarGenerator,
+            LogisticsBlock::VariableReactor(_) | LogisticsBlock::ImpactReactor(_) => {
+                // Both inherit Block.init, including no-type overrides of built-in blocks.
+                world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
+                return Ok(());
+            }
             LogisticsBlock::Storage(_) => BlockClass::StorageBlock,
             LogisticsBlock::Core(core) => {
                 core.init(world.blocks.resolve_mut(reference), &world.items, &world.liquids);

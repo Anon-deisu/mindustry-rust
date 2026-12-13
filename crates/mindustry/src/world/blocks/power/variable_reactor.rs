@@ -22,6 +22,7 @@ pub struct VariableReactor {
     pub flash_color1: Color,
     pub flash_color2: Color,
     pub lights_region: String,
+    pub(crate) declared_lights_regions: Vec<String>,
 }
 impl VariableReactor {
     pub fn new(registry: &crate::content::ContentRegistry) -> Self {
@@ -50,6 +51,7 @@ impl VariableReactor {
             flash_color1: Color::new(1.0, 0.0, 0.0, 1.0),
             flash_color2: Color::value_of("89e8b6").unwrap(),
             lights_region: "-lights".into(),
+            declared_lights_regions: Vec::new(),
         }
     }
 }

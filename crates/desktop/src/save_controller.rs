@@ -16,7 +16,7 @@ use mindustry::{
     arc::math::Vec2,
     core::{State, Version},
     game::{
-        Gamemode, Rules, SaveExportRequest, Saves, Team,
+        Rules, SaveExportRequest, Saves, Team,
         saves::{SaveBackend, SaveFrame, SavePreviewBackend},
     },
     io::{
@@ -105,7 +105,9 @@ impl super::Application {
         &mut self,
         action: impl FnOnce(&mut DesktopSaveRuntime<'_, '_, '_>) -> io::Result<R>,
     ) -> io::Result<R> {
-        let was_game = self.logic.state.is_game();
+        // WorldLoadEvent can replace the minimap inside runtime.load, before it returns.
+        // Finish previews queued for the outgoing world while its pixmap is still live.
+        self.write_pending_save_previews();
         let script_mouse_world = self.script_mouse_world();
         let mods = self.mods.mod_strings();
         let directory = self.ui.settings.settings.get_data_directory().join("maps");
@@ -208,10 +210,6 @@ impl super::Application {
         };
         self.camera.x = camera_position.x;
         self.camera.y = camera_position.y;
-        if was_game && self.logic.state.is_menu() {
-            // The outgoing minimap is still live until the next world refresh.
-            self.write_pending_save_previews();
-        }
         result
     }
 
@@ -498,24 +496,17 @@ impl super::Application {
     /// follow this method in the desktop control flow, including invalid maps.
     pub(super) fn load_custom_map(
         &mut self,
-        path: &Path,
-        mode: Gamemode,
-        edited_rules: Option<Rules>,
-        playtesting_map: Option<mindustry::maps::Map>,
+        map: mindustry::maps::Map,
+        mut rules: Rules,
+        playtesting: bool,
     ) -> io::Result<()> {
-        let map = mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?;
-        let mut rules = match edited_rules {
-            Some(rules) => rules,
-            None => map
-                .apply_rules(mode, &self.content, &mut self.waves, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal })
-                .map_err(io::Error::other)?,
-        };
+        let playtesting_map = playtesting.then(|| map.clone());
         // Control.playMap resets before World.loadMap; SaveIO's stream overload
         // performs a second reset inside World's exception boundary.
         self.with_save_runtime(|runtime| runtime.reset_game())?;
         let result = self.with_save_runtime(|runtime| {
             runtime.is_map = true;
-            runtime.load_with_filter(path, &mut |_, logic, registry, hooks, resources| {
+            runtime.load_with_filter(&map.file, &mut |_, logic, registry, hooks, resources| {
                 hooks.with_runtime_services(logic, registry, resources, &mut |logic, services| {
                     let default_team = logic.state.rules.borrow().default_team;
                     let wave_team = logic.state.rules.borrow().wave_team;
@@ -707,14 +698,15 @@ impl super::Application {
     pub(super) fn save_preview_regions(
         &mut self,
     ) -> io::Result<HashMap<i32, mindustry::graphics::draw::TextureRegion>> {
+        // LoadDialog.rebuild attaches preview updates only to the cards it creates.
+        let mut ids = Vec::new();
+        for dialog in [&self.ui.load_dialog, &self.ui.save_dialog.dialog] {
+            if dialog.shown {
+                ids.extend(dialog.visible_slots(&self.saves, &self.ui.settings.settings));
+            }
+        }
         self.with_save_previews(|saves, previews| {
             let directory = saves.preview_directory.clone();
-            let ids = saves
-                .get_save_slots()
-                .iter()
-                .filter(|slot| !slot.is_hidden())
-                .map(|slot| slot.id)
-                .collect::<Vec<_>>();
             let mut regions = HashMap::new();
             for id in ids {
                 if let Some(region) = saves.slot_mut(id).preview_texture(&directory, previews) {

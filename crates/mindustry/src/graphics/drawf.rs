@@ -206,9 +206,9 @@ impl Drawf {
         let alpha = (Color::float_to_int_color(packed) >> 24) as f32 / 255.0;
         if alpha >= 1.0 / 255.0 {
             let mix = draw.mix;
-            draw.mix = laser_vertex_color(mix.to_float_bits());
+            draw.mix = packed_vertex_color(mix.to_float_bits());
             if fade > 0.0001 {
-                draw.color = laser_vertex_color(with_alpha(color, fade * alpha).to_float_bits());
+                draw.color = packed_vertex_color(with_alpha(color, fade * alpha).to_float_bits());
                 draw.sprite(
                     &start.name,
                     x,
@@ -226,7 +226,7 @@ impl Drawf {
                     rotation,
                 );
             }
-            draw.color = laser_vertex_color(packed);
+            draw.color = packed_vertex_color(packed);
             draw.stroke = 12.0 * scale;
             textured_line(draw, &line.name, x + vx, y + vy, x2 - vx, y2 - vy);
             draw.stroke = 1.0;
@@ -753,7 +753,7 @@ fn with_alpha(mut color: Color, alpha: f32) -> Color {
 }
 // Arc SpriteBatch passes normalized ABGR bytes to the shader. DrawList
 // commands supply the shader's resulting float tint directly.
-fn laser_vertex_color(packed: f32) -> Color {
+pub(super) fn packed_vertex_color(packed: f32) -> Color {
     let mut tint = Color::rgba8888(packed.to_bits().swap_bytes());
     tint.a *= 255.0 / 254.0;
     tint

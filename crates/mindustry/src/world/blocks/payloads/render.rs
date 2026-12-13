@@ -44,6 +44,7 @@ pub trait PayloadDraw {
     fn set_payload(&mut self, payload: &PayloadRef, transform: PayloadTransform, draw: &mut DrawList);
     fn payload_transform(&self, payload: &PayloadRef) -> PayloadTransform;
     fn payload_icon(&mut self, payload: &PayloadRef) -> TextureRegion;
+    fn overlay_icon(&self, name: &str) -> TextureRegion;
     fn draw_payload_shadow(
         &mut self,
         payload: &PayloadRef,
@@ -54,6 +55,13 @@ pub trait PayloadDraw {
     fn generated_icons(&mut self, block: &ContentRef) -> Vec<TextureRegion>;
     fn unit_full_icon(&mut self, unit: &ContentRef) -> TextureRegion;
     fn animate_shields(&self) -> bool;
+}
+
+impl PayloadState {
+    pub(crate) fn uses_payload_icon(&self) -> bool {
+        // PayloadRouter inherits PayloadConveyorBuild.payloadDraw.
+        matches!(self, Self::Conveyor(_) | Self::Router(_))
+    }
 }
 
 impl PayloadRuntime {

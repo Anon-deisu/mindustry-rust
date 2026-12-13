@@ -3,7 +3,7 @@ use super::{
     Rules, TeamUnitCount, TeamUnitCountRef, TeamUnitCounts,
     team::{CRUX, DERELICT, NEOPLASTIC},
 };
-use crate::entities::unit_ref::UnitRef;
+use crate::entities::{comp::Player, entity_pool::EntityHandle, unit_ref::UnitRef};
 use crate::ctype::ContentRef;
 use crate::{ContentId, EntityId, TeamId};
 use crate::{entities::UnitWorld, world::BuildingRef};
@@ -22,7 +22,14 @@ pub struct TeamBuildingIndex {
     pub buildings: Vec<EntityId>,
     pub building_types: HashMap<ContentRef, Vec<EntityId>>,
     pub unit_cap: i32,
-    indices: HashMap<EntityId, (usize, usize)>,
+    indices: HashMap<EntityId, IndexedBuilding>,
+}
+
+#[derive(Debug)]
+struct IndexedBuilding {
+    reference: BuildingRef,
+    index: usize,
+    type_index: usize,
 }
 impl TeamBuildingIndex {
     pub fn clear(&mut self) {
@@ -33,10 +40,14 @@ impl TeamBuildingIndex {
     }
 
     /// BlockIndexer.process: append to both unordered sequences and cache their indices.
-    pub fn process(&mut self, id: EntityId, block: &ContentRef, unit_cap_modifier: i32) {
+    pub fn process(&mut self, reference: &BuildingRef, block: &ContentRef, unit_cap_modifier: i32) {
+        let id = reference.current_id();
         let target_types = self.building_types.entry(block.clone()).or_default();
-        self.indices
-            .insert(id, (self.buildings.len(), target_types.len()));
+        self.indices.insert(id, IndexedBuilding {
+            reference: reference.clone(),
+            index: self.buildings.len(),
+            type_index: target_types.len(),
+        });
         self.buildings.push(id);
         target_types.push(id);
         self.unit_cap = self.unit_cap.wrapping_add(unit_cap_modifier);
@@ -45,7 +56,8 @@ impl TeamBuildingIndex {
     /// BlockIndexer.removeIndex: use the cached index, then the source identity search.
     pub fn remove(&mut self, id: EntityId, block: &ContentRef, unit_cap_modifier: i32) {
         // A newly created Java Building has both cached index fields initialized to zero.
-        let (build_index, type_index) = self.indices.remove(&id).unwrap_or((0, 0));
+        let (build_index, type_index) = self.indices.remove(&id)
+            .map_or((0, 0), |entry| (entry.index, entry.type_index));
         let index = if self.buildings.get(build_index) == Some(&id) {
             Some(build_index)
         } else {
@@ -54,7 +66,7 @@ impl TeamBuildingIndex {
         if let Some(index) = index {
             self.buildings.swap_remove(index);
             if let Some(&moved) = self.buildings.get(index) {
-                self.indices.get_mut(&moved).unwrap().0 = index;
+                self.indices.get_mut(&moved).unwrap().index = index;
             }
         }
         let target_types = self.building_types.entry(block.clone()).or_default();
@@ -66,7 +78,7 @@ impl TeamBuildingIndex {
         if let Some(index) = index {
             target_types.swap_remove(index);
             if let Some(&moved) = target_types.get(index) {
-                self.indices.get_mut(&moved).unwrap().1 = index;
+                self.indices.get_mut(&moved).unwrap().type_index = index;
             }
         }
         self.unit_cap = self.unit_cap.wrapping_sub(unit_cap_modifier);
@@ -84,6 +96,8 @@ pub struct TeamData {
     pub unit_counts: TeamUnitCountRef,
     pub units: Vec<UnitRef>,
     pub players: Vec<EntityId>,
+    // FetchI keeps the Player at each frame slot and reads its unit at instruction time.
+    pub(crate) player_refs: Vec<EntityHandle>,
     pub units_by_type: HashMap<ContentId, Vec<UnitRef>>,
     present_flag: bool,
     clustered_counts: HashMap<i32, i32>,
@@ -101,6 +115,7 @@ impl TeamData {
             unit_counts: Rc::new(RefCell::new(TeamUnitCount::default())),
             units: Vec::new(),
             players: Vec::new(),
+            player_refs: Vec::new(),
             units_by_type: HashMap::new(),
             present_flag: false,
             clustered_counts: HashMap::new(),
@@ -114,6 +129,14 @@ impl TeamData {
         RefMut::map(self.building_index.borrow_mut(), |index| {
             index.building_types.entry(block.clone()).or_default()
         })
+    }
+    /// FetchI reads the original object held by the team index, even after tile replacement.
+    pub(crate) fn building_at(&self, block: Option<&ContentRef>, index: usize) -> Option<BuildingRef> {
+        let id = match block {
+            Some(block) => self.get_buildings(block).get(index).copied(),
+            None => self.buildings().get(index).copied(),
+        }?;
+        Some(self.building_index.borrow().indices[&id].reference.clone())
     }
     pub fn get_count(&self, block: &ContentRef) -> usize {
         self.building_index
@@ -396,6 +419,7 @@ impl Teams {
             data.unit_counts.borrow_mut().begin_stats_update();
             data.units.clear();
             data.players.clear();
+            data.player_refs.clear();
             if let Some(core) = data.core() {
                 data.last_core = Some(core.clone());
             }
@@ -431,8 +455,10 @@ impl Teams {
         self.get_mut(team)
             .update_count(unit_type, 1, unit_type_count);
     }
-    pub fn record_player(&mut self, team: TeamId, player: EntityId) {
-        self.get_mut(team).players.push(player);
+    pub fn record_player(&mut self, player: &Player) {
+        let data = self.get_mut(player.team);
+        data.players.push(player.id);
+        data.player_refs.push(player.reference.clone());
     }
     pub fn finish_stats_update(&mut self, rules: &Rules) {
         self.present = self

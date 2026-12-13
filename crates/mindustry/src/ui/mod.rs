@@ -862,11 +862,12 @@ impl Ui {
         &mut self,
         event: UiInput,
         metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
     ) -> Vec<UiAction> {
         if let Some(actions) = self.input_overlay(&event) {
             return actions;
         }
-        match self.settings.input(event, metrics) {
+        match self.settings.input(event, &self.bundle, metrics, assets) {
             Ok(actions) => actions,
             Err(error) => {
                 self.show_error_message(error.to_string());
@@ -1057,13 +1058,13 @@ impl Ui {
     }
     pub fn prepare_map_rules(
         &mut self,
+        current: &crate::game::RulesRef,
         registry: &crate::content::ContentRegistry,
-        blocks: &crate::world::BlockStore,
         waves: &mut crate::game::Waves,
-        position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition, read: &crate::io::json_io::JsonReadContext<'_>,
+        read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
         self.custom.list.prepare_planets(registry, waves, read)?;
-        self.custom.play.prepare_rules(registry, blocks, waves, position, read)
+        self.custom.play.prepare_rules(current, registry, waves, read)
     }
     pub fn set_rule_planets(&mut self, planets: &crate::content::Planets) {
         if !self.menu.platform.mobile {
@@ -1168,7 +1169,7 @@ impl Ui {
             self.game_rules_value = Some(rules);
             Ok(())
         } else {
-            self.custom.play.reset_rules(registry, waves, read)
+            self.custom.play.reset_rules(&state.rules, registry, waves, read)
         }
     }
     pub fn take_game_rules(&mut self) -> crate::game::Rules {
@@ -1730,6 +1731,8 @@ impl Ui {
                 .map(UiAction::JoinCommand),
         );
         self.menu.update(delta_seconds);
+        self.settings.act(delta_seconds);
+        self.database.act(delta_seconds);
         self.hud.update(delta_seconds);
         for info in &mut self.info_fades {
             info.elapsed += delta_seconds;

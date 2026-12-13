@@ -25,6 +25,13 @@ impl PayloadDrawPhase {
         matches!(self, Self::Complete | Self::Dynamic)
     }
 }
+impl LogisticsState {
+    pub(crate) fn uses_payload_icon(&self) -> bool {
+        // ArmoredConveyor inherits ConveyorBuild and shares its state.
+        matches!(self, Self::Conveyor(_) | Self::Duct(_) | Self::StackConveyor(_))
+    }
+}
+
 impl LogisticsRuntime {
     pub(crate) fn draw_world_phase(
         world: &mut World,
@@ -91,13 +98,7 @@ impl LogisticsRuntime {
         };
         let block = world.resolve_block(&building.block);
         // These concrete Java payloadDraw overrides deliberately use fullIcon.
-        if matches!(
-            &*definition,
-            LogisticsBlock::Conveyor(_)
-                | LogisticsBlock::ArmoredConveyor(_)
-                | LogisticsBlock::Duct(_)
-                | LogisticsBlock::StackConveyor(_)
-        ) {
+        if state.uses_payload_icon() {
             let icon = block
                 .full_icon
                 .as_ref()

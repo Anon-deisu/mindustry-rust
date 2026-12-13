@@ -60,6 +60,7 @@ impl LogisticsRuntime {
     ) -> bool {
         use crate::{
             arc::math::{Angles, Vec2},
+            entities::effect::lines::line,
             graphics::{Pal, drawf::line_poly},
             world::blocks::construction_lifecycle::{bridge_link_valid, bridge_state},
         };
@@ -80,8 +81,8 @@ impl LogisticsRuntime {
             let (ox, oy) = (other.drawx(target), other.drawy(target));
             let mut offset = Vec2::ZERO;
             offset.trns(Angles::angle_between(tx, ty, ox, oy), 2.0);
-            let start = [tx + offset.x, ty + offset.y];
-            let end = [ox - offset.x, oy - offset.y];
+            let (x1, y1) = (tx + offset.x, ty + offset.y);
+            let (x2, y2) = (ox - offset.x, oy - offset.y);
             let phase = (world.time * 2.0) % 100.0;
             let alpha = ((if linked { 100.0 } else { 0.0 }) - phase).abs() / 100.0;
             let direction = if linked {
@@ -92,11 +93,11 @@ impl LogisticsRuntime {
             draw.color = Pal::GRAY;
             draw.stroke = 2.5;
             line_poly(draw, ox, oy, 4, 2.0, 0.0);
-            draw.line(start, end);
+            line(draw, x1, y1, x2, y2, true);
             let color = if linked { Pal::PLACE } else { Pal::ACCENT };
             draw.color = color;
             draw.stroke = 1.0;
-            draw.line(start, end);
+            line(draw, x1, y1, x2, y2, true);
             line_poly(draw, ox, oy, 4, 2.0, 0.0);
             draw.mix = color;
             draw.color = Color::WHITE;
@@ -192,7 +193,7 @@ impl LogisticsRuntime {
             _ => return false,
         };
         let block = world.resolve_block(&build.block);
-        draw.z = Layer::BLOCK;
+        // ItemBridgeBuild calls super.draw() at the current building/payload depth.
         sprite(regions, draw, &block.name, build.x, build.y, 0.0);
         draw.z = Layer::POWER;
         if !config.link_valid(world, build.tile, state.link, true)
@@ -290,7 +291,6 @@ fn draw_direction_bridge(
     phase: PayloadDrawPhase,
 ) -> bool {
     let block = world.resolve_block(&build.block);
-    draw.z = Layer::BLOCK;
     if let Some(config) = liquid_config {
         if phase.cached() {
             sprite(

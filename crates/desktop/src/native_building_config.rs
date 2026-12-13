@@ -89,7 +89,13 @@ impl super::Application {
                     self.sync_native_modal_pause()?;
                 }
                 BuildingConfigCommand::OpenCanvas { building } => {
-                    self.ui.canvas.show_world(building, &self.logic.world, &self.logic.units);
+                    self.ui.canvas.show_world(
+                        building,
+                        &self.logic.world,
+                        &self.logic.units,
+                        self.input.pointer,
+                        &self.native.as_ref().unwrap().renderer,
+                    );
                 }
                 BuildingConfigCommand::EditMessage { building } => {
                     self.ui.message_config.show(

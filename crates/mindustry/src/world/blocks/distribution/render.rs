@@ -138,7 +138,6 @@ impl LogisticsRuntime {
         let rotation = building.rotation;
         match (definition, state) {
             (LogisticsBlock::MassDriver(config), LogisticsState::MassDriver(state)) => {
-                draw.z = Layer::BLOCK;
                 state.draw(config, block, building, regions, draw);
                 true
             }

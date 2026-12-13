@@ -283,7 +283,17 @@ impl super::Application {
                         presets: &self.sector_presets.all,
                         settings: &mut self.ui.settings.settings,
                     });
-                    self.ui.research_dialog.refresh(&self.logic, &self.tech_tree, Some(&outcome.used_items));
+                    self.ui.research_dialog.finish_spend(
+                        &CampaignView {
+                            logic: &self.logic,
+                            planets: &self.planets,
+                            presets: &self.sector_presets,
+                            tree: &self.tech_tree,
+                            bundle: &self.ui.bundle,
+                        },
+                        node,
+                        outcome,
+                    );
                 }
             },
             UiAction::LaunchLoadoutCommand(command) => match command {
@@ -362,6 +372,7 @@ impl super::Application {
                 bundle: &self.ui.bundle,
             },
             preferred_planet,
+            self.input.pointer,
         );
     }
 

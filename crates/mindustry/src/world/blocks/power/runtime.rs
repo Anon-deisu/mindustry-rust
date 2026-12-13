@@ -91,16 +91,23 @@ impl LogisticsRuntime {
 }
 
 /// ConsumePower.requestedPower calls the receiver's virtual shouldConsume().
-/// A full crafter can still have all required inputs and shouldConsumePower set.
+/// A full crafter or a drill without ore can still have shouldConsumePower set.
 pub(crate) fn crafter_requested_power(world: &World, building: &Building) -> Option<f32> {
-    use crate::world::blocks::production::{CrafterModifiers, GenericCrafterBuild, ProductionBlock};
+    use crate::world::blocks::production::{
+        CrafterModifiers, GenericCrafterBuild, ProductionBlock, ProductionRuntime,
+    };
 
     let definition = world.production.blocks.get(&building.block.object_id())?.borrow();
-    let ProductionBlock::Crafter(crafter) = &*definition else { return None; };
     let block = world.resolve_block(&building.block);
-    let should_consume = GenericCrafterBuild::should_consume_base(
-        building, crafter, block, CrafterModifiers::default(),
-    );
+    let should_consume = match &*definition {
+        ProductionBlock::Crafter(crafter) => GenericCrafterBuild::should_consume_base(
+            building, crafter, block, CrafterModifiers::default(),
+        ),
+        ProductionBlock::Drill(_) | ProductionBlock::BeamDrill(_) => {
+            ProductionRuntime::drill_should_consume(world, building, block)
+        }
+        _ => return None,
+    };
     drop(definition);
     Some(block.cons_power.as_ref().unwrap().requested_power(building, should_consume))
 }

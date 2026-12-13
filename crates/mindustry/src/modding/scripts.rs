@@ -40,6 +40,7 @@ impl Scripts {
         let mut context = Context::default();
         context
             .eval(Source::from_bytes(include_str!("scripts_bootstrap.js")))
+            .and_then(|_| context.eval(Source::from_bytes(super::console_content_host::BLOCK_IMPORTS)))
             .map_err(|error| script_error("global.js", error))?;
         let mut scripts = Self {
             context: ScriptEngine::new(context),

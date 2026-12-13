@@ -80,6 +80,7 @@ pub struct EditorRenderer {
     width: i32,
     height: i32,
     floor: FloorRenderer,
+    recache_requested: bool,
     /// Layer first, then source x/y chunk order, matching drawLayer.
     terrain: BTreeMap<(i32, i32, i32), Rc<EditorMesh>>,
     blocks: BTreeMap<(i32, i32), Rc<EditorMesh>>,
@@ -98,7 +99,8 @@ impl Default for EditorRenderer {
         Self {
             width: 0,
             height: 0,
-            floor: FloorRenderer::new(),
+            floor: FloorRenderer::for_editor(),
+            recache_requested: false,
             terrain: BTreeMap::new(),
             blocks: BTreeMap::new(),
             dirty_blocks: BTreeSet::new(),
@@ -185,17 +187,13 @@ impl EditorRenderer {
         Ok(())
     }
 
-    fn resize(
-        &mut self,
-        world: &mut World,
-        units: &mut UnitWorld,
-        rules: &Rules,
-        regions: &impl RegionSource,
-    ) -> io::Result<()> {
+    pub(crate) fn request_recache(&mut self) {
+        self.recache_requested = true;
+    }
+
+    fn resize(&mut self, world: &mut World) {
         self.width = world.width();
         self.height = world.height();
-        self.blocks.clear();
-        self.dirty_blocks.clear();
         // EditorRenderer.resize clears only StaticWall subclasses' darkness.
         let static_tiles: Vec<_> = world
             .tiles
@@ -206,6 +204,17 @@ impl EditorRenderer {
         for tile in static_tiles {
             world.resolve_tile_mut(&tile).data = 0;
         }
+    }
+
+    fn recache(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        rules: &Rules,
+        regions: &impl RegionSource,
+    ) -> io::Result<()> {
+        self.blocks.clear();
+        self.dirty_blocks.clear();
         self.reload_floor(world, regions);
         self.reload_shadows(world, units, rules)?;
         for x in 0..(self.width + Self::CHUNK_SIZE - 1) / Self::CHUNK_SIZE {
@@ -279,12 +288,16 @@ impl EditorRenderer {
         }
     }
 
+    fn recache_tile(&mut self, x: i32, y: i32) {
+        self.floor.recache_tile(x, y);
+        self.dirty_floor
+            .insert((x / FloorRenderer::CHUNK_SIZE, y / FloorRenderer::CHUNK_SIZE));
+    }
+
     fn invalidate_static(&mut self, x: i32, y: i32) {
         for (x, y) in [(x, y), (x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
             if x >= 0 && y >= 0 && x < self.width && y < self.height {
-                self.floor.recache_tile(x, y);
-                self.dirty_floor
-                    .insert((x / FloorRenderer::CHUNK_SIZE, y / FloorRenderer::CHUNK_SIZE));
+                self.recache_tile(x, y);
             }
         }
     }
@@ -308,11 +321,20 @@ impl EditorRenderer {
         let buildings_changed = show_buildings != self.show_buildings;
         self.show_terrain = show_terrain;
         self.show_buildings = show_buildings;
+        // Tile.recache and posted tiling updates already name the exact tiles.
+        // Scans during this draw post into the next frame's queue.
+        let recache_tiles = world.environment.take_recache_tiles();
         if resized {
-            self.resize(world, units, rules, regions)?;
+            self.resize(world);
+        }
+        if std::mem::take(&mut self.recache_requested) || resized {
+            self.recache(world, units, rules, regions)?;
             invalidations.static_tiles.clear();
             invalidations.block_tiles.clear();
         } else {
+            for position in recache_tiles {
+                self.recache_tile(position >> 16, position as i16 as i32);
+            }
             for position in std::mem::take(&mut invalidations.static_tiles) {
                 self.invalidate_static(position >> 16, position as i16 as i32);
             }

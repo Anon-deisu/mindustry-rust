@@ -8,14 +8,14 @@ use crate::{
     },
     content::{
         ContentRegistry, Planets, SectorPresets,
-        tech_tree::{TechNodeId, TechNodeRef, TechTree},
+        tech_tree::{TechNode, TechNodeId, TechNodeRef, TechTree},
     },
     core::{Logic, World, simulation_events::SimulationEvents},
     ctype::{ContentType, ContentValue, RuntimeUnlockContext, UnlockableContent},
     entities::{UnitWorld, application_tasks::ApplicationTask},
-    game::{ObjectiveContext, event_type::UnlockEvent},
+    game::{Objective, ObjectiveContext, event_type::UnlockEvent},
     graphics::draw::{DrawList, FontKind, align},
-    type_::{ItemSeq, Sector, SectorId, SectorRef},
+    type_::{ItemRef, ItemSeq, ItemStore, Sector, SectorId, SectorRef},
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, WHITE, lerp_color, rgba},
@@ -151,6 +151,11 @@ impl CampaignView<'_> {
             objective.complete(self)
         })
     }
+    fn can_research(&self, node: TechNodeId) -> bool {
+        // Both click paths require a locked node. View.canSpend accepts that
+        // node even when every unfinished stack is temporarily out of stock.
+        !self.logic.network_client && !self.node_unlocked(node) && self.node_selectable(node)
+    }
 }
 impl ObjectiveContext for CampaignView<'_> {
     fn unlocked_host(&self, content: &ContentValue) -> bool {
@@ -214,6 +219,7 @@ pub enum ResearchCommand {
 pub struct ResearchOutcome {
     pub complete: bool,
     pub used_items: Vec<bool>,
+    shine: Vec<bool>,
 }
 
 /// Publish each unlock before reading the next parent. Listeners may change the tree.
@@ -265,7 +271,7 @@ impl ResearchInventory {
         mut withdraw: impl FnMut(&SectorRef, i32) -> io::Result<()>,
     ) -> io::Result<()> {
         let local = current.and_then(|sector| self.cache.get(sector)).map_or(0, |seq| seq.get(item));
-        let percentage = amount as f64 / (self.total.get(item) - local).max(1) as f64;
+        let percentage = amount as f64 / self.total.get(item).wrapping_sub(local).max(1) as f64;
         let mut remaining = amount;
         // Arc table order matters when rounding up exhausts the remainder before the last sector.
         let mut entries = self.cache.entries();
@@ -315,10 +321,7 @@ pub fn spend(
         tree,
         bundle,
     };
-    if logic.network_client
-        || !view.node_selectable(node_id)
-        || view.node_unlocked(node_id)
-    {
+    if !view.can_research(node_id) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "Research is not available for this node",
@@ -331,52 +334,52 @@ pub fn spend(
         let capacity = crate::game::sector_info::core_storage_capacity(&logic.world, &logic.units, reference);
         (reference.clone(), capacity)
     });
-    let mut used_items = vec![false; logic.world.items.len()];
     let requirements = tree.get(node_id).requirements.clone();
+    let mut complete = true;
+    let mut shine = vec![false; requirements.len()];
+    let mut used_items = vec![false; logic.world.items.len()];
     for (index, requirement) in requirements.iter().enumerate() {
         let item_reference = requirement.borrow().item.as_ref().unwrap().clone();
-        let item_id = logic.world.items.resolve(&item_reference).id();
+        let item_id = item_reference.id();
         let finished = tree.get(node_id).finished_requirements.get(index).unwrap();
-        let used = (requirement.amount() - finished.amount()).min(inventory.total.get(item_id)).max(0);
-        if used == 0 {
-            continue;
+        let used = requirement.amount().wrapping_sub(finished.amount())
+            .min(inventory.total.get(item_id)).max(0);
+        if used > 0 {
+            inventory.remove(item_id, used, current.as_ref(), |sector, take| {
+                let planet = &planets.all[sector.key().planet as usize];
+                let live = core.as_ref().filter(|_| Some(sector) == current.as_ref())
+                    .and_then(|(reference, capacity)| {
+                        crate::world::building_ref::BuildingRefPartsMut {
+                            buildings: &mut logic.world.buildings,
+                            retired_buildings: &mut logic.world.retired_buildings,
+                            payloads: &mut logic.world.payloads.states,
+                            units: &mut logic.units.units,
+                            block_units: &mut logic.units.block_units,
+                            retired_units: &mut logic.units.retired_units,
+                        }.resolve(reference, None).items.as_mut().map(|items| (items, *capacity))
+                    });
+                sector.borrow_mut().remove_item(
+                    &item_reference,
+                    take,
+                    &logic.state,
+                    logic.network_client,
+                    live,
+                    &planet.unlockable.mappable.name,
+                    settings,
+                    registry,
+                    &logic.world.blocks,
+                    &logic.world.items,
+                )
+            })?;
+            let completed = finished.amount().wrapping_add(used);
+            finished.borrow_mut().amount = completed;
+            shine[index] = true;
+            used_items[item_id as usize] = true;
         }
-        inventory.remove(item_id, used, current.as_ref(), |sector, take| {
-            let planet = &planets.all[sector.key().planet as usize];
-            let live = core.as_ref().filter(|_| Some(sector) == current.as_ref())
-                .and_then(|(reference, capacity)| {
-                    crate::world::building_ref::BuildingRefPartsMut {
-                        buildings: &mut logic.world.buildings,
-                        retired_buildings: &mut logic.world.retired_buildings,
-                        payloads: &mut logic.world.payloads.states,
-                        units: &mut logic.units.units,
-                        block_units: &mut logic.units.block_units,
-                        retired_units: &mut logic.units.retired_units,
-                    }.resolve(reference, None).items.as_mut().map(|items| (items, *capacity))
-                });
-            sector.borrow_mut().remove_item(
-                &item_reference,
-                take,
-                &logic.state,
-                logic.network_client,
-                live,
-                &planet.unlockable.mappable.name,
-                settings,
-                registry,
-                &logic.world.blocks,
-                &logic.world.items,
-            )
-        })?;
-        finished.borrow_mut().amount += used;
-        used_items[item_id as usize] = true;
+        // A later stack may share the same finished ItemStack through the script API.
+        complete &= finished.amount() >= requirement.amount();
     }
-    let complete = tree
-        .get(node_id)
-        .requirements
-        .iter()
-        .zip(&tree.get(node_id).finished_requirements)
-        .all(|(required, finished)| finished.amount() >= required.amount());
-    Ok(ResearchOutcome { complete, used_items })
+    Ok(ResearchOutcome { complete, used_items, shine })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -395,9 +398,52 @@ struct ViewNode {
     id: TechNodeId,
     parent: Option<usize>,
     visible: bool,
+    selectable: bool,
     x: f32,
     y: f32,
 }
+
+// View.rebuild captures the remaining amounts and progress together. Inventory
+// labels still read the dialog's ItemSeq, including items absent from ItemsDisplay.
+struct RequirementRow {
+    index: usize,
+    item: ItemRef,
+    amount: i32,
+}
+#[derive(Default)]
+struct NodePanel {
+    selectable: bool,
+    unlocked: bool,
+    objectives: Vec<Objective>,
+    progress: Option<i32>,
+    rows: Vec<RequirementRow>,
+}
+impl NodePanel {
+    fn rebuild_requirements(&mut self, node: &TechNode, items: &ItemStore, debug: bool) {
+        let has_progress = node.finished_requirements.iter().any(|stack| stack.amount() > 0);
+        let (mut sum, mut used) = (0.0_f32, 0.0_f32);
+        self.rows.clear();
+        for (index, required) in node.requirements.iter().enumerate() {
+            let finished = node.finished_requirements.get(index).unwrap();
+            let required = required.borrow();
+            let finished = finished.borrow();
+            let item = required.item.as_ref().unwrap();
+            if has_progress {
+                sum += items.resolve(item).cost * required.amount as f32;
+                used += items.resolve(finished.item.as_ref().unwrap()).cost * finished.amount as f32;
+            }
+            if debug || required.amount > finished.amount {
+                self.rows.push(RequirementRow {
+                    index,
+                    item: item.clone(),
+                    amount: if debug { required.amount } else { required.amount.wrapping_sub(finished.amount) },
+                });
+            }
+        }
+        self.progress = has_progress.then(|| ((used / sum * 100.0) as i32).min(99));
+    }
+}
+
 pub struct ResearchDialog {
     pub shown: bool,
     pub mobile: bool,
@@ -411,13 +457,15 @@ pub struct ResearchDialog {
     inventory: Option<ResearchInventory>,
     item_header: Bounds,
     preferred_root: Option<TechNodeId>,
-    pending_requirements: Option<(TechNodeId, Vec<i32>)>,
+    panel: NodePanel,
     requirement_shine: Option<(TechNodeId, Vec<bool>, f32)>,
     nodes: Vec<ViewNode>,
     bounds: Bounds,
     viewport: [f32; 2],
     scale: f32,
     pointer: [f32; 2],
+    // Scene.mouseOverElement survives View.rebuild clearing the info table.
+    mouse_over_node: Option<(TechNodeId, bool)>,
     pressed: Option<Hit>,
     drag_origin: Option<[f32; 2]>,
     root_pane: ScrollPane,
@@ -444,13 +492,14 @@ impl Default for ResearchDialog {
             inventory: None,
             item_header: Bounds::default(),
             preferred_root: None,
-            pending_requirements: None,
+            panel: NodePanel::default(),
             requirement_shine: None,
             nodes: Vec::new(),
             bounds: Bounds::default(),
             viewport: [0.0; 2],
             scale: 1.0,
             pointer: [0.0; 2],
+            mouse_over_node: None,
             pressed: None,
             drag_origin: None,
             root_pane: ScrollPane::default(),
@@ -483,9 +532,10 @@ impl ResearchDialog {
         }
     }
     pub fn rebuild_after_unlock(&mut self, view: &CampaignView<'_>) {
-        self.hover_node = None;
-        self.reveal_mobile_info = None;
         self.rebuild_tree(view);
+        if self.shown {
+            self.update_hover(view);
+        }
     }
     pub fn update(&mut self, delta_seconds: f32) {
         if self.shown {
@@ -509,7 +559,12 @@ impl ResearchDialog {
         self.viewport = [width, height];
         self.scale = scale;
     }
-    pub fn show(&mut self, view: &CampaignView<'_>, preferred_planet: Option<ContentId>) {
+    pub fn show(
+        &mut self,
+        view: &CampaignView<'_>,
+        preferred_planet: Option<ContentId>,
+        pointer: [f32; 2],
+    ) {
         self.preferred_root = preferred_planet
             .or_else(|| {
                 view.logic.state.is_campaign()
@@ -519,41 +574,38 @@ impl ResearchDialog {
             .and_then(|planet| view.planets.all[planet as usize].tech_tree);
         let root = self.preferred_root.or(self.last_node).unwrap_or(view.tree.roots[0]);
         self.shown = true;
+        if !self.mobile {
+            self.pointer = pointer;
+        }
         self.select_tree = false;
         self.drag_origin = None;
         self.pressed = None;
         self.moved = false;
-        self.hover_node = None;
-        self.reveal_mobile_info = None;
         // shown() switches trees without resetting View pan/scale; only selector clicks reset them.
-        self.pending_requirements = None;
-        self.requirement_shine = None;
         self.switch_tree(view, root);
     }
     fn switch_tree(&mut self, view: &CampaignView<'_>, root: TechNodeId) {
         self.last_node = Some(root);
         self.inventory = Some(view.research_inventory(root));
+        self.mouse_over_node = None;
         self.rebuild_tree(view);
-        self.refresh(view.logic, view.tree, None);
     }
-    pub fn refresh(&mut self, logic: &Logic, tree: &TechTree, shine: Option<&[bool]>) {
-        self.requirement_shine = self.pending_requirements.take().and_then(|(id, before)| {
-            // The existing command handler refreshes after spending. Compare actual canonical
-            // stack progress, not item flags: duplicate item requirements can spend differently.
-            (shine.is_some() && self.hover_node == Some(id)).then(|| {
-                let node = tree.get(id);
-                let flags = before.iter().enumerate().map(|(index, amount)| {
-                    node.finished_requirements.get(index).unwrap().amount() > *amount
-                }).collect();
-                (id, flags, 0.0)
-            })
-        });
-        let items = &self.inventory.as_ref().unwrap().total;
-        self.item_display.rebuild(
-            &logic.world.items,
-            (!logic.network_client).then_some(items),
-            shine,
-        );
+    pub fn finish_spend(&mut self, view: &CampaignView<'_>, node: TechNodeId, outcome: ResearchOutcome) {
+        // View.spend runs scene.act after node.save, then rebuilds the current hover.
+        self.update_hover(view);
+        if let Some(id) = self.hover_node {
+            self.show_info(view, id);
+            if id == node {
+                self.requirement_shine = Some((id, outcome.shine, 0.0));
+            }
+        }
+        self.refresh_items(view.logic, Some(&outcome.used_items));
+    }
+    fn refresh_items(&mut self, logic: &Logic, shine: Option<&[bool]>) {
+        // A client unlock can run checkNodes before the dialog first opens.
+        let items = self.inventory.as_ref().map(|inventory| &inventory.total);
+        self.item_display.rebuild(&logic.world.items, items, shine);
+        self.item_display.visible = !logic.network_client && items.is_some();
     }
     fn rebuild_tree(&mut self, view: &CampaignView<'_>) {
         let root = *self.last_node.get_or_insert(view.tree.roots[0]);
@@ -577,6 +629,7 @@ impl ResearchDialog {
                 id,
                 parent,
                 visible,
+                selectable: view.node_selectable(id),
                 x: 0.0,
                 y: 0.0,
             });
@@ -598,6 +651,8 @@ impl ResearchDialog {
             layout_id
         }
         let root_layout = add(self, &mut tree, view, root, None, true);
+        self.refresh_items(view.logic, None);
+        self.clear_info();
         let children = tree.nodes[root_layout].children.clone();
         let half = children.len().div_ceil(2);
         tree.nodes[root_layout].children = children[..half].to_vec();
@@ -701,19 +756,39 @@ impl ResearchDialog {
             !view.tree.get(**id).requires_unlock || view.node_unlocked(**id)
         }).count() > 1
     }
-    fn shows_requirements(&self, view: &CampaignView<'_>, id: TechNodeId) -> bool {
-        !view.node_unlocked(id) || (self.debug_show_requirements && !view.logic.network_client)
+    fn shows_requirements(&self, view: &CampaignView<'_>) -> bool {
+        !view.logic.network_client && (!self.panel.unlocked || self.debug_show_requirements)
     }
-    fn requirement_label(&self, item: &crate::type_::ItemRef, amount: i32, bundle: &Bundle) -> (String, bool) {
-        // ResearchDialog.rebuildItems supplies one inventory to both panels. The
-        // global list omits zero balances, and keeps its rows even when collapsed.
-        let available = self.item_display.rows.iter()
-            .find(|row| &row.item == item)
-            .map_or(0, |row| row.amount);
+    fn clear_info(&mut self) {
+        self.hover_node = None;
+        self.reveal_mobile_info = None;
+        self.measured_description = None;
+        self.measured_info_width = None;
+        self.requirement_shine = None;
+        self.panel = NodePanel::default();
+    }
+    fn show_info(&mut self, view: &CampaignView<'_>, id: TechNodeId) {
+        self.clear_info();
+        self.hover_node = Some(id);
+        self.panel.unlocked = view.node_unlocked(id);
+        self.panel.selectable = view.node_selectable(id);
+        if self.shows_requirements(view) {
+            let node = view.tree.get(id);
+            if self.panel.selectable {
+                self.panel.rebuild_requirements(&node, &view.logic.world.items, self.debug_show_requirements);
+            } else {
+                self.panel.objectives = node.objectives.iter()
+                    .filter(|objective| !objective.complete(view)).cloned().collect();
+            }
+        }
+    }
+    fn requirement_label(&self, row: &RequirementRow, bundle: &Bundle) -> (String, bool) {
+        let items = &self.inventory.as_ref().unwrap().total;
+        let item = row.item.id();
         let label = format!(" {} / {}",
-            crate::ui::format::format_amount(available.min(amount) as i64, bundle),
-            crate::ui::format::format_amount(amount as i64, bundle));
-        (label, available > 0)
+            crate::ui::format::format_amount(items.get(item).min(row.amount) as i64, bundle),
+            crate::ui::format::format_amount(row.amount as i64, bundle));
+        (label, items.has(item))
     }
     fn requirement_color(&self, id: TechNodeId, index: Option<usize>, target: Color) -> Color {
         if let Some((_, flags, age)) = self.requirement_shine.as_ref().filter(|(node, _, _)| *node == id) {
@@ -752,30 +827,16 @@ impl ResearchDialog {
     fn info_bounds(&self, view: &CampaignView<'_>, id: TechNodeId) -> Bounds {
         let node = self.nodes.iter().find(|node| node.id == id).unwrap();
         let n = self.node_bounds(node);
-        let unlocked = view.node_unlocked(id);
-        let lines = if !self.shows_requirements(view, id) || view.logic.network_client {
+        let lines = if !self.shows_requirements(view) {
             1
-        } else if view.node_selectable(id) {
-            let tech = view.tree.get(id);
-            tech.requirements
-                .iter()
-                .zip(&tech.finished_requirements)
-                .filter(|(required, finished)| self.debug_show_requirements || required.amount() > finished.amount())
-                .count()
-                + usize::from(tech.finished_requirements.iter().any(|stack| stack.amount() > 0))
+        } else if self.panel.selectable {
+            self.panel.rows.len() + usize::from(self.panel.progress.is_some())
         } else {
-            let count = view.tree.get(id).objectives.len();
-            (0..count)
-                .filter(|&index| {
-                    let objective = view.tree.get(id).objectives[index].clone();
-                    !objective.complete(view)
-                })
-                .count()
-                + usize::from(count != 0)
+            1 + self.panel.objectives.len()
         };
         let scale = self.scale * self.zoom;
         let height = (72.0 + lines as f32 * 29.0
-            + if self.mobile && !unlocked && !view.logic.network_client { 44.0 } else { 0.0 })
+            + if self.mobile && !self.panel.unlocked && !view.logic.network_client { 44.0 } else { 0.0 })
             * scale + self.description_height(id);
         Bounds::new(
             n.x + n.width,
@@ -791,7 +852,7 @@ impl ResearchDialog {
             .map_or(0.0, |(_, height)| height)
     }
     fn research_button(&self, view: &CampaignView<'_>, id: TechNodeId) -> Option<Bounds> {
-        (self.mobile && !view.node_unlocked(id) && !view.logic.network_client)
+        (self.mobile && !self.panel.unlocked && !view.logic.network_client)
             .then(|| {
                 let info = self.info_bounds(view, id);
                 let scale = self.scale * self.zoom;
@@ -858,7 +919,7 @@ impl ResearchDialog {
                 if self.research_button(view, id).is_some_and(|button| button.contains(x, y)) {
                     return Some(Hit::Research(id));
                 }
-                if view.node_selectable(id) && self.info_button(view, id).contains(x, y) {
+                if self.panel.selectable && self.info_button(view, id).contains(x, y) {
                     return Some(Hit::Info(id));
                 }
                 return None;
@@ -873,16 +934,25 @@ impl ResearchDialog {
         if self.mobile || self.drag_origin.is_some() || self.select_tree {
             return;
         }
-        let previous = self.hover_node;
         let [x, y] = self.pointer;
-        match self.hit(view) {
-            Some(Hit::Node(id)) => self.hover_node = Some(id),
-            Some(Hit::Info(_)) => {}
-            None if previous.is_some_and(|id| self.info_bounds(view, id).contains(x, y)) => {}
-            _ => self.hover_node = None,
+        let hit = self.hit(view);
+        if let Some(Hit::Node(id)) = hit {
+            // Arc sends enter only on a change of actor, including the ImageButton's child Image.
+            let bounds = self.node_bounds(self.nodes.iter().find(|node| node.id == id).unwrap());
+            let scale = self.scale * self.zoom;
+            let image = Bounds::new(bounds.x + 14.0 * scale, bounds.y + 14.0 * scale,
+                32.0 * scale, 32.0 * scale);
+            let actor = (id, image.contains(x, y));
+            if self.mouse_over_node.replace(actor) != Some(actor) && self.hover_node != Some(id) {
+                self.show_info(view, id);
+            }
+            return;
         }
-        if self.hover_node != previous {
-            self.requirement_shine = None;
+        self.mouse_over_node = None;
+        match hit {
+            Some(Hit::Info(_)) => {}
+            None if self.hover_node.is_some_and(|id| self.info_bounds(view, id).contains(x, y)) => {}
+            _ => self.clear_info(),
         }
     }
     /// The tree selector is a separate child dialog with its own keyboard focus.
@@ -922,7 +992,7 @@ impl ResearchDialog {
                         self.info_bounds(view, id).contains(self.pointer[0], self.pointer[1])
                     })
                 {
-                    self.hover_node = None;
+                    self.clear_info();
                 }
                 self.drag_origin = (!self.select_tree
                     && (self.pressed.is_none() || matches!(self.pressed, Some(Hit::Node(_)))))
@@ -951,7 +1021,7 @@ impl ResearchDialog {
                         }
                         Some(Hit::RootSelect) => {
                             self.select_tree = true;
-                            self.hover_node = None;
+                            self.clear_info();
                             self.root_pane = ScrollPane::default();
                         }
                         Some(Hit::Root(id)) => {
@@ -959,7 +1029,6 @@ impl ResearchDialog {
                                 return None;
                             }
                             self.select_tree = false;
-                            self.hover_node = None;
                             self.pan = [0.0, -200.0];
                             self.zoom = 1.0;
                             self.mobile_pans.clear();
@@ -969,18 +1038,10 @@ impl ResearchDialog {
                             return Some(ResearchCommand::ContentInfo(view.tree.get(id).content.clone()));
                         }
                         Some(Hit::Node(id)) if self.mobile && !view.logic.network_client => {
-                            self.hover_node = Some(id);
-                            self.requirement_shine = None;
+                            self.show_info(view, id);
                             self.reveal_mobile_info = Some(id);
                         }
-                        Some(Hit::Node(id) | Hit::Research(id))
-                            if !view.logic.network_client
-                                && !view.node_unlocked(id)
-                                && view.node_selectable(id) =>
-                        {
-                            self.pending_requirements = Some((id,
-                                view.tree.get(id).finished_requirements.iter()
-                                    .map(|stack| stack.amount()).collect()));
+                        Some(Hit::Node(id) | Hit::Research(id)) if view.can_research(id) => {
                             return Some(ResearchCommand::Spend(id));
                         }
                         Some(Hit::Items) => self.item_display.toggle(),
@@ -1016,9 +1077,11 @@ impl ResearchDialog {
             return;
         }
         self.clamp();
+        // Scene.act also sees newly visible buttons under a stationary mouse.
+        self.update_hover(view);
         self.measured_description = self.hover_node.and_then(|id| {
             let content = view.content(&view.tree.get(id).content);
-            (content.description.is_some() && content.inline_description && view.node_selectable(id))
+            (content.description.is_some() && content.inline_description && self.panel.selectable)
                 .then(|| content.display_description(|name| view.bundle.format("mod.display", &[name])))
                 .flatten()
                 .map(|description| {
@@ -1035,65 +1098,30 @@ impl ResearchDialog {
                 })
         });
         self.measured_info_width = self.hover_node.map(|id| {
-            let selectable = view.node_selectable(id);
-            let unlocked = view.node_unlocked(id);
+            let selectable = self.panel.selectable;
+            let unlocked = self.panel.unlocked;
             let scale = self.scale * self.zoom;
             let width = |text: &str| metrics.width(text, FontKind::Default, scale);
             let label = if selectable {
                 view.content(&view.tree.get(id).content).localized_name.as_str()
             } else { "[accent]???" };
             let mut body_width = width(label);
-            if !self.shows_requirements(view, id) || view.logic.network_client {
+            if !self.shows_requirements(view) {
                 body_width = body_width.max(width(view.bundle.resolve(
                     if unlocked { "@completed" } else { "@locked" })));
             } else if selectable {
-                let progress = {
-                    let node = view.tree.get(id);
-                    node.finished_requirements.iter().any(|stack| stack.amount() > 0).then(|| {
-                        let mut sum = 0.0_f32;
-                        let mut used = 0.0_f32;
-                        for (required, finished) in node.requirements.iter().zip(&node.finished_requirements) {
-                            sum += view.logic.world.items.resolve(required.borrow().item.as_ref().unwrap()).cost * required.amount() as f32;
-                            used += view.logic.world.items.resolve(finished.borrow().item.as_ref().unwrap()).cost * finished.amount() as f32;
-                        }
-                        ((used / sum * 100.0) as i32).min(99)
-                    })
-                };
-                if let Some(progress) = progress {
+                if let Some(progress) = self.panel.progress {
                     body_width = body_width.max(width(&view.bundle.format("research.progress", &[&progress.to_string()])));
                 }
-                let count = {
-                    let node = view.tree.get(id);
-                    node.requirements.len()
-                };
-                for index in 0..count {
-                    let (required, finished) = {
-                        let node = view.tree.get(id);
-                        (node.requirements.get(index).unwrap(), node.finished_requirements.get(index).unwrap())
-                    };
-                    if required.amount() <= finished.amount() && !self.debug_show_requirements {
-                        continue;
-                    }
-                    let amount = if self.debug_show_requirements {
-                        required.amount()
-                    } else {
-                        required.amount() - finished.amount()
-                    };
-                    let item_ref = required.borrow().item.as_ref().unwrap().clone();
-                    let item = view.logic.world.items.resolve(&item_ref);
-                    let (label, _) = self.requirement_label(&item_ref, amount, view.bundle);
+                for row in &self.panel.rows {
+                    let item = view.logic.world.items.resolve(&row.item);
+                    let (label, _) = self.requirement_label(row, view.bundle);
                     body_width = body_width.max(27.0 * scale + width(&item.localized_name) + width(&label));
                 }
             } else {
-                let count = view.tree.get(id).objectives.len();
-                if count != 0 {
-                    body_width = body_width.max(width(view.bundle.resolve("@complete")));
-                }
-                for index in 0..count {
-                    let objective = view.tree.get(id).objectives[index].clone();
-                    if !objective.complete(view) {
-                        body_width = body_width.max(width(&format!("> {}", objective.display(view, content_icons))) + 27.0 * scale);
-                    }
+                body_width = body_width.max(width(view.bundle.resolve("@complete")));
+                for objective in &self.panel.objectives {
+                    body_width = body_width.max(width(&format!("> {}", objective.display(view, content_icons))) + 27.0 * scale);
                 }
             }
             let mut panel_width = body_width + if selectable { 84.0 } else { 34.0 } * scale;
@@ -1166,12 +1194,12 @@ impl ResearchDialog {
             );
             list.color = if unlocked {
                 WHITE
-            } else if selectable {
+            } else if node.selectable {
                 Color::GRAY
             } else {
                 rgba(0x454545ff)
             };
-            if selectable {
+            if node.selectable {
                 if let Some(icon) = &content.ui_icon {
                     let fit = (32.0 * self.scale * self.zoom / icon.width)
                         .min(32.0 * self.scale * self.zoom / icon.height);
@@ -1221,6 +1249,7 @@ impl ResearchDialog {
             350.0 * self.scale,
         );
         self.item_header = crate::ui::items_display::ItemsDisplay::header_bounds(item_bounds, metrics, self.scale);
+        self.item_display.visible = !view.logic.network_client;
         self.item_display.draw(
             list,
             item_bounds,
@@ -1268,8 +1297,8 @@ impl ResearchDialog {
     ) {
         if let Some(id) = self.hover_node {
             let b = self.info_bounds(view, id);
-            let selectable = view.node_selectable(id);
-            let unlocked = view.node_unlocked(id);
+            let selectable = self.panel.selectable;
+            let unlocked = self.panel.unlocked;
             let scale = self.scale * self.zoom;
             let text_x = b.x + if selectable { 67.0 } else { 17.0 } * scale;
             let mut y = b.y + b.height - 56.0 * scale;
@@ -1291,7 +1320,7 @@ impl ResearchDialog {
                 let button = self.info_button(view, id);
                 self.draw_info_icon(list, "info", [button.x + button.width / 2.0, button.y + button.height / 2.0]);
             }
-            if !self.shows_requirements(view, id) || view.logic.network_client {
+            if !self.shows_requirements(view) {
                 if !unlocked {
                     list.color = crate::graphics::Pal::REMOVE;
                 }
@@ -1304,19 +1333,7 @@ impl ResearchDialog {
                     FontKind::Default,
                 );
             } else if selectable {
-                let progress = {
-                    let node = view.tree.get(id);
-                    node.finished_requirements.iter().any(|stack| stack.amount() > 0).then(|| {
-                        let mut sum = 0.0_f32;
-                        let mut used = 0.0_f32;
-                        for (required, finished) in node.requirements.iter().zip(&node.finished_requirements) {
-                            sum += view.logic.world.items.resolve(required.borrow().item.as_ref().unwrap()).cost * required.amount() as f32;
-                            used += view.logic.world.items.resolve(finished.borrow().item.as_ref().unwrap()).cost * finished.amount() as f32;
-                        }
-                        ((used / sum * 100.0) as i32).min(99)
-                    })
-                };
-                if let Some(progress) = progress {
+                if let Some(progress) = self.panel.progress {
                     list.color = self.requirement_color(id, None, rgba(0xbfbfbfff));
                     list.text(
                         view.bundle.format("research.progress", &[&progress.to_string()]),
@@ -1324,34 +1341,17 @@ impl ResearchDialog {
                     );
                     y -= 29.0 * scale;
                 }
-                let count = {
-                    let node = view.tree.get(id);
-                    node.requirements.len()
-                };
-                for index in 0..count {
-                    let (required, finished) = {
-                        let node = view.tree.get(id);
-                        (node.requirements.get(index).unwrap(), node.finished_requirements.get(index).unwrap())
-                    };
-                    if required.amount() <= finished.amount() && !self.debug_show_requirements {
-                        continue;
-                    }
-                    let amount = if self.debug_show_requirements {
-                        required.amount()
-                    } else {
-                        required.amount() - finished.amount()
-                    };
-                    let item_ref = required.borrow().item.as_ref().unwrap().clone();
-                    let item = view.logic.world.items.resolve(&item_ref);
+                for row in &self.panel.rows {
+                    let item = view.logic.world.items.resolve(&row.item);
                     let icon = item.ui_icon.as_ref().unwrap();
                     list.color = WHITE;
                     list.sprite(&icon.name, text_x + 12.0 * scale, y, 24.0 * scale, 24.0 * scale, 0.0);
                     list.color = rgba(0xbfbfbfff);
                     list.text(&item.localized_name, [text_x + 27.0 * scale, y], scale,
                         0.0, align::LEFT, FontKind::Default);
-                    let (label, has_item) = self.requirement_label(&item_ref, amount, view.bundle);
-                    list.color = self.requirement_color(id, Some(index),
-                        if has_item { rgba(0xbfbfbfff) } else { rgba(0xff341cff) });
+                    let (label, has_item) = self.requirement_label(row, view.bundle);
+                    list.color = self.requirement_color(id, Some(row.index),
+                        if has_item { Color::LIGHT_GRAY } else { Color::SCARLET });
                     list.text(
                         label,
                         [text_x + 27.0 * scale + metrics.width(&item.localized_name, FontKind::Default, scale), y],
@@ -1360,16 +1360,9 @@ impl ResearchDialog {
                     y -= 29.0 * scale;
                 }
             } else {
-                let count = view.tree.get(id).objectives.len();
-                if count != 0 {
-                    list.text(view.bundle.resolve("@complete"), [text_x, y], scale, 0.0, align::LEFT, FontKind::Default);
-                    y -= 29.0 * scale;
-                }
-                for index in 0..count {
-                    let objective = view.tree.get(id).objectives[index].clone();
-                    if objective.complete(view) {
-                        continue;
-                    }
+                list.text(view.bundle.resolve("@complete"), [text_x, y], scale, 0.0, align::LEFT, FontKind::Default);
+                y -= 29.0 * scale;
+                for objective in &self.panel.objectives {
                     let text = format!("> {}", objective.display(view, content_icons));
                     let width = metrics.width(&text, FontKind::Default, scale);
                     list.color = rgba(0xbfbfbfff);
@@ -1389,13 +1382,14 @@ impl ResearchDialog {
                 );
             }
             if let Some(button) = self.research_button(view, id) {
+                let enabled = view.can_research(id);
                 list.color = WHITE;
                 list.nine_patch(
-                    if !selectable { "button" }
+                    if !enabled { "button" }
                     else if self.pressed == Some(Hit::Research(id)) { "button-down" }
                     else { "button-over" }, button.rect(), scale,
                 );
-                list.color = if selectable { WHITE } else { rgba(0x888888ff) };
+                list.color = if enabled { WHITE } else { Color::GRAY };
                 let label = view.bundle.resolve("@research");
                 let width = metrics.width(label, FontKind::Default, scale);
                 let center = [button.x + button.width / 2.0, button.y + button.height / 2.0];

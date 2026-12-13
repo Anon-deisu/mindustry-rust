@@ -274,6 +274,7 @@ impl CustomRulesDialog {
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
         if self.shown && self.loadout.shown { return self.loadout.focused_text_field_id(); }
+        if self.shown && self.weather.shown { return self.weather.focused_text_field_id(); }
         if self.shown && self.color_picker.shown { return self.color_picker.focused_text_field_id(); }
         if !self.shown || self.edit_shown || self.has_content_child() {
             return None;
@@ -287,6 +288,7 @@ impl CustomRulesDialog {
     }
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
         self.loadout.cancel_native_repeat(field_id);
+        self.weather.cancel_native_repeat(field_id);
         self.color_picker.cancel_native_repeat(field_id);
         for editor in self
             .search_editor
@@ -643,7 +645,9 @@ impl CustomRulesDialog {
             }
             let category = child.category();
             let last = result.iter().rposition(|row| match row {
-                Row::Field(index) => self.fields[*index].category == category,
+                Row::Field(index) => {
+                    child != RulesChild::AmbientLight && self.fields[*index].category == category
+                }
                 Row::Heading(name) => *name == category,
                 Row::Child(other) => other.category() == category,
                 _ => false,
@@ -1200,9 +1204,15 @@ impl CustomRulesDialog {
                 BannedCatalogMut::Units(&units.unit_types, &rules.banned_units),
             );
         } else if self.weather.shown {
-            self.changed |= self
-                .weather
-                .input(event, &mut rules.weather, weather, &mut world.rng);
+            self.weather.prepare(&rules.weather, weather, bundle, &self.field_style, metrics);
+            self.changed |= self.weather.input(
+                event,
+                &mut rules.weather,
+                weather,
+                &mut world.rng,
+                metrics,
+                &mut self.text_commands,
+            );
         } else if self.color_picker.shown {
             let (color, commands) = self.color_picker.input_with_text(event, &self.field_style, metrics);
             self.text_commands.extend(commands);
@@ -1223,12 +1233,20 @@ impl CustomRulesDialog {
         metrics: &impl TextMetrics,
     ) {
         if self.weather.shown {
+            self.weather.prepare(
+                &rules.weather,
+                &logic.weather.definitions,
+                bundle,
+                &self.field_style,
+                metrics,
+            );
             self.weather.draw(
                 list,
                 &rules.weather,
                 &logic.weather.definitions,
                 bundle,
                 styles,
+                metrics,
             );
         }
         if self.color_picker.shown {
@@ -1299,7 +1317,8 @@ impl CustomRulesDialog {
             .as_mut()
             .unwrap()
             .draw(list, metrics, 1.0);
-        list.push_clip(self.pane().rect());
+        let pane = self.pane();
+        list.push_clip(pane.rect());
         for (row, bounds) in self.row_bounds(bundle) {
             match row {
                 Row::Planets => {
@@ -1360,12 +1379,27 @@ impl CustomRulesDialog {
                         child.width() * self.scale,
                         50.0 * self.scale,
                     );
+                    let over = matches!(child, RulesChild::Weather | RulesChild::AmbientLight)
+                        && !self.has_content_child()
+                        && !self.edit_shown
+                        && pane.contains(self.pointer[0], self.pointer[1])
+                        && button.contains(self.pointer[0], self.pointer[1]);
+                    let state = if over && self.pressed == Some(Hit::Child(child)) {
+                        "down"
+                    } else if over {
+                        "over"
+                    } else {
+                        "up"
+                    };
                     styles
                         .get("defaultt")
-                        .drawable("up")
+                        .drawable(state)
                         .unwrap()
                         .draw(list, button, self.scale, 1.0);
                     list.color = WHITE;
+                    let label = bundle.resolve(child.label());
+                    let mut x = button.x + button.width / 2.0;
+                    let y = button.y + 25.0 * self.scale;
                     if child == RulesChild::AmbientLight {
                         list.nine_patch(
                             "pane",
@@ -1389,18 +1423,20 @@ impl CustomRulesDialog {
                             42.0 * self.scale,
                         );
                         list.color = WHITE;
+                        x = button.x + 60.0 * self.scale;
+                    } else if child == RulesChild::Weather {
+                        let width = metrics.width(label, FontKind::Default, self.scale);
+                        crate::ui::icon_draw::centered_font(
+                            list,
+                            icon_code("rain").unwrap(),
+                            FontKind::Default,
+                            [x - width / 2.0 - 2.0 * self.scale, y],
+                        );
+                        x += 12.0 * self.scale;
                     }
                     list.text(
-                        bundle.resolve(child.label()),
-                        [
-                            button.x
-                                + if child == RulesChild::AmbientLight {
-                                    60.0 * self.scale
-                                } else {
-                                    button.width / 2.0
-                                },
-                            button.y + 25.0 * self.scale,
-                        ],
+                        label,
+                        [x, y],
                         self.scale,
                         0.0,
                         if child == RulesChild::AmbientLight {

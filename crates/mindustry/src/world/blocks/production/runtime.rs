@@ -896,6 +896,22 @@ impl ProductionRuntime {
         })
     }
 
+    /// DrillBuild and BeamDrillBuild consult the ore recorded by their last
+    /// proximity update or beam scan, including between simulation ticks.
+    pub(crate) fn drill_should_consume(world: &World, building: &Building, block: &Block) -> bool {
+        let state = if let Some(owned) = world.building_owned_state(&building.reference) {
+            &owned.production.as_ref().unwrap().state
+        } else {
+            &world.production.states[&building.id]
+        };
+        let has_ore = match state {
+            ProductionState::Drill { dominant_item, .. } => dominant_item.is_some(),
+            ProductionState::BeamDrill(state) => state.facing.facing_amount > 0,
+            _ => unreachable!(),
+        };
+        building.enabled && has_ore && building.items.as_ref().unwrap().total() < block.item_capacity
+    }
+
     pub fn building_status(
         world: &World,
         building: &Building,
@@ -936,12 +952,8 @@ impl ProductionRuntime {
                     modifiers,
                 )
             }
-            ProductionBlock::Drill(drill) => {
-                building.items.as_ref().unwrap().total() < canonical.item_capacity
-                    && building.enabled
-                    && drill
-                        .count_ore(drill_samples(world, building, drill))
-                        .is_some()
+            ProductionBlock::Drill(_) | ProductionBlock::BeamDrill(_) => {
+                Self::drill_should_consume(world, building, canonical)
             }
             ProductionBlock::Pump(pump) => {
                 let mut liquid = None;
@@ -997,26 +1009,6 @@ impl ProductionRuntime {
                 });
             }
             ProductionBlock::HeatConductor(_) => building.enabled,
-            ProductionBlock::BeamDrill(drill) => {
-                let facing = match &world.production.states[&building.id] {
-                    ProductionState::BeamDrill(state) if !state.facing.lasers.is_empty() => {
-                        state.facing.facing_amount
-                    }
-                    _ => {
-                        drill
-                            .scan(
-                                canonical, world,
-                                building.tile_x(),
-                                building.tile_y(),
-                                building.rotation,
-                            )
-                            .facing_amount
-                    }
-                };
-                building.items.as_ref().unwrap().total() < canonical.item_capacity
-                    && facing > 0
-                    && building.enabled
-            }
             ProductionBlock::BurstDrill(drill) => {
                 let amount = drill
                     .drill

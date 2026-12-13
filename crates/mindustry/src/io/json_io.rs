@@ -53,21 +53,20 @@ impl ContextJson for Rules {
 pub fn write<T: ContextJson>(value: &T, registry: &ContentRegistry, blocks: &BlockStore, position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition) -> Result<String, String> {
     serde_json::to_string(&value.to_json(registry, blocks, position)?).map_err(|e| e.to_string())
 }
+pub(crate) fn parse_fields(text: &str) -> Result<Value, String> {
+    super::json_reader::parse(&text.replace("io.anuke.", "")).map_err(|e| e.to_string())
+}
 pub fn read<T: ContextJson>(text: &str, registry: &ContentRegistry, read: &crate::io::json_io::JsonReadContext<'_>) -> Result<T, String> {
-    let value =
-        super::json_reader::parse(&text.replace("io.anuke.", "")).map_err(|e| e.to_string())?;
-    T::from_json(&value, registry, read)
+    T::from_json(&parse_fields(text)?, registry, read)
 }
 pub fn read_into<T: ContextJson>(
     base: &mut T,
     text: &str,
     registry: &ContentRegistry,
     _blocks: &BlockStore,
-        read: &crate::io::json_io::JsonReadContext<'_>,
-    ) -> Result<(), String> {
-    let fields =
-        super::json_reader::parse(&text.replace("io.anuke.", "")).map_err(|e| e.to_string())?;
-    base.read_fields(&fields, registry, read)
+    read: &crate::io::json_io::JsonReadContext<'_>,
+) -> Result<(), String> {
+    base.read_fields(&parse_fields(text)?, registry, read)
 }
 pub fn copy<T: ContextJson>(value: &T, registry: &ContentRegistry, blocks: &BlockStore, position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition, read: &crate::io::json_io::JsonReadContext<'_>) -> Result<T, String> {
     T::from_json(&value.to_json(registry, blocks, position)?, registry, read)

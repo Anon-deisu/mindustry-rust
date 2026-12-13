@@ -2,7 +2,10 @@
 //! Ordered database presentation. Block and Unit rows retain their original content references.
 use super::{database_context::DatabaseContext, network_widgets::DialogFrame};
 use crate::{
-    arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
+    arc::scene::ui::{
+        scroll_pane::ScrollPane,
+        text_field::{TextField, TextFieldCommand, TextFieldStyle},
+    },
     ctype::{ContentValue, UnlockableContent},
     graphics::{
         Pal,
@@ -34,6 +37,7 @@ enum Row {
     Category(String),
     Tag(String),
     Contents(Vec<ContentValue>),
+    CategoryPadding,
 }
 
 pub struct DatabaseDialog {
@@ -46,7 +50,7 @@ pub struct DatabaseDialog {
     tab: Option<ContentValue>,
     sorted_contents: Vec<Category>,
     rows: Vec<Row>,
-    scroll: f32,
+    scroll: ScrollPane,
     pressed: Option<Hit>,
     brightness: HashMap<ContentValue, f32>,
     rebuild_pending: bool,
@@ -63,7 +67,10 @@ impl Default for DatabaseDialog {
             tab: None,
             sorted_contents: Vec::new(),
             rows: Vec::new(),
-            scroll: 0.0,
+            scroll: ScrollPane {
+                disable: [true, false],
+                ..ScrollPane::default()
+            },
             pressed: None,
             brightness: HashMap::new(),
             rebuild_pending: false,
@@ -147,6 +154,11 @@ impl DatabaseDialog {
         self.search.scale = scale;
         self.rebuild_pending = true;
     }
+    pub(in crate::ui) fn act(&mut self, delta: f32) {
+        if self.shown {
+            self.scroll.act(delta);
+        }
+    }
     fn rebuild(&mut self, context: &DatabaseContext<'_>) {
         self.rebuild_pending = false;
         self.rows.clear();
@@ -193,9 +205,13 @@ impl DatabaseDialog {
                     category.name
                 )));
                 self.rows.extend(rows);
+                self.rows.push(Row::CategoryPadding);
             }
         }
-        self.clamp_scroll();
+        // Rebuild changes the table inside the existing vertical pane.
+        let pane = self.pane();
+        let height = self.content_height();
+        self.scroll.layout(pane.width, pane.height, [pane.width, height]);
     }
     fn cols(&self) -> usize {
         ((self.frame.width - 30.0 * self.frame.scale) / (44.0 * self.frame.scale)).clamp(1.0, 22.0)
@@ -226,7 +242,8 @@ impl DatabaseDialog {
         (match row {
             Row::Category(_) => 43.0,
             Row::Tag(_) => 34.0,
-            Row::Contents(keys) => keys.len().div_ceil(self.cols()) as f32 * 38.0 + 10.0,
+            Row::Contents(keys) => keys.len().div_ceil(self.cols()) as f32 * 38.0,
+            Row::CategoryPadding => 10.0,
         }) * self.frame.scale
     }
     fn content_height(&self) -> f32 {
@@ -238,10 +255,8 @@ impl DatabaseDialog {
                 .sum::<f32>()
             + 20.0 * self.frame.scale
     }
-    fn clamp_scroll(&mut self) {
-        self.scroll = self
-            .scroll
-            .clamp(0.0, (self.content_height() - self.pane().height).max(0.0));
+    fn content_top(&self) -> f32 {
+        self.pane().y + self.scroll.widget_position()[1] + self.scroll.widget_size[1]
     }
     fn tab_bounds(&self, index: usize) -> Bounds {
         let pane = self.pane();
@@ -251,7 +266,7 @@ impl DatabaseDialog {
             pane.x
                 + (pane.width - cols as f32 * 50.0 * self.frame.scale) / 2.0
                 + (index % 10) as f32 * 50.0 * self.frame.scale,
-            pane.y + pane.height + self.scroll - (index / 10 + 1) as f32 * 50.0 * self.frame.scale,
+            self.content_top() - (index / 10 + 1) as f32 * 50.0 * self.frame.scale,
             50.0 * self.frame.scale,
             50.0 * self.frame.scale,
         )
@@ -284,8 +299,7 @@ impl DatabaseDialog {
                 return Some(Hit::Tab(value.clone()));
             }
         }
-        let pane = self.pane();
-        let mut top = pane.y + pane.height + self.scroll - self.tabs_height();
+        let mut top = self.content_top() - self.tabs_height();
         for row in &self.rows {
             if let Row::Contents(keys) = row {
                 for (index, value) in keys.iter().enumerate() {
@@ -347,8 +361,7 @@ impl DatabaseDialog {
                 self.search.set_focused(false);
             }
             UiInput::Scroll { amount } => {
-                self.scroll += amount * 40.0 * self.frame.scale;
-                self.clamp_scroll();
+                self.scroll.wheel(0.0, amount);
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit();
@@ -428,7 +441,6 @@ impl DatabaseDialog {
             icon_code("zoom").unwrap(),
             [field.x - 24.0 * s, field.y + field.height / 2.0],
         );
-        self.clamp_scroll();
         let pane = self.pane();
         list.push_clip(pane.rect());
         let mut tooltip = None;
@@ -479,10 +491,11 @@ impl DatabaseDialog {
                 });
             }
         }
-        let mut top = pane.y + pane.height + self.scroll - self.tabs_height();
+        let mut top = self.content_top() - self.tabs_height();
         let hovered = self.hit();
         for row in &self.rows {
             match row {
+                Row::CategoryPadding => {}
                 Row::Category(key) => {
                     list.color = Pal::ACCENT;
                     list.text(

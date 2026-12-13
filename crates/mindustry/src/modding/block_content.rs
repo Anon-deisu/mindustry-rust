@@ -167,6 +167,8 @@ pub(crate) fn resolve_class(
         "SolarGenerator" => Ok(BlockClass::SolarGenerator),
         "ThermalGenerator" => Ok(BlockClass::ThermalGenerator),
         "ConsumeGenerator" => Ok(BlockClass::ConsumeGenerator),
+        "VariableReactor" => Ok(BlockClass::VariableReactor),
+        "ImpactReactor" => Ok(BlockClass::ImpactReactor),
         "LongPowerNode" => Ok(BlockClass::LongPowerNode),
         "HeaterGenerator" => Ok(BlockClass::HeaterGenerator),
         "LaunchPad" => Ok(BlockClass::LaunchPad),

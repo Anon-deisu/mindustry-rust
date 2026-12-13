@@ -298,6 +298,7 @@ impl ProductionRuntime {
                 let ProductionState::Drill {
                     warmup,
                     time_drilled,
+                    ref dominant_item,
                     ..
                 } = *state
                 else {
@@ -334,8 +335,10 @@ impl ProductionRuntime {
                     y,
                     0.0,
                 );
-                if !carried {
-                    draw_drill_item(world, building, drill, regions, draw);
+                if !carried && drill.draw_mine_item {
+                    if let Some(item) = dominant_item {
+                        draw_drill_item(world, building, item, regions, draw);
+                    }
                 }
             }
             ProductionBlock::BurstDrill(burst) => {
@@ -364,8 +367,10 @@ impl ProductionRuntime {
                     sprite(draw, &regions.region(&invert), x, y, 0.0);
                     draw.color = Color::WHITE;
                 }
-                if !carried {
-                    draw_drill_item(world, building, &burst.drill, regions, draw);
+                if !carried && burst.drill.draw_mine_item {
+                    if let Some((ore, _)) = burst.drill.count_ore(drill_samples(world, building, &burst.drill)) {
+                        draw_drill_item(world, building, &ore.item, regions, draw);
+                    }
                 }
                 for i in 0..4 {
                     for j in 0..burst.arrows {
@@ -633,24 +638,20 @@ impl ProductionRuntime {
 fn draw_drill_item(
     world: &World,
     building: &Building,
-    drill: &super::Drill,
+    item: &ContentRef,
     regions: &impl RegionSource,
     draw: &mut DrawList,
 ) {
     let block = world.resolve_block(&building.block);
-    if drill.draw_mine_item {
-        if let Some((ore, _)) = drill.count_ore(drill_samples(world, building, drill)) {
-            draw.color = world.items.resolve(&ore.item).color;
-            let name = format!("{}-item", block.name);
-            let name = if regions.has_region(&name) {
-                name
-            } else {
-                format!("drill-item-{}", block.size)
-            };
-            sprite(draw, &regions.region(&name), building.x, building.y, 0.0);
-            draw.color = Color::WHITE;
-        }
-    }
+    draw.color = world.items.resolve(item).color;
+    let name = format!("{}-item", block.name);
+    let name = if regions.has_region(&name) {
+        name
+    } else {
+        format!("drill-item-{}", block.size)
+    };
+    sprite(draw, &regions.region(&name), building.x, building.y, 0.0);
+    draw.color = Color::WHITE;
 }
 
 // Source: core/src/mindustry/world/blocks/production/BeamDrill.java
@@ -682,17 +683,7 @@ fn draw_beam(
     if carried {
         return;
     }
-    let facing = if state.facing.lasers.is_empty() {
-        beam.scan(
-            block,
-            world,
-            building.tile_x(),
-            building.tile_y(),
-            building.rotation,
-        )
-    } else {
-        state.facing.clone()
-    };
+    let facing = &state.facing;
     let (dx, dy) = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][building.rotation as usize];
     let (ddx, ddy) =
         [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][(building.rotation as usize + 1) % 4];

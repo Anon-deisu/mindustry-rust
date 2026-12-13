@@ -5,14 +5,14 @@ use crate::ui::{
     element::{Bounds, WHITE, rgba},
 };
 use crate::{
-    game::Gamemode,
+    game::{Gamemode, Rules, RulesRef, Waves},
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
     maps::Map,
 };
 
 pub struct MapPlayDialog {
     pub custom_rules: super::custom_rules_dialog::CustomRulesDialog,
-    prepared_rules: Option<crate::game::Rules>,
+    prepared_rules: Option<Rules>,
     pub shown: bool,
     pub selected_gamemode: Gamemode,
     pub last_map: Option<Map>,
@@ -54,7 +54,7 @@ impl MapPlayDialog {
             self.selected_gamemode = Gamemode::ALL
                 .into_iter()
                 .find(|mode| mode.valid(map.spawns, map.teams.len()))
-                .unwrap_or(Gamemode::Survival);
+                .unwrap();
         }
         self.last_map = Some(map);
         self.preview = preview;
@@ -70,45 +70,47 @@ impl MapPlayDialog {
         self.scale = scale;
         self.custom_rules.resize(width, height, scale);
     }
-    /// Prepares only from the real map tags/content registry, never from substitute defaults.
+    fn selection_rules(
+        &self,
+        current: &RulesRef,
+        registry: &crate::content::ContentRegistry,
+        waves: &mut Waves,
+        read: &crate::io::json_io::JsonReadContext<'_>,
+    ) -> Result<Rules, String> {
+        self.last_map.as_ref().unwrap().play_rules(
+            self.selected_gamemode, current, registry, waves, read,
+        )
+    }
     pub fn prepare_rules(
         &mut self,
+        current: &RulesRef,
         registry: &crate::content::ContentRegistry,
-        _blocks: &crate::world::BlockStore,
-        waves: &mut crate::game::Waves,
-        _position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition, read: &crate::io::json_io::JsonReadContext<'_>,
+        waves: &mut Waves,
+        read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
         if self.shown && self.prepared_rules.is_none() {
-            let rules = self.last_map.as_ref().unwrap().apply_rules(
-                self.selected_gamemode,
-                registry,
-                waves,
-                read,
-            )?;
-            self.prepared_rules = Some(rules);
+            self.prepared_rules = Some(self.selection_rules(current, registry, waves, read)?);
         }
         Ok(())
     }
     pub fn reset_rules(
         &mut self,
+        current: &RulesRef,
         registry: &crate::content::ContentRegistry,
-        waves: &mut crate::game::Waves,
+        waves: &mut Waves,
         read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
-        let rules = self.last_map.as_ref().unwrap().apply_rules(
-            self.selected_gamemode, registry, waves, read,
-        )?;
+        let rules = self.selection_rules(current, registry, waves, read)?;
         self.custom_rules.reset_completed(&rules);
         self.prepared_rules = Some(rules);
         Ok(())
     }
-    /// Unedited maps use the control loader's standard applyRules path.
-    pub fn rules(&self) -> Option<&crate::game::Rules> {
-        if self.custom_rules.changed {
-            self.prepared_rules.as_ref()
-        } else {
-            None
-        }
+    /// Play uses the rules prepared for this selection, including unedited presets.
+    pub fn rules(&self) -> Option<&Rules> {
+        self.prepared_rules.as_ref()
+    }
+    pub fn take_selection(&mut self) -> (Map, Rules) {
+        (self.last_map.take().unwrap(), self.prepared_rules.take().unwrap())
     }
     pub fn open_rules_content(&mut self, logic: &crate::core::Logic) {
         if self.custom_rules.shown {
@@ -239,7 +241,7 @@ impl MapPlayDialog {
                 50.0 * self.scale,
             ),
             "@customize".into(),
-            self.prepared_rules.is_some(),
+            self.rules().is_some(),
         ));
         out.push((
             100,
@@ -261,7 +263,7 @@ impl MapPlayDialog {
                 64.0 * self.scale,
             ),
             "@play".into(),
-            true,
+            self.rules().is_some(),
         ));
         out
     }

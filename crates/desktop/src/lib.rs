@@ -285,6 +285,8 @@ impl Application {
         settings
             .settings
             .defaults("lastBuild", mindustry::arc::settings::SettingValue::Int(0));
+        // ClientLauncher constructs Renderer before Vars.loadSettings sets Scl.product.
+        let camera = Camera::new(loading.ui_scale);
         let ui_scale = client_services::ui_scale(
             loading.startup.mobile, loading.display.scale_factor() as f32,
             loading.startup.scale_addition, settings.settings.get_int("uiscale").max(25) as f32 / 100.0,
@@ -482,7 +484,6 @@ impl Application {
         let mut net_client = mindustry::core::net_client::NetClient::new();
         let mut player_units = mindustry::core::runtime_context::RuntimePlayerUnitResolver::new();
         let input = InputState::default();
-        let camera = Camera::default();
         let mut blocks = BlockRenderer::new();
         let mut fog_renderer = mindustry::graphics::fog_renderer::FogRenderer::new();
         let mut startup_renderer = Renderer::new_with_target(loading.gl.clone(), &config.assets, &file_tree, loading.display.screen_target())?;
@@ -989,7 +990,7 @@ impl Application {
         loading.stage_settings("uiicons", &mut self.ui.settings.settings).await?;
         renderer.load_content_icons(&self.config.assets)?;
         self.ui.chat.set_icons(renderer.content_icons());
-        renderer.prepare_icons(&["warning", "cancel", "adminSmall", "download", "upload", "units"])?;
+        renderer.prepare_icons(&["warning", "cancel", "tree", "adminSmall", "download", "upload", "units"])?;
         renderer.prepare_effect_regions()?;
         renderer.prepare_large_icons(
             mindustry::ui::dialogs::planet_dialog::PlanetDialog::projection_icon_names(),
@@ -1044,7 +1045,9 @@ impl Application {
         self.apply_setting("linear")?;
         self.apply_setting("uiEdgePadding")?;
         if let Some(path) = self.config.map.take() {
-            self.play_map(&path, Gamemode::Survival)?;
+            let map = mindustry::io::map_io::read_map_info(&path, &self.logic.world, &self.content)?;
+            let rules = self.map_rules(&map, Gamemode::Survival)?;
+            self.play_map(map, rules, false)?;
         }
         if self.scripts.as_ref().is_some_and(|scripts| scripts.has_errored()) {
             self.ui.show_error_message("@mod.scripts.disable");
@@ -1062,8 +1065,12 @@ impl Application {
         position: PhysicalPosition,
         event_loop: &ClientControl,
     ) {
-        let height = self.native.as_ref().unwrap().surface.inner_size().height;
-        self.input.pointer = [position.x as f32, height as f32 - position.y as f32];
+        let size = self.native.as_ref().unwrap().surface.inner_size();
+        self.input.pointer = [position.x as f32, size.height as f32 - position.y as f32];
+        if let Some(desktop) = self.input_controller.as_desktop_mut() {
+            // A UI action can pick up a schematic before the next input poll.
+            desktop.sample_mouse_world(self.input.pointer, size.width, size.height);
+        }
         let event = UiInput::PointerMoved {
             x: self.input.pointer[0],
             y: self.input.pointer[1],
@@ -1182,15 +1189,19 @@ impl Application {
             return;
         }
         self.input.scroll_event_x = -horizontal;
-        // Scene dispatch and camera polling can see different pointer positions
-        // in one frame. Keep each wheel event with its owner at dispatch time.
-        self.input.scroll += amount;
-        if self.input_controller.as_desktop().is_some() && self.logic.state.is_game()
-            && !self.ui.has_dialog() && !self.ui.chat.shown && !self.ui.console.shown()
-            && (!self.desktop_scroll_focus()
-                || self.input.down(&self.bindings, mindustry::input::Binding::DiagonalPlacement))
-        {
-            self.desktop_zoom_wheel += amount;
+        if self.input_controller.as_desktop().is_some() {
+            // KeyboardDevice.scrolled replaces the axis, including a reversal
+            // before pollInputPlayer. Scene scroll ownership only gates zoom.
+            self.input.scroll = amount;
+            if self.logic.state.is_game()
+                && !self.ui.has_dialog() && !self.ui.chat.shown && !self.ui.console.shown()
+                && (!self.desktop_scroll_focus()
+                    || self.input.down(&self.bindings, mindustry::input::Binding::DiagonalPlacement))
+            {
+                self.desktop_zoom_wheel = amount;
+            }
+        } else {
+            self.input.scroll += amount;
         }
         self.ui_input_unhandled(event, event_loop);
     }
@@ -1591,7 +1602,7 @@ impl Application {
         match self.input_context_ui(event.clone()) {
             Ok(Some((actions, saves))) => {
                 if pointer_down { self.mark_mobile_ui_consumed(); }
-                if let Err(error) = self.ui.prepare_map_rules(&self.content, &self.logic.world.blocks, &mut self.waves, &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal }) {
+                if let Err(error) = self.prepare_map_rules() {
                     self.ui.show_error_message(error);
                     return;
                 }
@@ -1670,7 +1681,7 @@ impl Application {
                     spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
                 };
                     Ok(inventory.input(
-                        event.clone(), &mut frame, &player, controller.handler_mut(),
+                        event.clone(), input.pointer, &mut frame, &player, controller.handler_mut(),
                         &mut logic.world, &mut logic.units, can_withdraw,
                     ))
                 },
@@ -1777,7 +1788,7 @@ impl Application {
                 self.ui.show_error_message(error.to_string());
             }
         }
-        if let Err(error) = self.ui.prepare_map_rules(&self.content, &self.logic.world.blocks, &mut self.waves, &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal }) {
+        if let Err(error) = self.prepare_map_rules() {
             self.ui.show_error_message(error);
             return;
         }
@@ -1922,8 +1933,9 @@ impl Application {
                         self.fail(event_loop, error);
                     }
                 }
-                UiAction::PlayMap { path, mode } => {
-                    if let Err(error) = self.play_map(&path, mode) {
+                UiAction::PlayMap { .. } => {
+                    let (map, rules) = self.ui.custom.play.take_selection();
+                    if let Err(error) = self.play_map(map, rules, false) {
                         self.ui.show_error_message(error.to_string());
                     }
                 }
@@ -2258,20 +2270,48 @@ impl Application {
         self.ui.settings.settings.autosave()?;
         Ok(())
     }
-    fn play_map(&mut self, path: &Path, mode: Gamemode) -> Result<(), Box<dyn Error>> {
-        let edited_rules = self.ui.custom.play.rules().cloned();
-        self.play_map_with_rules(path, mode, edited_rules, None)
+    fn prepare_map_rules(&mut self) -> Result<(), String> {
+        self.ui.prepare_map_rules(
+            &self.logic.state.rules,
+            &self.content,
+            &mut self.waves,
+            &mindustry::io::json_io::JsonReadContext {
+                building: &|position| self.logic.world.current_build_ref(position),
+                marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(
+                    &self.native.as_ref().unwrap().renderer,
+                ),
+                unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal,
+            },
+        )
     }
-    fn play_map_with_rules(
+    fn map_rules(
         &mut self,
-        path: &Path,
+        map: &mindustry::maps::Map,
         mode: Gamemode,
-        edited_rules: Option<mindustry::game::Rules>,
-        playtesting_map: Option<mindustry::maps::Map>,
+    ) -> Result<mindustry::game::Rules, String> {
+        map.play_rules(
+            mode,
+            &self.logic.state.rules,
+            &self.content,
+            &mut self.waves,
+            &mindustry::io::json_io::JsonReadContext {
+                building: &|position| self.logic.world.current_build_ref(position),
+                marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(
+                    &self.native.as_ref().unwrap().renderer,
+                ),
+                unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal,
+            },
+        )
+    }
+    fn play_map(
+        &mut self,
+        map: mindustry::maps::Map,
+        rules: mindustry::game::Rules,
+        playtesting: bool,
     ) -> Result<(), Box<dyn Error>> {
         self.visual_effects.reset();
         self.ui.inventory.force_hide();
-        self.load_custom_map(path, mode, edited_rules, playtesting_map)?;
+        self.load_custom_map(map, rules, playtesting)?;
         self.fog_renderer.world_loaded();
         self.with_simulation(|logic, services| logic.play(services))?;
         if self.ui.settings.settings.get_bool("savecreate") && !self.logic.world.is_invalid_map() && self.logic.state.playtesting_map.is_none() {
@@ -2313,7 +2353,7 @@ impl Application {
         }
     }
     // BlockInventoryFragment's table acts after Logic and the input handler.
-    fn update_desktop_inventory(&mut self, delta_seconds: f32) -> std::io::Result<()> {
+    fn update_block_inventory(&mut self, delta_seconds: f32) -> std::io::Result<()> {
         let (accessible, can_withdraw) = self.inventory_access();
         let player = self.logic.players.player(self.local_player_id).reference.clone();
         let ticks = self.logic.time.delta;
@@ -2390,11 +2430,10 @@ impl Application {
         if !self.logic.state.is_game() {
             return Ok(());
         }
-        self.input_controller.as_desktop_mut().unwrap().double_tap_mine = self.ui.settings.settings.get_bool("doubletapmine");
+        let desktop = self.input_controller.as_desktop_mut().unwrap();
+        desktop.double_tap_mine = self.ui.settings.settings.get_bool("doubletapmine");
         let size = self.native.as_ref().unwrap().surface.inner_size();
-        let cursor = self
-            .camera
-            .world_point(self.input.pointer, size.width, size.height);
+        let cursor = desktop.sample_mouse_world(self.input.pointer, size.width, size.height);
         let visibility = visibility(&self.logic);
         let advanced = advanced_launch_unlocked(&self.logic);
         let overlay_captured = self.performance_overlay_input_captured
@@ -2864,7 +2903,6 @@ impl Application {
                 },
             ), event_loop);
         }
-        self.native_launch.act_overlay(delta, self.logic.state.is_menu());
         self.performance_overlay.sync_settings(&self.ui.settings.settings);
         self.logic.players.player_mut(self.local_player_id).typing = self.ui.chat.shown;
         if self.ui_actions.exit_requested {
@@ -2947,8 +2985,8 @@ impl Application {
         self.update_audio(delta);
         PerfCounter::Ui.begin_part();
         self.update_native_wave_binding()?;
-        if self.input_controller.as_desktop().is_some() && self.logic.state.is_game() && self.ui.inventory.visible {
-            self.update_desktop_inventory(delta)?;
+        if self.logic.state.is_game() && self.ui.inventory.visible {
+            self.update_block_inventory(delta)?;
         }
         self.update_native_core_info(delta);
         let chat_was_shown = self.ui.chat.shown;
@@ -2967,7 +3005,6 @@ impl Application {
             self.update_minimap(delta * 60.0)?;
         }
         self.update_save_controller(delta * 60.0)?;
-        self.update_native_hints(delta, false);
         let actions = self.ui.take_actions();
         self.dispatch_ui_actions(actions, event_loop);
         self.draw_list.commands.clear();
@@ -2980,11 +3017,7 @@ impl Application {
         let mut builder_plan_textures = Vec::new();
         let cutscene = &self.input_controller.handler().cutscene;
         let scale_bounds = Camera::scale_bounds(&self.ui.settings.settings, self.ui_scale, cutscene);
-        if self.logic.state.is_game() {
-            self.camera.update(
-                self.logic.time.delta, cutscene, scale_bounds, self.input_controller.as_desktop().is_some(),
-            );
-        }
+        self.camera.update(self.logic.time.delta, cutscene, scale_bounds);
         self.update_native_launch(self.logic.time.delta)?;
         let native = self.native.as_mut().unwrap();
         native.renderer.set_screen_target(native.surface.screen_target());
@@ -3034,17 +3067,12 @@ impl Application {
         // UI positions must use the same final projection as this frame's core,
         // after camera following, zoom, shake and pixelator snapping.
         if self.logic.state.is_game() {
-            // Arc offsets the root by the margins subtracted in updateTablePosition.
-            // The desktop DrawList and pointer already use absolute screen pixels.
-            let margins = if self.input_controller.as_desktop().is_some() {
-                [0.0; 2]
-            } else {
-                [self.ui.menu.platform.margin_left, self.ui.menu.platform.margin_bottom]
-            };
+            // Arc's root restores the margins subtracted in updateTablePosition.
+            // Both native controllers use absolute screen pixels for drawing and hits.
             self.ui.inventory.layout(
                 &self.logic.world, &self.logic.units,
                 self.ui_scale,
-                margins,
+                &native.renderer,
                 |x, y| [
                     ((x - world_view.x) / world_view.width + 0.5) * size.width as f32,
                     ((y - world_view.y) / world_view.height + 0.5) * size.height as f32,
@@ -3300,10 +3328,16 @@ impl Application {
                 &mut native.renderer, plan_options, view, &mut self.draw_list,
             )?);
             let pointer = self.input_controller.as_mobile().map_or(self.input.pointer, |mobile| mobile.pointer);
-            let command_cursor = [
-                view.x + (pointer[0] / size.width as f32 - 0.5) * view.width,
-                view.y + (pointer[1] / size.height as f32 - 0.5) * view.height,
-            ];
+            let command_cursor = match &mut self.input_controller {
+                NativeInputController::Desktop(desktop) => {
+                    desktop.update_camera_projection(view);
+                    desktop.sample_mouse_world(pointer, size.width, size.height)
+                }
+                NativeInputController::Mobile(_) => [
+                    view.x + (pointer[0] / size.width as f32 - 0.5) * view.width,
+                    view.y + (pointer[1] / size.height as f32 - 0.5) * view.height,
+                ],
+            };
             if let Some(desktop) = self.input_controller.as_desktop() {
                 let (textures, held) = native_builder_plan::draw_placement_plans(
                     &self.logic, desktop, command_cursor, self.local_player_id, &mut native.renderer,
@@ -3449,6 +3483,8 @@ impl Application {
             );
             self.ui.config.sync_pointer(self.input.pointer);
         }
+        self.update_native_hints(delta, false);
+        self.native_launch.act_overlay(delta, self.logic.state.is_menu());
         let planet_presented = self.draw_context_ui(delta * 60.0);
         PerfCounter::Ui.end_part();
         let planet_presented = planet_presented?;

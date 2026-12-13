@@ -562,7 +562,7 @@ impl BlockIndexer {
                 self.team_indices.as_ref().unwrap()[building.team as usize]
                     .borrow_mut()
                     .process(
-                        id,
+                        reference,
                         &tile.block,
                         world.resolve_block(&tile.block).unit_cap_modifier,
                     );

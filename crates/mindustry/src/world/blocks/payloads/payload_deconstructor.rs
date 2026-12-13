@@ -240,7 +240,7 @@ impl PayloadDeconstructorState {
             draw.z = Layer::FLYING_UNIT_LOW + 2.0;
             draw.color = Color::SCARLET;
             draw.color.a = 0.8 * Interp::EXP5_OUT.apply(self.overlay_time);
-            draw.sprite("warning", x, y, 8.0, 8.0, 0.0);
+            draw.sprite(renderer.overlay_icon("warning").name, x, y, 8.0, 8.0, 0.0);
             draw.reset();
             self.overlay_time = (self.overlay_time - delta / Self::OVERLAY_DURATION).max(0.0);
             draw.z = z;

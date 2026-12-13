@@ -64,6 +64,11 @@ pub(super) fn read_fields(
         )? {
             continue;
         }
+        if matches!(name.as_str(), "lightsRegion" | "timerUse")
+            && super::reactor_content::read_field(world, reference, &name, value, registry, assets.headless)?
+        {
+            continue;
+        }
         if super::energy_content::read_field(
             world, reference, &name, value, registry, assets, &mut warnings,
         )? {
@@ -663,6 +668,7 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
             LogisticsBlock::PowerGenerator(_) => false,
             LogisticsBlock::SolarGenerator(_) => matches!(name, "drawer" | "generationType"),
             LogisticsBlock::ThermalGenerator(_) | LogisticsBlock::ConsumeGenerator(_) => false,
+            LogisticsBlock::VariableReactor(_) | LogisticsBlock::ImpactReactor(_) => false,
             // Other concrete readers keep their own explicit field errors.
             _ => true,
         }

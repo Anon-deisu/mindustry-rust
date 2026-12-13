@@ -56,7 +56,7 @@ pub fn draw_reference(
             let unit = units.resolve_ref(world, &reference, None);
             let previous_z = draw.z;
             draw.z = Layer::GROUND_UNIT + 1.0;
-            let region = backend.region(overlay.region.as_deref().unwrap_or("warning"));
+            let region = backend.overlay_icon(overlay.region.as_deref().unwrap_or("warning"));
             draw.color = Color::SCARLET;
             draw.color.a = 0.8 * Interp::EXP5_OUT.apply(overlay.time);
             draw.sprite(region.name, unit.x, unit.y, 8.0, 8.0, 0.0);
@@ -67,11 +67,8 @@ pub fn draw_reference(
         Ok(())
     } else {
         let reference = building.unwrap();
-        let nested = world.with_building_owned_state_mut(units, &reference, |owned, world, _| {
-            owned.payloads.is_some() && !world.payloads.definitions.get(&owned.build.block.object_id()).is_some_and(|handle| {
-                matches!(&*handle.borrow(), crate::world::blocks::payloads::PayloadDefinition::Conveyor(_)
-                    | crate::world::blocks::payloads::PayloadDefinition::Router(_))
-            })
+        let nested = world.with_building_owned_state_mut(units, &reference, |owned, _, _| {
+            owned.payloads.as_deref().is_some_and(|state| !state.uses_payload_icon())
         });
         if !nested {
             return world.with_building_owned_state_mut(units, &reference, |owned, world, units| {

@@ -164,6 +164,17 @@ impl Map {
         self.rules_with_base(base, registry, waves, read)
     }
 
+    pub fn play_rules(
+        &self,
+        mode: Gamemode,
+        current: &crate::game::RulesRef,
+        registry: &ContentRegistry,
+        waves: &mut Waves,
+        read: &crate::io::json_io::JsonReadContext<'_>,
+    ) -> Result<Rules, String> {
+        self.rules_with_base(mode.map_preset(current), registry, waves, read)
+    }
+
     pub fn rules(&self, registry: &ContentRegistry, waves: &mut Waves, read: &crate::io::json_io::JsonReadContext<'_>) -> Result<Rules, String> {
         self.rules_with_base(Rules::default(), registry, waves, read)
     }
@@ -176,9 +187,12 @@ impl Map {
         read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<Rules, String> {
         let serialized = self.tags.get("rules").map(String::as_str).unwrap_or("{}");
-        let value = crate::io::json_reader::parse(serialized).map_err(|error| error.to_string())?;
+        let value = crate::io::json_io::parse_fields(serialized)?;
         let mut rules = Rules::from_json_base(base, &value, registry, read)?;
-        if rules.planet == Planets::SERPULO && rules.has_env(env::SCORCHING) {
+        // Map.rules promotes Serpulo before resolving an explicit null planet.
+        if rules.planet == Planets::SERPULO && rules.has_env(env::SCORCHING)
+            && !value.get("planet").is_some_and(serde_json::Value::is_null)
+        {
             rules.planet = Planets::EREKIR;
         }
         if rules.spawns.is_empty() {

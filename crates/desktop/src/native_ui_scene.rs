@@ -197,6 +197,24 @@ impl Application {
         });
     }
 
+    // Arc hits the frontmost dialog. draw_context_ui draws the result above
+    // the database and settings, then draws message and text dialogs over it.
+    pub(super) fn desktop_game_over_menu_focused(&self) -> bool {
+        let ui = &self.ui;
+        !ui.menu.platform.mobile && ui.restart.shows_menu_button()
+            && !ui.message_config.shown && !ui.full_text.shown
+            && !ui.campaign_complete.shown && !ui.difficulty_guide.shown
+    }
+
+    fn input_restart_dialog(&mut self, event: UiInput) -> ContextInput {
+        let actions = self.ui.input_restart(
+            event,
+            self.input.pointer,
+            self.native.as_ref().unwrap().renderer.font_metrics(),
+        );
+        (actions, Vec::new())
+    }
+
     pub(super) fn input_context_ui(&mut self, event: UiInput) -> io::Result<Option<ContextInput>> {
         if self.ui.custom.list.shown {
             self.ui.custom.sync_pointer(self.input.pointer);
@@ -224,12 +242,21 @@ impl Application {
             self.resume_schematic_import_errors();
             return Ok(Some((actions, Vec::new())));
         }
+        if let UiInput::Scroll { amount } = &event {
+            if self.ui.menu.visible && !self.ui.menu.platform.mobile && !self.ui.has_dialog() {
+                self.ui.menu.scroll(self.input.scroll_event_x, *amount);
+                return Ok(Some((Vec::new(), Vec::new())));
+            }
+        }
         if self.ui.menus.shown() {
             let actions = match event {
                 UiInput::Scroll { amount } => self.ui.input_menu_scroll(self.input.scroll_event_x, amount),
                 event => self.ui.input(event),
             };
             return Ok(Some((actions, Vec::new())));
+        }
+        if self.desktop_game_over_menu_focused() {
+            return Ok(Some(self.input_restart_dialog(event)));
         }
         if self.ui.controls.shown {
             return Ok(Some((
@@ -331,11 +358,9 @@ impl Application {
             return Ok(Some(result));
         }
         if self.ui.settings.shown {
+            let renderer = &self.native.as_ref().unwrap().renderer;
             return Ok(Some((
-                self.ui.input_settings(
-                    event,
-                    self.native.as_ref().unwrap().renderer.font_metrics(),
-                ),
+                self.ui.input_settings(event, renderer.font_metrics(), renderer),
                 Vec::new(),
             )));
         }
@@ -377,14 +402,7 @@ impl Application {
             return Ok(Some((actions, Vec::new())));
         }
         if self.ui.restart.shown {
-            return Ok(Some((
-                self.ui.input_restart(
-                    event,
-                    self.input.pointer,
-                    self.native.as_ref().unwrap().renderer.font_metrics(),
-                ),
-                Vec::new(),
-            )));
+            return Ok(Some(self.input_restart_dialog(event)));
         }
         if self.ui.planet_dialog.loadouts.shown {
             let renderer = &self.native.as_ref().unwrap().renderer;
@@ -1118,12 +1136,15 @@ impl Application {
         );
         // StatValues.withTooltip installs the hand cursor on visible item links.
         // Re-hit the laid-out links when scrolling moves an icon under the mouse.
-        if self.ui.content_info.shown && (self.ui.database.shown || self.ui.mod_content.shown)
+        let result_covers_icons = self.ui.restart.shows_menu_button();
+        if (self.ui.content_info.shown || result_covers_icons)
+            && (self.ui.database.shown || self.ui.mod_content.shown)
             && !self.ui.menu.platform.mobile && self.ui.tooltips.mouse_over_scene()
             && !self.ui.loading.captures_input() && self.ui.error_message.text.is_none()
             && !self.ui.menus.shown() && !self.ui.menu.console_shown
         {
-            native.surface.set_cursor_icon(if self.ui.content_info.item_hand_cursor_at(self.input.pointer) {
+            let hand = !result_covers_icons && self.ui.content_info.item_hand_cursor_at(self.input.pointer);
+            native.surface.set_cursor_icon(if hand {
                 crate::client_surface::SurfaceCursor::Pointer
             } else {
                 crate::client_surface::SurfaceCursor::Default

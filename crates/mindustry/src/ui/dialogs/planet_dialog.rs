@@ -75,7 +75,9 @@ enum Hit {
     Search,
     SectorList,
     Sector(SectorId),
-    Play,
+    Globe,
+    SectorPanel,
+    Play { sector: SectorId, has_base: bool },
     Stats,
     Rename,
     Icon,
@@ -101,7 +103,13 @@ struct SectorPanel {
     bounds: Bounds,
     lines: Vec<SelectionLine>,
     stats: Option<Bounds>,
-    play: Option<Bounds>,
+    play: Option<PlayButton>,
+}
+struct PlayButton {
+    bounds: Bounds,
+    hit: Hit,
+    label: &'static str,
+    icon: &'static str,
 }
 // showStats constructs the labels when the dialog opens; only their geometry changes on resize.
 struct StatsTable {
@@ -228,7 +236,7 @@ pub struct PlanetDialog {
     preset_show: f32,
     preset_announced: bool,
     interaction_time: f32,
-    last_click: Option<(SectorId, f32)>,
+    last_click: Option<(SectorId, [f32; 2], f32)>,
     required_loadouts: std::collections::HashMap<SectorId, crate::type_::ItemSeq>,
 }
 impl Default for PlanetDialog {
@@ -289,6 +297,10 @@ impl PlanetDialog {
     /// ResearchDialog.hidden rebuilds the planet UI without changing the selected sector.
     pub fn setup(&mut self) {
         self.reset_search();
+        self.pressed = None;
+        self.dragging = false;
+        self.last_click = None;
+        self.close_stats();
         self.zoom = 1.0;
         self.state.zoom = 1.0;
         self.state.ui_alpha = 1.0;
@@ -377,11 +389,7 @@ impl PlanetDialog {
         };
         self.launching = false;
         self.state.other_cam_pos = None;
-        self.zoom = 1.0;
-        self.state.zoom = 1.0;
-        self.state.ui_alpha = 1.0;
-        self.reset_search();
-        self.close_stats();
+        self.setup();
         self.rename = None;
         self.icon_select = false;
         self.preset_show = 0.0;
@@ -429,7 +437,7 @@ impl PlanetDialog {
         Ok(announced)
     }
     pub fn show_select(&mut self, launch: SectorId, view: &CampaignView<'_>) {
-        self.reset_search();
+        self.setup();
         self.shown = true;
         self.mode = PlanetMode::Select;
         self.state.planet = launch.planet;
@@ -439,9 +447,6 @@ impl PlanetDialog {
         self.campaign_choice = false;
         self.new_presets.clear();
         self.look_at(&view.sector(launch), view);
-        self.zoom = 1.0;
-        self.state.zoom = 1.0;
-        self.state.ui_alpha = 0.0;
         self.state.other_cam_pos = None;
         self.launching = false;
     }
@@ -452,6 +457,7 @@ impl PlanetDialog {
         view: &CampaignView<'_>,
         settings: &mut Settings,
     ) -> Vec<crate::game::event_type::UnlockEvent> {
+        self.setup();
         self.shown = true;
         self.mode = PlanetMode::PlanetLaunch;
         self.launch_sector = Some(from);
@@ -461,9 +467,6 @@ impl PlanetDialog {
         self.campaign_choice = false;
         self.new_presets.clear();
         self.launching = false;
-        self.zoom = 1.0;
-        self.state.zoom = 1.0;
-        self.state.ui_alpha = 0.0;
         let mut unlocks = Vec::new();
         if self.launch_candidates.len() == 1 {
             self.state.planet = self.launch_candidates[0];
@@ -727,6 +730,18 @@ impl PlanetDialog {
         if !planet.has_grid() && planet.is_landable() {
             self.hovered = Some(planet.sectors[0].borrow().key);
             self.selected = self.hovered;
+        }
+        if let Some(key) = self.selected {
+            if !view.sector(key).has_base(&view.logic.state) {
+                if self.stats_sector == Some(key) {
+                    self.close_stats();
+                    self.list_scroll = 0.0;
+                }
+                // A lost base can still be inspected for a new launch in Look mode.
+                if self.mode == PlanetMode::Select && !self.icon_select && self.rename.is_none() {
+                    self.selected = None;
+                }
+            }
         }
         None
     }
@@ -1238,13 +1253,40 @@ impl PlanetDialog {
         let has_base = sector.has_base(&view.logic.state);
         let show_play = (has_base && self.mode == PlanetMode::Look)
             || self.can_select(sector, view)
-            || sector.preset.is_some_and(|id| view.presets.all[id as usize].always_unlocked);
+            || (self.mode != PlanetMode::Select
+                && sector.preset.is_some_and(|id| view.presets.all[id as usize].always_unlocked));
         let lines = self.selection_lines(sector, view);
         let s = self.scale;
         let x = self.viewport[0] / 2.0 - 170.0 * s;
         let y = (if self.viewport[1] > self.viewport[0] { 62.0 } else { 2.0 }) * s;
         let width = 340.0 * s;
-        let play = show_play.then(|| Bounds::new(x, y, width, 54.0 * s));
+        let play = show_play.then(|| {
+            let locked = self.is_locked(sector, view);
+            let no_candidate = self.has_no_candidate(sector, view);
+            let label = if self.mode == PlanetMode::Select {
+                "@sectors.select"
+            } else if sector.is_being_played(&view.logic.state, view.logic.network_client) {
+                "@sectors.resume"
+            } else if has_base {
+                "@sectors.go"
+            } else if locked {
+                "@locked"
+            } else if no_candidate {
+                "@sectors.nolaunchcandidate"
+            } else {
+                "@sectors.launch"
+            };
+            PlayButton {
+                bounds: Bounds::new(x, y, width, 54.0 * s),
+                hit: if locked || no_candidate {
+                    Hit::SectorPanel
+                } else {
+                    Hit::Play { sector: sector.key, has_base }
+                },
+                label,
+                icon: if locked { "lock" } else { "play" },
+            }
+        });
         let mut height = if show_play { 56.0 * s } else { 0.0 };
         let stats = has_base.then(|| Bounds::new(x, y + height, width, 40.0 * s));
         if has_base {
@@ -1524,8 +1566,8 @@ impl PlanetDialog {
             let panel = self.panel(sector, view);
             let p = panel.bounds;
             if p.contains(x, y) {
-                if panel.play.is_some_and(|b| b.contains(x, y)) && self.can_play(sector, view) {
-                    return Some(Hit::Play);
+                if let Some(play) = panel.play.filter(|play| play.bounds.contains(x, y)) {
+                    return Some(play.hit);
                 }
                 if y > p.y + p.height - 40.0 * self.scale {
                     if x > p.x + p.width - 40.0 * self.scale {
@@ -1542,10 +1584,11 @@ impl PlanetDialog {
                 if panel.stats.is_some_and(|b| b.contains(x, y)) {
                     return Some(Hit::Stats);
                 }
-                return None;
+                // The panel, including a disabled play button, is above the globe.
+                return Some(Hit::SectorPanel);
             }
         }
-        None
+        Some(Hit::Globe)
     }
     fn play_selected(&mut self, view: &CampaignView<'_>) -> Option<PlanetCommand> {
         let key = self.selected?;
@@ -1685,12 +1728,7 @@ impl PlanetDialog {
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit(view, saves);
-                self.dragging = self.pressed.is_none()
-                    && !self.campaign_choice
-                    && self.stats_sector.is_none()
-                    && self.rename.is_none()
-                    && !self.icon_select
-                    && self.new_presets.len() <= 1;
+                self.dragging = self.pressed == Some(Hit::Globe) && self.new_presets.len() <= 1;
                 self.moved = false;
                 if self.pressed == Some(Hit::Search) {
                     let [x, y] = self.pointer;
@@ -1725,10 +1763,11 @@ impl PlanetDialog {
                         }
                         Some(Hit::Expand) => self.sectors_shown = !self.sectors_shown,
                         Some(Hit::Sector(key)) => {
+                            self.last_click = None;
                             self.selected = Some(key);
                             self.look_at(&view.sector(key), view);
                         }
-                        Some(Hit::Play) => return self.play_selected(view),
+                        Some(Hit::Play { .. }) => return self.play_selected(view),
                         Some(Hit::Stats) => {
                             let key = self.selected.unwrap();
                             self.stats_tables = self.item_tables(&view.sector(key), view, content_icons);
@@ -1764,9 +1803,10 @@ impl PlanetDialog {
                         Some(Hit::AcceptRename) => return self.confirm_rename(),
                         Some(Hit::Abandon) => self.confirm_abandon = true,
                         Some(Hit::ConfirmAbandon) => {
-                            self.confirm_abandon = false;
                             let sector = self.stats_sector.unwrap();
                             self.close_stats();
+                            self.list_scroll = 0.0;
+                            self.last_click = None;
                             return Some(PlanetCommand::AbandonSector(sector));
                         }
                         Some(Hit::Cancel) => {
@@ -1794,19 +1834,16 @@ impl PlanetDialog {
                                 },
                             });
                         }
-                        None if !self.campaign_choice
-                            && self.stats_sector.is_none()
-                            && self.rename.is_none()
-                            && !self.icon_select
-                            && self.new_presets.is_empty() =>
-                        {
+                        Some(Hit::Globe) if self.new_presets.is_empty() => {
                             if let Some(key) = self
                                 .hovered
                                 .filter(|key| self.can_select(&view.sector(*key), view))
                             {
                                 if self.selected == Some(key)
-                                    && self.last_click.is_some_and(|(previous, time)| {
+                                    && self.last_click.is_some_and(|(previous, [x, y], time)| {
                                         previous == key && self.interaction_time - time <= 0.4
+                                            && (self.pointer[0] - x).abs() < 20.0
+                                            && (self.pointer[1] - y).abs() < 20.0
                                     })
                                     && self.can_play(&view.sector(key), view)
                                 {
@@ -1814,7 +1851,7 @@ impl PlanetDialog {
                                     return self.play_selected(view);
                                 }
                                 self.selected = Some(key);
-                                self.last_click = Some((key, self.interaction_time));
+                                self.last_click = Some((key, self.pointer, self.interaction_time));
                             }
                         }
                         _ => {}
@@ -2145,21 +2182,34 @@ impl PlanetDialog {
             if let Some(bounds) = stats {
                 self.button(list, bounds, view.bundle.resolve("@stats"), styles, false);
             }
-            if let Some(bounds) = play {
-                let label = if self.mode == PlanetMode::Select {
-                    "@sectors.select"
-                } else if sector.is_being_played(&view.logic.state, view.logic.network_client) {
-                    "@sectors.resume"
-                } else if sector.has_base(&view.logic.state) {
-                    "@sectors.go"
-                } else if self.is_locked(sector, view) {
-                    "@locked"
-                } else if self.has_no_candidate(sector, view) {
-                    "@sectors.nolaunchcandidate"
+            if let Some(play) = play {
+                let b = play.bounds;
+                let over = b.contains(self.pointer[0], self.pointer[1]);
+                let disabled = play.hit == Hit::SectorPanel;
+                let state = if disabled {
+                    "disabled"
+                } else if over && self.pressed == Some(play.hit) {
+                    "down"
+                } else if over {
+                    "over"
                 } else {
-                    "@sectors.launch"
+                    "up"
                 };
-                self.button(list, bounds, view.bundle.resolve(label), styles, false);
+                let style = styles.get("defaultt");
+                style.drawable(state).unwrap().draw(list, b, self.scale, 1.0);
+                let icon = icon_code(play.icon).unwrap();
+                let size = atlas.glyph_min_size(icon, FontKind::Icon);
+                let y = b.y + b.height / 2.0;
+                list.color = WHITE;
+                crate::ui::icon_draw::centered(
+                    list, icon, [b.x + 8.0 * self.scale + size / 2.0, y],
+                );
+                list.color = style.color(if disabled { "disabledFontColor" } else { "fontColor" }).unwrap();
+                list.text(
+                    view.bundle.resolve(play.label), [b.x + (b.width + size) / 2.0, y],
+                    self.scale, 0.0, align::CENTER, FontKind::Default,
+                );
+                list.color = WHITE;
             }
         }
         if let Some(key) = self.stats_sector {
@@ -2342,6 +2392,7 @@ impl PlanetDialog {
         }
     }
     fn close_stats(&mut self) {
+        self.confirm_abandon = false;
         self.stats_sector = None;
         self.stats_tables.clear();
     }

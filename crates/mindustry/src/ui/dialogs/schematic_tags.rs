@@ -128,7 +128,7 @@ pub(super) enum TagAction {
 #[derive(Default)]
 pub struct SchematicTags {
     page: Option<Page>,
-    history: Vec<Page>,
+    history: Vec<(Page, f32)>,
     scroll: f32,
     pressed: Option<Hit>,
     editor: Option<TextField>,
@@ -139,7 +139,7 @@ pub struct SchematicTags {
 impl SchematicTags {
     pub(crate) fn base_dialog_visibility(&self) -> [bool; 2] {
         let contains = |test: fn(&Page) -> bool| {
-            self.page.as_ref().is_some_and(test) || self.history.iter().any(test)
+            self.page.as_ref().is_some_and(test) || self.history.iter().any(|(page, _)| test(page))
         };
         [contains(|page| matches!(page, Page::All)),
             contains(|page| matches!(page, Page::Add(_)))]
@@ -216,14 +216,17 @@ impl SchematicTags {
     }
     fn push(&mut self, page: Page) {
         self.editor = None;
-        self.history.push(self.page.take().unwrap());
+        self.history.push((self.page.take().unwrap(), self.scroll));
         self.page = Some(page);
         self.scroll = 0.0;
     }
     fn back(&mut self) {
+        let Some((page, scroll)) = self.history.pop() else {
+            return self.hide();
+        };
         self.editor = None;
-        self.page = self.history.pop();
-        self.scroll = 0.0;
+        self.page = Some(page);
+        self.scroll = scroll;
         self.pressed = None;
     }
     pub fn command_succeeded(&mut self, command: &SchematicTagCommand) {
@@ -293,7 +296,7 @@ impl SchematicTags {
         result
     }
     fn controls(
-        &self,
+        &mut self,
         catalog: &SchematicCatalog<'_>,
         ui: &SchematicUi,
         metrics: &impl TextMetrics,
@@ -331,12 +334,18 @@ impl SchematicTags {
             String::new(),
         );
         let mut height = 0.0;
+        let create_row_height = 50.0 * s;
         match page {
             Page::All => {
-                let cards = Self::cards(catalog, ui, metrics, bundle, self.scroll);
+                // showAllTags rebuilds the same ScrollPane after a rename or deletion.
+                let cards = Self::cards(catalog, ui, metrics, bundle, 0.0);
+                if let Some(card) = cards.last() {
+                    height = pane.y + pane.height - card.y;
+                }
+                self.scroll = self.scroll.min((height + create_row_height - pane.height).max(0.0));
                 for (index, (tag, card)) in catalog.tags.iter().zip(&cards).enumerate() {
                     let x = card.x;
-                    let y = card.y;
+                    let y = card.y + self.scroll;
                     let card_width = card.width;
                     let count = catalog
                         .schematics
@@ -398,9 +407,6 @@ impl SchematicTags {
                         true,
                         bundle.resolve("@save.delete").into(),
                     );
-                }
-                if let Some(card) = cards.last() {
-                    height = pane.y + pane.height + self.scroll - card.y;
                 }
             }
             Page::Add(index) => {
@@ -515,7 +521,7 @@ impl SchematicTags {
                 Page::Add(index) => Some(*index),
                 _ => None,
             };
-            let y = pane.y + pane.height + self.scroll - height - 50.0 * s;
+            let y = pane.y + pane.height + self.scroll - height - create_row_height;
             let width = (pane.width / 2.0 - 4.0 * s).min(250.0 * s);
             add(
                 Bounds::new(pane.x, y, width, 42.0 * s),
@@ -533,7 +539,7 @@ impl SchematicTags {
                 true,
                 String::new(),
             );
-            height += 50.0 * s;
+            height += create_row_height;
         }
         // Region lookup does not duplicate content ownership or synthesize unlocked icons.
         for control in &mut controls {
@@ -554,7 +560,7 @@ impl SchematicTags {
         (controls, height)
     }
     fn hit(
-        &self,
+        &mut self,
         catalog: &SchematicCatalog<'_>,
         ui: &SchematicUi,
         metrics: &impl TextMetrics,
@@ -694,6 +700,7 @@ impl SchematicTags {
         styles: &Styles,
     ) {
         self.prepare_editor(ui, metrics);
+        let (controls, _) = self.controls(catalog, ui, metrics, bundle);
         let Some(page) = &self.page else {
             return;
         };
@@ -705,7 +712,6 @@ impl SchematicTags {
         };
         ui.frame(list, bundle.resolve(title), styles);
         let pane = Self::pane(ui);
-        let (controls, _) = self.controls(catalog, ui, metrics, bundle);
         list.push_clip(pane.rect());
         if matches!(page, Page::All) {
             list.color = Pal::GRAY;

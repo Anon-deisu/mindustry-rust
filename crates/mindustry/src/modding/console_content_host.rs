@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/core/ContentLoader.java
 // Source: core/src/mindustry/ctype/UnlockableContent.java
 // Source: core/src/mindustry/content/TechTree.java
+// Sources: world/Block.java, type/Category.java, world/meta/{BlockGroup,BuildVisibility}.java
 //! Script content receivers retain canonical ContentValue/TechNodeRef identities.
 use super::{
     console_host::{CanonicalRuntime, HostObject, argument, boolean, error, missing, nullable, number, object, string},
@@ -9,9 +10,434 @@ use super::{
 use crate::{
     ContentId,
     content::runtime_context::unlockable_content_value_slices,
-    ctype::{ContentKey, ContentType, ContentValue, UnlockableContent},
-    type_::{ItemStackRef, ItemStackArrayRef},
+    ctype::{ContentKey, ContentRef, ContentType, ContentValue, UnlockableContent},
+    type_::{Category, ItemStackRef, ItemStackArrayRef},
+    world::{Block, meta::{BlockGroup, BuildVisibility, VisibilityContext}},
 };
+
+// Lazy roots follow scripts_bootstrap.js. There is no runtime during realm creation.
+pub(super) const BLOCK_IMPORTS: &str = r#"
+(() => {
+    const world = Packages.mindustry.world ??= Object.create(null);
+    const meta = world.meta ??= Object.create(null);
+    for (const [name, pkg] of [["Category", Packages.mindustry.type], ["BlockGroup", meta], ["BuildVisibility", meta]]) {
+        const property = {enumerable: true, get: () => globalThis.__hostRoot(name)};
+        Object.defineProperty(pkg, name, property);
+        Object.defineProperty(globalThis, name, property);
+    }
+})();
+"#;
+
+#[derive(Clone, Copy, Debug)]
+pub enum BlockMeta {
+    CategoryClass,
+    Category(Category),
+    Categories,
+    GroupClass,
+    Group(BlockGroup),
+    VisibilityClass,
+    Visibility(BuildVisibility),
+}
+
+macro_rules! meta_constants {
+    ($ty:ident, $names:ident, $values:ident, $($name:literal => $variant:ident,)+) => {
+        const $names: &[&str] = &[$($name,)+];
+        static $values: &[$ty] = &[$($ty::$variant,)+];
+    };
+}
+meta_constants!(BlockGroup, GROUP_NAMES, GROUP_VALUES,
+    "none" => None, "walls" => Walls, "projectors" => Projectors, "turrets" => Turrets,
+    "transportation" => Transportation, "power" => Power, "liquids" => Liquids, "drills" => Drills,
+    "units" => Units, "logic" => Logic, "payloads" => Payloads, "heat" => Heat,
+);
+meta_constants!(BuildVisibility, VISIBILITY_NAMES, VISIBILITY_VALUES,
+    "hidden" => Hidden, "shown" => Shown, "debugOnly" => DebugOnly, "editorOnly" => EditorOnly,
+    "coreZoneOnly" => CoreZoneOnly, "worldProcessorOnly" => WorldProcessorOnly,
+    "sandboxOnly" => SandboxOnly, "campaignOnly" => CampaignOnly,
+    "legacyLaunchPadOnly" => LegacyLaunchPadOnly, "notLegacyLaunchPadOnly" => NotLegacyLaunchPadOnly,
+    "lightingOnly" => LightingOnly, "fogOnly" => FogOnly,
+);
+
+impl BlockMeta {
+    fn wrap(self) -> HostValue { object(HostObject::BlockMeta(self)) }
+
+    pub(super) fn class_name(self) -> &'static str {
+        match self {
+            Self::CategoryClass | Self::Category(_) => "mindustry.type.Category",
+            Self::Categories => "mindustry.type.Category[]",
+            Self::GroupClass | Self::Group(_) => "mindustry.world.meta.BlockGroup",
+            Self::VisibilityClass | Self::Visibility(_) => "mindustry.world.meta.BuildVisibility",
+        }
+    }
+
+    pub(super) fn fields(self) -> &'static [&'static str] {
+        match self {
+            Self::CategoryClass => &[
+                "turret", "production", "distribution", "liquid", "power", "defense",
+                "crafting", "units", "effect", "logic", "all",
+            ],
+            Self::Categories => &["length"],
+            Self::GroupClass => GROUP_NAMES,
+            Self::Group(_) => &["anyReplace"],
+            Self::VisibilityClass => VISIBILITY_NAMES,
+            _ => &[],
+        }
+    }
+
+    pub(super) fn methods(self) -> &'static [&'static str] {
+        match self {
+            Self::CategoryClass | Self::GroupClass => &["values", "valueOf"],
+            Self::Categories => &["get", "__references"],
+            Self::Category(_) => &["name", "ordinal", "prev", "next", "equals"],
+            Self::Group(_) => &["name", "ordinal", "equals"],
+            Self::Visibility(_) => &["visible"],
+            Self::VisibilityClass => &[],
+        }
+    }
+
+    pub(super) fn display_string(self) -> String {
+        match self {
+            Self::Category(v) => v.name().into(),
+            Self::Group(v) => GROUP_NAMES[v as usize].into(),
+            Self::Categories => format!("[Lmindustry.type.Category;@{:x}", Category::ALL.as_ptr() as usize as u32),
+            Self::Visibility(v) => {
+                let id = match v {
+                    BuildVisibility::Custom(f) => f as usize,
+                    _ => VISIBILITY_VALUES.iter()
+                        .find(|other| std::mem::discriminant(*other) == std::mem::discriminant(&v))
+                        .unwrap() as *const BuildVisibility as usize,
+                };
+                format!("{}@{:x}", self.class_name(), id as u32)
+            }
+            _ => format!("class {}", self.class_name()),
+        }
+    }
+
+    fn enum_value(self, name: &str) -> Option<Self> {
+        match self {
+            Self::CategoryClass => Category::ALL.into_iter().find(|v| v.name() == name).map(Self::Category),
+            Self::GroupClass => GROUP_VALUES.iter().find(|&&v| GROUP_NAMES[v as usize] == name)
+                .copied().map(Self::Group),
+            _ => None,
+        }
+    }
+
+    fn get(self, name: &str) -> Result<HostValue, HostError> {
+        let absent = || missing(&HostObject::BlockMeta(self), name);
+        Ok(match (self, name) {
+            (Self::CategoryClass, "all") => Self::Categories.wrap(),
+            (Self::CategoryClass | Self::GroupClass, _) => self.enum_value(name).ok_or_else(absent)?.wrap(),
+            (Self::Categories, "length") => HostValue::Number(Category::ALL.len() as f64),
+            (Self::Group(group), "anyReplace") => HostValue::Bool(group.any_replace()),
+            (Self::VisibilityClass, _) => Self::Visibility(VISIBILITY_VALUES[VISIBILITY_NAMES.iter()
+                .position(|&field| field == name).ok_or_else(absent)?]).wrap(),
+            _ => return Err(absent()),
+        })
+    }
+
+    fn call(self, runtime: &CanonicalRuntime<'_>, name: &str, args: &[HostValue]) -> Result<HostValue, HostError> {
+        use HostValue::{Bool, Number, Object};
+        Ok(match (self, name, args) {
+            (Self::CategoryClass, "values", []) | (Self::Categories, "__references", []) =>
+                HostValue::Array(Category::ALL.into_iter().map(|v| Self::Category(v).wrap()).collect()),
+            (Self::GroupClass, "values", []) =>
+                HostValue::Array(GROUP_VALUES.iter().map(|&v| Self::Group(v).wrap()).collect()),
+            (Self::CategoryClass | Self::GroupClass, "valueOf", [value]) => {
+                let field = string(value)?;
+                self.enum_value(field).ok_or_else(|| error(format!("No enum constant {}.{field}", self.class_name())))?.wrap()
+            }
+            (Self::Categories, "get", [index]) => {
+                let index = number(index)? as i32;
+                let category = Category::ALL.get(index as usize).copied()
+                    .ok_or_else(|| error(format!("ArrayIndexOutOfBoundsException: {index}")))?;
+                Self::Category(category).wrap()
+            }
+            (Self::Category(v), "name", []) => text(v.name()),
+            (Self::Category(v), "ordinal", []) => Number(v as u8 as f64),
+            (Self::Category(v), "prev", []) => Self::Category(v.prev()).wrap(),
+            (Self::Category(v), "next", []) => Self::Category(v.next()).wrap(),
+            (Self::Category(v), "equals", [other]) =>
+                Bool(matches!(other, Object(HostObject::BlockMeta(Self::Category(rhs))) if v == *rhs)),
+            (Self::Group(v), "name", []) => text(GROUP_NAMES[v as usize]),
+            (Self::Group(v), "ordinal", []) => Number(v as u8 as f64),
+            (Self::Group(v), "equals", [other]) =>
+                Bool(matches!(other, Object(HostObject::BlockMeta(Self::Group(rhs))) if v == *rhs)),
+            (Self::Visibility(v), "visible", []) => {
+                let (context, unlocked) = runtime.block_visibility();
+                Bool(v.visible(Some(&context), unlocked))
+            }
+            _ => return Err(missing(&HostObject::BlockMeta(self), name)),
+        })
+    }
+}
+
+// Each entry supplies both the discoverable Java field and its live Rust getter.
+macro_rules! block_properties {
+    ($($name:literal => $kind:ident($field:ident),)+) => {
+        pub(super) const BLOCK_FIELDS: &[&str] = &[
+            "id", "name", "localizedName", "description", "details", "alwaysUnlocked", "techNode",
+            "credit", "inlineDescription", "hideDetails", "hideDatabase", "generateIcons", "selectionSize",
+            "uiIcon", "fullIcon", "fullOverride", "allDatabaseTabs", "databaseCategory", "databaseTag",
+            "configureSound", "itemDrop", "forceTeam", "requirements", "researchCost",
+            "category", "group", "buildVisibility", "mapColor", "outlineColor", "lightColor",
+            $($name,)+
+        ];
+
+        fn block_property(block: &Block, name: &str) -> Option<HostValue> {
+            match name {
+                $($name => Some(HostValue::$kind(block.$field.into())),)+
+                _ => None,
+            }
+        }
+    };
+}
+
+block_properties! {
+    "hasItems" => Bool(has_items),
+    "hasLiquids" => Bool(has_liquids),
+    "hasPower" => Bool(has_power),
+    "outputsLiquid" => Bool(outputs_liquid),
+    "consumesPower" => Bool(consumes_power),
+    "outputsPower" => Bool(outputs_power),
+    "connectedPower" => Bool(connected_power),
+    "conductivePower" => Bool(conductive_power),
+    "outputsPayload" => Bool(outputs_payload),
+    "acceptsUnitPayloads" => Bool(accepts_unit_payloads),
+    "acceptsPayload" => Bool(accepts_payload),
+    "acceptsItems" => Bool(accepts_items),
+    "alwaysAllowDeposit" => Bool(always_allow_deposit),
+    "allowedInPayloads" => Bool(allowed_in_payloads),
+    "depositCooldown" => Number(deposit_cooldown),
+    "separateItemCapacity" => Bool(separate_item_capacity),
+    "itemCapacity" => Number(item_capacity),
+    "liquidCapacity" => Number(liquid_capacity),
+    "liquidPressure" => Number(liquid_pressure),
+    "outputFacing" => Bool(output_facing),
+    "noSideBlend" => Bool(no_side_blend),
+    "displayFlow" => Bool(display_flow),
+    "inEditor" => Bool(in_editor),
+    "editorConfigurable" => Bool(editor_configurable),
+    "saveConfig" => Bool(save_config),
+    "copyConfig" => Bool(copy_config),
+    "clearOnDoubleTap" => Bool(clear_on_double_tap),
+    "update" => Bool(update),
+    "destructible" => Bool(destructible),
+    "unloadable" => Bool(unloadable),
+    "isDuct" => Bool(is_duct),
+    "allowResupply" => Bool(allow_resupply),
+    "solid" => Bool(solid),
+    "solidifes" => Bool(solidifes),
+    "teamPassable" => Bool(team_passable),
+    "underBullets" => Bool(under_bullets),
+    "rotate" => Bool(rotate),
+    "rotateDraw" => Bool(rotate_draw),
+    "rotateDrawEditor" => Bool(rotate_draw_editor),
+    "visualRotationOffset" => Number(visual_rotation_offset),
+    "lockRotation" => Bool(lock_rotation),
+    "ignoreLineRotation" => Bool(ignore_line_rotation),
+    "invertFlip" => Bool(invert_flip),
+    "variants" => Number(variants),
+    "drawArrow" => Bool(draw_arrow),
+    "drawTeamOverlay" => Bool(draw_team_overlay),
+    "saveData" => Bool(save_data),
+    "breakable" => Bool(breakable),
+    "unitMoveBreakable" => Bool(unit_move_breakable),
+    "rebuildable" => Bool(rebuildable),
+    "privileged" => Bool(privileged),
+    "requiresWater" => Bool(requires_water),
+    "placeableLiquid" => Bool(placeable_liquid),
+    "placeablePlayer" => Bool(placeable_player),
+    "placeableOn" => Bool(placeable_on),
+    "insulated" => Bool(insulated),
+    "squareSprite" => Bool(square_sprite),
+    "absorbLasers" => Bool(absorb_lasers),
+    "enableDrawStatus" => Bool(enable_draw_status),
+    "drawDisabled" => Bool(draw_disabled),
+    "autoResetEnabled" => Bool(auto_reset_enabled),
+    "noUpdateDisabled" => Bool(no_update_disabled),
+    "updateInUnits" => Bool(update_in_units),
+    "alwaysUpdateInUnits" => Bool(always_update_in_units),
+    "canPickup" => Bool(can_pickup),
+    "deconstructDropAllLiquid" => Bool(deconstruct_drop_all_liquid),
+    "useColor" => Bool(use_color),
+    "playerUnmineable" => Bool(player_unmineable),
+    "scaledHealth" => Number(scaled_health),
+    "health" => Number(health),
+    "armor" => Number(armor),
+    "baseExplosiveness" => Number(base_explosiveness),
+    "explosivenessScale" => Number(explosiveness_scale),
+    "flammabilityScale" => Number(flammability_scale),
+    "baseShake" => Number(base_shake),
+    "destroyBulletSameTeam" => Bool(destroy_bullet_same_team),
+    "drawCracks" => Bool(draw_cracks),
+    "createRubble" => Bool(create_rubble),
+    "floating" => Bool(floating),
+    "size" => Number(size),
+    "offset" => Number(offset),
+    "sizeOffset" => Number(size_offset),
+    "clipSize" => Number(clip_size),
+    "lightClipSize" => Number(light_clip_size),
+    "placeOverlapRange" => Number(place_overlap_range),
+    "crushDamageMultiplier" => Number(crush_damage_multiplier),
+    "crushFragile" => Bool(crush_fragile),
+    "timers" => Number(timers),
+    "drawDynamic" => Bool(draw_dynamic),
+    "drawCached" => Bool(draw_cached),
+    "fillsTile" => Bool(fills_tile),
+    "forceDark" => Bool(force_dark),
+    "alwaysReplace" => Bool(always_replace),
+    "replaceable" => Bool(replaceable),
+    "priority" => Number(priority),
+    "unitCapModifier" => Number(unit_cap_modifier),
+    "configurable" => Bool(configurable),
+    "ignoreResizeConfig" => Bool(ignore_resize_config),
+    "commandable" => Bool(commandable),
+    "allowConfigInventory" => Bool(allow_config_inventory),
+    "diagonalConfigInventory" => Bool(diagonal_config_inventory),
+    "selectionRows" => Number(selection_rows),
+    "selectionColumns" => Number(selection_columns),
+    "logicConfigurable" => Bool(logic_configurable),
+    "delayLandingConfig" => Bool(delay_landing_config),
+    "consumesTap" => Bool(consumes_tap),
+    "drawLiquidLight" => Bool(draw_liquid_light),
+    "envRequired" => Number(env_required),
+    "envEnabled" => Number(env_enabled),
+    "envDisabled" => Number(env_disabled),
+    "sync" => Bool(sync),
+    "conveyorPlacement" => Bool(conveyor_placement),
+    "allowDiagonal" => Bool(allow_diagonal),
+    "swapDiagonalPlacement" => Bool(swap_diagonal_placement),
+    "allowRectanglePlacement" => Bool(allow_rectangle_placement),
+    "schematicPriority" => Number(schematic_priority),
+    "hasColor" => Bool(has_color),
+    "targetable" => Bool(targetable),
+    "attacks" => Bool(attacks),
+    "suppressable" => Bool(suppressable),
+    "canOverdrive" => Bool(can_overdrive),
+    "outlineIcon" => Bool(outline_icon),
+    "outlineRadius" => Number(outline_radius),
+    "outlinedIcon" => Number(outlined_icon),
+    "hasShadow" => Bool(has_shadow),
+    "customShadow" => Bool(custom_shadow),
+    "placePitchChange" => Bool(place_pitch_change),
+    "breakPitchChange" => Bool(break_pitch_change),
+    "destroySoundVolume" => Number(destroy_sound_volume),
+    "destroyPitchMin" => Number(destroy_pitch_min),
+    "destroyPitchMax" => Number(destroy_pitch_max),
+    "albedo" => Number(albedo),
+    "emitLight" => Bool(emit_light),
+    "obstructsLight" => Bool(obstructs_light),
+    "lightRadius" => Number(light_radius),
+    "fogRadius" => Number(fog_radius),
+    "ambientSoundVolume" => Number(ambient_sound_volume),
+    "buildTime" => Number(build_time),
+    "buildCostMultiplier" => Number(build_cost_multiplier),
+    "deconstructThreshold" => Number(deconstruct_threshold),
+    "instantDeconstruct" => Bool(instant_deconstruct),
+    "instantBuild" => Bool(instant_build),
+    "ignoreBuildDarkness" => Bool(ignore_build_darkness),
+    "researchCostMultiplier" => Number(research_cost_multiplier),
+    "instantTransfer" => Bool(instant_transfer),
+    "maxConsecutive" => Number(max_consecutive),
+    "quickRotate" => Bool(quick_rotate),
+    "allowDerelictRepair" => Bool(allow_derelict_repair),
+    "selectScroll" => Number(select_scroll),
+    "hasConsumers" => Bool(has_consumers),
+    "regionRotated1" => Number(region_rotated1),
+    "regionRotated2" => Number(region_rotated2),
+    "dumpTime" => Number(dump_time),
+}
+
+pub(super) const BLOCK_METHODS: &[&str] = &[
+    "getContentType", "unlocked", "unlockedNow", "locked", "isHidden", "isOnPlanet",
+    "displayDescription", "getLogicId", "hasErrored", "isVanilla", "isModded", "isPatchContent",
+    "researchRequirements", "synthetic", "hasBuilding", "isAccessible", "isMultiblock",
+    "isFloor", "isOverlay", "isAir", "isStatic", "canBeBuilt", "logicVisible", "isBanned",
+    "isVisible", "isPlaceable", "supportsEnv", "environmentBuildable", "canReplace",
+    "outputsItems", "consumesItem", "consumesLiquid",
+];
+
+fn block_requirements(array: &ItemStackArrayRef) -> HostValue {
+    if array.is_null() { HostValue::Null } else { object(HostObject::BlockRequirements(array.clone())) }
+}
+
+impl CanonicalRuntime<'_> {
+    pub(super) fn block_field(&self, reference: &ContentRef, name: &str) -> Result<HostValue, HostError> {
+        use super::console_resource_host::ResourcePart;
+        let world = &self.logic.world;
+        let block = world.resolve_block(reference);
+        if let Some(value) = block_property(block, name) { return Ok(value); }
+        Ok(match name {
+            "configureSound" => match &block.configure_sound {
+                Some(sound) => self.sound_value(world.declared_sounds.reference(sound)),
+                None => HostValue::Null,
+            },
+            "itemDrop" => nullable(block.item_drop.clone(), |item| HostObject::Content(ContentValue::Item(item))),
+            "forceTeam" => nullable(block.force_team, HostObject::Team),
+            "requirements" => block_requirements(&block.requirements),
+            "researchCost" => block_requirements(&block.research_cost),
+            "category" => BlockMeta::Category(block.category).wrap(),
+            "group" => BlockMeta::Group(block.group).wrap(),
+            "buildVisibility" => BlockMeta::Visibility(block.build_visibility).wrap(),
+            "mapColor" => object(HostObject::ResourcePart(ResourcePart::BlockMapColor(reference.clone()))),
+            "outlineColor" => object(HostObject::ResourcePart(ResourcePart::BlockOutlineColor(reference.clone()))),
+            "lightColor" => object(HostObject::ResourcePart(ResourcePart::BlockLightColor(reference.clone()))),
+            _ => return Err(missing(&HostObject::Content(ContentValue::Block(reference.clone())), name)),
+        })
+    }
+
+    fn block_visibility(&self) -> (VisibilityContext, bool) {
+        let state = &self.logic.state;
+        let world = &self.logic.world;
+        let legacy = state.is_campaign() && self.services.planets[state.get_planet() as usize].campaign_rules.legacy_launch_pads;
+        (
+            crate::core::logic::build_visibility_for(world, state, legacy),
+            crate::core::logic::advanced_launch_pad_unlocked_for(world, state, self.services.net.client()),
+        )
+    }
+
+    pub(super) fn block_call(&self, reference: &ContentRef, name: &str, args: &[HostValue]) -> Result<HostValue, HostError> {
+        use HostValue::Object;
+        let world = &self.logic.world;
+        let block = world.resolve_block(reference);
+        let state = &self.logic.state;
+        Ok(HostValue::Bool(match (name, args) {
+            ("researchRequirements", []) => return Ok(block_requirements(&block.research_requirements())),
+            ("synthetic", []) => block.synthetic(),
+            ("hasBuilding", []) => block.has_building(),
+            ("isAccessible", []) => block.is_accessible(),
+            ("isMultiblock", []) => block.is_multiblock(),
+            ("isFloor", []) => block.is_floor(),
+            ("isOverlay", []) => block.is_overlay(),
+            ("isAir", []) => block.is_air(),
+            ("isStatic", []) => block.is_static(),
+            ("canBeBuilt", []) => block.can_be_built(),
+            ("logicVisible", []) => block.logic_visible(),
+            ("isBanned", []) => block.is_banned(&state.rules.borrow()),
+            ("isPlaceable" | "isVisible", []) => {
+                let (context, unlocked) = self.block_visibility();
+                let rules = state.rules.borrow();
+                if name == "isVisible" { block.is_visible(&rules, Some(&context), unlocked) }
+                else { block.is_placeable(&rules, Some(&context), unlocked) }
+            }
+            ("supportsEnv", [env]) => block.supports_env(number(env)? as i32),
+            ("environmentBuildable", []) => block.environment_buildable(Some(state.get_planet()), crate::content::Planets::SUN),
+            ("canReplace", [Object(HostObject::Content(ContentValue::Block(other)))]) =>
+                block.can_replace(world.resolve_block(other)),
+            ("outputsItems", []) => crate::world::blocks::autotiler::outputs_items(world, block),
+            ("consumesItem", [Object(HostObject::Content(ContentValue::Item(item)))]) =>
+                filter_value(&block.item_filter, item.id())?,
+            ("consumesLiquid", [Object(HostObject::Content(ContentValue::Liquid(liquid)))]) =>
+                filter_value(&block.liquid_filter, liquid.id())?,
+            _ => return Err(error(format!("No matching Block method {name} with {} arguments", args.len()))),
+        }))
+    }
+}
+
+// Content.id is script-writable. Java indexes the live filter with that public id.
+fn filter_value(filter: &[bool], id: ContentId) -> Result<bool, HostError> {
+    filter.get(id as usize).copied().ok_or_else(|| error(format!("ArrayIndexOutOfBoundsException: {id}")))
+}
 
 fn content_type(value: &HostValue) -> Result<ContentType, HostError> {
     match value {
@@ -131,14 +557,12 @@ impl CanonicalRuntime<'_> {
 
     fn content_hidden(&self, value: &ContentValue) -> Result<bool, HostError> {
         Ok(match value {
-            ContentValue::Block(reference) => self.logic.world.resolve_block(reference).is_hidden(
-                &self.logic.state.rules.borrow(),
-                Some(&crate::core::logic::build_visibility_for(
-                    &self.logic.world, &self.logic.state,
-                    self.logic.state.is_campaign() && self.services.planets[self.logic.state.get_planet() as usize].campaign_rules.legacy_launch_pads,
-                )),
-                crate::core::logic::advanced_launch_pad_unlocked_for(&self.logic.world, &self.logic.state, self.services.net.client()),
-            ),
+            ContentValue::Block(reference) => {
+                let (context, unlocked) = self.block_visibility();
+                self.logic.world.resolve_block(reference).is_hidden(
+                    &self.logic.state.rules.borrow(), Some(&context), unlocked,
+                )
+            }
             ContentValue::Unit(reference) => self.logic.units.resolve_unit_type(reference).is_hidden(),
             ContentValue::Item(reference) => self.logic.world.items.resolve(reference).is_hidden(),
             ContentValue::Liquid(reference) => self.logic.world.liquids.resolve(reference).is_hidden(),
@@ -156,6 +580,7 @@ impl CanonicalRuntime<'_> {
     pub(super) fn content_get(&mut self, receiver: &HostObject, name: &str) -> Result<HostValue, HostError> {
         use HostObject::*;
         Ok(match receiver {
+            BlockMeta(meta) => meta.get(name)?,
             ContentTypeClass => object(ContentType(crate::ctype::ContentType::ALL.into_iter()
                 .find(|kind| kind.name() == name).ok_or_else(|| missing(receiver, name))?)),
             ContentConstants(kind) => {
@@ -195,16 +620,6 @@ impl CanonicalRuntime<'_> {
                     (ContentValue::Other(key), "sectors") if key.content_type == crate::ctype::ContentType::Planet => {
                         return Ok(object(HostObject::SectorChild(super::console_sector_children::SectorChildObject::PlanetSectors(*key))));
                     }
-                    (ContentValue::Block(r), "configureSound") => {
-                        let sound = &self.logic.world.resolve_block(r).configure_sound;
-                        return Ok(match sound {
-                            Some(sound) => self.sound_value(self.logic.world.declared_sounds.reference(sound)),
-                            None => HostValue::Null,
-                        });
-                    },
-                    (ContentValue::Block(r), "health") => return Ok(HostValue::Number(self.logic.world.resolve_block(r).health as f64)),
-                    (ContentValue::Block(r), "itemCapacity") => return Ok(HostValue::Number(self.logic.world.resolve_block(r).item_capacity as f64)),
-                    (ContentValue::Block(r), "size") => return Ok(HostValue::Number(self.logic.world.resolve_block(r).size as f64)),
                     (ContentValue::Unit(r), name @ ("health" | "speed" | "hitSize" | "targetPriority" | "itemCapacity" | "hidden")) => {
                         let unit = self.logic.units.resolve_unit_type(r);
                         return Ok(match name {
@@ -220,7 +635,7 @@ impl CanonicalRuntime<'_> {
                     "localizedName" => text(&content.localized_name), "description" => optional_text(&content.description),
                     "details" => optional_text(&content.details), "alwaysUnlocked" => HostValue::Bool(content.always_unlocked),
                     "techNode" => nullable(content.tech_node.clone(), TechNode),
-                    _ if matches!(value, ContentValue::Item(_) | ContentValue::Liquid(_)) => {
+                    _ if matches!(value, ContentValue::Item(_) | ContentValue::Liquid(_) | ContentValue::Block(_)) => {
                         return self.resource_field(value, content, name);
                     }
                     _ => return Err(missing(receiver, name)),
@@ -250,7 +665,7 @@ impl CanonicalRuntime<'_> {
                 _ => return Err(missing(receiver, name)),
             },
             ItemStackClass => match name { "empty" => array_value(ItemStackArrayRef::empty()), _ => return Err(missing(receiver, name)) },
-            ItemStack(reference) => {
+            ItemStack(reference) | BlockRequirement(reference) => {
                 let stack = reference.borrow();
                 match name {
                     "item" => nullable(stack.item.clone(), |item| Content(ContentValue::Item(item))),
@@ -258,7 +673,7 @@ impl CanonicalRuntime<'_> {
                     _ => return Err(missing(receiver, name)),
                 }
             }
-            ItemStackArray(array) => match name {
+            ItemStackArray(array) | BlockRequirements(array) => match name {
                 "length" => {
                     if array.is_null() { return Err(error("NullPointerException: ItemStack[]")); }
                     HostValue::Number(array.len() as f64)
@@ -354,6 +769,7 @@ impl CanonicalRuntime<'_> {
     pub(super) fn content_call(&mut self, receiver: &HostObject, name: &str, args: &[HostValue]) -> Result<HostValue, HostError> {
         use HostObject::*;
         Ok(match receiver {
+            BlockMeta(meta) => meta.call(self, name, args)?,
             ContentLoader => {
                 match name {
                     "byName" => {
@@ -429,7 +845,7 @@ impl CanonicalRuntime<'_> {
                     HostValue::Bool(if name == "locked" { !unlocked } else { unlocked })
                 }
                 "isHidden" => HostValue::Bool(self.content_hidden(value)?),
-                _ if matches!(value, ContentValue::Item(_) | ContentValue::Liquid(_)) => {
+                _ if matches!(value, ContentValue::Item(_) | ContentValue::Liquid(_) | ContentValue::Block(_)) => {
                     return self.resource_call(value, name, args);
                 }
                 _ => return Err(missing(receiver, name)),
@@ -527,7 +943,10 @@ impl CanonicalRuntime<'_> {
                         else { object(ItemStackList(std::rc::Rc::new(std::cell::RefCell::new(ItemStackRef::list(&pairs, &copper).into_iter().map(Some).collect())))) }
                     }
                     "copy" | "mult" => {
-                        let array = stack_array(argument(args, 0)?)?;
+                        let array = match argument(args, 0)? {
+                            HostValue::Object(BlockRequirements(array)) => array.clone(),
+                            other => stack_array(other)?,
+                        };
                         if array.is_null() { return Err(error("NullPointerException: ItemStack[]")); }
                         let multiplier = if name == "mult" { Some(number(argument(args, 1)?)? as f32) } else { None };
                         let mut result = Vec::with_capacity(array.len());
@@ -543,31 +962,47 @@ impl CanonicalRuntime<'_> {
                     _ => return Err(missing(receiver, name)),
                 }
             }
-            ItemStack(reference) => match name {
-                "set" => object(ItemStack(reference.set(item_reference(argument(args, 0)?)?, number(argument(args, 1)?)? as i32))),
+            ItemStack(reference) | BlockRequirement(reference) => match name {
+                "set" if matches!(receiver, ItemStack(_)) =>
+                    object(ItemStack(reference.set(item_reference(argument(args, 0)?)?, number(argument(args, 1)?)? as i32))),
                 "copy" => object(ItemStack(reference.copy(&self.services.registry.item_builtin_reference(crate::content::Items::COPPER)))),
-                "equals" => HostValue::Bool(match argument(args, 0)? { HostValue::Object(ItemStack(other)) => reference.equals(Some(other)), _ => false }),
+                "equals" => HostValue::Bool(match argument(args, 0)? {
+                    HostValue::Object(ItemStack(other) | BlockRequirement(other)) => reference.equals(Some(other)),
+                    _ => false,
+                }),
                 "compareTo" => {
-                    let other = stack_reference(argument(args, 0)?)?.ok_or_else(|| error("NullPointerException: ItemStack"))?;
+                    let other = match argument(args, 0)? {
+                        HostValue::Object(BlockRequirement(other)) => other.clone(),
+                        value => stack_reference(value)?.ok_or_else(|| error("NullPointerException: ItemStack"))?,
+                    };
                     if reference.borrow().item.is_none() || other.borrow().item.is_none() { return Err(error("NullPointerException: Item")); }
                     HostValue::Number(match reference.compare_to_with(&other, |a, b| self.logic.world.items.resolve(a).id().cmp(&self.logic.world.items.resolve(b).id())) { std::cmp::Ordering::Less => -1.0, std::cmp::Ordering::Equal => 0.0, std::cmp::Ordering::Greater => 1.0 })
                 }
                 "toString" => HostValue::String(reference.to_java_string(|item| self.logic.world.items.resolve(item).to_string())),
                 _ => return Err(missing(receiver, name)),
             },
-            ItemStackArray(array) => match name {
-                "toString" => {
-                    if array.is_null() { return Err(error("NullPointerException: ItemStack[]")); }
-                    HostValue::String(format!("[Lmindustry.type.ItemStack;@{:x}", array.allocation_id() as u32))
+            ItemStackArray(array) | BlockRequirements(array) => {
+                let wrap: fn(ItemStackRef) -> HostObject = match receiver {
+                    BlockRequirements(_) => BlockRequirement,
+                    _ => ItemStack,
+                };
+                match name {
+                    "toString" => {
+                        if array.is_null() { return Err(error("NullPointerException: ItemStack[]")); }
+                        HostValue::String(format!("[Lmindustry.type.ItemStack;@{:x}", array.allocation_id() as u32))
+                    }
+                    "get" => nullable(array.get(array_index(array, argument(args, 0)?)?), wrap),
+                    "set" if matches!(receiver, ItemStackArray(_)) => {
+                        array.set(array_index(array, argument(args, 0)?)?, stack_reference(argument(args, 1)?)?);
+                        HostValue::Undefined
+                    }
+                    "__references" => {
+                        if array.is_null() { return Err(error("NullPointerException: ItemStack[]")); }
+                        HostValue::Array((0..array.len()).map(|index| nullable(array.get(index), wrap)).collect())
+                    }
+                    _ => return Err(missing(receiver, name)),
                 }
-                "get" => nullable(array.get(array_index(array, argument(args, 0)?)?), ItemStack),
-                "set" => { array.set(array_index(array, argument(args, 0)?)?, stack_reference(argument(args, 1)?)?); HostValue::Undefined }
-                "__references" => {
-                    if array.is_null() { return Err(error("NullPointerException: ItemStack[]")); }
-                    HostValue::Array((0..array.len()).map(|index| nullable(array.get(index), ItemStack)).collect())
-                }
-                _ => return Err(missing(receiver, name)),
-            },
+            }
             ItemStackList(list) => match name {
                 "toString" => HostValue::String(format!("[{}]", list.borrow().iter().map(|entry| entry.as_ref().map_or_else(|| "null".into(), |stack| stack.to_java_string(|item| self.logic.world.items.resolve(item).to_string()))).collect::<Vec<_>>().join(", "))),
                 "get" => {

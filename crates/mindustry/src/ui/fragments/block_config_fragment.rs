@@ -25,7 +25,7 @@ use crate::{
     ContentId, EntityId,
     arc::math::geom::Point2,
     core::World,
-    ctype::{ContentKey, ContentType, ContentValue, UnlockContext},
+    ctype::{ContentKey, ContentRef, ContentType, ContentValue, UnlockContext},
     entities::UnitWorld,
     game::{GameState, Team},
     graphics::draw::{DrawList, FontKind, align},
@@ -43,7 +43,7 @@ use crate::{
             defense::{runtime::DefenseState, target_dummy::TargetDummy},
             logic::{LogicBlock, MessageBlock, SwitchBlock},
             payloads::{PayloadDefinition, PayloadState},
-            units::{CargoDefinition, CargoState, UnitDefinition, UnitState},
+            units::{CargoDefinition, CargoState, UnitDefinition, UnitFactoryBuild, UnitState},
         },
         meta::VisibilityContext,
     },
@@ -160,10 +160,17 @@ enum Panel {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
     Pencil,
-    Command(ContentId),
+    Command(ContentId, Option<usize>),
     Team(crate::TeamId),
     Dummy(usize),
     Campaign(usize),
+}
+
+// UnitFactory builds the command buttons once, capturing the output unit for its default.
+struct FactoryCommands {
+    unit: ContentRef,
+    buttons: Vec<ContentId>,
+    columns: usize,
 }
 
 pub struct BlockConfigFragment {
@@ -185,8 +192,7 @@ pub struct BlockConfigFragment {
     pressed: Option<Hit>,
     dummy_focus: Option<usize>,
     dummy_text: [String; 3],
-    factory_columns: usize,
-    factory_has_units: bool,
+    factory_commands: Option<FactoryCommands>,
     dummy_cursor: usize,
     dummy_selection: Option<usize>,
     dummy_advances: [Vec<f32>; 3],
@@ -216,8 +222,7 @@ impl Default for BlockConfigFragment {
             pressed: None,
             dummy_focus: None,
             dummy_text: std::array::from_fn(|_| String::new()),
-            factory_columns: 2,
-            factory_has_units: false,
+            factory_commands: None,
             actions: Vec::new(),
             dummy_cursor: 0,
             dummy_selection: None,
@@ -283,6 +288,7 @@ impl BlockConfigFragment {
         self.actor_ref = None;
         self.selector = None;
         self.payload_options = None;
+        self.factory_commands = None;
         self.panel = None;
         self.hiding = false;
     }
@@ -558,6 +564,7 @@ impl BlockConfigFragment {
         self.actor_ref = Some(build.reference.clone());
         self.panel = Some(panel);
         self.payload_options = None;
+        self.factory_commands = None;
         self.visible = true;
         self.hiding = false;
         self.elapsed = 0.0;
@@ -595,16 +602,28 @@ impl BlockConfigFragment {
             else {
                 unreachable!()
             };
-            let count = factory
-                .plans
-                .iter()
-                .map(|plan| context.units.resolve_unit_type(&plan.unit))
-                .filter(|unit| {
-                    unit.unlocked_now(unlocks) && !context.game.rules.borrow().is_unit_banned(&unit.reference())
-                })
-                .count();
-            self.factory_columns = count.min(block.selection_columns as usize).max(2);
-            self.factory_has_units = count != 0;
+            // ItemSelection searches this original sequence, including repeated unit types.
+            // Count command columns before ItemSelection applies planet and hidden filters.
+            let options: Vec<_> = factory
+                .plan_configs(&context.game.rules.borrow())
+                .filter(|unit| context.units.resolve_unit_type(unit).unlocked_now(unlocks))
+                .map(ContentValue::Unit)
+                .collect();
+            if options.is_empty() {
+                self.selector = None;
+                self.display_holder = None;
+                return true;
+            }
+            let state = self.factory_state(world, context.units);
+            if state.can_set_command(factory, context.units) {
+                let unit = state.unit_type(factory).unwrap();
+                self.factory_commands = Some(FactoryCommands {
+                    buttons: context.units.resolve_unit_type(&unit).commands.clone(),
+                    unit,
+                    columns: options.len().min(block.selection_columns as usize).max(2),
+                });
+            }
+            self.payload_options = Some(options);
         }
         self.selector = if matches!(
             panel,
@@ -639,6 +658,8 @@ impl BlockConfigFragment {
                 // buildConfiguration passes one candidate Seq to the search listener.
                 // A placed constructor may pass its explicit filter, in declaration order.
                 self.payload_options = Some(contents.iter().map(|item| item.content.content_value()).collect());
+            }
+            if self.payload_options.is_some() {
                 selector.rebuild_payload(&contents, unlocks, context.planet, context.sun);
             } else {
                 selector.rebuild(&contents, unlocks, context.planet, context.sun);
@@ -700,23 +721,6 @@ impl BlockConfigFragment {
                     hidden: liquid.hidden,
                 })
                 .collect(),
-            Panel::Factory => {
-                let definition = world.payloads.definitions[&building.block.object_id()].borrow();
-                let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &*definition
-                else {
-                    unreachable!()
-                };
-                factory
-                    .plans
-                    .iter()
-                    .map(|plan| context.units.resolve_unit_type(&plan.unit))
-                    .filter(|unit| !rules.is_unit_banned(&unit.reference()))
-                    .map(|unit| SelectableContent {
-                        content: &unit.unlockable,
-                        hidden: unit.is_hidden(),
-                    })
-                    .collect()
-            }
             Panel::Constructor => {
                 let definition = world.payloads.definitions[&building.block.object_id()].borrow();
                 let PayloadDefinition::Constructor(constructor) = &*definition
@@ -784,6 +788,14 @@ impl BlockConfigFragment {
             _ => Vec::new(),
         }
     }
+    fn factory_state<'a>(&self, world: &'a World, units: &'a UnitWorld) -> &'a UnitFactoryBuild {
+        let PayloadState::Units(UnitState::Factory(state)) =
+            crate::ui::dialogs::building_view::payload_state(world, units, self.actor_ref.as_ref().unwrap())
+        else {
+            unreachable!()
+        };
+        state
+    }
     fn holder(&self, world: &World, units: &UnitWorld) -> Option<ContentValue> {
         if world.cargo.definitions.get(&world.resolve_building_ref(units, self.actor_ref.as_ref().unwrap(), None).block.object_id()).is_some_and(|handle| matches!(&*handle.borrow(), CargoDefinition::UnloadPoint(_))) {
             let body = world.cargo.state_ref(self.actor_ref.as_ref().unwrap());
@@ -793,16 +805,13 @@ impl BlockConfigFragment {
             };
             return state.item.clone().map(ContentValue::Item);
         }
-        if self.panel == Some(Panel::Factory) {
+        if self.panel == Some(Panel::Factory) && self.selector.is_some() {
             let definition = world.payloads.definitions[&world.resolve_building_ref(units, self.actor_ref.as_ref().unwrap(), None).block.object_id()].borrow();
             let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &*definition
             else {
                 unreachable!()
             };
-            let PayloadState::Units(UnitState::Factory(state)) = crate::ui::dialogs::building_view::payload_state(world, units, self.actor_ref.as_ref().unwrap()) else {
-                unreachable!()
-            };
-            state.unit_type(factory).map(ContentValue::Unit)
+            self.factory_state(world, units).unit_type(factory).map(ContentValue::Unit)
         } else if matches!(
             self.panel,
             Some(
@@ -836,33 +845,19 @@ impl BlockConfigFragment {
         world: &World,
         context: &BuildingConfigContext<'_>,
     ) -> (Vec<ContentId>, Option<ContentId>, usize, f32) {
-        let building = world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None);
+        if let Some(group) = &self.factory_commands {
+            let state = self.factory_state(world, context.units);
+            let unit = context.units.resolve_unit_type(&group.unit);
+            return (
+                group.buttons.clone(),
+                state.command.or(unit.default_command),
+                group.columns,
+                40.0,
+            );
+        }
         match self.panel.unwrap() {
-            Panel::Factory => {
-                if !self.factory_has_units {
-                    return (Vec::new(), None, self.factory_columns, 40.0);
-                }
-                let definition = world.payloads.definitions[&building.block.object_id()].borrow();
-                let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &*definition
-                else {
-                    unreachable!()
-                };
-                let PayloadState::Units(UnitState::Factory(state)) = crate::ui::dialogs::building_view::payload_state(world, context.units, self.actor_ref.as_ref().unwrap())
-                else {
-                    unreachable!()
-                };
-                if !state.can_set_command(factory, context.units) {
-                    return (Vec::new(), None, self.factory_columns, 40.0);
-                }
-                let unit = context.units.resolve_unit_type(&state.unit_type(factory).unwrap());
-                (
-                    unit.commands.clone(),
-                    state.command.or(unit.default_command),
-                    self.factory_columns,
-                    40.0,
-                )
-            }
             Panel::Reconstructor => {
+                let building = world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None);
                 let definition = world.payloads.definitions[&building.block.object_id()].borrow();
                 let PayloadDefinition::Units(UnitDefinition::Reconstructor(definition)) = &*definition
                 else {
@@ -954,7 +949,7 @@ impl BlockConfigFragment {
             Panel::Dummy => (360.0 * scale, 188.0 * scale),
             Panel::Core => (96.0 * scale, 64.0 * scale),
             Panel::Reconstructor => (commands.len().min(5) as f32 * cell * scale, command_height),
-            Panel::Factory if !self.factory_has_units => (80.0 * scale, 40.0 * scale),
+            Panel::Factory if self.selector.is_none() => (80.0 * scale, 40.0 * scale),
             Panel::Logic | Panel::Canvas | Panel::Message | Panel::Light => {
                 (40.0 * scale, 40.0 * scale)
             }
@@ -964,8 +959,13 @@ impl BlockConfigFragment {
             ),
             _ => {
                 let selector = self.selector.as_mut().unwrap();
-                let width = selector.packed_width(scale);
-                selector.set_bounds(center - width / 2.0, anchor_y, scale, count);
+                let picker_width = selector.packed_width(scale);
+                selector.set_bounds(center - picker_width / 2.0, anchor_y, scale, count);
+                let width = if commands.is_empty() {
+                    picker_width
+                } else {
+                    picker_width.max(columns as f32 * cell * scale)
+                };
                 (
                     width,
                     selector.bounds().height
@@ -1021,6 +1021,10 @@ impl BlockConfigFragment {
         let origin = self.bounds.x + self.bounds.width / 2.0;
         [(point[0] - origin) / self.scale_x + origin, point[1]]
     }
+    // A factory command may occur on multiple distinct buttons in the same group.
+    fn command_hit(&self, index: usize, command: ContentId) -> Hit {
+        Hit::Command(command, (self.panel == Some(Panel::Factory)).then_some(index))
+    }
     fn command_cell(&self, index: usize, columns: usize, size: f32, count: usize) -> Bounds {
         let size = size * self.scale;
         Bounds::new(
@@ -1075,7 +1079,7 @@ impl BlockConfigFragment {
                     .find(|(index, _)| {
                         contains(self.command_cell(*index, columns, size, commands.len()))
                     })
-                    .map(|(_, command)| Hit::Command(*command))
+                    .map(|(index, command)| self.command_hit(index, *command))
             }
             Panel::Core => Team::base_teams()
                 .iter()
@@ -1197,16 +1201,15 @@ impl BlockConfigFragment {
                     else {
                         unreachable!()
                     };
-                    BuildingConfigValue::Integer(content.map_or(-1, |content| {
+                    // Keep the clicked state during the closing animation.
+                    self.display_holder = content.clone();
+                    let index = content.and_then(|content| {
                         let ContentValue::Unit(reference) = content else {
                             unreachable!("factory selector contains unit types");
                         };
-                        factory
-                            .plans
-                            .iter()
-                            .position(|plan| plan.unit == reference)
-                            .unwrap() as i32
-                    }))
+                        factory.plans.iter().position(|plan| plan.unit == reference)
+                    });
+                    BuildingConfigValue::Integer(index.map_or(-1, |index| index as i32))
                 } else {
                     content.map_or(BuildingConfigValue::Clear, BuildingConfigValue::Content)
                 };
@@ -1273,7 +1276,7 @@ impl BlockConfigFragment {
                                 self.hide_config();
                             }
                         }
-                        Some(Hit::Command(command)) => {
+                        Some(Hit::Command(command, _)) => {
                             self.configure(id, BuildingConfigValue::UnitCommand(command));
                             if self.panel == Some(Panel::Reconstructor) {
                                 self.hide_config();
@@ -1409,7 +1412,7 @@ impl BlockConfigFragment {
         if !self.is_shown() || self.scale_x == 0.0 {
             return None;
         }
-        if let Some(Hit::Command(command)) =
+        if let Some(Hit::Command(command, _)) =
             self.hit(self.actor_point(self.pointer), world, context)
         {
             return Some(
@@ -1479,30 +1482,27 @@ impl BlockConfigFragment {
                 .draw(list, bounds, self.scale, 1.0);
         };
         if let Some(selector) = &self.selector {
-            let items = self.contents(world, context);
-            if self.panel == Some(Panel::Factory) && !self.factory_has_units {
-                styles.drawables["black3"].draw(list, self.bounds, self.scale, 1.0);
-                list.color = rgba(0xbfbfbfff);
-                list.text(
-                    bundle.resolve("@none"),
-                    [origin, self.bounds.y + self.bounds.height / 2.0],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Default,
-                );
-            } else {
-                selector.draw(
-                    list,
-                    self.display_holder.as_ref(),
-                    &items,
-                    unlocks,
-                    context.planet,
-                    context.sun,
-                    bundle,
-                    styles,
-                );
-            }
+            selector.draw(
+                list,
+                self.display_holder.as_ref(),
+                &self.contents(world, context),
+                unlocks,
+                context.planet,
+                context.sun,
+                bundle,
+                styles,
+            );
+        } else if self.panel == Some(Panel::Factory) {
+            styles.drawables["black3"].draw(list, self.bounds, self.scale, 1.0);
+            list.color = rgba(0xbfbfbfff);
+            list.text(
+                bundle.resolve("@none"),
+                [origin, self.bounds.y + self.bounds.height / 2.0],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
         }
         if !self.campaign_actions.is_empty() {
             styles.drawables["black6"].draw(
@@ -1559,13 +1559,18 @@ impl BlockConfigFragment {
                             4.0 * self.scale,
                         );
                     }
+                    let checked_button = checked.and_then(|id| {
+                        commands.iter().rposition(|&command| command == id)
+                            .map(|index| self.command_hit(index, id))
+                    });
                     for (index, command) in commands.iter().enumerate() {
+                        let hit = self.command_hit(index, *command);
                         let bounds = self.command_cell(index, columns, cell, commands.len());
                         button(
                             list,
                             bounds,
-                            checked == Some(*command),
-                            Hit::Command(*command),
+                            checked_button == Some(hit),
+                            hit,
                             "clearNoneTogglei",
                         );
                         world.unit_commands[*command as usize]

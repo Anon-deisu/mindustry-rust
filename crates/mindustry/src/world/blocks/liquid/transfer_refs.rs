@@ -623,11 +623,13 @@ pub fn move_liquid_forward_ref(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let (dx, dy) = match building.rotation.rem_euclid(4) {
+    // Tile.nearby(int) only resolves the four cardinal rotations.
+    let (dx, dy) = match building.rotation {
         0 => (1, 0),
         1 => (0, 1),
         2 => (-1, 0),
-        _ => (0, -1),
+        3 => (0, -1),
+        _ => return Ok(0.0),
     };
     let Some(next) = world.tile(building.tile_x() + dx, building.tile_y() + dy) else {
         return Ok(0.0);

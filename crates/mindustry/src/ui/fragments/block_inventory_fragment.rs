@@ -7,15 +7,25 @@ use crate::ui::{
 };
 use crate::{
     EntityId, TilePosition,
+    arc::math::Interp,
     type_::ItemRef,
     core::{World, runtime_context::UnitFrameContext},
     entities::{UnitWorld, comp::Player, entity_pool::EntityHandle},
     game::GameState,
-    graphics::draw::{DrawList, FontKind, align},
+    graphics::draw::{DrawList, FontKind, RegionSource, align},
     input::InputHandler,
     world::TILE_SIZE,
 };
 use std::collections::HashSet;
+
+// Element.actions appends a sequence. Each sequence advances once per act,
+// in insertion order, and rebuild clears all of them on a target change.
+enum InventoryAction {
+    Open(f32),
+    Close { start: Option<f32>, elapsed: f32 },
+    Clear,
+    Hide,
+}
 
 pub struct BlockInventoryFragment {
     pub build: Option<EntityId>,
@@ -34,12 +44,9 @@ pub struct BlockInventoryFragment {
     held: bool,
     last_item: Option<ItemRef>,
     pressed: Option<ItemRef>,
-    pointer: [f32; 2],
     bounds: Bounds,
     scale: f32,
-    hiding: bool,
-    elapsed: f32,
-    animation_start: f32,
+    actions: Vec<InventoryAction>,
 }
 impl Default for BlockInventoryFragment {
     fn default() -> Self {
@@ -59,12 +66,9 @@ impl Default for BlockInventoryFragment {
             held: false,
             last_item: None,
             pressed: None,
-            pointer: [0.0, 0.0],
             bounds: Bounds::default(),
             scale: 1.0,
-            hiding: false,
-            elapsed: 0.0,
-            animation_start: 1.0,
+            actions: Vec::new(),
         }
     }
 }
@@ -90,9 +94,9 @@ impl BlockInventoryFragment {
         true
     }
     pub fn hide(&mut self) {
-        self.animation_start = self.scale_x;
-        self.hiding = true;
-        self.elapsed = 0.0;
+        if self.visible {
+            self.actions.push(InventoryAction::Close { start: None, elapsed: 0.0 });
+        }
         self.touchable = false;
         self.build = None;
         self.target_ref = None;
@@ -100,8 +104,14 @@ impl BlockInventoryFragment {
     pub fn force_hide(&mut self) {
         self.hide();
         self.visible = false;
+        self.actions.clear();
+        self.clear_cells();
+    }
+    // Table.clearChildren removes the item stacks and cancels their touch focus.
+    fn clear_cells(&mut self) {
         self.items.clear();
         self.container.clear();
+        self.pressed = None;
         self.holding = false;
         self.last_item = None;
     }
@@ -111,8 +121,7 @@ impl BlockInventoryFragment {
         self.shrink_hold_times = vec![0.0; world.items.len()];
         self.hold_time = 0.0;
         self.empty_time = 0.0;
-        self.items.clear();
-        self.container.clear();
+        self.clear_cells();
         if block.has_items {
             let inventory = build.items.as_ref().unwrap();
             for item in &world.items {
@@ -124,10 +133,13 @@ impl BlockInventoryFragment {
         }
         self.visible = true;
         self.touchable = true;
-        self.hiding = false;
-        self.elapsed = 0.0;
-        self.scale_x = if actions { 0.0 } else { 1.0 };
-        self.animation_start = self.scale_x;
+        self.actions.clear();
+        if actions {
+            self.scale_x = 0.0;
+            self.actions.push(InventoryAction::Open(0.0));
+        } else {
+            self.scale_x = 1.0;
+        }
     }
     fn can_pick(
         &self,
@@ -194,14 +206,18 @@ impl BlockInventoryFragment {
             self.held = true;
         }
     }
-    fn update_position(
+    /// Pack and position the table with this frame's final camera, after refresh_items.
+    pub fn layout(
         &mut self,
         world: &World,
         units: &UnitWorld,
         scale: f32,
-        margins: [f32; 2],
-        world_to_screen: &impl Fn(f32, f32) -> [f32; 2],
+        atlas: &impl RegionSource,
+        world_to_screen: impl Fn(f32, f32) -> [f32; 2],
     ) {
+        if !self.touchable {
+            return;
+        }
         let build = world.resolve_building_ref(units, self.target_ref.as_ref().unwrap(), None);
         let block = world.resolve_block(&build.block);
         let position = world_to_screen(
@@ -209,61 +225,55 @@ impl BlockInventoryFragment {
             build.y + block.size as f32 * TILE_SIZE / 2.0,
         );
         self.scale = scale;
-        let (width, height) = if self.items.is_empty() {
-            (0.0, 0.0)
-        } else {
-            (
-                (self.items.len().min(3) as f32 * 48.0 + 8.0) * scale,
-                (self.items.len().div_ceil(3) as f32 * 48.0 + 8.0) * scale,
-            )
-        };
+        // Even after the last cell expires, pack() applies the nine-patch minimum
+        // before hide() starts shrinking the table at its final anchor.
+        let background = atlas.region("inventory");
+        let width = (self.items.len().min(3) as f32 * 48.0 + 8.0).max(background.width) * scale;
+        let height = (self.items.len().div_ceil(3) as f32 * 48.0 + 8.0).max(background.height) * scale;
         self.bounds = Bounds::new(
-            position[0] - margins[0],
-            position[1]
-                - margins[1]
-                - if block.diagonal_config_inventory {
-                    0.0
-                } else {
-                    height
-                },
+            position[0],
+            position[1] - if block.diagonal_config_inventory { 0.0 } else { height },
             width,
             height,
         );
-    }
-    /// Reproject the live table after the renderer has finalized this frame's camera.
-    /// This is layout only: timers and withdrawal run once in update_interaction.
-    pub fn layout(
-        &mut self,
-        world: &World,
-        units: &UnitWorld,
-        scale: f32,
-        margins: [f32; 2],
-        world_to_screen: impl Fn(f32, f32) -> [f32; 2],
-    ) {
-        if self.visible && !self.hiding {
-            self.update_position(world, units, scale, margins, &world_to_screen);
+        if self.items.is_empty() {
+            self.hide();
         }
     }
-    pub fn update(
-        &mut self,
-        delta_ticks: f32,
-        frame: &mut UnitFrameContext<'_, '_>,
-        player_handle: &EntityHandle,
-        handler: &mut InputHandler,
-        world: &mut World,
-        units: &mut UnitWorld,
-        accessible: bool,
-        can_withdraw: bool,
-        scale: f32,
-        margins: [f32; 2],
-        world_to_screen: impl Fn(f32, f32) -> [f32; 2],
-    ) {
-        self.update_interaction(
-            delta_ticks / 60.0, delta_ticks, frame, player_handle, handler, world, units,
-            accessible, can_withdraw,
-        );
-        self.refresh_items(world, units, delta_ticks);
-        self.layout(world, units, scale, margins, world_to_screen);
+    // ScaleToAction.begin reads the scale after earlier actions in the same frame.
+    fn act(&mut self, delta: f32) -> bool {
+        let mut clear = false;
+        self.actions.retain_mut(|action| {
+            match action {
+                InventoryAction::Open(elapsed) => {
+                    *elapsed += delta;
+                    self.scale_x = Interp::POW3_OUT.apply((*elapsed / 0.07).min(1.0));
+                    return *elapsed < 0.07;
+                }
+                InventoryAction::Close { start, elapsed } => {
+                    let from = *start.get_or_insert(self.scale_x);
+                    *elapsed += delta;
+                    self.scale_x = Interp::POW3_OUT.apply_range(from, 0.0, (*elapsed / 0.06).min(1.0));
+                    if *elapsed >= 0.06 {
+                        *action = InventoryAction::Clear;
+                    }
+                }
+                InventoryAction::Clear => {
+                    clear = true;
+                    *action = InventoryAction::Hide;
+                }
+                InventoryAction::Hide => {
+                    self.visible = false;
+                    return false;
+                }
+            }
+            true
+        });
+        if clear {
+            self.clear_cells();
+        }
+        // The clear action also removes the table's update callback.
+        self.visible && !clear
     }
     /// Arc advances scale actions in seconds, while BlockInventoryFragment's
     /// hold and shrink timers use the game's Time.delta.
@@ -279,21 +289,7 @@ impl BlockInventoryFragment {
         accessible: bool,
         can_withdraw: bool,
     ) {
-        if !self.visible {
-            return;
-        }
-        self.elapsed += delta_seconds;
-        let duration = if self.hiding { 0.06 } else { 0.07 };
-        let progress = (self.elapsed / duration).clamp(0.0, 1.0);
-        let interpolation = 1.0 - (1.0 - progress).powi(3);
-        let target = if self.hiding { 0.0 } else { 1.0 };
-        self.scale_x = self.animation_start + (target - self.animation_start) * interpolation;
-        if self.hiding {
-            if progress >= 1.0 {
-                self.visible = false;
-                self.items.clear();
-                self.container.clear();
-            }
+        if !self.visible || !self.act(delta_seconds) {
             return;
         }
         let invalid = self
@@ -321,7 +317,7 @@ impl BlockInventoryFragment {
     }
     /// Check membership after the host has dispatched the held withdrawal.
     pub fn refresh_items(&mut self, world: &World, units: &UnitWorld, delta_ticks: f32) {
-        if !self.visible || self.hiding {
+        if !self.touchable {
             return;
         }
         let build = world.resolve_building_ref(units, self.target_ref.as_ref().unwrap(), None);
@@ -347,11 +343,6 @@ impl BlockInventoryFragment {
                 self.rebuild(world, units, false);
             }
         }
-        if self.items.is_empty() {
-            self.bounds.width = 0.0;
-            self.bounds.height = 0.0;
-            self.hide();
-        }
     }
     fn cell(&self, index: usize) -> Bounds {
         // Arc Table.layout rounds the child in table coordinates, before
@@ -360,9 +351,6 @@ impl BlockInventoryFragment {
         let left = ((8.0 + (index % 3) as f32 * 48.0) * self.scale).round();
         let top = ((8.0 + (index / 3) as f32 * 48.0) * self.scale).round();
         Bounds::new(self.bounds.x + left, self.bounds.y + self.bounds.height - top - size, size, size)
-    }
-    fn hit(&self) -> Option<ItemRef> {
-        self.hit_at(self.pointer)
     }
     fn hit_at(&self, point: [f32; 2]) -> Option<ItemRef> {
         let point = self.actor_point(point);
@@ -391,6 +379,7 @@ impl BlockInventoryFragment {
     pub fn input(
         &mut self,
         event: UiInput,
+        pointer: [f32; 2],
         frame: &mut UnitFrameContext<'_, '_>,
         player_handle: &EntityHandle,
         handler: &mut InputHandler,
@@ -402,10 +391,9 @@ impl BlockInventoryFragment {
             return false;
         }
         match event {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::PointerDown => {
                 self.held = false;
-                self.pressed = self.hit();
+                self.pressed = self.hit_at(pointer);
                 if let Some(item) = self.pressed.clone() {
                     if self.valid_click(&item, world, units, frame.players.resolve_handle(player_handle), frame.state) {
                         self.last_item = Some(item.clone());
@@ -415,7 +403,7 @@ impl BlockInventoryFragment {
             }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
-                if pressed == self.hit() {
+                if pressed == self.hit_at(pointer) {
                     if let Some(item) = pressed {
                         if self.valid_click(&item, world, units, frame.players.resolve_handle(player_handle), frame.state) && !self.held {
                             self.last_item = Some(item.clone());
@@ -441,7 +429,7 @@ impl BlockInventoryFragment {
             }
             _ => {}
         }
-        self.has_mouse(self.pointer)
+        self.has_mouse(pointer)
     }
     pub fn draw(&self, list: &mut DrawList, world: &World, units: &UnitWorld, bundle: &Bundle) {
         if !self.visible {

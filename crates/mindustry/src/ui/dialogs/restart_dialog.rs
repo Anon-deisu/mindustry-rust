@@ -64,6 +64,10 @@ pub struct RestartDialog {
 impl RestartDialog {
     pub const SHOULD_PAUSE: bool = false;
 
+    pub fn shows_menu_button(&self) -> bool {
+        self.shown && self.sector.is_none()
+    }
+
     /// Called by the real UI time queue after Logic.gameOver's 180-tick delay.
     pub fn show(
         &mut self,

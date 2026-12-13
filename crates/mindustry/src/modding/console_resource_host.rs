@@ -46,7 +46,12 @@ fn text(value: &Option<String>) -> HostValue {
 // atlas identity and native texture allocation even if a later load replaces the icon.
 #[derive(Clone, Debug)]
 pub enum ResourcePart {
+    TeamColor(crate::TeamId),
+    TeamPalette(crate::TeamId, usize),
     ItemColor(ContentRef),
+    BlockMapColor(ContentRef),
+    BlockOutlineColor(ContentRef),
+    BlockLightColor(ContentRef),
     LiquidColor(ContentRef),
     GasColor(ContentRef),
     LightColor(ContentRef),
@@ -59,7 +64,12 @@ impl ResourcePart {
 
     pub(super) fn identity_key(&self) -> String {
         match self {
+            Self::TeamColor(id) => format!("teamColor:{id}"),
+            Self::TeamPalette(id, index) => format!("teamPalette:{id}:{index}"),
             Self::ItemColor(r) | Self::LiquidColor(r) => format!("color:{}", r.object_id()),
+            Self::BlockMapColor(r) => format!("blockMapColor:{}", r.object_id()),
+            Self::BlockOutlineColor(r) => format!("blockOutlineColor:{}", r.object_id()),
+            Self::BlockLightColor(r) => format!("blockLightColor:{}", r.object_id()),
             Self::GasColor(r) => format!("gasColor:{}", r.object_id()),
             Self::LightColor(r) => format!("lightColor:{}", r.object_id()),
             Self::BarColor(r) => format!("barColor:{}", r.object_id()),
@@ -93,7 +103,12 @@ impl ResourcePart {
     fn color(&self, runtime: &CanonicalRuntime<'_>) -> Color {
         let world = &runtime.logic.world;
         match self {
+            Self::TeamColor(id) => crate::game::Team::get(i32::from(*id)).color,
+            Self::TeamPalette(id, index) => crate::game::Team::get(i32::from(*id)).palette[*index],
             Self::ItemColor(r) => world.items.resolve(r).color,
+            Self::BlockMapColor(r) => world.resolve_block(r).map_color,
+            Self::BlockOutlineColor(r) => world.resolve_block(r).outline_color,
+            Self::BlockLightColor(r) => world.resolve_block(r).light_color,
             Self::LiquidColor(r) => world.liquids.resolve(r).color,
             Self::GasColor(r) => world.liquids.resolve(r).gas_color,
             Self::LightColor(r) => world.liquids.resolve(r).light_color,
@@ -181,6 +196,7 @@ impl CanonicalRuntime<'_> {
                 icon.as_ref().map_or(HostValue::Null, |region| ResourcePart::Icon(region.clone()).wrap())
             }
             _ => match value {
+                ContentValue::Block(r) => return self.block_field(r, name),
                 ContentValue::Item(r) => {
                     let item = self.logic.world.items.resolve(r);
                     match name {
@@ -261,6 +277,7 @@ impl CanonicalRuntime<'_> {
             ("isVanilla", [], _) => Bool(content.is_vanilla()),
             ("isModded", [], _) => Bool(content.is_modded()),
             ("isPatchContent", [], _) => Bool(content.is_patch_content()),
+            (_, _, ContentValue::Block(r)) => return self.block_call(r, name, args),
             (_, [], ContentValue::Liquid(r)) => {
                 let liquid = self.logic.world.liquids.resolve(r);
                 match name {
