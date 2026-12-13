@@ -1,48 +1,15 @@
 // Source: core/src/mindustry/world/Tile.java
-use super::{Block, BuildingRef, TILE_SIZE};
-use std::{rc::Rc, sync::atomic::{AtomicU64, Ordering}, hash::{Hash, Hasher}};
+use super::{Block, TILE_SIZE};
+use crate::{ContentId, EntityId, TilePosition};
 
-static NEXT_TILE_OBJECT: AtomicU64 = AtomicU64::new(0);
-
-#[derive(Debug)]
-struct TileIdentity { object_id: u64, x: std::cell::Cell<i16>, y: std::cell::Cell<i16> }
-
-/// Strong reference to the same original Tile, independent of the current grid.
-#[derive(Clone, Debug)]
-pub struct TileRef(Rc<TileIdentity>);
-impl TileRef {
-    fn new(x: i16, y: i16) -> Self { Self(Rc::new(TileIdentity { object_id: NEXT_TILE_OBJECT.fetch_add(1, Ordering::Relaxed), x: std::cell::Cell::new(x), y: std::cell::Cell::new(y) })) }
-    pub fn object_id(&self) -> u64 { self.0.object_id }
-    pub fn pos(&self) -> TilePosition { (self.x() << 16) | self.y() as u16 as i32 }
-    pub fn x(&self) -> i32 { self.0.x.get() as i32 }
-    pub fn y(&self) -> i32 { self.0.y.get() as i32 }
-    pub fn ptr_eq(&self, other: &Self) -> bool { Rc::ptr_eq(&self.0, &other.0) }
-    pub fn reference_count(&self) -> usize { Rc::strong_count(&self.0) }
-}
-impl PartialEq for TileRef { fn eq(&self, other: &Self) -> bool { self.ptr_eq(other) } }
-impl Eq for TileRef {}
-impl Hash for TileRef { fn hash<H: Hasher>(&self, state: &mut H) { self.object_id().hash(state); } }
-use crate::{ctype::ContentRef, EntityId, TilePosition};
-
-/// The actual Tile/EditorTile runtime class, independent of current game rules.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TileKind {
-    #[default]
-    Normal,
-    Editor,
-}
-
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tile {
-    reference: TileRef,
-    pub kind: TileKind,
-    pub changing: bool,
     pub x: i16,
     pub y: i16,
-    pub block: ContentRef,
-    pub floor: ContentRef,
-    pub overlay: ContentRef,
-    pub build: Option<BuildingRef>,
+    pub block: ContentId,
+    pub floor: ContentId,
+    pub overlay: ContentId,
+    pub build: Option<EntityId>,
     pub data: i8,
     pub floor_data: i8,
     pub overlay_data: i8,
@@ -53,13 +20,13 @@ impl crate::core::World {
     /// Flammability includes the shared inventory of the center building.
     pub fn tile_flammability(&self, position: TilePosition) -> f32 {
         let tile = self.tile_at(position).unwrap();
-        let block = self.resolve_block(&tile.block);
+        let block = self.block(tile.block);
         if block.is_air() {
-            return self.floor(&tile.floor).unwrap()
-                .liquid_drop.as_ref()
-                .map_or(0.0, |liquid| self.liquids.resolve(liquid).flammability);
+            return self.floors[&tile.floor]
+                .liquid_drop
+                .map_or(0.0, |liquid| self.liquids[liquid as usize].flammability);
         }
-        let Some(building) = tile.build_id().and_then(|id| self.buildings.get(&id)) else {
+        let Some(building) = tile.build.and_then(|id| self.buildings.get(&id)) else {
             return 0.0;
         };
         let mut result = 0.0;
@@ -68,14 +35,14 @@ impl crate::core::World {
                 .items
                 .as_ref()
                 .unwrap()
-                .sum(&self.items, |item, amount| self.items.resolve(&item).flammability * amount as f32)
+                .sum(|item, amount| self.items[item as usize].flammability * amount as f32)
                 / block.item_capacity.max(1) as f32
                 * (block.item_capacity as f32 / 2.4).clamp(1.0, 3.0);
         }
         if block.has_liquids {
             result +=
-                building.liquids.as_ref().unwrap().sum(&self.liquids, |liquid, amount| {
-                    self.liquids.resolve(&liquid).flammability * amount / 1.6
+                building.liquids.as_ref().unwrap().sum(|liquid, amount| {
+                    self.liquids[liquid as usize].flammability * amount / 1.6
                 }) / block.liquid_capacity.max(1.0)
                     * (block.liquid_capacity / 30.0).clamp(1.0, 2.0);
         }
@@ -83,38 +50,17 @@ impl crate::core::World {
     }
 }
 impl Tile {
-    /// MapEditor.resize moves this same Tile; every existing TileRef observes its coordinates.
-    pub(crate) fn set_coordinates(&mut self, x: i32, y: i32) {
-        self.x = x as i16;
-        self.y = y as i16;
-        self.reference.0.x.set(self.x);
-        self.reference.0.y.set(self.y);
-    }
-    pub fn object_ref(&self) -> TileRef { self.reference.clone() }
-    pub fn object_id(&self) -> u64 { self.reference.object_id() }
-    pub fn reference_count(&self) -> usize { self.reference.reference_count() }
-    pub fn build_id(&self) -> Option<EntityId> { self.build.as_ref().map(BuildingRef::current_id) }
-
-    /// DataPatcher's original Tile.updateBlockReference: only the Tile's block
-    /// reference changes. This is not placement and does not reinitialize build.
-    pub(crate) fn update_block_reference(&mut self, block: ContentRef) {
-        self.block = block;
-    }
-
-    pub fn new(x: i32, y: i32, air: ContentRef) -> Self {
-        Self::with_blocks(x, y, air.clone(), air.clone(), air)
+    pub fn new(x: i32, y: i32) -> Self {
+        Self::with_blocks(x, y, 0, 0, 0)
     }
     pub fn with_blocks(
         x: i32,
         y: i32,
-        floor: ContentRef,
-        overlay: ContentRef,
-        block: ContentRef,
+        floor: ContentId,
+        overlay: ContentId,
+        block: ContentId,
     ) -> Self {
         Self {
-            reference: TileRef::new(x as i16, y as i16),
-            kind: TileKind::Normal,
-            changing: false,
             x: x as i16,
             y: y as i16,
             block,
@@ -126,21 +72,6 @@ impl Tile {
             overlay_data: 0,
             extra_data: 0,
         }
-    }
-    pub fn with_editor_blocks(
-        x: i32,
-        y: i32,
-        floor: ContentRef,
-        overlay: ContentRef,
-        block: ContentRef,
-    ) -> Self {
-        Self {
-            kind: TileKind::Editor,
-            ..Self::with_blocks(x, y, floor, overlay, block)
-        }
-    }
-    pub fn is_editor_tile(&self) -> bool {
-        self.kind == TileKind::Editor
     }
     pub fn pos(&self) -> TilePosition {
         ((self.x as i32) << 16) | (self.y as u16 as i32)
@@ -207,7 +138,7 @@ impl Tile {
         self.relative_to(other.x as i32, other.y as i32) != -1
     }
     pub fn passable(&self, block: &Block, floor: &Block) -> bool {
-        !((floor.solid && (block.is_air() || block.solidifes))
+        !((floor.solid && (self.block == 0 || block.solidifes))
             || (block.solid && !block.destructible && !block.update))
     }
     pub fn solid(&self, block: &Block, floor: &Block, building_solid: bool) -> bool {
@@ -224,7 +155,7 @@ impl Tile {
         }
     }
     pub fn leg_solid(&self, block: &Block, floor: &Block) -> bool {
-        self.static_darkness(block) >= 2 || (floor.solid && block.is_air())
+        self.static_darkness(block) >= 2 || (floor.solid && self.block == 0)
     }
     pub fn get_packed_data(&self) -> i64 {
         (self.extra_data as u32 as i64)

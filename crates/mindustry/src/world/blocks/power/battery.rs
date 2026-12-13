@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/blocks/power/Battery.java
 use crate::{
-    arc::{graphics::Color, math::Mathf},
+    arc::graphics::Color,
     world::{
         Block, Building,
         draw::{DrawDefault, DrawPower, Drawer},
@@ -52,21 +52,20 @@ impl Battery {
     ) {
         for (other, other_block) in previous {
             if let (Some(power), Some(cons)) = (other.power, other_block.cons_power) {
-                if cons.power().buffered {
-                    let amount = cons.power().capacity * power.status;
+                if cons.buffered {
+                    let amount = cons.capacity * power.status;
                     let status = &mut build.power.as_mut().unwrap().status;
-                    *status = Mathf::clamp(
-                        *status + amount / block.cons_power.as_ref().unwrap().power().capacity,
-                    );
+                    *status = (*status + amount / block.cons_power.as_ref().unwrap().capacity)
+                        .clamp(0.0, 1.0);
                 }
             }
         }
     }
     pub fn status(build: &Building) -> BlockStatus {
         let status = build.power.as_ref().unwrap().status;
-        if Mathf::equal_tolerance(status, 0.0, 0.001) {
+        if status.abs() <= 0.001 {
             BlockStatus::NoInput
-        } else if Mathf::equal_tolerance(status, 1.0, 0.001) {
+        } else if (status - 1.0).abs() <= 0.001 {
             BlockStatus::Active
         } else {
             BlockStatus::NoOutput

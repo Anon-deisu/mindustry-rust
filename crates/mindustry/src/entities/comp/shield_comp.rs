@@ -101,11 +101,7 @@ impl ShieldComp {
         if had_shields {
             self.shield_alpha = 1.0;
         }
-        let shield_damage = if self.shield.is_nan() || amount.is_nan() {
-            f32::NAN
-        } else {
-            self.shield.max(0.0).min(amount)
-        };
+        let shield_damage = if self.shield.is_nan() || amount.is_nan() { f32::NAN } else { self.shield.max(0.0).min(amount) };
         self.shield -= shield_damage;
         health.hit_time = 1.0;
         amount -= shield_damage;
@@ -116,7 +112,7 @@ impl ShieldComp {
         if amount > 0.0 && killable {
             health.health -= amount;
             if health.health <= 0.0 && !health.dead {
-                result.health_event = HealthEvent::Killed;
+                result.health_event = health.kill();
             }
             result.shield_broken = had_shields && self.shield <= 0.0001;
         }

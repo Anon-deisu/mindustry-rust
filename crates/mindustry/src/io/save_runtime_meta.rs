@@ -2,19 +2,19 @@
 // Source: core/src/mindustry/io/SaveReadState.java
 use super::{
     data::{Reads, Writes},
-    json_io::JsonReadContext,
     json_reader,
     save_file_reader::{read_string_map, write_string_map},
 };
 use crate::{
+    ContentId,
     arc::math::Vec2,
     content::{ContentRegistry, Planets},
-    ctype::{ContentRef, ContentType},
+    ctype::ContentType,
     entities::{UnitWorld, comp::Player},
     game::{GameState, GameStats, Rules, Waves, team::DERELICT},
     maps::Map,
     type_::{MapLocales, SectorId},
-    world::{BlockStore, meta::env},
+    world::meta::env,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -23,8 +23,8 @@ use std::{
 };
 
 pub struct MetaWriteControl<'a> {
-    pub controlled_type: Option<ContentRef>,
-    pub control_groups: &'a [Option<Vec<i32>>],
+    pub controlled_type: Option<ContentId>,
+    pub control_groups: &'a [Vec<i32>],
 }
 pub struct MetaWriteContext<'a> {
     pub now_ms: i64,
@@ -43,31 +43,24 @@ pub struct MetaWriteContext<'a> {
 
 /// Required application-side mutations which precede SaveVersion.writeMeta.
 pub trait MetaWriteHooks {
-    /// Reads Control.saves after synchronous save-write listeners have completed.
-    fn save_playtime(&self) -> i64;
     /// SectorInfo.prepare, saveInfo, and the generator's beforeSaveWrite run here.
-    fn prepare_campaign(
-        &mut self,
-        logic: &mut crate::core::Logic,
-        registry: &ContentRegistry,
-    ) -> io::Result<()>;
+    fn prepare_campaign(&mut self, state: &mut GameState) -> io::Result<()>;
     /// Every TechTree node persists finished requirements before metadata is serialized.
-    fn flush_tech_nodes(
-        &mut self,
-        logic: &mut crate::core::Logic,
-        registry: &ContentRegistry,
-    ) -> io::Result<()>;
+    fn flush_tech_nodes(&mut self) -> io::Result<()>;
 }
 
 pub fn write_metadata<W: Write>(
     output: &mut Writes<W>,
     state: &mut GameState,
     registry: &ContentRegistry,
-    blocks: &BlockStore,
     context: &MetaWriteContext<'_>,
-    building_position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition,
+    hooks: &mut impl MetaWriteHooks,
 ) -> io::Result<BTreeMap<String, String>> {
-    let tags = build_metadata(state, registry, blocks, context, building_position)?;
+    if state.is_campaign() {
+        hooks.prepare_campaign(state)?;
+    }
+    hooks.flush_tech_nodes()?;
+    let tags = build_metadata(state, registry, context)?;
     write_string_map(output, &tags)?;
     Ok(tags)
 }
@@ -76,9 +69,7 @@ pub fn write_metadata<W: Write>(
 pub fn build_metadata(
     state: &GameState,
     registry: &ContentRegistry,
-    blocks: &BlockStore,
     context: &MetaWriteContext<'_>,
-    building_position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition,
 ) -> io::Result<BTreeMap<String, String>> {
     let mut result = context.extra_tags.cloned().unwrap_or_default();
     let position = context
@@ -87,10 +78,12 @@ pub fn build_metadata(
     let controlled = if context.headless {
         None
     } else {
-        context.control.as_ref().unwrap().controlled_type.as_ref()
+        context.control.as_ref().unwrap().controlled_type
     };
     let controlled = match controlled {
-        Some(reference) => reference.declared_name(),
+        Some(id) => registry
+            .name(ContentType::Unit, id)
+            .ok_or_else(|| invalid(format!("Controlled unit type {id} is not registered")))?,
         None => "null",
     };
     let groups = if context.headless {
@@ -119,18 +112,13 @@ pub fn build_metadata(
         ("wavetime", state.wavetime.to_string()),
         (
             "stats",
-            serde_json::to_string(&state.stats.to_json(registry, blocks).map_err(invalid)?)
+            serde_json::to_string(&state.stats.to_json(registry).map_err(invalid)?)
                 .map_err(invalid)?,
         ),
         (
             "rules",
-            // MapIO.writeMap supplies the editor tags and rewrites rules from
-            // the live state. Both the catalog and this tag must keep presets.
-            if !context.headless && context.extra_tags.is_some() {
-                state.rules.borrow().map_rules_tag(registry, blocks, building_position)
-            } else {
-                super::json_io::write(&*state.rules.borrow(), registry, blocks, building_position)
-            }.map_err(invalid)?,
+            serde_json::to_string(&state.rules.to_json(registry).map_err(invalid)?)
+                .map_err(invalid)?,
         ),
         (
             "sectorPreset",
@@ -156,7 +144,7 @@ pub fn build_metadata(
             "nocores",
             state
                 .teams
-                .cores(state.rules.borrow().default_team)
+                .cores(state.rules.default_team)
                 .is_empty()
                 .to_string(),
         ),
@@ -164,7 +152,7 @@ pub fn build_metadata(
             "playerteam",
             context
                 .player
-                .map_or(state.rules.borrow().default_team, |player| player.team)
+                .map_or(state.rules.default_team, |player| player.team)
                 .to_string(),
         ),
         ("hasExternalAssets", context.has_external_assets.to_string()),
@@ -176,9 +164,10 @@ pub fn build_metadata(
 
 pub struct MetaReadClient<'a> {
     pub player: &'a mut Player,
+    pub units: &'a mut UnitWorld,
     pub camera_position: &'a mut Vec2,
-    pub controlled_type: &'a mut Option<ContentRef>,
-    pub control_groups: &'a mut Vec<Option<Vec<i32>>>,
+    pub controlled_type: &'a mut Option<ContentId>,
+    pub control_groups: &'a mut Vec<Vec<i32>>,
     pub network_client: bool,
 }
 pub struct MetaReadContext<'a> {
@@ -198,23 +187,21 @@ impl PendingRules {
         registry: &ContentRegistry,
         waves: &mut Waves,
         context_sector: Option<SectorId>,
-        mut apply_planet_rules: impl FnMut(SectorId, &mut Rules, &ContentRegistry, &JsonReadContext<'_>) -> io::Result<()>,
-        read: &crate::io::json_io::JsonReadContext<'_>,
+        mut apply_planet_rules: impl FnMut(SectorId, &mut Rules) -> io::Result<()>,
     ) -> io::Result<()> {
         let Some(text) = &self.rule_string else {
             return Ok(());
         };
-        let rules = super::save_io::read_rules(text, registry, read).map_err(invalid)?;
-        state.rules = crate::game::RulesRef::new(rules);
-        if state.rules.borrow().spawns.is_empty() {
-            state.rules.borrow_mut().spawns = waves.get(registry).map_err(invalid)?;
+        state.rules = super::json_io::read(text, registry).map_err(invalid)?;
+        if state.rules.spawns.is_empty() {
+            state.rules.spawns = waves.get(registry).map_err(invalid)?.to_vec();
         }
         if let Some(sector) = context_sector {
-            state.rules.borrow_mut().sector = Some(sector);
-            apply_planet_rules(sector, &mut state.rules.borrow_mut(), registry, read)?;
+            state.rules.sector = Some(sector);
+            apply_planet_rules(sector, &mut state.rules)?;
         }
-        if state.rules.borrow().planet == Planets::SERPULO && state.rules.borrow().has_env(env::SCORCHING) {
-            state.rules.borrow_mut().planet = Planets::EREKIR;
+        if state.rules.planet == Planets::SERPULO && state.rules.has_env(env::SCORCHING) {
+            state.rules.planet = Planets::EREKIR;
         }
         Ok(())
     }
@@ -228,9 +215,7 @@ pub fn read_metadata<R: Read>(
     context: &MetaReadContext<'_>,
     client: Option<MetaReadClient<'_>>,
     waves: &mut Waves,
-    apply_planet_rules: impl FnMut(SectorId, &mut Rules, &ContentRegistry, &JsonReadContext<'_>) -> io::Result<()>,
-    world: &mut crate::core::World, units: &mut UnitWorld,
-    textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
+    apply_planet_rules: impl FnMut(SectorId, &mut Rules) -> io::Result<()>,
 ) -> io::Result<(BTreeMap<String, String>, PendingRules)> {
     let tags = read_string_map(input)?;
     let pending = apply_metadata(
@@ -241,25 +226,20 @@ pub fn read_metadata<R: Read>(
         client,
         waves,
         apply_planet_rules,
-        world, units, textures,
     )?;
     Ok((tags, pending))
 }
-
-fn apply_metadata(
+pub fn apply_metadata(
     tags: &BTreeMap<String, String>,
     state: &mut GameState,
     registry: &ContentRegistry,
     context: &MetaReadContext<'_>,
     client: Option<MetaReadClient<'_>>,
     waves: &mut Waves,
-    apply_planet_rules: impl FnMut(SectorId, &mut Rules, &ContentRegistry, &JsonReadContext<'_>) -> io::Result<()>,
-    world: &mut crate::core::World, units: &mut UnitWorld,
-    textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
+    apply_planet_rules: impl FnMut(SectorId, &mut Rules) -> io::Result<()>,
 ) -> io::Result<PendingRules> {
-    let wave_spacing = state.rules.borrow().wave_spacing;
     state.wave = integer(tags, "wave", 0);
-    state.wavetime = float(tags, "wavetime", wave_spacing);
+    state.wavetime = float(tags, "wavetime", state.rules.wave_spacing);
     // The source reads a float even though GameState.tick is a double.
     state.tick = f64::from(float(tags, "tick", 0.0));
     state.stats = GameStats::from_json(
@@ -267,8 +247,10 @@ fn apply_metadata(
         registry,
     )
     .map_err(invalid)?;
-    state.map_locales = MapLocales::read_json(tags.get("locales").map_or("{}", String::as_str))
-        .map_err(invalid)?;
+    state.map_locales = serde_json::from_value::<MapLocales>(parse_json(
+        tags.get("locales").map_or("{}", String::as_str),
+    )?)
+    .map_err(invalid)?;
     let pending = PendingRules {
         rule_string: Some(tags.get("rules").cloned().unwrap_or_else(|| "{}".into())),
     };
@@ -279,10 +261,7 @@ fn apply_metadata(
             waves,
             context.context_sector,
             apply_planet_rules,
-            &crate::io::json_io::JsonReadContext { building: &|position| world.current_build_ref(position), marker_textures: textures, unit_internal: &|reference| units.resolve_unit_type(reference).internal },
         )?;
-        units.rules = state.rules.clone();
-        world.processors.rules = state.rules.clone();
     }
     if let Some(client) = client {
         // Vec2.tryFromString resets to zero on malformed or missing input in the fixed Arc source.
@@ -296,12 +275,12 @@ fn apply_metadata(
         *client.controlled_type = registry.id(
             ContentType::Unit,
             tags.get("controlledType").map_or("<none>", String::as_str),
-        ).map(|id| registry.unit_reference(id));
-        let team = integer(tags, "playerteam", i32::from(state.rules.borrow().default_team)) as u8;
+        );
+        let team = integer(tags, "playerteam", i32::from(state.rules.default_team)) as u8;
         if !client.network_client && team != DERELICT {
-            client.player.set_team(team, world, units);
+            client.player.set_team(team, client.units);
         }
-        let groups: Option<Vec<Option<Vec<i32>>>> = serde_json::from_value(parse_json(
+        let groups: Option<Vec<Vec<i32>>> = serde_json::from_value(parse_json(
             tags.get("controlGroups").map_or("null", String::as_str),
         )?)
         .map_err(invalid)?;

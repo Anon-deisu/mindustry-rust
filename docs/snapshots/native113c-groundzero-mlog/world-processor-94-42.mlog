@@ -1,4 +1,0 @@
-getflag wave "spawnWave"
-jump 0 equal wave false
-setflag "spawnWave" false
-spawnwave natural 10 true

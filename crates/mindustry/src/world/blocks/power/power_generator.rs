@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/blocks/power/PowerGenerator.java
 use crate::{
-    ctype::ContentRef,
+    ContentId,
     world::{Block, draw::Drawer, meta::BlockFlag},
 };
 use std::io::{self, Read, Write};
@@ -16,7 +16,7 @@ pub struct PowerGenerator {
     pub explosion_puddles: i32,
     pub explosion_puddle_range: f32,
     pub explosion_puddle_amount: f32,
-    pub explosion_puddle_liquid: Option<ContentRef>,
+    pub explosion_puddle_liquid: Option<ContentId>,
     pub explosion_min_warmup: f32,
     pub explosion_shake: f32,
     pub explosion_shake_duration: f32,

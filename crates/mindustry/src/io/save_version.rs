@@ -5,10 +5,7 @@ use super::{
     type_io,
 };
 use crate::{
-    ContentId, TilePosition,
-    content::{ContentRegistry, TechNodeRef},
-    ctype::{ContentKey, ContentType},
-    game::BlockPlan,
+    ContentId, content::ContentRegistry, ctype::ContentType, game::BlockPlan, world::Tiles,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -18,18 +15,29 @@ use std::{
 #[derive(Clone, Debug)]
 pub struct ContentHeader {
     pub entries: Vec<(ContentType, Vec<String>)>,
-    pub mapped: Option<BTreeMap<ContentType, Vec<Option<ContentId>>>>,
 }
 impl ContentHeader {
-    pub fn install_mapper(&mut self, registry: &ContentRegistry) {
-        self.mapped = Some(self.resolve(registry));
-    }
-    pub fn map_object<N>(
-        &self,
-        registry: &ContentRegistry,
-        object: &mut type_io::Object<ContentId, TilePosition, N>,
-    ) {
-        type_io::map_wire_content(object, &|kind, id| self.map_id(registry, kind, id));
+    pub fn map_object(&self, registry: &ContentRegistry, object: &mut type_io::Object) {
+        use type_io::Object;
+        match object {
+            Object::Content(kind, id) | Object::TechNode(kind, id) => {
+                match self.map_id(registry, *kind, *id) {
+                    Some(mapped) => *id = mapped,
+                    None => *object = Object::Null,
+                }
+            }
+            Object::UnitCommand(id) => {
+                *object = self
+                    .map_id(registry, ContentType::UnitCommand, *id as ContentId)
+                    .map_or(Object::Null, |id| Object::UnitCommand(id as u16));
+            }
+            Object::Objects(values) => {
+                for value in values {
+                    self.map_object(registry, value);
+                }
+            }
+            _ => {}
+        }
     }
     /// ContentLoader.getByID with SaveVersion's temporary mapper installed.
     /// Missing mapped names resolve to live ID 0; negative references remain null.
@@ -41,12 +49,6 @@ impl ContentHeader {
     ) -> Option<ContentId> {
         if id < 0 {
             return None;
-        }
-        if let Some(mapped) = &self.mapped {
-            if let Some(values) = mapped.get(&kind).filter(|values| !values.is_empty()) {
-                return Some(values.get(id as usize).copied().flatten().unwrap_or(0));
-            }
-            return ((id as usize) < registry.count(kind)).then_some(id);
         }
         match self
             .entries
@@ -127,10 +129,7 @@ pub fn read_content_header<R: Read>(input: &mut Reads<R>) -> io::Result<ContentH
             .collect::<io::Result<_>>()?;
         entries.push((kind, names));
     }
-    Ok(ContentHeader {
-        entries,
-        mapped: None,
-    })
+    Ok(ContentHeader { entries })
 }
 pub fn write_content_header<W: Write>(
     output: &mut Writes<W>,
@@ -147,90 +146,18 @@ pub fn write_content_header<W: Write>(
     Ok(())
 }
 
-/// SaveVersion's undecoded scalar tile values. These are not live Tile objects.
-#[derive(Clone, Debug)]
-pub struct StoredTile {
-    pub x: i16,
-    pub y: i16,
-    pub block: ContentId,
-    pub floor: ContentId,
-    pub overlay: ContentId,
-    pub data: i8,
-    pub floor_data: i8,
-    pub overlay_data: i8,
-    pub extra_data: i32,
-    /// Number of following block-run tiles. Only the run head has a wire record.
-    pub block_run: u8,
-    /// ShortChunkSaveVersion's trailing byte, applied after a second setBlock.
-    /// None for an old-data bit on a record with a building: it reads no byte.
-    pub legacy_data: Option<i8>,
-}
-#[derive(Clone, Debug)]
-pub struct StoredTiles {
-    pub width: i32,
-    pub height: i32,
-    pub array: Vec<StoredTile>,
-}
-impl StoredTiles {
-    pub fn new(width: i32, height: i32) -> Self {
-        Self {
-            width,
-            height,
-            array: (0..width * height)
-                .map(|index| StoredTile {
-                    x: (index % width) as i16,
-                    y: (index / width) as i16,
-                    block: 0,
-                    floor: 0,
-                    overlay: 0,
-                    data: 0,
-                    floor_data: 0,
-                    overlay_data: 0,
-                    extra_data: 0,
-                    block_run: 0,
-                    legacy_data: None,
-                })
-                .collect(),
-        }
-    }
-    pub fn iter(&self) -> std::slice::Iter<'_, StoredTile> {
-        self.array.iter()
-    }
-    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, StoredTile> {
-        self.array.iter_mut()
-    }
-}
-impl<'a> IntoIterator for &'a StoredTiles {
-    type Item = &'a StoredTile;
-    type IntoIter = std::slice::Iter<'a, StoredTile>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-/// Ordinary team-plan coordinates bind on world installation; TechNodes bind at tag-9 reads.
-#[derive(Clone, Debug)]
-pub struct WireBlockPlan {
-    pub x: i16,
-    pub y: i16,
-    pub rotation: i16,
-    pub block: ContentId,
-    pub config: type_io::BoundWireObject,
-}
-
 /// Building chunks are handed to the corresponding block's readAll implementation.
 #[derive(Clone, Debug)]
 pub struct StoredBuilding {
     pub revision: i8,
     pub data: Vec<u8>,
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct StoredMap {
-    pub tiles: StoredTiles,
+    pub tiles: Tiles,
     pub buildings: BTreeMap<usize, StoredBuilding>,
     pub linked_building_tiles: BTreeSet<usize>,
-    /// Records with seven-byte tile data (or live tiles declaring saveData).
-    /// The legacy one-byte write is kept separately in StoredTile::legacy_data.
+    /// Tiles whose floor, overlay, or block declares saveData, even when all data is zero.
     pub data_tiles: BTreeSet<usize>,
 }
 
@@ -250,7 +177,7 @@ pub fn read_legacy_map<R: Read>(
 ) -> io::Result<StoredMap> {
     let width = input.read_u16()? as i32;
     let height = input.read_u16()? as i32;
-    let mut tiles = StoredTiles::new(width, height);
+    let mut tiles = Tiles::new(width, height);
     let mut index = 0;
     while index < tiles.array.len() {
         let floor = input.read_i16()?;
@@ -280,7 +207,6 @@ pub fn read_legacy_map<R: Read>(
             buildings.insert(index, StoredBuilding { revision, data });
         } else {
             let run = input.read_u8()? as usize;
-            tiles.array[index].block_run = run as u8;
             let end = index + run + 1;
             let slice = tiles.array.get_mut(index + 1..end).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "block run exceeds world size")
@@ -302,7 +228,7 @@ pub fn read_legacy_map<R: Read>(
 fn read_map_format<R: Read>(input: &mut Reads<R>, legacy_short: bool) -> io::Result<StoredMap> {
     let width = input.read_u16()? as i32;
     let height = input.read_u16()? as i32;
-    let mut tiles = StoredTiles::new(width, height);
+    let mut tiles = Tiles::new(width, height);
     let mut index = 0;
     while index < tiles.array.len() {
         let floor = input.read_i16()?;
@@ -328,7 +254,7 @@ fn read_map_format<R: Read>(input: &mut Reads<R>, legacy_short: bool) -> io::Res
         let had_building = flags & 1 != 0;
         let old_data = legacy_short && flags & 2 != 0;
         let data = flags & 4 != 0;
-        if data {
+        if data || old_data {
             data_tiles.insert(index);
         }
         let tile = &mut tiles.array[index];
@@ -356,11 +282,10 @@ fn read_map_format<R: Read>(input: &mut Reads<R>, legacy_short: bool) -> io::Res
             }
         } else if old_data || data {
             if old_data {
-                tile.legacy_data = Some(input.read_i8()?);
+                tile.data = input.read_i8()?;
             }
         } else {
             let run = input.read_u8()? as usize;
-            tiles.array[index].block_run = run as u8;
             let end = index + run + 1;
             let slice = tiles.array.get_mut(index + 1..end).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "block run exceeds world size")
@@ -440,10 +365,7 @@ pub fn write_map<W: Write>(output: &mut Writes<W>, map: &StoredMap) -> io::Resul
     Ok(())
 }
 
-pub fn read_team_blocks<R: Read>(
-    input: &mut Reads<R>,
-    node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
-) -> io::Result<Vec<(i32, Vec<WireBlockPlan>)>> {
+pub fn read_team_blocks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<(i32, Vec<BlockPlan>)>> {
     let count = input.read_i32()?;
     let mut teams = Vec::new();
     for _ in 0..count {
@@ -456,15 +378,9 @@ pub fn read_team_blocks<R: Read>(
             let y = input.read_i16()?;
             let rotation = input.read_i16()?;
             let block = input.read_i16()?;
-            let config = type_io::read_object_bound(input, node)?;
+            let config = type_io::read_object(input)?;
             if used.insert((x, y)) {
-                plans.push(WireBlockPlan {
-                    x,
-                    y,
-                    rotation,
-                    block,
-                    config,
-                });
+                plans.push(BlockPlan::new(x as i32, y as i32, rotation, block, config));
             }
         }
         teams.push((team, plans));
@@ -474,7 +390,6 @@ pub fn read_team_blocks<R: Read>(
 pub fn write_team_blocks<W: Write>(
     output: &mut Writes<W>,
     teams: &[(i32, Vec<BlockPlan>)],
-    position: &impl Fn(&crate::world::BuildingRef) -> crate::TilePosition,
 ) -> io::Result<()> {
     output.write_i32(teams.len() as i32)?;
     for (team, plans) in teams {
@@ -484,11 +399,10 @@ pub fn write_team_blocks<W: Write>(
             output.write_i16(plan.x)?;
             output.write_i16(plan.y)?;
             output.write_i16(plan.rotation)?;
-            output.write_i16(plan.block.id())?;
+            output.write_i16(plan.block)?;
             type_io::write_object(
                 output,
                 plan.config.as_deref().unwrap_or(&type_io::Object::Null),
-                position,
             )?;
         }
     }

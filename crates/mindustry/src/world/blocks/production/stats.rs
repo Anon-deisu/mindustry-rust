@@ -1,6 +1,4 @@
 // Source: core/src/mindustry/world/blocks/production/GenericCrafter.java
-// Source: core/src/mindustry/world/blocks/production/AttributeCrafter.java
-// Source: core/src/mindustry/world/blocks/production/WallCrafter.java
 // Source: core/src/mindustry/world/blocks/production/Drill.java
 // Source: core/src/mindustry/world/blocks/production/BeamDrill.java
 // Source: core/src/mindustry/world/blocks/production/BurstDrill.java
@@ -12,56 +10,54 @@
 // Source: core/src/mindustry/world/blocks/heat/HeatProducer.java
 use super::{ProductionBlock, ProductionRuntime};
 use crate::{
+    ContentId,
     core::World,
-    ctype::ContentRef,
     world::{
-        consumers::{Consumer, ConsumerContext},
-        meta::{stat_values, SpeedBoosterLiquids, Stat, StatUnit, StatValue, Stats},
         Block,
+        consumers::{Consumer, ConsumerContext},
+        meta::{Stat, StatUnit, StatValue, Stats, stat_values},
     },
 };
+use std::collections::BTreeMap;
 
 impl ProductionRuntime {
     pub fn compute_stats(
-        world: &mut World,
-        reference: &ContentRef,
+        &self,
+        world: &World,
+        id: ContentId,
         is_menu: bool,
         mut localize: impl FnMut(&str) -> String,
     ) -> Option<Stats> {
-        let handle = world.production.blocks.get(&reference.object_id())?.clone();
-        let definition = handle.borrow();
-        let mut stats = {
-            let block = world.blocks.resolve_mut(reference);
-            if let Some(crafter) = definition.crafter() {
-                block.stats.time_period = crafter.craft_time;
-            }
-            match &*definition {
-                ProductionBlock::Separator(separator) => block.stats.time_period = separator.craft_time,
-                ProductionBlock::Fracker(fracker) => block.stats.time_period = fracker.item_use_time,
-                _ => {}
-            }
-            block.set_stats(
-                &mut localize,
-                ConsumerContext {
-                    items: &world.items,
-                    liquids: &world.liquids,
-                },
-            );
-            // Move the original Stats value while subclass methods use World.
-            // The Block body remains in its canonical owner throughout.
-            std::mem::take(&mut block.stats)
-        };
-        let block = world.resolve_block(reference);
+        let definition = self.blocks.get(&id)?;
+        let mut block = definition.block().clone();
         if let Some(crafter) = definition.crafter() {
-            if (block.has_items && block.item_capacity > 0) || !crafter.output_items.is_null() {
+            block.stats.time_period = crafter.craft_time;
+        }
+        match definition {
+            ProductionBlock::Separator(separator) => block.stats.time_period = separator.craft_time,
+            ProductionBlock::Fracker(fracker) => block.stats.time_period = fracker.item_use_time,
+            ProductionBlock::WallCrafter(crafter) if crafter.item_consumer.is_some() => {
+                block.stats.time_period = crafter.boost_item_use_time
+            }
+            _ => {}
+        }
+        block.set_stats(
+            &mut localize,
+            ConsumerContext {
+                items: &world.items,
+                liquids: &world.liquids,
+            },
+        );
+        let mut stats = block.stats.clone();
+        if let Some(crafter) = definition.crafter() {
+            if (block.has_items && block.item_capacity > 0) || crafter.output_items.is_some() {
                 stats.add_number(
                     Stat::PRODUCTION_TIME,
                     crafter.craft_time / 60.0,
                     StatUnit::SECONDS,
                 );
             }
-            if !crafter.output_items.is_null() {
-                let outputs = &crafter.output_items;
+            if let Some(outputs) = &crafter.output_items {
                 stats.add(
                     Stat::OUTPUT,
                     StatValue::Items {
@@ -75,7 +71,7 @@ impl ProductionRuntime {
                 stats.add(Stat::OUTPUT, stat_values::liquids(1.0, true, outputs));
             }
         }
-        match &*definition {
+        match definition {
             ProductionBlock::Drill(drill) => {
                 append_drillables(
                     &mut stats,
@@ -98,6 +94,7 @@ impl ProductionRuntime {
                 if drill.liquid_boost_intensity != 1.0 {
                     append_speed_boosters(
                         &mut stats,
+                        world,
                         &block,
                         drill.liquid_boost_intensity * drill.liquid_boost_intensity,
                         &mut localize,
@@ -127,6 +124,7 @@ impl ProductionRuntime {
                 if drill.liquid_boost_intensity != 1.0 {
                     append_speed_boosters(
                         &mut stats,
+                        world,
                         &block,
                         drill.liquid_boost_intensity,
                         &mut localize,
@@ -155,6 +153,7 @@ impl ProductionRuntime {
                 if drill.optional_boost_intensity != 1.0 {
                     append_speed_boosters(
                         &mut stats,
+                        world,
                         &block,
                         drill.optional_boost_intensity,
                         &mut localize,
@@ -166,9 +165,9 @@ impl ProductionRuntime {
                 60.0 * pump.pump_amount * (block.size * block.size) as f32,
                 StatUnit::LIQUID_SECOND,
             ),
-            ProductionBlock::SolidPump(pump) => append_solid_pump(&mut stats, block, pump),
+            ProductionBlock::SolidPump(pump) => append_solid_pump(&mut stats, pump),
             ProductionBlock::Fracker(fracker) => {
-                append_solid_pump(&mut stats, block, &fracker.pump);
+                append_solid_pump(&mut stats, &fracker.pump);
                 stats.add_number(
                     Stat::PRODUCTION_TIME,
                     fracker.item_use_time / 60.0,
@@ -204,56 +203,30 @@ impl ProductionRuntime {
                 stats.add_number(Stat::OUTPUT, heat.heat_output, StatUnit::HEAT_UNITS)
             }
             ProductionBlock::AttributeCrafter(attribute) => {
-                let stat = if attribute.base_efficiency <= 0.0001 {
-                    Stat::TILES
-                } else {
-                    Stat::AFFINITIES
-                };
-                let size = block.size as f32;
-                let speed_scale = attribute.boost_scale * size * size;
-                if attribute.output_scale > 0.0 {
-                    // Seq.with(outputItems) copies the slots and keeps the original stacks.
-                    stats.add(stat, StatValue::AttributeItems {
-                        attribute: attribute.attribute,
-                        floating: block.floating,
-                        speed_scale,
-                        output_scale: attribute.output_scale * size * size,
-                        outputs: attribute.crafter.output_items.shallow_copy(),
-                        time_period: attribute.crafter.craft_time,
-                    });
-                } else {
-                    stats.add_attribute(
-                        stat, attribute.attribute, block.floating, speed_scale,
-                        !attribute.display_efficiency,
-                    );
-                }
+                stats.add_attribute(
+                    if attribute.base_efficiency <= 0.0001 {
+                        Stat::TILES
+                    } else {
+                        Stat::AFFINITIES
+                    },
+                    attribute.attribute,
+                    block.floating,
+                    attribute.boost_scale * (block.size * block.size) as f32,
+                    !attribute.display_efficiency,
+                );
             }
             ProductionBlock::WallCrafter(crafter) => {
-                stats.add_item(Stat::OUTPUT, crafter.output.clone());
+                stats.add_item(Stat::OUTPUT, crafter.output);
                 stats.add_attribute(Stat::TILES, crafter.attribute, block.floating, 1.0, false);
                 stats.add_number(
                     Stat::DRILL_SPEED,
                     60.0 / crafter.drill_time * block.size as f32,
                     StatUnit::ITEMS_SECOND,
                 );
-                if let Some(consumer) = &crafter.item_consumer {
-                    stats.time_period = crafter.boost_item_use_time;
-                    if let Consumer::Items(items) = &*consumer.borrow() {
-                        stats.replace(
-                            Stat::BOOSTER,
-                            StatValue::ItemBoosters {
-                                unit: format!("{{0}}{}", StatUnit::TIMES_SPEED.localized(&mut localize)),
-                                time_period: stats.time_period,
-                                speed_boost: crafter.item_boost_intensity,
-                                range_boost: 0.0,
-                                stacks: items.items.clone(),
-                            },
-                        );
-                    }
-                }
                 if crafter.liquid_boost_intensity != 1.0 {
                     append_speed_boosters(
                         &mut stats,
+                        world,
                         &block,
                         crafter.liquid_boost_intensity,
                         &mut localize,
@@ -262,15 +235,14 @@ impl ProductionRuntime {
             }
             _ => {}
         }
-        world.blocks.resolve_mut(reference).stats = stats;
-        Some(world.resolve_block(reference).stats.clone())
+        Some(stats)
     }
 }
-fn append_solid_pump(stats: &mut Stats, block: &Block, pump: &super::SolidPump) {
+fn append_solid_pump(stats: &mut Stats, pump: &super::SolidPump) {
     stats.remove(&Stat::OUTPUT);
     stats.add_liquid(
         Stat::OUTPUT,
-        pump.result.clone(),
+        pump.result,
         60.0 * pump.pump.pump_amount,
         true,
     );
@@ -282,7 +254,7 @@ fn append_solid_pump(stats: &mut Stats, block: &Block, pump: &super::SolidPump) 
                 Stat::TILES
             },
             attribute,
-            block.floating,
+            pump.pump.block.floating,
             1.0,
             pump.base_efficiency <= 0.001,
         );
@@ -296,29 +268,38 @@ fn append_drillables(
     hardness_multiplier: f32,
     size: f32,
     tier: i32,
-    blocked: &[crate::type_::ItemRef],
-    multipliers: &crate::type_::item::ItemMultiplierMap,
+    blocked: &[ContentId],
+    multipliers: &BTreeMap<ContentId, f32>,
     walls: bool,
     is_menu: bool,
 ) {
     let mut blocks = Vec::new();
-    for block in world.blocks.active() {
-        let Some(item) = block.item_drop.as_ref() else {
+    for block in &world.blocks {
+        let Some(item) = block.item_drop else {
             continue;
         };
-        if world.items.resolve(item).hardness > tier || blocked.contains(item) {
+        if world.items[item as usize].hardness > tier || blocked.contains(&item) {
             continue;
         }
         if walls {
-            if world.floor(&block.reference()).is_some_and(|floor| floor.wall_ore)
-                || world.static_wall(&block.reference()).is_some()
+            if world
+                .floors
+                .get(&block.id)
+                .is_some_and(|floor| floor.wall_ore)
+                || block.is_static()
             {
-                blocks.push(block.reference());
+                blocks.push(block.id);
             }
-        } else if world.floor(&block.reference()).is_some_and(|floor| !floor.wall_ore)
-            && (is_menu || world.block_indexer.is_block_present(block.id()))
+        } else if world
+            .floors
+            .get(&block.id)
+            .is_some_and(|floor| !floor.wall_ore)
+            && (is_menu
+                || world.tiles.iter().any(|tile| {
+                    tile.floor == block.id || tile.overlay == block.id || tile.block == block.id
+                }))
         {
-            blocks.push(block.reference());
+            blocks.push(block.id);
         }
     }
     stats.add(
@@ -327,51 +308,66 @@ fn append_drillables(
             drill_time,
             hardness_multiplier,
             size,
-            multipliers: Some(
-                multipliers
-                    .borrow()
-                    .iter()
-                    .map(|(item, &value)| (item.clone(), value))
-                    .collect(),
-            ),
+            multipliers: multipliers
+                .iter()
+                .map(|(&id, &value)| (id, value))
+                .collect(),
             blocks,
         },
     );
 }
 fn append_speed_boosters(
     stats: &mut Stats,
+    world: &World,
     block: &Block,
     speed: f32,
     localize: &mut impl FnMut(&str) -> String,
 ) {
-    let Some(consumer) = block.find_consumer(|consumer| {
-        matches!(consumer,
-            Consumer::Liquid(_)
-                | Consumer::LandingPadLiquid(_)
-                | Consumer::LiquidFilter(_)
-                | Consumer::LiquidFlammable(_)
-                | Consumer::Coolant(_))
-            && consumer.base().booster
-    }) else { return; };
-    let amount = {
-        let consumer = consumer.borrow();
-        match &*consumer {
-            Consumer::Liquid(c) => c.amount,
-            Consumer::LandingPadLiquid(c) => c.liquid.amount,
-            Consumer::LiquidFilter(c) => c.amount,
-            Consumer::LiquidFlammable(c) => c.amount,
-            Consumer::Coolant(c) => c.amount,
-            _ => unreachable!(),
+    for consumer in &block.consumers {
+        if !consumer.base().booster {
+            continue;
         }
-    };
-    stats.replace(
+        let (amount, liquids) = match consumer {
+            Consumer::Liquid(c) => (c.amount, vec![c.liquid]),
+            Consumer::LiquidFilter(c) => (
+                c.amount,
+                world
+                    .liquids
+                    .iter()
+                    .filter(|liquid| c.consumes(liquid))
+                    .map(|liquid| liquid.id)
+                    .collect(),
+            ),
+            Consumer::LiquidFlammable(c) => (
+                c.amount,
+                world
+                    .liquids
+                    .iter()
+                    .filter(|liquid| c.consumes(liquid))
+                    .map(|liquid| liquid.id)
+                    .collect(),
+            ),
+            Consumer::Coolant(c) => (
+                c.amount,
+                world
+                    .liquids
+                    .iter()
+                    .filter(|liquid| c.consumes(liquid))
+                    .map(|liquid| liquid.id)
+                    .collect(),
+            ),
+            _ => continue,
+        };
+        stats.replace(
             Stat::BOOSTER,
             StatValue::SpeedBoosters {
                 unit: format!("{{0}}{}", StatUnit::TIMES_SPEED.localized(localize)),
                 amount,
                 speed,
                 strength: false,
-                liquids: SpeedBoosterLiquids::Consumer(consumer),
+                liquids,
             },
         );
+        break;
+    }
 }

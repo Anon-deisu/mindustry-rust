@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/entities/pattern/ShootSine.java
-use super::{ShootPattern, Shot, ShotHandler, TryShotHandler};
+use super::{ShootPattern, Shot, ShotHandler};
 use crate::arc::math::{Mathf, Rand};
 
 #[derive(Clone, Debug)]
@@ -30,28 +30,8 @@ impl ShootSine {
         total_shots: i32,
         random: &mut Rand,
         handler: &mut ShotHandler<'_>,
-        increment: Option<&mut dyn FnMut()>,
-    ) {
-        match self.try_shoot(
-            total_shots,
-            random,
-            &mut |shot, random| {
-                handler(shot, random);
-                Ok::<(), std::convert::Infallible>(())
-            },
-            increment,
-        ) {
-            Ok(()) => (),
-            Err(never) => match never {},
-        }
-    }
-    pub fn try_shoot<E>(
-        &self,
-        total_shots: i32,
-        random: &mut Rand,
-        handler: &mut TryShotHandler<'_, E>,
         _increment: Option<&mut dyn FnMut()>,
-    ) -> Result<(), E> {
+    ) {
         for i in 0..self.base.shots {
             let angle = Mathf::sin_scaled(i.wrapping_add(total_shots) as f32, self.scl, self.mag);
             handler(
@@ -62,8 +42,7 @@ impl ShootSine {
                     self.base.first_shot_delay + self.base.shot_delay * i as f32,
                 ),
                 random,
-            )?;
+            );
         }
-        Ok(())
     }
 }

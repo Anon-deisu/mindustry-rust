@@ -35,21 +35,12 @@ impl ThermalGenerator {
         block.no_update_disabled = true;
     }
     pub fn init(&self, block: &mut Block) {
-        self.prepare_init(block);
-        self.finish_init(block);
-    }
-    pub(crate) fn prepare_init(&self, block: &mut Block) {
-        self.after_patch(block);
-        block.emit_light = true;
-    }
-    pub(crate) fn finish_init(&self, block: &mut Block) {
-        block.light_clip_size = block.light_clip_size.max(45.0 * block.size as f32 * 4.0);
-    }
-    pub(crate) fn after_patch(&self, block: &mut Block) {
         if self.output_liquid.is_some() {
             block.outputs_liquid = true;
             block.has_liquids = true;
         }
+        block.emit_light = true;
+        block.light_clip_size = block.light_clip_size.max(45.0 * block.size as f32 * 4.0);
     }
     pub fn displayed_power_production(&self) -> f32 {
         self.generator.power_production / self.display_efficiency_scale

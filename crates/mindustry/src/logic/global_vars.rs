@@ -7,15 +7,9 @@ use std::{
     rc::Rc,
 };
 
-mod entries;
-pub use entries::{VarEntriesRef, VarEntry, VarEntryRef};
-
 #[derive(Clone)]
 pub struct GlobalVars {
-    pub logic_fx: super::logic_fx::LogicFxRef,
     pub vars: HashMap<String, VarRef>,
-    var_entries: VarEntriesRef,
-    wait_var: VarRef,
     pub privileged_names: HashSet<String>,
     pub random: Rc<RefCell<Rand>>,
     pub logic_id_to_content: HashMap<u8, Vec<Option<LogicObject>>>,
@@ -27,7 +21,6 @@ impl GlobalVars {
     pub fn register_content(
         &mut self,
         registry: &crate::content::ContentRegistry,
-        blocks: &crate::world::BlockStore,
         exposed: impl Fn(crate::ctype::ContentType, i16) -> bool,
     ) {
         use crate::ctype::ContentType;
@@ -62,22 +55,10 @@ impl GlobalVars {
                 };
                 self.put_object(
                     &symbol,
-                    Some(if kind == ContentType::Block {
-                        LogicObject::Block(blocks.current_ref(id as i16))
-                    } else if kind == ContentType::Weather {
-                        LogicObject::Weather(registry.weather_reference(id as i16))
-                    } else if kind == ContentType::Item {
-                        LogicObject::Item(registry.item_reference(id as i16))
-                    } else if kind == ContentType::Liquid {
-                        LogicObject::Liquid(registry.liquid_reference(id as i16))
-                    } else if kind == ContentType::Status {
-                        LogicObject::Status(registry.status_reference(id as i16))
-                    } else if kind == ContentType::Unit {
-                        LogicObject::UnitType(registry.unit_reference(id as i16))
-                    } else { LogicObject::Content {
+                    Some(LogicObject::Content {
                         kind: kind as u8,
                         id: id as i16,
-                    }}),
+                    }),
                     false,
                 );
             }
@@ -89,7 +70,6 @@ impl GlobalVars {
         &mut self,
         reader: impl std::io::Read,
         registry: &crate::content::ContentRegistry,
-        blocks: &crate::world::BlockStore,
     ) -> std::io::Result<()> {
         use crate::{ctype::ContentType, io::data::Reads};
         let mut input = Reads::new(reader);
@@ -103,24 +83,14 @@ impl GlobalVars {
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
             let mut by_logic = vec![None; amount];
             let mut by_content = vec![0; registry.count(kind)];
-            self.put_number_visible(&format!("@{}Count", kind.name()), amount as f64, false, false);
+            self.put_number(&format!("@{}Count", kind.name()), amount as f64, false);
             for (index, slot) in by_logic.iter_mut().enumerate() {
                 let name = input.read_utf()?;
                 if let Some(id) = registry.id(kind, &name) {
-                    *slot = Some(if kind == ContentType::Block {
-                        LogicObject::Block(blocks.current_ref(id))
-                    } else if kind == ContentType::Item {
-                        LogicObject::Item(registry.item_reference(id))
-                    } else if kind == ContentType::Liquid {
-                        LogicObject::Liquid(registry.liquid_reference(id))
-                    } else if kind == ContentType::Status {
-                        LogicObject::Status(registry.status_reference(id))
-                    } else if kind == ContentType::Unit {
-                        LogicObject::UnitType(registry.unit_reference(id))
-                    } else { LogicObject::Content {
+                    *slot = Some(LogicObject::Content {
                         kind: kind as u8,
                         id,
-                    }});
+                    });
                     by_content[id as usize] = index as i32;
                 }
             }
@@ -133,37 +103,31 @@ impl GlobalVars {
     pub const CTRL_PLAYER: i32 = 2;
     pub const CTRL_COMMAND: i32 = 3;
     pub fn new(seed: i64) -> Self {
-        let mut wait = LVar::new("@wait");
-        wait.constant = true;
-        wait.isobj = true;
-        let wait_var = Rc::new(RefCell::new(wait));
         let mut vars = Self {
-            logic_fx: Rc::new(RefCell::new(super::LogicFx::default())),
             vars: HashMap::new(),
-            var_entries: Rc::new(RefCell::new(Vec::new())),
-            wait_var: wait_var.clone(),
             privileged_names: HashSet::new(),
             random: Rc::new(RefCell::new(Rand::new(seed))),
             logic_id_to_content: HashMap::new(),
             content_id_to_logic_id: HashMap::new(),
         };
-        for name in ["sectionProcessor", "@this", "@thisx", "@thisy", "@links", "@ipt", "sectionGeneral"] {
-            vars.put_entry_only(name);
-        }
-        vars.put_object("the end", None, false);
-        vars.put_number_visible("false", 0.0, false, false);
-        vars.put_number_visible("true", 1.0, false, false);
-        vars.put_object("null", None, false);
-        vars.put_number_visible("@pi", std::f32::consts::PI as f64, false, false);
-        vars.put_number("\u{3c0}", std::f32::consts::PI as f64, false);
         for (name, value) in [
+            ("false", 0.0),
+            ("true", 1.0),
+            ("@pi", std::f32::consts::PI as f64),
+            ("π", std::f32::consts::PI as f64),
             ("@e", std::f32::consts::E as f64),
             ("@degToRad", (std::f32::consts::PI / 180.0) as f64),
             ("@radToDeg", (180.0 / std::f32::consts::PI) as f64),
+            ("@ctrlProcessor", 1.0),
+            ("@ctrlPlayer", 2.0),
+            ("@ctrlCommand", 3.0),
         ] {
-            vars.put_number_visible(name, value, false, false);
+            vars.put_number(name, value, false);
         }
-        vars.put_entry_only("sectionMap");
+        for name in ["the end", "null"] {
+            vars.put_object(name, None, false);
+        }
+        vars.put_object("@wait", None, true);
         for name in [
             "@time",
             "@tick",
@@ -174,27 +138,24 @@ impl GlobalVars {
             "@mapw",
             "@maph",
         ] {
-            vars.put_number_visible(name, 0.0, false, false);
+            vars.put_number(name, 0.0, false);
         }
-        vars.vars.insert("@wait".to_owned(), wait_var);
-        vars.privileged_names.insert("@wait".to_owned());
-        vars.put_entry_only("sectionNetwork");
-        for name in ["@server", "@client"] {
-            vars.put_number_visible(name, 0.0, true, false);
-        }
-        for name in ["@clientLocale", "@clientUnit", "@clientName"] {
-            vars.put_object_visible(name, None, true, false);
-        }
-        for name in ["@clientTeam", "@clientMobile", "@clientMusicPlaying"] {
-            vars.put_number_visible(name, 0.0, true, false);
-        }
-        vars.put_object_visible("@clientCurrentMusic", None, true, false);
-        for (name, value) in [
-            ("@ctrlProcessor", Self::CTRL_PROCESSOR),
-            ("@ctrlPlayer", Self::CTRL_PLAYER),
-            ("@ctrlCommand", Self::CTRL_COMMAND),
+        for name in [
+            "@server",
+            "@client",
+            "@clientTeam",
+            "@clientMobile",
+            "@clientMusicPlaying",
         ] {
-            vars.put_number(name, value as f64, false);
+            vars.put_number(name, 0.0, true);
+        }
+        for name in [
+            "@clientLocale",
+            "@clientUnit",
+            "@clientName",
+            "@clientCurrentMusic",
+        ] {
+            vars.put_object(name, None, true);
         }
         for access in LAccess::ALL {
             vars.put_object(
@@ -218,23 +179,13 @@ impl GlobalVars {
                 );
             }
         }
-        vars.put_entry_only("sectionLookup");
         vars
     }
     pub fn put_number(&mut self, name: &str, value: f64, privileged: bool) -> VarRef {
-        self.put_number_visible(name, value, privileged, true)
-    }
-    pub fn put_number_visible(
-        &mut self,
-        name: &str,
-        value: f64,
-        privileged: bool,
-        hidden: bool,
-    ) -> VarRef {
         let mut var = LVar::new(name);
         var.numval = value;
         var.constant = true;
-        self.insert(name, var, privileged, hidden)
+        self.insert(name, var, privileged)
     }
     pub fn put_object(
         &mut self,
@@ -242,22 +193,13 @@ impl GlobalVars {
         value: Option<LogicObject>,
         privileged: bool,
     ) -> VarRef {
-        self.put_object_visible(name, value, privileged, true)
-    }
-    pub fn put_object_visible(
-        &mut self,
-        name: &str,
-        value: Option<LogicObject>,
-        privileged: bool,
-        hidden: bool,
-    ) -> VarRef {
         let mut var = LVar::new(name);
         var.objval = value;
         var.isobj = true;
         var.constant = true;
-        self.insert(name, var, privileged, hidden)
+        self.insert(name, var, privileged)
     }
-    fn insert(&mut self, name: &str, var: LVar, privileged: bool, hidden: bool) -> VarRef {
+    fn insert(&mut self, name: &str, var: LVar, privileged: bool) -> VarRef {
         if let Some(existing) = self.vars.get(name) {
             return existing.clone();
         }
@@ -266,18 +208,7 @@ impl GlobalVars {
         if privileged {
             self.privileged_names.insert(name.to_owned());
         }
-        if !hidden {
-            self.var_entries.borrow_mut().push(Some(Rc::new(RefCell::new(VarEntry {
-                name: Some(name.to_owned()),
-                description: Some(String::new()),
-                icon: Some(String::new()),
-                privileged,
-            }))));
-        }
         var
-    }
-    pub fn wait_var(&self) -> VarRef {
-        self.wait_var.clone()
     }
     pub fn get(&self, name: &str, privileged: bool) -> Option<VarRef> {
         if !privileged && self.privileged_names.contains(name) {
@@ -286,34 +217,7 @@ impl GlobalVars {
             self.vars.get(name).cloned()
         }
     }
-    pub fn update(
-        &self,
-        state: &crate::game::GameState,
-        world: &crate::core::World,
-        players: &crate::entities::PlayerWorld,
-        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
-    ) {
-        self.update_time(state.tick, state.wave, state.wavetime, world.width(), world.height());
-        self.vars["@server"].borrow_mut().numval =
-            (services.net.server() || !services.net.active()) as u8 as f64;
-        self.vars["@client"].borrow_mut().numval = services.net.client() as u8 as f64;
-
-        if let Some(id) = services.local_player_id {
-            let player = players.player(id);
-            self.vars["@clientLocale"].borrow_mut().objval = Some(LogicObject::string(&player.locale));
-            self.vars["@clientUnit"].borrow_mut().objval = player.unit.clone().map(LogicObject::Unit);
-            self.vars["@clientName"].borrow_mut().objval = player.name.as_deref().map(LogicObject::string);
-            self.vars["@clientTeam"].borrow_mut().numval = player.team as f64;
-            self.vars["@clientMobile"].borrow_mut().numval = services.logic_text.mobile as u8 as f64;
-
-            let (playing, current) = services.sound.as_deref_mut().unwrap()
-                .music_control().unwrap().logic_music_state(&state.data);
-            self.vars["@clientMusicPlaying"].borrow_mut().numval = playing as u8 as f64;
-            self.vars["@clientCurrentMusic"].borrow_mut().objval =
-                current.map(|name| LogicObject::String(name.into()));
-        }
-    }
-    pub fn update_time(&self, tick: f64, wave: i32, wave_time: f32, width: i32, height: i32) {
+    pub fn update_time(&mut self, tick: f64, wave: i32, wave_time: f32, width: i32, height: i32) {
         for (name, value) in [
             ("@time", tick / 60.0 * 1000.0),
             ("@tick", tick),

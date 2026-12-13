@@ -1,1 +1,0 @@
-(()=>{const s=Vars.state.rules.bannedBlocks,b=Blocks.duo,o=s.contains(b);s.add(b);const v=Vars.state.rules.bannedBlocks.contains(b);if(!o)s.remove(b);return "SET seen="+v+" restored="+(Vars.state.rules.bannedBlocks.contains(b)===o);})()

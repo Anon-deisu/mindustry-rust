@@ -1,10 +1,8 @@
 // Source: core/src/mindustry/world/blocks/distribution/Junction.java
-use super::ItemWorldView;
-use crate::world::ItemContext;
 
 use super::ItemWorld;
 use crate::world::directional_item_buffer::DirectionalItemBuffer;
-use crate::{TilePosition};
+use crate::{ContentId, TilePosition};
 use std::io::{self, Read, Write};
 
 #[derive(Clone, Copy, Debug)]
@@ -39,13 +37,13 @@ impl JunctionBuild {
         0
     }
 
-    pub fn accept_item<K: Copy + Eq>(
+    pub fn accept_item(
         &self,
-        world: &impl ItemWorldView<K>,
-        position: K,
-        source: K,
+        world: &impl ItemWorld,
+        position: TilePosition,
+        source: TilePosition,
     ) -> bool {
-        let relative = world.relative_direction(source, position);
+        let relative = world.facing_direction(source, position);
         if relative == -1 || !self.buffer.accepts(relative as usize) {
             return false;
         }
@@ -54,20 +52,16 @@ impl JunctionBuild {
             .is_some_and(|next| world.building(next).team == world.building(position).team)
     }
 
-    pub fn handle_item<K: Copy + Eq>(
+    pub fn handle_item(
         &mut self,
-        world: &impl ItemWorldView<K>,
-        position: K,
-        source: K,
-        item: &crate::ctype::ContentRef,
+        world: &impl ItemWorld,
+        position: TilePosition,
+        source: TilePosition,
+        item: ContentId,
         time: f32,
     ) {
-        let relative = world.relative_direction(source, position);
-        self.handle_item_direction(relative, item, time);
-    }
-
-    pub fn handle_item_direction(&mut self, relative: i32, item: &crate::ctype::ContentRef, time: f32) {
-        self.buffer.accept(relative as usize, item.id(), time);
+        let relative = world.facing_direction(source, position);
+        self.buffer.accept(relative as usize, item, time);
     }
 
     pub fn update(
@@ -76,7 +70,6 @@ impl JunctionBuild {
         world: &mut impl ItemWorld,
         position: TilePosition,
         time: f32,
-        item_context: ItemContext<'_>,
     ) {
         let time_scale = world.building(position).time_scale;
         for direction in 0..4 {
@@ -85,15 +78,14 @@ impl JunctionBuild {
                     self.buffer.indexes[direction] = block.capacity as i32;
                 }
                 if let Some(item) = self.buffer.poll(direction, block.speed / time_scale, time) {
-                    let Some(item) = world.items().active_refs().get(item as usize).cloned() else {
+                    if item == -1 {
                         continue;
-                    };
-                    let item = &item;
+                    }
                     if let Some(destination) = world.nearby(position, direction as i32) {
-                        if world.accept_item(destination, position, item, item_context)
+                        if world.accept_item(destination, position, item)
                             && world.building(destination).team == world.building(position).team
                         {
-                            world.handle_item(destination, position, item, item_context);
+                            world.handle_item(destination, position, item);
                             self.buffer.remove(direction);
                         }
                     }

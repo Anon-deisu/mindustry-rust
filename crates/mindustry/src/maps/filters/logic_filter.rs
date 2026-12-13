@@ -13,7 +13,8 @@ impl LogicFilter {
         true
     }
 
-    /// The caller updates GlobalVars from the live map before execution.
+    /// The caller updates GlobalVars from the live map before execution. Assembly
+    /// reports unported world instructions rather than treating them as no-ops.
     pub fn apply(
         &self,
         globals: &GlobalVars,
@@ -23,18 +24,14 @@ impl LogicFilter {
         let Some(code) = self.code.as_deref().filter(|code| !code.is_empty()) else {
             return Ok(None);
         };
-        match LExecutor::run_logic_script(
+        LExecutor::run_logic_script(
             code,
             Self::MAX_INSTRUCTIONS_EXECUTION,
             self.looping,
             globals,
             host,
             delta,
-        ) {
-            Ok(executor) => Ok(Some(executor)),
-            // runLogicScript catches assembly failures before the first instruction.
-            Err(LogicError::Assembly(_)) => Ok(None),
-            Err(error @ LogicError::Execution(_)) => Err(error),
-        }
+        )
+        .map(Some)
     }
 }

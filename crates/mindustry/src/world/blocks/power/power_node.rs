@@ -2,14 +2,11 @@
 use crate::world::blocks::distribution::runtime::LogisticsBlock;
 use crate::{
     TilePosition,
-    arc::{
-        graphics::Color,
-        math::geom::{Intersector, Rect},
-    },
+    arc::graphics::Color,
     core::World,
     world::{Block, Building, TILE_SIZE},
 };
-use std::{cell::Ref, collections::BTreeSet};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug)]
 pub struct PowerNode {
@@ -60,17 +57,21 @@ impl PowerNode {
     pub fn init(&self, block: &mut Block) {
         block.clip_size = block.clip_size.max(self.laser_range * TILE_SIZE);
     }
-    pub fn definition(world: &World, position: TilePosition) -> Option<Ref<'_, Self>> {
-        Self::definition_ref(world, &world.build_at(position)?.block)
-    }
-    pub fn definition_ref<'a>(world: &'a World, block: &crate::ctype::ContentRef) -> Option<Ref<'a, Self>> {
-        let definition = world.logistics.definitions.get(&block.object_id())?;
-        Ref::filter_map(definition.borrow(), LogisticsBlock::power_node).ok()
+    pub fn definition(world: &World, position: TilePosition) -> Option<&Self> {
+        let block = world.build_at(position)?.block;
+        if let Some(LogisticsBlock::PowerNode(config)) = world.logistics.definitions.get(&block) {
+            Some(config)
+        } else {
+            None
+        }
     }
     pub fn overlaps(source: &Building, other: &Building, other_block: &Block, range: f32) -> bool {
-        let size = other_block.size as f32 * TILE_SIZE;
-        let rect = Rect::new(other.x - size / 2.0, other.y - size / 2.0, size, size);
-        Intersector::overlaps_circle_rectangle(source.x, source.y, range, rect)
+        let half = other_block.size as f32 * TILE_SIZE / 2.0;
+        let nearest_x = source.x.clamp(other.x - half, other.x + half);
+        let nearest_y = source.y.clamp(other.y - half, other.y + half);
+        let dx = source.x - nearest_x;
+        let dy = source.y - nearest_y;
+        dx * dx + dy * dy < range * range
     }
     pub fn link_valid(
         &self,
@@ -83,19 +84,8 @@ impl PowerNode {
         let Some(other) = world.build_at(link) else {
             return false;
         };
-        self.link_valid_buildings(world, source, other, check_max)
-    }
-    /// Validates the supplied original objects; neither endpoint is replaced
-    /// by the building currently occupying its remembered position.
-    pub fn link_valid_buildings(
-        &self,
-        world: &World,
-        source: &Building,
-        other: &Building,
-        check_max: bool,
-    ) -> bool {
-        let other_block = world.resolve_block(&other.block);
-        if source.reference == other.reference
+        let other_block = world.block(other.block);
+        if source.tile == other.tile
             || !other_block.has_power
             || !other_block.connected_power
             || source.team != other.team
@@ -103,30 +93,21 @@ impl PowerNode {
         {
             return false;
         }
-        let other_node = Self::definition_ref(world, &other.block);
-        // PowerNode.overlaps(Building, Building) reads other.tile.getHitbox.
-        // A retained Tile can now have a different block than other.block.
-        let overlaps = |source: &Building, other: &Building, range: f32| {
-            let tile = world.tiles.resolve(other.tile_ref());
-            let block = world.resolve_block(&tile.block);
-            let size = block.size as f32 * TILE_SIZE;
-            let rect = Rect::new(
-                tile.drawx(block) - size / 2.0,
-                tile.drawy(block) - size / 2.0,
-                size,
-                size,
-            );
-            Intersector::overlaps_circle_rectangle(source.x, source.y, range, rect)
-        };
-        if overlaps(source, other, self.laser_range * TILE_SIZE)
-            || other_node.as_deref().is_some_and(|node| {
-                overlaps(other, source, node.laser_range * TILE_SIZE)
+        let other_node = Self::definition(world, other.tile);
+        if Self::overlaps(source, other, other_block, self.laser_range * TILE_SIZE)
+            || other_node.is_some_and(|node| {
+                Self::overlaps(
+                    other,
+                    source,
+                    world.block(source.block),
+                    node.laser_range * TILE_SIZE,
+                )
             })
         {
             if check_max {
                 if let Some(node) = other_node {
-                    return (other.power.as_ref().unwrap().links.len() as i32) < node.max_nodes
-                        || other.power.as_ref().unwrap().links.contains(&source.pos());
+                    return other.power.as_ref().unwrap().links.len() < node.max_nodes as usize
+                        || other.power.as_ref().unwrap().links.contains(&source.tile);
                 }
             }
             true
@@ -140,7 +121,7 @@ impl PowerNode {
         World::raycast(a.tile_x(), a.tile_y(), b.tile_x(), b.tile_y(), |x, y| {
             world
                 .build(x, y)
-                .is_some_and(|tile| world.resolve_block(&tile.block).insulated)
+                .is_some_and(|tile| world.block(tile.block).insulated)
         })
     }
     pub fn potential_links(&self, world: &World, position: TilePosition) -> Vec<TilePosition> {
@@ -150,8 +131,8 @@ impl PowerNode {
         let source = world.build_at(position).unwrap();
         let mut graphs = BTreeSet::new();
         graphs.insert(source.power.as_ref().unwrap().graph);
-        for neighbor in &source.proximity {
-            if let Some(power) = &crate::world::blocks::distribution::runtime::world_power_building(world, neighbor).power {
+        for &neighbor in &source.proximity {
+            if let Some(power) = &world.build_at(neighbor).unwrap().power {
                 graphs.insert(power.graph);
             }
         }
@@ -159,7 +140,7 @@ impl PowerNode {
             .buildings
             .values()
             .filter(|other| {
-                let block = world.resolve_block(&other.block);
+                let block = world.block(other.block);
                 other.tile != position
                     && other.power.is_some()
                     && block.connected_power
@@ -168,7 +149,7 @@ impl PowerNode {
                         || block.consumes_power
                         || Self::definition(world, other.tile).is_some())
                     && Self::overlaps(source, other, block, self.laser_range * TILE_SIZE)
-                    && !source.proximity.contains(&other.object_ref())
+                    && !source.proximity.contains(&other.tile)
                     && !Self::insulated(world, position, other.tile)
                     && Self::definition(world, other.tile).is_none_or(|node| {
                         other.power.as_ref().unwrap().links.len() < node.max_nodes as usize
@@ -204,48 +185,14 @@ impl PowerNode {
         }
         result
     }
-    pub fn change_placement_path(
-        &self,
-        world: &World,
-        block: &Block,
-        points: &mut Vec<crate::arc::math::geom::Point2>,
-        valid: impl FnMut(crate::arc::math::geom::Point2) -> bool,
-    ) {
-        crate::input::placement::Placement::calculate_nodes(points, valid, |point, other| {
-            let (Some(source), Some(target)) =
-                (world.tile(point.x, point.y), world.tile(other.x, other.y))
-            else {
-                // PowerNode.overlaps(nullable Tile, nullable Tile) accepts an absent tile.
-                return true;
-            };
-            let x = source.worldx() + block.offset;
-            let y = source.worldy() + block.offset;
-            let center_x = target.worldx() + block.offset;
-            let center_y = target.worldy() + block.offset;
-            let size = block.size as f32 * TILE_SIZE;
-            let rect = Rect::new(center_x - size / 2.0, center_y - size / 2.0, size, size);
-            Intersector::overlaps_circle_rectangle(x, y, self.laser_range * TILE_SIZE, rect)
-        });
-    }
     pub fn laser_endpoints(a: &Building, b: &Building, size_a: i32, size_b: i32) -> [[f32; 2]; 2] {
-        Self::laser_endpoints_at(a.x, a.y, b.x, b.y, size_a, size_b)
-    }
-    pub fn laser_endpoints_at(
-        x1: f32,
-        y1: f32,
-        x2: f32,
-        y2: f32,
-        size_a: i32,
-        size_b: i32,
-    ) -> [[f32; 2]; 2] {
-        let angle = crate::arc::math::Angles::angle_between(x1, y1, x2, y2);
-        let cos = crate::arc::math::Mathf::cos_deg(angle);
-        let sin = crate::arc::math::Mathf::sin_deg(angle);
+        let angle = (b.y - a.y).atan2(b.x - a.x);
+        let (sin, cos) = angle.sin_cos();
         let length_a = size_a as f32 * TILE_SIZE / 2.0 - 1.5;
         let length_b = size_b as f32 * TILE_SIZE / 2.0 - 1.5;
         [
-            [x1 + cos * length_a, y1 + sin * length_a],
-            [x2 - cos * length_b, y2 - sin * length_b],
+            [a.x + cos * length_a, a.y + sin * length_a],
+            [b.x - cos * length_b, b.y - sin * length_b],
         ]
     }
 }

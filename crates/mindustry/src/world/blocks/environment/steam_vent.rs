@@ -1,23 +1,14 @@
 // Source: core/src/mindustry/world/blocks/environment/SteamVent.java
 use super::Floor;
 use crate::{
-    arc::graphics::Color,
-    core::World,
-    graphics::{
-        Pal,
-        draw::{DrawList, RegionSource},
-        floor_renderer::FloorRenderer,
-    },
-    world::{TILE_SIZE, Tile, Tiles, meta::BlockFlag},
+    ContentId,
+    world::{TILE_SIZE, Tiles, meta::BlockFlag},
 };
-use crate::{ctype::ContentRef, world::Block};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SteamVent {
     pub floor: Floor,
-    pub parent: Option<ContentRef>,
-    pub effect: String,
-    pub effect_color: Color,
+    pub parent: ContentId,
     pub effect_spacing: f32,
 }
 impl SteamVent {
@@ -32,92 +23,37 @@ impl SteamVent {
         (-1, -2),
         (0, -2),
     ];
-    pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
-        let floor = Floor::new(block, air, registry);
-        block.variants = 2;
-        block.flags = vec![BlockFlag::SteamVent];
+    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+        let mut floor = Floor::new(id, name);
+        floor.block.variants = 2;
+        floor.block.flags = vec![BlockFlag::SteamVent];
         Self {
             floor,
-            parent: Some(air.clone()),
-            effect: "ventSteam".into(),
-            effect_color: Pal::VENT,
+            parent: 0,
             effect_spacing: 15.0,
         }
     }
-
-    pub fn draw_main(
-        &self,
-        block: &Block,
-        world: &World,
-        tile: &Tile,
-        regions: &impl RegionSource,
-        draw: &mut DrawList,
-    ) {
-        if let Some(parent_ref) = &self.parent {
-            if let Some(parent) = world.floor(parent_ref) {
-                FloorRenderer::draw_main(world, world.resolve_block(parent_ref), &parent, tile, regions, draw);
-            }
-        }
-        if self.check_adjacent(
-            &block.reference(),
-            &world.tiles,
-            tile.x as i32,
-            tile.y as i32,
-        ) {
-            let region_name = if block.variants > 0 {
-                let index = self
-                    .floor
-                    .variant(tile.x as i32, tile.y as i32, block.variants);
-                format!("{}{}", block.name, index + 1)
-            } else {
-                block.name.clone()
-            };
-            let region = regions.region(&region_name);
-            draw.sprite(
-                region.name,
-                tile.worldx() - TILE_SIZE,
-                tile.worldy() - TILE_SIZE,
-                region.width * region.scale,
-                region.height * region.scale,
-                0.0,
-            );
-        }
-    }
-
-    pub fn update_render(&self, reference: &ContentRef, tiles: &Tiles, x: i32, y: i32) -> bool {
-        self.check_adjacent(reference, tiles, x, y)
-    }
-
-    pub fn should_index(&self, reference: &ContentRef, tiles: &Tiles, x: i32, y: i32) -> bool {
-        self.is_center_vent(reference, tiles, x, y)
-    }
-
-    pub fn check_adjacent(&self, reference: &ContentRef, tiles: &Tiles, x: i32, y: i32) -> bool {
+    pub fn check_adjacent(&self, tiles: &Tiles, x: i32, y: i32) -> bool {
         Self::OFFSETS.iter().all(|&(dx, dy)| {
             tiles
                 .get(x + dx, y + dy)
-                .is_some_and(|tile| &tile.floor == reference)
+                .is_some_and(|tile| tile.floor == self.floor.block.id)
         })
     }
-    pub fn is_center_vent(&self, reference: &ContentRef, tiles: &Tiles, x: i32, y: i32) -> bool {
-        let tile = tiles.getn(x, y);
-        tiles.get(x + 1, y + 1).is_some_and(|top_right| {
-            top_right.floor == tile.floor && self.check_adjacent(reference, tiles, x + 1, y + 1)
+    pub fn is_center_vent(&self, tiles: &Tiles, x: i32, y: i32) -> bool {
+        tiles.get(x + 1, y + 1).is_some_and(|tile| {
+            tile.floor == self.floor.block.id && self.check_adjacent(tiles, x + 1, y + 1)
         })
     }
     pub fn render_update(
         &self,
-        air: &ContentRef,
         tiles: &Tiles,
         x: i32,
         y: i32,
         data: &mut f32,
         delta: f32,
     ) -> Option<(f32, f32)> {
-        if tiles
-            .get(x - 1, y - 1)
-            .is_some_and(|tile| &tile.block == air)
-        {
+        if tiles.get(x - 1, y - 1).is_some_and(|tile| tile.block == 0) {
             *data += delta;
             if *data >= self.effect_spacing {
                 *data = 0.0;

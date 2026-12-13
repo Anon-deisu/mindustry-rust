@@ -1,5 +1,4 @@
 // Source: core/src/mindustry/entities/abilities/ForceFieldAbility.java
-use std::cell::Cell;
 use super::{AbilityData, AbilityUnit, AbilityWorld, ShieldEffectData};
 use crate::{
     arc::{
@@ -24,9 +23,9 @@ pub struct ForceFieldAbility {
     pub break_sound: String,
     pub hit_sound: String,
     pub hit_sound_volume: f32,
-    pub radius_scale: Cell<f32>,
-    pub alpha: Cell<f32>,
-    pub was_broken: Cell<bool>,
+    pub radius_scale: f32,
+    pub alpha: f32,
+    pub was_broken: bool,
 }
 impl Default for ForceFieldAbility {
     fn default() -> Self {
@@ -41,9 +40,9 @@ impl Default for ForceFieldAbility {
             break_sound: "shieldBreakSmall".into(),
             hit_sound: "shieldHit".into(),
             hit_sound_volume: 0.12,
-            radius_scale: Cell::new(0.0),
-            alpha: Cell::new(0.0),
-            was_broken: Cell::new(true),
+            radius_scale: 0.0,
+            alpha: 0.0,
+            was_broken: true,
         }
     }
 }
@@ -81,22 +80,21 @@ impl ForceFieldAbility {
     pub fn created(&self, unit: &mut impl AbilityUnit, world: &impl AbilityWorld) {
         unit.set_shield(self.scaled_max(unit, world));
     }
-    pub fn update<W: AbilityWorld>(
-        &self,
-        unit: &mut W::Unit,
-        world: &mut W,
+    pub fn update(
+        &mut self,
+        unit: &mut impl AbilityUnit,
+        world: &mut impl AbilityWorld,
         delta: f32,
-    ) -> std::io::Result<()> {
+    ) {
         let (x, y) = unit.position();
-        if unit.shield() <= 0.0 && !self.was_broken.get() {
+        if unit.shield() <= 0.0 && !self.was_broken {
             unit.set_shield(unit.shield() - self.cooldown * self.regen);
             world.colored_effect(
-                unit,
                 "shieldBreak",
                 x,
                 y,
                 self.radius,
-                world.unit_shield_color(unit),
+                unit.shield_color(),
                 None,
                 Some(ShieldEffectData::ForceField {
                     sides: self.sides,
@@ -108,11 +106,11 @@ impl ForceFieldAbility {
         if unit.shield() < self.scaled_max(unit, world) {
             unit.set_shield(unit.shield() + delta * self.regen);
         }
-        self.was_broken.set(unit.shield() <= 0.0);
-        self.alpha.set((self.alpha.get() - delta / 10.0).max(0.0));
+        self.was_broken = unit.shield() <= 0.0;
+        self.alpha = (self.alpha - delta / 10.0).max(0.0);
         if unit.shield() > 0.0 {
-            self.radius_scale.set(Mathf::lerp_delta(self.radius_scale.get(), 1.0, 0.06, delta));
-            let radius = self.radius_scale.get() * self.radius;
+            self.radius_scale = Mathf::lerp_delta(self.radius_scale, 1.0, 0.06, delta);
+            let radius = self.radius_scale * self.radius;
             for bullet in world.bullets_in_rect(x - radius, y - radius, radius * 2.0, radius * 2.0)
             {
                 if bullet.team != unit.team()
@@ -128,8 +126,8 @@ impl ForceFieldAbility {
                     )
                     && unit.shield() > 0.0
                 {
-                    world.absorb_bullet(unit, bullet.id)?;
-                    world.effect(unit, "absorb", bullet.x, bullet.y, 0.0, None);
+                    world.absorb_bullet(bullet.id);
+                    world.effect("absorb", bullet.x, bullet.y, 0.0, None);
                     let pitch = 1.0 + world.random_signed(0.1);
                     world.sound(
                         &self.hit_sound,
@@ -139,24 +137,22 @@ impl ForceFieldAbility {
                         self.hit_sound_volume,
                     );
                     unit.set_shield(unit.shield() - bullet.shield_damage);
-                    self.alpha.set(1.0);
+                    self.alpha = 1.0;
                 }
             }
         } else {
-            self.radius_scale.set(0.0);
+            self.radius_scale = 0.0;
         }
-        Ok(())
     }
-    pub fn death<W: AbilityWorld>(&self, unit: &W::Unit, world: &mut W) {
-        if unit.shield() > 0.0 && !self.was_broken.get() {
+    pub fn death(&self, unit: &impl AbilityUnit, world: &mut impl AbilityWorld) {
+        if unit.shield() > 0.0 && !self.was_broken {
             let (x, y) = unit.position();
             world.colored_effect(
-                unit,
                 "shieldBreak",
                 x,
                 y,
                 self.radius,
-                world.unit_shield_color(unit),
+                unit.shield_color(),
                 None,
                 Some(ShieldEffectData::Integer(self.sides)),
             );
@@ -166,17 +162,11 @@ impl ForceFieldAbility {
     pub fn shield_fraction(&self, unit: &impl AbilityUnit, world: &impl AbilityWorld) -> f32 {
         unit.shield() / self.scaled_max(unit, world)
     }
-    pub fn draw(
-        &self,
-        unit: &impl AbilityUnit,
-        draw: &mut DrawList,
-        animate: bool,
-        shield_color: Color,
-    ) {
+    pub fn draw(&self, unit: &impl AbilityUnit, draw: &mut DrawList, animate: bool) {
         if unit.shield() > 0.0 {
             let (x, y) = unit.position();
-            draw.color = shield_color;
-            draw.color.lerp(Color::WHITE, Mathf::clamp(self.alpha.get()));
+            draw.color = unit.shield_color();
+            draw.color.lerp(Color::WHITE, Mathf::clamp(self.alpha));
             let points = |radius: f32| {
                 (0..self.sides)
                     .map(|i| {
@@ -189,8 +179,8 @@ impl ForceFieldAbility {
                     .collect::<Vec<_>>()
             };
             if animate {
-                draw.z = Layer::SHIELDS + 0.001 * self.alpha.get();
-                draw.push(Primitive::Polygon(points(self.radius_scale.get() * self.radius)));
+                draw.z = Layer::SHIELDS + 0.001 * self.alpha;
+                draw.push(Primitive::Polygon(points(self.radius_scale * self.radius)));
             } else {
                 draw.z = Layer::SHIELDS;
                 draw.stroke = 1.5;

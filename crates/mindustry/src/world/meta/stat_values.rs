@@ -48,28 +48,14 @@ pub fn percent_modifier(value: f32) -> StatValue {
         merge: true,
     }
 }
-pub fn items(stacks: crate::type_::ItemStackArrayRef) -> StatValue {
+pub fn items(stacks: Vec<ItemStack>) -> StatValue {
     StatValue::Items {
         stacks,
         display_name: true,
         time_period: None,
     }
 }
-pub fn required_items(
-    stacks: crate::type_::ItemStackArrayRef,
-    display_name: bool,
-    time_period: Option<f32>,
-) -> StatValue {
-    StatValue::RequiredItems { stacks, display_name, time_period }
-}
-pub fn required_liquids(
-    time_period: f32,
-    per_second: bool,
-    stacks: crate::world::consumers::RequirementArray<LiquidStack>,
-) -> StatValue {
-    StatValue::RequiredLiquids { stacks, time_period, per_second }
-}
-pub fn liquid(liquid: crate::type_::LiquidRef, amount: f32, per_second: bool) -> StatValue {
+pub fn liquid(liquid: ContentId, amount: f32, per_second: bool) -> StatValue {
     StatValue::Liquid {
         liquid,
         amount,
@@ -77,5 +63,10 @@ pub fn liquid(liquid: crate::type_::LiquidRef, amount: f32, per_second: bool) ->
     }
 }
 pub fn liquids(time_period: f32, per_second: bool, stacks: &[LiquidStack]) -> StatValue {
-    required_liquids(time_period, per_second, stacks.to_vec().into())
+    StatValue::Sequence(
+        stacks
+            .iter()
+            .map(|s| liquid(s.liquid, s.amount * (60.0 / time_period), per_second))
+            .collect(),
+    )
 }

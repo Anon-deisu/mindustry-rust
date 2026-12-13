@@ -1,39 +1,50 @@
 // Source: core/src/mindustry/logic/LExecutor.java, UnitControlI
 // Source: core/src/mindustry/entities/Units.java, closest / nearby
-// Source: core/src/mindustry/input/InputHandler.java, unitBuildingControlSelect
 use super::LogicExecutionError;
 use crate::{
-    arc::math::Rect, core::World, entities::{UnitRef, UnitWorld},
-    input::{remote_control, remote_payload::{self, PayloadCall}},
-    world::meta::BuildVisibility,
+    EntityId,
+    arc::math::Rect,
+    core::World,
+    entities::UnitWorld,
+    type_::UnitEntityKind,
+    world::{build::BuildEnvironment, meta::BuildVisibility},
 };
+
+pub(super) fn is_payload_unit(units: &UnitWorld, id: EntityId) -> bool {
+    matches!(
+        units.unit_type(units.units[&id].type_id).constructor,
+        UnitEntityKind::Payload | UnitEntityKind::BuildingTetherPayload
+    )
+}
 
 pub(super) fn drop(
     world: &mut World,
     units: &mut UnitWorld,
-    combat: &mut crate::entities::CombatWorld,
-    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    reference: &UnitRef,
+    environment: &BuildEnvironment<'_>,
+    id: EntityId,
 ) -> Result<(), LogicExecutionError> {
-    let unit = units.resolve_ref(world, reference, None);
-    let call = PayloadCall::Dropped { unit: Some(unit.unit_ref()), x: unit.x, y: unit.y };
-    remote_payload::call(frame, world, units, combat, call).map_err(Into::into)
+    let mut unit = units.units.remove(&id).unwrap();
+    let definition = units.unit_type_ref(unit.type_id);
+    let mut controllers = std::mem::take(&mut units.ai.controllers);
+    let result = units.drop_last_carried_payload(
+        world,
+        &mut unit,
+        &definition,
+        &mut controllers,
+        environment,
+    );
+    units.ai.controllers = controllers;
+    units.units.insert(id, unit);
+    result.map(|_| ()).map_err(Into::into)
 }
 
-pub(super) fn take_unit(
-    world: &mut World,
-    units: &mut UnitWorld,
-    combat: &mut crate::entities::CombatWorld,
-    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    reference: &UnitRef,
-) -> Result<(), LogicExecutionError> {
-    let carrier = units.resolve_ref(world, reference, None);
-    let definition = units.resolve_unit_type(carrier.type_ref());
+pub(super) fn take_unit(world: &mut World, units: &mut UnitWorld, id: EntityId) {
+    let carrier = &units.units[&id];
+    let definition = units.unit_type(carrier.type_id);
     let range = definition.hit_size * 2.0;
     let mut closest = None;
     let mut closest_distance = 0.0;
     for candidate in units.units_in_rect(
-        world,
         Some(carrier.team),
         Rect::new(
             carrier.x - range,
@@ -42,10 +53,10 @@ pub(super) fn take_unit(
             range * 2.0,
         ),
     ) {
-        let unit = units.resolve_ref(world, &candidate, None);
+        let unit = &units.units[&candidate];
         if !unit.within(carrier.x, carrier.y, range + unit.hit_size / 2.0)
-            || !super::unit_control::unit_valid(world, units, unit)
-            || candidate == carrier.reference
+            || !unit.is_valid()
+            || candidate == id
             || !unit.is_ai()
             || !unit.is_grounded()
             || !units.can_pickup_unit_payload(world, carrier, definition, unit)
@@ -62,68 +73,76 @@ pub(super) fn take_unit(
         }
     }
     if let Some(target) = closest {
-        let call = PayloadCall::PickedUnit { unit: Some(carrier.unit_ref()), target: Some(target) };
-        remote_payload::call(frame, world, units, combat, call)?;
+        let mut carrier = units.units.remove(&id).unwrap();
+        let mut controllers = std::mem::take(&mut units.ai.controllers);
+        units.pickup_unit_payload(world, &mut carrier, target, &mut controllers);
+        units.ai.controllers = controllers;
+        units.units.insert(id, carrier);
     }
-    Ok(())
 }
 
 pub(super) fn take_building(
     world: &mut World,
     units: &mut UnitWorld,
-    combat: &mut crate::entities::CombatWorld,
-    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    reference: &UnitRef,
+    id: EntityId,
 ) -> Result<(), LogicExecutionError> {
-    let carrier = units.resolve_ref(world, reference, None);
-    let definition = units.resolve_unit_type(carrier.type_ref());
+    let carrier = &units.units[&id];
+    let definition = units.unit_type(carrier.type_id);
     let Some(building) = world
         .build_world(carrier.x, carrier.y)
         .filter(|building| building.team == carrier.team)
     else {
         return Ok(());
     };
-    let target = building.object_ref();
-    let current = world.building_payload_ref(units, &target, None)?;
+    let current = world.building_payload(building.id)?;
     let whole_building =
-        if current.is_some_and(|payload| carrier.can_pickup_payload(&payload, definition, world, units)) {
+        if current.is_some_and(|payload| carrier.can_pickup_payload(definition, payload, world)) {
             false
         } else {
-            let block = world.resolve_block(&building.block);
+            let block = world.block(building.block);
             if matches!(block.build_visibility, BuildVisibility::Hidden)
-                || !world.building_can_pickup_ref(units, &target, None)?
-                || carrier.payload_used(world, units) + (block.size * block.size * 64) as f32
+                || !world.building_can_pickup(building.id)?
+                || carrier.payload_used(&world.blocks) + (block.size * block.size * 64) as f32
                     > definition.payload_capacity + 0.001
             {
                 return Ok(());
             }
             true
         };
-    let call = PayloadCall::PickedBuild {
-        unit: Some(carrier.unit_ref()), build: Some(target), on_ground: whole_building,
-    };
-    remote_payload::call(frame, world, units, combat, call).map_err(Into::into)
+    let target = building.id;
+    let mut carrier = units.units.remove(&id).unwrap();
+    let result = units.pickup_build_payload(world, &mut carrier, target, whole_building);
+    units.units.insert(id, carrier);
+    result.map_err(Into::into)
 }
 
 pub(super) fn enter(
     world: &mut World,
     units: &mut UnitWorld,
-    combat: &mut crate::entities::CombatWorld,
-    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    reference: &UnitRef,
-) -> Result<(), LogicExecutionError> {
-    let unit = units.resolve_ref(world, reference, None);
+    id: EntityId,
+) -> Result<Option<crate::entities::comp::payload_comp::PayloadUnitIdTask>, LogicExecutionError> {
+    let unit = &units.units[&id];
     let Some(building) = world
         .build_world(unit.x, unit.y)
         .filter(|building| building.team == unit.team)
     else {
-        return Ok(());
+        return Ok(None);
     };
-    let building = building.object_ref();
-    if remote_control::can_control_select(world, units, &building, reference, frame.state)? {
-        remote_control::call_unit_building_control_select(
-            frame, world, units, combat, Some(reference), Some(&building), None,
-        )?;
+    if !world.can_enter_unit_payload(building.id, unit, units.unit_type(unit.type_id))? {
+        return Ok(None);
     }
-    Ok(())
+    let building = building.id;
+    let unit = units.units.remove(&id).unwrap();
+    let controller = Box::new(units.ai.controllers.remove(&id).unwrap());
+    match units.control_select_unit_payload(world, unit, building, controller) {
+        Ok(task) => {
+            units.unit_group.remove(id);
+            Ok(task)
+        }
+        Err((error, unit, controller)) => {
+            units.units.insert(id, unit);
+            units.ai.controllers.insert(id, *controller);
+            Err(error.into())
+        }
+    }
 }

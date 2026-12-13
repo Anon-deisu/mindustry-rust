@@ -126,31 +126,21 @@ impl FileChooserRequest {
     pub fn native_result(&self, mut files: Vec<PathBuf>) -> Vec<PathBuf> {
         if !self.open {
             if let Some(file) = files.first_mut() {
-                // Fi.extension also treats the leading dot in ".MSAV" as a separator.
-                let name = file.file_name().unwrap().to_string_lossy();
-                let matches = name.rsplit_once('.').is_some_and(|(_, extension)| {
-                    self.extensions
-                        .iter()
-                        .any(|allowed| allowed.eq_ignore_ascii_case(extension))
-                });
+                let matches =
+                    file.extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|extension| {
+                            self.extensions
+                                .iter()
+                                .any(|allowed| allowed.eq_ignore_ascii_case(extension))
+                        });
                 if !matches {
-                    replace_extension(file, &self.extensions[0]);
+                    file.set_extension(&self.extensions[0]);
                 }
             }
         }
         self.handle_choose_result(files)
     }
-}
-
-/// Fi.nameWithoutExtension removes the final dot even for names such as `.save`.
-pub(super) fn replace_extension(path: &mut PathBuf, extension: &str) {
-    let name = path.file_name().unwrap().to_string_lossy();
-    let stem = match name.rfind('.') {
-        Some(index) => &name[..index],
-        None => &name,
-    };
-    let replacement = format!("{stem}.{extension}");
-    path.set_file_name(replacement);
 }
 
 /// Arc Strings.sanitizeFilename: Windows reserved basenames plus the exact forbidden character set.

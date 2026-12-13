@@ -6,7 +6,7 @@ use super::{
     type_io::array_length,
 };
 use crate::modding::{
-    data::{Asset, AssetRef, AssetSeq, DataAssetType, ImageAsset, PatchAsset},
+    data::{Asset, DataAssetType, ImageAsset, PatchAsset},
     data_asset_cache::DataAssetCache,
 };
 use std::io::{self, Read, Write};
@@ -17,10 +17,10 @@ pub fn read_data_patches<R: Read>(
     version: i32,
     cache: &mut DataAssetCache,
     mut random_uuid: impl FnMut() -> String,
-) -> io::Result<AssetSeq> {
+) -> io::Result<Vec<Asset>> {
     let mut assets = Vec::new();
     if version < 11 {
-        return Ok(AssetSeq::from_assets(assets));
+        return Ok(assets);
     }
     if version <= 12 {
         let count = if version == 11 {
@@ -48,7 +48,7 @@ pub fn read_data_patches<R: Read>(
                 assets.push(Asset::Image(ImageAsset::new(&name, cache.add(&bytes)?)));
             }
         }
-        return Ok(AssetSeq::from_assets(assets));
+        return Ok(assets);
     }
     input.read_i32()?; // DataPatcher patch format version: upstream currently ignores it.
     let count = input.read_i32()?;
@@ -78,19 +78,18 @@ pub fn read_data_patches<R: Read>(
         }
         assets.push(asset);
     }
-    Ok(AssetSeq::from_assets(assets))
+    Ok(assets)
 }
 
 pub fn write_data_patches<W: Write>(
     output: &mut Writes<W>,
-    assets: &[AssetRef],
+    assets: &[Asset],
     force_embed: bool,
     cache: &DataAssetCache,
 ) -> io::Result<()> {
     output.write_i32(crate::modding::data_patcher::PATCH_FORMAT_VERSION)?;
     output.write_i32(assets.len() as i32)?;
-    for reference in assets {
-        let asset = reference.borrow();
+    for asset in assets {
         let base = asset.base();
         let embed = force_embed || base.is_always_embedded() || base.byte_hash.is_none();
         output.write_u8(base.asset_type as u8)?;

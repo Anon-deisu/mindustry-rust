@@ -1,5 +1,4 @@
 // Source: core/src/mindustry/graphics/FogRenderer.java
-// Source: core/src/mindustry/graphics/MinimapRenderer.java (shared fog texture pass)
 // Source: core/assets/shaders/fog.frag
 // Source: Arc/arc-core/src/arc/graphics/g2d/Draw.java
 //! Native framebuffer execution of FogRenderer's prepared original passes.
@@ -34,7 +33,6 @@ impl FogGpu {
         unsafe {
             let mask_program = program(
                 gl,
-                crate::shader_dialect::InlinePrecision::Medium,
                 r#"#version 330 core
 layout(location=0) in vec2 position;
 uniform vec2 extent;
@@ -47,7 +45,6 @@ void main(){ out_color=vec4(1.0); }
             )?;
             let fog_program = program(
                 gl,
-                crate::shader_dialect::InlinePrecision::High,
                 r#"#version 330 core
 layout(location=0) in vec2 position;
 layout(location=1) in vec2 texture_coordinates;
@@ -99,8 +96,8 @@ void main(){
     }
 
     /// Updates the tile-resolution reveal masks, preserving static exploration.
-    /// Returns to the host screen target; call composite at Layer.fogOfWar.
-    pub fn prepare(&mut self, gl: &glow::Context, frame: &FogFrame, target: Option<glow::Framebuffer>) -> Result<(), Box<dyn Error>> {
+    /// Leaves framebuffer zero bound; call composite at Layer.fogOfWar.
+    pub fn prepare(&mut self, gl: &glow::Context, frame: &FogFrame) -> Result<(), Box<dyn Error>> {
         unsafe {
             if self.width != frame.width || self.height != frame.height {
                 self.width = frame.width;
@@ -172,13 +169,13 @@ void main(){
                 self.draw_mask(gl, update);
             }
             gl.disable(glow::SCISSOR_TEST);
-            gl.bind_framebuffer(glow::FRAMEBUFFER, target);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
         }
         Ok(())
     }
 
     /// Runs the exact quantized fog shader: dynamic first, then static. Returns
-    /// with the enclosing scene viewport/target and conventional alpha blending.
+    /// with screen viewport, framebuffer zero and conventional alpha blending.
     /// Caller rebinds its own shader and VAO before continuing the scene batch.
     pub fn composite(
         &self,
@@ -187,10 +184,9 @@ void main(){
         view: Viewport,
         screen_width: u32,
         screen_height: u32,
-        target: Option<glow::Framebuffer>,
     ) {
         unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, target);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             gl.viewport(0, 0, screen_width as i32, screen_height as i32);
             gl.disable(glow::SCISSOR_TEST);
             gl.enable(glow::BLEND);
@@ -199,13 +195,6 @@ void main(){
             gl.use_program(Some(self.fog_program));
             gl.bind_vertex_array(Some(self.vao));
             gl.active_texture(glow::TEXTURE0);
-            // FogRenderer.draw restores these after MinimapRenderer's nearest
-            // sampling. Texture filter state belongs to the shared FBO textures.
-            for texture in [Some(self.dynamic_texture), frame.static_fog.then_some(self.static_texture)].into_iter().flatten() {
-                gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
-                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
-            }
             self.composite_mask(
                 gl,
                 self.dynamic_texture,
@@ -219,50 +208,6 @@ void main(){
                     frame.uv(view, true),
                     frame.static_color,
                 );
-            }
-        }
-    }
-    /// MinimapRenderer draws the same reveal textures in its entity transform.
-    /// The enclosing actor owns framebuffer, viewport and scissor state.
-    pub fn composite_minimap(
-        &self,
-        gl: &glow::Context,
-        frame: &mindustry::graphics::minimap_renderer::MinimapFog,
-        screen: [u32; 2],
-        outer: Option<&mindustry::arc::math::Mat>,
-    ) {
-        let mut transform = frame.transform;
-        if let Some(outer) = outer { transform.mul_left(outer); }
-        let [width, height] = frame.world_size;
-        let points = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];
-        let uv = frame.uv;
-        let uvs = [[uv[0], uv[3]], [uv[2], uv[3]], [uv[2], uv[1]], [uv[0], uv[1]]];
-        let m = transform.val;
-        let mut vertices = Vec::with_capacity(24);
-        for index in [0, 1, 2, 2, 3, 0] {
-            let [x, y] = points[index];
-            vertices.extend_from_slice(&[
-                (m[0]*x + m[3]*y + m[6]) / screen[0] as f32 * 2.0 - 1.0,
-                (m[1]*x + m[4]*y + m[7]) / screen[1] as f32 * 2.0 - 1.0,
-                uvs[index][0], uvs[index][1],
-            ]);
-        }
-        unsafe {
-            gl.enable(glow::BLEND);
-            gl.blend_equation(glow::FUNC_ADD);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
-            gl.use_program(Some(self.fog_program));
-            gl.bind_vertex_array(Some(self.vao));
-            gl.active_texture(glow::TEXTURE0);
-            for (texture, color) in [
-                Some((self.dynamic_texture, frame.dynamic_color)),
-                frame.static_fog.then_some((self.static_texture, Color::BLACK)),
-            ].into_iter().flatten() {
-                gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::NEAREST as i32);
-                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::NEAREST as i32);
-                gl.uniform_4_f32(Some(&self.fog_color), color.r, color.g, color.b, color.a);
-                self.submit(gl, &vertices);
             }
         }
     }
@@ -363,7 +308,6 @@ unsafe fn texture(gl: &glow::Context) -> Result<glow::Texture, String> {
 }
 unsafe fn program(
     gl: &glow::Context,
-    precision: crate::shader_dialect::InlinePrecision,
     vertex: &str,
     fragment: &str,
 ) -> Result<glow::Program, String> {
@@ -374,8 +318,7 @@ unsafe fn program(
             (glow::FRAGMENT_SHADER, fragment),
         ] {
             let shader = gl.create_shader(kind)?;
-            let source = crate::shader_dialect::inline_source(gl, kind, source, precision);
-            gl.shader_source(shader, &source);
+            gl.shader_source(shader, source);
             gl.compile_shader(shader);
             if !gl.get_shader_compile_status(shader) {
                 return Err(gl.get_shader_info_log(shader));

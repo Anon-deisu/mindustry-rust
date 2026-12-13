@@ -1,35 +1,25 @@
 // Source: core/src/mindustry/entities/comp/BlockUnitComp.java
 use crate::{
-    EntityId, TeamId,
-    ctype::ContentRef,
+    ContentId, EntityId, TeamId,
     entities::Unit,
     type_::UnitType,
-    world::{Block, Building, BuildingRef},
+    world::{Block, Building},
 };
 
 /// The internal BlockUnit object is a Unit with a linked building, never a member of Groups.unit.
 pub struct BlockUnitComp {
     pub unit: Unit,
-    pub tile: Option<BuildingRef>,
+    pub tile: Option<EntityId>,
 }
 
 /// Building lifecycle calls retain their virtual World implementations.
 pub trait BlockUnitContext {
-    fn building(&self, reference: &BuildingRef) -> &Building;
-    fn block(&self, reference: &ContentRef) -> &Block;
-    fn is_building_valid(&self, reference: &BuildingRef) -> bool;
-    fn kill_building(&mut self, reference: &BuildingRef) -> std::io::Result<()>;
-    fn damage_building(
-        &mut self,
-        reference: &BuildingRef,
-        amount: f32,
-        with_effect: bool,
-    ) -> std::io::Result<()>;
-    fn change_building_team(
-        &mut self,
-        reference: &BuildingRef,
-        team: TeamId,
-    ) -> std::io::Result<()>;
+    fn building(&self, id: EntityId) -> Option<&Building>;
+    fn block(&self, id: ContentId) -> &Block;
+    fn is_building_valid(&self, id: EntityId) -> bool;
+    fn kill_building(&mut self, id: EntityId);
+    fn damage_building(&mut self, id: EntityId, amount: f32, with_effect: bool);
+    fn change_building_team(&mut self, id: EntityId, team: TeamId);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,14 +34,14 @@ impl std::fmt::Display for UnboundBlockUnit {
 impl std::error::Error for UnboundBlockUnit {}
 
 impl BlockUnitComp {
-    pub fn new(id: EntityId, definition: &UnitType, team: TeamId, copper: &ContentRef) -> Self {
+    pub fn new(id: EntityId, definition: &UnitType, team: TeamId) -> Self {
         Self {
-            unit: Unit::new(id, definition, team, copper),
+            unit: Unit::new(id, definition, team),
             tile: None,
         }
     }
     pub fn tile(&mut self, building: &Building, block: &Block) {
-        self.tile = Some(building.object_ref());
+        self.tile = Some(building.id);
         self.unit.max_health = block.health as f32;
         self.unit.health = building.health;
         self.unit.hit_size = block.size as f32 * 8.0 * 0.7;
@@ -67,55 +57,43 @@ impl BlockUnitComp {
         }
     }
     pub fn update(&mut self, context: &impl BlockUnitContext) {
-        if let Some(reference) = &self.tile {
-            self.unit.team = context.building(reference).team;
+        if let Some(building) = self.tile.and_then(|id| context.building(id)) {
+            self.unit.team = building.team;
         }
         self.unit.dead = self.dead(context);
         self.unit.added = self.is_added(context);
     }
-    pub fn icon_block(&self, context: &impl BlockUnitContext) -> ContentRef {
-        context.building(self.tile.as_ref().unwrap()).block.clone()
+    pub fn icon_block(&self, context: &impl BlockUnitContext) -> ContentId {
+        context.building(self.tile.unwrap()).unwrap().block
     }
     pub fn ammof(&self) -> f32 {
         self.unit.ammo
     }
-    pub fn killed(&mut self, context: &mut impl BlockUnitContext) -> std::io::Result<()> {
-        context.kill_building(self.tile.as_ref().unwrap())
+    pub fn killed(&mut self, context: &mut impl BlockUnitContext) {
+        context.kill_building(self.tile.unwrap());
     }
-    pub fn damage(
-        &mut self,
-        amount: f32,
-        with_effect: bool,
-        context: &mut impl BlockUnitContext,
-    ) -> std::io::Result<()> {
-        context.damage_building(self.tile.as_ref().unwrap(), amount, with_effect)
+    pub fn damage(&mut self, amount: f32, with_effect: bool, context: &mut impl BlockUnitContext) {
+        context.damage_building(self.tile.unwrap(), amount, with_effect);
     }
     pub fn dead(&self, context: &impl BlockUnitContext) -> bool {
         self.tile
-            .as_ref()
-            .is_none_or(|reference| context.building(reference).dead)
+            .and_then(|id| context.building(id))
+            .is_none_or(|building| building.dead)
     }
     pub fn is_valid(&self, context: &impl BlockUnitContext) -> bool {
-        self.tile
-            .as_ref()
-            .is_some_and(|reference| context.is_building_valid(reference))
+        self.tile.is_some_and(|id| context.is_building_valid(id))
     }
     pub fn is_added(&self, context: &impl BlockUnitContext) -> bool {
         self.is_valid(context)
     }
-    pub fn team(
-        &mut self,
-        next: TeamId,
-        context: &mut impl BlockUnitContext,
-    ) -> std::io::Result<()> {
-        if let Some(reference) = &self.tile {
+    pub fn team(&mut self, next: TeamId, context: &mut impl BlockUnitContext) {
+        if let Some(id) = self.tile {
             if self.unit.team != next {
                 self.unit.team = next;
-                if context.building(reference).team != next {
-                    context.change_building_team(reference, next)?;
+                if context.building(id).unwrap().team != next {
+                    context.change_building_team(id, next);
                 }
             }
         }
-        Ok(())
     }
 }

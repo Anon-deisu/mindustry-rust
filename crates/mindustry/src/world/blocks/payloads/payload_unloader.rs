@@ -1,22 +1,14 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadUnloader.java
 use super::payload_loader::{PayloadLoader, PayloadLoaderState};
-use super::{PayloadDefinition, PayloadState};
-use super::payload_loader::{build_reference, current_build_reference};
-use super::update::with_payload_state;
+use super::{Payload, PayloadBlock};
 use crate::{
-    ContentId,
-    core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, Unit, UnitCombatAccess, UnitWorld},
+    core::World,
     world::{
-        Block, Building, BuildingRef, Definition,
-        blocks::{
-            defense::block_unit_world::resolve_building,
-            distribution::transfer_refs::dump_accumulate_ref,
-            liquid::transfer_refs::dump_liquid_ref,
-        },
+        blocks::{distribution::ItemWorld, liquid::LiquidWorld},
+        Block, Building,
     },
+    ContentId, EntityId,
 };
-use std::io;
 
 #[derive(Clone, Debug)]
 pub struct PayloadUnloader {
@@ -25,8 +17,9 @@ pub struct PayloadUnloader {
     pub max_power_unload: f32,
 }
 impl PayloadUnloader {
-    pub fn new(block: &mut Block) -> Self {
-        let mut loader = PayloadLoader::new(block);
+    pub fn new(payload: PayloadBlock) -> Self {
+        let mut loader = PayloadLoader::new(payload);
+        let block = &mut loader.payload.block;
         block.outputs_power = true;
         block.consumes_power = true;
         block.outputs_liquid = true;
@@ -53,126 +46,79 @@ impl PayloadUnloader {
     /// Called after the carried building update and moveInPayload. Raw module
     /// removal is the source behavior; no acceptItem/handleItem call is made.
     pub fn unload_contents(
-        definition: &Definition<PayloadDefinition>,
-        world: &mut World,
-        units: &mut UnitWorld,
-        receiver: &BuildingRef,
+        &self,
+        building: &mut Building,
+        state: &mut PayloadUnloaderState,
+        blocks: &[Block],
+        time: f32,
         delta: f32,
-        mut detached: Option<&mut Unit>,
     ) {
-        let mut access = UnitCombatAccess::new(units);
-        let payload = current_build_reference(world, access.world, receiver, detached.as_deref());
-        let building = resolve_building(world, &access, receiver, detached.as_deref(), None);
-        let full = building.items.as_ref().unwrap().total() >= world.resolve_block(&building.block).item_capacity;
-        let efficiency = building.efficiency;
-        let has_items = world.resolve_block(&resolve_building(world, &access, &payload, detached.as_deref(), None).block).has_items;
-        let time = world.time;
-        if has_items && !full && efficiency > 0.01
-            && crate::world::blocks::defense::block_unit_world::resolve_building_mut(world, &mut access, receiver, detached.as_deref_mut(), None).timer(
-                unloader_config(definition).loader.timer_load,
-                unloader_config(definition).loader.load_time / efficiency,
+        let full = |building: &Building| {
+            building.items.as_ref().unwrap().total() >= self.loader.payload.block.item_capacity
+        };
+        let Payload::Build(payload) = state.loader.base.payload.as_mut().unwrap() else {
+            unreachable!("unloader accepts building payloads only")
+        };
+        let block = &blocks[payload.build.block as usize];
+        if block.has_items
+            && !full(building)
+            && building.efficiency > 0.01
+            && building.timer(
+                self.loader.timer_load,
+                self.loader.load_time / building.efficiency,
                 time,
             )
         {
-            let mut index = 0;
-            while index < unloader_config(definition).loader.items_loaded {
-                let building = resolve_building(world, &access, receiver, detached.as_deref(), None);
-                if building.items.as_ref().unwrap().total() >= world.resolve_block(&building.block).item_capacity { break; }
-                let length = building.items.as_ref().unwrap().length();
-                for index in 0..length {
-                    let item = world.items.current_ref(index as ContentId);
-                    let payload = current_build_reference(world, access.world, receiver, detached.as_deref());
-                    if resolve_building(world, &access, &payload, detached.as_deref(), None).items.as_ref().unwrap().get(&item) > 0 {
-                        crate::world::blocks::defense::block_unit_world::resolve_building_mut(world, &mut access, &payload, detached.as_deref_mut(), None).items.as_mut().unwrap().remove(&item, 1);
-                        crate::world::blocks::defense::block_unit_world::resolve_building_mut(world, &mut access, receiver, detached.as_deref_mut(), None).items.as_mut().unwrap().add(&item, 1);
+            for _ in 0..self.loader.items_loaded {
+                if full(building) {
+                    break;
+                }
+                for index in 0..building.items.as_ref().unwrap().length() {
+                    let item = index as ContentId;
+                    if payload.build.items.as_ref().unwrap().get(item) > 0 {
+                        payload.build.items.as_mut().unwrap().remove(item, 1);
+                        building.items.as_mut().unwrap().add(item, 1);
                         break;
                     }
                 }
-                index += 1;
             }
         }
-        let payload = current_build_reference(world, access.world, receiver, detached.as_deref());
-        let carried = resolve_building(world, &access, &payload, detached.as_deref(), None);
-        let building = resolve_building(world, &access, receiver, detached.as_deref(), None);
-        if world.resolve_block(&carried.block).has_liquids
-            && carried.liquids.as_ref().unwrap().current_amount() >= 0.01
-            && (building.liquids.as_ref().unwrap().current() == carried.liquids.as_ref().unwrap().current()
+        if block.has_liquids
+            && payload.build.liquids.as_ref().unwrap().current_amount() >= 0.01
+            && (building.liquids.as_ref().unwrap().current()
+                == payload.build.liquids.as_ref().unwrap().current()
                 || building.liquids.as_ref().unwrap().current_amount() <= 0.2)
         {
-            let liquid = carried.liquids.as_ref().unwrap().current().clone();
-            let remaining = world.resolve_block(&building.block).liquid_capacity - building.liquids.as_ref().unwrap().current_amount();
-            let flow = (unloader_config(definition).loader.liquids_loaded * building.edelta(delta))
-                .min(remaining).min(carried.liquids.as_ref().unwrap().current_amount());
-            crate::world::blocks::defense::block_unit_world::resolve_building_mut(world, &mut access, receiver, detached.as_deref_mut(), None).liquids.as_mut().unwrap().add(&liquid, flow);
-            crate::world::blocks::defense::block_unit_world::resolve_building_mut(world, &mut access, &payload, detached.as_deref_mut(), None).liquids.as_mut().unwrap().remove(&liquid, flow);
+            let liquid = payload.build.liquids.as_ref().unwrap().current();
+            let remaining = self.loader.payload.block.liquid_capacity
+                - building.liquids.as_ref().unwrap().current_amount();
+            let flow = (self.loader.liquids_loaded * building.edelta(delta))
+                .min(remaining)
+                .min(payload.build.liquids.as_ref().unwrap().current_amount());
+            building.liquids.as_mut().unwrap().add(liquid, flow);
+            payload.build.liquids.as_mut().unwrap().remove(liquid, flow);
         }
-        let payload = current_build_reference(world, access.world, receiver, detached.as_deref());
-        let carried = resolve_building(world, &access, &payload, detached.as_deref(), None);
-        let capacity = world.resolve_block(&carried.block).cons_power.as_ref()
-            .filter(|power| power.power().buffered).map(|power| power.power().capacity);
-        if let Some(capacity) = capacity {
-            let total = carried.power.as_ref().unwrap().status * capacity;
-            let building = resolve_building(world, &access, receiver, detached.as_deref(), None);
-            let unloaded = (unloader_config(definition).max_power_unload * building.edelta(delta)).min(total);
-            with_payload_state(world, access.world, receiver, detached.as_deref_mut(), |_, state| {
-                let PayloadState::Unloader(state) = state else { unreachable!("unloader operation uses its original state") };
-                state.last_output_power = unloaded;
-            });
-            crate::world::blocks::defense::block_unit_world::resolve_building_mut(world, &mut access, &payload, detached.as_deref_mut(), None).power.as_mut().unwrap().status -= unloaded / capacity;
+        if let Some(power) = block.cons_power.as_ref().filter(|power| power.buffered) {
+            let status = &mut payload.build.power.as_mut().unwrap().status;
+            let total = *status * power.capacity;
+            let unloaded = (self.max_power_unload * building.edelta(delta)).min(total);
+            state.last_output_power = unloaded;
+            *status -= unloaded / power.capacity;
         }
     }
-    /// Executes the original dump tail on the retained allocation, including
-    /// live, carried and retired receivers. Transfer callbacks resolve that
-    /// same reference again before continuing the source operation.
-    pub fn dump_contents(
-        definition: &Definition<PayloadDefinition>,
-        world: &mut World,
-        combat: &mut CombatWorld,
-        access: &mut UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-        receiver: &BuildingRef,
-        delta: f32,
-        mut detached: Option<&mut Unit>,
-    ) -> io::Result<()> {
-        let liquid = resolve_building(world, access, receiver, detached.as_deref(), None)
-            .liquids
-            .as_ref()
-            .unwrap()
-            .current().clone();
-        dump_liquid_ref(
-            world,
-            combat,
-            access,
-            frame,
-            receiver,
-            &liquid,
-            2.0,
-            -1,
-            detached.as_deref_mut(),
-            None,
-        )?;
-        let mut index = 0;
-        while index < {
-            let guard = definition.borrow();
-            let PayloadDefinition::Unloader(config) = &*guard else {
-                unreachable!("unloader operation uses its original definition")
-            };
-            config.offload_speed
-        } {
-            dump_accumulate_ref(
-                world,
-                combat,
-                access,
-                frame,
-                receiver,
-                None,
-                delta,
-                detached.as_deref_mut(),
-                None,
-            )?;
-            index += 1;
+    pub fn dump_contents(&self, world: &mut World, id: EntityId, delta: f32) {
+        let base = &world.buildings[&id];
+        let position = base.tile;
+        let liquid = base.liquids.as_ref().unwrap().current();
+        LiquidWorld::dump_liquid(world, position, liquid);
+        for _ in 0..self.offload_speed {
+            let building = world.buildings.get_mut(&id).unwrap();
+            building.dump_accum += building.delta(delta);
+            while world.buildings[&id].dump_accum >= 1.0 {
+                dump_item(world, id);
+                world.buildings.get_mut(&id).unwrap().dump_accum -= 1.0;
+            }
         }
-        Ok(())
     }
 }
 #[derive(Default)]
@@ -181,22 +127,49 @@ pub struct PayloadUnloaderState {
     pub last_output_power: f32,
 }
 impl PayloadUnloaderState {
-    pub fn full(&self, building: &Building, base: &Block) -> bool {
-        building.items.as_ref().unwrap().total() >= base.item_capacity
+    pub fn full(&self, building: &Building, block: &PayloadUnloader) -> bool {
+        building.items.as_ref().unwrap().total() >= block.loader.payload.block.item_capacity
     }
-    pub fn should_export(&self, world: &World, units: &UnitWorld, detached: Option<&Unit>) -> bool {
-        let Some(reference) = self.loader.base.payload.as_ref().and_then(build_reference) else { return false; };
-        let payload = world.resolve_building_ref_with_detached(units, &reference, &[], detached.as_slice(), &[]);
-        let block = world.resolve_block(&payload.block);
-        (!block.has_items || payload.items.as_ref().unwrap().total() == 0)
-            && (!block.has_liquids || payload.liquids.as_ref().unwrap().current_amount() <= 0.011)
-            && (!self.loader.has_battery(world, units, detached) || payload.power.as_ref().unwrap().status <= 0.0000001)
+    pub fn should_export(&self, blocks: &[Block]) -> bool {
+        let Some(Payload::Build(payload)) = &self.loader.base.payload else {
+            return false;
+        };
+        let block = &blocks[payload.build.block as usize];
+        (!block.has_items || payload.build.items.as_ref().unwrap().total() == 0)
+            && (!block.has_liquids
+                || payload.build.liquids.as_ref().unwrap().current_amount() <= 0.011)
+            && (!self.loader.has_battery(blocks)
+                || payload.build.power.as_ref().unwrap().status <= 0.0000001)
     }
 }
-
-fn unloader_config(definition: &Definition<PayloadDefinition>) -> std::cell::Ref<'_, PayloadUnloader> {
-    std::cell::Ref::map(definition.borrow(), |definition| {
-        let PayloadDefinition::Unloader(config) = definition else { unreachable!("unloader operation uses its original definition") };
-        config
-    })
+fn dump_item(world: &mut World, id: EntityId) -> bool {
+    let building = &world.buildings[&id];
+    if building.items.as_ref().unwrap().total() == 0 || building.proximity.is_empty() {
+        return false;
+    }
+    let position = building.tile;
+    let proximity = building.proximity.clone();
+    let dump = building.cdump as usize;
+    for index in 0..proximity.len() {
+        let other = proximity[(index + dump) % proximity.len()];
+        for item in 0..world.item_count {
+            let item = item as ContentId;
+            if world.buildings[&id].items.as_ref().unwrap().get(item) > 0
+                && ItemWorld::accept_item(world, other, position, item)
+            {
+                ItemWorld::handle_item(world, other, position, item);
+                let building = world.buildings.get_mut(&id).unwrap();
+                building.items.as_mut().unwrap().remove(item, 1);
+                if !building.proximity.is_empty() {
+                    building.cdump = (building.cdump + 1) % building.proximity.len() as i32;
+                }
+                return true;
+            }
+        }
+        let building = world.buildings.get_mut(&id).unwrap();
+        if !building.proximity.is_empty() {
+            building.cdump = (building.cdump + 1) % building.proximity.len() as i32;
+        }
+    }
+    false
 }

@@ -20,6 +20,7 @@ impl ConsumePower {
     }
     pub fn apply(&self, block: &mut Block) {
         block.has_power = true;
+        block.cons_power = Some(self.clone());
     }
     pub fn ignore(&self) -> bool {
         self.buffered

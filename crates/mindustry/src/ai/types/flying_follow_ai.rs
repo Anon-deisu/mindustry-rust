@@ -6,7 +6,7 @@ use crate::{
         comp::unit_comp::Unit,
         units::{
             ai_controller::AIController, unit_controller::UnitControllerKind,
-            weapon_mount::WeaponTargetRef,
+            weapon_mount::WeaponTargetId,
         },
     },
     game::GameState,
@@ -16,7 +16,7 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct FlyingFollowAI {
     pub flying: FlyingAI,
-    pub following: Option<WeaponTargetRef>,
+    pub following: Option<WeaponTargetId>,
     pub fallback: Option<FlyingAI>,
 }
 impl FlyingFollowAI {
@@ -28,7 +28,7 @@ impl FlyingFollowAI {
         }
     }
     pub fn use_fallback(unit: &Unit, state: &GameState) -> bool {
-        state.rules.borrow().pvp || state.rules.borrow().wave_team != unit.team
+        state.rules.pvp || state.rules.wave_team != unit.team
     }
     pub fn prepare_fallback(
         &mut self,
@@ -60,8 +60,7 @@ impl FlyingFollowAI {
                     .flying
                     .base
                     .target
-                    .as_ref()
-                    .map(|reference| context.target_with_detached(reference, Some(unit)))
+                    .and_then(|id| context.target(id))
                     .is_some_and(|target| {
                         unit.within(target.position.x, target.position.y, definition.max_range)
                     }))
@@ -91,11 +90,7 @@ impl FlyingFollowAI {
         definition: &UnitType,
         context: &AiContext<'_>,
     ) {
-        if let Some(following) = self
-            .following
-            .as_ref()
-            .map(|reference| context.target_with_detached(reference, Some(unit)))
-        {
+        if let Some(following) = self.following.and_then(|id| context.target(id)) {
             self.flying.base.move_to(
                 unit,
                 definition,
@@ -108,13 +103,7 @@ impl FlyingFollowAI {
                 false,
             );
         } else if !definition.weapons.is_empty() {
-            if let Some(target) = self
-                .flying
-                .base
-                .target
-                .as_ref()
-                .map(|reference| context.target_with_detached(reference, Some(unit)))
-            {
+            if let Some(target) = self.flying.base.target.and_then(|id| context.target(id)) {
                 self.flying.base.move_to(
                     unit,
                     definition,
@@ -129,13 +118,11 @@ impl FlyingFollowAI {
             }
         }
         let facing = if self.should_face_target(unit, definition, context) {
-            self.flying.base.target.as_ref()
+            self.flying.base.target
         } else {
-            self.following.as_ref()
+            self.following
         };
-        if let Some(facing) =
-            facing.map(|reference| context.target_with_detached(reference, Some(unit)))
-        {
+        if let Some(facing) = facing.and_then(|id| context.target(id)) {
             unit.look_at(
                 Angles::angle_between(unit.x, unit.y, facing.position.x, facing.position.y),
                 definition,
@@ -144,21 +131,25 @@ impl FlyingFollowAI {
         }
         if self.flying.base.timer_get(2, context.time, 30.0) {
             self.following = context
-                .closest_ally(
-                    unit,
-                    definition.range.max(400.0),
-                    |other| {
-                        other.type_ref.as_ref() != unit.type_ref.as_ref()
-                            && !matches!(
-                                other.controller,
-                                UnitControllerKind::Factory(ControllerFactory::FlyingFollow)
-                            )
-                    },
-                    |other| {
-                        -other.max_health + Mathf::dst2(other.x, other.y, unit.x, unit.y) / 6400.0
-                    },
-                )
-                .map(WeaponTargetRef::Unit);
+                .units
+                .units
+                .values()
+                .filter(|other| {
+                    other.team == unit.team
+                        && other.is_valid()
+                        && other.type_id != unit.type_id
+                        && !matches!(
+                            other.controller,
+                            UnitControllerKind::Factory(ControllerFactory::FlyingFollow)
+                        )
+                        && other.within(unit.x, unit.y, definition.range.max(400.0))
+                })
+                .min_by(|a, b| {
+                    (-a.max_health + Mathf::dst2(a.x, a.y, unit.x, unit.y) / 6400.0).total_cmp(
+                        &(-b.max_health + Mathf::dst2(b.x, b.y, unit.x, unit.y) / 6400.0),
+                    )
+                })
+                .map(|other| WeaponTargetId::Unit(other.id));
         }
     }
     pub fn update_unit(&mut self, unit: &mut Unit, definition: &UnitType, context: &AiContext<'_>) {

@@ -1,13 +1,13 @@
 // Source: core/src/mindustry/world/blocks/distribution/ArmoredConveyor.java
-use super::ItemWorldView;
 
-use super::{ConveyorBuild, TransportKind};
+use super::{ConveyorBuild, ItemWorld, TransportKind};
+use crate::TilePosition;
 
-pub fn accept_item<K: Copy + Eq>(
+pub fn accept_item(
     state: &ConveyorBuild,
-    world: &impl ItemWorldView<K>,
-    position: K,
-    source: K,
+    world: &impl ItemWorld,
+    position: TilePosition,
+    source: TilePosition,
 ) -> bool {
     state.accept_item(world, position, source)
         && (world.kind(source) == TransportKind::Conveyor

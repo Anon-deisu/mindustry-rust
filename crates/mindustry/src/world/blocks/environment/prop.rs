@@ -1,41 +1,18 @@
 // Source: core/src/mindustry/world/blocks/environment/Prop.java
-use super::wobble_prop::variant_region;
-use crate::{
-    graphics::{
-        draw::{DrawList, RegionSource},
-        layer::Layer,
-    },
-    world::{Block, Tile, draw::sprite},
-};
+use crate::{ContentId, world::Block};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Prop {
+    pub block: Block,
     pub layer: f32,
 }
 impl Prop {
-    pub fn new(block: &mut Block) -> Self {
+    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+        let mut block = Block::new(id, name);
         block.breakable = true;
         block.always_replace = true;
         block.instant_deconstruct = true;
         block.unit_move_breakable = true;
-        block.break_effect = "breakProp".into();
-        block.break_sound = "rockBreak".into();
-        Self { layer: Layer::BLOCK_PROP }
-    }
-    pub fn draw_base(
-        &self,
-        block: &Block,
-        tile: &Tile,
-        regions: &impl RegionSource,
-        draw: &mut DrawList,
-    ) {
-        draw.z = self.layer;
-        sprite(
-            draw,
-            &variant_region(block, tile, regions),
-            tile.worldx(),
-            tile.worldy(),
-            0.0,
-        );
+        Self { block, layer: 32.0 }
     }
 }

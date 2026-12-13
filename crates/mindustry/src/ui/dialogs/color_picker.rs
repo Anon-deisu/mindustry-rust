@@ -1,13 +1,10 @@
 // Source: core/src/mindustry/ui/dialogs/ColorPicker.java
 use crate::ui::{
     Bundle, Styles, UiInput,
-    element::{Bounds, TextMetrics, WHITE},
+    element::{Bounds, WHITE},
 };
 use crate::{
-    arc::{
-        graphics::Color,
-        scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
-    },
+    arc::graphics::Color,
     graphics::draw::{DrawList, FontKind, align},
 };
 
@@ -45,7 +42,6 @@ pub struct ColorPicker {
     pointer: [f32; 2],
     pressed: Option<Hit>,
     hex_focused: bool,
-    hex_editor: Option<TextField>,
 }
 impl Default for ColorPicker {
     fn default() -> Self {
@@ -62,7 +58,6 @@ impl Default for ColorPicker {
             pointer: [0.0; 2],
             pressed: None,
             hex_focused: false,
-            hex_editor: None,
         }
     }
 }
@@ -79,7 +74,6 @@ impl ColorPicker {
         self.hex = color.to_string();
         self.pressed = None;
         self.hex_focused = false;
-        self.hex_editor = None;
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
@@ -234,77 +228,6 @@ impl ColorPicker {
         }
         None
     }
-
-    pub(crate) fn focused_text_field_id(&self) -> Option<u64> {
-        self.hex_editor
-            .as_ref()
-            .filter(|field| self.shown && field.focused())
-            .map(TextField::instance_id)
-    }
-
-    pub(crate) fn cancel_native_repeat(&mut self, field_id: u64) {
-        if let Some(field) = &mut self.hex_editor {
-            field.cancel_native_repeat(field_id);
-        }
-    }
-
-    fn prepare_hex(&mut self, style: &TextFieldStyle, metrics: &impl TextMetrics) -> &mut TextField {
-        let bounds = self.field();
-        let field = self.hex_editor.get_or_insert_with(|| {
-            let mut field = TextField::new(&self.hex, metrics);
-            field.set_validator(Some(std::rc::Rc::new(|text| {
-                String::from_utf16(text).is_ok_and(|value| Color::value_of(&value).is_ok())
-            })));
-            field
-        });
-        field.style = style.clone();
-        field.scale = self.scale;
-        field.set_bounds(bounds, metrics);
-        field
-    }
-
-    /// The rules and logic dialogs own native keyboard focus and clipboard dispatch.
-    pub(crate) fn input_with_text(
-        &mut self,
-        event: UiInput,
-        style: &TextFieldStyle,
-        metrics: &impl TextMetrics,
-    ) -> (Option<Color>, Vec<TextFieldCommand>) {
-        let field = self.prepare_hex(style, metrics);
-        let response = field.input(&event, metrics);
-        let mut result = None;
-        if response.changed && let Ok(hex) = field.text() {
-            self.hex = hex;
-            self.edit_hex();
-            // A changed slider can rewrite the hex string. Arc's setText keeps
-            // the current cursor and selection when the string is unchanged.
-            self.hex_editor.as_mut().unwrap().set_text(&self.hex, metrics);
-        } else if matches!(
-            event,
-            UiInput::PointerMoved { .. } | UiInput::PointerDown | UiInput::PointerUp | UiInput::KeyEscape
-        ) {
-            let dragging = matches!(self.pressed, Some(Hit::Slider(_)));
-            result = self.input(event);
-            let field = self.hex_editor.as_mut().unwrap();
-            field.set_focused(self.shown && self.hex_focused);
-            if dragging || matches!(self.pressed, Some(Hit::Slider(_))) {
-                field.set_text(&self.hex, metrics);
-            }
-        }
-        let commands = response
-            .commands
-            .into_iter()
-            .filter_map(|command| match command {
-                TextFieldCommand::Typed(_) => None,
-                TextFieldCommand::TraverseFocus { .. } => {
-                    Some(TextFieldCommand::OnscreenKeyboard(false))
-                }
-                command => Some(command),
-            })
-            .collect();
-        (result, commands)
-    }
-
     fn gradient(list: &mut DrawList, b: Bounds, left: Color, right: Color) {
         list.textured_quad(
             "whiteui",
@@ -317,7 +240,7 @@ impl ColorPicker {
             [left, right, right, left],
         );
     }
-    fn draw_controls(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
         styles
             .get("defaultDialog")
             .drawable("stageBackground")
@@ -446,23 +369,6 @@ impl ColorPicker {
                 .unwrap()
                 .draw(list, knob, self.scale, 1.0);
         }
-    }
-
-    pub(crate) fn draw_with_text(
-        &mut self,
-        list: &mut DrawList,
-        bundle: &Bundle,
-        styles: &Styles,
-        style: &TextFieldStyle,
-        metrics: &impl TextMetrics,
-    ) {
-        self.draw_controls(list, bundle, styles);
-        self.prepare_hex(style, metrics).draw(list, metrics, 1.0);
-        self.draw_buttons(list, bundle, styles);
-    }
-
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
-        self.draw_controls(list, bundle, styles);
         let field = self.field();
         styles
             .get("defaultField")
@@ -482,10 +388,6 @@ impl ColorPicker {
             align::LEFT,
             FontKind::Default,
         );
-        self.draw_buttons(list, bundle, styles);
-    }
-
-    fn draw_buttons(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
         for accept in [false, true] {
             let b = self.button(accept);
             styles

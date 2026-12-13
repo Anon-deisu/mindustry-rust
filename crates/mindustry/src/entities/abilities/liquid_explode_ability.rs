@@ -1,25 +1,26 @@
 // Source: core/src/mindustry/entities/abilities/LiquidExplodeAbility.java
 use super::{AbilityData, AbilityUnit, AbilityWorld};
 use crate::{
-    ctype::ContentRef,
+    ContentId,
     arc::{math::Mathf, util::noise::Simplex},
+    content::Liquids,
 };
 
 #[derive(Clone, Debug)]
 pub struct LiquidExplodeAbility {
     pub base: AbilityData,
-    pub liquid: Option<ContentRef>,
+    pub liquid: ContentId,
     pub amount: f32,
     pub rad_amount_scale: f32,
     pub rad_scale: f32,
     pub noise_mag: f32,
     pub noise_scl: f32,
 }
-impl LiquidExplodeAbility {
-    pub fn new(water: ContentRef) -> Self {
+impl Default for LiquidExplodeAbility {
+    fn default() -> Self {
         Self {
             base: AbilityData::default(),
-            liquid: Some(water),
+            liquid: Liquids::WATER,
             amount: 120.0,
             rad_amount_scale: 5.0,
             rad_scale: 1.0,
@@ -29,7 +30,7 @@ impl LiquidExplodeAbility {
     }
 }
 impl LiquidExplodeAbility {
-    pub fn death<W: AbilityWorld>(&self, unit: &mut W::Unit, world: &mut W) -> std::io::Result<()> {
+    pub fn death(&self, unit: &impl AbilityUnit, world: &mut impl AbilityWorld) {
         let (tx, ty) = unit.tile_position();
         let rad = ((unit.hit_size() / 8.0 * self.rad_scale) as i32).max(1);
         let real_noise = unit.hit_size() / self.noise_mag;
@@ -50,11 +51,10 @@ impl LiquidExplodeAbility {
                     let scaling = (1.0 - Mathf::dst(x as f32, y as f32, 0.0, 0.0) / rad as f32)
                         * self.rad_amount_scale;
                     if let Some(tile) = world.tile(tx + x, ty + y) {
-                        world.deposit(unit, tile, self.liquid.as_ref().unwrap(), self.amount * scaling)?;
+                        world.deposit(tile, self.liquid, self.amount * scaling);
                     }
                 }
             }
         }
-        Ok(())
     }
 }

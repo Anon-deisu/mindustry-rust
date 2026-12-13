@@ -44,8 +44,7 @@ impl BlockPatch for ProductionBlock {
 impl BlockPatch for GenericCrafter {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
-            "outputItem" => Field::ItemStackObject(&mut self.output_item),
-            "outputItems" => Field::ItemStackArray(&mut self.output_items),
+            "outputItems" => Field::OptionalItemStacks(&mut self.output_items),
             "outputLiquids" => Field::OptionalLiquidStacks(&mut self.output_liquids),
             "liquidOutputDirections" => Field::I32Vec(&mut self.liquid_output_directions),
             "dumpExtraLiquid" => Field::Bool(&mut self.dump_extra_liquid),
@@ -120,10 +119,9 @@ impl BlockPatch for Drill {
             "drillTime" => Field::F32(&mut self.drill_time),
             "liquidBoostIntensity" => Field::F32(&mut self.liquid_boost_intensity),
             "warmupSpeed" => Field::F32(&mut self.warmup_speed),
-            "blockedItem" => Field::OptionalContentRef(&mut self.blocked_item, ContentType::Item),
-            "blockedItems" => Field::ContentRefVec(&mut self.blocked_items, ContentType::Item),
+            "blockedItems" => Field::ContentVec(&mut self.blocked_items, ContentType::Item),
             "drillMultipliers" => {
-                Field::ItemMultiplierMap(&mut self.drill_multipliers)
+                Field::ContentFloatMap(&mut self.drill_multipliers, ContentType::Item)
             }
             "drillEffectRnd" => Field::F32(&mut self.drill_effect_rnd),
             "drillEffect" => Field::EffectName(&mut self.drill_effect),
@@ -144,7 +142,6 @@ impl BlockPatch for BurstDrill {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
             "shake" => Field::F32(&mut self.shake),
-            "speedCurve" => Field::Interp(&mut self.speed_curve),
             "invertedTime" => Field::F32(&mut self.inverted_time),
             "arrowSpacing" => Field::F32(&mut self.arrow_spacing),
             "arrowOffset" => Field::F32(&mut self.arrow_offset),
@@ -169,10 +166,9 @@ impl BlockPatch for BeamDrill {
             "laserWidth" => Field::F32(&mut self.laser_width),
             "optionalBoostIntensity" => Field::F32(&mut self.optional_boost_intensity),
             "drillMultipliers" => {
-                Field::ItemMultiplierMap(&mut self.drill_multipliers)
+                Field::ContentFloatMap(&mut self.drill_multipliers, ContentType::Item)
             }
-            "blockedItem" => Field::OptionalContentRef(&mut self.blocked_item, ContentType::Item),
-            "blockedItems" => Field::ContentRefVec(&mut self.blocked_items, ContentType::Item),
+            "blockedItems" => Field::ContentVec(&mut self.blocked_items, ContentType::Item),
             "glowIntensity" => Field::F32(&mut self.glow_intensity),
             "pulseIntensity" => Field::F32(&mut self.pulse_intensity),
             "glowScl" => Field::F32(&mut self.glow_scl),
@@ -202,7 +198,7 @@ impl BlockPatch for WallCrafter {
             "updateEffect" => Field::EffectName(&mut self.update_effect),
             "rotateSpeed" => Field::F32(&mut self.rotate_speed),
             "attribute" => Field::AttributeId(&mut self.attribute),
-            "output" => Field::RequiredContentRef(&mut self.output, ContentType::Item),
+            "output" => Field::Content(&mut self.output, ContentType::Item),
             "boostItemUseTime" => Field::F32(&mut self.boost_item_use_time),
             "itemBoostIntensity" => Field::F32(&mut self.item_boost_intensity),
             "hasLiquidBooster" => Field::Bool(&mut self.has_liquid_booster),
@@ -225,7 +221,7 @@ impl BlockPatch for Pump {
 impl BlockPatch for SolidPump {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
-            "result" => Field::RequiredContentRef(&mut self.result, ContentType::Liquid),
+            "result" => Field::Content(&mut self.result, ContentType::Liquid),
             "updateEffectChance" => Field::F32(&mut self.update_effect_chance),
             "updateEffect" => Field::EffectName(&mut self.update_effect),
             "rotateSpeed" => Field::F32(&mut self.rotate_speed),
@@ -248,7 +244,7 @@ impl BlockPatch for Fracker {
 impl BlockPatch for Separator {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
-            "results" => Field::ItemStackArray(&mut self.results),
+            "results" => Field::ItemStacks(&mut self.results),
             "craftTime" => Field::F32(&mut self.craft_time),
             _ => return base.field(name),
         })

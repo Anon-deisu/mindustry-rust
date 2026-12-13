@@ -1,10 +1,7 @@
 // Source: core/src/mindustry/entities/part/HaloPart.java
 use super::{DrawPart, PartParams, PartProgress};
 use crate::{
-    arc::{
-        graphics::Color,
-        math::{Mathf, Vec2},
-    },
+    arc::{graphics::Color, math::Mathf},
     graphics::{draw::DrawList, drawf::Drawf},
     world::draw::polygon,
 };
@@ -107,12 +104,13 @@ impl HaloPart {
                 p.side_override
             };
             let sign = if i == 0 { 1.0 } else { -1.0 } * p.side_multiplier as f32;
-            let mut offset = Vec2::new(
+            let (x, y) = (
                 (self.x + self.move_x * prog) * sign,
                 self.y + self.move_y * prog,
             );
-            offset.rotate(p.rotation - 90.0);
-            let (x, y) = (p.x + offset.x, p.y + offset.y);
+            let cos = Mathf::cos_deg(p.rotation - 90.0);
+            let sin = Mathf::sin_deg(p.rotation - 90.0);
+            let (x, y) = (p.x + x * cos - y * sin, p.y + x * sin + y * cos);
             if let Some(color) = self.color {
                 d.color = color;
                 if let Some(to) = self.color_to {

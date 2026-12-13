@@ -1,5 +1,4 @@
 // Source: core/src/mindustry/entities/abilities/ShieldRegenFieldAbility.java
-use std::cell::Cell;
 use super::{AbilityData, AbilityUnit, AbilityWorld};
 
 #[derive(Clone, Debug)]
@@ -14,8 +13,8 @@ pub struct ShieldRegenFieldAbility {
     pub sound: String,
     pub sound_volume: f32,
     pub parentize_effects: bool,
-    pub timer: Cell<f32>,
-    pub applied: Cell<bool>,
+    pub timer: f32,
+    pub applied: bool,
 }
 impl Default for ShieldRegenFieldAbility {
     fn default() -> Self {
@@ -30,8 +29,8 @@ impl Default for ShieldRegenFieldAbility {
             sound: "shieldWave".into(),
             sound_volume: 0.7,
             parentize_effects: false,
-            timer: 0.0.into(),
-            applied: false.into(),
+            timer: 0.0,
+            applied: false,
         }
     }
 }
@@ -45,57 +44,55 @@ impl ShieldRegenFieldAbility {
             ..Self::default()
         }
     }
-    pub fn update<W: AbilityWorld>(
-        &self,
-        unit: &mut W::Unit,
-        world: &mut W,
+    pub fn update(
+        &mut self,
+        unit: &mut impl AbilityUnit,
+        world: &mut impl AbilityWorld,
         delta: f32,
     ) {
-        self.timer.set(self.timer.get() + (delta));
-        if self.timer.get() >= self.reload {
-            self.applied.set(false);
+        self.timer += delta;
+        if self.timer >= self.reload {
+            self.applied = false;
             let (x, y) = unit.position();
-            for other in world.nearby_allied(unit, unit.team(), x, y, self.range) {
+            for other in world.nearby_allied(unit.team(), x, y, self.range) {
                 if other.shield < self.max {
                     let shield = (other.shield + self.amount).min(self.max);
-                    if other.reference == unit.unit_ref() {
+                    if other.id == unit.id() {
                         unit.set_shield(shield);
                         unit.set_shield_alpha(1.0);
                     } else {
-                        world.set_unit_shield(&other.reference, shield, 1.0);
+                        world.set_unit_shield(other.id, shield, 1.0);
                     }
                     world.colored_effect(
-                        unit,
                         &self.apply_effect,
                         other.x,
                         other.y,
                         0.0,
                         other.shield_color,
                         if self.parentize_effects {
-                            Some(other.reference.clone())
+                            Some(other.id)
                         } else {
                             None
                         },
                         None,
                     );
-                    self.applied.set(true);
+                    self.applied = true;
                 }
             }
-            if self.applied.get() {
+            if self.applied {
                 world.colored_effect(
-                    unit,
                     &self.active_effect,
                     x,
                     y,
                     0.0,
-                    world.unit_shield_color(unit),
+                    unit.shield_color(),
                     None,
                     None,
                 );
                 let pitch = 1.0 + world.random_signed(0.1);
                 world.sound(&self.sound, x, y, pitch, self.sound_volume);
             }
-            self.timer.set(0.0);
+            self.timer = 0.0;
         }
     }
 }

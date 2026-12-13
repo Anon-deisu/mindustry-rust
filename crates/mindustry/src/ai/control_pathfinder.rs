@@ -3,10 +3,10 @@
 use super::pathfinder::IMPASSABLE;
 use super::{PathTile, PathfindQueue};
 use crate::{
-    TeamId,
+    EntityId, TeamId,
     arc::math::{Vec2, geom::Intersector},
     core::World,
-    entities::{comp::unit_comp::Unit, unit_ref::UnitRef, unit_world::UnitWorld},
+    entities::{comp::unit_comp::Unit, unit_world::UnitWorld},
     game::{GameState, Rules, Team},
     type_::UnitType,
 };
@@ -393,9 +393,9 @@ pub struct ControlPathfinder {
     pub clusters_to_update: BTreeSet<i32>,
     pub clusters_to_inner_update: BTreeSet<i32>,
     pub fields: BTreeMap<i64, Rc<RefCell<FieldCache>>>,
-    pub requests: BTreeMap<u64, PathRequest>,
-    pending_requests: BTreeSet<u64>,
-    invalid_requests: BTreeSet<u64>,
+    pub requests: BTreeMap<EntityId, PathRequest>,
+    pending_requests: BTreeSet<EntityId>,
+    invalid_requests: BTreeSet<EntityId>,
     last_invalid_check: u64,
     world_tile_changes: i32,
     world_floor_changes: i32,
@@ -742,7 +742,7 @@ pub struct FieldCache {
 
 #[derive(Clone, Debug)]
 pub struct PathRequest {
-    pub unit: UnitRef,
+    pub unit: EntityId,
     pub destination: i32,
     pub team: TeamId,
     pub cost: ControlPathCost,
@@ -758,7 +758,7 @@ pub struct PathRequest {
 }
 impl PathRequest {
     fn new(
-        unit: UnitRef,
+        unit: EntityId,
         destination: i32,
         team: TeamId,
         cost: ControlPathCost,
@@ -811,9 +811,9 @@ impl ControlPathfinder {
         if self.width != world.width() || self.height != world.height() {
             *self = Self::new(world.width(), world.height());
         }
-        self.requests.retain(|_, request| {
+        self.requests.retain(|id, request| {
             request.last_update_id > state.update_id - 10
-                && units.resolve_ref(world, &request.unit, None).added
+                && units.units.get(id).is_some_and(|unit| unit.added)
         });
         self.fields
             .retain(|_, field| field.borrow().last_update_id > state.update_id - 30);
@@ -822,9 +822,9 @@ impl ControlPathfinder {
             let Some(mut request) = self.requests.remove(&id) else {
                 continue;
             };
-            let unit = units.resolve_ref(world, &request.unit, None);
+            let unit = &units.units[&id];
             let grid =
-                ControlPathGrid::for_team(world, &state.rules.borrow(), tiles, request.team, request.cost);
+                ControlPathGrid::for_team(world, &state.rules, tiles, request.team, request.cost);
             let goal = (
                 request.destination % self.width,
                 request.destination / self.width,
@@ -864,7 +864,7 @@ impl ControlPathfinder {
                 .filter(|(_, _, index)| *index == cluster)
                 .collect();
             for (team, cost, _) in keys {
-                let grid = ControlPathGrid::for_team(world, &state.rules.borrow(), tiles, team, cost);
+                let grid = ControlPathGrid::for_team(world, &state.rules, tiles, team, cost);
                 if full {
                     self.update_cluster(
                         &grid,
@@ -962,7 +962,7 @@ impl ControlPathfinder {
             result.unreachable = true;
             return result;
         }
-        let mut request = self.requests.remove(&unit.object_id);
+        let mut request = self.requests.remove(&unit.id);
         let rectangle_size = 8.0 + unit.hitbox.hitbox_tile(unit.x, unit.y).height;
         let previous_tile = request
             .as_ref()
@@ -994,7 +994,7 @@ impl ControlPathfinder {
             result.destination = destination;
             result.move_unit = true;
             if let Some(request) = request {
-                self.requests.insert(unit.object_id, request);
+                self.requests.insert(unit.id, request);
             }
             return result;
         }
@@ -1008,7 +1008,7 @@ impl ControlPathfinder {
         });
         if !reuse {
             let mut new = PathRequest::new(
-                unit.unit_ref(),
+                unit.id,
                 goal_position,
                 unit.team,
                 grid.path_cost,
@@ -1024,11 +1024,8 @@ impl ControlPathfinder {
                     _ => previous.old_cache.or_else(|| current.cloned()),
                 };
             }
-            // A queued obstacle invalidation belongs to the previous PathRequest,
-            // not to a new route issued to the same unit before the next sweep.
-            self.invalid_requests.remove(&unit.object_id);
-            self.requests.insert(unit.object_id, new);
-            self.pending_requests.insert(unit.object_id);
+            self.requests.insert(unit.id, new);
+            self.pending_requests.insert(unit.id);
             return result;
         }
         let mut request = request.unwrap();
@@ -1067,7 +1064,7 @@ impl ControlPathfinder {
         if !result.move_unit {
             result.unreachable = request.not_found;
         }
-        self.requests.insert(unit.object_id, request);
+        self.requests.insert(unit.id, request);
         result
     }
 }

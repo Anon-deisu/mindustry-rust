@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/net/ArcNetProvider.java
-//! Mindustry packet serialization and the Arc TCP/UDP socket provider.
+//! ArcNet PacketSerializer framing. Socket lifecycle is supplied separately.
 use crate::io::data::{Reads, Writes};
 use std::io::{self, Read};
 
@@ -28,14 +28,7 @@ pub fn read_frame(bytes: &[u8]) -> io::Result<Option<Frame>> {
     let mut input = Reads::new(bytes);
     let id = input.read_u8()?;
     if id == FRAMEWORK_PACKET_ID {
-        let frame = Frame::Framework(read_framework(&mut input)?);
-        if input.position() as usize != bytes.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "trailing framework packet bytes",
-            ));
-        }
-        return Ok(Some(frame));
+        return Ok(Some(Frame::Framework(read_framework(&mut input)?)));
     }
     let length = input.read_u16()? as usize;
     let compression = input.read_u8()?;
@@ -46,24 +39,13 @@ pub fn read_frame(bytes: &[u8]) -> io::Result<Option<Frame>> {
         ));
     }
     let payload = if compression == 0 {
-        let payload = input.read_bytes(length)?;
-        if input.position() as usize != bytes.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "trailing packet bytes",
-            ));
-        }
-        payload
+        input.read_bytes(length)?
     } else {
         lz4_flex::block::decompress(&bytes[input.position() as usize..], length)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
     };
     Ok(Some(Frame::Packet { id, payload }))
 }
-
-#[path = "transport.rs"]
-mod transport;
-pub use transport::*;
 
 pub fn write_frame(frame: &Frame, stream_chunk: bool) -> io::Result<Vec<u8>> {
     let mut output = Writes::new(Vec::new());

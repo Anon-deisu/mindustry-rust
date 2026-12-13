@@ -9,14 +9,12 @@ use crate::{
 };
 pub struct NeoplasmUnitType;
 impl NeoplasmUnitType {
-    pub fn new(id: ContentId, name: impl Into<String>, registry: &crate::content::ContentRegistry) -> UnitType {
+    pub fn new(id: ContentId, name: impl Into<String>) -> UnitType {
         let mut unit = UnitType::new(id, name);
         unit.type_class = crate::type_::UnitTypeClass::Neoplasm;
         unit.outline_color = Pal::NEOPLASM_OUTLINE;
-        unit.immunities.extend(
-            [StatusEffects::BURNING, StatusEffects::MELTING]
-                .map(|status| registry.status_builtin_reference(status)),
-        );
+        unit.immunities
+            .extend([StatusEffects::BURNING, StatusEffects::MELTING]);
         unit.env_disabled = env::NONE;
         unit.draw_cell = false;
         unit.abilities.push(Ability::Regen(RegenAbility {
@@ -25,12 +23,12 @@ impl NeoplasmUnitType {
         }));
         unit.abilities
             .push(Ability::LiquidExplode(LiquidExplodeAbility {
-                liquid: Some(registry.liquid_builtin_reference(Liquids::NEOPLASM)),
-                ..LiquidExplodeAbility::new(registry.liquid_builtin_reference(Liquids::WATER))
+                liquid: Liquids::NEOPLASM,
+                ..LiquidExplodeAbility::default()
             }));
         unit.abilities
             .push(Ability::LiquidRegen(LiquidRegenAbility {
-                liquid: Some(registry.liquid_builtin_reference(Liquids::NEOPLASM)),
+                liquid: Some(Liquids::NEOPLASM),
                 slurp_effect: "neoplasmHeal".into(),
                 ..LiquidRegenAbility::default()
             }));

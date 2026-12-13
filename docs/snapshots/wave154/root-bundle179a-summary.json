@@ -1,7 +1,0 @@
-{
-  "snapshot": "ONE179a",
-  "source_record_sha256": "7d2bc5a49c57d948661a2276332dd629ca05a613d7e882b97740ae0f275172d3",
-  "bundle_sha256": "d10d09b725f159208ec9b8724d9ea261b090b1b1f6665d01bdc19e6a2f29e8b0",
-  "desktop_sha256": "82292fbfe37b7cc3488da50a839801a75d0379fa41918a2770afca4219529e9e",
-  "display_version": "release build 160.8 (Rust port)"
-}

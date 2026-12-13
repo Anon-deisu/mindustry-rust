@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/core/GameState.java
-use super::{GameStats, MapMarkers, RulesRef, Teams};
+use super::{GameStats, MapMarkers, Rules, Teams};
 use crate::{
-    ContentId,
+    ContentId, EntityId,
     maps::Map,
     type_::{MapLocales, SectorId},
     world::blocks::Attributes,
@@ -16,7 +16,11 @@ pub enum State {
     Menu = 2,
 }
 
-pub use super::event_type::StateChangeEvent;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StateChangeEvent {
+    pub from: State,
+    pub to: State,
+}
 
 #[derive(Clone, Debug)]
 pub struct GameState {
@@ -29,13 +33,12 @@ pub struct GameState {
     pub won: bool,
     pub server_tps: i32,
     pub map: Map,
-    pub rules: RulesRef,
+    pub rules: Rules,
     pub stats: GameStats,
     pub markers: MapMarkers,
     pub map_locales: MapLocales,
     pub env_attrs: Attributes,
     pub teams: Teams,
-    pub data: crate::modding::data_manager::DataManagerHandle,
     pub enemies: i32,
     pub playtesting_map: Option<Map>,
     state: State,
@@ -53,15 +56,12 @@ impl Default for GameState {
             won: false,
             server_tps: -1,
             map: Map::empty(),
-            rules: RulesRef::default(),
+            rules: Rules::default(),
             stats: GameStats::default(),
             markers: MapMarkers::default(),
             map_locales: MapLocales::default(),
             env_attrs: Attributes::default(),
             teams: Teams::default(),
-            data: std::rc::Rc::new(std::cell::RefCell::new(
-                crate::modding::data_manager::DataManager::default(),
-            )),
             enemies: 0,
             playtesting_map: None,
             state: State::Menu,
@@ -70,12 +70,8 @@ impl Default for GameState {
 }
 
 impl GameState {
-    /// Final source assignment; the canonical Logic dispatcher fires StateChangeEvent first.
-    pub(crate) fn set_state_value(&mut self, state: State) {
-        self.state = state;
-    }
-    pub fn boss(&self) -> Option<&crate::entities::unit_ref::UnitRef> {
-        self.teams.bosses.first()
+    pub fn boss(&self) -> Option<EntityId> {
+        self.teams.bosses.first().copied()
     }
     /// Fires the event before changing state, matching the Java event ordering.
     pub fn set(&mut self, state: State, mut fire: impl FnMut(StateChangeEvent, &GameState)) {
@@ -83,32 +79,35 @@ impl GameState {
             return;
         }
         fire(
-            StateChangeEvent::new(self.state, state),
+            StateChangeEvent {
+                from: self.state,
+                to: state,
+            },
             self,
         );
         self.state = state;
     }
     pub fn has_spawns(&self) -> bool {
-        self.rules.borrow().waves
-            && ((!self.teams.cores(self.rules.borrow().wave_team).is_empty() && self.rules.borrow().attack_mode)
-                || !self.rules.borrow().spawns.is_empty())
+        self.rules.waves
+            && ((!self.teams.cores(self.rules.wave_team).is_empty() && self.rules.attack_mode)
+                || !self.rules.spawns.is_empty())
     }
     pub fn is_campaign(&self) -> bool {
-        self.rules.borrow().sector.is_some()
+        self.rules.sector.is_some()
     }
     pub fn has_sector(&self) -> bool {
-        self.rules.borrow().sector.is_some()
+        self.rules.sector.is_some()
     }
     pub fn get_sector(&self) -> Option<SectorId> {
-        self.rules.borrow().sector
+        self.rules.sector
     }
     pub fn get_planet(&self) -> ContentId {
-        self.rules.borrow()
+        self.rules
             .sector
-            .map_or(self.rules.borrow().planet, |sector| sector.planet)
+            .map_or(self.rules.planet, |sector| sector.planet)
     }
     pub fn is_editor(&self) -> bool {
-        self.rules.borrow().editor
+        self.rules.editor
     }
     pub fn is_paused(&self) -> bool {
         self.state == State::Paused

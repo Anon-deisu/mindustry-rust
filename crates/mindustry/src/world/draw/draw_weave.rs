@@ -29,7 +29,7 @@ impl DrawBehavior for DrawWeave {
             + Mathf::sin_scaled(c.total_progress, 6.0, TILE_SIZE / 3.0 * c.block.size as f32);
         let y = c.building.y + self.y;
         let half = c.block.size as f32 * TILE_SIZE / 4.0;
-        crate::entities::effect::lines::line(d, x, y - half, x, y + half, true);
+        d.line([x, y - half], [x, y + half]);
         d.reset();
     }
     fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {

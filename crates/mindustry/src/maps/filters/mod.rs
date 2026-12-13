@@ -37,6 +37,3 @@ pub use random_item_filter::RandomItemFilter;
 pub use spawn_path_filter::SpawnPathFilter;
 pub use logic_filter::LogicFilter;
 pub use filter::{Filter, FilterKind};
-
-pub mod filter_option;
-pub use filter_option::{BlockOption, FilterOption};

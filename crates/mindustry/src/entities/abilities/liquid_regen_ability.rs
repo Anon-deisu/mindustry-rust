@@ -1,15 +1,14 @@
 // Source: core/src/mindustry/entities/abilities/LiquidRegenAbility.java
-// Source: core/src/mindustry/entities/comp/HealthComp.java (damaged)
 use super::{AbilityData, AbilityUnit, AbilityWorld};
 use crate::{
-    ctype::ContentRef,
+    ContentId,
     arc::math::{Mathf, Vec2},
 };
 
 #[derive(Clone, Debug)]
 pub struct LiquidRegenAbility {
     pub base: AbilityData,
-    pub liquid: Option<ContentRef>,
+    pub liquid: Option<ContentId>,
     pub slurp_speed: f32,
     pub regen_per_slurp: f32,
     pub slurp_effect_chance: f32,
@@ -28,8 +27,8 @@ impl Default for LiquidRegenAbility {
     }
 }
 impl LiquidRegenAbility {
-    pub fn update<W: AbilityWorld>(&self, unit: &mut W::Unit, world: &mut W, delta: f32) {
-        if unit.health() < unit.max_health() - 0.001 && !unit.is_flying() {
+    pub fn update(&self, unit: &mut impl AbilityUnit, world: &mut impl AbilityWorld, delta: f32) {
+        if unit.health() < unit.max_health() && !unit.is_flying() {
             let mut healed = false;
             let (tx, ty) = unit.tile_position();
             let rad = ((unit.hit_size() / 8.0 * 0.6) as i32).max(1);
@@ -38,7 +37,7 @@ impl LiquidRegenAbility {
                     if x * x + y * y <= rad * rad {
                         if let Some(tile) = world.tile(tx + x, ty + y) {
                             if let Some((liquid, amount)) = world.puddle(tile) {
-                                if Some(&liquid) == self.liquid.as_ref() {
+                                if Some(liquid) == self.liquid {
                                     let taken = amount.min(self.slurp_speed * delta);
                                     world.remove_puddle_liquid(tile, taken);
                                     unit.heal(taken * self.regen_per_slurp);
@@ -56,12 +55,11 @@ impl LiquidRegenAbility {
                 offset.set(Mathf::cos(angle) * length, Mathf::sin(angle) * length);
                 let (x, y) = unit.position();
                 world.effect(
-                    unit,
                     &self.slurp_effect,
                     x + offset.x,
                     y + offset.y,
                     unit.rotation(),
-                    Some(unit.unit_ref()),
+                    Some(unit.id()),
                 );
             }
         }

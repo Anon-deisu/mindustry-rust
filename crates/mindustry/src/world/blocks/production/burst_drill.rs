@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/production/BurstDrill.java
-use super::{Drill, DrillBuild, ProductionBlock, ProductionContext, approach, lerp_delta};
-use crate::world::{Block, Definition};
+use super::{Drill, DrillBuild, ProductionContext, approach, lerp_delta};
 
+#[derive(Clone)]
 pub struct BurstDrill {
     pub drill: Drill,
     pub shake: f32,
@@ -18,13 +18,11 @@ pub struct BurstDrill {
     pub glow_color: crate::arc::graphics::Color,
 }
 impl BurstDrill {
-    pub fn new(block: &mut Block) -> Self {
-        let mut drill = Drill::new(block);
+    pub fn new(mut drill: Drill) -> Self {
         drill.hardness_drill_multiplier = 0.0;
         drill.drill_effect_rnd = 0.0;
         drill.drill_effect = "shockwave".into();
-        block.ambient_sound = "drillCharge".into();
-        block.ambient_sound_volume = 0.18;
+        drill.block.ambient_sound_volume = 0.18;
         Self {
             drill,
             shake: 2.0,
@@ -41,17 +39,6 @@ impl BurstDrill {
             glow_color: crate::arc::graphics::Color::rgba8888(0xfeb380ff),
         }
     }
-
-    // BurstDrill overrides getDrillTime even if a declaration changes
-    // the inherited hardnessDrillMultiplier.
-    fn get_drill_time(&self, item: &crate::type_::ItemRef) -> f32 {
-        let multipliers = self.drill.drill_multipliers.borrow();
-        self.drill.drill_time / multipliers.get(item).copied().unwrap_or(1.0)
-    }
-
-    pub(crate) fn progress(&self, progress: f32, item: Option<&crate::type_::ItemRef>) -> f32 {
-        item.map_or(0.0, |item| (progress / self.get_drill_time(item)).clamp(0.0, 1.0))
-    }
 }
 pub struct BurstDrillBuild {
     pub drill: DrillBuild,
@@ -66,50 +53,38 @@ impl BurstDrillBuild {
             invert_time: 0.0,
         }
     }
-    pub fn should_consume(&self, block: &Block) -> bool {
+    pub fn should_consume(&self, block: &BurstDrill) -> bool {
         self.drill.base.items.as_ref().unwrap().total()
-            <= block.item_capacity - self.drill.dominant_items
+            <= block.drill.block.item_capacity - self.drill.dominant_items
             && self.drill.base.enabled
     }
-    pub fn ambient_volume(&self, block: &BurstDrill, base: &Block) -> f32 {
-        self.drill.ambient_volume(base)
-            * block.progress(self.drill.progress, self.drill.dominant_item.as_ref()).powi(4)
+    pub fn ambient_volume(&self, block: &BurstDrill) -> f32 {
+        self.drill.ambient_volume(&block.drill) * self.drill.progress(&block.drill).powi(4)
     }
     pub fn update_tile(
         &mut self,
-        definition: &Definition<ProductionBlock>,
+        block: &BurstDrill,
         delta: f32,
         context: &mut impl ProductionContext,
-    ) -> std::io::Result<()> {
-        let Some(item) = self.drill.dominant_item.clone() else {
-            return Ok(());
+    ) {
+        let Some(item) = self.drill.dominant_item else {
+            return;
         };
         if self.invert_time > 0.0 {
-            let original = definition.borrow();
-            let ProductionBlock::BurstDrill(block) = &*original else {
-                unreachable!()
-            };
             self.invert_time -= self.drill.base.delta(delta) / block.inverted_time;
         }
-        let dump_interval = context.block(definition.content_ref()).dump_time as f32
-            / self.drill.base.time_scale;
-        if context.dump_timer_building(&mut self.drill.base, dump_interval) {
-            let item = if self.drill.base.items.as_ref().unwrap().get(&item) > 0 {
-                Some(&item)
+        if context.dump_timer(
+            &self.drill.base,
+            block.drill.block.dump_time as f32 / self.drill.base.time_scale,
+        ) {
+            let item = if self.drill.base.items.as_ref().unwrap().get(item) > 0 {
+                Some(item)
             } else {
                 None
             };
-            context.dump(&mut self.drill.base, item)?;
+            context.dump(&mut self.drill.base, item);
         }
-        // The source computes this local after dump; a callback may have patched
-        // the same original definition while no borrow guard was held.
-        let drill_time = {
-            let original = definition.borrow();
-            let ProductionBlock::BurstDrill(block) = &*original else {
-                unreachable!()
-            };
-            block.get_drill_time(&item)
-        };
+        let drill_time = block.drill.get_drill_time(item, 0);
         self.smooth_progress = lerp_delta(
             self.smooth_progress,
             self.drill.progress / (drill_time - 20.0),
@@ -117,7 +92,7 @@ impl BurstDrillBuild {
             delta,
         );
         if self.drill.base.items.as_ref().unwrap().total()
-            <= context.block(definition.content_ref()).item_capacity - self.drill.dominant_items
+            <= block.drill.block.item_capacity - self.drill.dominant_items
             && self.drill.dominant_items > 0
             && self.drill.base.efficiency > 0.0
         {
@@ -126,10 +101,6 @@ impl BurstDrillBuild {
                 self.drill.progress / drill_time,
                 0.01 * delta,
             );
-            let original = definition.borrow();
-            let ProductionBlock::BurstDrill(block) = &*original else {
-                unreachable!()
-            };
             let speed = (1.0
                 + (block.drill.liquid_boost_intensity - 1.0) * self.drill.base.optional_efficiency)
                 * self.drill.base.efficiency;
@@ -141,41 +112,27 @@ impl BurstDrillBuild {
         } else {
             self.drill.warmup = approach(self.drill.warmup, 0.0, 0.01 * delta);
             self.drill.last_drill_speed = 0.0;
-            return Ok(());
+            return;
         }
         if self.drill.dominant_items > 0
             && self.drill.progress >= drill_time
-            && self.drill.base.items.as_ref().unwrap().total()
-                < context.block(definition.content_ref()).item_capacity
+            && self.drill.base.items.as_ref().unwrap().total() < block.drill.block.item_capacity
         {
             for _ in 0..self.drill.dominant_items {
-                context.offload(&mut self.drill.base, &item)?;
+                context.offload(&mut self.drill.base, item);
             }
             self.invert_time = 1.0;
             self.drill.progress %= drill_time;
             if context.was_visible(&self.drill.base) {
-                let (shake, pitch_range, volume, spread) = {
-                    let original = definition.borrow();
-                    let ProductionBlock::BurstDrill(block) = &*original else {
-                        unreachable!()
-                    };
-                    (
-                        block.shake,
-                        block.drill_sound_pitch_rand,
-                        block.drill_sound_volume,
-                        block.drill.drill_effect_rnd,
-                    )
-                };
                 context.burst_drill_effect(
                     &self.drill.base,
-                    shake,
-                    pitch_range,
-                    volume,
-                    spread,
-                    &item,
+                    block.shake,
+                    block.drill_sound_pitch_rand,
+                    block.drill_sound_volume,
+                    block.drill.drill_effect_rnd,
+                    item,
                 );
             }
         }
-        Ok(())
     }
 }

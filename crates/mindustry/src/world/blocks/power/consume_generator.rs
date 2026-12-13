@@ -4,8 +4,6 @@ use crate::{ContentId, type_::LiquidStack, world::Block};
 use std::collections::BTreeMap;
 #[derive(Clone, Debug)]
 pub struct ConsumeGenerator {
-    pub filter_item: Option<crate::world::consumers::ConsumerRef>,
-    pub filter_liquid: Option<crate::world::consumers::ConsumerRef>,
     pub generator: PowerGenerator,
     pub item_duration: f32,
     pub warmup_speed: f32,
@@ -16,13 +14,11 @@ pub struct ConsumeGenerator {
     pub base_light_radius: f32,
     pub output_liquid: Option<LiquidStack>,
     pub explode_on_full: bool,
-    pub item_duration_multipliers: crate::type_::item::ItemMultiplierMap,
+    pub item_duration_multipliers: BTreeMap<ContentId, f32>,
 }
 impl Default for ConsumeGenerator {
     fn default() -> Self {
         Self {
-            filter_item: None,
-            filter_liquid: None,
             generator: PowerGenerator::default(),
             item_duration: 120.0,
             warmup_speed: 0.05,
@@ -33,7 +29,7 @@ impl Default for ConsumeGenerator {
             base_light_radius: 65.0,
             output_liquid: None,
             explode_on_full: false,
-            item_duration_multipliers: Default::default(),
+            item_duration_multipliers: BTreeMap::new(),
         }
     }
 }
@@ -42,22 +38,17 @@ impl ConsumeGenerator {
         self.generator.apply(block);
     }
     pub fn init(&mut self, block: &mut Block) {
-        self.after_patch(block);
         if let Some(output) = &self.output_liquid {
             block.outputs_liquid = true;
             block.has_liquids = true;
             if self.explode_on_full && self.generator.explosion_puddle_liquid.is_none() {
-                self.generator.explosion_puddle_liquid = Some(output.liquid.clone());
+                self.generator.explosion_puddle_liquid = Some(output.liquid);
             }
         }
         block.emit_light = true;
         block.light_radius = self.base_light_radius * block.size as f32;
-    }
-    pub fn after_patch(&mut self, block: &mut Block) {
-        self.filter_item = block.find_consumer(|consumer| consumer.is_item_filter());
-        self.filter_liquid = block.find_consumer(|consumer| consumer.is_liquid_filter());
-        if let Some(consumer) = &self.filter_item {
-            match &mut *consumer.borrow_mut() {
+        for consumer in &mut block.consumers {
+            match consumer {
                 crate::world::consumers::Consumer::ItemEfficiency(c) => {
                     c.item_duration_multipliers = Some(self.item_duration_multipliers.clone())
                 }
@@ -65,9 +56,6 @@ impl ConsumeGenerator {
                     c.item_duration_multipliers = Some(self.item_duration_multipliers.clone())
                 }
                 crate::world::consumers::Consumer::ItemExplosive(c) => {
-                    c.item_duration_multipliers = Some(self.item_duration_multipliers.clone())
-                }
-                crate::world::consumers::Consumer::ItemCharged(c) => {
                     c.item_duration_multipliers = Some(self.item_duration_multipliers.clone())
                 }
                 crate::world::consumers::Consumer::ItemRadioactive(c) => {

@@ -88,85 +88,6 @@ pub fn parse(text: &str) -> Result<SerdeValue, ParseError> {
 pub fn parse_hjson(text: &str) -> Result<SerdeValue, ParseError> {
     parse_hjson_document(text).map(Jval::into_serde)
 }
-/// JsonReader.parse(...).asStringArray: scalar numbers and booleans are converted;
-/// null stays null. The array conversion uses numeric values, not child lexemes.
-pub fn parse_string_array(text: &str) -> Result<Vec<Option<String>>, ParseError> {
-    string_array(text, false)
-}
-
-/// Json.readValue(String[].class) uses JsonValue.asString on each element.
-/// Unlike asStringArray, that keeps the original spelling of numeric labels.
-pub(crate) fn read_string_array(text: &str) -> Result<Vec<String>, ParseError> {
-    Ok(string_array(text, true)?.into_iter().flatten().collect())
-}
-
-fn string_array(text: &str, preserve_number_text: bool) -> Result<Vec<Option<String>>, ParseError> {
-    let mut parser = Parser::new(text, false);
-    parser.space();
-    if !parser.take('[') {
-        return Err(parser.error("Value is not an array"));
-    }
-    parser.is_array = true;
-    let mut values = Vec::new();
-    parser.space();
-    while !parser.take(']') {
-        let start = parser.index;
-        let quoted = parser.current() == Some('"');
-        let value = parser.value()?;
-        let converted = match value {
-            Jval::Null => None,
-            Jval::Bool(value) => Some(value.to_string()),
-            Jval::Number(_) if preserve_number_text => {
-                let raw: String = parser.chars[start..parser.index].iter().collect();
-                Some(raw.trim_end().to_owned())
-            }
-            Jval::Number(value) => Some(if value.is_f64() {
-                crate::arc::util::floating_decimal::double_to_java_string(value.as_f64().unwrap())
-            } else {
-                value.to_string()
-            }),
-            Jval::String(value) => {
-                // JsonReader accepts overflowing Double.parseDouble numbers; serde Number cannot hold them.
-                let raw: String = parser.chars[start..parser.index].iter().collect();
-                if !preserve_number_text && !quoted
-                    && raw.trim().contains(['.', 'e', 'E'])
-                    && raw
-                        .trim()
-                        .chars()
-                        .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | 'e' | 'E'))
-                {
-                    match raw.trim().parse::<f64>() {
-                        Ok(number) if !number.is_finite() => Some(
-                            if number.is_sign_negative() {
-                                "-Infinity"
-                            } else {
-                                "Infinity"
-                            }
-                            .into(),
-                        ),
-                        _ => Some(value),
-                    }
-                } else {
-                    Some(value)
-                }
-            }
-            Jval::Array(_) | Jval::Object(_) => {
-                return Err(parser.error("Value cannot be converted to string"));
-            }
-        };
-        values.push(converted);
-        parser.space();
-        if parser.take(',') {
-            parser.space();
-        }
-        if parser.current().is_none() {
-            return Err(parser.error("End of input while parsing an array"));
-        }
-    }
-    parser.end(Jval::Null)?;
-    Ok(values)
-}
-
 pub fn normalize_hjson(text: &str) -> Result<String, ParseError> {
     Ok(parse_hjson_document(text)?.to_plain())
 }
@@ -204,21 +125,9 @@ fn number_plain(number: &Number) -> String {
 }
 
 pub fn parse_document(text: &str) -> Result<Jval, ParseError> {
-    parse_document_with_string_fields(text, &[])
-}
-
-/// Json.readValue(String.class) uses JsonValue.asString, which retains the
-/// original numeric token. Only the requested fields of the root object use it.
-pub(super) fn parse_document_with_string_fields(
-    text: &str,
-    string_fields: &[&str],
-) -> Result<Jval, ParseError> {
     let mut parser = Parser::new(text, false);
     parser.space();
-    let value = match parser.current() {
-        Some('{') => parser.object(false, string_fields)?,
-        _ => parser.value()?,
-    };
+    let value = parser.value()?;
     parser.end(value)
 }
 pub fn parse_hjson_document(text: &str) -> Result<Jval, ParseError> {
@@ -230,7 +139,7 @@ pub fn parse_hjson_document(text: &str) -> Result<Jval, ParseError> {
     }
     // Hparser's root grammar permits either a braceless object or a single value.
     let root_start = parser.index;
-    match parser.object(true, &[]).and_then(|v| parser.end(v)) {
+    match parser.object(true).and_then(|v| parser.end(v)) {
         Ok(value) => Ok(value),
         Err(object_error) => {
             parser.index = root_start;
@@ -325,13 +234,13 @@ impl Parser {
         match self.current() {
             Some('"') => Ok(Jval::String(self.string(true)?)),
             Some('\'') if self.hjson => Ok(Jval::String(self.string(true)?)),
-            Some('{') => self.object(false, &[]),
+            Some('{') => self.object(false),
             Some('[') => self.array(),
             Some(_) => self.bare_value(),
             None => Err(self.error("Unexpected end of input")),
         }
     }
-    fn object(&mut self, braceless: bool, string_fields: &[&str]) -> Result<Jval, ParseError> {
+    fn object(&mut self, braceless: bool) -> Result<Jval, ParseError> {
         if !braceless {
             self.advance();
         }
@@ -350,14 +259,7 @@ impl Parser {
                 return Err(self.error("Expected ':'"));
             }
             self.space();
-            let start = self.index;
-            let mut value = self.value()?;
-            if string_fields.contains(&key.as_str())
-                && matches!(value, Jval::Number(_) | Jval::Bool(_))
-            {
-                let raw: String = self.chars[start..self.index].iter().collect();
-                value = Jval::String(raw.trim_end().to_owned());
-            }
+            let value = self.value()?;
             object.push((key, value));
             self.space();
             if self.take(',') {

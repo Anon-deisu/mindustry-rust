@@ -2,40 +2,32 @@
 use super::{GameStats, objective_markers::ObjectiveMarker};
 use crate::{
     ContentId, TeamId,
-    ctype::{ContentRef, ContentValue},
-    type_::ItemRef,
+    ctype::{ContentKey, ContentType},
 };
-use std::{
-    cell::{Ref, RefCell, RefMut},
-    collections::HashMap,
-    fmt,
-    hash::{Hash, Hasher},
-    rc::{Rc, Weak},
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::collections::HashSet;
 
 #[derive(Clone, Debug)]
 pub enum MapObjectiveKind {
     Research {
-        content: ContentValue,
+        content: ContentKey,
     },
     Produce {
-        content: ContentValue,
+        content: ContentKey,
     },
     Item {
-        item: ItemRef,
+        item: ContentId,
         amount: i32,
     },
     CoreItem {
-        item: ItemRef,
+        item: ContentId,
         amount: i32,
     },
     BuildCount {
-        block: ContentRef,
+        block: ContentId,
         count: i32,
     },
     UnitCount {
-        unit: ContentRef,
+        unit: ContentId,
         count: i32,
     },
     DestroyUnits {
@@ -50,12 +42,12 @@ pub enum MapObjectiveKind {
         x: i32,
         y: i32,
         team: TeamId,
-        block: ContentRef,
+        block: ContentId,
     },
     DestroyBlocks {
         positions: Vec<(i32, i32)>,
         team: TeamId,
-        block: ContentRef,
+        block: ContentId,
     },
     DestroyCore,
     CommandMode,
@@ -84,8 +76,8 @@ impl MapObjectiveKind {
     }
     pub fn update(&mut self, context: &impl MapObjectiveUpdateContext, delta: f32) -> bool {
         match self {
-            Self::Research { content } | Self::Produce { content } => context.unlocked(content),
-            Self::Item { item, amount } => context.core_items(item) >= *amount,
+            Self::Research { content } | Self::Produce { content } => context.unlocked(*content),
+            Self::Item { item, amount } => context.core_items(*item) >= *amount,
             Self::CoreItem { item, amount } => {
                 context
                     .stats()
@@ -95,8 +87,8 @@ impl MapObjectiveKind {
                     .unwrap_or(0)
                     >= *amount
             }
-            Self::BuildCount { block, count } => context.stats().get_placed(block) >= *count,
-            Self::UnitCount { unit, count } => context.unit_count(unit.id()) >= *count,
+            Self::BuildCount { block, count } => context.stats().get_placed(*block) >= *count,
+            Self::UnitCount { unit, count } => context.unit_count(*unit) >= *count,
             Self::DestroyUnits { count } => context.stats().enemy_units_destroyed >= *count,
             Self::Timer {
                 duration, countup, ..
@@ -105,7 +97,7 @@ impl MapObjectiveKind {
                 *countup >= *duration * context.timer_multiplier()
             }
             Self::DestroyBlock { x, y, team, block } => {
-                context.building_at(*x, *y) != Some((*team, block.clone()))
+                context.building_at(*x, *y) != Some((*team, *block))
             }
             Self::DestroyBlocks {
                 positions,
@@ -113,10 +105,10 @@ impl MapObjectiveKind {
                 block,
             } => positions
                 .iter()
-                .all(|&(x, y)| context.building_at(x, y) != Some((*team, block.clone()))),
+                .all(|&(x, y)| context.building_at(x, y) != Some((*team, *block))),
             Self::DestroyCore => context.wave_core_count() == 0,
             Self::CommandMode => context.headless() || context.selected_commanded_unit(),
-            Self::Flag { flag, .. } => context.has_flag(flag),
+            Self::Flag { flag, .. } => context.flags().contains(flag),
         }
     }
     pub fn reset(&mut self) {
@@ -125,23 +117,29 @@ impl MapObjectiveKind {
         }
     }
     pub fn text(&mut self, context: &impl MapObjectiveContext) -> Option<String> {
-        let format_content = |key: &str, content: &ContentValue, prefix: Vec<String>| {
+        let format_content = |key: &str, content: ContentKey, prefix: Vec<String>| {
             let mut args = prefix;
             args.push(format!("{} ", context.content_emoji(content)));
             args.push(context.content_localized_name(content).to_owned());
             context.format(key, &args)
         };
         Some(match self {
-            Self::Research { content } => format_content("objective.research", content, vec![]),
-            Self::Produce { content } => format_content("objective.produce", content, vec![]),
+            Self::Research { content } => format_content("objective.research", *content, vec![]),
+            Self::Produce { content } => format_content("objective.produce", *content, vec![]),
             Self::Item { item, amount } => format_content(
                 "objective.item",
-                &ContentValue::Item(item.clone()),
-                vec![context.core_items(item).to_string(), amount.to_string()],
+                ContentKey {
+                    content_type: ContentType::Item,
+                    id: *item,
+                },
+                vec![context.core_items(*item).to_string(), amount.to_string()],
             ),
             Self::CoreItem { item, amount } => format_content(
                 "objective.coreitem",
-                &ContentValue::Item(item.clone()),
+                ContentKey {
+                    content_type: ContentType::Item,
+                    id: *item,
+                },
                 vec![
                     context
                         .stats()
@@ -155,17 +153,23 @@ impl MapObjectiveKind {
             ),
             Self::BuildCount { block, count } => format_content(
                 "objective.build",
-                &ContentValue::Block(block.clone()),
+                ContentKey {
+                    content_type: ContentType::Block,
+                    id: *block,
+                },
                 vec![
                     count
-                        .wrapping_sub(context.stats().get_placed(block))
+                        .wrapping_sub(context.stats().get_placed(*block))
                         .to_string(),
                 ],
             ),
             Self::UnitCount { unit, count } => format_content(
                 "objective.buildunit",
-                &ContentValue::Unit(unit.clone()),
-                vec![count.wrapping_sub(context.unit_count(unit.id())).to_string()],
+                ContentKey {
+                    content_type: ContentType::Unit,
+                    id: *unit,
+                },
+                vec![count.wrapping_sub(context.unit_count(*unit)).to_string()],
             ),
             Self::DestroyUnits { count } => context.format(
                 "objective.destroyunits",
@@ -189,8 +193,13 @@ impl MapObjectiveKind {
                 };
                 if let Some(key) = template.strip_prefix('@') {
                     if let Some(localized) = context.map_locale(key) {
-                        // MapLocales.getFormatted replaces '@', not bundle's brace formatter.
-                        return Some(localized.replacen('@', &time, 1));
+                        match context.format_raw(localized, &[time.clone()]) {
+                            Ok(text) => return Some(text),
+                            Err(_) => {
+                                template.clear();
+                                return None;
+                            }
+                        }
                     }
                     context.format(
                         if key == "objective.enemyescelating" {
@@ -212,7 +221,10 @@ impl MapObjectiveKind {
             }
             Self::DestroyBlock { block, .. } => format_content(
                 "objective.destroyblock",
-                &ContentValue::Block(block.clone()),
+                ContentKey {
+                    content_type: ContentType::Block,
+                    id: *block,
+                },
                 vec![],
             ),
             Self::DestroyBlocks {
@@ -222,23 +234,26 @@ impl MapObjectiveKind {
             } => {
                 let progress = positions
                     .iter()
-                    .filter(|&&(x, y)| context.building_at(x, y) != Some((*team, block.clone())))
+                    .filter(|&&(x, y)| context.building_at(x, y) != Some((*team, *block)))
                     .count();
                 format_content(
                     "objective.destroyblocks",
-                    &ContentValue::Block(block.clone()),
+                    ContentKey {
+                        content_type: ContentType::Block,
+                        id: *block,
+                    },
                     vec![progress.to_string(), positions.len().to_string()],
                 )
             }
-            Self::DestroyCore => context.bundle_text("objective.destroycore"),
-            Self::CommandMode => context.bundle_text("objective.command"),
+            Self::DestroyCore => context.format("objective.destroycore", &[]),
+            Self::CommandMode => context.format("objective.command", &[]),
             Self::Flag { text, .. } => {
                 let text = text.as_ref()?;
                 if let Some(key) = text.strip_prefix('@') {
                     context
                         .map_locale(key)
                         .map(str::to_owned)
-                        .unwrap_or_else(|| context.bundle_text(key))
+                        .unwrap_or_else(|| context.format(key, &[]))
                 } else {
                     text.clone()
                 }
@@ -247,7 +262,7 @@ impl MapObjectiveKind {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct MapObjective {
     pub kind: MapObjectiveKind,
     pub hidden: bool,
@@ -256,7 +271,7 @@ pub struct MapObjective {
     pub flags_added: Vec<String>,
     pub flags_removed: Vec<String>,
     pub markers: Vec<ObjectiveMarker>,
-    pub parents: Vec<ObjectiveRef>,
+    pub parents: Vec<usize>,
     pub editor_x: i32,
     pub editor_y: i32,
     completed: bool,
@@ -290,283 +305,103 @@ impl MapObjective {
     }
 }
 
-/// A reference to the one original MapObjective body. Editor sequences and the
-/// executor have independent membership but share these object references.
-#[derive(Clone)]
-pub struct ObjectiveRef(Rc<ObjectiveNode>);
-
-struct ObjectiveNode {
-    object_id: u64,
-    body: RefCell<MapObjective>,
-}
-
-static NEXT_OBJECTIVE_OBJECT: AtomicU64 = AtomicU64::new(0);
-thread_local! {
-    // Weak bookkeeping only. This list is not an additional owner of a body.
-    static OBJECTIVE_OBJECTS: RefCell<Vec<Weak<ObjectiveNode>>> = const { RefCell::new(Vec::new()) };
-}
-
-impl ObjectiveRef {
-    pub fn new(objective: MapObjective) -> Self {
-        let node = Rc::new(ObjectiveNode {
-            object_id: NEXT_OBJECTIVE_OBJECT.fetch_add(1, Ordering::Relaxed),
-            body: RefCell::new(objective),
-        });
-        OBJECTIVE_OBJECTS.with(|objects| objects.borrow_mut().push(Rc::downgrade(&node)));
-        Self(node)
-    }
-    pub fn object_id(&self) -> u64 {
-        self.0.object_id
-    }
-    pub fn borrow(&self) -> Ref<'_, MapObjective> {
-        self.0.body.borrow()
-    }
-    pub fn borrow_mut(&self) -> RefMut<'_, MapObjective> {
-        self.0.body.borrow_mut()
-    }
-}
-impl fmt::Debug for ObjectiveRef {
-    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        output.debug_tuple("ObjectiveRef").field(&self.object_id()).finish()
-    }
-}
-impl PartialEq for ObjectiveRef {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-impl Eq for ObjectiveRef {}
-impl Hash for ObjectiveRef {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.object_id().hash(state);
-    }
-}
-
-/// Collect unreachable parent-reference cycles at a scene/frame boundary.
-/// All objective borrows must have ended before this call. Membership, dialog
-/// queries and callback captures root their original objects by owning handles.
-pub fn collect_map_objectives() {
-    let objects = OBJECTIVE_OBJECTS.with(|objects| {
-        objects.borrow().iter().filter_map(Weak::upgrade).collect::<Vec<_>>()
-    });
-    let indices = objects.iter().enumerate()
-        .map(|(index, object)| (object.object_id, index)).collect::<HashMap<_, _>>();
-    let mut incoming = vec![0usize; objects.len()];
-    let edges = objects.iter().map(|object| {
-        object.body.borrow().parents.iter().map(|parent| {
-            let index = indices[&parent.object_id()];
-            incoming[index] += 1;
-            index
-        }).collect::<Vec<_>>()
-    }).collect::<Vec<_>>();
-    let mut reachable = vec![false; objects.len()];
-    let mut pending = Vec::new();
-    for (index, object) in objects.iter().enumerate() {
-        // Exactly one temporary Rc belongs to this collection pass.
-        if Rc::strong_count(object) > incoming[index] + 1 {
-            reachable[index] = true;
-            pending.push(index);
-        }
-    }
-    while let Some(index) = pending.pop() {
-        for &parent in &edges[index] {
-            if !reachable[parent] {
-                reachable[parent] = true;
-                pending.push(parent);
-            }
-        }
-    }
-    for (index, object) in objects.iter().enumerate() {
-        if !reachable[index] {
-            object.body.borrow_mut().parents.clear();
-        }
-    }
-    drop(objects);
-    OBJECTIVE_OBJECTS.with(|objects| objects.borrow_mut().retain(|object| object.strong_count() != 0));
-}
-
-/// The original Seq object. Capturing this handle keeps that same membership
-/// container even when Rules is later assigned another MapObjectives executor.
-#[derive(Clone, Debug, Default)]
-pub struct ObjectiveMembership(Rc<RefCell<Vec<ObjectiveRef>>>);
-impl ObjectiveMembership {
-    pub fn new(all: Vec<ObjectiveRef>) -> Self {
-        Self(Rc::new(RefCell::new(all)))
-    }
-    pub fn all(&self) -> Ref<'_, [ObjectiveRef]> {
-        Ref::map(self.0.borrow(), Vec::as_slice)
-    }
-    pub fn len(&self) -> usize {
-        self.0.borrow().len()
-    }
-    pub fn is_empty(&self) -> bool {
-        self.0.borrow().is_empty()
-    }
-    pub fn get_ref(&self, index: i32) -> Option<ObjectiveRef> {
-        self.0.borrow().get(index as usize).cloned()
-    }
-    pub fn set_all(&self, all: Vec<ObjectiveRef>) {
-        *self.0.borrow_mut() = all;
-    }
-    pub fn add_ref(&self, objective: ObjectiveRef) -> usize {
-        let mut all = self.0.borrow_mut();
-        let index = all.len();
-        all.push(objective);
-        index
-    }
-    pub fn clear(&self) {
-        self.0.borrow_mut().clear();
-    }
-    pub fn index_of(&self, reference: &ObjectiveRef) -> Option<usize> {
-        self.0.borrow().iter().position(|entry| entry == reference)
-    }
-}
-
-/// Ordinary references share the executor's original Seq and objective bodies.
-/// Rules::copy crosses the separate JSON serialization/new-object boundary.
 #[derive(Clone, Debug, Default)]
 pub struct MapObjectives {
-    membership: ObjectiveMembership,
+    all: Vec<MapObjective>,
 }
-
 impl MapObjectives {
     pub fn new(all: Vec<MapObjective>) -> Self {
-        Self::from_refs(all.into_iter().map(ObjectiveRef::new).collect())
+        Self { all }
     }
-    pub fn from_refs(all: Vec<ObjectiveRef>) -> Self {
-        Self::from_membership(ObjectiveMembership::new(all))
+    pub fn all(&self) -> &[MapObjective] {
+        &self.all
     }
-    pub fn from_membership(membership: ObjectiveMembership) -> Self {
-        Self { membership }
+    pub fn get(&self, index: i32) -> Option<&MapObjective> {
+        self.all.get(index as usize)
     }
-    pub fn membership(&self) -> ObjectiveMembership {
-        self.membership.clone()
-    }
-    pub fn all(&self) -> Ref<'_, [ObjectiveRef]> {
-        self.membership.all()
-    }
-    pub fn into_all(self) -> Vec<ObjectiveRef> {
-        // Return a separate Seq of references, not a drain of a captured Seq.
-        let all = self.all().to_vec();
-        all
-    }
-    /// MapObjectivesDialog.hidden applies to its captured original Seq handle.
-    pub fn set_all(&mut self, all: Vec<ObjectiveRef>) {
-        self.membership.set_all(all);
-    }
-    pub fn get_ref(&self, index: i32) -> Option<ObjectiveRef> {
-        self.membership.get_ref(index)
-    }
-    pub fn get(&self, index: i32) -> Option<ObjectiveRef> {
-        self.get_ref(index)
-    }
-    pub fn get_mut(&mut self, index: i32) -> Option<ObjectiveRef> {
-        self.get_ref(index)
+    pub fn get_mut(&mut self, index: i32) -> Option<&mut MapObjective> {
+        self.all.get_mut(index as usize)
     }
     pub fn add(&mut self, objective: MapObjective) -> usize {
-        self.add_ref(ObjectiveRef::new(objective))
-    }
-    pub fn add_ref(&mut self, objective: ObjectiveRef) -> usize {
-        self.membership.add_ref(objective)
+        let index = self.all.len();
+        self.all.push(objective);
+        index
     }
     pub fn clear(&mut self) {
-        self.membership.clear();
+        self.all.clear();
     }
     pub fn qualified(&mut self, index: usize) -> bool {
-        let reference = self.membership.get_ref(index as i32).unwrap();
-        Self::qualified_ref(&reference)
-    }
-    fn qualified_ref(reference: &ObjectiveRef) -> bool {
-        let parents = {
-            let objective = reference.borrow();
-            if objective.completed {
-                return false;
-            }
-            if objective.dep_finished {
-                return true;
-            }
-            objective.parents.clone()
-        };
-        // Release the receiver borrow before reading parents: self-parent and
-        // repeated references are legal, and are not a topological recursion.
-        if parents.iter().all(|parent| parent.borrow().completed) {
-            reference.borrow_mut().dep_finished = true;
+        if self.all[index].completed {
+            return false;
+        }
+        if self.all[index].dep_finished {
+            return true;
+        }
+        if self.all[index]
+            .parents
+            .iter()
+            .all(|&parent| self.all[parent].completed)
+        {
+            self.all[index].dep_finished = true;
             true
         } else {
             false
         }
     }
     pub fn any(&mut self) -> bool {
-        // Seq.count visits every objective, including qualification's cached flag.
-        let mut count = 0;
-        let mut cursor = 0;
-        while cursor < self.membership.len() {
-            count += i32::from(self.qualified(cursor));
-            cursor += 1;
-        }
-        count > 0
+        (0..self.all.len()).any(|index| self.qualified(index))
     }
     pub fn running(&mut self) -> Vec<usize> {
-        let mut running = Vec::new();
-        let mut cursor = 0;
-        while cursor < self.membership.len() {
-            if self.qualified(cursor) {
-                running.push(cursor);
-            }
-            cursor += 1;
-        }
-        running
+        (0..self.all.len())
+            .filter(|&index| self.qualified(index))
+            .collect()
     }
     pub fn update(
         &mut self,
         context: &mut impl MapObjectiveUpdateContext,
         delta: f32,
         client: bool,
-    ) -> std::io::Result<()> {
-        let mut cursor = 0;
-        while cursor < self.membership.len() {
-            let reference = self.membership.get_ref(cursor as i32).unwrap();
-            if Self::qualified_ref(&reference) {
-                let complete = reference.borrow_mut().kind.update(context, delta);
-                if complete && !client {
-                    let index = self.membership.index_of(&reference).map_or(-1, |index| index as i32);
-                    context.complete_objective(index)?;
-                }
+    ) {
+        for index in 0..self.all.len() {
+            if self.qualified(index) && self.all[index].kind.update(context, delta) && !client {
+                context.broadcast_completion(index);
+                self.complete(index, context);
             }
-            cursor += 1;
         }
-        Ok(())
     }
-    pub fn complete(&mut self, index: i32, context: &mut impl MapObjectiveUpdateContext) -> std::io::Result<()> {
-        context.complete_objective(index)
+    pub fn complete(&mut self, index: usize, context: &mut impl MapObjectiveUpdateContext) {
+        let objective = &mut self.all[index];
+        for flag in &objective.flags_removed {
+            context.flags_mut().remove(flag);
+        }
+        context
+            .flags_mut()
+            .extend(objective.flags_added.iter().cloned());
+        objective.completed = true;
+        context.run_logic_script(objective.completion_logic_code.as_deref());
     }
-
 }
 
 pub trait MapObjectiveUpdateContext {
-    fn unlocked(&self, content: &ContentValue) -> bool;
-    fn core_items(&self, item: &ItemRef) -> i32;
+    fn unlocked(&self, content: ContentKey) -> bool;
+    fn core_items(&self, item: ContentId) -> i32;
     fn stats(&self) -> &GameStats;
     fn unit_count(&self, unit: ContentId) -> i32;
     fn timer_multiplier(&self) -> f32;
-    fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentRef)>;
+    fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentId)>;
     fn wave_core_count(&self) -> usize;
     fn headless(&self) -> bool;
     fn selected_commanded_unit(&self) -> bool;
-    fn has_flag(&self, flag: &str) -> bool;
-    fn complete_objective(&mut self, index: i32) -> std::io::Result<()>;
+    fn flags(&self) -> &HashSet<String>;
+    fn flags_mut(&mut self) -> &mut HashSet<String>;
+    fn broadcast_completion(&mut self, index: usize);
+    fn run_logic_script(&mut self, script: Option<&str>);
 }
 
-pub trait MapObjectiveContext {
-    fn core_items(&self, item: &ItemRef) -> i32;
-    fn stats(&self) -> &GameStats;
-    fn unit_count(&self, unit: ContentId) -> i32;
-    fn timer_multiplier(&self) -> f32;
-    fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentRef)>;
-    fn content_emoji(&self, content: &ContentValue) -> &str;
-    fn content_localized_name(&self, content: &ContentValue) -> &str;
+pub trait MapObjectiveContext: MapObjectiveUpdateContext {
+    fn content_emoji(&self, content: ContentKey) -> &str;
+    fn content_localized_name(&self, content: ContentKey) -> &str;
     fn map_locale(&self, key: &str) -> Option<&str>;
-    fn bundle_text(&self, key: &str) -> String;
     fn format(&self, key: &str, args: &[String]) -> String;
     fn format_raw(&self, template: &str, args: &[String]) -> Result<String, String>;
 }

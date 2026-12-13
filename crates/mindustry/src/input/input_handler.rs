@@ -1,13 +1,11 @@
 // Source: core/src/mindustry/input/InputHandler.java
-use super::{placement::Placement, placement_chain, placement_hooks};
+use super::placement::Placement;
 use crate::{
-    EntityId, TilePosition,
-    core::{World, runtime_context::UnitFrameContext},
-    ctype::ContentRef,
+    ContentId, EntityId, TilePosition,
+    core::World,
     entities::{
-        CombatWorld, UnitCombatAccess, UnitWorld,
+        UnitWorld,
         comp::Player,
-        entity_pool::EntityHandle,
         units::{BuildPlan, BuildPlanRef},
     },
     world::{
@@ -17,28 +15,35 @@ use crate::{
 };
 use std::collections::HashSet;
 
+#[derive(Clone, Debug)]
+pub enum InputEvent {
+    Withdraw {
+        building: EntityId,
+        player: EntityId,
+        item: ContentId,
+        requested: i32,
+    },
+    Deposit {
+        building: EntityId,
+        player: EntityId,
+        item: ContentId,
+        amount: i32,
+    },
+    DropItem {
+        unit: EntityId,
+        item: ContentId,
+        x: f32,
+        y: f32,
+        angle: f32,
+    },
+}
+
 pub struct InputHandler {
-    pub block: Option<ContentRef>,
-    pub controlled_type: Option<ContentRef>,
-    pub control_groups: Vec<Option<Vec<i32>>>,
-    pub cutscene: super::LogicCutscene,
-    pub plan_config: std::rc::Rc<std::cell::RefCell<crate::ui::fragments::plan_config_fragment::PlanConfigFragment>>,
-    input_locks: Vec<Box<dyn Fn() -> bool>>,
-    pub recent_respawn_timer: f32,
-    pub last_unit: Option<crate::entities::unit_ref::UnitRef>,
-    pub spectating: Option<crate::entities::unit_ref::UnitRef>,
-    pub last_plans: Vec<BuildPlanRef>,
+    pub block: Option<ContentId>,
     pub rotation: i32,
-    pub override_line_rotation: bool,
-    // InputHandler.PlaceLine.rotation survives calls when relativeTo returns -1.
-    line_rotation: i32,
     pub command_mode: bool,
-    pub command_units: super::CommandSelection,
-    pub command_buildings: Vec<crate::world::BuildingRef>,
-    pub command_rect: bool,
-    pub command_rect_x: f32,
-    pub command_rect_y: f32,
-    pub tapped_one: bool,
+    pub command_units: Vec<EntityId>,
+    pub command_buildings: Vec<EntityId>,
     pub is_building: bool,
     pub build_was_auto_paused: bool,
     pub was_shooting: bool,
@@ -46,32 +51,16 @@ pub struct InputHandler {
     pub item_deposit_cooldown: f32,
     pub line_plans: Vec<BuildPlanRef>,
     pub select_plans: Vec<BuildPlanRef>,
-    // Consumed by the enclosing input dispatch while the same simulation is live.
-    pub pending_withdrawal: Option<crate::game::event_type::WithdrawEvent>,
+    pub events: Vec<InputEvent>,
 }
 impl Default for InputHandler {
     fn default() -> Self {
         Self {
             block: None,
-            controlled_type: None,
-            control_groups: vec![None; 10],
-            cutscene: super::LogicCutscene::default(),
-            plan_config: Default::default(),
-            input_locks: Vec::new(),
-            recent_respawn_timer: 0.0,
-            last_unit: None,
-            spectating: None,
-            last_plans: Vec::new(),
             rotation: 1,
-            override_line_rotation: false,
-            line_rotation: 0,
             command_mode: false,
-            command_units: Default::default(),
+            command_units: Vec::new(),
             command_buildings: Vec::new(),
-            command_rect: false,
-            command_rect_x: 0.0,
-            command_rect_y: 0.0,
-            tapped_one: false,
             is_building: true,
             build_was_auto_paused: false,
             was_shooting: false,
@@ -79,210 +68,14 @@ impl Default for InputHandler {
             item_deposit_cooldown: 0.0,
             line_plans: Vec::new(),
             select_plans: Vec::new(),
-            pending_withdrawal: None,
+            events: Vec::new(),
         }
     }
 }
 impl InputHandler {
-    /// PlanConfigFragment.build registers ResetEvent on this same input-owned actor.
-    pub fn plan_config_reset_listener(&self) -> crate::arc::events::EventListener<
-        crate::core::simulation_events::SimulationEvents, crate::game::event_type::ResetEvent,
-    > {
-        let fragment = self.plan_config.clone();
-        crate::arc::events::EventListener::new(move |_, _, _| {
-            fragment.borrow_mut().force_hide();
-            Ok(())
-        })
-    }
-
     pub const MAX_LENGTH: i32 = 100;
     pub const ITEM_TRANSFER_RANGE: f32 = 220.0;
     pub const PLAYER_SELECT_RANGE: f32 = 11.0;
-
-    /// Original InputHandler.inputLocks, including its two built-in live predicates.
-    pub fn add_lock(&mut self, lock: impl Fn() -> bool + 'static) {
-        self.input_locks.push(Box::new(lock));
-    }
-    pub fn locked(&self, renderer_is_cutscene: bool) -> bool {
-        renderer_is_cutscene || self.cutscene.active() || self.input_locks.iter().any(|lock| lock())
-    }
-
-    pub fn clear_control_groups(&mut self) {
-        self.control_groups.fill(None);
-    }
-
-    pub fn reset(&mut self, player: &mut Player) {
-        self.cutscene.reset_input();
-        self.command_buildings.clear();
-        self.command_units.borrow_mut().clear();
-        self.item_deposit_cooldown = 0.0;
-        self.clear_control_groups();
-        self.last_unit = None;
-        self.last_plans.clear();
-        player.shooting = false;
-        player.ping_time = 0.0;
-    }
-
-    pub fn update_controlled_type(
-        &mut self,
-        player: &Player,
-        world: &World,
-        units: &UnitWorld,
-        delta: f32,
-    ) {
-        if !player.dead(world, units) {
-            self.recent_respawn_timer -= delta / 70.0;
-            if self.recent_respawn_timer <= 0.0 && !player.just_switched_from_current_unit() {
-                self.controlled_type = Some(player.unit(world, units).unwrap().type_ref().clone());
-            }
-        }
-    }
-
-    pub fn update_state(&mut self, state: &crate::game::GameState) {
-        if state.is_menu() {
-            self.controlled_type = None;
-            self.cutscene.set_active(false);
-            self.command_mode = false;
-            self.command_rect = false;
-        }
-    }
-
-    /// InputHandler.selectedUnit preserves the team tree's query order for ties.
-    pub fn selected_unit(
-        &self,
-        x: f32,
-        y: f32,
-        player: &Player,
-        world: &mut World,
-        units: &mut UnitWorld,
-        rules: &crate::game::Rules,
-    ) -> std::io::Result<Option<crate::entities::unit_ref::UnitRef>> {
-        let mut closest = None;
-        let mut closest_distance = 0.0;
-        for reference in units.units_in_rect(
-            world, Some(player.team), crate::arc::math::Rect::new(x - 40.0, y - 40.0, 80.0, 80.0),
-        ) {
-            let unit = units.resolve_ref(world, &reference, None);
-            if !unit.within(x, y, 40.0 + unit.hit_size / 2.0)
-                || !unit.is_valid() || !unit.is_ai()
-                || !super::remote_control::player_controllable(world, units, &reference)
-            {
-                continue;
-            }
-            let distance = (unit.x - x).powi(2) + (unit.y - y).powi(2);
-            if closest.is_none() || distance < closest_distance {
-                closest = Some(reference);
-                closest_distance = distance;
-            }
-        }
-        if let Some(reference) = closest {
-            let unit = units.resolve_ref(world, &reference, None);
-            if unit.hitbox.hitbox(unit.x, unit.y).grow(6.0).contains(x, y) {
-                return Ok(Some(reference));
-            }
-        }
-        if let Some(building) = world.build_world(x, y)
-            .filter(|build| build.team == player.team).map(|build| build.id)
-        {
-            let unit = crate::core::runtime_context::RuntimePlayerUnitResolver
-                .controllable_block_unit(world, units, building, rules)?;
-            if let Some(unit) = unit {
-                if player.unit.as_ref() != Some(&unit)
-                    && units.resolve_ref(world, &unit, None).is_ai()
-                {
-                    return Ok(Some(unit));
-                }
-            }
-        }
-        Ok(None)
-    }
-
-    pub fn selected_control_build(
-        &self,
-        x: f32,
-        y: f32,
-        player: &Player,
-        world: &World,
-        units: &UnitWorld,
-        state: &crate::game::GameState,
-    ) -> std::io::Result<Option<crate::world::BuildingRef>> {
-        let Some(building) = world.build_world(x, y) else {
-            return Ok(None);
-        };
-        if !player.dead(world, units)
-            && super::remote_control::can_control_select(
-                world, units, &building.reference, player.unit.as_ref().unwrap(), state,
-            )?
-            && building.team == player.team
-        {
-            Ok(Some(building.reference.clone()))
-        } else {
-            Ok(None)
-        }
-    }
-
-    /// SaveLoadEvent checks the loaded controlled type against canonical groups.
-    pub fn check_unit(
-        controlled_type: Option<ContentRef>,
-        world: &mut World,
-        units: &mut UnitWorld,
-        combat: &mut crate::entities::CombatWorld,
-        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-        player: &crate::entities::entity_pool::EntityHandle,
-    ) -> std::io::Result<()> {
-        let Some(controlled_type) = controlled_type else {
-            return Ok(());
-        };
-        if !units.resolve_unit_type(&controlled_type).player_controllable {
-            return Ok(());
-        }
-        let current = frame.players.resolve_handle(player);
-        let (team, x, y) = (current.team, current.x, current.y);
-        let mut closest = None;
-        let mut closest_distance = 0.0;
-        let group = units.unit_group.clone();
-        let mut index = 0;
-        while index < group.size() {
-            let reference = group.index(index);
-            index += 1;
-            let unit = units.resolve_ref(world, &reference, None);
-            if unit.is_player() || unit.type_ref() != &controlled_type || unit.dead || unit.team != team
-            {
-                continue;
-            }
-            let distance = (unit.x - x).powi(2) + (unit.y - y).powi(2);
-            if closest.is_none() || distance < closest_distance {
-                closest = Some(reference);
-                closest_distance = distance;
-            }
-        }
-        if closest.is_none() && &controlled_type == units.unit_types.builtin_ref(crate::content::UnitTypes::BLOCK) {
-            if let Some(id) = world.build_world(x, y).map(|building| building.id) {
-                closest = crate::core::runtime_context::RuntimePlayerUnitResolver
-                    .controllable_block_unit(world, units, id, &frame.state.rules.borrow())?;
-            }
-        }
-        if let Some(reference) = closest {
-            if frame.services.net.client() {
-                crate::input::remote_control::call_unit_control(
-                    frame,
-                    world,
-                    units,
-                    combat,
-                    Some(player.id()),
-                    Some(&reference),
-                )?;
-            } else {
-                drop(units.take_controller_ref(world, &reference));
-                units.resolve_ref_mut(world, &reference, None).controller =
-                    crate::entities::units::unit_controller::UnitControllerKind::Player(
-                        player.clone(),
-                    );
-                frame.set_player_unit(world, units, combat, player, Some(reference))?;
-            }
-        }
-        Ok(())
-    }
 
     pub fn can_mine(
         &self,
@@ -293,21 +86,21 @@ impl InputHandler {
         mouse_captured: bool,
         double_tap_mine: bool,
     ) -> bool {
-        if mouse_captured || player.dead(world, units) {
+        if mouse_captured || player.dead(units) {
             return false;
         }
-        let unit = player.unit(world, units).unwrap();
-        let definition = units.resolve_unit_type(unit.type_ref());
+        let unit = units.unit(player.unit.unwrap()).unwrap();
+        let definition = units.unit_type(unit.type_id);
         let tile = tile.and_then(|position| world.tile_at(position));
         if !unit.valid_mine(tile, true, definition, world) {
             return false;
         }
         let tile = tile.unwrap();
         let item = unit.get_mine_result(Some(tile), definition, world).unwrap();
-        let overlay = world.resolve_block(&tile.overlay);
-        unit.accepts_item(&item, definition)
+        let overlay = world.block(tile.overlay);
+        unit.accepts_item(item, definition)
             && !(!double_tap_mine
-                && world.resolve_block(&tile.floor).player_unmineable
+                && world.block(tile.floor).player_unmineable
                 && overlay.item_drop.is_none())
             && !(!double_tap_mine && overlay.player_unmineable && overlay.item_drop.is_some())
     }
@@ -316,13 +109,13 @@ impl InputHandler {
         &self,
         tile: Option<TilePosition>,
         player: &Player,
-        world: &mut World,
+        world: &World,
         units: &mut UnitWorld,
         mouse_captured: bool,
         double_tap_mine: bool,
     ) -> bool {
         if self.can_mine(tile, player, world, units, mouse_captured, double_tap_mine) {
-            player.unit_mut(world, units).unwrap().mine_tile = tile;
+            units.unit_mut(player.unit.unwrap()).unwrap().mine_tile = tile;
             return true;
         }
         false
@@ -331,19 +124,20 @@ impl InputHandler {
     pub fn try_stop_mine(
         &self,
         player: &Player,
-        world: &mut World,
+        world: &World,
         units: &mut UnitWorld,
         state: &crate::game::GameState,
     ) -> bool {
-        if !player.dead(world, units) {
-            let unit = player.unit(world, units).unwrap();
+        if !player.dead(units) {
+            let id = player.unit.unwrap();
+            let unit = units.unit(id).unwrap();
             if unit.mining(
-                units.resolve_unit_type(unit.type_ref()),
+                units.unit_type(unit.type_id),
                 world,
-                &state.rules.borrow(),
+                &state.rules,
                 state.is_editor(),
             ) {
-                player.unit_mut(world, units).unwrap().mine_tile = None;
+                units.unit_mut(id).unwrap().mine_tile = None;
                 return true;
             }
         }
@@ -354,11 +148,10 @@ impl InputHandler {
         &self,
         tile: Option<TilePosition>,
         player: &Player,
-        world: &mut World,
         units: &mut UnitWorld,
     ) -> bool {
-        if !player.dead(world, units) {
-            let unit = player.unit_mut(world, units).unwrap();
+        if !player.dead(units) {
+            let unit = units.unit_mut(player.unit.unwrap()).unwrap();
             if unit.mine_tile == tile {
                 unit.mine_tile = None;
                 return true;
@@ -367,47 +160,149 @@ impl InputHandler {
         false
     }
 
-    pub fn drop_item(
+    /// Authoritative requestItem/takeItems path. Network RPC validation is
+    /// performed by the server before invoking the same inventory mutation.
+    pub fn request_item(
         &mut self,
         world: &mut World,
         units: &mut UnitWorld,
-        combat: &mut CombatWorld,
-        frame: &mut UnitFrameContext<'_, '_>,
-        player_handle: &EntityHandle,
-        angle: f32,
-    ) -> std::io::Result<()> {
-        let player = frame.players.resolve_handle(player_handle).id;
-        crate::net::input_calls::call_input(
-            frame,
-            world,
-            units,
-            combat,
-            Some(player),
-            crate::net::input_calls::InputCall::DropItem { angle },
-        )
-    }
-    pub fn can_tap_player(
-        &self,
-        x: f32,
-        y: f32,
         player: &Player,
-        world: &World,
-        units: &UnitWorld,
-    ) -> bool {
-        crate::arc::math::Mathf::within(player.x, player.y, x, y, Self::PLAYER_SELECT_RANGE)
-            && !player.dead(world, units)
-            && player.unit(world, units).unwrap().stack.borrow().amount > 0
+        building: EntityId,
+        item: ContentId,
+        amount: i32,
+    ) -> i32 {
+        let Some(build) = world.buildings.get(&building) else {
+            return 0;
+        };
+        if !crate::game::Teams::can_interact(player.team, build.team)
+            || (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
+                > Self::ITEM_TRANSFER_RANGE.powi(2)
+            || player.dead(units)
+            || amount <= 0
+        {
+            return 0;
+        }
+        let (position, x, y) = (build.tile, build.x, build.y);
+        let unit_id = player.unit.unwrap();
+        let definition = units.unit_type_ref(units.units[&unit_id].type_id);
+        let accepted = units.units[&unit_id]
+            .max_accepted(item, &definition)
+            .min(amount);
+        let removed = world.remove_stack(position, item, accepted);
+        if removed > 0 {
+            units
+                .units
+                .get_mut(&unit_id)
+                .unwrap()
+                .add_item(item, removed, &definition);
+            use crate::entities::{
+                comp::miner_comp::{MiningTask, MiningTransferTarget},
+                simulation_timers::SimulationTask,
+            };
+            for index in 0..(removed / 3).clamp(1, 8) {
+                world.timers.run(
+                    index as f32 * 3.0,
+                    SimulationTask::Mining(MiningTask::TransferEffect {
+                        item,
+                        amount: 1,
+                        x,
+                        y,
+                        target: MiningTransferTarget::Unit(unit_id),
+                    }),
+                );
+            }
+        }
+        self.events.push(InputEvent::Withdraw {
+            building,
+            player: player.id,
+            item,
+            requested: amount,
+        });
+        removed
+    }
+
+    /// transferInventory/transferItemTo share the canonical building subclass
+    /// acceptStack/handleStack dispatch, including turret ammunition.
+    pub fn transfer_inventory(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        player: &Player,
+        building: EntityId,
+        rules: &crate::game::Rules,
+    ) -> i32 {
+        let Some(build) = world.buildings.get(&building) else {
+            return 0;
+        };
+        if (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
+            > Self::ITEM_TRANSFER_RANGE.powi(2)
+            || build.items.is_none()
+            || player.dead(units)
+            || !(world.block(build.block).always_allow_deposit || !rules.only_deposit_core)
+        {
+            return 0;
+        }
+        let position = build.tile;
+        let unit_id = player.unit.unwrap();
+        let unit = &units.units[&unit_id];
+        let (item, amount, x, y, team) = (
+            unit.stack.item,
+            unit.stack.amount,
+            unit.x,
+            unit.y,
+            unit.team,
+        );
+        let accepted = world.accept_stack(position, item, amount, Some(team));
+        let unit = units.units.get_mut(&unit_id).unwrap();
+        unit.stack.amount = (unit.stack.amount - accepted).max(0);
+        use crate::entities::{
+            comp::miner_comp::{MiningTask, MiningTransferTarget},
+            simulation_timers::SimulationTask,
+        };
+        for index in 0..(accepted / 3).clamp(1, 8) {
+            world.timers.run(
+                index as f32 * 3.0,
+                SimulationTask::Mining(MiningTask::TransferEffect {
+                    item,
+                    amount: accepted,
+                    x,
+                    y,
+                    target: MiningTransferTarget::Building(building),
+                }),
+            );
+        }
+        if accepted > 0 {
+            world.handle_stack(position, item, accepted, Some(team));
+        }
+        self.events.push(InputEvent::Deposit {
+            building,
+            player: player.id,
+            item,
+            amount: accepted,
+        });
+        accepted
+    }
+    pub fn drop_item(&mut self, units: &mut UnitWorld, player: &Player, angle: f32) {
+        let Some(unit) = player.unit.and_then(|id| units.units.get_mut(&id)) else {
+            return;
+        };
+        self.events.push(InputEvent::DropItem {
+            unit: unit.id,
+            item: unit.stack.item,
+            x: unit.x,
+            y: unit.y,
+            angle,
+        });
+        unit.clear_item();
+    }
+    pub fn can_tap_player(&self, x: f32, y: f32, player: &Player, units: &UnitWorld) -> bool {
+        (player.x - x).powi(2) + (player.y - y).powi(2) <= Self::PLAYER_SELECT_RANGE.powi(2)
+            && !player.dead(units)
+            && units.units[&player.unit.unwrap()].stack.amount > 0
             && self.block.is_none()
     }
-    pub fn try_tap_player(
-        &mut self,
-        x: f32,
-        y: f32,
-        player: &Player,
-        world: &World,
-        units: &UnitWorld,
-    ) -> bool {
-        if !self.can_tap_player(x, y, player, world, units) {
+    pub fn try_tap_player(&mut self, x: f32, y: f32, player: &Player, units: &UnitWorld) -> bool {
+        if !self.can_tap_player(x, y, player, units) {
             return false;
         }
         self.dropping_item = true;
@@ -419,7 +314,7 @@ impl InputHandler {
         world: &World,
         rules: &crate::game::Rules,
     ) -> bool {
-        let cooldown = world.resolve_block(&building.block).deposit_cooldown;
+        let cooldown = world.block(building.block).deposit_cooldown;
         if cooldown >= 0.0 {
             self.item_deposit_cooldown - rules.item_deposit_cooldown <= -cooldown
         } else {
@@ -431,76 +326,54 @@ impl InputHandler {
         building: Option<EntityId>,
         x: f32,
         y: f32,
-        player_handle: &EntityHandle,
+        player: &Player,
         world: &mut World,
         units: &mut UnitWorld,
-        combat: &mut CombatWorld,
-        frame: &mut UnitFrameContext<'_, '_>,
+        rules: &crate::game::Rules,
         paused: bool,
-    ) -> std::io::Result<()> {
-        let player = frame.players.resolve_handle(player_handle);
-        if player.dead(world, units) {
-            return Ok(());
+    ) {
+        if player.dead(units) {
+            return;
         }
         if !self.dropping_item
-            || player.unit(world, units).unwrap().stack.borrow().amount <= 0
-            || self.can_tap_player(x, y, player, world, units)
+            || units.units[&player.unit.unwrap()].stack.amount <= 0
+            || self.can_tap_player(x, y, player, units)
             || paused
         {
             self.dropping_item = false;
-            return Ok(());
+            return;
         }
         self.dropping_item = false;
-        let unit = &player.unit(world, units).unwrap();
-        let stack = unit.stack.clone();
+        let unit = &units.units[&player.unit.unwrap()];
+        let stack = unit.stack;
         let valid = building
             .and_then(|id| world.buildings.get(&id))
             .is_some_and(|build| {
-                crate::world::blocks::distribution::stack_refs::accept_stack_ref(
-                    world,
-                    &UnitCombatAccess::new(units),
-                    frame,
-                    &build.object_ref(),
-                    stack.borrow().item.as_ref().unwrap(),
-                    stack.amount(),
-                    Some(player.team),
-                    None,
-                    None,
-                ) > 0
+                world.accept_stack(build.tile, stack.item, stack.amount, Some(player.team)) > 0
                     && crate::game::Teams::can_interact(player.team, build.team)
-                    && world.resolve_block(&build.block).has_items
+                    && world.block(build.block).has_items
             });
         if valid {
             let id = building.unwrap();
             let build = &world.buildings[&id];
-            if crate::world::blocks::distribution::stack_refs::allow_deposit(
-                world, build, &frame.state.rules.borrow(),
-            ) && self.can_deposit_item(build, world, &frame.state.rules.borrow())
+            if (world.block(build.block).always_allow_deposit || !rules.only_deposit_core)
+                && self.can_deposit_item(build, world, rules)
             {
-                let build = build.object_ref();
-                crate::net::input_calls::call_input(
-                    frame, world, units, combat, Some(player_handle.id()),
-                    crate::net::input_calls::InputCall::TransferInventory { build: Some(build) },
-                )?;
-                self.item_deposit_cooldown = frame.state.rules.borrow().item_deposit_cooldown;
+                self.transfer_inventory(world, units, player, id, rules);
+                self.item_deposit_cooldown = rules.item_deposit_cooldown;
             }
         } else {
-            let angle = crate::arc::math::Angles::angle(x - player.x, y - player.y);
             self.drop_item(
-                world,
                 units,
-                combat,
-                frame,
-                player_handle,
-                angle,
-            )?;
+                player,
+                crate::arc::math::Angles::angle(x - player.x, y - player.y),
+            );
         }
-        Ok(())
     }
     pub fn is_placing(&self) -> bool {
         self.block.is_some()
     }
-    pub fn select_block(&mut self, block: Option<ContentRef>) {
+    pub fn select_block(&mut self, block: Option<ContentId>) {
         self.block = block;
         self.line_plans.clear();
     }
@@ -508,7 +381,7 @@ impl InputHandler {
         let offset = if breaking {
             0.0
         } else {
-            self.block.as_ref().map_or(0.0, |block| world.resolve_block(block).offset)
+            self.block.map_or(0.0, |id| world.block(id).offset)
         };
         (World::to_tile(x - offset), World::to_tile(y - offset))
     }
@@ -518,21 +391,8 @@ impl InputHandler {
         player: &Player,
         x: i32,
         y: i32,
-        id: &ContentRef,
+        id: ContentId,
         rotation: i32,
-        ignore_units: bool,
-    ) -> bool {
-        self.valid_place_ignoring(context, player, x, y, id, rotation, None, ignore_units)
-    }
-    pub fn valid_place_ignoring(
-        &self,
-        context: &BuildContext<'_>,
-        player: &Player,
-        x: i32,
-        y: i32,
-        id: &ContentRef,
-        rotation: i32,
-        ignore: Option<&BuildPlanRef>,
         ignore_units: bool,
     ) -> bool {
         let valid = if ignore_units {
@@ -543,35 +403,22 @@ impl InputHandler {
         if !valid {
             return false;
         }
-        if !player.is_builder(context.world, context.units) {
-            return true;
-        }
-        let unit = player.unit(context.world, context.units).unwrap();
-        Self::plans_allow_placement(context.world, x, y, id, &unit.plans, ignore)
-    }
-
-    fn plans_allow_placement<'a>(
-        world: &World,
-        x: i32,
-        y: i32,
-        id: &ContentRef,
-        plans: impl IntoIterator<Item = &'a BuildPlanRef>,
-        ignore: Option<&BuildPlanRef>,
-    ) -> bool {
-        let block = world.resolve_block(id);
+        let block = context.world.block(id);
         let bounds = Build::bounds(block, x, y);
-        for plan in plans {
-            if ignore.is_some_and(|other| plan.ptr_eq(other)) {
-                continue;
-            }
-            let plan = plan.borrow();
-            if plan.breaking || !plan.bounds(world).overlaps(bounds) {
-                continue;
-            }
-            if plan.x != x || plan.y != y || !Build::can_replace(
-                world, block, world.resolve_block(plan.block.as_ref().unwrap()),
-            ) {
-                return false;
+        if let Some(unit) = player.unit.and_then(|id| context.units.units.get(&id)) {
+            if player.is_builder(context.units) {
+                for plan in &unit.plans {
+                    let plan = plan.borrow();
+                    if plan.breaking {
+                        continue;
+                    }
+                    let replace = block.can_replace(context.world.block(plan.block.unwrap()))
+                        && plan.x == x
+                        && plan.y == y;
+                    if !replace && plan.bounds(context.world).overlaps(bounds) {
+                        return false;
+                    }
+                }
             }
         }
         true
@@ -580,37 +427,10 @@ impl InputHandler {
         &'a self,
         player: &Player,
         units: &'a UnitWorld,
-        world: &'a World,
-        x: i32,
-        y: i32,
-        size: i32,
-    ) -> Option<&'a BuildPlanRef> {
-        self.plan_at_except(player, units, world, x, y, size, None)
-    }
-
-    /// DesktopInput uses the same getPlan(x, y, size, skip) for the red
-    /// drag outline and release. BuildPlan.bounds omits queued demolition.
-    pub fn overlaps_moved_plan(
-        &self,
-        player: &Player,
-        units: &UnitWorld,
         world: &World,
-        moved: &BuildPlanRef,
-    ) -> bool {
-        let plan = moved.borrow();
-        let size = world.resolve_block(plan.block.as_ref().unwrap()).size;
-        self.plan_at_except(player, units, world, plan.x, plan.y, size, Some(moved)).is_some()
-    }
-
-    fn plan_at_except<'a>(
-        &'a self,
-        player: &Player,
-        units: &'a UnitWorld,
-        world: &'a World,
         x: i32,
         y: i32,
         size: i32,
-        skip: Option<&BuildPlanRef>,
     ) -> Option<&'a BuildPlanRef> {
         let offset = ((size + 1) % 2) as f32 * TILE_SIZE / 2.0;
         let width = size as f32 * TILE_SIZE;
@@ -621,21 +441,18 @@ impl InputHandler {
             width,
         );
         let overlaps = |plan: &&BuildPlanRef| {
-            if plan.is_null() || skip.is_some_and(|selected| plan.ptr_eq(selected)) {
-                return false;
-            }
             let plan = plan.borrow();
             let Some(tile) = plan.tile(world) else {
                 return false;
             };
-            let block = world.resolve_block(if plan.breaking {
-                &tile.block
+            let block = world.block(if plan.breaking {
+                tile.block
             } else {
-                plan.block.as_ref().unwrap()
+                plan.block.unwrap()
             });
             Build::bounds(block, plan.x, plan.y).overlaps(bounds)
         };
-        if let Some(unit) = player.unit(world, units) {
+        if let Some(unit) = player.unit.and_then(|id| units.units.get(&id)) {
             if let Some(plan) = unit.plans.iter().find(overlaps) {
                 return Some(plan);
             }
@@ -647,40 +464,14 @@ impl InputHandler {
         plans: &[BuildPlanRef],
         reverse: bool,
         player: &Player,
-        world: &mut World,
-        units: &mut UnitWorld,
-        environment: &BuildEnvironment<'_>,
-    ) -> usize {
-        let mut indexed = Self::placement_index(player, world, units);
-        self.flush_indexed_plans(plans, reverse, player, world, units, environment, &mut indexed)
-    }
-
-    // InputHandler.update fills playerPlanTree before DesktopInput edits the queue.
-    pub(super) fn placement_index(
-        player: &Player,
         world: &World,
-        units: &UnitWorld,
-    ) -> Vec<BuildPlanRef> {
-        if player.dead(world, units) {
-            return Vec::new();
-        }
-        player.unit(world, units).unwrap().plans.iter().cloned().collect()
-    }
-
-    pub(super) fn flush_indexed_plans(
-        &self,
-        plans: &[BuildPlanRef],
-        reverse: bool,
-        player: &Player,
-        world: &mut World,
         units: &mut UnitWorld,
         environment: &BuildEnvironment<'_>,
-        indexed: &mut Vec<BuildPlanRef>,
     ) -> usize {
-        if !player.is_builder(world, units) {
+        if !player.is_builder(units) {
             return 0;
         }
-        let reference = player.unit.as_ref().unwrap();
+        let unit_id = player.unit.unwrap();
         let mut inserted = 0;
         let order: Vec<_> = if reverse {
             (0..plans.len()).rev().collect()
@@ -689,26 +480,23 @@ impl InputHandler {
         };
         for index in order {
             let plan = plans[index].borrow();
-            let Some(id) = &plan.block else { continue };
-            if Build::valid_place_ignore_units(
+            let Some(id) = plan.block else { continue };
+            if self.valid_place(
                 &environment.context(world, units),
-                id,
-                player.team,
+                player,
                 plan.x,
                 plan.y,
+                id,
                 plan.rotation,
                 true,
-                true,
-            ) && (player.unit(world, units).unwrap().plans.is_empty()
-                || Self::plans_allow_placement(world, plan.x, plan.y, id, indexed.iter(), None))
-            {
-                let copy = BuildPlanRef::new(plan.copy());
-                units.with_unit_ref_mut_access(world, reference, |unit, world, units| {
-                    let unit_type = units.resolve_unit_type(unit.type_ref());
-                    unit.add_build(copy.clone(), !reverse, unit_type, world);
-                });
-                // addBuild replaces one queue entry, but the tree keeps both until next frame.
-                indexed.push(copy);
+            ) {
+                let unit_type = units.unit_type_ref(units.units[&unit_id].type_id);
+                units.units.get_mut(&unit_id).unwrap().add_build(
+                    plan.copy(),
+                    !reverse,
+                    &unit_type,
+                    world,
+                );
                 inserted += 1;
             }
         }
@@ -719,22 +507,24 @@ impl InputHandler {
         x: i32,
         y: i32,
         player: &Player,
-        world: &mut World,
+        world: &World,
         units: &mut UnitWorld,
         environment: &BuildEnvironment<'_>,
     ) -> bool {
-        if !player.is_builder(world, units)
+        if !player.is_builder(units)
             || !Build::valid_break(&environment.context(world, units), player.team, x, y)
         {
             return false;
         }
         let tile = world.tile_building(x, y).unwrap();
         let plan = BuildPlan::breaking(tile.x as i32, tile.y as i32, world);
-        let reference = player.unit.as_ref().unwrap();
-        units.with_unit_ref_mut_access(world, reference, |unit, world, units| {
-            let definition = units.resolve_unit_type(unit.type_ref());
-            unit.add_build(plan, true, definition, world);
-        });
+        let id = player.unit.unwrap();
+        let definition = units.unit_type_ref(units.units[&id].type_id);
+        units
+            .units
+            .get_mut(&id)
+            .unwrap()
+            .add_build(plan, true, &definition, world);
         true
     }
     pub fn remove_selection(
@@ -744,44 +534,30 @@ impl InputHandler {
         x2: i32,
         y2: i32,
         player: &Player,
-        world: &mut World,
+        world: &World,
         units: &mut UnitWorld,
         environment: &BuildEnvironment<'_>,
     ) -> usize {
-        self.remove_selection_with_max(
-            x,
-            y,
-            x2,
-            y2,
-            player,
-            world,
-            units,
-            environment,
-            Self::MAX_LENGTH,
-        ).0
-    }
-    pub fn remove_selection_with_max(
-        &mut self,
-        x: i32,
-        y: i32,
-        x2: i32,
-        y2: i32,
-        player: &Player,
-        world: &mut World,
-        units: &mut UnitWorld,
-        environment: &BuildEnvironment<'_>,
-        max_length: i32,
-    ) -> (usize, Vec<i32>) {
-        let area = Placement::normalize_area(x, y, x2, y2, self.rotation, false, max_length);
+        let area = Placement::normalize_area(x, y, x2, y2, self.rotation, false, Self::MAX_LENGTH);
         let mut found = HashSet::new();
+        let mut count = 0;
         for dx in 0..=(area.x2 - area.x).abs() {
             for dy in 0..=(area.y2 - area.y).abs() {
-                let wx = x + dx * (x2 - x).signum();
-                let wy = y + dy * (y2 - y).signum();
-                // Each hit requeues its anchor at the tail via BuilderComp.addBuild.
-                // Only the return count is unique per building.
-                if self.break_block(wx, wy, player, world, units, environment) {
-                    found.insert(world.tile_building(wx, wy).unwrap().pos());
+                if let Some(tile) =
+                    world.tile_building(x + dx * (x2 - x).signum(), y + dy * (y2 - y).signum())
+                {
+                    if found.insert(tile.pos())
+                        && self.break_block(
+                            tile.x as i32,
+                            tile.y as i32,
+                            player,
+                            world,
+                            units,
+                            environment,
+                        )
+                    {
+                        count += 1;
+                    }
                 }
             }
         }
@@ -793,184 +569,83 @@ impl InputHandler {
             (area.x2 - area.x) as f32 * TILE_SIZE,
             (area.y2 - area.y) as f32 * TILE_SIZE,
         );
-        if let Some(reference) = &player.unit {
-            units.with_unit_ref_mut(world, reference, |unit, world| {
-                unit.plans.retain(|plan| {
-                    let plan = plan.borrow();
-                    plan.breaking || !plan.bounds(world).overlaps(bounds)
-                });
+        if let Some(unit) = player.unit.and_then(|id| units.units.get_mut(&id)) {
+            unit.plans.retain(|plan| {
+                let plan = plan.borrow();
+                plan.breaking || !plan.bounds(world).overlaps(bounds)
             });
         }
-        // Team rebuild markers use the same removal bounds as queued placements.
-        // The desktop release dispatches deletePlans after dropping the query view.
-        let mut removed = Vec::new();
-        if let Some(team) = environment.state.teams.get(player.team) {
-            team.plans.borrow_mut().retain(|reference| {
-                let mut plan = reference.borrow_mut();
-                let (x, y) = (plan.x as i32, plan.y as i32);
-                if Build::bounds(world.resolve_block(&plan.block), x, y).overlaps(bounds) {
-                    plan.removed = true;
-                    removed.push(crate::arc::math::Point2::pack(x, y));
-                    false
-                } else {
-                    true
-                }
-            });
-        }
-        (found.len(), removed)
+        count
     }
     pub fn update_line(
         &mut self,
         world: &World,
-        units: &UnitWorld,
-        environment: &BuildEnvironment<'_>,
-        team: crate::TeamId,
         x: i32,
         y: i32,
         x2: i32,
         y2: i32,
         diagonal: bool,
-        mobile: bool,
-        swap_diagonal: bool,
+        _rectangle: bool,
         conveyor_pathfinding: bool,
-        block_replace: bool,
     ) {
         self.line_plans.clear();
-        let Some(id) = self.block.as_ref() else { return };
-        let block = world.resolve_block(id);
-        let diagonal = (diagonal != (mobile && swap_diagonal)) != block.swap_diagonal_placement;
-        let start = world.tile(x, y).and_then(|tile| tile.build.as_ref());
-        let end = world.tile(x2, y2).and_then(|tile| tile.build.as_ref());
-        let mut points = if diagonal && block.allow_diagonal {
-            if start.is_some_and(|reference| placement_chain::is_chained(world, units, reference))
-                && end.is_some_and(|reference| placement_chain::is_chained(world, units, reference))
-                && Build::ground_can_replace(world, block, world.resolve_block(&world.resolve_building_ref(units, end.unwrap(), None).block))
-                && Build::ground_can_replace(world, block, world.resolve_block(&world.resolve_building_ref(units, start.unwrap(), None).block))
-            {
-                Placement::upgrade_line(world, units, Some(id), conveyor_pathfinding, x, y, x2, y2)
-            } else {
-                Placement::pathfind_line(
-                    world, Some(id), block.conveyor_placement, conveyor_pathfinding, x, y, x2, y2,
-                )
-            }
+        let Some(id) = self.block else { return };
+        let block = world.block(id);
+        let diagonal = diagonal != block.swap_diagonal_placement;
+        let points = if diagonal && block.allow_diagonal {
+            Placement::pathfind_line(
+                world,
+                Some(id),
+                block.conveyor_placement,
+                conveyor_pathfinding,
+                x,
+                y,
+                x2,
+                y2,
+            )
         } else if block.allow_rectangle_placement {
             Placement::normalize_rectangle(x, y, x2, y2, block.size)
         } else {
             Placement::normalize_line(x, y, x2, y2)
         };
-        let mut end_rotation = -1;
-        if points.len() > 1
-            && end.is_some_and(|reference| placement_chain::is_chained(world, units, reference))
-        {
-            let previous = points[points.len() - 2];
-            if !world.tile(previous.x, previous.y)
-                .and_then(|tile| tile.build.as_ref())
-                .is_some_and(|reference| placement_chain::is_chained(world, units, reference))
-            {
-                end_rotation = world.resolve_building_ref(units, end.unwrap(), None).rotation;
-            }
-        }
-        if let Some(definition) = world.logistics.definitions.get(&id.object_id()) {
-            let definition = definition.borrow();
-            if let crate::world::blocks::distribution::runtime::LogisticsBlock::BeamNode(config) = &*definition {
-                let context = environment.context(world, units);
-                crate::world::blocks::power::beam_placement::change_placement_path(
-                    &mut points, config.range, block.size, diagonal,
-                    |point| Build::valid_place(&context, id, team, point.x, point.y, self.rotation, true, true),
-                );
-            }
-            if let Some(config) = definition.power_node() {
-                let context = environment.context(world, units);
-                config.change_placement_path(world, block, &mut points, |point| {
-                    Build::valid_place(&context, id, team, point.x, point.y, self.rotation, true, true)
-                });
-            }
-        }
-        let bridge_range = world.logistics.definitions.get(&id.object_id()).and_then(|definition| {
-            use crate::world::blocks::distribution::runtime::LogisticsBlock;
-            match &*definition.borrow() {
-                LogisticsBlock::ItemBridge(config) => Some(config.range),
-                LogisticsBlock::BufferedItemBridge(config) => Some(config.bridge.range),
-                LogisticsBlock::LiquidBridge(config) => Some(config.bridge.range),
-                LogisticsBlock::DuctBridge(config) => Some(config.bridge.range),
-                LogisticsBlock::DirectionLiquidBridge(config) => Some(config.bridge.range),
-                LogisticsBlock::DirectionBridge(config) => Some(config.range),
-                _ => None,
-            }
-        });
-        if let Some(range) = bridge_range {
-            let context = environment.context(world, units);
-            Placement::calculate_nodes(
-                &mut points,
-                |point| Build::valid_place(&context, id, team, point.x, point.y, self.rotation, true, true),
-                |point, other| (point.x - other.x).abs().max((point.y - other.y).abs()) <= range,
-            );
-        }
-        if let Some(definition) = world.processors.definitions.get(&id.object_id()) {
-            let definition = definition.borrow();
-            if let crate::world::blocks::logic::runtime::LogicDefinition::Light(light) = &*definition {
-                let context = environment.context(world, units);
-                light.change_placement_path(&mut points, |point| {
-                    Build::valid_place(&context, id, team, point.x, point.y, self.rotation, true, true)
-                });
-            }
-        }
-        let mut base_rotation = self.rotation;
-        if !self.override_line_rotation || diagonal {
-            base_rotation = if x == x2 && y == y2 {
-                self.rotation
-            } else {
-                ((crate::arc::math::Angles::angle((x2 - x) as f32, (y2 - y) as f32) + 45.0) / 90.0)
-                    as i32 % 4
-            };
-        }
-        let mut previous_bounds = crate::arc::math::geom::Rect::new(-1.0, -1.0, 0.0, 0.0);
+        let base_rotation = if x == x2 && y == y2 {
+            self.rotation
+        } else {
+            ((crate::arc::math::Angles::angle((x2 - x) as f32, (y2 - y) as f32) + 45.0) / 90.0)
+                as i32
+                % 4
+        };
         for (index, point) in points.iter().enumerate() {
-            let bounds = Build::bounds(block, point.x, point.y);
-            if bounds.overlaps(previous_bounds) {
+            if self.line_plans.last().is_some_and(|previous| {
+                let previous = previous.borrow();
+                Build::bounds(block, previous.x, previous.y)
+                    .overlaps(Build::bounds(block, point.x, point.y))
+            }) {
                 continue;
             }
-            if (!self.override_line_rotation || diagonal) && !(block.ignore_line_rotation && !mobile) {
+            let rotation = if points.len() > 1 && !block.ignore_line_rotation {
                 let direction = if index + 1 < points.len() {
                     let next = points[index + 1];
                     crate::world::Tile::relative(point.x, point.y, next.x, next.y) as i32
-                } else if end_rotation != -1 {
-                    end_rotation
-                } else if block.conveyor_placement && index > 0 {
+                } else if block.conveyor_placement {
                     let previous = points[index - 1];
                     crate::world::Tile::relative(previous.x, previous.y, point.x, point.y) as i32
                 } else {
                     base_rotation
                 };
-                if direction != -1 {
-                    self.line_rotation = direction;
+                if direction == -1 {
+                    self.rotation
+                } else {
+                    direction
                 }
             } else {
-                self.line_rotation = self.rotation;
-            }
-            self.rotation = self.line_rotation;
+                self.rotation
+            };
             let mut plan =
-                BuildPlan::configured(point.x, point.y, self.line_rotation, block, block.next_config());
+                BuildPlan::configured(point.x, point.y, rotation, block, block.next_config());
             plan.anim_scale = 1.0;
             self.line_plans.push(plan.into());
-            previous_bounds = bounds;
-        }
-        if block_replace {
-            let context = environment.context(world, units);
-            for plan in &self.line_plans {
-                let replacement = placement_hooks::get_replacement(&context, plan, &self.line_plans);
-                if world.resolve_block(&replacement).unlocked_now_rules(
-                    environment.state.is_campaign(),
-                    units.network_client,
-                    &environment.state.rules.borrow().researched,
-                ) {
-                    plan.borrow_mut().block = Some(replacement);
-                }
-            }
-            if let Some(bridge) = placement_hooks::bridge_spec(&context, id) {
-                Placement::calculate_bridges(&mut self.line_plans, &context, team, &bridge);
-            }
-            placement_hooks::handle_direct_placement_line(world, id, &self.line_plans);
+            self.rotation = rotation;
         }
     }
 }

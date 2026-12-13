@@ -1,16 +1,13 @@
 // Source: core/src/mindustry/input/Placement.java
 use crate::{
-    TeamId, TilePosition,
+    ContentId, TilePosition,
     ai::PathfindQueue,
     arc::math::geom::Point2,
     core::World,
-    ctype::ContentRef,
     entities::units::BuildPlanRef,
-    world::{Block, TILE_SIZE, Tile, build::{Build, BuildContext}},
+    world::{Block, TILE_SIZE, Tile},
 };
 use std::collections::{HashMap, HashSet};
-use super::placement_hooks::BridgeSpec;
-use super::placement_chain;
 
 #[derive(Clone, Copy, Debug)]
 pub struct NormalizeResult {
@@ -29,45 +26,6 @@ pub struct NormalizeDrawResult {
 }
 pub struct Placement;
 impl Placement {
-    /// Follows the actual ChainedBuilding receiver, including its retained
-    /// conveyor nextc reference, before falling back to the original pathfinder.
-    pub fn upgrade_line(
-        world: &World,
-        units: &crate::entities::UnitWorld,
-        selected: Option<&ContentRef>,
-        pathfinding: bool,
-        start_x: i32,
-        start_y: i32,
-        end_x: i32,
-        end_y: i32,
-    ) -> Vec<Point2> {
-        let mut closed = HashSet::new();
-        let mut points = vec![Point2::new(start_x, start_y)];
-        let mut build = world.tile(start_x, start_y).and_then(|tile| tile.build.clone());
-        while let Some(reference) = build.as_ref() {
-            if !placement_chain::is_chained(world, units, reference) {
-                break;
-            }
-            let building = world.resolve_building_ref(units, reference, None);
-            if (building.tile_ref().x() == end_x && building.tile_ref().y() == end_y)
-                || !closed.insert(building.id)
-            {
-                break;
-            }
-            // Placement.upgradeLine calls next once for the null check and
-            // once again for the assignment; it tracks the original entity ID.
-            if placement_chain::next(world, units, reference).is_none() {
-                return Self::pathfind_line(
-                    world, selected, true, pathfinding, start_x, start_y, end_x, end_y,
-                );
-            }
-            build = placement_chain::next(world, units, reference);
-            let building = world.resolve_building_ref(units, build.as_ref().unwrap(), None);
-            points.push(Point2::new(building.tile_ref().x(), building.tile_ref().y()));
-        }
-        points
-    }
-
     pub fn normalize_line(start_x: i32, start_y: i32, end_x: i32, end_y: i32) -> Vec<Point2> {
         if (start_x - end_x).abs() > (start_y - end_y).abs() {
             (0..=(start_x - end_x).abs())
@@ -166,7 +124,7 @@ impl Placement {
     }
     pub fn pathfind_line(
         world: &World,
-        selected: Option<&ContentRef>,
+        selected: Option<ContentId>,
         conveyors: bool,
         pathfinding: bool,
         x: i32,
@@ -190,7 +148,7 @@ impl Placement {
     }
     fn astar(
         world: &World,
-        selected: Option<&ContentRef>,
+        selected: Option<ContentId>,
         x: i32,
         y: i32,
         x2: i32,
@@ -201,7 +159,7 @@ impl Placement {
         if start.pos() == end.pos() {
             return None;
         }
-        let block = selected.map(|reference| world.resolve_block(reference));
+        let block = selected.map(|id| world.block(id));
         let mut costs = HashMap::<TilePosition, f32>::new();
         let mut parents = HashMap::<TilePosition, TilePosition>::new();
         let mut closed = HashSet::new();
@@ -222,16 +180,16 @@ impl Placement {
                 let Some(child) = world.tile(next.x as i32 + dx, next.y as i32 + dy) else {
                     continue;
                 };
-                let current = world.resolve_block(&child.block);
-                let can_replace = block.is_some_and(|b| Build::ground_can_replace(world, b, current));
-                if !(can_replace || current.always_replace)
+                let current = world.block(child.block);
+                if !(block.is_some_and(|b| b.can_replace(current)) || current.always_replace)
                     || !closed.insert(child.pos())
                 {
                     continue;
                 }
                 parents.insert(child.pos(), next.pos());
-                let cost = if (!current.always_replace && !can_replace)
-                    || world.floor(&child.floor).unwrap().is_deep()
+                let cost = if (!current.always_replace
+                    && !block.is_some_and(|b| b.can_replace(current)))
+                    || world.floors[&child.floor].is_deep()
                 {
                     20.0
                 } else if parents.get(&next.pos()).is_some_and(|previous| {
@@ -303,132 +261,6 @@ impl Placement {
         }
         *points = result;
     }
-    /// Original Placement.calculateBridges gates and shared bridge-placement DP.
-    pub fn calculate_bridges(
-        plans: &mut Vec<BuildPlanRef>,
-        context: &BuildContext<'_>,
-        team: TeamId,
-        bridge: &BridgeSpec,
-    ) {
-        if Self::is_side_place(plans) || plans.is_empty() {
-            return;
-        }
-        let orthogonal = {
-            let first = plans[0].borrow();
-            let last = plans.last().unwrap().borrow();
-            first.x == last.x || first.y == last.y
-        };
-        if !orthogonal
-            || !context.world.resolve_block(&bridge.block).unlocked_now_rules(
-                context.state.is_campaign(),
-                context.units.network_client,
-                &context.state.rules.borrow().researched,
-            )
-        {
-            return;
-        }
-        Self::smart_calculate_bridges(plans, context, team, bridge);
-    }
-
-    fn smart_calculate_bridges(
-        plans: &mut Vec<BuildPlanRef>,
-        context: &BuildContext<'_>,
-        team: TeamId,
-        bridge: &BridgeSpec,
-    ) {
-        let world = context.world;
-        let placeable = |reference: &BuildPlanRef| {
-            let plan = reference.borrow();
-            let block = plan.block.as_ref().unwrap();
-            (Build::valid_place(context, block, team, plan.x, plan.y, plan.rotation, true, true)
-                || plan.tile(world).is_some_and(|tile| &tile.block == block))
-                && !( !reference.ptr_eq(&plans[0])
-                    && plan.build(world).is_some_and(|build| {
-                        build.rotation != plan.rotation
-                            && bridge.avoids(world, &plan.tile(world).unwrap().block)
-                    }))
-        };
-        const CONVEYOR_COST: i32 = 3;
-        const JUNCTION_COST: i32 = 30;
-        const BRIDGE_COST: i32 = 200;
-        const EMPTY_PENALTY: i32 = 5;
-        const INF_COST: i32 = i32::MAX / 2;
-        let n = plans.len();
-        let mut dp = vec![INF_COST; 2 * n];
-        let mut parent = vec![-1_i32; 2 * n];
-        dp[0] = 0;
-        dp[n] = BRIDGE_COST;
-
-        for i in 1..n {
-            let cur = &plans[i];
-            let can_place = placeable(cur);
-            let need_junction = bridge.has_junction
-                && cur.borrow().tile(world).is_none_or(|tile| bridge.avoids(world, &tile.block));
-            if !can_place && !need_junction {
-                continue;
-            }
-            dp[i] = dp[i - 1].wrapping_add(if can_place { CONVEYOR_COST } else { JUNCTION_COST });
-            parent[i] = i as i32 - 1;
-            if dp[i] < INF_COST && can_place {
-                dp[n + i] = dp[i].wrapping_add(BRIDGE_COST);
-                parent[n + i] = i as i32 - 1;
-            }
-            if i >= 2 && can_place {
-                let mut empty_penalty = 0_i32;
-                if placeable(&plans[i - 1]) {
-                    empty_penalty = empty_penalty.wrapping_add(EMPTY_PENALTY);
-                }
-                for j in (0..=(i - 2)).rev() {
-                    let other = &plans[j];
-                    let positions_valid = {
-                        let cur = cur.borrow();
-                        let other = other.borrow();
-                        bridge.positions_valid(cur.x, cur.y, other.x, other.y)
-                    };
-                    if !positions_valid {
-                        break;
-                    }
-                    if placeable(other) {
-                        let cost = dp[n + j].wrapping_add(BRIDGE_COST).wrapping_add(empty_penalty);
-                        if dp[n + i] > cost {
-                            dp[n + i] = cost;
-                            parent[n + i] = j as i32;
-                        }
-                        empty_penalty = empty_penalty.wrapping_add(EMPTY_PENALTY);
-                    }
-                }
-            }
-            if dp[n + i] < dp[i] {
-                dp[i] = dp[n + i];
-                parent[i] = parent[n + i];
-            }
-            if can_place && dp[i] >= INF_COST {
-                dp[i] = 0;
-                dp[n + i] = BRIDGE_COST;
-            }
-        }
-
-        let mut result = Vec::new();
-        let mut bridge_mode = 0;
-        let mut i = n as i32 - 1;
-        while i >= 0 {
-            let cur = &plans[i as usize];
-            let previous = parent[bridge_mode + i as usize];
-            if previous == -1 || previous == i - 1 {
-                result.push(cur.clone());
-                bridge_mode = 0;
-                i -= 1;
-            } else {
-                bridge.apply_to_plans(cur, &plans[previous as usize]);
-                result.push(cur.clone());
-                i = previous;
-                bridge_mode = n;
-            }
-        }
-        result.reverse();
-        *plans = result;
-    }
-
     pub fn is_side_place(plans: &[BuildPlanRef]) -> bool {
         if plans.len() < 2 {
             return false;

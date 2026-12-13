@@ -12,7 +12,7 @@
 use crate::{
     arc::graphics::Color,
     entities::part::{DrawPart, PartKind},
-    type_::{UnitType, WeaponRef, unit_type::UnitEntityKind},
+    type_::{UnitType, Weapon, unit_type::UnitEntityKind},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -322,19 +322,18 @@ pub struct IconParts {
 
 impl IconParts {
     /// UnitType.getRegionsToOutline and Generators' recursive replaceOutline traversal.
-    /// Resolves the original weapon part graph before icon composition. Unit-local part
-    /// suffixes are also resolved when pixmaps precede UnitType.load_regions.
+    /// Loading local part clones preserves the original unit definitions and resolves suffixes
+    /// even when the desktop prepares its pixmaps before calling UnitType.load_regions.
     pub fn from_unit(unit: &UnitType) -> Self {
         let mut result = Self::default();
         for weapon in &unit.weapons {
-            let definition = weapon.borrow();
-            if definition.parts.iter().any(|part| part.borrow().under) {
-                result.weapons_with_under_parts.insert(definition.name.clone());
+            if weapon.parts.iter().any(|part| part.under) {
+                result.weapons_with_under_parts.insert(weapon.name.clone());
             }
-            for part in &definition.parts {
-                let mut part = part.borrow_mut();
+            for part in &weapon.parts {
+                let mut part = part.clone();
                 part.turret_shading = false;
-                part.load(&definition.name);
+                part.load(&weapon.name);
                 collect_outlines(&part, &mut result.regions_to_outline);
             }
         }
@@ -433,19 +432,19 @@ pub fn generate_with_parts(
     let weapons: Vec<_> = unit
         .weapons
         .iter()
-        .filter(|weapon| has(&weapon.read(|weapon| weapon.name.clone())))
+        .filter(|weapon| has(&weapon.name))
         .collect();
     let mut outlined = HashSet::new();
     for weapon in &weapons {
-        if outlined.insert(weapon.read(|weapon| weapon.name.clone())) {
-            let separate = !weapon.read(|weapon| weapon.top) || parts.weapons_with_under_parts.contains(&weapon.read(|weapon| weapon.name.clone()));
+        if outlined.insert(weapon.name.clone()) {
+            let separate = !weapon.top || parts.weapons_with_under_parts.contains(&weapon.name);
             save(
                 if separate {
-                    format!("{}-outline", weapon.read(|weapon| weapon.name.clone()))
+                    format!("{}-outline", weapon.name)
                 } else {
-                    weapon.read(|weapon| weapon.name.clone())
+                    weapon.name.clone()
                 },
-                outline(read(&weapon.read(|weapon| weapon.name.clone()))?),
+                outline(read(&weapon.name)?),
             );
         }
     }
@@ -500,22 +499,22 @@ pub fn generate_with_parts(
     } else if unit.segments == 0 && unit.draw_body {
         save(unit.name.clone(), outline(read(&unit.name)?));
     }
-    let weapon_region = |weapon: &WeaponRef| {
+    let weapon_region = |weapon: &Weapon| {
         read(&region_name(
-            &format!("{}-preview", weapon.read(|weapon| weapon.name.clone())),
-            &weapon.read(|weapon| weapon.name.clone()),
+            &format!("{}-preview", weapon.name),
+            &weapon.name,
             &has,
         ))
     };
     let draw_weapon = |image: &mut RgbaImage,
-                       weapon: &WeaponRef,
+                       weapon: &Weapon,
                        pixmap: RgbaImage|
      -> Result<(), MissingUnitRegion> {
-        let dimensions = read(&weapon.read(|weapon| weapon.name.clone()))?;
-        let x = (weapon.read(|weapon| weapon.x) / 0.25 + image.width as f32 / 2.0 - dimensions.width as f32 / 2.0) as i32;
+        let dimensions = read(&weapon.name)?;
+        let x = (weapon.x / 0.25 + image.width as f32 / 2.0 - dimensions.width as f32 / 2.0) as i32;
         let y =
-            (-weapon.read(|weapon| weapon.y) / 0.25 + image.height as f32 / 2.0 - dimensions.height as f32 / 2.0) as i32;
-        let pixmap = if weapon.read(|weapon| weapon.flip_sprite) {
+            (-weapon.y / 0.25 + image.height as f32 / 2.0 - dimensions.height as f32 / 2.0) as i32;
+        let pixmap = if weapon.flip_sprite {
             pixmap.flip_x()
         } else {
             pixmap
@@ -525,7 +524,7 @@ pub fn generate_with_parts(
     };
     let mut any_under = false;
     for weapon in &weapons {
-        if weapon.read(|weapon| weapon.layer_offset) < 0.0 {
+        if weapon.layer_offset < 0.0 {
             draw_weapon(&mut image, weapon, outline(weapon_region(weapon)?))?;
             any_under = true;
         }
@@ -545,7 +544,7 @@ pub fn generate_with_parts(
         image.draw(&read(&preview)?, 0, 0, true);
     }
     for weapon in &weapons {
-        if weapon.read(|weapon| weapon.layer_offset) >= 0.0 {
+        if weapon.layer_offset >= 0.0 {
             draw_weapon(&mut image, weapon, outline(weapon_region(weapon)?))?;
         }
     }
@@ -560,16 +559,16 @@ pub fn generate_with_parts(
         image.draw_center(&cell);
     }
     for weapon in &weapons {
-        if weapon.read(|weapon| weapon.layer_offset) < 0.0 {
+        if weapon.layer_offset < 0.0 {
             continue;
         }
         let region = weapon_region(weapon)?;
         draw_weapon(
             &mut image,
             weapon,
-            if weapon.read(|weapon| weapon.top) { outline(region) } else { region },
+            if weapon.top { outline(region) } else { region },
         )?;
-        let cell_name = format!("{}-cell", weapon.read(|weapon| weapon.name.clone()));
+        let cell_name = format!("{}-cell", weapon.name);
         if has(&cell_name) {
             let mut cell = read(&cell_name)?;
             cell.recolor_cell();
@@ -623,13 +622,6 @@ fn generate_treads(unit: &UnitType, pixmap: &RgbaImage, save: &mut impl FnMut(St
     }
 }
 
-/// Mods reads the live MultiPacker; DataManager's saver sees only its captured image map.
-#[derive(Clone, Copy)]
-pub enum IconSource<'a> {
-    Mod(&'a str),
-    Map(&'a dyn Fn(&str) -> bool),
-}
-
 /// UnitType.createIcons + UnlockableContent.makeOutline. `linear` is Core.settings.linear.
 /// Unlike the offline generator this replaces partially transparent edge pixels too.
 pub fn create_icons(
@@ -638,15 +630,13 @@ pub fn create_icons(
     has: impl Fn(&str) -> bool,
     parts: &IconParts,
     linear: bool,
-    source: IconSource<'_>,
-    outlined: &mut HashSet<String>,
+    mod_name: Option<&str>,
 ) -> Images {
-    // The generateIcons/pregenerated gate belongs to Mods, not DataManager.
-    let (mod_name, packed): (&str, &dyn Fn(&str) -> bool) = match source {
-        IconSource::Mod(name) => (name, &has),
-        IconSource::Map(contains) => ("dp", contains),
-    };
+    if !unit.generate_icons {
+        return Vec::new();
+    }
     let mut images = HashMap::<String, RgbaImage>::new();
+    let mut outlined = HashSet::<String>::new();
     let mut make = |name: &str, target: String| {
         if has(name) && outlined.insert(target.clone()) {
             let mut image = read(name).outline_region(unit.outline_color, unit.outline_radius, 0);
@@ -682,7 +672,7 @@ pub fn create_icons(
             } else {
                 name.clone()
             };
-            if !separate || !packed(&target) {
+            if !separate || !has(&target) {
                 make(&name, target);
             }
         }
@@ -698,23 +688,23 @@ pub fn create_icons(
     drop(make);
     if unit.outlines {
         for weapon in &unit.weapons {
-            let under = parts.weapons_with_under_parts.contains(&weapon.read(|weapon| weapon.name.clone()));
-            if weapon.read(|weapon| weapon.name.is_empty())
-                || !weapon.read(|weapon| weapon.name.starts_with(mod_name))
-                || !(weapon.read(|weapon| weapon.top) || !outlined.contains(&weapon.read(|weapon| weapon.name.clone())) || under)
+            let under = parts.weapons_with_under_parts.contains(&weapon.name);
+            if weapon.name.is_empty()
+                || mod_name.is_some_and(|name| !weapon.name.starts_with(name))
+                || !(weapon.top || !outlined.contains(&weapon.name) || under)
             {
                 continue;
             }
-            let separate = !weapon.read(|weapon| weapon.top) || under;
+            let separate = !weapon.top || under;
             let target = if separate {
-                format!("{}-outline", weapon.read(|weapon| weapon.name.clone()))
+                format!("{}-outline", weapon.name)
             } else {
-                weapon.read(|weapon| weapon.name.clone())
+                weapon.name.clone()
             };
-            if (!separate || !packed(&target)) && has(&weapon.read(|weapon| weapon.name.clone())) && outlined.insert(target.clone())
+            if (!separate || !has(&target)) && has(&weapon.name) && outlined.insert(target.clone())
             {
                 let mut image =
-                    read(&weapon.read(|weapon| weapon.name.clone())).outline_region(unit.outline_color, unit.outline_radius, 0);
+                    read(&weapon.name).outline_region(unit.outline_color, unit.outline_radius, 0);
                 if linear {
                     image.bleed();
                 }
@@ -723,11 +713,10 @@ pub fn create_icons(
         }
     }
     if unit.constructor == UnitEntityKind::Tank {
+        // MultiPacker.get sees the newly replaced tread region in this runtime path.
+        // The offline generator instead keeps ImagePacker's original immutable cache.
         let name = format!("{}-treads", unit.name);
-        let tread = match source {
-            IconSource::Mod(_) => images.get(&name).cloned().unwrap_or_else(|| read(&name)),
-            IconSource::Map(_) => read(&name),
-        };
+        let tread = images.get(&name).cloned().unwrap_or_else(|| read(&name));
         generate_treads(unit, &tread, &mut |name, image| {
             images.insert(name, image);
         });

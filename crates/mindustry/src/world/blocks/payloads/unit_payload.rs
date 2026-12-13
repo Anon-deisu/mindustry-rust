@@ -1,33 +1,31 @@
 // Source: core/src/mindustry/world/blocks/payloads/UnitPayload.java
-use crate::entities::UnitRef;
-use std::{cell::RefCell, rc::Rc};
-
-#[derive(Debug, Default)]
-pub struct PayloadOverlay {
-    pub time: f32,
-    pub region: Option<String>,
-}
-pub type PayloadOverlayRef = Rc<RefCell<PayloadOverlay>>;
-
+use crate::entities::comp::unit_comp::Unit;
 pub struct UnitPayload {
-    pub unit: UnitRef,
-    pub overlay: PayloadOverlayRef,
+    pub unit: Box<Unit>,
+    pub overlay_time: f32,
+    pub overlay_region: Option<String>,
+    pub controller_state: Option<Box<crate::ai::types::ControllerState>>,
 }
 impl UnitPayload {
     pub const OVERLAY_DURATION: f32 = 40.0;
-    pub fn new(unit: UnitRef) -> Self {
+    pub fn new(unit: Unit) -> Self {
         Self {
-            unit,
-            overlay: Rc::new(RefCell::new(PayloadOverlay::default())),
+            unit: Box::new(unit),
+            overlay_time: 0.0,
+            overlay_region: None,
+            controller_state: None,
         }
     }
-    pub fn show_overlay(&self, region: impl Into<String>) {
-        let mut overlay = self.overlay.borrow_mut();
-        overlay.region = Some(region.into());
-        overlay.time = 1.0;
+    pub fn show_overlay(&mut self, region: impl Into<String>) {
+        self.overlay_region = Some(region.into());
+        self.overlay_time = 1.0;
+    }
+    pub fn set(&mut self, x: f32, y: f32, rotation: f32) {
+        self.unit.x = x;
+        self.unit.y = y;
+        self.unit.rotation = rotation;
     }
     pub fn advance_overlay(&mut self, delta: f32) {
-        let mut overlay = self.overlay.borrow_mut();
-        overlay.time = (overlay.time - delta / Self::OVERLAY_DURATION).max(0.0);
+        self.overlay_time = (self.overlay_time - delta / Self::OVERLAY_DURATION).max(0.0);
     }
 }

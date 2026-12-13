@@ -4,9 +4,10 @@ use crate::{
     arc::math::Mathf,
     graphics::draw::{DrawList, RegionSource, TextureRegion},
     world::{Block, Tile},
+    ContentId,
 };
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct WobbleProp {
     pub prop: Prop,
     pub wscl: f32,
@@ -15,9 +16,9 @@ pub struct WobbleProp {
     pub wmag2: f32,
 }
 impl WobbleProp {
-    pub fn new(block: &mut Block) -> Self {
-        let prop = Prop::new(block);
-        block.break_sound = "plantBreak".into();
+    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+        let mut prop = Prop::new(id, name);
+        prop.block.break_sound = "plantBreak".into();
         Self {
             prop,
             wscl: 25.0,
@@ -28,13 +29,12 @@ impl WobbleProp {
     }
     pub fn draw_base(
         &self,
-        block: &Block,
         tile: &Tile,
         time: f32,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        let region = variant_region(block, tile, regions);
+        let region = variant_region(&self.prop.block, tile, regions);
         wobble(
             draw,
             &region,
@@ -81,24 +81,20 @@ pub(super) fn wobble(
     magnitude2: f32,
 ) {
     let (cos, sin) = (Mathf::cos_deg(rotation), Mathf::sin_deg(rotation));
-    let (ox, oy) = (width / 2.0, height / 2.0);
-    let (wx, wy) = (x - ox + ox, y - oy + oy);
-    let rotate = |vx: f32, vy: f32| [cos * vx - sin * vy + wx, sin * vx + cos * vy + wy];
-    // Draw.rectv builds the fourth corner from the other three, then runs
-    // the vertex callback on the original world coordinates.
-    let bottom_left = rotate(-ox, -oy);
-    let top_left = rotate(-ox, height - oy);
-    let top_right = rotate(width - ox, height - oy);
-    let bottom_right = [
-        bottom_left[0] + (top_right[0] - top_left[0]),
-        top_right[1] - (top_left[1] - bottom_left[1]),
-    ];
-    let points = [bottom_left, bottom_right, top_right, top_left].map(|[px, py]| {
+    let points = [
+        [-width / 2.0, -height / 2.0],
+        [width / 2.0, -height / 2.0],
+        [width / 2.0, height / 2.0],
+        [-width / 2.0, height / 2.0],
+    ]
+    .map(|[vx, vy]| {
+        let px = x + vx * cos - vy * sin;
+        let py = y + vx * sin + vy * cos;
         [
-            px + (Mathf::sin_scaled(py * 3.0 + time, scale, magnitude)
-                + Mathf::sin_scaled(px * 3.0 - time, 70.0 * time_scale, 0.8 * magnitude2)),
-            py + (Mathf::cos_scaled(px * 3.0 + time + 8.0, scale + 6.0, magnitude * 1.1)
-                + Mathf::sin_scaled(py * 3.0 - time, 50.0 * time_scale, 0.2 * magnitude2)),
+            px + Mathf::sin_scaled(py * 3.0 + time, scale, magnitude)
+                + Mathf::sin_scaled(px * 3.0 - time, 70.0 * time_scale, 0.8 * magnitude2),
+            py + Mathf::cos_scaled(px * 3.0 + time + 8.0, scale + 6.0, magnitude * 1.1)
+                + Mathf::sin_scaled(py * 3.0 - time, 50.0 * time_scale, 0.2 * magnitude2),
         ]
     });
     draw.textured_quad(&region.name, points, [draw.color; 4]);

@@ -1,17 +1,17 @@
 // Source: core/src/mindustry/world/blocks/liquid/LiquidJunction.java
-use super::LiquidWorldView;
 
-use crate::ctype::ContentRef;
+use super::LiquidWorld;
+use crate::{ContentId, TilePosition};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LiquidJunctionBuild;
 impl LiquidJunctionBuild {
-    pub fn liquid_destination<K: Copy + Eq>(
-        world: &impl LiquidWorldView<K>,
-        position: K,
-        source: K,
-        liquid: &ContentRef,
-    ) -> K {
+    pub fn liquid_destination(
+        world: &impl LiquidWorld,
+        position: TilePosition,
+        source: TilePosition,
+        liquid: ContentId,
+    ) -> TilePosition {
         if !world.building(position).enabled {
             return position;
         }

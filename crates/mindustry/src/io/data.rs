@@ -4,34 +4,14 @@ use std::io::{self, Read, Write};
 pub struct Reads<R> {
     inner: R,
     position: u64,
-    peeked: Option<u8>,
 }
 
 impl<R: Read> Reads<R> {
     pub fn new(inner: R) -> Self {
-        Self {
-            inner,
-            position: 0,
-            peeked: None,
-        }
+        Self { inner, position: 0 }
     }
     pub fn position(&self) -> u64 {
         self.position
-    }
-    /// A one-byte lookahead for Arc readers that inspect available input.
-    /// Logical position advances only when the next Read consumes this byte.
-    pub fn has_remaining(&mut self) -> io::Result<bool> {
-        if self.peeked.is_some() {
-            return Ok(true);
-        }
-        let mut byte = [0];
-        match self.inner.read(&mut byte)? {
-            0 => Ok(false),
-            _ => {
-                self.peeked = Some(byte[0]);
-                Ok(true)
-            }
-        }
     }
     pub fn into_inner(self) -> R {
         self.inner
@@ -103,10 +83,6 @@ impl<R: Read> Reads<R> {
     }
     /// Arc Reads.str(maxLen) limits modified-UTF8 bytes, before decoding.
     pub fn read_utf_limited(&mut self, max_length: usize) -> io::Result<String> {
-        String::from_utf16(&self.read_utf16_limited(max_length)?)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
-    }
-    pub fn read_utf16_limited(&mut self, max_length: usize) -> io::Result<Vec<u16>> {
         let length = self.read_u16()? as usize;
         if max_length > 0 && length > max_length {
             return Err(io::Error::new(
@@ -114,20 +90,13 @@ impl<R: Read> Reads<R> {
                 format!("String too long: {max_length}"),
             ));
         }
-        decode_modified_utf8(&self.read_bytes(length)?)
+        let units = decode_modified_utf8(&self.read_bytes(length)?)?;
+        String::from_utf16(&units).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 }
 
 impl<R: Read> Read for Reads<R> {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        if bytes.is_empty() {
-            return Ok(0);
-        }
-        if let Some(byte) = self.peeked.take() {
-            bytes[0] = byte;
-            self.position += 1;
-            return Ok(1);
-        }
         let read = self.inner.read(bytes)?;
         self.position += read as u64;
         Ok(read)

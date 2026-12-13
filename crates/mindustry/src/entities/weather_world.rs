@@ -1,12 +1,15 @@
 // Source: core/src/mindustry/type/Weather.java
 // Source: core/src/mindustry/type/weather/ParticleWeather.java
-//! Weather definitions use the one WeatherState allocation store in World.
-use super::{UnitWorld, comp::weather_comp::WeatherState, weather_entities::WeatherEntities};
+//! Canonical WeatherState storage and the source weather-group/all-group lifecycle.
+use super::{UnitWorld, comp::weather_comp::WeatherState, entity_group::EntityIdGroup};
 use crate::{
     ContentId, EntityId, TeamId,
-    arc::{math::{Mathf, Vec2}, util::noise::Noise},
-    core::{World, runtime_context::UnitFrameContext},
-    ctype::ContentRef,
+    arc::{
+        math::{Mathf, Vec2},
+        util::noise::Noise,
+    },
+    content::StatusEffects,
+    core::World,
     type_::{Weather, weather::WeatherKind},
     world::blocks::Attributes,
 };
@@ -33,145 +36,181 @@ pub enum WeatherEvent {
 #[derive(Default)]
 pub struct WeatherWorld {
     pub definitions: Vec<Weather>,
-    // Assets, patch resetters and WeatherState hold the original object even
-    // after its active loader position is reused by another map.
-    retained_definitions: BTreeMap<u64, Weather>,
+    pub states: BTreeMap<EntityId, WeatherState>,
+    pub events: Vec<WeatherEvent>,
+    pub group: EntityIdGroup,
+    pool: Vec<WeatherState>,
+    pending_free: Vec<WeatherState>,
+    pool_created: bool,
 }
 impl WeatherWorld {
-    pub fn definition(&self, reference: &ContentRef) -> &Weather {
-        match self.retained_definitions.get(&reference.object_id()) {
-            Some(weather) => weather,
-            None => Weather::resolve(&self.definitions, reference),
+    pub fn instance(&self, weather: ContentId) -> Option<&WeatherState> {
+        self.group.copy().into_iter().find_map(|id| {
+            let state = &self.states[&id];
+            (state.weather == weather).then_some(state)
+        })
+    }
+    pub fn is_active(&self, weather: ContentId) -> bool {
+        self.instance(weather).is_some()
+    }
+    /// Generated WeatherState.create obtains a pooled gameplay entity. Save
+    /// EntityMapping uses the fresh constructor instead; group addition is separate.
+    pub fn obtain(&mut self, world: &mut World) -> WeatherState {
+        self.pool_created = true;
+        match self.pool.pop() {
+            Some(state) => state,
+            None => WeatherState::new(&mut world.rng),
         }
     }
-    pub fn definition_mut(&mut self, reference: &ContentRef) -> &mut Weather {
-        match self.retained_definitions.get_mut(&reference.object_id()) {
-            Some(weather) => weather,
-            None => Weather::resolve_mut(&mut self.definitions, reference),
+    pub fn free_weather(&mut self, handle: super::entity_pool::EntityHandle) {
+        let index = self
+            .pending_free
+            .iter()
+            .position(|state| state.identity.ptr_eq(&handle))
+            .unwrap();
+        let mut state = self.pending_free.remove(index);
+        if !self.pool_created {
+            // Pools.free ignores a class whose gameplay pool was never requested.
+            return;
+        }
+        state.reset();
+        if self.pool.len() < 5000 {
+            self.pool.push(state);
         }
     }
-    /// ContentLoader.remove compacts membership. The later postInit pass still
-    /// visits the body captured before field errors were removed.
-    pub(crate) fn remove_map_definition(&mut self, reference: &ContentRef) {
-        let id = reference.object_id();
-        let index = self.definitions.iter().position(|weather| weather.object_id() == id).unwrap();
-        self.retained_definitions.insert(id, self.definitions.remove(index));
+    pub fn add(&mut self, world: &mut World, mut state: WeatherState) {
+        super::entity_group::check_next_id(state.id);
+        state.added = true;
+        let id = state.id;
+        self.states.insert(id, state);
+        self.group.add(id);
+        world.all_entities.add(id);
     }
-    /// Map declarations only append. Failed entries have already left the suffix
-    /// and do not receive DataPatcher.callContentRemove.
-    pub(crate) fn restore_map_membership(&mut self, original_len: usize) {
-        for mut weather in self.definitions.drain(original_len..) {
-            weather.removed = true;
-            self.retained_definitions.insert(weather.object_id(), weather);
-        }
-    }
-    pub fn current_reference(&self, id: ContentId) -> Option<ContentRef> {
-        self.definitions.get(id as usize).map(|weather| weather.reference())
-    }
-    pub fn is_active(&self, world: &World, id: ContentId) -> bool {
-        world.weather_entities.is_active(&self.definitions[id as usize].reference())
-    }
-    pub fn add(&mut self, world: &mut World, state: WeatherState) {
-        WeatherEntities::add(world, state);
+    pub fn create(
+        &mut self,
+        world: &mut World,
+        weather: ContentId,
+        intensity: f32,
+        duration: f32,
+    ) -> EntityId {
+        let mut state = self.obtain(world);
+        state.weather = weather;
+        state.intensity = Mathf::clamp(intensity);
+        state.life = duration;
+        let id = state.id;
+        self.add(world, state);
+        self.events.push(WeatherEvent::Created {
+            id,
+            weather,
+            intensity: Mathf::clamp(intensity),
+            duration,
+        });
+        id
     }
     pub fn create_weather(
-        &mut self, world: &mut World, weather: ContentId,
-        intensity: f32, duration: f32, wind: Vec2,
+        &mut self,
+        world: &mut World,
+        weather: ContentId,
+        intensity: f32,
+        duration: f32,
+        wind: Vec2,
     ) -> EntityId {
-        WeatherEntities::create_weather(
-            world, self.definitions[weather as usize].reference(), intensity, duration, wind,
-        ).id()
+        let id = self.create(world, weather, intensity, duration);
+        self.states.get_mut(&id).unwrap().wind_vector = wind;
+        id
     }
-    pub fn remove_ref(&mut self, world: &mut World, reference: &super::entity_pool::EntityHandle, services: &mut crate::core::runtime_context::RuntimeServices<'_>) {
-        WeatherEntities::remove_ref(world, reference, services);
-    }
-    pub fn clear(&mut self, world: &mut World, services: &mut crate::core::runtime_context::RuntimeServices<'_>) {
-        WeatherEntities::clear(world, services);
-    }
-    pub fn add_environment_attributes(&self, world: &World, attributes: &mut Attributes) {
-        for reference in world.weather_entities.group.copy() {
-            let state = world.weather_entities.resolve(&reference.0);
-            attributes.add_scaled(&self.definition(state.weather.as_ref().unwrap()).attrs, state.opacity);
+    pub fn remove_weather(&mut self, world: &mut World, weather: ContentId) {
+        if let Some(id) = self.instance(weather).map(|state| state.id) {
+            self.remove(world, id);
         }
     }
-    pub fn update_ref(
+    pub fn remove(&mut self, world: &mut World, id: EntityId) {
+        let mut state = self.states.remove(&id).unwrap();
+        state.added = false;
+        world.all_entities.remove(id);
+        self.group.remove(id);
+        self.events.push(WeatherEvent::Removed {
+            id,
+            weather: state.weather,
+        });
+        let handle = state.identity.clone();
+        self.pending_free.push(state);
+        world
+            .entity_free_queue
+            .queue_free(super::entity_pool::EntityPoolTask::Weather(handle));
+    }
+    pub fn clear(&mut self, world: &mut World) {
+        for id in self.group.copy() {
+            self.remove(world, id);
+        }
+        self.events.clear();
+    }
+    pub fn add_environment_attributes(&self, attributes: &mut Attributes) {
+        for id in self.group.copy() {
+            let state = &self.states[&id];
+            attributes.add_scaled(
+                &self.definitions[state.weather as usize].attrs,
+                state.opacity,
+            );
+        }
+    }
+    pub fn update_one(
+        &mut self,
         world: &mut World,
-        combat: &mut super::CombatWorld,
         units: &mut UnitWorld,
-        identity: &super::entity_pool::EntityHandle,
+        id: EntityId,
         delta: f32,
         wave_team: TeamId,
         headless: bool,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> std::io::Result<()> {
-        {
-            let state = world.weather_entities.resolve_mut(identity);
-            if units.network_client {
-                crate::io::world_entity_sync::interpolate_weather(state, crate::arc::util::Time::millis());
-            }
-            state.update_lifetime(delta);
-        }
-        let weather = world.weather_entities.resolve(identity).weather.as_ref().unwrap().clone();
-        let definition = frame.weather.definition(&weather);
+    ) {
+        let state = self.states.get_mut(&id).unwrap();
+        state.update_lifetime(delta);
+        let definition = &self.definitions[state.weather as usize];
         if let WeatherKind::Particle(particle) = &definition.kind {
-            let state = world.weather_entities.resolve(identity);
             let speed = particle.force * state.intensity * delta;
             if speed > 0.001 {
                 let impulse = Vec2::new(state.wind_vector.x * speed, state.wind_vector.y * speed);
-                let group = units.unit_group.clone();
-                let mut index = 0;
-                while index < group.size() {
-                    let reference = group.index(index);
-                    index += 1;
-                    units.resolve_ref_mut(world, &reference, None).impulse(impulse);
+                for id in units.unit_group.copy() {
+                    units.units.get_mut(&id).unwrap().impulse(impulse);
                 }
             }
         }
-        // Weather.updateEffect is a second virtual invocation on the receiver
-        // currently retained by the same original WeatherState.
-        let weather = world.weather_entities.resolve(identity).weather.as_ref().unwrap().clone();
-        let status = {
-            let definition = frame.weather.definition(&weather);
-            definition.status.clone()
-        };
-        if status.as_ref() != Some(units.status_none()) {
-            if world.weather_entities.resolve(identity).effect_timer <= 0.0 {
-                world.weather_entities.resolve_mut(identity).effect_timer = frame.weather.definition(&weather).status_duration - 5.0;
-                let group = units.unit_group.clone();
-                group.begin_update();
-                while let Some(reference) = group.next_update() {
-                    let (status, status_duration, status_air, status_ground) = {
-                        let definition = frame.weather.definition(&weather);
-                        (definition.status.clone(), definition.status_duration, definition.status_air, definition.status_ground)
-                    };
-                    if units.resolve_ref(world, &reference, None)
-                        .check_target(status_air, status_ground)
+        if definition.status != StatusEffects::NONE {
+            if state.effect_timer <= 0.0 {
+                state.effect_timer = definition.status_duration - 5.0;
+                for id in units.unit_group.copy() {
+                    if units.units[&id]
+                        .check_target(definition.status_air, definition.status_ground)
                     {
-                        if let Some(effect) = status.as_ref() {
-                            units.apply_status_ref(
-                                world, combat, &reference, effect, status_duration,
-                                wave_team, None, frame,
-                            )?;
-                        }
+                        units.apply_status(
+                            id,
+                            definition.status,
+                            definition.status_duration,
+                            wave_team,
+                            &mut world.rng,
+                        );
                     }
                 }
             } else {
-                world.weather_entities.resolve_mut(identity).effect_timer -= delta;
+                state.effect_timer -= delta;
             }
         }
-        let definition = frame.weather.definition(&weather);
         if !headless && definition.sound != "none" {
             let noise = if definition.sound_vol_osc_mag > 0.0 {
                 Noise::raw_noise((world.time / definition.sound_vol_osc_scl) as f64).abs() as f32
                     * definition.sound_vol_osc_mag
-            } else { 0.0 };
-            let opacity = world.weather_entities.resolve(identity).opacity;
-            let volume = Mathf::max((definition.sound_vol + noise) * opacity, definition.sound_vol_min);
-            frame.services.sound_loop_global(&definition.sound, volume, 1.0);
+            } else {
+                0.0
+            };
+            let volume =
+                ((definition.sound_vol + noise) * state.opacity).max(definition.sound_vol_min);
+            self.events.push(WeatherEvent::SoundLoop {
+                sound: definition.sound.clone(),
+                volume,
+            });
         }
-        if world.weather_entities.resolve(identity).life < 0.0 {
-            WeatherEntities::remove_ref(world, identity, frame.services);
+        if state.life < 0.0 {
+            self.remove(world, id);
         }
-        Ok(())
     }
 }

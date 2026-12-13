@@ -1,23 +1,17 @@
 // Source: core/src/mindustry/game/Saves.java
 use super::{GameState, Gamemode, State};
 use crate::{
-    arc::{
-        settings::{SettingValue, Settings},
-        util::{Time, TimerSystem},
-    },
+    arc::settings::{SettingValue, Settings},
     content::{ContentRegistry, Planets},
     ctype::ContentType,
-    entities::application_tasks::ApplicationTask,
     io::{SaveMeta, SaveOptions, save_io},
     maps::Map,
     type_::{Planet, Sector, SectorId, SectorPreset},
 };
 use std::{
-    cell::Cell,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
-    rc::Rc,
 };
 
 /// The implementation must serialize and restore the canonical runtime, including entities/assets.
@@ -30,7 +24,6 @@ pub trait SaveBackend {
 pub trait SavePreviewBackend {
     type Texture;
     fn loaded(&self, asset_path: &Path) -> bool;
-    /// Cancel any outstanding request and release the texture if it is loaded.
     fn unload(&mut self, asset_path: &Path);
     fn save_preview(&mut self, png_path: &Path) -> io::Result<()>;
     fn load_preview(&mut self, asset_path: &Path);
@@ -146,7 +139,15 @@ impl SaveSlot {
         } else {
             self.meta.as_ref().unwrap().time_played
         };
-        crate::arc::util::strings::format_millis(millis)
+        let seconds = millis.wrapping_abs() / 1000;
+        let minutes = seconds / 60;
+        let hours = minutes / 60;
+        format!(
+            "{}{hours}:{:02}:{:02}",
+            if millis < 0 { "-" } else { "" },
+            minutes % 60,
+            seconds % 60
+        )
     }
 }
 
@@ -163,28 +164,6 @@ pub struct SaveFrame {
     pub game_over: bool,
     pub is_campaign: bool,
 }
-#[derive(Clone, Debug)]
-pub struct SaveLoadRequest {
-    pub id: i32,
-    pub file: PathBuf,
-}
-#[derive(Clone, Debug)]
-pub struct SaveWriteRequest {
-    pub id: i32,
-    pub file: PathBuf,
-    previous_playtime: i64,
-}
-#[derive(Clone, Debug)]
-pub enum SaveExportRequest {
-    Copy {
-        source: PathBuf,
-        target: PathBuf,
-    },
-    Write {
-        target: PathBuf,
-        options: SaveOptions,
-    },
-}
 impl From<&GameState> for SaveFrame {
     fn from(state: &GameState) -> Self {
         Self {
@@ -200,11 +179,12 @@ pub struct Saves {
     detached_slots: HashMap<i32, SaveSlot>,
     current: Option<i32>,
     last_sector_save: Option<i32>,
-    saving: Rc<Cell<bool>>,
+    saving: bool,
     time: f32,
     total_playtime: i64,
     last_timestamp: i64,
     next_id: i32,
+    saving_deadlines: Vec<i64>,
     preview_queue: Vec<i32>,
     pub directory: PathBuf,
     pub preview_directory: PathBuf,
@@ -216,11 +196,12 @@ impl Saves {
             detached_slots: HashMap::new(),
             current: None,
             last_sector_save: None,
-            saving: Rc::new(Cell::new(false)),
+            saving: false,
             time: 0.0,
             total_playtime: 0,
             last_timestamp: 0,
             next_id: 0,
+            saving_deadlines: Vec::new(),
             preview_queue: Vec::new(),
             directory,
             preview_directory,
@@ -249,7 +230,7 @@ impl Saves {
         self.current = None;
     }
     pub fn is_saving(&self) -> bool {
-        self.saving.get()
+        self.saving
     }
     pub fn slot(&self, id: i32) -> &SaveSlot {
         self.saves
@@ -295,9 +276,6 @@ impl Saves {
         settings: &mut Settings,
         planets: &mut [Planet],
         presets: &[SectorPreset],
-        blocks: &crate::world::BlockStore,
-        item_defs: &crate::type_::ItemStore,
-        read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> io::Result<SaveLoadReport> {
         for slot in self.saves.drain(..) {
             self.detached_slots.insert(slot.id, slot);
@@ -313,41 +291,29 @@ impl Saves {
                     .unwrap()
                     .to_string_lossy()
                     .contains("backup")
-                    && save_io::is_save_valid(file, registry, maps, read)
             })
             .collect();
-        // Original loading uses the shared executor. Workers perform file IO;
-        // Rules/Objectives are created only on their owning scene thread.
+        // Original loading uses the shared executor. Scoped workers read independent files.
         let workers = std::thread::available_parallelism()?.get();
-        let mut results = read_slot_meta_tags(&files, workers, false)
-            .into_iter()
-            .map(|tags| tags.and_then(|tags| save_io::meta_from_tags(tags, registry, maps, read)))
-            .collect::<Vec<_>>();
-        // SaveIO.getMeta(Fi) selects the backup after any primary getMeta
-        // failure, including Rules/mods conversion after a successful raw read.
-        let backup_indices = results
-            .iter()
-            .enumerate()
-            .filter_map(|(index, result)| match result {
-                Ok(_) => None,
-                Err(error) => {
-                    eprintln!("[SaveIO] {error}");
-                    Some(index)
-                }
-            })
-            .collect::<Vec<_>>();
-        let backup_files = backup_indices
-            .iter()
-            .map(|&index| files[index].clone())
-            .collect::<Vec<_>>();
-        for (index, tags) in backup_indices
-            .into_iter()
-            .zip(read_slot_meta_tags(&backup_files, workers, true))
-        {
-            results[index] = tags.and_then(|tags| save_io::meta_from_tags(tags, registry, maps, read));
-        }
-        // Preserve walk/submission order even when worker completion differs.
-        for (file, result) in files.into_iter().zip(results) {
+        let chunks = files.len().div_ceil(workers).max(1);
+        let results = std::thread::scope(|scope| {
+            let handles: Vec<_> = files
+                .chunks(chunks)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|path| (path.clone(), read_meta(path, registry, maps)))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        for (file, result) in results {
             match result {
                 Ok(meta) => {
                     let id = self.allocate(file);
@@ -374,11 +340,10 @@ impl Saves {
             let slot = self.slot(id);
             let key = slot.sector().unwrap();
             let name = registry.name(ContentType::Planet, key.planet).unwrap();
-            planets[key.planet as usize].sectors[key.id as usize].borrow_mut().clear_info(
+            planets[key.planet as usize].sectors[key.id as usize].clear_info(
                 name,
                 registry.count(ContentType::Item),
                 settings,
-                registry.block_reference(crate::content::Blocks::CORE_SHARD),
             );
             if let Err(error) = fs::remove_file(&slot.file) {
                 report.failures.push((slot.file.clone(), error.to_string()));
@@ -439,11 +404,11 @@ impl Saves {
                     let source_name = registry.name(ContentType::Planet, source.planet).unwrap();
                     let info = settings.get_json_with(
                         &format!("{source_name}-s-{}-info", source.id),
-                        |value| super::SectorInfo::from_json(&value, registry, item_defs),
+                        |value| super::SectorInfo::from_json(&value, registry),
                         || {
                             super::SectorInfo::new(
                                 registry.count(ContentType::Item),
-                                registry.block_reference(crate::content::Blocks::CORE_SHARD),
+                                crate::content::Blocks::CORE_SHARD,
                             )
                         },
                     );
@@ -465,11 +430,11 @@ impl Saves {
                         Err(error) => report.failures.push((slot.file.clone(), error.to_string())),
                     }
                 }
-                planets[destination.planet as usize].sectors[destination.id as usize].borrow_mut().save =
+                planets[destination.planet as usize].sectors[destination.id as usize].save =
                     Some(slot.id);
                 slot.meta.as_mut().unwrap().rules.sector = Some(destination);
             } else {
-                planets[source.planet as usize].sectors[source.id as usize].borrow_mut().save = Some(slot.id);
+                planets[source.planet as usize].sectors[source.id as usize].save = Some(slot.id);
             }
         }
         for remap in remaps {
@@ -481,14 +446,12 @@ impl Saves {
                 .unwrap();
             settings.put_json(
                 &format!("{name}-s-{}-info", remap.destination.id),
-                &remap.info.to_json(registry, blocks, item_defs).map_err(io::Error::other)?,
+                &remap.info.to_json(registry).map_err(io::Error::other)?,
             )?;
-            let mut target_borrow = planets[remap.destination.planet as usize].sectors
-                [remap.destination.id as usize].borrow_mut();
-            let target = &mut *target_borrow;
-            target.load_info(name, settings, registry, item_defs)?;
+            let target = &mut planets[remap.destination.planet as usize].sectors
+                [remap.destination.id as usize];
+            target.load_info(name, settings, registry)?;
             target.save = Some(remap.slot);
-            drop(target_borrow);
             match fs::rename(&remap.temp, &remap.file) {
                 Ok(()) => self.slot_mut(remap.slot).file = remap.file,
                 Err(error) => report.failures.push((remap.temp, error.to_string())),
@@ -497,35 +460,23 @@ impl Saves {
                 let name = registry
                     .name(ContentType::Planet, remap.source.planet)
                     .unwrap();
-                planets[remap.source.planet as usize].sectors[remap.source.id as usize].borrow_mut().clear_info(
+                planets[remap.source.planet as usize].sectors[remap.source.id as usize].clear_info(
                     name,
                     registry.count(ContentType::Item),
                     settings,
-                    registry.block_reference(crate::content::Blocks::CORE_SHARD),
                 );
             }
         }
         Ok(report)
     }
     pub fn load_slot(&mut self, id: i32, backend: &mut impl SaveBackend) -> io::Result<()> {
-        let request = self.prepare_slot_load(id);
-        let meta = backend.load(&request.file)?;
-        self.commit_slot_loaded(request.id, meta);
-        Ok(())
-    }
-    pub fn prepare_slot_load(&self, id: i32) -> SaveLoadRequest {
-        SaveLoadRequest {
-            id,
-            file: self.slot(id).file.clone(),
-        }
-    }
-    /// The backend has finished its synchronous Reset/StateChange/SaveLoad events.
-    pub fn commit_slot_loaded(&mut self, id: i32, meta: SaveMeta) {
-        let playtime = meta.time_played;
+        let file = self.slot(id).file.clone();
+        let meta = backend.load(&file)?;
+        self.total_playtime = meta.time_played;
         self.slot_mut(id).meta = Some(meta);
         self.current = Some(id);
-        self.total_playtime = playtime;
         self.preview_queue.push(id);
+        Ok(())
     }
     pub fn save_slot(
         &mut self,
@@ -533,26 +484,15 @@ impl Saves {
         is_game: bool,
         backend: &mut impl SaveBackend,
     ) -> io::Result<()> {
-        let request = self.prepare_slot_save(id);
-        let meta = backend.save(&request.file, &SaveOptions::default())?;
-        self.commit_slot_saved(request, meta, is_game);
-        Ok(())
-    }
-    pub fn prepare_slot_save(&self, id: i32) -> SaveWriteRequest {
-        SaveWriteRequest {
-            id,
-            file: self.slot(id).file.clone(),
-            previous_playtime: self.total_playtime,
-        }
-    }
-    /// `is_game` is read after backend events, not from the pre-save frame snapshot.
-    pub fn commit_slot_saved(&mut self, request: SaveWriteRequest, meta: SaveMeta, is_game: bool) {
-        self.slot_mut(request.id).meta = Some(meta);
+        let previous = self.total_playtime;
+        let file = self.slot(id).file.clone();
+        self.slot_mut(id).meta = Some(backend.save(&file, &SaveOptions::default())?);
         if is_game {
-            self.current = Some(request.id);
+            self.current = Some(id);
         }
-        self.total_playtime = request.previous_playtime;
-        self.preview_queue.push(request.id);
+        self.total_playtime = previous;
+        self.preview_queue.push(id);
+        Ok(())
     }
     pub fn save_sector(
         &mut self,
@@ -562,18 +502,6 @@ impl Saves {
         backend: &mut impl SaveBackend,
         registry: &ContentRegistry,
     ) -> io::Result<()> {
-        let id = self.prepare_sector_save(sector, settings, registry);
-        self.save_slot(id, is_game, backend)?;
-        self.commit_sector_save(id, settings);
-        Ok(())
-    }
-    /// Allocation/name/autosave happen before SaveSlot.save in the source.
-    pub fn prepare_sector_save(
-        &mut self,
-        sector: &mut Sector,
-        settings: &mut Settings,
-        registry: &ContentRegistry,
-    ) -> i32 {
         let id = match sector.save {
             Some(id) => id,
             None => {
@@ -585,15 +513,13 @@ impl Saves {
             }
         };
         self.slot(id).set_autosave(true, settings);
-        id
-    }
-    /// Called only after save_slot succeeds and its backend borrow has ended.
-    pub fn commit_sector_save(&mut self, id: i32, settings: &mut Settings) {
+        self.save_slot(id, is_game, backend)?;
         self.last_sector_save = Some(id);
         settings.put(
             "last-sector-save",
             SettingValue::String(self.slot(id).name(settings).to_owned()),
         );
+        Ok(())
     }
     pub fn add_save(
         &mut self,
@@ -602,15 +528,10 @@ impl Saves {
         settings: &mut Settings,
         backend: &mut impl SaveBackend,
     ) -> io::Result<i32> {
-        let id = self.prepare_add_save(name, settings);
-        self.save_slot(id, is_game, backend)?;
-        Ok(id)
-    }
-    /// The source retains the newly registered slot if its following save fails.
-    pub fn prepare_add_save(&mut self, name: String, settings: &mut Settings) -> i32 {
         let id = self.allocate(self.get_next_slot_file());
         self.slot(id).set_name(name, settings);
-        id
+        self.save_slot(id, is_game, backend)?;
+        Ok(id)
     }
     pub fn import_save(
         &mut self,
@@ -618,16 +539,14 @@ impl Saves {
         settings: &mut Settings,
         registry: &ContentRegistry,
         maps: Option<&[Map]>,
-        read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> io::Result<i32> {
         let target = self.get_next_slot_file();
         let mut slot = SaveSlot::new(self.next_id, target.clone());
         fs::copy(from, &target)?;
         let preview = slot.preview_file(&self.preview_directory);
         if preview.exists() {
+            fs::remove_file(preview)?;
             slot.requested_preview = false;
-            // Fi.delete returns a boolean; importFile does not branch on it.
-            let _ = fs::remove_file(preview);
         }
         slot.set_name(
             from.file_stem().unwrap().to_string_lossy().into_owned(),
@@ -636,7 +555,7 @@ impl Saves {
         let id = slot.id;
         self.next_id = self.next_id.wrapping_add(1);
         self.saves.push(slot);
-        self.slot_mut(id).meta = Some(read_meta(&target, registry, maps, read)?);
+        self.slot_mut(id).meta = Some(read_meta(&target, registry, maps)?);
         self.current = Some(id);
         Ok(id)
     }
@@ -646,46 +565,36 @@ impl Saves {
         target: &Path,
         backend: &mut impl SaveBackend,
     ) -> io::Result<()> {
-        match self.prepare_export(id, target) {
-            SaveExportRequest::Write { target, options } => backend.write(&target, &options),
-            SaveExportRequest::Copy { source, target } => fs::copy(source, target).map(|_| ()),
-        }
-    }
-    pub fn prepare_export(&self, id: i32, target: &Path) -> SaveExportRequest {
         let slot = self.slot(id);
         if self.current == Some(id) && slot.has_external_assets() {
-            SaveExportRequest::Write {
-                target: target.to_owned(),
-                options: SaveOptions {
+            backend.write(
+                target,
+                &SaveOptions {
                     embed_assets: true,
                     ..SaveOptions::default()
                 },
-            }
+            )
         } else {
-            SaveExportRequest::Copy {
-                source: slot.file.clone(),
-                target: target.to_owned(),
-            }
+            fs::copy(&slot.file, target).map(|_| ())
         }
     }
     pub fn delete(&mut self, id: i32, previews: &mut impl SavePreviewBackend) -> io::Result<()> {
         let slot = self.slot(id);
         let backup = save_io::backup_file_for(&slot.file);
         if backup.exists() {
-            // SaveSlot.delete ignores Fi.delete's boolean, then detaches the slot.
-            let _ = fs::remove_file(backup);
+            fs::remove_file(backup)?;
         }
-        let _ = fs::remove_file(&slot.file);
+        fs::remove_file(&slot.file)?;
         let asset = slot.load_preview_file(&self.preview_directory);
-        // The next slot can reuse this file name while the detached slot still owns its id.
-        self.preview_queue.retain(|&queued| queued != id);
+        if previews.loaded(&asset) {
+            previews.unload(&asset);
+        }
         let index = self.saves.iter().position(|slot| slot.id == id).unwrap();
         let slot = self.saves.remove(index);
         self.detached_slots.insert(id, slot);
         if self.current == Some(id) {
             self.current = None;
         }
-        previews.unload(&asset);
         Ok(())
     }
     pub fn delete_all(&mut self, previews: &mut impl SavePreviewBackend) -> io::Result<()> {
@@ -705,7 +614,9 @@ impl Saves {
         for id in std::mem::take(&mut self.preview_queue) {
             let slot = self.slot(id);
             let asset = slot.load_preview_file(&self.preview_directory);
-            previews.unload(&asset);
+            if previews.loaded(&asset) {
+                previews.unload(&asset);
+            }
             match previews.save_preview(&slot.preview_file(&self.preview_directory)) {
                 Ok(()) => self.slot_mut(id).requested_preview = false,
                 Err(error) => {
@@ -720,106 +631,50 @@ impl Saves {
             None => Ok(()),
         }
     }
-    /// Saves.update reads the clock again after updating both playtime counters.
-    pub fn update_playtime(
-        &mut self,
-        state: SaveFrame,
-        scene_has_dialog: bool,
-        add_campaign_time: impl FnOnce(i64),
-    ) {
-        if self.current.is_some() && state.is_game && !(state.is_paused && scene_has_dialog) {
-            if self.last_timestamp != 0 {
-                let change = Time::millis().wrapping_sub(self.last_timestamp);
-                self.total_playtime = self.total_playtime.wrapping_add(change);
-                if state.is_campaign {
-                    add_campaign_time(change);
-                }
-            }
-            self.last_timestamp = Time::millis();
-        }
-    }
-    /// The second Saves.update phase. The source logs an autosave failure and
-    /// still schedules the saving indicator to clear; it does not abort the frame.
-    pub fn update_autosave(
+    /// The returned playtime delta is added to the currently active planet's CampaignStats.
+    pub fn update(
         &mut self,
         delta: f32,
-        timers: &TimerSystem<ApplicationTask>,
+        now_ms: i64,
         state: SaveFrame,
+        scene_has_dialog: bool,
         settings: &Settings,
         disable_save: bool,
         backend: &mut impl SaveBackend,
-    ) -> io::Result<()> {
-        let autosave = self
-            .current
-            .is_some_and(|id| self.slot(id).is_autosave(settings));
-        self.update_autosave_values(
-            delta,
-            timers,
-            state,
-            autosave,
-            settings.get_int("saveinterval"),
-            disable_save,
-            backend,
-        )
-    }
-    /// Settings values are read before borrowing a backend whose real hooks use Settings.
-    pub fn update_autosave_values(
-        &mut self,
-        delta: f32,
-        timers: &TimerSystem<ApplicationTask>,
-        state: SaveFrame,
-        autosave: bool,
-        save_interval: i32,
-        disable_save: bool,
-        backend: &mut impl SaveBackend,
-    ) -> io::Result<()> {
-        if let Some(request) =
-            self.begin_autosave(delta, state, autosave, save_interval, disable_save)
-        {
-            let result = backend.save(&request.file, &SaveOptions::default());
-            self.finish_autosave(request, result, state.is_game, timers)?;
+    ) -> io::Result<i64> {
+        for &deadline in &self.saving_deadlines {
+            if now_ms >= deadline {
+                self.saving = false;
+            }
         }
-        Ok(())
-    }
-    /// Releases Saves before the actual backend can synchronously dispatch Reset/StateChange.
-    pub fn begin_autosave(
-        &mut self,
-        delta: f32,
-        state: SaveFrame,
-        autosave: bool,
-        save_interval: i32,
-        disable_save: bool,
-    ) -> Option<SaveWriteRequest> {
-        let eligible = state.is_game && !state.game_over && self.current.is_some() && autosave;
+        self.saving_deadlines.retain(|&deadline| now_ms < deadline);
+        let mut change = 0;
+        if self.current.is_some() && state.is_game && !(state.is_paused && scene_has_dialog) {
+            if self.last_timestamp != 0 {
+                change = now_ms.wrapping_sub(self.last_timestamp);
+                self.total_playtime = self.total_playtime.wrapping_add(change);
+            }
+            self.last_timestamp = now_ms;
+        }
+        let eligible = state.is_game
+            && !state.game_over
+            && self
+                .current
+                .is_some_and(|id| self.slot(id).is_autosave(settings));
         if eligible {
             self.time += delta;
-            if self.time > save_interval.wrapping_mul(60) as f32 && !disable_save {
-                self.saving.set(true);
-                return Some(self.prepare_slot_save(self.current.unwrap()));
+            if self.time > settings.get_int("saveinterval") as f32 * 60.0 && !disable_save {
+                self.saving = true;
+                let result = self.save_slot(self.current.unwrap(), state.is_game, backend);
+                // Time.runTask's tick argument is converted to wall-clock seconds by Arc Timer.
+                self.saving_deadlines.push(now_ms.wrapping_add(50));
+                self.time = 0.0;
+                result?;
             }
         } else {
             self.time = 0.0;
         }
-        None
-    }
-    /// Time.runTask(3f) posts to the application queue after IO, even while gameplay is paused.
-    pub fn finish_autosave(
-        &mut self,
-        request: SaveWriteRequest,
-        result: io::Result<SaveMeta>,
-        is_game: bool,
-        timers: &TimerSystem<ApplicationTask>,
-    ) -> io::Result<()> {
-        match result {
-            Ok(meta) => self.commit_slot_saved(request, meta, is_game),
-            Err(error) => eprintln!("{error}"),
-        }
-        let timer = timers.instance()?;
-        let saving = Rc::clone(&self.saving);
-        let task = timers.task(ApplicationTask::Runnable(Rc::new(move || saving.set(false))));
-        timer.schedule_task(task, 3.0 / 60.0, 0.0, 0)?;
-        self.time = 0.0;
-        Ok(())
+        Ok(if state.is_campaign { change } else { 0 })
     }
 }
 fn walk(directory: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -836,43 +691,10 @@ fn walk(directory: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
     }
     Ok(())
 }
-fn read_slot_meta_tags(
-    files: &[PathBuf],
-    workers: usize,
-    backup: bool,
-) -> Vec<io::Result<BTreeMap<String, String>>> {
-    let chunks = files.len().div_ceil(workers).max(1);
-    std::thread::scope(|scope| {
-        let handles = files
-            .chunks(chunks)
-            .map(|chunk| {
-                scope.spawn(move || {
-                    chunk
-                        .iter()
-                        .map(|path| {
-                            let stream = if backup {
-                                save_io::get_backup_stream(path)
-                            } else {
-                                save_io::get_stream(path)
-                            };
-                            stream.and_then(|mut input| save_io::read_meta_tags(&mut input))
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect::<Vec<_>>();
-        handles
-            .into_iter()
-            .flat_map(|handle| handle.join().unwrap())
-            .collect()
-    })
-}
-
 fn read_meta(
     path: &Path,
     registry: &ContentRegistry,
     maps: Option<&[Map]>,
-    read: &crate::io::json_io::JsonReadContext<'_>,
 ) -> io::Result<SaveMeta> {
-    save_io::get_meta_file(path, registry, maps, read)
+    save_io::get_meta_file(path, registry, maps)
 }

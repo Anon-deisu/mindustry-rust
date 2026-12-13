@@ -42,7 +42,6 @@ impl StorageBlock {
 
     pub fn overwrite_items(
         items: &mut ItemModule,
-        item_store: &crate::type_::ItemStore,
         item_capacity: i32,
         previous: impl IntoIterator<Item = (ItemModule, bool)>,
     ) {
@@ -51,8 +50,8 @@ impl StorageBlock {
                 items.add_module(&previous);
             }
         }
-        items.each(item_store, |item, amount| {
-            items.share().set(&item, amount.min(item_capacity));
-        });
+        for id in 0..items.length() {
+            items.set(id as i16, items.get(id as i16).min(item_capacity));
+        }
     }
 }

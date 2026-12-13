@@ -14,42 +14,28 @@ pub use liquid_junction::LiquidJunctionBuild;
 pub use liquid_router::{LiquidRouter, LiquidRouterBuild};
 
 use crate::world::{Block, Building};
-use crate::{ctype::ContentRef, TilePosition};
+use crate::{ContentId, TilePosition};
 
-pub trait LiquidWorldView<K: Copy + Eq = TilePosition> {
-    fn building(&self, position: K) -> &Building;
-    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block;
-    fn nearby(&self, position: K, direction: i32) -> Option<K>;
-    fn relative_direction(&self, source: K, destination: K) -> i32;
-    fn proximity_contains(&self, source: K, destination: K) -> bool {
-        self.building(source)
-            .proximity
-            .contains(&self.building(destination).object_ref())
-    }
-    fn is_conduit(&self, position: K) -> bool {
-        matches!(self.block(&self.building(position).block).subclass.as_deref(), Some("Conduit" | "ArmoredConduit"))
-    }
-    fn is_liquid_junction(&self, position: K) -> bool;
+pub trait LiquidWorld {
+    fn building(&self, position: TilePosition) -> &Building;
+    fn building_mut(&mut self, position: TilePosition) -> &mut Building;
+    fn block(&self, id: ContentId) -> &Block;
+    fn nearby(&self, position: TilePosition, direction: i32) -> Option<TilePosition>;
+    fn relative_direction(&self, source: TilePosition, destination: TilePosition) -> i32;
+    fn is_liquid_junction(&self, position: TilePosition) -> bool;
     fn accept_liquid(
         &self,
-        destination: K,
-        source: K,
-        liquid: &ContentRef,
+        destination: TilePosition,
+        source: TilePosition,
+        liquid: ContentId,
     ) -> bool;
     fn liquid_destination(
         &self,
-        destination: K,
-        source: K,
-        liquid: &ContentRef,
-    ) -> K;
+        destination: TilePosition,
+        source: TilePosition,
+        liquid: ContentId,
+    ) -> TilePosition;
+    fn move_liquid_forward(&mut self, position: TilePosition, leaks: bool, liquid: ContentId);
+    fn dump_liquid(&mut self, position: TilePosition, liquid: ContentId);
+    fn flow_timer(&mut self, position: TilePosition, interval: f32) -> bool;
 }
-
-pub trait LiquidWorld<K: Copy + Eq = TilePosition>: LiquidWorldView<K> {
-    fn building_mut(&mut self, position: K) -> &mut Building;
-    fn move_liquid_forward(&mut self, position: K, leaks: bool, liquid: &ContentRef, frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>);
-    fn flow_timer(&mut self, position: K, interval: f32) -> bool;
-}
-
-pub mod transfer_refs;
-
-pub mod update_refs;

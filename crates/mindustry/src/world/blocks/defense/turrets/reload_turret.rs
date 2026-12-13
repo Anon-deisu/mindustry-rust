@@ -1,15 +1,15 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/ReloadTurret.java
 use super::base_turret::{BaseTurret, BaseTurretBuild};
-use crate::{arc::math::Rand, type_::Liquid, world::Building};
-#[derive(Debug)]
+use crate::{ContentId, arc::math::Rand, type_::Liquid, world::Building};
+#[derive(Clone, Debug)]
 pub struct ReloadTurret {
     pub base: BaseTurret,
     pub reload: f32,
 }
 impl ReloadTurret {
-    pub fn new(block: &mut crate::world::Block) -> Self {
+    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
         Self {
-            base: BaseTurret::new(block),
+            base: BaseTurret::new(id, name),
             reload: 10.0,
         }
     }
@@ -45,20 +45,19 @@ impl ReloadTurretBuild {
     pub fn update_cooling(
         &mut self,
         config: &ReloadTurret,
-        block: &crate::world::Block,
         building: &mut Building,
         delta: f32,
         ammo_reload_multiplier: f32,
-        items: &crate::type_::ItemStore,
-        liquids: &crate::type_::LiquidStore,
+        liquids: &[Liquid],
         random: &mut Rand,
         mut effect: impl FnMut(&str, f32, f32),
     ) {
         if let Some(coolant) = &config.coolant {
-            if coolant.efficiency(building, delta, items, liquids) > 0.0 && building.efficiency > 0.0 {
+            let efficiency = coolant.efficiency(building, delta, liquids);
+            if efficiency > 0.0 && building.efficiency > 0.0 {
                 let capacity = coolant.heat_capacity(building, liquids);
-                let amount = coolant.amount() * coolant.efficiency(building, delta, items, liquids);
-                coolant.update(building, delta, items, liquids);
+                let amount = coolant.amount() * efficiency;
+                coolant.update(building, delta, liquids);
                 self.reload_counter += amount
                     * building.edelta(delta)
                     * capacity
@@ -67,8 +66,8 @@ impl ReloadTurretBuild {
                 if random.chance(0.06 * amount as f64) {
                     effect(
                         &config.cool_effect,
-                        building.x + random.range(block.size as f32 * 4.0),
-                        building.y + random.range(block.size as f32 * 4.0),
+                        building.x + random.range(config.block.size as f32 * 4.0),
+                        building.y + random.range(config.block.size as f32 * 4.0),
                     );
                 }
             }

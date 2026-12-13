@@ -7,13 +7,12 @@ pub mod generic_crafter;
 pub mod heat_crafter;
 pub mod incinerator;
 pub mod item_incinerator;
-pub mod plan_render;
 pub mod pump;
 pub mod render;
 pub mod runtime;
 pub mod separator;
-pub mod single_block_producer;
 pub mod solid_pump;
+pub mod single_block_producer;
 pub mod stats;
 pub mod wall_crafter;
 
@@ -29,24 +28,16 @@ pub use item_incinerator::{ItemIncinerator, ItemIncineratorBuild};
 pub use pump::{Pump, PumpBuild};
 pub use runtime::{ProductionBlock, ProductionRuntime};
 pub use separator::{Separator, SeparatorBuild};
-pub use single_block_producer::SingleBlockProducer;
 pub use solid_pump::{SolidPump, SolidPumpBuild};
+pub use single_block_producer::SingleBlockProducer;
 pub use wall_crafter::{WallCrafter, WallCrafterBuild, WallCrafterState};
 
 use crate::{ContentId, world::Building};
 
 /// Operations supplied by the world update loop; storage remains in `Building`.
 pub trait ProductionContext {
-    fn block(&self, content: &crate::ctype::ContentRef) -> &crate::world::Block;
-    fn wall_drop(&self, tile: &crate::world::TileRef) -> Option<crate::type_::ItemRef>;
-    fn environment_attribute(&self, attribute: usize) -> f32;
     fn consume(&mut self, building: &mut Building);
-    fn produced(
-        &mut self,
-        building: &mut Building,
-        item: &crate::ctype::ContentRef,
-        amount: i32,
-    ) -> std::io::Result<()>;
+    fn produced(&mut self, building: &Building, item: ContentId, amount: i32);
     fn burst_drill_effect(
         &mut self,
         building: &Building,
@@ -54,34 +45,27 @@ pub trait ProductionContext {
         pitch_range: f32,
         volume: f32,
         spread: f32,
-        item: &crate::type_::ItemRef,
+        item: ContentId,
     );
     fn wall_drill_effect(
         &mut self,
         building: &Building,
-        tile: &crate::world::TileRef,
+        tile: crate::TilePosition,
         x: f32,
         y: f32,
         spread: f32,
     );
     fn timer(&mut self, building: &mut Building, index: usize, interval: f32) -> bool;
-    fn offload(&mut self, building: &mut BuildingLease, item: &crate::ctype::ContentRef) -> std::io::Result<()>;
-    fn dump(
-        &mut self,
-        building: &mut BuildingLease,
-        item: Option<&crate::ctype::ContentRef>,
-    ) -> std::io::Result<bool>;
+    fn offload(&mut self, building: &mut BuildingLease, item: ContentId);
+    fn dump(&mut self, building: &mut BuildingLease, item: Option<ContentId>) -> bool;
     fn dump_liquid(
         &mut self,
         building: &mut BuildingLease,
-        liquid: crate::ctype::ContentRef,
+        liquid: ContentId,
         scaling: f32,
         direction: i32,
-    ) -> std::io::Result<()>;
+    );
     fn dump_timer(&mut self, building: &Building, interval: f32) -> bool;
-    fn dump_timer_building(&mut self, building: &mut Building, interval: f32) -> bool {
-        self.dump_timer(building, interval)
-    }
     fn was_visible(&self, building: &Building) -> bool;
     fn chance_delta(&mut self, chance: f64, delta: f32) -> bool;
     fn chance(&mut self, chance: f64) -> bool;
@@ -90,12 +74,12 @@ pub trait ProductionContext {
         building: &Building,
         effect: ProductionEffect,
         spread: f32,
-        item: Option<&crate::type_::ItemRef>,
+        item: Option<ContentId>,
     );
 }
 
 /// Owns the unique building during a production update. World interactions
-/// pass the actual detached building through the canonical transfer resolver.
+/// move it back into the world's canonical map for the duration of dispatch.
 pub struct BuildingLease(Option<Building>);
 impl BuildingLease {
     pub fn new(building: Building) -> Self {
@@ -132,14 +116,18 @@ pub enum ProductionEffect {
 }
 
 pub(crate) fn approach(value: f32, target: f32, amount: f32) -> f32 {
-    crate::arc::math::Mathf::approach(value, target, amount)
+    if value < target {
+        (value + amount).min(target)
+    } else {
+        (value - amount).max(target)
+    }
 }
 
 pub(crate) fn lerp_delta(value: f32, target: f32, alpha: f32, delta: f32) -> f32 {
-    crate::arc::math::Mathf::lerp_delta(value, target, alpha, delta)
+    value + (target - value) * (alpha * delta).clamp(0.0, 1.0)
 }
 
-pub(crate) fn read_f32(read: &mut (impl std::io::Read + ?Sized)) -> std::io::Result<f32> {
+pub(crate) fn read_f32(read: &mut impl std::io::Read) -> std::io::Result<f32> {
     let mut bytes = [0; 4];
     read.read_exact(&mut bytes)?;
     Ok(f32::from_be_bytes(bytes))

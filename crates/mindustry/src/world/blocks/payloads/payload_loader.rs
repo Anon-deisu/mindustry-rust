@@ -1,24 +1,12 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadLoader.java
-use super::{Payload, PayloadRef, PayloadBlock, PayloadBlockState, PayloadDefinition, PayloadState};
+use super::{Payload, PayloadBlock, PayloadBlockState, PayloadRuntimeError};
 use crate::{
-    ContentId,
-    core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, Unit, UnitCombatAccess, UnitWorld},
-    ctype::ContentRef,
+    core::World,
     world::{
-        Block, Building, BuildingRef, Definition,
         consumers::{ConsumePower, Consumer},
+        Block, Building,
     },
-};
-use std::io;
-use super::update::{payload_state, with_payload_state};
-use crate::world::blocks::{
-    defense::block_unit_world::{resolve_building, resolve_building_mut},
-    distribution::{
-        runtime::LogisticsBlock,
-        transfer_refs::{accept_item_ref, handle_item_ref},
-    },
-    liquid::transfer_refs::accept_liquid_ref,
+    ContentId,
 };
 
 #[derive(Clone, Debug)]
@@ -32,14 +20,10 @@ pub struct PayloadLoader {
     pub max_power_consumption: f32,
     pub load_power_dynamic: bool,
     pub base_power_use: f32,
-    // loadPowerDynamic controls init only. A later field patch does not
-    // replace the installed consumer or change its displayedPowerUsage.
-    pub(crate) dynamic_power_active: bool,
-    pub(crate) displayed_power_usage: f32,
 }
 impl PayloadLoader {
-    pub fn new(block: &mut Block) -> Self {
-        let payload = PayloadBlock::new(block);
+    pub fn new(mut payload: PayloadBlock) -> Self {
+        let block = &mut payload.block;
         let timer_load = block.timers as usize;
         block.timers += 1;
         block.has_items = true;
@@ -62,30 +46,27 @@ impl PayloadLoader {
             max_power_consumption: 40.0,
             load_power_dynamic: true,
             base_power_use: 0.0,
-            dynamic_power_active: false,
-            displayed_power_usage: 0.0,
         }
     }
     /// Dynamic requestedPower is dispatched through power_usage; inherited
     /// usage/capacity remain zero, as in ConsumePowerDynamic.
-    pub fn init(&mut self, block: &mut Block) {
+    pub fn init(&mut self) {
         if self.load_power_dynamic {
+            let block = &mut self.payload.block;
             self.base_power_use = block
                 .cons_power
                 .as_ref()
-                .map_or(0.0, |consumer| consumer.power().usage);
+                .map_or(0.0, |consumer| consumer.usage);
             let power = ConsumePower::new(0.0, 0.0, false);
             block.add_consumer(Consumer::Power(power));
-            self.dynamic_power_active = true;
-            self.displayed_power_usage = self.base_power_use;
         }
     }
     pub fn outputs_items(&self) -> bool {
         false
     }
-    pub fn power_usage(&self, state: &PayloadLoaderState, has_battery: bool) -> f32 {
+    pub fn power_usage(&self, state: &PayloadLoaderState, blocks: &[Block]) -> f32 {
         if state.should_consume() {
-            if has_battery && !state.exporting {
+            if state.has_battery(blocks) && !state.exporting {
                 self.max_power_consumption + self.base_power_use
             } else {
                 self.base_power_use
@@ -97,17 +78,16 @@ impl PayloadLoader {
     pub fn accept_payload(
         &self,
         state: &PayloadLoaderState,
-        payload: &PayloadRef,
-        world: &World,
-        units: &UnitWorld,
-        detached: Option<&Unit>,
+        payload: &Payload,
+        blocks: &[Block],
     ) -> bool {
-        if !state.base.accept_payload() || !payload.fits_with_detached(self.max_block_size as f32, world, units, detached, None) {
+        if !state.base.accept_payload() || !payload.fits(self.max_block_size as f32, blocks) {
             return false;
         }
-        let Some(reference) = build_reference(payload) else { return false; };
-        let building = world.resolve_building_ref_with_detached(units, &reference, &[], detached.as_slice(), &[]);
-        let block = world.resolve_block(&building.block);
+        let Payload::Build(build) = payload else {
+            return false;
+        };
+        let block = &blocks[build.build.block as usize];
         (block.has_items
             && block.unloadable
             && block.item_capacity >= 10
@@ -116,15 +96,16 @@ impl PayloadLoader {
             || block
                 .cons_power
                 .as_ref()
-                .is_some_and(|power| power.power().buffered)
+                .is_some_and(|power| power.buffered)
     }
-    pub fn accept_item(&self, base: &Block, building: &Building, source_is_unloader: bool) -> bool {
-        building.items.as_ref().unwrap().total() < base.item_capacity && !source_is_unloader
+    pub fn accept_item(&self, building: &Building, source_is_unloader: bool) -> bool {
+        building.items.as_ref().unwrap().total() < self.payload.block.item_capacity
+            && !source_is_unloader
     }
     pub fn accept_liquid(
         &self,
         building: &Building,
-        liquid: &ContentRef,
+        liquid: ContentId,
         source_is_unloader: bool,
     ) -> bool {
         let module = building.liquids.as_ref().unwrap();
@@ -134,197 +115,154 @@ impl PayloadLoader {
     /// actual subclass handles items; liquid loading writes its module directly
     /// after acceptLiquid, exactly like PayloadLoaderBuild.
     pub fn load_contents(
-        definition: &Definition<PayloadDefinition>,
+        &self,
         world: &mut World,
-        combat: &mut CombatWorld,
-        access: &mut UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-        receiver: &BuildingRef,
+        building: &mut Building,
+        state: &mut PayloadLoaderState,
         delta: f32,
-        mut detached: Option<&mut Unit>,
-    ) -> io::Result<()> {
-        let payload = current_build_reference(world, access.world, receiver, detached.as_deref());
-        if world.resolve_block(&resolve_building(world, access, &payload, detached.as_deref(), None).block).has_items
-            && resolve_building(world, access, receiver, detached.as_deref(), None).items.as_ref().unwrap().total() > 0
-        {
+    ) -> Result<(), PayloadRuntimeError> {
+        let Payload::Build(payload) = state.base.payload.as_mut().unwrap() else {
+            unreachable!("loader accepts building payloads only")
+        };
+        let block_id = payload.build.block;
+        if world.block(block_id).has_items && building.items.as_ref().unwrap().total() > 0 {
             let mut accepted_any = true;
-            let efficiency = resolve_building(world, access, receiver, detached.as_deref(), None).efficiency;
-            let time = world.time;
-            if efficiency > 0.01 && resolve_building_mut(world, access, receiver, detached.as_deref_mut(), None).timer(
-                loader_config(definition).timer_load,
-                loader_config(definition).load_time / efficiency,
-                time,
-            ) {
+            if building.efficiency > 0.01
+                && building.timer(
+                    self.timer_load,
+                    self.load_time / building.efficiency,
+                    world.time,
+                )
+            {
                 accepted_any = false;
-                let mut index = 0;
-                while index < loader_config(definition).items_loaded {
-                    if resolve_building(world, access, receiver, detached.as_deref(), None).items.as_ref().unwrap().total() == 0 {
+                for _ in 0..self.items_loaded {
+                    if building.items.as_ref().unwrap().total() == 0 {
                         break;
                     }
-                    let mut item_index = 0;
-                    while item_index < resolve_building(world, access, receiver, detached.as_deref(), None).items.as_ref().unwrap().length() {
-                        let item = world.items.current_ref(item_index as ContentId);
-                        if resolve_building(world, access, receiver, detached.as_deref(), None).items.as_ref().unwrap().get(&item) > 0 {
-                            let payload = current_build_reference(world, access.world, receiver, detached.as_deref());
-                            if accept_item_ref(world, access, frame, &payload, &payload, &item, detached.as_deref(), None) {
-                                let payload = current_build_reference(world, access.world, receiver, detached.as_deref());
-                                handle_item_ref(world, combat, access, frame, &payload, &payload, &item, detached.as_deref_mut(), None)?;
-                                resolve_building_mut(world, access, receiver, detached.as_deref_mut(), None).items.as_mut().unwrap().remove(&item, 1);
+                    for index in 0..building.items.as_ref().unwrap().length() {
+                        let item = index as ContentId;
+                        if building.items.as_ref().unwrap().get(item) > 0 {
+                            if payload.accept_item(world, item)? {
+                                payload.handle_item(world, item)?;
+                                building.items.as_mut().unwrap().remove(item, 1);
                                 accepted_any = true;
                                 break;
-                            } else {
-                                let payload = current_build_reference(world, access.world, receiver, detached.as_deref());
-                                let block = world.resolve_block(&resolve_building(world, access, &payload, detached.as_deref(), None).block);
-                                if block.separate_item_capacity || block.consumes_item(&item) {
-                                    set_exporting(world, access.world, receiver, detached.as_deref_mut());
-                                    break;
-                                }
+                            } else if world.block(block_id).separate_item_capacity
+                                || world.block(block_id).consumes_item(item)
+                            {
+                                state.exporting = true;
+                                break;
                             }
                         }
-                        item_index += 1;
                     }
-                    index += 1;
                 }
             }
             if !accepted_any {
-                set_exporting(world, access.world, receiver, detached.as_deref_mut());
+                state.exporting = true;
             }
         }
-        let payload = current_build_reference(world, access.world, receiver, detached.as_deref());
-        if world.resolve_block(&resolve_building(world, access, &payload, detached.as_deref(), None).block).has_liquids
-            && resolve_building(world, access, receiver, detached.as_deref(), None).liquids.as_ref().unwrap().current_amount() >= 0.001
+        if world.block(block_id).has_liquids
+            && building.liquids.as_ref().unwrap().current_amount() >= 0.001
         {
-            let building = resolve_building(world, access, receiver, detached.as_deref(), None);
-            let liquid = building.liquids.as_ref().unwrap().current().clone();
+            let liquid = building.liquids.as_ref().unwrap().current();
             let total = building.liquids.as_ref().unwrap().current_amount();
-            let carried = resolve_building(world, access, &payload, detached.as_deref(), None);
-            let flow = (loader_config(definition).liquids_loaded * building.edelta(delta))
-                .min(world.resolve_block(&carried.block).liquid_capacity - carried.liquids.as_ref().unwrap().get(&liquid))
+            let flow = (self.liquids_loaded * building.edelta(delta))
+                .min(
+                    world.block(block_id).liquid_capacity
+                        - payload.build.liquids.as_ref().unwrap().get(liquid),
+                )
                 .min(total);
-            if accept_liquid_ref(world, access, &payload, &payload, &liquid, detached.as_deref_mut(), None) {
-                let payload = current_build_reference(world, access.world, receiver, detached.as_deref());
-                let block = &resolve_building(world, access, &payload, detached.as_deref(), None).block;
-                if !matches!(world.logistics.definition(block).as_deref(), Some(LogisticsBlock::LiquidVoid(_))) {
-                    resolve_building_mut(world, access, &payload, detached.as_deref_mut(), None).liquids.as_mut().unwrap().add(&liquid, flow);
+            if payload.accept_liquid(world, liquid)? {
+                if world.block(block_id).subclass.as_deref() != Some("LiquidVoid") {
+                    payload.build.liquids.as_mut().unwrap().add(liquid, flow);
                 }
-                resolve_building_mut(world, access, receiver, detached.as_deref_mut(), None).liquids.as_mut().unwrap().remove(&liquid, flow);
+                building.liquids.as_mut().unwrap().remove(liquid, flow);
             } else {
-                set_exporting(world, access.world, receiver, detached.as_deref_mut());
+                state.exporting = true;
             }
         }
-        let payload = current_build_reference(world, access.world, receiver, detached.as_deref());
-        let capacity = world.resolve_block(&resolve_building(world, access, &payload, detached.as_deref(), None).block)
-            .cons_power.as_ref().filter(|power| power.power().buffered).map(|power| power.power().capacity);
-        if let Some(capacity) = capacity {
-            let building = resolve_building(world, access, receiver, detached.as_deref(), None);
+        if let Some(consumer) = world
+            .block(block_id)
+            .cons_power
+            .as_ref()
+            .filter(|power| power.buffered)
+        {
             let power_input = building.power.as_ref().unwrap().status
-                * (loader_config(definition).base_power_use + loader_config(definition).max_power_consumption);
-            let available_input = (power_input - loader_config(definition).base_power_use).max(0.0);
-            let amount = available_input / capacity * building.edelta(delta);
-            let status = &mut resolve_building_mut(world, access, &payload, detached.as_deref_mut(), None).power.as_mut().unwrap().status;
-            *status += amount;
+                * (self.base_power_use + self.max_power_consumption);
+            let available_input = (power_input - self.base_power_use).max(0.0);
+            let status = &mut payload.build.power.as_mut().unwrap().status;
+            *status += available_input / consumer.capacity * building.edelta(delta);
             if *status >= 1.0 {
-                set_exporting(world, access.world, receiver, detached.as_deref_mut());
-                let payload = current_build_reference(world, access.world, receiver, detached.as_deref());
-                let status = &mut resolve_building_mut(world, access, &payload, detached.as_deref_mut(), None).power.as_mut().unwrap().status;
+                state.exporting = true;
                 *status = status.clamp(0.0, 1.0);
             }
         }
         Ok(())
     }
-
 }
-fn loader_config(definition: &Definition<PayloadDefinition>) -> std::cell::Ref<'_, PayloadLoader> {
-    std::cell::Ref::map(definition.borrow(), |definition| {
-        let PayloadDefinition::Loader(config) = definition else {
-            unreachable!("loader operation uses its original definition")
-        };
-        config
-    })
-}
-
 #[derive(Default)]
 pub struct PayloadLoaderState {
     pub base: PayloadBlockState,
     pub exporting: bool,
 }
 impl PayloadLoaderState {
-    pub fn handle_payload_fields(
+    pub fn handle_payload(
         &mut self,
         building: &Building,
-        base: &Block,
         block: &PayloadLoader,
         source_position: (f32, f32),
-        payload: PayloadRef,
-        payload_position: (f32, f32),
-        payload_rotation: f32,
-        unit_hit_size: Option<f32>,
+        payload: Payload,
     ) {
-        self.base.handle_payload_fields(
-            building, base, &block.payload, source_position, payload,
-            payload_position, payload_rotation, unit_hit_size,
-        );
+        self.base
+            .handle_payload(building, &block.payload, source_position, payload);
+        self.exporting = false;
     }
-    pub fn has_battery(&self, world: &World, units: &UnitWorld, detached: Option<&Unit>) -> bool {
-        self.base.payload.as_ref().and_then(build_reference).is_some_and(|reference| {
-            let building = world.resolve_building_ref_with_detached(units, &reference, &[], detached.as_slice(), &[]);
-            world.resolve_block(&building.block).cons_power.as_ref().is_some_and(|power| power.power().buffered)
-        })
+    pub fn has_battery(&self, blocks: &[Block]) -> bool {
+        match &self.base.payload {
+            Some(Payload::Build(payload)) => blocks[payload.build.block as usize]
+                .cons_power
+                .as_ref()
+                .is_some_and(|power| power.buffered),
+            _ => false,
+        }
     }
     pub fn should_consume(&self) -> bool {
         self.base.payload.is_some()
     }
-    pub fn fraction(&self, world: &World, units: &UnitWorld, detached: Option<&Unit>) -> f32 {
-        let Some(reference) = self.base.payload.as_ref().and_then(build_reference) else { return 0.0; };
-        let building = world.resolve_building_ref_with_detached(units, &reference, &[], detached.as_slice(), &[]);
-        let block = world.resolve_block(&building.block);
-        if let Some(items) = &building.items {
+    pub fn fraction(&self, blocks: &[Block]) -> f32 {
+        let Some(Payload::Build(payload)) = &self.base.payload else {
+            return 0.0;
+        };
+        let block = &blocks[payload.build.block as usize];
+        if let Some(items) = &payload.build.items {
             items.total() as f32 / block.item_capacity as f32
-        } else if let Some(liquids) = &building.liquids {
+        } else if let Some(liquids) = &payload.build.liquids {
             liquids.current_amount() / block.liquid_capacity
-        } else if self.has_battery(world, units, detached) {
-            building.power.as_ref().unwrap().status
-        } else { 0.0 }
+        } else if self.has_battery(blocks) {
+            payload.build.power.as_ref().unwrap().status
+        } else {
+            0.0
+        }
     }
-    pub fn should_export(&self, building: &Building, world: &World, units: &UnitWorld, detached: Option<&Unit>) -> bool {
-        let Some(reference) = self.base.payload.as_ref().and_then(build_reference) else { return false; };
-        let payload = world.resolve_building_ref_with_detached(units, &reference, &[building], detached.as_slice(), &[]);
-        let block = world.resolve_block(&payload.block);
+    pub fn should_export(&self, building: &Building, blocks: &[Block]) -> bool {
+        let Some(Payload::Build(payload)) = &self.base.payload else {
+            return false;
+        };
+        let block = &blocks[payload.build.block as usize];
         self.exporting
             || (block.has_liquids
                 && building.liquids.as_ref().unwrap().current_amount() >= 0.1
-                && payload.liquids.as_ref().unwrap().current_amount() >= block.liquid_capacity - 0.001)
+                && payload.build.liquids.as_ref().unwrap().current_amount()
+                    >= block.liquid_capacity - 0.001)
             || (block.has_items
                 && building.items.as_ref().unwrap().total() > 0
                 && block.separate_item_capacity
                 && (0..building.items.as_ref().unwrap().length()).any(|item| {
-                    payload.items.as_ref().unwrap().get_id(item as ContentId) >= block.item_capacity
-                        && building.items.as_ref().unwrap().get_id(item as ContentId) > 0
+                    payload.build.items.as_ref().unwrap().get(item as ContentId)
+                        >= block.item_capacity
+                        && building.items.as_ref().unwrap().get(item as ContentId) > 0
                 }))
-            || (self.has_battery(world, units, detached)
-                && payload.power.as_ref().unwrap().status >= 0.999999999)
+            || (self.has_battery(blocks)
+                && payload.build.power.as_ref().unwrap().status >= 0.999999999)
     }
-}
-
-pub(super) fn build_reference(payload: &PayloadRef) -> Option<BuildingRef> {
-    match &*payload.borrow() {
-        Payload::Build(payload) => Some(payload.build.clone()),
-        Payload::Unit(_) => None,
-    }
-}
-
-pub(super) fn current_build_reference(
-    world: &World,
-    units: &UnitWorld,
-    receiver: &BuildingRef,
-    detached: Option<&Unit>,
-) -> BuildingRef {
-    build_reference(payload_state(world, units, receiver, detached).payload().unwrap()).unwrap()
-}
-
-fn set_exporting(world: &mut World, units: &mut UnitWorld, receiver: &BuildingRef, detached: Option<&mut Unit>) {
-    with_payload_state(world, units, receiver, detached, |_, state| {
-        let PayloadState::Loader(state) = state else { unreachable!("loader operation uses its original state") };
-        state.exporting = true;
-    });
 }

@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/ui/dialogs/AboutDialog.java
-use crate::graphics::draw::{DrawList, FontKind, align};
+use crate::graphics::draw::{DrawList, FontKind, Primitive, align};
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
     element::{Bounds, WHITE, rgba},
@@ -133,28 +133,9 @@ impl AboutDialog {
             self.shown = false;
         }
     }
-    pub fn input(&mut self, event: UiInput, clicked: &mut bool) -> Vec<UiAction> {
+    pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
         match event {
-            UiInput::TextField(_) => {}
-            UiInput::KeyLeft
-            | UiInput::KeyRight
-            | UiInput::KeyHome
-            | UiInput::KeyEnd
-            | UiInput::KeyDelete
-            | UiInput::SelectAll
-            | UiInput::KeyBindingEvent(_) => {}
-            UiInput::Text(_)
-            | UiInput::KeyBackspace
-            | UiInput::KeyEnter
-            | UiInput::KeyUp
-            | UiInput::KeyDown
-            | UiInput::KeyTab
-            | UiInput::KeyF5
-            | UiInput::PointerRightDown => {}
-            UiInput::KeyShiftEnter
-            | UiInput::PointerRightUp
-            | UiInput::PointerMiddleDown
-            | UiInput::PointerMiddleUp => {}
+            UiInput::Text(_) | UiInput::KeyBackspace => {}
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => self.back(),
             UiInput::Scroll { amount } => {
@@ -177,7 +158,6 @@ impl AboutDialog {
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
                 if pressed == self.hit() {
-                    *clicked |= pressed.is_some();
                     match pressed {
                         Some(usize::MAX) => self.back(),
                         Some(value) if value == usize::MAX - 1 => {
@@ -186,11 +166,7 @@ impl AboutDialog {
                         }
                         Some(index) => {
                             let entry = self.entries().nth(index).unwrap();
-                            return vec![if entry.name == "wiki" {
-                                UiAction::OpenWiki(entry.link.to_owned())
-                            } else {
-                                UiAction::OpenUri(entry.link.to_owned())
-                            }];
+                            return vec![UiAction::OpenUri(entry.link.to_owned())];
                         }
                         None => {}
                     }
@@ -252,13 +228,16 @@ impl AboutDialog {
                 list.color.b *= 0.8;
                 list.rect(pane.x, y, 40.0 * self.scale, 5.0 * self.scale);
                 list.color = WHITE;
-                crate::ui::icon_draw::centered(
-                    list,
-                    icon_code(link.icon).unwrap(),
+                list.text(
+                    icon_code(link.icon).unwrap().to_string(),
                     [
                         pane.x + 40.0 * self.scale + (height - 5.0 * self.scale) / 2.0,
                         y + height / 2.0,
                     ],
+                    self.scale,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Icon,
                 );
                 let text_x = pane.x + height + 43.0 * self.scale;
                 list.color = rgba(0xffd37fff);
@@ -271,14 +250,14 @@ impl AboutDialog {
                     FontKind::Default,
                 );
                 list.color = rgba(0xbfbfbfff);
-                list.text_wrapped(
-                    link.description.clone(),
-                    [text_x, top - 37.0 * self.scale],
-                    pane.width - 100.0 * self.scale - height,
-                    self.scale,
-                    align::LEFT | align::TOP,
-                    FontKind::Default,
-                );
+                list.push(Primitive::TextWrapped {
+                    text: link.description.clone(),
+                    position: [text_x, top - 37.0 * self.scale],
+                    width: pane.width - 100.0 * self.scale - height,
+                    scale: self.scale,
+                    align: align::LEFT | align::TOP,
+                    font: FontKind::Default,
+                });
                 let button = Bounds::new(
                     pane.x + pane.width - height + 5.0 * self.scale,
                     y,
@@ -299,10 +278,13 @@ impl AboutDialog {
                     .unwrap()
                     .draw(list, button, self.scale, 1.0);
                 list.color = WHITE;
-                crate::ui::icon_draw::centered(
-                    list,
-                    icon_code("link").unwrap(),
+                list.text(
+                    icon_code("link").unwrap().to_string(),
                     [button.x + button.width / 2.0, y + height / 2.0],
+                    self.scale,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Icon,
                 );
             }
             list.pop_clip();
@@ -354,10 +336,13 @@ impl AboutDialog {
             .draw(list, bounds, self.scale, 1.0);
         list.color = WHITE;
         if let Some(icon) = icon {
-            crate::ui::icon_draw::centered(
-                list,
-                icon_code(icon).unwrap(),
+            list.text(
+                icon_code(icon).unwrap().to_string(),
                 [bounds.x + 30.0 * self.scale, bounds.y + bounds.height / 2.0],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Icon,
             );
         }
         list.text(
@@ -375,14 +360,14 @@ impl AboutDialog {
     fn draw_credits(&self, list: &mut DrawList, bundle: &Bundle) {
         let pane = self.pane();
         list.color = WHITE;
-        list.text_wrapped(
-            bundle.resolve("@credits.text"),
-            [self.width / 2.0, pane.y + pane.height],
-            pane.width,
-            self.scale,
-            align::CENTER | align::TOP,
-            FontKind::Default,
-        );
+        list.push(Primitive::TextWrapped {
+            text: bundle.resolve("@credits.text").to_owned(),
+            position: [self.width / 2.0, pane.y + pane.height],
+            width: pane.width,
+            scale: self.scale,
+            align: align::CENTER | align::TOP,
+            font: FontKind::Default,
+        });
         if !self.contributors.is_empty() {
             let top = pane.y + pane.height - 95.0 * self.scale;
             list.color = rgba(0xffd37fff);

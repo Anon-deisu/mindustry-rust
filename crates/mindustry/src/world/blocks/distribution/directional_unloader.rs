@@ -1,18 +1,9 @@
 // Source: core/src/mindustry/world/blocks/distribution/DirectionalUnloader.java
-use super::{
-    runtime::LogisticsState,
-    stack_refs, state_refs,
-    transfer_refs,
-};
+use super::{ItemWorld, runtime::LogisticsState};
 use crate::{
-    ContentId,
-    core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, Unit, UnitCombatAccess},
-    world::{
-        Block, Building, BuildingRef,
-        blocks::defense::block_unit_world::{resolve_building, resolve_building_mut},
-        meta::BlockGroup,
-    },
+    ContentId, TilePosition,
+    core::World,
+    world::{Block, meta::BlockGroup},
 };
 use std::io::{self, Read, Write};
 #[derive(Clone, Debug)]
@@ -51,74 +42,36 @@ impl DirectionalUnloader {
 #[derive(Clone, Debug, Default)]
 pub struct DirectionalUnloaderBuild {
     pub unload_timer: f32,
-    pub unload_item: Option<crate::ctype::ContentRef>,
+    pub unload_item: Option<ContentId>,
     pub offset: i32,
 }
 impl DirectionalUnloaderBuild {
-    pub fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
-        if let Some(reference) = &self.unload_item { visit(reference); }
-    }
-
     pub fn update(
         &mut self,
         config: &DirectionalUnloader,
         world: &mut World,
-        combat: &mut CombatWorld,
-        access: &mut UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-        receiver: &BuildingRef,
+        position: TilePosition,
         delta: f32,
-        mut detached_unit: Option<&mut Unit>,
-        mut detached_building: Option<&mut Building>,
-    ) -> io::Result<()> {
-        let build = resolve_building(
-            world,
-            access,
-            receiver,
-            detached_unit.as_deref(),
-            detached_building.as_deref(),
-        );
+    ) {
+        let build = world.build_at(position).unwrap();
         let team = build.team;
         let rotation = build.rotation;
         self.unload_timer += build.edelta(delta);
         if self.unload_timer >= config.speed {
-            let front = super::generic_proximity::side(world, build, rotation);
-            let back = super::generic_proximity::side(world, build, rotation + 2);
+            let front = world.nearby(position, rotation).map(|build| build.tile);
+            let back = world
+                .nearby(position, (rotation + 2) % 4)
+                .map(|build| build.tile);
             if let (Some(front), Some(back)) = (front, back) {
-                let source = resolve_building(
-                    world,
-                    access,
-                    &back,
-                    detached_unit.as_deref(),
-                    detached_building.as_deref(),
-                );
-                let target = resolve_building(
-                    world,
-                    access,
-                    &front,
-                    detached_unit.as_deref(),
-                    detached_building.as_deref(),
-                );
+                let source = world.build_at(back).unwrap();
+                let target = world.build_at(front).unwrap();
                 if source.items.is_some()
                     && source.team == team
                     && target.team == team
-                    && stack_refs::can_unload_ref(
-                        world,
-                        access,
-                        frame,
-                        &back,
-                        detached_unit.as_deref(),
-                        detached_building.as_deref(),
-                    )
+                    && world.can_unload_items(back)
                     && (config.allow_core_unload
                         || !matches!(
-                            state_refs::state(
-                                world,
-                                access,
-                                &back,
-                                detached_unit.as_deref(),
-                                detached_building.as_deref()
-                            ),
+                            world.logistics.states.get(&back),
                             Some(
                                 LogisticsState::Core(_)
                                     | LogisticsState::Storage {
@@ -127,91 +80,46 @@ impl DirectionalUnloaderBuild {
                             )
                         ))
                 {
-                    let selected = if let Some(item) = self.unload_item.clone() {
-                        (source.items.as_ref().unwrap().has(&item)
-                            && transfer_refs::accept_item_ref(
-                                world,
-                                access,
-                                frame,
-                                &front,
-                                receiver,
-                                &item,
-                                detached_unit.as_deref(),
-                                detached_building.as_deref(),
-                            ))
+                    let selected = if let Some(item) = self.unload_item {
+                        (source.items.as_ref().unwrap().has(item)
+                            && ItemWorld::accept_item(world, front, position, item))
                         .then_some(item)
                     } else {
                         (0..world.item_count)
-                            .map(|index| {
-                                world.items.current_ref(((index + self.offset as usize) % world.item_count) as ContentId)
-                            })
-                            .find(|item| {
+                            .map(|i| ((i + self.offset as usize) % world.item_count) as ContentId)
+                            .find(|&item| {
                                 source.items.as_ref().unwrap().has(item)
-                                    && transfer_refs::accept_item_ref(
-                                        world,
-                                        access,
-                                        frame,
-                                        &front,
-                                        receiver,
-                                        item,
-                                        detached_unit.as_deref(),
-                                        detached_building.as_deref(),
-                                    )
+                                    && ItemWorld::accept_item(world, front, position, item)
                             })
                     };
                     if let Some(item) = selected {
-                        // Keep front/back object identities across handleItem's synchronous callbacks.
-                        let update_offset = self.unload_item.is_none();
-                        transfer_refs::handle_item_ref(
-                            world,
-                            combat,
-                            access,
-                            frame,
-                            &front,
-                            receiver,
-                            &item,
-                            detached_unit.as_deref_mut(),
-                            detached_building.as_deref_mut(),
-                        )?;
-                        resolve_building_mut(
-                            world,
-                            access,
-                            &back,
-                            detached_unit.as_deref_mut(),
-                            detached_building.as_deref_mut(),
-                        )
-                        .items
-                        .as_mut()
-                        .unwrap()
-                        .remove(&item, 1);
-                        stack_refs::item_taken_ref(
-                            world,
-                            access,
-                            frame,
-                            &back,
-                            &item,
-                            detached_unit.as_deref_mut(),
-                            detached_building.as_deref_mut(),
-                        );
-                        if update_offset {
-                            self.offset = item.id() as i32 + 1;
+                        ItemWorld::handle_item(world, front, position, item);
+                        world
+                            .build_at_mut(back)
+                            .unwrap()
+                            .items
+                            .as_mut()
+                            .unwrap()
+                            .remove(item, 1);
+                        world.logistics.item_taken_events.push((back, item));
+                        if self.unload_item.is_none() {
+                            self.offset = item as i32 + 1;
                         }
                     }
                 }
             }
             self.unload_timer %= config.speed;
         }
-        Ok(())
     }
     pub fn write(&self, out: &mut impl Write) -> io::Result<()> {
-        out.write_all(&self.unload_item.as_ref().map_or(-1, crate::ctype::ContentRef::id).to_be_bytes())?;
+        out.write_all(&self.unload_item.unwrap_or(-1).to_be_bytes())?;
         out.write_all(&(self.offset as i16).to_be_bytes())
     }
-    pub fn read(&mut self, input: &mut impl Read, map_item: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>) -> io::Result<()> {
+    pub fn read(&mut self, input: &mut impl Read) -> io::Result<()> {
         let mut b = [0; 2];
         input.read_exact(&mut b)?;
         let item = i16::from_be_bytes(b);
-        self.unload_item = if item == -1 { None } else { map_item(item) };
+        self.unload_item = if item == -1 { None } else { Some(item) };
         input.read_exact(&mut b)?;
         self.offset = i16::from_be_bytes(b) as i32;
         Ok(())

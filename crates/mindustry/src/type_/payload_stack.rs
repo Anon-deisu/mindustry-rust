@@ -1,30 +1,43 @@
 // Source: core/src/mindustry/type/PayloadStack.java
-use crate::{ctype::ContentRef, world::blocks::payloads::PayloadContent};
+use crate::{
+    ContentId,
+    ctype::{ContentKey, ContentType},
+};
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct PayloadStack {
-    pub item: PayloadContent,
+    pub item: ContentKey,
     pub amount: i32,
 }
+impl Default for PayloadStack {
+    fn default() -> Self {
+        Self::default_for(crate::content::Blocks::ROUTER)
+    }
+}
 impl PayloadStack {
-    pub fn new(item: PayloadContent, amount: i32) -> Self {
+    pub const fn new(item: ContentKey, amount: i32) -> Self {
         Self { item, amount }
     }
-    pub fn one(item: PayloadContent) -> Self {
+    pub const fn one(item: ContentKey) -> Self {
         Self::new(item, 1)
     }
-    pub fn default_for(router: ContentRef) -> Self {
-        Self::one(PayloadContent::Block(router))
+    pub const fn default_for(router: ContentId) -> Self {
+        Self::one(ContentKey {
+            content_type: ContentType::Block,
+            id: router,
+        })
     }
-    pub fn with(items: &[(PayloadContent, i32)]) -> Vec<Self> {
-        items.iter().map(|(item, amount)| Self::new(item.clone(), *amount)).collect()
+    pub fn with(items: &[(ContentKey, i32)]) -> Vec<Self> {
+        items
+            .iter()
+            .map(|&(item, amount)| Self::new(item, amount))
+            .collect()
     }
-    pub fn list(items: &[(PayloadContent, i32)]) -> Vec<Self> {
+    pub fn list(items: &[(ContentKey, i32)]) -> Vec<Self> {
         Self::with(items)
     }
-    /// Content.compareTo compares the content ordinals, not object identity.
-    /// Sorting does not resolve or replace either retained content object.
+    /// Content.compareTo only compares IDs, including when content types differ.
     pub fn compare_to(&self, other: &Self) -> std::cmp::Ordering {
-        self.item.wire_id().cmp(&other.item.wire_id())
+        self.item.id.cmp(&other.item.id)
     }
 }

@@ -6,46 +6,20 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/PowerTurret.java
 // Source: core/src/mindustry/world/blocks/defense/turrets/LiquidTurret.java
 // Source: core/src/mindustry/world/blocks/defense/turrets/PointDefenseTurret.java
-// Source: core/src/mindustry/world/blocks/defense/turrets/TractorBeamTurret.java
 use super::{
     patch_blocks::BlockPatch,
     patch_fields::{Field, PatchObject},
 };
 use crate::{
     ctype::ContentType,
-    world::blocks::defense::turrets::TractorBeamTurret,
     world::{
         Block,
         blocks::defense::turrets::{
-            BaseTurret, ContinuousLiquidTurret, ContinuousTurret, ItemTurret, LaserTurret,
-            LiquidTurret, PayloadAmmoTurret, PointDefenseTurret, PowerTurret, ReloadTurret, Turret,
-            TurretDefinition,
+            BaseTurret, ItemTurret, LiquidTurret, PointDefenseTurret, PowerTurret, ReloadTurret,
+            Turret, TurretDefinition,
         },
     },
 };
-impl BlockPatch for TractorBeamTurret {
-    fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
-        Ok(match name {
-            "timerTarget" => Field::I32(&mut self.timer_target),
-            "retargetTime" => Field::F32(&mut self.retarget_time),
-            "shootCone" => Field::F32(&mut self.shoot_cone),
-            "shootLength" => Field::F32(&mut self.shoot_length),
-            "laserWidth" => Field::F32(&mut self.laser_width),
-            "force" => Field::F32(&mut self.force),
-            "scaledForce" => Field::F32(&mut self.scaled_force),
-            "damage" => Field::F32(&mut self.damage),
-            "targetAir" => Field::Bool(&mut self.target_air),
-            "targetGround" => Field::Bool(&mut self.target_ground),
-            "laserColor" => Field::Color(&mut self.laser_color),
-            "status" => Field::OptionalContentRef(&mut self.status, ContentType::Status),
-            "statusDuration" => Field::F32(&mut self.status_duration),
-            "statusChance" => Field::F32(&mut self.status_chance),
-            "shootSound" => Field::SoundName(&mut self.shoot_sound),
-            "shootSoundVolume" => Field::F32(&mut self.shoot_sound_volume),
-            _ => return self.base.block_field(base, name),
-        })
-    }
-}
 
 impl BlockPatch for BaseTurret {
     fn block_field<'a>(
@@ -62,7 +36,9 @@ impl BlockPatch for BaseTurret {
             "activationTime" => Field::F32(&mut self.activation_time),
             "coolEffect" => Field::EffectName(&mut self.cool_effect),
             "coolantMultiplier" => Field::F32(&mut self.coolant_multiplier),
-            "coolant" => Field::TurretCoolant(&mut self.coolant),
+            "coolant" => {
+                return Err("ConsumeLiquidBase object patch provider is not implemented".into());
+            }
             _ => return canonical.field(name),
         })
     }
@@ -86,7 +62,7 @@ impl BlockPatch for Turret {
         name: &str,
     ) -> Result<Field<'a>, String> {
         Ok(match name {
-            "shoot" => Field::Pattern(&mut self.shoot),
+            "shoot" => Field::Object(&mut self.shoot),
             "targetInterval" => Field::F32(&mut self.target_interval),
             "newTargetInterval" => Field::F32(&mut self.new_target_interval),
             "maxAmmo" => Field::I32(&mut self.max_ammo),
@@ -158,10 +134,7 @@ impl BlockPatch for ItemTurret {
         name: &str,
     ) -> Result<Field<'a>, String> {
         if name == "ammoTypes" {
-            return Ok(Field::ResourceBulletMap(
-                &mut self.ammo_types,
-                ContentType::Item,
-            ));
+            return Err("OrderedMap<Item,BulletType> patch provider is not implemented".into());
         }
         self.turret.block_field(canonical, name)
     }
@@ -186,10 +159,9 @@ impl BlockPatch for LiquidTurret {
     ) -> Result<Field<'a>, String> {
         match name {
             "extinguish" => Ok(Field::Bool(&mut self.extinguish)),
-            "ammoTypes" => Ok(Field::ResourceBulletMap(
-                &mut self.ammo_types,
-                ContentType::Liquid,
-            )),
+            "ammoTypes" => {
+                Err("ObjectMap<Liquid,BulletType> patch provider is not implemented".into())
+            }
             _ => self.turret.block_field(canonical, name),
         }
     }
@@ -201,7 +173,6 @@ impl BlockPatch for PointDefenseTurret {
         name: &str,
     ) -> Result<Field<'a>, String> {
         Ok(match name {
-            "timerTarget" => Field::I32(&mut self.timer_target),
             "retargetTime" => Field::F32(&mut self.retarget_time),
             "color" => Field::Color(&mut self.color),
             "beamEffect" => Field::EffectName(&mut self.beam_effect),
@@ -215,61 +186,6 @@ impl BlockPatch for PointDefenseTurret {
         })
     }
 }
-impl BlockPatch for ContinuousTurret {
-    fn block_field<'a>(
-        &'a mut self,
-        canonical: &'a mut Block,
-        name: &str,
-    ) -> Result<Field<'a>, String> {
-        Ok(match name {
-            "shootType" => Field::Content(&mut self.shoot_type, ContentType::Bullet),
-            "aimChangeSpeed" => Field::F32(&mut self.aim_change_speed),
-            "scaleDamageEfficiency" => Field::Bool(&mut self.scale_damage_efficiency),
-            _ => return self.turret.block_field(canonical, name),
-        })
-    }
-}
-impl BlockPatch for ContinuousLiquidTurret {
-    fn block_field<'a>(
-        &'a mut self,
-        canonical: &'a mut Block,
-        name: &str,
-    ) -> Result<Field<'a>, String> {
-        Ok(match name {
-            "ammoTypes" => Field::ResourceBulletMap(
-                &mut self.ammo_types,
-                ContentType::Liquid,
-            ),
-            "liquidConsumed" => Field::F32(&mut self.liquid_consumed),
-            _ => return self.continuous.block_field(canonical, name),
-        })
-    }
-}
-impl BlockPatch for LaserTurret {
-    fn block_field<'a>(
-        &'a mut self,
-        canonical: &'a mut Block,
-        name: &str,
-    ) -> Result<Field<'a>, String> {
-        Ok(match name {
-            "firingMoveFract" => Field::F32(&mut self.firing_move_fract),
-            "shootDuration" => Field::F32(&mut self.shoot_duration),
-            _ => return self.power.block_field(canonical, name),
-        })
-    }
-}
-impl BlockPatch for PayloadAmmoTurret {
-    fn block_field<'a>(
-        &'a mut self,
-        canonical: &'a mut Block,
-        name: &str,
-    ) -> Result<Field<'a>, String> {
-        if name == "ammoTypes" {
-            return Ok(Field::UnlockableBulletMap(&mut self.ammo_types));
-        }
-        self.turret.block_field(canonical, name)
-    }
-}
 impl BlockPatch for TurretDefinition {
     fn block_field<'a>(
         &'a mut self,
@@ -281,10 +197,6 @@ impl BlockPatch for TurretDefinition {
             Self::Item(value) => value.block_field(canonical, name),
             Self::Power(value) => value.block_field(canonical, name),
             Self::Liquid(value) => value.block_field(canonical, name),
-            Self::Continuous(value) => value.block_field(canonical, name),
-            Self::ContinuousLiquid(value) => value.block_field(canonical, name),
-            Self::Laser(value) => value.block_field(canonical, name),
-            Self::PayloadAmmo(value) => value.block_field(canonical, name),
         }
     }
 }

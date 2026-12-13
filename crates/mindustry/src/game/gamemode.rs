@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/game/Gamemode.java
-use super::{Rules, RulesRef};
+use super::Rules;
 
 /// Preset rule sets, in the same order as the Java enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -35,23 +35,6 @@ impl Gamemode {
     }
 
     pub fn apply(self, rules: &mut Rules) -> &mut Rules {
-        self.apply_fields(rules, |rules| {
-            rules.teams.get_mut(rules.wave_team).infinite_resources = true;
-        });
-        rules
-    }
-
-    /// Map.applyRules creates a fresh Rules, but Team.rules() resolves through
-    /// the current GameState before the map's waveTeam override is read.
-    pub(crate) fn map_preset(self, current: &RulesRef) -> Rules {
-        let mut rules = Rules::default();
-        self.apply_fields(&mut rules, |rules| {
-            current.borrow_mut().teams.get_mut(rules.wave_team).infinite_resources = true;
-        });
-        rules
-    }
-
-    fn apply_fields(self, rules: &mut Rules, attack_team: impl FnOnce(&mut Rules)) {
         match self {
             Self::Survival => {
                 rules.wave_timer = true;
@@ -67,7 +50,7 @@ impl Gamemode {
                 rules.attack_mode = true;
                 rules.wave_timer = true;
                 rules.wave_spacing = 2.0 * 60.0 * 60.0;
-                attack_team(rules);
+                rules.teams.get_mut(rules.wave_team).infinite_resources = true;
             }
             Self::Pvp => {
                 rules.pvp = true;
@@ -85,6 +68,7 @@ impl Gamemode {
                 rules.wave_timer = false;
             }
         }
+        rules
     }
 
     /// Inputs are the map's spawn count and distinct team count.

@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/world/blocks/power/ConsumeGenerator.java
 // Source: core/src/mindustry/world/blocks/power/SolarGenerator.java
+// Source: core/src/mindustry/world/blocks/power/ThermalGenerator.java
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 use super::PowerEvent;
 use crate::world::blocks::distribution::runtime::{
@@ -7,7 +8,7 @@ use crate::world::blocks::distribution::runtime::{
 };
 use crate::{
     arc::math::Mathf,
-    core::{World, runtime_context::UnitFrameContext},
+    core::World,
     world::{
         Building,
         consumers::{ConsumerContext, ConsumptionState},
@@ -19,128 +20,137 @@ impl LogisticsRuntime {
     /// changing world.build(emptyTile). Other logistics families return false.
     pub fn update_power_payload(
         world: &mut World,
-        frame: &mut UnitFrameContext<'_, '_>,
         build: &mut Building,
         state: &mut LogisticsState,
         delta: f32,
     ) -> bool {
-        let definition = world.logistics.definitions[&build.block.object_id()].clone();
+        let config = world.logistics.definitions[&build.block].clone();
         if !matches!(
-            &*definition.borrow(),
+            config,
             LogisticsBlock::SolarGenerator(_)
+                | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)
                 | LogisticsBlock::PowerNode(_)
-                | LogisticsBlock::LongPowerNode(_)
-                | LogisticsBlock::PowerDiode(_)
-                | LogisticsBlock::PowerSource(_)
-                | LogisticsBlock::PowerVoid(_)
                 | LogisticsBlock::Battery(_)
         ) {
             return false;
         }
-        let block = world.resolve_block(&build.block);
+        let block = &world.blocks[build.block as usize];
         build.update_time_scale(delta);
         let mut consumption = ConsumptionState::base(build);
-        consumption.cheating = frame.state.rules.borrow().teams.get(build.team).cheat;
-        let content = ConsumerContext {
-            items: &world.items,
-            liquids: &world.liquids,
-        };
+        consumption.cheating = world.logistics.cheating_teams.contains(&build.team);
         if let LogisticsState::ConsumeGenerator(generator) = state {
             consumption.trigger_valid = generator.generator.generate_time > 0.0;
-            build.update_consumption_with_multiplier(block, delta, consumption, content, |building| {
-                let config = definition.borrow();
-                let LogisticsBlock::ConsumeGenerator(config) = &*config else {
-                    unreachable!("generator state has its original generator definition")
-                };
-                if let Some(filter) = config.filter_item.as_ref().or(config.filter_liquid.as_ref()) {
-                    let multiplier = filter.efficiency_multiplier(building, content);
+            if build.enabled || consumption.cheating || !block.has_consumers {
+                let filter = block
+                    .consumers
+                    .iter()
+                    .find(|c| c.is_item_filter())
+                    .or_else(|| block.consumers.iter().find(|c| c.is_liquid_filter()));
+                if let Some(filter) = filter {
+                    let multiplier = filter.efficiency_multiplier(
+                        build,
+                        ConsumerContext {
+                            items: &world.items,
+                            liquids: &world.liquids,
+                        },
+                    );
                     if multiplier > 0.0 {
                         generator.efficiency_multiplier = multiplier;
                     }
                 }
-            });
-        } else {
-            build.update_consumption(block, delta, consumption, content);
+            }
         }
+        build.update_consumption(
+            block,
+            delta,
+            consumption,
+            ConsumerContext {
+                items: &world.items,
+                liquids: &world.liquids,
+            },
+        );
         if !build.enabled && block.no_update_disabled {
             return true;
         }
-        match state {
-            LogisticsState::SolarGenerator(state) => {
-                let config = definition.borrow();
-                let LogisticsBlock::SolarGenerator(config) = &*config else {
-                    unreachable!("carried power block configuration matches its typed state")
-                };
-                config.update_in_frame(state, build.enabled, frame.state)
+        match (config, state) {
+            (LogisticsBlock::SolarGenerator(config), LogisticsState::SolarGenerator(state)) => {
+                config.update(state, build.enabled, &world.logistics.power_environment)
             }
-            LogisticsState::ConsumeGenerator(state) => {
-                let valid = build.efficiency > 0.0;
-                let generate_effect = {
-                    let config = definition.borrow();
-                    let LogisticsBlock::ConsumeGenerator(config) = &*config else {
-                        unreachable!("carried power block configuration matches its typed state")
-                    };
-                    state.warmup = Mathf::lerp_delta(
-                        state.warmup, if valid { 1.0 } else { 0.0 }, config.warmup_speed, delta,
-                    );
-                    state.generator.production_efficiency =
-                        build.efficiency * state.efficiency_multiplier;
-                    state.total_time += state.warmup * delta;
-                    (valid && Mathf::chance_delta(&mut world.rng, config.effect_chance as f64, delta))
-                        .then(|| (config.generate_effect.clone(), config.generate_effect_range))
-                };
-                if let Some((name, range)) = generate_effect {
-                    effect(world, frame, build, &name, range);
+            (LogisticsBlock::ThermalGenerator(config), LogisticsState::ThermalGenerator(state)) => {
+                state.generator.production_efficiency = state.sum
+                    + world
+                        .logistics
+                        .power_environment
+                        .attributes
+                        .get(config.attribute);
+                if state.generator.production_efficiency > 0.1
+                    && Mathf::chance_delta(&mut world.rng, config.effect_chance as f64, delta)
+                {
+                    effect(world, build, &config.generate_effect, 3.0);
                 }
-                let consume_effect = {
-                    let config = definition.borrow();
-                    let LogisticsBlock::ConsumeGenerator(config) = &*config else {
-                        unreachable!("carried power block configuration matches its typed state")
-                    };
-                    let block = world.resolve_block(&build.block);
-                    if valid && !config.item_duration_multipliers.borrow().is_empty() {
-                        if let Some(filter) = &config.filter_item {
-                            if let Some(item) = filter.consumed_item(build, &world.items) {
-                                state.item_duration_multiplier = config
-                                    .item_duration_multipliers
-                                    .borrow()
-                                    .get(&item)
-                                    .copied()
-                                    .unwrap_or(1.0);
-                            }
+                if let Some(output) = config.output_liquid {
+                    let capacity = world.block(build.block).liquid_capacity;
+                    let added = (state.generator.production_efficiency
+                        * build.delta(delta)
+                        * output.amount)
+                        .min(capacity - build.liquids.as_ref().unwrap().get(output.liquid));
+                    build.liquids.as_mut().unwrap().add(output.liquid, added);
+                }
+            }
+            (LogisticsBlock::ConsumeGenerator(config), LogisticsState::ConsumeGenerator(state)) => {
+                let valid = build.efficiency > 0.0;
+                state.warmup += (if valid { 1.0 } else { 0.0 } - state.warmup)
+                    * (config.warmup_speed * delta).clamp(0.0, 1.0);
+                state.generator.production_efficiency =
+                    build.efficiency * state.efficiency_multiplier;
+                state.total_time += state.warmup * delta;
+                if valid && Mathf::chance_delta(&mut world.rng, config.effect_chance as f64, delta)
+                {
+                    effect(
+                        world,
+                        build,
+                        &config.generate_effect,
+                        config.generate_effect_range,
+                    );
+                }
+                let block = &world.blocks[build.block as usize];
+                if valid && !config.item_duration_multipliers.is_empty() {
+                    if let Some(filter) = block.consumers.iter().find(|c| c.is_item_filter()) {
+                        if let Some(item) = filter.consumed_item(build, &world.items) {
+                            state.item_duration_multiplier = config
+                                .item_duration_multipliers
+                                .get(&item)
+                                .copied()
+                                .unwrap_or(1.0);
                         }
                     }
-                    if block.has_items && valid && state.generator.generate_time <= 0.0 {
-                        build.consume(
-                            block,
-                            ConsumerContext {
-                                items: &world.items,
-                                liquids: &world.liquids,
-                            },
-                        );
-                        Some((config.consume_effect.clone(), config.generate_effect_range))
-                    } else {
-                        None
-                    }
-                };
-                if let Some((name, range)) = consume_effect {
-                    effect(world, frame, build, &name, range);
+                }
+                if block.has_items && valid && state.generator.generate_time <= 0.0 {
+                    build.consume(
+                        block,
+                        ConsumerContext {
+                            items: &world.items,
+                            liquids: &world.liquids,
+                        },
+                    );
+                    effect(
+                        world,
+                        build,
+                        &config.consume_effect,
+                        config.generate_effect_range,
+                    );
                     state.generator.generate_time = 1.0;
                 }
-                let config = definition.borrow();
-                let LogisticsBlock::ConsumeGenerator(config) = &*config else {
-                    unreachable!("carried power block configuration matches its typed state")
-                };
-                if let Some(output) = &config.output_liquid {
-                    let capacity = world.resolve_block(&build.block).liquid_capacity;
-                    let added = Mathf::min(
-                        state.generator.production_efficiency * build.delta(delta) * output.amount,
-                        capacity - build.liquids.as_ref().unwrap().get(&output.liquid),
-                    );
-                    build.liquids.as_mut().unwrap().add(&output.liquid, added);
+                if let Some(output) = config.output_liquid {
+                    let capacity = world.block(build.block).liquid_capacity;
+                    let added = (state.generator.production_efficiency
+                        * build.delta(delta)
+                        * output.amount)
+                        .min(capacity - build.liquids.as_ref().unwrap().get(output.liquid));
+                    build.liquids.as_mut().unwrap().add(output.liquid, added);
                     if config.explode_on_full
-                        && build.liquids.as_ref().unwrap().get(&output.liquid) >= capacity - 0.01
+                        && build.liquids.as_ref().unwrap().get(output.liquid) >= capacity - 0.01
                     {
                         build.dead = true;
                         world
@@ -154,24 +164,22 @@ impl LogisticsRuntime {
                 state.generator.generate_time -=
                     build.delta(delta) / (config.item_duration * state.item_duration_multiplier);
             }
-            LogisticsState::LongPowerNode(state) => {
-                state.update(build, delta);
-            }
-            LogisticsState::PowerDiode => super::PowerDiode::update_payload(world, build),
-            LogisticsState::PowerNode | LogisticsState::PowerVoid | LogisticsState::Battery => {}
+            (LogisticsBlock::PowerNode(_), LogisticsState::PowerNode)
+            | (LogisticsBlock::Battery(_), LogisticsState::Battery) => {}
             _ => unreachable!("carried power block configuration matches its typed state"),
         }
         true
     }
 }
-fn effect(
-    world: &mut World,
-    frame: &mut UnitFrameContext<'_, '_>,
-    build: &Building,
-    name: &str,
-    range: f32,
-) {
+fn effect(world: &mut World, build: &Building, name: &str, range: f32) {
     let x = build.x + world.rng.range(range);
     let y = build.y + world.rng.range(range);
-    frame.emit_plain_effect(&world.timers, name, x, y, 0.0, crate::arc::graphics::Color::WHITE);
+    if name != "none" {
+        world.logistics.power_events.push(PowerEvent::Effect {
+            position: build.tile,
+            name: name.into(),
+            x,
+            y,
+        });
+    }
 }
