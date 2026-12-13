@@ -177,20 +177,25 @@ impl DatabaseContext<'_> {
         }
     }
 
-    pub fn active_planet(&self) -> Option<ContentKey> {
-        if self.logic.state.is_campaign() {
-            Some(ContentKey {
-                content_type: ContentType::Planet,
-                id: self.logic.state.get_planet(),
-            })
-        } else if self.logic.state.is_game() {
-            Some(ContentKey {
-                content_type: ContentType::Planet,
-                id: self.logic.state.rules.borrow().planet,
-            })
-        } else {
-            None
+    pub fn active_tab(&self, tabs: &[ContentValue]) -> Option<ContentValue> {
+        let state = &self.logic.state;
+        let planet = |id| ContentValue::Other(ContentKey {
+            content_type: ContentType::Planet,
+            id,
+        });
+        if state.is_campaign() {
+            let sector_tab = planet(state.get_planet());
+            if tabs.contains(&sector_tab) {
+                return Some(sector_tab);
+            }
         }
+        if state.is_game() {
+            let rules_tab = planet(state.rules.borrow().planet);
+            if tabs.contains(&rules_tab) {
+                return Some(rules_tab);
+            }
+        }
+        None
     }
 
     pub fn is_game(&self) -> bool {

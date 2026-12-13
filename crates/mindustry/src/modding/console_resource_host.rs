@@ -1,6 +1,7 @@
 // Sources: type/Item.java, type/Liquid.java, ctype/UnlockableContent.java,
 // ctype/Content.java, Arc Color.java and TextureRegion.java.
 use super::{
+    console_content_host::{unlockable_fields, unlockable_methods},
     console_host::{CanonicalRuntime, HostObject, error, missing, object},
     script_host::{HostError, HostValue},
 };
@@ -12,30 +13,18 @@ use crate::{
     world::meta::Attribute,
 };
 
-pub(super) const ITEM_FIELDS: &[&str] = &[
-    "id", "name", "localizedName", "description", "details", "alwaysUnlocked", "techNode",
-    "credit", "inlineDescription", "hideDetails", "hideDatabase", "generateIcons", "selectionSize",
-    "uiIcon", "fullIcon", "fullOverride", "allDatabaseTabs", "databaseCategory", "databaseTag",
+pub(super) const ITEM_FIELDS: &[&str] = unlockable_fields!(
     "hidden", "color", "explosiveness", "flammability", "radioactivity", "charge", "hardness",
     "cost", "healthScaling", "lowPriority", "frames", "transitionFrames", "frameTime", "buildable",
-];
-pub(super) const LIQUID_FIELDS: &[&str] = &[
-    "id", "name", "localizedName", "description", "details", "alwaysUnlocked", "techNode",
-    "credit", "inlineDescription", "hideDetails", "hideDatabase", "generateIcons", "selectionSize",
-    "uiIcon", "fullIcon", "fullOverride", "allDatabaseTabs", "databaseCategory", "databaseTag",
+);
+pub(super) const LIQUID_FIELDS: &[&str] = unlockable_fields!(
     "hidden", "color", "gas", "gasColor", "lightColor", "flammability", "temperature",
     "heatCapacity", "viscosity", "explosiveness", "blockReactive", "coolant", "moveThroughBlocks",
     "incinerable", "effect", "particleSpacing", "boilPoint", "capPuddles",
-];
-pub(super) const ITEM_METHODS: &[&str] = &[
-    "getContentType", "unlocked", "unlockedNow", "locked", "isHidden", "isOnPlanet",
-    "displayDescription", "getLogicId", "hasErrored", "isVanilla", "isModded", "isPatchContent",
-];
-pub(super) const LIQUID_METHODS: &[&str] = &[
-    "getContentType", "unlocked", "unlockedNow", "locked", "isHidden", "isOnPlanet",
-    "displayDescription", "getLogicId", "hasErrored", "isVanilla", "isModded", "isPatchContent",
+);
+pub(super) const LIQUID_METHODS: &[&str] = unlockable_methods!(
     "willBoil", "canExtinguish", "getAnimationFrame", "barColor",
-];
+);
 
 fn num(value: impl Into<f64>) -> HostValue { HostValue::Number(value.into()) }
 fn text(value: &Option<String>) -> HostValue {
@@ -243,7 +232,9 @@ impl CanonicalRuntime<'_> {
                         _ => return Err(missing(&HostObject::Content(value.clone()), name)),
                     }
                 }
-                _ => unreachable!(),
+                ContentValue::Other(key) if key.content_type == ContentType::Planet =>
+                    return self.planet_field(&HostObject::Content(value.clone()), *key, name),
+                _ => return Err(missing(&HostObject::Content(value.clone()), name)),
             },
         })
     }
@@ -277,6 +268,8 @@ impl CanonicalRuntime<'_> {
             ("isVanilla", [], _) => Bool(content.is_vanilla()),
             ("isModded", [], _) => Bool(content.is_modded()),
             ("isPatchContent", [], _) => Bool(content.is_patch_content()),
+            (_, _, ContentValue::Other(key)) if key.content_type == ContentType::Planet =>
+                return self.planet_call(*key, name, args),
             (_, _, ContentValue::Block(r)) => return self.block_call(r, name, args),
             (_, [], ContentValue::Liquid(r)) => {
                 let liquid = self.logic.world.liquids.resolve(r);

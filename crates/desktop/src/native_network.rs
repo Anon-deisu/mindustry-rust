@@ -140,6 +140,7 @@ pub struct NativeNetworkState {
     loading: NetworkLoading,
     connect_task: Option<(Instant, ConnectAttempt)>,
     host_task: Option<Instant>,
+    close_server_task: Option<Instant>,
     restart_tasks: mindustry::arc::util::time::DelayQueue<TeamId>,
     fps_start: Instant,
     frames_since_fps: i32,
@@ -151,6 +152,7 @@ impl Default for NativeNetworkState {
             loading: NetworkLoading::default(),
             connect_task: None,
             host_task: None,
+            close_server_task: None,
             restart_tasks: Default::default(),
             fps_start: Instant::now(),
             frames_since_fps: 0,
@@ -1055,6 +1057,10 @@ impl super::Application {
         self.ui.paused_dialog.network_active = self.net.active();
         self.ui.paused_dialog.network_client = self.net.client();
         self.ui.paused_dialog.network_server = self.net.server();
+        // A disconnect can reset the world after this frame's UI sync.
+        if !self.ui.menu.platform.mobile && self.ui.paused_dialog.shown {
+            self.ui.paused_dialog.sync(&self.logic.state);
+        }
         self.ui.hud.network_active = self.net.active();
         self.ui.hud.network_server = self.net.server();
         self.ui.hud.player_admin = self.logic.players.player(self.local_player_id).admin;
@@ -1240,6 +1246,19 @@ impl super::Application {
         }
         if self.network_state.host_task.take_if(|due| *due <= now).is_some() {
             self.start_native_host();
+        }
+        // NetServer.update closes a desktop host on return to the main menu.
+        if self.network_state.close_server_task.take_if(|due| *due <= now).is_some() {
+            let result = self.net.close_server();
+            self.ui.loading.hide();
+            result?;
+        } else if !self.ui.menu.platform.mobile
+            && self.network_state.close_server_task.is_none()
+            && self.net.server()
+            && self.logic.state.is_menu()
+        {
+            self.ui.loading.show("@server.closing");
+            self.network_state.close_server_task = Some(now + run_task_delay(5.0));
         }
         let restarts = self.network_state.restart_tasks.clone();
         restarts.begin_update(mindustry::arc::math::Mathf::clamp_range(

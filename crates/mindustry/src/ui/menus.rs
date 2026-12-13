@@ -17,9 +17,15 @@ use crate::{
 };
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PingTarget {
+    Minimap([f32; 2]),
+    WorldCursor,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuCommand {
-    MinimapPing { position: [f32; 2], text: String },
+    Ping { target: PingTarget, text: String },
     MenuChoose {
         menu_id: i32,
         option: i32,
@@ -132,12 +138,12 @@ impl MenuListeners {
 }
 
 #[derive(Clone, Copy)]
-enum TextInputTarget { Remote(i32), Minimap([f32; 2]) }
+enum TextInputTarget { Remote(i32), Ping(PingTarget) }
 impl TextInputTarget {
     fn result(self, text: Option<String>) -> Vec<MenuCommand> {
         match self {
             Self::Remote(text_input_id) => vec![MenuCommand::TextInputResult { text_input_id, text }],
-            Self::Minimap(position) => text.into_iter().map(|text| MenuCommand::MinimapPing { position, text }).collect(),
+            Self::Ping(target) => text.into_iter().map(|text| MenuCommand::Ping { target, text }).collect(),
         }
     }
 }
@@ -267,8 +273,8 @@ impl Menus {
             text_input_id, title, message, max_length, default, numeric, allow_empty,
         );
     }
-    pub fn minimap_ping_text(&mut self, position: [f32; 2], message: String) {
-        self.0.borrow_mut().minimap_ping_text(position, message);
+    pub fn ping_text(&mut self, target: PingTarget, message: String) {
+        self.0.borrow_mut().ping_text(target, message);
     }
     pub fn open_uri(&mut self, uri: Option<String>, bundle: &Bundle) {
         self.0.borrow_mut().open_uri(uri, bundle);
@@ -529,8 +535,8 @@ impl MenusState {
             selected: false,
         });
     }
-    pub fn minimap_ping_text(&mut self, position: [f32; 2], message: String) {
-        self.push(RemoteDialogKind::TextInput { target: TextInputTarget::Minimap(position),
+    pub fn ping_text(&mut self, target: PingTarget, message: String) {
+        self.push(RemoteDialogKind::TextInput { target: TextInputTarget::Ping(target),
             title: String::new(), message, text: String::new(), max_length: 40,
             numeric: false, allow_empty: false, cursor: 0, selected: false });
     }

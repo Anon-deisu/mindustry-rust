@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     ContentId,
-    content::runtime_context::unlockable_content_value_slices,
+    content::runtime_context::{RuntimeUnitRequirements, unlockable_content_value_slices},
     ctype::{ContentKey, ContentRef, ContentType, ContentValue, UnlockableContent},
     type_::{Category, ItemStackRef, ItemStackArrayRef},
     world::{Block, meta::{BlockGroup, BuildVisibility, VisibilityContext}},
@@ -173,17 +173,51 @@ impl BlockMeta {
     }
 }
 
+// Boa installs descriptors once per receiver, including the inherited Java API.
+macro_rules! unlockable_fields {
+    ($($extra:literal),* $(,)?) => {
+        &[
+            "id", "name", "localizedName", "description", "details", "alwaysUnlocked", "techNode", "techNodes",
+            "credit", "inlineDescription", "hideDetails", "hideDatabase", "generateIcons", "selectionSize",
+            "uiIcon", "fullIcon", "fullOverride", "allDatabaseTabs", "databaseCategory", "databaseTag",
+            "shownPlanets", "databaseTabs",
+            $($extra,)*
+        ]
+    };
+}
+macro_rules! unlockable_methods {
+    ($($extra:literal),* $(,)?) => {
+        &[
+            "getContentType", "unlocked", "unlockedNow", "unlockedHost", "unlockedNowHost", "locked",
+            "isHidden", "isOnPlanet", "displayDescription", "getLogicId", "hasErrored", "isVanilla",
+            "isModded", "isPatchContent", "researchRequirements", "logicVisible", "showUnlock", "isBanned",
+            $($extra,)*
+        ]
+    };
+}
+pub(super) use {unlockable_fields, unlockable_methods};
+
+pub(super) const UNLOCKABLE_FIELDS: &[&str] = unlockable_fields!();
+pub(super) const UNLOCKABLE_METHODS: &[&str] = unlockable_methods!();
+pub(super) const UNIT_FIELDS: &[&str] = unlockable_fields!(
+    "hidden", "health", "speed", "hitSize", "targetPriority", "itemCapacity", "buildSpeed", "buildRange",
+    "researchCostMultiplier",
+);
+pub(super) const UNIT_METHODS: &[&str] = unlockable_methods!(
+    "getRequirements", "getFirstRequirements", "getTotalRequirements", "getBuildTime",
+);
+pub(super) const WEATHER_FIELDS: &[&str] = unlockable_fields!("hidden");
+pub(super) const STATUS_FIELDS: &[&str] = unlockable_fields!("show");
+pub(super) const PRESET_FIELDS: &[&str] = unlockable_fields!("requireUnlock", "showHidden");
+
 // Each entry supplies both the discoverable Java field and its live Rust getter.
 macro_rules! block_properties {
     ($($name:literal => $kind:ident($field:ident),)+) => {
-        pub(super) const BLOCK_FIELDS: &[&str] = &[
-            "id", "name", "localizedName", "description", "details", "alwaysUnlocked", "techNode",
-            "credit", "inlineDescription", "hideDetails", "hideDatabase", "generateIcons", "selectionSize",
-            "uiIcon", "fullIcon", "fullOverride", "allDatabaseTabs", "databaseCategory", "databaseTag",
+        pub(super) const BLOCK_FIELDS: &[&str] = unlockable_fields!(
             "configureSound", "itemDrop", "forceTeam", "requirements", "researchCost",
             "category", "group", "buildVisibility", "mapColor", "outlineColor", "lightColor",
             $($name,)+
-        ];
+        );
 
         fn block_property(block: &Block, name: &str) -> Option<HostValue> {
             match name {
@@ -350,17 +384,17 @@ block_properties! {
     "dumpTime" => Number(dump_time),
 }
 
-pub(super) const BLOCK_METHODS: &[&str] = &[
-    "getContentType", "unlocked", "unlockedNow", "locked", "isHidden", "isOnPlanet",
-    "displayDescription", "getLogicId", "hasErrored", "isVanilla", "isModded", "isPatchContent",
-    "researchRequirements", "synthetic", "hasBuilding", "isAccessible", "isMultiblock",
-    "isFloor", "isOverlay", "isAir", "isStatic", "canBeBuilt", "logicVisible", "isBanned",
+pub(super) const BLOCK_METHODS: &[&str] = unlockable_methods!(
+    "synthetic", "hasBuilding", "isAccessible", "isMultiblock",
+    "isFloor", "isOverlay", "isAir", "isStatic", "canBeBuilt",
     "isVisible", "isPlaceable", "supportsEnv", "environmentBuildable", "canReplace",
     "outputsItems", "consumesItem", "consumesLiquid",
-];
+);
 
 fn block_requirements(array: &ItemStackArrayRef) -> HostValue {
-    if array.is_null() { HostValue::Null } else { object(HostObject::BlockRequirements(array.clone())) }
+    if array.is_null() { return HostValue::Null; }
+    if array.ptr_eq(&ItemStackArrayRef::empty()) { return array_value(array.clone()); }
+    object(HostObject::BlockRequirements(array.clone()))
 }
 
 impl CanonicalRuntime<'_> {
@@ -404,7 +438,6 @@ impl CanonicalRuntime<'_> {
         let block = world.resolve_block(reference);
         let state = &self.logic.state;
         Ok(HostValue::Bool(match (name, args) {
-            ("researchRequirements", []) => return Ok(block_requirements(&block.research_requirements())),
             ("synthetic", []) => block.synthetic(),
             ("hasBuilding", []) => block.has_building(),
             ("isAccessible", []) => block.is_accessible(),
@@ -414,8 +447,6 @@ impl CanonicalRuntime<'_> {
             ("isAir", []) => block.is_air(),
             ("isStatic", []) => block.is_static(),
             ("canBeBuilt", []) => block.can_be_built(),
-            ("logicVisible", []) => block.logic_visible(),
-            ("isBanned", []) => block.is_banned(&state.rules.borrow()),
             ("isPlaceable" | "isVisible", []) => {
                 let (context, unlocked) = self.block_visibility();
                 let rules = state.rules.borrow();
@@ -499,21 +530,20 @@ fn sequence_index(length: usize, value: &HostValue) -> Result<usize, HostError> 
     if index < 0 || index as usize >= length { return Err(error(format!("IndexOutOfBoundsException: {index}"))); }
     Ok(index as usize)
 }
-pub(super) const PLANET_FIELDS: &[&str] = &[
-    "id", "name", "localizedName", "description", "details", "alwaysUnlocked", "techNode",
+pub(super) const PLANET_FIELDS: &[&str] = unlockable_fields!(
     "parent", "solarSystem", "statParent", "children", "launchCandidates", "position", "sectors",
-    "startSector", "sectorSeed", "sectorApproxRadius", "accessible", "visible", "hideDatabase",
+    "startSector", "sectorSeed", "sectorApproxRadius", "accessible", "visible",
     "icon", "defaultCore", "defaultEnv", "techTree", "radius", "camRadius", "minZoom", "maxZoom",
     "orbitSpacing", "orbitRadius", "totalRadius", "orbitTime", "orbitOffset", "rotateTime",
     "drawOrbit", "tidalLock", "hasAtmosphere", "allowLaunchSchematics", "allowLaunchLoadout",
     "allowLaunchToNumbered", "allowSectorInvasion", "allowSelfSectorLaunch",
-];
-pub(super) const PLANET_METHODS: &[&str] = &[
-    "getContentType", "unlocked", "unlockedNow", "locked", "isHidden", "getSector",
+);
+pub(super) const PLANET_METHODS: &[&str] = unlockable_methods!(
+    "getSector",
     "getStartSector", "getLastSector", "hasGrid", "isLandable", "getOrbitAngle", "getRotation",
-];
+);
 
-fn is_unlockable(kind: ContentType) -> bool {
+pub(super) fn is_unlockable(kind: ContentType) -> bool {
     matches!(kind, ContentType::Block | ContentType::Unit | ContentType::Weather | ContentType::Team
         | ContentType::Item | ContentType::Liquid | ContentType::Status | ContentType::Planet | ContentType::Sector)
 }
@@ -633,9 +663,18 @@ impl CanonicalRuntime<'_> {
                     return Ok(text(name));
                 }
                 match (value, name) {
-                    (ContentValue::Unit(r), name @ ("health" | "speed" | "hitSize" | "targetPriority" | "itemCapacity" | "hidden")) => {
+                    (ContentValue::Weather(r), "hidden") => return Ok(HostValue::Bool(self.logic.weather.definition(r).hidden)),
+                    (ContentValue::Status(r), "show") => return Ok(HostValue::Bool(self.logic.units.status_effects.resolve(r).show)),
+                    (ContentValue::Other(key), "requireUnlock" | "showHidden") if key.content_type == crate::ctype::ContentType::Sector => {
+                        let preset = &self.services.presets[key.id as usize];
+                        return Ok(HostValue::Bool(if name == "requireUnlock" { preset.require_unlock } else { preset.show_hidden }));
+                    }
+                    (ContentValue::Unit(r), name @ ("health" | "speed" | "hitSize" | "targetPriority" | "itemCapacity" | "hidden" | "buildSpeed" | "buildRange" | "researchCostMultiplier")) => {
                         let unit = self.logic.units.resolve_unit_type(r);
                         return Ok(match name {
+                            "researchCostMultiplier" => HostValue::Number(unit.research_cost_multiplier as f64),
+                            "buildSpeed" => HostValue::Number(unit.build_speed as f64),
+                            "buildRange" => HostValue::Number(unit.build_range as f64),
                             "health" => HostValue::Number(unit.health as f64), "speed" => HostValue::Number(unit.speed as f64),
                             "hitSize" => HostValue::Number(unit.hit_size as f64), "targetPriority" => HostValue::Number(unit.target_priority as f64),
                             "itemCapacity" => HostValue::Number(unit.item_capacity as f64), "hidden" => HostValue::Bool(unit.hidden), _ => unreachable!(),
@@ -648,13 +687,9 @@ impl CanonicalRuntime<'_> {
                     "localizedName" => text(&content.localized_name), "description" => optional_text(&content.description),
                     "details" => optional_text(&content.details), "alwaysUnlocked" => HostValue::Bool(content.always_unlocked),
                     "techNode" => nullable(content.tech_node.clone(), TechNode),
-                    _ if value.key().content_type == crate::ctype::ContentType::Planet => {
-                        return self.planet_field(receiver, value.key(), name);
-                    }
-                    _ if matches!(value, ContentValue::Item(_) | ContentValue::Liquid(_) | ContentValue::Block(_)) => {
-                        return self.resource_field(value, content, name);
-                    }
-                    _ => return Err(missing(receiver, name)),
+                    "techNodes" => object(ContentTechNodes(value.clone())),
+                    "shownPlanets" | "databaseTabs" => object(ContentSet { owner: value.clone(), planets: name == "shownPlanets" }),
+                    _ => return self.resource_field(value, content, name),
                 }
             }
             TechTree => match name {
@@ -666,6 +701,7 @@ impl CanonicalRuntime<'_> {
                 let value = node.borrow();
                 match name {
                     "depth" => HostValue::Number(value.depth as f64), "name" => optional_text(&value.name),
+                    "planet" => value.planet.map_or(HostValue::Null, |id| self.planet_value(id)),
                     "requiresUnlock" => HostValue::Bool(value.requires_unlock),
                     "content" => object(Content(value.content.clone())),
                     "parent" => nullable(value.parent.map(|id| self.tech_tree.reference(id)), TechNode),
@@ -697,6 +733,12 @@ impl CanonicalRuntime<'_> {
                 _ => return Err(missing(receiver, name)),
             },
             ItemStackList(list) => match name { "size" => HostValue::Number(list.borrow().len() as f64), _ => return Err(missing(receiver, name)) },
+            ContentTechNodes(owner) if name == "size" => HostValue::Number(self.content_receiver(owner)?.tech_nodes.len() as f64),
+            ContentSet { owner, planets } if name == "size" => {
+                let content = self.content_receiver(owner)?;
+                let len = if *planets { content.shown_planets.len() } else { content.database_tabs.len() };
+                HostValue::Number(len as f64)
+            }
             TechNodes { owner, roots } => match name {
                 "size" => HostValue::Number(match owner {
                     Some(node) => node.borrow().children.len(),
@@ -840,20 +882,55 @@ impl CanonicalRuntime<'_> {
             Content(value) => match name {
                 "toString" => HostValue::String(self.content_string(value)?),
                 "getContentType" => object(ContentType(value.key().content_type)),
-                "unlocked" | "locked" | "unlockedNow" => {
+                "unlocked" | "locked" | "unlockedNow" | "unlockedHost" | "unlockedNowHost" if args.is_empty() => {
                     let content = self.content_receiver(value)?;
-                    let unlocked = if name == "unlockedNow" {
-                        content.unlocked_now_rules(self.logic.state.is_campaign(), self.services.net.client(), &self.logic.state.rules.borrow().researched)
-                    } else {
-                        content.unlocked_rules(self.services.net.client(), &self.logic.state.rules.borrow().researched)
+                    let state = &self.logic.state;
+                    let client = self.services.net.client();
+                    let rules = state.rules.borrow();
+                    let unlocked = match name {
+                        "unlockedNow" => content.unlocked_now_rules(state.is_campaign(), client, &rules.researched),
+                        "unlockedNowHost" => content.unlocked_now_host_rules(state.is_campaign(), client, &rules.researched),
+                        "unlockedHost" if client => content.always_unlocked || rules.researched.contains(value),
+                        _ => content.unlocked_rules(client, &rules.researched),
                     };
                     HostValue::Bool(if name == "locked" { !unlocked } else { unlocked })
                 }
-                "isHidden" => HostValue::Bool(self.content_hidden(value)?),
-                _ if value.key().content_type == crate::ctype::ContentType::Planet => {
-                    return self.planet_call(value.key(), name, args);
-                }
-                _ if matches!(value, ContentValue::Item(_) | ContentValue::Liquid(_) | ContentValue::Block(_)) => {
+                "isHidden" if args.is_empty() => HostValue::Bool(self.content_hidden(value)?),
+                "logicVisible" if args.is_empty() => HostValue::Bool(match value {
+                    ContentValue::Block(r) => self.logic.world.resolve_block(r).logic_visible(),
+                    _ => !self.content_hidden(value)?,
+                }),
+                "showUnlock" if args.is_empty() => HostValue::Bool(match value {
+                    ContentValue::Status(r) => self.logic.units.status_effects.resolve(r).show_unlock(),
+                    _ => true,
+                }),
+                "isBanned" if args.is_empty() => HostValue::Bool(match value {
+                    ContentValue::Block(r) => self.logic.world.resolve_block(r).is_banned(&self.logic.state.rules.borrow()),
+                    ContentValue::Unit(r) => self.logic.state.rules.borrow().is_unit_banned(r),
+                    _ => false,
+                }),
+                "researchRequirements" | "getRequirements" | "getFirstRequirements" | "getTotalRequirements" | "getBuildTime" =>
+                    match (value, name, args) {
+                        (ContentValue::Unit(r), _, _) => {
+                            let source = RuntimeUnitRequirements { world: self.logic.world, units: self.logic.units };
+                            let unit = source.units.resolve_unit_type(r);
+                            match (name, args) {
+                                ("researchRequirements", []) => block_requirements(&unit.research_requirements(&source)),
+                                ("getRequirements", [HostValue::Null, HostValue::Null]) =>
+                                    unit.get_requirements(&source).map_or(HostValue::Null, |recipe| block_requirements(&recipe.items)),
+                                ("getFirstRequirements", []) => block_requirements(&unit.get_first_requirements(&source)),
+                                ("getTotalRequirements", []) => block_requirements(&unit.get_total_requirements(&source)),
+                                ("getBuildTime", []) => HostValue::Number(unit.get_build_time(&source) as f64),
+                                _ => return Err(missing(receiver, name)),
+                            }
+                        }
+                        (ContentValue::Block(r), "researchRequirements", []) =>
+                            block_requirements(&self.logic.world.resolve_block(r).research_requirements()),
+                        (_, "researchRequirements", []) if is_unlockable(value.key().content_type) =>
+                            array_value(ItemStackArrayRef::empty()),
+                        _ => return Err(missing(receiver, name)),
+                    },
+                _ if is_unlockable(value.key().content_type) => {
                     return self.resource_call(value, name, args);
                 }
                 _ => return Err(missing(receiver, name)),
@@ -889,6 +966,11 @@ impl CanonicalRuntime<'_> {
             TechNode(node) => {
                 if name == "toString" { return Ok(HostValue::String(format!("mindustry.content.TechTree$TechNode@{:x}", node.identity_hash() as u32))); }
                 match name {
+                    "localizedName" if args.is_empty() => {
+                        let value = node.borrow();
+                        let key = format!("techtree.{}", value.name.as_deref().unwrap_or("null"));
+                        return Ok(self.services.bundle.get(&key).or(value.name.as_deref()).map_or(HostValue::Null, text));
+                    }
                     "save" | "reset" => {
                         if name == "reset" {
                             let requirements = node.borrow().finished_requirements.clone();
@@ -921,18 +1003,55 @@ impl CanonicalRuntime<'_> {
                 }
                 HostValue::Undefined
             }
-            TechNodes { owner, roots } => {
-                let ids = match owner { Some(node) => node.borrow().children.clone(), None if *roots => self.tech_tree.roots.clone(), None => self.tech_tree.all.clone() };
-                match name {
-                    "toString" => HostValue::String(format!("[{}]", ids.iter().map(|id| format!("mindustry.content.TechTree$TechNode@{:x}", self.tech_tree.reference(*id).identity_hash() as u32)).collect::<Vec<_>>().join(", "))),
-                    "get" => {
-                        let index = number(argument(args, 0)?)? as i32;
-                        let id = ids.get(index as usize).ok_or_else(|| error(format!("IndexOutOfBoundsException: {index}")))?;
-                        object(TechNode(self.tech_tree.reference(*id)))
+            ContentSet { owner, planets } => {
+                let content = self.content_receiver(owner)?;
+                let empty = if *planets { content.shown_planets.is_empty() } else { content.database_tabs.is_empty() };
+                match (name, args) {
+                    ("isEmpty", []) => HostValue::Bool(empty),
+                    ("notEmpty" | "any", []) => HostValue::Bool(!empty),
+                    ("contains" | "get", [key]) => {
+                        let found = match key {
+                            HostValue::Null => return Err(error("IllegalArgumentException: key cannot be null.")),
+                            HostValue::Object(Content(value)) if *planets => {
+                                let key = value.key();
+                                key.content_type == crate::ctype::ContentType::Planet && content.shown_planets.contains(&key.id)
+                            }
+                            HostValue::Object(Content(value)) => content.database_tabs.contains(value),
+                            _ => false,
+                        };
+                        if name == "contains" { HostValue::Bool(found) }
+                        else if found { key.clone() } else { HostValue::Null }
                     }
-                    "isEmpty" => HostValue::Bool(ids.is_empty()),
-                    "contains" => HostValue::Bool(node_id(argument(args, 0)?)?.is_some_and(|id| ids.contains(&id))),
-                    "__references" => HostValue::Array(ids.into_iter().map(|id| object(TechNode(self.tech_tree.reference(id)))).collect()),
+                    ("toString", []) => {
+                        let names = if *planets {
+                            content.shown_planets.iter().map(|id| self.services.planets[*id as usize].unlockable.name.clone()).collect()
+                        } else {
+                            content.database_tabs.iter().map(|v| self.content_string(v)).collect::<Result<Vec<_>, _>>()?
+                        };
+                        HostValue::String(format!("{{{}}}", names.join(", ")))
+                    }
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            ContentTechNodes(_) | TechNodes { .. } => {
+                // techNodes retains the actual node references, even after removal from TechTree.all.
+                let nodes = match receiver {
+                    ContentTechNodes(owner) => self.content_receiver(owner)?.tech_nodes.clone(),
+                    TechNodes { owner, roots } => {
+                        let ids = match owner { Some(node) => node.borrow().children.clone(), None if *roots => self.tech_tree.roots.clone(), None => self.tech_tree.all.clone() };
+                        ids.into_iter().map(|id| self.tech_tree.reference(id)).collect()
+                    }
+                    _ => unreachable!(),
+                };
+                match name {
+                    "toString" => HostValue::String(format!("[{}]", nodes.iter().map(|node| format!("mindustry.content.TechTree$TechNode@{:x}", node.identity_hash() as u32)).collect::<Vec<_>>().join(", "))),
+                    "get" => {
+                        let index = sequence_index(nodes.len(), argument(args, 0)?)?;
+                        object(TechNode(nodes[index].clone()))
+                    }
+                    "isEmpty" => HostValue::Bool(nodes.is_empty()),
+                    "contains" => HostValue::Bool(matches!(argument(args, 0)?, HostValue::Object(TechNode(v)) if nodes.contains(v))),
+                    "__references" => HostValue::Array(nodes.into_iter().map(|node| object(TechNode(node))).collect()),
                     _ => return Err(missing(receiver, name)),
                 }
             }
@@ -1055,7 +1174,7 @@ impl CanonicalRuntime<'_> {
         })
     }
 
-    fn planet_field(&self, receiver: &HostObject, key: ContentKey, name: &str) -> Result<HostValue, HostError> {
+    pub(super) fn planet_field(&self, receiver: &HostObject, key: ContentKey, name: &str) -> Result<HostValue, HostError> {
         let planet = &self.services.planets[key.id as usize];
         let child = |field| object(HostObject::SectorChild(field));
         Ok(match name {
@@ -1071,7 +1190,6 @@ impl CanonicalRuntime<'_> {
             "sectorApproxRadius" => HostValue::Number(planet.sector_approx_radius as f64),
             "accessible" => HostValue::Bool(planet.accessible),
             "visible" => HostValue::Bool(planet.visible),
-            "hideDatabase" => HostValue::Bool(planet.hide_database),
             "icon" => text(&planet.icon),
             "defaultCore" => object(HostObject::Content(ContentValue::Block(planet.default_core.clone()))),
             "defaultEnv" => HostValue::Number(planet.default_env as f64),
@@ -1098,7 +1216,7 @@ impl CanonicalRuntime<'_> {
         })
     }
 
-    fn planet_call(&self, key: ContentKey, name: &str, args: &[HostValue]) -> Result<HostValue, HostError> {
+    pub(super) fn planet_call(&self, key: ContentKey, name: &str, args: &[HostValue]) -> Result<HostValue, HostError> {
         let planet = &self.services.planets[key.id as usize];
         let seconds = || self.services.universe.secondsf(self.services.net.client());
         Ok(match (name, args) {

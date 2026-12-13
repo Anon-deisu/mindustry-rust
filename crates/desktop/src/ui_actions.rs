@@ -93,7 +93,7 @@ pub(super) enum EditorLoadTask {
     Image(PathBuf),
     Export {
         dialog: Box<dyn crate::client_services::PendingFileDialog>,
-        request: NativeUiFileRequest,
+        purpose: crate::save_controller::NativeFilePurpose,
         files: Vec<PathBuf>,
     },
 }
@@ -565,11 +565,13 @@ impl super::Application {
                 self.ui.show_info_fade("@copied");
             }
             EditorCommand::PasteFilters => {
-                let text = self.clipboard_text()?.ok_or("@filters.invalid")?;
-                self.ui
-                    .editor
-                    .generate
-                    .paste_text(&text, &self.content, &self.logic.world)?;
+                if let Some(text) = self.clipboard_text()? {
+                    if let Err(error) = self.ui.editor.generate
+                        .paste_text(&text, &self.content, &self.logic.world)
+                    {
+                        self.ui.show_exception("", &io::Error::other(error));
+                    }
+                }
             }
         }
         Ok(())
@@ -1729,9 +1731,9 @@ impl super::Application {
 
     pub(super) fn menu_command(&mut self, command: MenuCommand) -> Result<(), Box<dyn Error>> {
         match command {
-            MenuCommand::MinimapPing { position, text } => {
+            MenuCommand::Ping { target, text } => {
                 let text = mindustry::ui::format::format_icons(&text, self.native.as_ref().unwrap().renderer.content_icons());
-                self.submit_location_ping_optional(position[0], position[1], Some(&text))?;
+                self.send_location_ping(target, Some(&text))?;
             }
             MenuCommand::MenuChoose { menu_id, option } => {
                 self.submit_menu_choice(menu_id, option)?
@@ -1873,10 +1875,8 @@ impl super::Application {
                     Ok(())
                 }
                 EditorLoadTask::Image(path) => self.import_editor_image(&path),
-                EditorLoadTask::Export { dialog, request, files } => {
-                    let write = self.complete_native_ui_file(request, files);
-                    let completion = dialog.complete(write.is_ok());
-                    write.and(completion.map_err(Into::into))
+                EditorLoadTask::Export { dialog, purpose, files } => {
+                    self.complete_native_export(dialog, purpose, files)
                 }
             };
             if let Err(error) = result {

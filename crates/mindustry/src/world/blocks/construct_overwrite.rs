@@ -56,9 +56,8 @@ pub fn overwrote(
                 Some(InventoryOverwrite::Conveyor)
             }
             LogisticsBlock::StackConveyor(_) => Some(InventoryOverwrite::StackConveyor),
-            LogisticsBlock::Storage(_) | LogisticsBlock::Core(_) => {
-                Some(InventoryOverwrite::Storage)
-            }
+            // CoreBuild extends Building directly and inherits its empty overwrote callback.
+            LogisticsBlock::Storage(_) => Some(InventoryOverwrite::Storage),
             LogisticsBlock::Battery(_) => Some(InventoryOverwrite::Battery),
             _ => None,
         });

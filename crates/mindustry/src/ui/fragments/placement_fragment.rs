@@ -12,7 +12,7 @@ use crate::{
     core::Logic,
     ctype::{ContentRef, ContentValue, UnlockContext},
     graphics::draw::{DrawList, FontKind, align},
-    input::{Binding, InputState, Key, KeyBindings},
+    input::{Binding, BindingValue, InputState, Key, KeyBindings},
     type_::Category,
     world::{Block, meta::VisibilityContext, modules::ItemModule},
 };
@@ -59,12 +59,14 @@ pub struct PlacementCategories(std::rc::Rc<PlacementCategoryState>);
 struct PlacementCategoryState {
     current: std::cell::Cell<Category>,
     empty: [std::cell::Cell<bool>; 10],
+    rebuild_header: std::cell::Cell<bool>,
 }
 impl Default for PlacementCategories {
     fn default() -> Self {
         Self(std::rc::Rc::new(PlacementCategoryState {
             current: std::cell::Cell::new(Category::Distribution),
             empty: std::array::from_fn(|_| std::cell::Cell::new(false)),
+            rebuild_header: std::cell::Cell::new(false),
         }))
     }
 }
@@ -99,6 +101,7 @@ impl PlacementCategories {
         world: &crate::core::World,
         frame: &crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) {
+        self.0.rebuild_header.set(true);
         let state = &*frame.state;
         let client = frame.services.net.client();
         let visibility = crate::core::logic::frame_build_visibility(world, frame);
@@ -167,12 +170,32 @@ enum Hit {
     Consumption(crate::ctype::ContentValue),
 }
 
+// PlacementFragment captures keyComboFinal when topTable changes display state.
+struct BlockHeader {
+    block: ContentRef,
+    team: crate::TeamId,
+    keys: String,
+    show_info: bool,
+    title: String,
+    height: f32,
+    row_height: f32,
+}
+
+struct BlockInfoLayout {
+    bounds: Bounds,
+    button: Option<Bounds>,
+    header_y: f32,
+    first_row_y: f32,
+    row_height: f32,
+}
+
 pub struct PlacementFragment {
     mobile: bool,
     command_panel: super::command_panel::CommandPanel,
     command_view: Option<super::command_panel::CommandPanelView>,
     categories: PlacementCategories,
     pub menu_hover_block: Option<ContentRef>,
+    block_header: Option<BlockHeader>,
     pub flow: super::placement_flow::PlacementFlow,
     hovered_building: Option<crate::world::BuildingRef>,
     hovered_unit: Option<crate::entities::unit_ref::UnitRef>,
@@ -201,6 +224,7 @@ impl Default for PlacementFragment {
             command_view: None,
             categories: PlacementCategories::default(),
             menu_hover_block: None,
+            block_header: None,
             flow: super::placement_flow::PlacementFlow::default(),
             hovered_building: None,
             hovered_unit: None,
@@ -281,6 +305,7 @@ impl PlacementFragment {
         crate::input::command_panel_runtime::command_panel_shortcuts(view, input, bindings)
     }
     pub fn world_loaded(&mut self, selected: &mut Option<ContentRef>) {
+        self.block_header = None;
         self.command_view = None;
         self.command_panel.clear();
         self.categories.set_current(Category::Distribution);
@@ -296,7 +321,77 @@ impl PlacementFragment {
         self.building_consumption.clear();
     }
     pub fn reset(&mut self) {
+        self.block_header = None;
         self.selected_blocks = std::array::from_fn(|_| None);
+    }
+    pub fn register_block_header(&self, events: &crate::core::simulation_events::SimulationEventBus) {
+        use crate::{arc::events::EventListener, core::simulation_events::SimulationEvents, game::event_type::UnlockEvent};
+        let categories = self.categories.clone();
+        events.on(&EventListener::<SimulationEvents, UnlockEvent>::new(move |_, _, event| {
+            if matches!(event.content(), ContentValue::Block(_)) {
+                categories.0.rebuild_header.set(true);
+            }
+            Ok(())
+        }));
+    }
+
+    fn block_keys<U: UnlockContext>(
+        &self, id: &ContentRef, context: &PlacementContext<'_, U>, bindings: &KeyBindings, bundle: &Bundle,
+    ) -> String {
+        let category = self.current_category();
+        // The shortcut uses getByCategory, including locked blocks in content order.
+        let blocks = self.by_category(category, context);
+        let Some(i) = blocks.iter().position(|block| block == id) else { return String::new() };
+        let tens = (i + 1) / 10;
+        if tens > BLOCK_SELECT.len() { return String::new(); }
+        let key = |index: usize| {
+            let BindingValue::Key(key) = bindings.get(BLOCK_SELECT[index]) else { unreachable!() };
+            key.display_name()
+        };
+        let mut keys = bundle.format("placement.blockselectkeys", &[key(category as usize)]);
+        if i >= 10 {
+            keys.push_str(key(tens - 1));
+            keys.push(',');
+        }
+        keys.push_str(key(i % 10));
+        keys.push(']');
+        keys
+    }
+
+    pub fn prepare_block_header<U: UnlockContext>(
+        &mut self, selected: Option<&ContentRef>, team: crate::TeamId, context: &PlacementContext<'_, U>,
+        bindings: &KeyBindings, bundle: &Bundle, metrics: &dyn crate::ui::element::TextMetrics,
+    ) {
+        let Some(id) = self.menu_hover_block.as_ref().or(selected) else {
+            // hasInfoBox hides the whole table when there is nothing to show.
+            // Only a visible hover display replaces the previous block header.
+            if self.hovered_building.is_some() || self.hovered_unit.is_some() || self.hovered_tile_block.is_some() {
+                self.block_header = None;
+            }
+            return;
+        };
+        let block = context.logic.world.resolve_block(id);
+        let unlocked = context.unlocked(block);
+        // Rebinding alone leaves the existing header in place, even under a dialog.
+        // The per-frame category scan in rebuild() does not rebuild topTable.
+        if self.categories.0.rebuild_header.replace(false)
+            || self.block_header.as_ref().is_none_or(|header| header.block != *id || header.team != team)
+        {
+            if self.pressed == Some(Hit::Info) { self.pressed = None; }
+            self.block_header = Some(BlockHeader {
+                block: id.clone(), team, keys: self.block_keys(id, context, bindings, bundle),
+                show_info: unlocked, title: String::new(), height: 0.0, row_height: 0.0,
+            });
+        }
+        let header = self.block_header.as_mut().unwrap();
+        header.title = if unlocked {
+            format!("{}{}", block.localized_name, header.keys)
+        } else {
+            bundle.resolve("@block.unknown").to_owned()
+        };
+        let label = metrics.wrapped_height(&header.title, FontKind::Default, self.scale, 190.0 * self.scale);
+        header.height = label.max(if header.show_info { 35.0 } else { 32.0 } * self.scale);
+        header.row_height = metrics.line_height(FontKind::Default, self.scale).max(16.0 * self.scale);
     }
     pub fn by_category<U: UnlockContext>(
         &self,
@@ -542,24 +637,39 @@ impl PlacementFragment {
             46.0 * self.scale,
         )
     }
-    fn info_bounds<U: UnlockContext>(
+    fn info_layout<U: UnlockContext>(
         &self,
         selected: Option<&ContentRef>,
         context: &PlacementContext<'_, U>,
-    ) -> Option<Bounds> {
+    ) -> Option<BlockInfoLayout> {
         let id = self.menu_hover_block.as_ref().or(selected)?;
-        let block = context.logic.world.resolve_block(&id);
-        let extra = if self.unplaceable_reason(block, context).is_some() {
-            46.0
+        let block = context.logic.world.resolve_block(id);
+        let scale = self.scale;
+        let rows = block.requirements.len() as f32;
+        let extra = if self.unplaceable_reason(block, context).is_some() { 46.0 * scale } else { 0.0 };
+        let frame = self.frame();
+        let (height, header_offset, row_offset, row_height, button_offset) = if self.mobile {
+            ((50.0 + rows * 22.0) * scale, 21.0 * scale, 52.0 * scale, 22.0 * scale, Some(40.0 * scale))
         } else {
-            0.0
+            let header = self.block_header.as_ref().filter(|header| header.block == *id)?;
+            // topTable.margin(5), req.margin(3). The 40px button has -5 top
+            // padding and remains vertically centered in a growing header row.
+            let center = 5.0 * scale + header.height / 2.0;
+            (16.0 * scale + header.height + rows * header.row_height, center,
+                8.0 * scale + header.height + header.row_height / 2.0, header.row_height,
+                header.show_info.then_some(center + 17.5 * scale))
         };
-        Some(Bounds::new(
-            self.frame().x,
-            self.frame().height + 4.0 * self.scale,
-            302.0 * self.scale,
-            (50.0 + block.requirements.len() as f32 * 22.0 + extra) * self.scale,
-        ))
+        let bounds = Bounds::new(frame.x, frame.height + 4.0 * scale, 302.0 * scale, height + extra);
+        let top = bounds.y + bounds.height;
+        Some(BlockInfoLayout {
+            bounds,
+            button: button_offset.map(|offset| Bounds::new(
+                bounds.x + bounds.width - 40.0 * scale, top - offset, 40.0 * scale, 40.0 * scale,
+            )),
+            header_y: top - header_offset,
+            first_row_y: top - row_offset,
+            row_height,
+        })
     }
     // Tile.displayable and Tile.display select the surface that supplies the drop.
     fn tile_display_block(world: &crate::core::World, tile: &crate::world::Tile) -> Option<ContentRef> {
@@ -724,8 +834,8 @@ impl PlacementFragment {
             )
             || self.hovered_bounds.is_some_and(|bounds| bounds.contains(point[0], point[1]))
             || self
-                .info_bounds(selected, context)
-                .is_some_and(|bounds| bounds.contains(point[0], point[1]))
+                .info_layout(selected, context)
+                .is_some_and(|layout| layout.bounds.contains(point[0], point[1]))
     }
 
     pub fn consumption_tooltip_targets(&self) -> Vec<crate::arc::scene::ui::tooltip::TooltipTarget> {
@@ -818,17 +928,10 @@ impl PlacementFragment {
         if let Some(id) = self.grid_block_at(point, context) {
             return Some(Hit::Block(id));
         }
-        if let Some(bounds) = self.info_bounds(selected, context) {
-            if Bounds::new(
-                bounds.x + bounds.width - 40.0 * self.scale,
-                bounds.y + bounds.height - 40.0 * self.scale,
-                40.0 * self.scale,
-                40.0 * self.scale,
-            )
-            .contains(point[0], point[1])
-            {
-                return Some(Hit::Info);
-            }
+        if self.info_layout(selected, context).and_then(|layout| layout.button)
+            .is_some_and(|button| button.contains(point[0], point[1]))
+        {
+            return Some(Hit::Info);
         }
         for index in 0..if self.mobile {
             0
@@ -1147,10 +1250,11 @@ impl PlacementFragment {
             );
         }
         }
-        if let (Some(id), Some(bounds)) = (
+        if let (Some(id), Some(layout)) = (
             self.menu_hover_block.as_ref().or(selected),
-            self.info_bounds(selected, context),
+            self.info_layout(selected, context),
         ) {
+            let bounds = layout.bounds;
             let block = context.logic.world.resolve_block(&id);
             list.color = WHITE;
             list.nine_patch("button-edge-2", bounds.rect(), self.scale);
@@ -1159,46 +1263,28 @@ impl PlacementFragment {
             list.sprite(
                 &icon.name,
                 bounds.x + 21.0 * self.scale,
-                bounds.y + bounds.height - 21.0 * self.scale,
+                layout.header_y,
                 icon.width * fit,
                 icon.height * fit,
                 0.0,
             );
-            list.text_wrapped(
-                &block.localized_name,
-                [
-                    bounds.x + 42.0 * self.scale,
-                    bounds.y + bounds.height - 5.0 * self.scale,
-                ],
-                190.0 * self.scale,
-                self.scale,
-                align::LEFT | align::TOP,
-                FontKind::Default,
-            );
-            let info = Bounds::new(
-                bounds.x + bounds.width - 40.0 * self.scale,
-                bounds.y + bounds.height - 40.0 * self.scale,
-                40.0 * self.scale,
-                40.0 * self.scale,
-            );
-            styles
-                .get("flatBordert")
-                .drawable(if info.contains(self.pointer[0], self.pointer[1]) {
-                    "over"
-                } else {
-                    "up"
-                })
-                .unwrap()
-                .draw(list, info, self.scale, 1.0);
-            list.color = WHITE;
-            list.text(
-                "?",
-                [info.x + 20.0 * self.scale, info.y + 20.0 * self.scale],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
+            let (title, y, alignment) = if self.mobile {
+                (block.localized_name.as_str(), bounds.y + bounds.height - 5.0 * self.scale, align::LEFT | align::TOP)
+            } else {
+                (self.block_header.as_ref().unwrap().title.as_str(), layout.header_y, align::LEFT)
+            };
+            list.text_wrapped(title, [bounds.x + 42.0 * self.scale, y],
+                190.0 * self.scale, self.scale, alignment, FontKind::Default);
+            if let Some(info) = layout.button {
+                let over = info.contains(self.pointer[0], self.pointer[1]);
+                let state = if !self.mobile && over && self.pressed == Some(Hit::Info) {
+                    "down"
+                } else if over { "over" } else { "up" };
+                styles.get("flatBordert").drawable(state).unwrap().draw(list, info, self.scale, 1.0);
+                list.color = WHITE;
+                list.text("?", [info.x + 20.0 * self.scale, info.y + 20.0 * self.scale],
+                    self.scale, 0.0, align::CENTER, FontKind::Default);
+            }
             for (index, requirement) in block.requirements.iter().enumerate() {
                 let requirement = requirement.borrow();
                 let item_ref = requirement.item.as_ref().unwrap();
@@ -1208,7 +1294,7 @@ impl PlacementFragment {
                     .as_ref()
                     .expect("Placement requirement icons are loaded");
                 let x = bounds.x + 8.0 * self.scale;
-                let y = bounds.y + bounds.height - (52.0 + index as f32 * 22.0) * self.scale;
+                let y = layout.first_row_y - index as f32 * layout.row_height;
                 list.color = WHITE;
                 let fit = (16.0 * self.scale / icon.width).min(16.0 * self.scale / icon.height);
                 list.sprite(

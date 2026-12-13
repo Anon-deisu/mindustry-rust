@@ -3,7 +3,7 @@ use super::{GameState, Gamemode, State};
 use crate::{
     arc::{
         settings::{SettingValue, Settings},
-        util::TimerSystem,
+        util::{Time, TimerSystem},
     },
     content::{ContentRegistry, Planets},
     ctype::ContentType,
@@ -721,23 +721,23 @@ impl Saves {
             None => Ok(()),
         }
     }
-    /// The first Saves.update phase. Apply its returned delta to the canonical
-    /// planet's CampaignStats before constructing the backend for autosaving.
+    /// Saves.update reads the clock again after updating both playtime counters.
     pub fn update_playtime(
         &mut self,
-        now_ms: i64,
         state: SaveFrame,
         scene_has_dialog: bool,
-    ) -> i64 {
-        let mut change = 0;
+        add_campaign_time: impl FnOnce(i64),
+    ) {
         if self.current.is_some() && state.is_game && !(state.is_paused && scene_has_dialog) {
             if self.last_timestamp != 0 {
-                change = now_ms.wrapping_sub(self.last_timestamp);
+                let change = Time::millis().wrapping_sub(self.last_timestamp);
                 self.total_playtime = self.total_playtime.wrapping_add(change);
+                if state.is_campaign {
+                    add_campaign_time(change);
+                }
             }
-            self.last_timestamp = now_ms;
+            self.last_timestamp = Time::millis();
         }
-        if state.is_campaign { change } else { 0 }
     }
     /// The second Saves.update phase. The source logs an autosave failure and
     /// still schedules the saving indicator to clear; it does not abort the frame.

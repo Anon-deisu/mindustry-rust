@@ -96,10 +96,21 @@ impl HintTable {
         let margin = 6.0 * scale;
         let panel_height = text_height + margin * 2.0;
         let skip_height = 40.0 * scale;
-        let y = ((viewport[1] - panel_height - skip_height) / 2.0).round();
-        self.skip = Bounds::new(0.0, y, 112.0 * scale, skip_height);
-        self.panel = Bounds::new(0.0, y + skip_height, width + margin * 2.0, panel_height);
-        self.label = Bounds::new(margin, self.panel.y + margin, width, text_height);
+        let top = (viewport[1] - panel_height - skip_height) / 2.0;
+        if mobile {
+            self.skip = Bounds::new(0.0, top.round(), 112.0 * scale, skip_height);
+            self.panel = Bounds::new(0.0, self.skip.y + skip_height, width + margin * 2.0, panel_height);
+            self.label = Bounds::new(margin, self.panel.y + margin, width, text_height);
+        } else {
+            // Table.layout rounds the top-down cell position and size separately
+            // before converting to scene coordinates, also for the inner Label.
+            let cell = |parent_top: f32, x: f32, y: f32, w: f32, h: f32| {
+                Bounds::new(x.round(), parent_top - y.round() - h.round(), w.round(), h.round())
+            };
+            self.panel = cell(viewport[1], 0.0, top, width + margin * 2.0, panel_height);
+            self.skip = cell(viewport[1], 0.0, top + panel_height, 112.0 * scale, skip_height);
+            self.label = cell(self.panel.y + self.panel.height, margin, margin, width, text_height);
+        }
     }
     fn progress(&self) -> f32 { self.fade_out.map_or(0.0, |time| smooth(time / FADE_OUT_TIME)) }
     fn translated(&self, mut bounds: Bounds, scale: f32) -> Bounds {
@@ -121,6 +132,7 @@ pub struct HintsFragment {
     next_table: u64,
     built: bool,
     visible: bool,
+    mobile: bool,
     viewport: [f32; 2],
     scale: f32,
     pointer: [f32; 2],
@@ -132,7 +144,7 @@ impl Default for HintsFragment {
         Self {
             hints: DefaultHintKind::ALL.into_iter().map(|kind| Rc::new(DefaultHint::new(kind)) as Rc<dyn Hint>).collect(),
             events: Rc::new(RefCell::new(HintEvents::default())), current: None, last: None,
-            tables: Vec::new(), next_table: 0, built: false, visible: false,
+            tables: Vec::new(), next_table: 0, built: false, visible: false, mobile: false,
             viewport: [0.0, 0.0], scale: 1.0, pointer: [0.0, 0.0], input_uncovered: true, pressed: None,
         }
     }
@@ -197,6 +209,7 @@ impl HintsFragment {
         self.prepare(context.mobile, metrics);
     }
     pub fn prepare(&mut self, mobile: bool, metrics: &impl TextMetrics) {
+        self.mobile = mobile;
         for table in &mut self.tables { table.layout(self.viewport, self.scale, mobile, metrics); }
     }
 
@@ -296,8 +309,14 @@ impl HintsFragment {
             list.color = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.5 * text_opacity };
             list.rect(panel.x, panel.y, panel.width, panel.height);
             list.color = alpha(WHITE, text_opacity);
-            list.text_wrapped(&table.text, [label.x, label.y + label.height], label.width,
-                self.scale, align::TOP | align::LEFT, FontKind::Default);
+            // Label.labelAlign(left) centers the glyph block in its preferred
+            // height, which includes the font descent on both sides.
+            let (y, alignment) = if self.mobile {
+                (label.y + label.height, align::TOP | align::LEFT)
+            } else {
+                (label.y + label.height / 2.0, align::LEFT)
+            };
+            list.text_wrapped(&table.text, [label.x, y], label.width, self.scale, alignment, FontKind::Default);
             let color = if hovered == Some(table.id) {
                 crate::ui::element::rgba(0xffd37fff)
             } else { crate::ui::element::rgba(0xbfbfbfff) };

@@ -6,6 +6,7 @@ use crate::{
         graphics::Color,
         math::{
             Mathf,
+            geom::Vec2,
             interp::{Interp, Interpolation},
         },
     },
@@ -375,16 +376,24 @@ impl StackConveyor {
         }
         bits
     }
-    fn end_ref(
+    fn end_tile(building: &Building, block: &Block, direction: i32) -> TilePosition {
+        let [dx, dy] = autotiler::direction(direction);
+        // BuildingComp.front/back use the same distance in all four directions.
+        let distance = block.size / 2 + 1;
+        crate::arc::math::geom::Point2::pack(
+            building.tile_x() + dx * distance,
+            building.tile_y() + dy * distance,
+        )
+    }
+    pub(super) fn end_ref(
         world: &World,
         building: &Building,
         direction: i32,
     ) -> Option<crate::world::BuildingRef> {
-        let [dx, dy] = autotiler::direction(direction);
-        let distance = world.resolve_block(&building.block).size / 2 + 1;
-        world.current_build_ref(crate::arc::math::geom::Point2::pack(
-            building.tile_x() + dx * distance,
-            building.tile_y() + dy * distance,
+        world.current_build_ref(Self::end_tile(
+            building,
+            world.resolve_block(&building.block),
+            direction,
         ))
     }
     fn tile_team(
@@ -538,21 +547,20 @@ impl StackConveyorBuild {
     ) -> bool {
         let building = world.building(position);
         let items = building.items.as_ref().unwrap();
+        let block = world.block(&building.block);
         if position == source {
-            return items.total() < world.block(&building.block).item_capacity
-                && (!items.any() || items.has(item));
+            return items.total() < block.item_capacity && (!items.any() || items.has(item));
         }
         if self.cooldown > config.recharge - 1.0 {
             return false;
         }
         self.state == StackConveyorState::Load
             && (!items.any() || items.has(item))
-            && items.total() < world.block(&building.block).item_capacity
-            && crate::world::blocks::distribution::TransportWorldView::nearby(
-                world,
-                position,
-                building.rotation,
-            ) != Some(source)
+            && items.total() < block.item_capacity
+            && !world.same_at(
+                source,
+                StackConveyor::end_tile(building, block, building.rotation),
+            )
     }
     pub fn accepts_stack_item(&self, building: &Building, item: &crate::ctype::ContentRef) -> bool {
         let items = building.items.as_ref().unwrap();
@@ -654,15 +662,12 @@ impl StackConveyorBuild {
         if self.state == StackConveyorState::Load {
             for i in 1..4 {
                 let direction = (building.rotation - i).rem_euclid(4);
+                let [dx, dy] = autotiler::direction(direction);
                 if self.blend_proximity & (1 << i) != 0
-                    && crate::world::blocks::distribution::TransportWorldView::nearby(
-                        world,
-                        building.tile,
-                        direction,
-                    )
-                    .is_some_and(|p| !world.resolve_block(&world.build_at(p).unwrap().block).square_sprite)
+                    && world
+                        .build(building.tile_x() + dx, building.tile_y() + dy)
+                        .is_some_and(|near| !world.resolve_block(&near.block).square_sprite)
                 {
-                    let [dx, dy] = autotiler::direction(direction);
                     super::render::sliced(
                         draw,
                         &region,
@@ -675,12 +680,9 @@ impl StackConveyorBuild {
             }
         } else if self.state == StackConveyorState::Unload
             && self.blend_proximity & 1 != 0
-            && crate::world::blocks::distribution::TransportWorldView::nearby(
-                world,
-                building.tile,
-                building.rotation,
-            )
-            .is_some_and(|p| !world.resolve_block(&world.build_at(p).unwrap().block).square_sprite)
+            && world
+                .build_at(StackConveyor::end_tile(building, block, building.rotation))
+                .is_some_and(|front| !world.resolve_block(&front.block).square_sprite)
         {
             let [dx, dy] = autotiler::direction(building.rotation);
             super::render::sliced(
@@ -741,8 +743,12 @@ impl StackConveyorBuild {
         let rotation_from = world
             .build_at(self.link)
             .map_or(building.rotation, |b| b.rotation);
-        let x = Mathf::lerp(from.x as f32 * TILE_SIZE, building.x, 1.0 - self.cooldown);
-        let y = Mathf::lerp(from.y as f32 * TILE_SIZE, building.y, 1.0 - self.cooldown);
+        let mut position = Vec2::new(from.worldx(), from.worldy());
+        position.interpolate(
+            Vec2::new(building.x, building.y),
+            1.0 - self.cooldown,
+            Interp::LINEAR,
+        );
         let mut a = (rotation_from % 4) as f32 * 90.0;
         let b = (building.rotation % 4) as f32 * 90.0;
         if rotation_from % 4 == 3 && building.rotation % 4 == 0 {
@@ -763,8 +769,8 @@ impl StackConveyorBuild {
             regions,
             draw,
             &format!("{}-stack", block.name),
-            x,
-            y,
+            position.x,
+            position.y,
             rotation,
         );
         let size = 5.0
@@ -777,7 +783,7 @@ impl StackConveyorBuild {
                 0.4,
             );
         let icon = super::render::item_icon(world, self.last_item.as_ref().unwrap(), regions);
-        draw.sprite(&icon.name, x, y, size, size, 0.0);
+        draw.sprite(&icon.name, position.x, position.y, size, size, 0.0);
     }
 }
 

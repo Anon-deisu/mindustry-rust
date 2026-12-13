@@ -1011,8 +1011,8 @@ impl<H: SaveRuntimeHooks> SaveBackend for SaveRuntime<'_, H> {
     }
     fn save(&mut self, file: &Path, options: &SaveOptions) -> io::Result<SaveMeta> {
         save_file_with(file, || self.write(file, options))?;
-        self.asset_runtime.with_marker_read(&mut |resources| save_io::get_meta(
-            &mut save_io::get_stream(file)?,
+        self.asset_runtime.with_marker_read(&mut |resources| save_io::get_meta_file(
+            file,
             self.registry,
             Some(self.maps),
             &crate::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: resources.marker_textures, unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal },

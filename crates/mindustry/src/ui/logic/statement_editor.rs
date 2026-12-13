@@ -198,11 +198,14 @@ pub fn fields(statement: &LStatement) -> Vec<StatementField> {
         "jump" if f[1] == "always" => vec![(1, "if")],
         "jump" => vec![(2, "if"), (1, "op"), (3, "compare")],
         "op" => {
-            let mut fields = vec![(1, "result"), (2, "a"), (0, "op")];
-            if !LogicOp::from_name(&f[0]).unwrap().unary() {
-                fields.push((3, "b"));
+            let op = LogicOp::from_name(&f[0]).unwrap();
+            if op.unary() {
+                vec![(1, "result"), (0, "op"), (2, "a")]
+            } else if op.func() {
+                vec![(1, "result"), (0, "op"), (2, "a"), (3, "b")]
+            } else {
+                vec![(1, "result"), (2, "a"), (0, "op"), (3, "b")]
             }
-            fields
         }
         "select" if f[1] == "always" => vec![(0, "result"), (1, "if"), (4, "a"), (5, "b")],
         "select" => vec![(0, "result"), (2, "comp0"), (1, "op"), (3, "comp1"), (4, "a"), (5, "b")],
@@ -442,6 +445,7 @@ pub fn parameter_tooltip_key(
     localized: bool,
 ) -> Option<String> {
     let label = match (statement.opcode.as_str(), field.index) {
+        ("op", _) => return None,
         ("sensor", 1) => "in",
         ("radar" | "uradar", 0) => "target",
         ("radar" | "uradar", 1 | 2) => "and",

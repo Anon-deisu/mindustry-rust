@@ -373,7 +373,7 @@ impl ServerRuntime {
             &mut mindustry::game::event_type::ServerLoadEvent::new(),
         )
     }
-    pub fn host_descriptor(&self, mode: Gamemode) -> Host {
+    pub fn host_descriptor(&self) -> Host {
         Host {
             name: self.settings.get_string("servername").unwrap().into(),
             address: String::new(),
@@ -387,23 +387,25 @@ impl ServerRuntime {
             player_limit: self.settings.get_int("playerlimit"),
             version: self.version.build,
             version_type: self.version.kind.clone(),
-            mode,
+            mode: self.logic.state.rules.borrow().mode(),
             mode_name: self.logic.state.rules.borrow().mode_name.clone(),
             ping: 0,
             port: self.settings.get_int("port"),
         }
     }
-    pub fn open_server(&mut self, mode: Gamemode) -> io::Result<()> {
+    pub fn open_server(&mut self) -> io::Result<()> {
         let port = u16::try_from(self.settings.get_int("port")).map_err(io::Error::other)?;
         self.network
-            .host(([0, 0, 0, 0], port).into(), self.host_descriptor(mode))?;
+            .host(([0, 0, 0, 0], port).into(), self.host_descriptor())?;
         Ok(())
     }
     pub fn update_network(&mut self) -> io::Result<Vec<String>> {
         let mut messages = Vec::new();
         self.net_server
             .update_transport_settings(&mut self.network, &self.settings);
-        while let Some(event) = self.network.poll_next()? {
+        // Arc's headless TaskQueue runs one batch before Logic and NetServer.
+        let mut next = self.network.poll_next()?;
+        while let Some(event) = next {
             match event {
                 NetEvent::Connected {
                     connection: id,
@@ -495,6 +497,7 @@ impl ServerRuntime {
                     ));
                 }
             }
+            next = self.network.poll_server_pending()?;
         }
         messages.append(&mut self.network_messages);
         Ok(messages)

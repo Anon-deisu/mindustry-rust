@@ -736,6 +736,11 @@ impl ArcNetProvider {
         }
         Ok(())
     }
+    /// Run the Arc idle senders queued by server handlers without reading replies.
+    pub(crate) fn poll_server_output(&mut self) -> io::Result<Vec<TransportEvent>> {
+        self.poll_server_peers(false)?;
+        Ok(std::mem::take(&mut self.events))
+    }
     pub fn complete_server_disconnection(&mut self, id: ConnectionId) {
         self.events.retain(|event| !matches!(event, TransportEvent::Disconnected { id: pending, server: true, .. } if *pending == id));
     }
@@ -924,9 +929,15 @@ impl ArcNetProvider {
                 }
             }
         }
+        self.poll_server_peers(true)
+    }
+    fn poll_server_peers(&mut self, receive: bool) -> io::Result<()> {
         let mut closed = Vec::new();
         for peer in self.peers.values_mut() {
             let result = (|| {
+                if !receive {
+                    return peer.idle_streams().map(|()| None);
+                }
                 peer.flush()?;
                 let (frames, eof) = peer.receive()?;
                 for frame in frames {

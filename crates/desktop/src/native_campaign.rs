@@ -383,13 +383,11 @@ impl super::Application {
     }
 
     fn save_before_campaign_selection(&mut self) {
-        if self.saves.get_current().is_some() && self.logic.state.is_game() {
-            if let Err(error) = self.save_current_game() {
+        if let Some(slot) = self.saves.get_current().filter(|_| self.logic.state.is_game()) {
+            if let Err(error) = self.save_game_slot(slot.id) {
                 eprintln!("{error}");
-                self.ui.show_error_message(format!(
-                    "[accent]{}\n{error}",
-                    self.ui.bundle.resolve("@savefail")
-                ));
+                let title = format!("[accent]{}", self.ui.bundle.resolve("@savefail"));
+                self.ui.show_exception(&title, &error);
             }
         }
     }
@@ -934,8 +932,8 @@ impl super::Application {
         origin: Option<SectorId>,
         key: SectorId,
     ) -> io::Result<()> {
-        if self.saves.get_current().is_some() && self.logic.state.is_game() {
-            self.save_current_game()?;
+        if let Some(slot) = self.saves.get_current().filter(|_| self.logic.state.is_game()) {
+            self.save_game_slot(slot.id)?;
             self.saves.reset_save();
         }
         let planet = &self.planets.all[key.planet as usize];

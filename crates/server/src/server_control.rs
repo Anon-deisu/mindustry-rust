@@ -181,7 +181,7 @@ impl ServerControl {
             if file.exists() {
                 control.runtime.load_save(&file)?;
                 control.runtime.set_state(State::Playing)?;
-                control.runtime.open_server(control.last_mode)?;
+                control.runtime.open_server()?;
             }
         }
         Ok(control)
@@ -397,7 +397,7 @@ impl ServerControl {
                     .settings
                     .put("lastServerMode", SettingValue::String(mode.name().into()));
                 self.runtime.load_map(map, mode)?;
-                self.runtime.open_server(mode)?;
+                self.runtime.open_server()?;
                 output.push("Map loaded; server opened.".into());
             }
             "maps" => {
@@ -742,7 +742,7 @@ impl ServerControl {
                 self.runtime.load_save(&file)?;
                 self.runtime.logic.state.rules.borrow_mut().sector = None;
                 self.runtime.set_state(State::Playing)?;
-                self.runtime.open_server(self.last_mode)?;
+                self.runtime.open_server()?;
                 output.push("Save loaded.".into());
             }
             "save" => {
@@ -1321,6 +1321,13 @@ impl ServerControl {
                 self.handle_command(&command)?;
             }
         }
+        // Discovery reads the live map and Groups.player when the request arrives.
+        if self.runtime.network.server() {
+            self.runtime
+                .network
+                .provider
+                .set_server_data(&self.runtime.host_descriptor())?;
+        }
         for message in self.runtime.update_network()? {
             self.log(&message)?;
         }
@@ -1392,12 +1399,6 @@ impl ServerControl {
                 .force_save(&mut self.runtime.settings)?;
             self.runtime.settings.force_save()?;
             self.next_settings_save = now + Duration::from_secs(60);
-        }
-        if self.runtime.network.server() {
-            self.runtime
-                .network
-                .provider
-                .set_server_data(&self.runtime.host_descriptor(self.last_mode))?;
         }
         Ok(())
     }

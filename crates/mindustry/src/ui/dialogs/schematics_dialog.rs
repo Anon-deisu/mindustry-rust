@@ -4,9 +4,11 @@ use super::{
     schematic_preview::SchematicImage,
     schematic_tags::{SchematicIconTag, SchematicTagCommand, SchematicTags, TagAction},
 };
+use std::time::Instant;
 use crate::{
     ctype::ContentRef,
     arc::{graphics::Color, util::strings::auto_fixed, scene::ui::{
+        scroll_pane::{DrawableMetrics, ScrollPane},
         text_area::TextArea,
         text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
     }},
@@ -21,7 +23,7 @@ use crate::{
         Bundle, Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
-        menu_builder::MenuAssetSource,
+        menu_builder::{MenuAssetSource, PaneGesture, pane_bounds},
     },
     world::BlockStore,
 };
@@ -323,6 +325,90 @@ impl SchematicUi {
     }
 }
 
+/// The info dialog owns its pane while Edit or Export is above it.
+struct InfoPane {
+    scroll: ScrollPane,
+    gesture: Option<PaneGesture>,
+    last_frame: Instant,
+    labels: Bounds,
+    label_scroll: f32,
+    power_icon_size: f32,
+}
+
+impl Default for InfoPane {
+    fn default() -> Self {
+        Self {
+            scroll: ScrollPane { disable: [true, false], ..ScrollPane::default() },
+            gesture: None,
+            last_frame: Instant::now(),
+            labels: Bounds::default(),
+            label_scroll: 0.0,
+            power_icon_size: 0.0,
+        }
+    }
+}
+
+impl InfoPane {
+    fn layout(&mut self, pane: Bounds, content_height: impl Fn(f32) -> f32) -> f32 {
+        let scroll = &mut self.scroll;
+        let old_max = scroll.max[1];
+        let mut height = content_height(pane.width);
+        scroll.layout(pane.width, pane.height, [pane.width, height]);
+        // The vertical track takes width away from the wrapped description.
+        if scroll.scroll[1] {
+            let wrapped = content_height(scroll.area[0]);
+            if wrapped != height {
+                height = wrapped;
+                scroll.layout(pane.width, pane.height, [pane.width, height]);
+            }
+        }
+        if scroll.max[1] != old_max {
+            scroll.set_scroll(1, scroll.amount[1]);
+            scroll.update_visual_scroll();
+        }
+        let now = Instant::now();
+        scroll.act(now.duration_since(self.last_frame).as_secs_f32());
+        self.last_frame = now;
+        scroll.prepare_draw();
+        height
+    }
+
+    fn pointer(&mut self, event: &UiInput, pane: Bounds, point: [f32; 2]) -> bool {
+        let [x, y] = point;
+        let scroll = &mut self.scroll;
+        match event {
+            UiInput::PointerDown if pane.contains(x, y) => {
+                if scroll.pointer_down(x - pane.x, y - pane.y, 0, true) {
+                    return true;
+                }
+                scroll.gesture_touch_down();
+                self.gesture = Some(PaneGesture::new(0, point, 0, Instant::now()));
+            }
+            UiInput::PointerMoved { .. } => {
+                if scroll.pointer_dragged(x - pane.x, y - pane.y, 0) {
+                    return true;
+                }
+                if let Some(gesture) = &mut self.gesture
+                    && let Some([_, dy]) = gesture.dragged(point, 0, Instant::now(), scroll.half_tap_square_size)
+                {
+                    scroll.panning = true;
+                    return scroll.pan(0.0, dy);
+                }
+            }
+            UiInput::PointerUp => {
+                if scroll.pointer_up(0) {
+                    return true;
+                }
+                if let Some(mut gesture) = self.gesture.take() {
+                    return gesture.up(point, 0, Instant::now(), scroll);
+                }
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
 pub struct SchematicsDialog {
     pub shown: bool,
     pub should_pause: bool,
@@ -343,10 +429,9 @@ pub struct SchematicsDialog {
     text_commands: Vec<TextFieldCommand>,
     selected_tags: Vec<String>,
     focus: Option<Field>,
-    scroll: f32,
+    info: InfoPane,
     tag_scroll: f32,
-    label_scroll: f32,
-    content_height: f32,
+    edit_label_scroll: f32,
     pressed: Option<Hit>,
 }
 
@@ -377,10 +462,9 @@ impl Default for SchematicsDialog {
             text_commands: Vec::new(),
             selected_tags: Vec::new(),
             focus: None,
-            scroll: 0.0,
+            info: InfoPane::default(),
             tag_scroll: 0.0,
-            label_scroll: 0.0,
-            content_height: 0.0,
+            edit_label_scroll: 0.0,
             pressed: None,
         }
     }
@@ -399,6 +483,20 @@ impl SchematicsDialog {
     }
 
     pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
+        if matches!(self.screen, Screen::Info(_)) {
+            let s = self.ui.scale;
+            let metric = |name: &str| {
+                let region = assets.region(name);
+                DrawableMetrics {
+                    min_width: region.width * s,
+                    min_height: region.height * s,
+                    ..DrawableMetrics::default()
+                }
+            };
+            self.info.scroll.style.v_scroll = Some(metric("scroll"));
+            self.info.scroll.style.v_knob = Some(metric("scroll-knob-vertical-black"));
+            self.info.power_icon_size = assets.glyph_min_size(icon_code("powerSmall").unwrap(), FontKind::Default);
+        }
         self.field_style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.ui.scale);
         self.area_style = TextFieldStyle::from_style(styles.get("areaField"), assets, self.ui.scale);
         self.tags.set_text_styles(styles, assets, self.ui.scale);
@@ -433,7 +531,7 @@ impl SchematicsDialog {
         let search_bounds = self.search_bounds();
         let name_bounds = if matches!(self.screen, Screen::Create { .. }) { self.capture_field() } else { self.edit_field(false) };
         let description_bounds = self.edit_field(true);
-        match &self.screen {
+        match &mut self.screen {
             Screen::Library => {
                 let editor = self.search_editor.get_or_insert_with(|| TextField::new(&self.search, metrics));
                 editor.style = self.field_style.clone();
@@ -441,11 +539,20 @@ impl SchematicsDialog {
                 editor.bounds = search_bounds;
             }
             Screen::Edit { name, description, .. } => {
-                let editor = self.name_editor.get_or_insert_with(|| TextField::new(name, metrics));
+                // Arc filters the initial text even when the user accepts without typing.
+                let editor = self.name_editor.get_or_insert_with(|| {
+                    let editor = TextField::new(name, metrics);
+                    *name = editor.text().unwrap();
+                    editor
+                });
                 editor.style = self.field_style.clone();
                 editor.scale = self.ui.scale;
                 editor.bounds = name_bounds;
-                let editor = self.description_editor.get_or_insert_with(|| TextArea::new(description, metrics));
+                let editor = self.description_editor.get_or_insert_with(|| {
+                    let editor = TextArea::new(description, metrics);
+                    *description = editor.text().unwrap();
+                    editor
+                });
                 editor.style = self.area_style.clone();
                 editor.scale = self.ui.scale;
                 editor.bounds = description_bounds;
@@ -528,9 +635,8 @@ impl SchematicsDialog {
         self.ui.height = height;
         self.ui.scale = scale;
         self.library_scroll = 0.0;
-        self.scroll = 0.0;
         self.tag_scroll = 0.0;
-        self.label_scroll = 0.0;
+        self.edit_label_scroll = 0.0;
     }
     pub fn show(&mut self) {
         self.captured = None;
@@ -545,9 +651,8 @@ impl SchematicsDialog {
         self.library_scroll = 0.0;
         self.reset_editors();
         self.focus = Some(Field::Search);
-        self.scroll = 0.0;
         self.tag_scroll = 0.0;
-        self.label_scroll = 0.0;
+        self.edit_label_scroll = 0.0;
         self.pressed = None;
     }
     pub fn hide(&mut self) {
@@ -595,6 +700,7 @@ impl SchematicsDialog {
         if !self.shown {
             self.show();
         }
+        self.info = InfoPane::default();
         self.push(Screen::Info(index));
     }
     pub fn show_import(&mut self) {
@@ -616,12 +722,12 @@ impl SchematicsDialog {
         if !self.shown {
             self.show();
         }
+        // showEdit leaves keyboard focus on the dialog until a field is clicked.
         self.push(Screen::Edit {
             index,
             name: schematic.name().into(),
             description: schematic.description().into(),
         });
-        self.focus = Some(Field::Name);
     }
     /// InputHandler.showSchematicSave opens only the saved object's info dialog.
     pub fn capture_saved(&mut self, index: usize) {
@@ -629,8 +735,7 @@ impl SchematicsDialog {
         self.replacement = None;
         self.reset_editors();
         self.screen = Screen::Info(index);
-        self.scroll = 0.0;
-        self.label_scroll = 0.0;
+        self.info = InfoPane::default();
         self.focus = None;
     }
     /// FileChooser.submitMulti closes Import on selection, not on cancel.
@@ -669,12 +774,12 @@ impl SchematicsDialog {
                 drop(self.back());
             }
             SchematicCommand::SetLabel { .. } => {
-                self.label_scroll = 0.0;
+                *self.label_scroll_mut() = 0.0;
                 self.tags.hide();
             }
             SchematicCommand::Tags(command) => {
                 if matches!(command, SchematicTagCommand::Create { schematic: Some(_), .. }) {
-                    self.label_scroll = 0.0;
+                    *self.label_scroll_mut() = 0.0;
                 }
                 if let SchematicTagCommand::Rename { from, to } = command {
                     for tag in &mut self.selected_tags {
@@ -715,9 +820,8 @@ impl SchematicsDialog {
         self.reset_editors();
         self.history
             .push(std::mem::replace(&mut self.screen, screen));
-        if !matches!(self.screen, Screen::Export(_)) {
-            self.scroll = 0.0;
-            self.label_scroll = 0.0;
+        if matches!(self.screen, Screen::Edit { .. }) {
+            self.edit_label_scroll = 0.0;
         }
         self.pressed = None;
         self.focus = None;
@@ -725,9 +829,8 @@ impl SchematicsDialog {
     fn back(&mut self) -> Option<SchematicCommand> {
         self.reset_editors();
         if let Some(screen) = self.history.pop() {
-            if !matches!(self.screen, Screen::Export(_)) {
-                self.scroll = 0.0;
-                self.label_scroll = 0.0;
+            if matches!(screen, Screen::Info(_)) {
+                self.info.last_frame = Instant::now();
             }
             self.screen = screen;
             self.focus = matches!(self.screen, Screen::Create { .. }).then_some(Field::Name);
@@ -840,20 +943,35 @@ impl SchematicsDialog {
             if description { 140.0 * s } else { 55.0 * s },
         )
     }
-    fn label_bounds(&self, metrics: &impl TextMetrics, bundle: &Bundle) -> Bounds {
+    fn label_scroll_mut(&mut self) -> &mut f32 {
+        if matches!(self.screen, Screen::Info(_)) {
+            &mut self.info.label_scroll
+        } else {
+            &mut self.edit_label_scroll
+        }
+    }
+    fn label_width(&self, schematic: &Schematic, metrics: &impl TextMetrics, bundle: &Bundle) -> f32 {
+        let s = self.ui.scale;
+        schematic.labels.borrow().iter()
+            .map(|tag| metrics.width(label_text(tag, bundle), FontKind::Default, s) + 58.0 * s)
+            .sum()
+    }
+    fn label_bounds(&self) -> Bounds {
         let s = self.ui.scale;
         if matches!(self.screen, Screen::Edit { .. }) {
             let field = self.edit_field(false);
             Bounds::new(field.x, field.y + 65.0 * s, field.width, 42.0 * s)
         } else {
-            let width = (800.0 * s).min(self.pane().width);
-            let title = metrics.width(bundle.resolve("@schematic.tags"), FontKind::Default, s) + 4.0 * s;
-            Bounds::new(
-                (self.ui.width - width) / 2.0 + title,
-                self.pane().y + self.pane().height + self.scroll - 86.0 * s,
-                width - title,
-                42.0 * s,
-            )
+            self.info.labels
+        }
+    }
+    fn label_clip(&self) -> Bounds {
+        let mut bounds = self.label_bounds();
+        bounds.width -= 46.0 * self.ui.scale;
+        if matches!(self.screen, Screen::Info(_)) {
+            intersection(bounds, pane_bounds(self.pane(), self.info.scroll.widget_area))
+        } else {
+            bounds
         }
     }
     fn controls(
@@ -1166,13 +1284,17 @@ impl SchematicsDialog {
             }
         }
         if let Screen::Info(index) | Screen::Edit { index, .. } = &self.screen {
-            let pane = self.label_bounds(metrics, bundle);
+            let pane = self.label_bounds();
             let schematic = catalog.schematics[*index].borrow();
             // buildTags sorts the shared Schematic.labels sequence itself: subsequent
             // saves/exports and existing aliases must observe the displayed tag order.
             let mut labels = schematic.labels.borrow_mut();
             labels.sort_by_key(|tag| catalog.tags.iter().position(|candidate| candidate == tag));
-            let mut x = pane.x - self.label_scroll;
+            let mut x = pane.x - if matches!(self.screen, Screen::Info(_)) {
+                self.info.label_scroll
+            } else {
+                self.edit_label_scroll
+            };
             for tag in labels.iter() {
                 let label = label_text(tag, bundle);
                 let width = metrics.width(label, FontKind::Default, s) + 52.0 * s;
@@ -1209,14 +1331,9 @@ impl SchematicsDialog {
     ) -> Bounds {
         match &control.hit {
             Hit::Filter(_) => self.tag_bounds(metrics, bundle),
-            Hit::RemoveLabel(..) => {
-                let mut pane = self.label_bounds(metrics, bundle);
-                pane.width -= 46.0 * self.ui.scale;
-                if matches!(self.screen, Screen::Info(_)) {
-                    pane = intersection(pane, self.pane());
-                }
-                pane
-            }
+            Hit::RemoveLabel(..) => self.label_clip(),
+            Hit::AddLabel(_) if matches!(self.screen, Screen::Info(_)) =>
+                pane_bounds(self.pane(), self.info.scroll.widget_area),
             _ => self.pane(),
         }
     }
@@ -1314,6 +1431,12 @@ impl SchematicsDialog {
                 None => None,
             };
         }
+        if matches!(self.screen, Screen::Info(_))
+            && self.info.pointer(&event, self.pane(), self.ui.pointer)
+        {
+            self.pressed = None;
+            return None;
+        }
         if let UiInput::PointerDown = &event {
             self.focus = match self.hit(catalog, context, metrics, bundle) {
                 Some(Hit::Field(field)) => Some(field),
@@ -1357,32 +1480,24 @@ impl SchematicsDialog {
                 {
                     let limit = self.tag_scroll_limit(catalog, metrics, bundle, self.tag_bounds(metrics, bundle));
                     self.tag_scroll = (self.tag_scroll + amount * 40.0 * s).clamp(0.0, limit);
-                } else if let Some(index) = match self.screen {
-                    Screen::Info(index) | Screen::Edit { index, .. } => Some(index),
-                    _ => None,
-                } && self
-                    .label_bounds(metrics, bundle)
-                    .contains(self.ui.pointer[0], self.ui.pointer[1])
-                {
-                    let width = catalog.schematics[index]
-                        .borrow()
-                        .labels
-                        .borrow()
-                        .iter()
-                        .map(|tag| metrics.width(label_text(tag, bundle), FontKind::Default, s) + 58.0 * s)
-                        .sum::<f32>();
-                    self.label_scroll = (self.label_scroll + amount * 40.0 * s)
-                        .clamp(0.0, (width - self.label_bounds(metrics, bundle).width + 46.0 * s).max(0.0));
-                } else if !matches!(self.screen, Screen::Export(_) | Screen::Import)
+                } else if let Screen::Info(index) | Screen::Edit { index, .. } = self.screen {
+                    let [x, y] = self.ui.pointer;
+                    if self.label_clip().contains(x, y) {
+                        let width = self.label_width(&catalog.schematics[index].borrow(), metrics, bundle);
+                        let limit = width - self.label_bounds().width + 46.0 * s;
+                        if limit > 0.0 {
+                            let scroll = self.label_scroll_mut();
+                            *scroll = (*scroll + amount * 40.0 * s).clamp(0.0, limit);
+                            return None;
+                        }
+                    }
+                    if matches!(self.screen, Screen::Info(_)) && self.pane().contains(x, y) {
+                        self.info.scroll.wheel(0.0, amount);
+                    }
+                } else if matches!(self.screen, Screen::Library)
                     && self.pane().contains(self.ui.pointer[0], self.ui.pointer[1])
                 {
-                    let delta = amount * 40.0 * s;
-                    if matches!(self.screen, Screen::Library) {
-                        self.library_rows(catalog.schematics, delta);
-                    } else {
-                        self.scroll = (self.scroll + delta)
-                            .clamp(0.0, (self.content_height - self.pane().height).max(0.0));
-                    }
+                    self.library_rows(catalog.schematics, amount * 40.0 * s);
                 }
             }
             UiInput::PointerDown => self.pressed = self.hit(catalog, context, metrics, bundle),
@@ -1494,8 +1609,13 @@ impl SchematicsDialog {
             list.color = Pal::ACCENT;
             list.text(&title, [self.ui.width / 2.0, dialog.y + dialog.height - 24.0 * self.ui.scale],
                 self.ui.scale, 0.0, align::CENTER, FontKind::Default);
-            list.rect(self.ui.width / 2.0 - 200.0 * self.ui.scale, dialog.y + dialog.height - 48.0 * self.ui.scale,
-                400.0 * self.ui.scale, 4.0 * self.ui.scale);
+            if matches!(self.screen, Screen::Create { .. }) {
+                list.rect(self.ui.width / 2.0 - 200.0 * self.ui.scale, dialog.y + dialog.height - 48.0 * self.ui.scale,
+                    400.0 * self.ui.scale, 4.0 * self.ui.scale);
+            } else {
+                list.rect(dialog.x + 4.0 * self.ui.scale, dialog.y + dialog.height - 48.0 * self.ui.scale,
+                    dialog.width - 8.0 * self.ui.scale, 3.0 * self.ui.scale);
+            }
         } else {
             self.ui.frame(list, &title, styles);
         }
@@ -1590,6 +1710,7 @@ impl SchematicsDialog {
                 context,
                 details,
                 bundle,
+                styles,
                 metrics,
                 render_preview,
             ),
@@ -1633,14 +1754,10 @@ impl SchematicsDialog {
                 self.name_editor.as_mut().unwrap().draw(list, metrics, 1.0);
             }
             Screen::ReplaceCaptured => {
-                list.color = Color::LIGHT_GRAY;
+                list.color = WHITE;
                 list.text_wrapped(bundle.resolve("@schematic.replace"),
-                    [self.ui.width / 2.0, self.ui.height / 2.0 + 15.0 * s], 500.0 * s,
+                    [self.ui.width / 2.0, self.ui.height / 2.0], 500.0 * s,
                     s, align::CENTER, FontKind::Default);
-                list.color = Pal::ACCENT;
-                list.text(self.capture_replacement().borrow().name(),
-                    [self.ui.width / 2.0, self.ui.height / 2.0 - 12.0 * s],
-                    s, 0.0, align::CENTER, FontKind::Default);
             }
             Screen::Delete(index) => {
                 list.color = Color::LIGHT_GRAY;
@@ -1789,58 +1906,37 @@ impl SchematicsDialog {
         context: SchematicContext,
         details: &SchematicDetails<'_>,
         bundle: &Bundle,
+        styles: &Styles,
         metrics: &impl TextMetrics,
         render_preview: &mut impl FnMut(&Schematic, &mut DrawList, Bounds),
     ) {
         let s = self.ui.scale;
         let pane = self.pane();
-        let top = pane.y + pane.height + self.scroll;
+        let line_height = metrics.line_height(FontKind::Default, s);
+        let summary = bundle.format(
+            "schematic.info",
+            &[
+                &schematic.width.to_string(),
+                &schematic.height.to_string(),
+                &schematic.tiles.len().to_string(),
+            ],
+        );
+        let tags = bundle.resolve("@schematic.tags");
+        let title_width = metrics.width(tags, FontKind::Default, s) + 4.0 * s;
+        let tag_height = (42.0 * s).max(line_height);
+        let header_height = (line_height + tag_height + 12.0 * s).round();
         let max_size = 800.0 * s;
-        let max_width = max_size.min(pane.width);
         let [pref_width, pref_height] = SchematicRenderer::size(schematic);
-        let preview_width = (pref_width as f32 * s).min(max_width);
-        // The info pane scrolls vertically. Only the width is constrained by the viewport.
+        // Image has zero minimum size. Its height keeps the scaled drawable's
+        // preferred height in the vertical pane, even when the column narrows.
         let preview_height = (pref_height as f32 * s).min(max_size).round();
-        list.push_clip(pane.rect());
-        list.color = Color::LIGHT_GRAY;
-        list.text(
-            bundle.format(
-                "schematic.info",
-                &[
-                    &schematic.width.to_string(),
-                    &schematic.height.to_string(),
-                    &schematic.tiles.len().to_string(),
-                ],
-            ),
-            [self.ui.width / 2.0, top - 18.0 * s],
-            s,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
-        );
-        list.color = WHITE;
-        list.text(
-            bundle.resolve("@schematic.tags"),
-            [(self.ui.width - max_width) / 2.0, top - 65.0 * s],
-            s,
-            0.0,
-            align::LEFT,
-            FontKind::Default,
-        );
-        let image = Bounds::new(
-            pane.x + ((pane.width - preview_width) / 2.0).round(),
-            top - (98.0 * s).round() - preview_height,
-            preview_width.round(),
-            preview_height,
-        );
-        SchematicImage::default().draw(list, schematic, image, s, false, render_preview);
         let requirements = schematic
             .requirements(details.blocks, details.items)
             .to_seq(|id| details.items.current_ref(id));
         // SchematicsDialog uses four image/label pairs per row. Arc Table
         // sizes each column to its widest label, including live shortages.
         let icon_size = 32.0 * s;
-        let row_height = icon_size.max(metrics.line_height(FontKind::Default, s));
+        let row_height = icon_size.max(line_height);
         let mut columns = [0.0_f32; 4];
         let mut cells = Vec::with_capacity(requirements.len());
         for (index, stack) in requirements.iter().enumerate() {
@@ -1864,7 +1960,74 @@ impl SchematicsDialog {
             columns[index % 4] = columns[index % 4].max(width);
             cells.push((item.ui_icon.as_ref().unwrap(), text));
         }
-        let left = (self.ui.width - columns.iter().sum::<f32>()) / 2.0;
+        let material_width = columns.iter().sum::<f32>();
+        let material_height = cells.len().div_ceil(4) as f32 * row_height + 12.0 * s;
+        let power_icon = self.info.power_icon_size;
+        let mut power = Vec::new();
+        let mut power_width = 0.0;
+        for (amount, color, sign) in [
+            (schematic.power_production(details.power_production) * 60.0, Pal::POWER_LIGHT, "+"),
+            (schematic.power_consumption(details.blocks) * 60.0, Pal::REMOVE, "-"),
+        ] {
+            if amount.abs() <= 0.000001 {
+                continue;
+            }
+            let text = format!("{sign}{}", auto_fixed(amount, 2));
+            let width = power_icon + 3.0 * s + metrics.width(&text, FontKind::Default, s);
+            if !power.is_empty() {
+                power_width += 15.0 * s;
+            }
+            power_width += width;
+            power.push((text, color, width));
+        }
+        let power_height = if power.is_empty() { 0.0 } else { line_height.max(power_icon) };
+        let min_width = metrics.width(&summary, FontKind::Default, s)
+            .max(title_width + 54.0 * s)
+            .max(material_width + 12.0 * s)
+            .max(power_width);
+        let description = schematic.description();
+        let description_width = |width: f32| (500.0 * s).min(width.max(min_width) - 16.0 * s);
+        let height = self.info.layout(pane, |width| {
+            let mut height = header_height + preview_height + material_height + power_height;
+            if !description.is_empty() {
+                height += 20.0 * s + metrics.wrapped_height(
+                    &description, FontKind::Default, s, description_width(width),
+                );
+            }
+            height
+        });
+        let label_width = self.label_width(schematic, metrics, bundle);
+        let scroll = &self.info.scroll;
+        let viewport = pane_bounds(pane, scroll.widget_area);
+        let center = viewport.x + viewport.width / 2.0;
+        let width = viewport.width.max(min_width);
+        // p.add(inner).growX() centers short content vertically.
+        let top = pane.y + scroll.widget_position()[1] + (scroll.widget_size[1] + height) / 2.0;
+        // buildTags uses fillX, not expandX. Center the occupied columns and
+        // leave the add button outside the horizontal label pane.
+        let tag_width = (title_width + label_width + 46.0 * s).min(width - 12.0 * s);
+        let tag_left = center - tag_width / 2.0;
+        let tag_y = top - line_height - 6.0 * s - tag_height / 2.0;
+        self.info.labels = Bounds::new(
+            tag_left + title_width, tag_y - 21.0 * s, tag_width - title_width, 42.0 * s,
+        );
+        self.info.label_scroll = self.info.label_scroll
+            .min((label_width - self.info.labels.width + 46.0 * s).max(0.0));
+
+        list.push_clip(viewport.rect());
+        list.color = Color::LIGHT_GRAY;
+        list.text(summary, [center, top - line_height / 2.0], s, 0.0, align::CENTER, FontKind::Default);
+        list.color = WHITE;
+        list.text(tags, [tag_left, tag_y], s, 0.0, align::LEFT, FontKind::Default);
+        let preview_width = (pref_width as f32 * s).min(max_size).min(width);
+        let image = Bounds::new(
+            viewport.x + ((viewport.width - preview_width) / 2.0).round(),
+            top - header_height - preview_height,
+            preview_width.round(),
+            preview_height,
+        );
+        SchematicImage::default().draw(list, schematic, image, s, false, render_preview);
+        let left = center - material_width / 2.0;
         let mut y = image.y - 6.0 * s;
         list.color = WHITE;
         for row in cells.chunks(4) {
@@ -1884,52 +2047,39 @@ impl SchematicsDialog {
             }
             y -= row_height;
         }
-        y -= 6.0 * s + 16.0 * s;
-        let consumption = schematic.power_consumption(details.blocks) * 60.0;
-        let production = schematic.power_production(details.power_production) * 60.0;
-        if consumption.abs() > 0.000001 || production.abs() > 0.000001 {
-            let icon = icon_code("power").unwrap();
-            let mut x = self.ui.width / 2.0;
-            if consumption.abs() > 0.000001 && production.abs() > 0.000001 {
-                x -= 90.0 * s;
-            }
-            for (amount, color, sign) in [
-                (production, Pal::POWER_LIGHT, "+"),
-                (consumption, Pal::REMOVE, "-"),
-            ] {
-                if amount.abs() <= 0.000001 {
-                    continue;
-                }
-                list.color = color;
-                crate::ui::icon_draw::centered(list, icon, [x - 40.0 * s, y]);
-                list.text(
-                    format!("{sign}{}", auto_fixed(amount, 2)),
-                    [x - 20.0 * s, y],
-                    s,
-                    0.0,
-                    align::LEFT,
-                    FontKind::Default,
-                );
-                x += 180.0 * s;
-            }
-            y -= 32.0 * s;
+        y -= 6.0 * s;
+        let mut x = center - power_width / 2.0;
+        for (text, color, width) in power {
+            let center_y = y - power_height / 2.0;
+            list.color = color;
+            crate::ui::icon_draw::centered_font(
+                list, icon_code("powerSmall").unwrap(), FontKind::Default,
+                [x + power_icon / 2.0, center_y],
+            );
+            list.text(text, [x + power_icon + 3.0 * s, center_y], s, 0.0, align::LEFT, FontKind::Default);
+            x += width + 15.0 * s;
         }
-        if !schematic.description().is_empty() {
+        y -= power_height;
+        if !description.is_empty() {
             y -= 20.0 * s;
-            let width = (500.0 * s).min(pane.width - 16.0 * s);
+            let width = description_width(viewport.width);
             list.color = Color::LIGHT_GRAY;
             list.text_wrapped(
-                schematic.description(),
-                [(self.ui.width - width) / 2.0, y],
+                description,
+                [center - width / 2.0, y],
                 width,
                 s,
                 align::LEFT | align::TOP,
                 FontKind::Default,
             );
-            y -= metrics.wrapped_height(&schematic.description(), FontKind::Default, s, width);
         }
-        self.content_height = top - y + 12.0 * s;
         list.pop_clip();
+        if scroll.scroll[1] {
+            let style = styles.get("defaultPane");
+            for (key, rect) in [("vScroll", scroll.v_scroll_bounds), ("vScrollKnob", scroll.v_knob_bounds)] {
+                style.drawable(key).unwrap().draw(list, pane_bounds(pane, rect), s, scroll.draw_alpha());
+            }
+        }
     }
 }
 

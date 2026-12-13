@@ -12,13 +12,20 @@ use std::{
 
 pub struct NativeFileDialog {
     worker: Option<JoinHandle<Option<FileSelection>>>,
+    saving: bool,
 }
 impl NativeFileDialog {
     pub fn launch(request: FileChooserRequest, last_directory: PathBuf) -> std::io::Result<Self> {
+        let saving = !request.open;
+        let last_directory = if saving {
+            std::path::absolute(last_directory)?
+        } else {
+            last_directory
+        };
         let worker = thread::Builder::new()
             .name("Mindustry file chooser".into())
             .spawn(move || choose(&request, &last_directory))?;
-        Ok(Self { worker: Some(worker) })
+        Ok(Self { worker: Some(worker), saving })
     }
 }
 
@@ -29,6 +36,9 @@ impl PendingFileDialog for NativeFileDialog {
         }
         match self.worker.take().unwrap().join() {
             Ok(selection) => Poll::Ready(Ok(selection)),
+            Err(_) if self.saving => Poll::Ready(Err(io::Error::other(
+                "Failed to execute native file chooser",
+            ))),
             Err(panic) => std::panic::resume_unwind(panic),
         }
     }
@@ -55,7 +65,7 @@ pub fn choose(request: &FileChooserRequest, last_directory: &Path) -> Option<Fil
         dialog = dialog.set_file_name(&request.file_name);
         vec![dialog.save_file()?]
     };
-    let files = request.native_result(files);
+    // DesktopLauncher remembers the selection before correcting the save suffix.
     let first = &files[0];
     let directory = if first.is_dir() {
         first.clone()
@@ -66,7 +76,7 @@ pub fn choose(request: &FileChooserRequest, last_directory: &Path) -> Option<Fil
             .to_owned()
     };
     Some(FileSelection {
-        files,
+        files: request.native_result(files),
         last_directory: directory,
     })
 }

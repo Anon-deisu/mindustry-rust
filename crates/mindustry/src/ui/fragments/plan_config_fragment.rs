@@ -515,31 +515,17 @@ impl PlanConfigFragment {
         let Some(selector) = &self.selector else {
             return Vec::new();
         };
-        let bounds = selector.bounds();
-        let pane = Bounds::new(
-            bounds.x,
-            bounds.y,
-            bounds.width,
-            bounds.height
-                - if selector.search_shown {
-                    44.0 * self.scale
-                } else {
-                    0.0
-                },
-        );
-        let cell = 40.0 * self.scale;
+        let pane = selector.pane();
         let origin = self.bounds.x + self.bounds.width / 2.0;
         self.tooltip_items
             .iter()
             .enumerate()
             .filter_map(|(index, (_, tooltip))| {
-                let x = pane.x + (index % selector.columns) as f32 * cell;
-                let y = pane.y + pane.height + selector.scroll
-                    - (index / selector.columns + 1) as f32 * cell;
-                let left = x.max(pane.x);
-                let bottom = y.max(pane.y);
-                let right = (x + cell).min(pane.x + pane.width);
-                let top = (y + cell).min(pane.y + pane.height);
+                let cell = selector.cell(index);
+                let left = cell.x.max(pane.x);
+                let bottom = cell.y.max(pane.y);
+                let right = (cell.x + cell.width).min(pane.x + pane.width);
+                let top = (cell.y + cell.height).min(pane.y + pane.height);
                 (right > left && top > bottom).then(|| TooltipTarget {
                     tooltip: tooltip.clone(),
                     bounds: Bounds::new(

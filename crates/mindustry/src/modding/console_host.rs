@@ -94,6 +94,8 @@ pub enum HostObject {
     ContentType(ContentType),
     ContentConstants(ContentType),
     ContentSequence(ContentType),
+    ContentTechNodes(ContentValue),
+    ContentSet { owner: ContentValue, planets: bool },
     TechTree,
     TechNodes {
         owner: Option<TechNodeRef>,
@@ -164,6 +166,10 @@ impl HostObject {
                 ContentValue::Other(k) => format!("content:{:?}:{}", k.content_type, k.id),
             },
             Self::TechNode(v) => format!("technode:{}", v.allocation_id()),
+            Self::ContentTechNodes(v) => format!("techNodes:{}", Self::Content(v.clone()).identity_key()),
+            Self::ContentSet { owner, planets } => format!(
+                "contentSet:{planets}:{}", Self::Content(owner.clone()).identity_key()
+            ),
             Self::TechNodes { owner, roots } => format!(
                 "technodes:{}:{roots}",
                 owner.as_ref().map_or(0, TechNodeRef::allocation_id)
@@ -245,7 +251,8 @@ impl HostObject {
             Self::ContentConstants(ContentType::Unit) => "mindustry.content.UnitTypes",
             Self::ContentConstants(ContentType::Liquid) => "mindustry.content.Liquids",
             Self::ContentConstants(_) => "mindustry.content.StatusEffects",
-            Self::TechNodes { .. } => "arc.struct.Seq",
+            Self::TechNodes { .. } | Self::ContentTechNodes(_) => "arc.struct.Seq",
+            Self::ContentSet { .. } => "arc.struct.ObjectSet",
             Self::TechTree => "mindustry.content.TechTree",
             Self::Player(_) => "mindustry.gen.Player",
             Self::Unit(_) => "mindustry.gen.Unit",
@@ -338,6 +345,9 @@ impl HostObject {
                 "flag",
                 "stack",
                 "itemTime",
+                "updateBuilding",
+                "buildAlpha",
+                "buildSpeedMultiplier",
             ],
             Self::Building(_) => &[
                 "id",
@@ -361,22 +371,14 @@ impl HostObject {
             Self::Content(ContentValue::Block(_)) => super::console_content_host::BLOCK_FIELDS,
             Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet =>
                 super::console_content_host::PLANET_FIELDS,
-            Self::Content(_) => &[
-                "id",
-                "name",
-                "localizedName",
-                "description",
-                "details",
-                "alwaysUnlocked",
-                "techNode",
-                "hidden",
-                "health",
-                "speed",
-                "hitSize",
-                "targetPriority",
-                "itemCapacity",
-                "size",
-            ],
+            Self::Content(ContentValue::Unit(_)) => super::console_content_host::UNIT_FIELDS,
+            Self::Content(ContentValue::Weather(_)) => super::console_content_host::WEATHER_FIELDS,
+            Self::Content(ContentValue::Status(_)) => super::console_content_host::STATUS_FIELDS,
+            Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Sector =>
+                super::console_content_host::PRESET_FIELDS,
+            Self::Content(value) if super::console_content_host::is_unlockable(value.key().content_type) =>
+                super::console_content_host::UNLOCKABLE_FIELDS,
+            Self::Content(_) => &["id", "name"],
             Self::ContentTypeClass => &[
                 "item",
                 "block",
@@ -398,10 +400,12 @@ impl HostObject {
                 "unitStance",
             ],
             Self::TechTree => &["all", "roots"],
-            Self::TechNodes { .. } | Self::ContentSequence(_) => &["size"],
+            Self::TechNodes { .. } | Self::ContentTechNodes(_) | Self::ContentSet { .. }
+            | Self::ContentSequence(_) => &["size"],
             Self::TechNode(_) => &[
                 "depth",
                 "name",
+                "planet",
                 "requiresUnlock",
                 "parent",
                 "rootNode",
@@ -570,21 +574,18 @@ impl HostObject {
                 "unitStance",
             ],
             Self::ResourcePart(part) => part.methods(),
-            Self::Content(ContentValue::Item(_)) => super::console_resource_host::ITEM_METHODS,
             Self::Content(ContentValue::Liquid(_)) => super::console_resource_host::LIQUID_METHODS,
             Self::Content(ContentValue::Block(_)) => super::console_content_host::BLOCK_METHODS,
             Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet =>
                 super::console_content_host::PLANET_METHODS,
-            Self::Content(_) => &[
-                "getContentType",
-                "unlocked",
-                "unlockedNow",
-                "locked",
-                "isHidden",
-            ],
+            Self::Content(ContentValue::Unit(_)) => super::console_content_host::UNIT_METHODS,
+            Self::Content(value) if super::console_content_host::is_unlockable(value.key().content_type) =>
+                super::console_content_host::UNLOCKABLE_METHODS,
+            Self::Content(_) => &["getContentType"],
             Self::ContentType(_) => &["ordinal", "name"],
-            Self::TechNode(_) => &["save", "reset", "remove"],
-            Self::TechNodes { .. } | Self::ContentSequence(_) => {
+            Self::TechNode(_) => &["localizedName", "save", "reset", "remove"],
+            Self::ContentSet { .. } => &["isEmpty", "notEmpty", "any", "contains", "get"],
+            Self::TechNodes { .. } | Self::ContentTechNodes(_) | Self::ContentSequence(_) => {
                 &["get", "isEmpty", "contains", "__references"]
             }
             _ => &[],
@@ -1135,6 +1136,9 @@ impl HostRuntime for CanonicalRuntime<'_> {
                     "flag" => n(u.flag),
                     "stack" => object(ItemStack(u.stack.clone())),
                     "itemTime" => n(u.item_time),
+                    "updateBuilding" => b(u.update_building),
+                    "buildAlpha" => n(u.build_alpha),
+                    "buildSpeedMultiplier" => n(u.build_speed_multiplier),
                     _ => return Err(missing(receiver, name)),
                 }
             }
@@ -1191,6 +1195,8 @@ impl HostRuntime for CanonicalRuntime<'_> {
             | BlockRequirement(_)
             | BlockRequirements(_)
             | ContentSequence(_)
+            | ContentTechNodes(_)
+            | ContentSet { .. }
             | TechTree
             | TechNode(_)
             | TechNodes { .. }
@@ -1609,6 +1615,8 @@ impl HostRuntime for CanonicalRuntime<'_> {
             | BlockRequirement(_)
             | BlockRequirements(_)
             | ContentSequence(_)
+            | ContentTechNodes(_)
+            | ContentSet { .. }
             | TechNode(_)
             | TechNodes { .. }
             | ItemStackClass
@@ -1686,6 +1694,8 @@ impl CanonicalRuntime<'_> {
             | ItemStackArray(_)
             | ItemStackList(_)
             | ContentSequence(_)
+            | ContentTechNodes(_)
+            | ContentSet { .. }
             | TechNodes { .. } => {
                 let value = self.content_call(receiver, "toString", &[])?;
                 string(&value)?.into()

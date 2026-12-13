@@ -172,6 +172,18 @@ impl super::Application {
         }
         Ok(())
     }
+    pub(super) fn open_filter_logic(&mut self) {
+        let editor = &self.ui.editor;
+        let dialog = if editor.info_generate.shown { &editor.info_generate } else { &editor.generate };
+        if let Some(code) = dialog.logic_code() {
+            // LogicDialog.show opens an empty canvas on a parse error.
+            if let Err(error) = self.ui.logic_dialog.show(code, true) {
+                self.ui.show_error_message(error.to_string());
+            }
+            self.ui.logic_dialog.in_editor = true;
+        }
+    }
+
     pub(super) fn input_editor_info_generate(&mut self, event: UiInput) -> io::Result<()> {
         let commands = self
             .ui
@@ -217,11 +229,11 @@ impl super::Application {
                         .clipboard_text()
                         .map_err(|error| io::Error::other(error.to_string()))?
                     {
-                        self.ui
-                            .editor
-                            .info_generate
+                        if let Err(error) = self.ui.editor.info_generate
                             .paste_text(&text, &self.content, &self.logic.world)
-                            .map_err(io::Error::other)?;
+                        {
+                            self.ui.show_exception("", &io::Error::other(error));
+                        }
                     }
                 }
                 GenerateCommand::Apply => unreachable!(

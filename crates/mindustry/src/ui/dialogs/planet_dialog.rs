@@ -16,7 +16,7 @@ use crate::{
     game::{Saves, SectorInfo, SectorStatMap},
     graphics::{
         draw::{DrawList, FontKind, TextureRegion, align},
-        g3d::{PlanetParams, PlanetRenderer, PlanetScene},
+        g3d::{Camera3D, PlanetParams, PlanetRenderer, PlanetScene, planet_renderer::OUTLINE_RAD},
         pal::Pal,
     },
     maps::generators::{
@@ -225,6 +225,7 @@ pub struct PlanetDialog {
     viewport: [f32; 2],
     scale: f32,
     pointer: [f32; 2],
+    pick_camera: Option<Camera3D>,
     pressed: Option<Hit>,
     dragging: bool,
     moved: bool,
@@ -271,6 +272,7 @@ impl Default for PlanetDialog {
             viewport: [0.0; 2],
             scale: 1.0,
             pointer: [0.0; 2],
+            pick_camera: None,
             pressed: None,
             dragging: false,
             moved: false,
@@ -297,6 +299,7 @@ impl PlanetDialog {
     /// ResearchDialog.hidden rebuilds the planet UI without changing the selected sector.
     pub fn setup(&mut self) {
         self.reset_search();
+        self.pick_camera = None;
         self.pressed = None;
         self.dragging = false;
         self.last_click = None;
@@ -641,6 +644,20 @@ impl PlanetDialog {
             .rotate(Vec3::Y, -planet.rotation(self.seconds))
             .set_length(4.0);
         self.zoom = self.zoom.clamp(planet.min_zoom, planet.max_zoom);
+    }
+    fn hover_planet(&self, view: &CampaignView<'_>) -> Option<ContentId> {
+        let [x, y] = self.pointer;
+        let ray = self.pick_camera.as_ref()?.mouse_ray(x, y);
+        view.planets
+            .all
+            .iter()
+            .filter(|planet| self.selectable_planet(planet, view))
+            .filter_map(|planet| {
+                let hit = ray.intersect_sphere(planet.position, OUTLINE_RAD * planet.radius)?;
+                Some((planet.id(), hit.dst(ray.origin)))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
     }
     fn view_planet(&mut self, planet: ContentId, view: &CampaignView<'_>) {
         self.state.planet = planet;
@@ -1102,12 +1119,14 @@ impl PlanetDialog {
         }
     }
     pub fn draw_hover(
-        &self,
+        &mut self,
         list: &mut DrawList,
         scene: &PlanetScene,
         view: &CampaignView<'_>,
         content_icons: &crate::ui::fonts::ContentIcons,
     ) {
+        // PlanetDialog.getHoverPlanet uses the displayed camera even on gridless planets.
+        self.pick_camera = Some(scene.camera.clone());
         let planet = &view.planets.all[self.state.planet as usize];
         if !planet.has_grid() {
             return;
@@ -1732,7 +1751,15 @@ impl PlanetDialog {
                 self.dragging = false;
                 let hit = self.hit(view, saves);
                 if self.pressed.take() == hit && !self.moved {
-                    match hit {
+                    // The capture listener picks a planet before mainView handles sector taps.
+                    let target = match hit {
+                        Some(Hit::Globe) => self.hover_planet(view)
+                            .filter(|id| *id != self.state.planet)
+                            .map(Hit::Planet)
+                            .or(hit),
+                        _ => hit,
+                    };
+                    match target {
                         Some(Hit::Back) => {
                             if self.icon_select {
                                 self.icon_select = false;

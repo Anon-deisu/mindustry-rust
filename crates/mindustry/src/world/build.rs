@@ -637,7 +637,18 @@ impl Build {
                 let previous_rotation = existing.rotation;
                 let building = world.buildings.get_mut(&id).unwrap();
                 building.rotation = rotation.rem_euclid(4);
-                world.rebuild_proximity(access, frame);
+                use super::blocks::distribution::runtime::LogisticsBlock;
+                if matches!(
+                    world.logistics.definition(&result).as_deref(),
+                    Some(LogisticsBlock::DuctRouter(_) | LogisticsBlock::StackRouter(_) | LogisticsBlock::DirectionalUnloader(_))
+                ) {
+                    // As in rotateBlock, update the original receiver and its cached arrow.
+                    let reference = world.buildings[&id].object_ref();
+                    world.update_building_proximity_ref(&reference, access, frame);
+                    world.buildings.get_mut(&id).unwrap().no_sleep();
+                } else {
+                    world.rebuild_proximity(access, frame);
+                }
                 world.construction.events.push(ConstructEvent::Rotated {
                     building: id,
                     builder,

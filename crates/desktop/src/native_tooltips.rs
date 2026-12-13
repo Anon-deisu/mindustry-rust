@@ -68,7 +68,14 @@ impl Application {
         if map_hover {
             targets = self.ui.custom.list.tooltip_targets();
         }
-        self.ui.tooltips.sync_targets(targets, campaign_hover || logic_hover || hover_enabled || plan_hover || map_hover,
+        let generate_hover = dialog_hover && self.ui.editor.shown && !self.ui.menu.platform.mobile
+            && !self.ui.logic_dialog.shown && (self.ui.editor.generate.shown || self.ui.editor.info_generate.shown);
+        if generate_hover {
+            let editor = &mut self.ui.editor;
+            let dialog = if editor.info_generate.shown { &mut editor.info_generate } else { &mut editor.generate };
+            targets = dialog.tooltip_targets(&self.logic.world, &self.ui.bundle);
+        }
+        self.ui.tooltips.sync_targets(targets, campaign_hover || logic_hover || hover_enabled || plan_hover || map_hover || generate_hover,
             self.native.as_ref().unwrap().renderer.font_metrics());
         let clickable = if hover_enabled && self.ui.tooltips.mouse_over_scene() && !self.ui.menu.platform.mobile {
             let visibility = super::visibility(&self.logic);

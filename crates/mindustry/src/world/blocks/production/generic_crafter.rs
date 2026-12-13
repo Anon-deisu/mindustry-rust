@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/world/blocks/production/GenericCrafter.java
 use super::{BuildingLease, ProductionBlock, ProductionContext, ProductionEffect, approach, read_f32};
 use crate::{
+    arc::math::Mathf,
     type_::{ItemStackRef, ItemStackArrayRef, LiquidStack},
     world::{Block, Building, Definition},
 };
@@ -209,13 +210,13 @@ impl GenericCrafterBuild {
             for output in outputs {
                 let value = (definition.liquid_capacity - liquids.get(&output.liquid))
                     / (output.amount * modifiers.output_multiplier * self.base.edelta(delta));
-                scaling = scaling.min(value);
-                max = max.max(value);
+                scaling = Mathf::min(scaling, value);
+                max = Mathf::max(max, value);
             }
         }
         increase
             * if block.dump_extra_liquid {
-                max.min(1.0)
+                Mathf::min(max, 1.0)
             } else {
                 scaling
             }
@@ -245,8 +246,10 @@ impl GenericCrafterBuild {
                     let inc = self.progress_increase(block, base, 1.0, delta, modifiers);
                     let liquids = self.base.liquids.as_mut().unwrap();
                     for output in outputs.iter() {
-                        let amount = (output.amount * inc)
-                            .min(base.liquid_capacity - liquids.get(&output.liquid));
+                        let amount = Mathf::min(
+                            output.amount * inc,
+                            base.liquid_capacity - liquids.get(&output.liquid),
+                        );
                         liquids.add(&output.liquid, amount);
                     }
                 }

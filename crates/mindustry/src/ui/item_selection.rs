@@ -16,12 +16,12 @@ pub struct SelectableContent<'a> {
     pub hidden: bool,
 }
 
-// PayloadSource/Constructor create buttons from a fixed content sequence.
-// Arc keeps these button actors until a search edit rebuilds the table.
-// Multiple Constructor.filter entries may refer to the same Block.
-struct PayloadButtons {
+// Arc keeps button actors until a search edit rebuilds the table. Their
+// checked state still comes from the live building or plan each frame.
+struct SelectionButtons {
     entries: Vec<ContentValue>,
     packed_columns: usize,
+    item_grid: bool,
     query: String,
     pressed: Option<usize>,
 }
@@ -37,7 +37,7 @@ pub struct ItemSelection {
     bounds: Bounds,
     pointer: [f32; 2],
     pressed: Option<ContentValue>,
-    payload_buttons: Option<PayloadButtons>,
+    buttons: Option<SelectionButtons>,
     search_focused: bool,
     search_cursor: usize,
     search_anchor: Option<usize>,
@@ -57,7 +57,7 @@ impl ItemSelection {
             bounds: Bounds::default(),
             pointer: [0.0, 0.0],
             pressed: None,
-            payload_buttons: None,
+            buttons: None,
             search_focused: false,
             search_cursor: 0,
             search_anchor: None,
@@ -72,8 +72,14 @@ impl ItemSelection {
         planet: ContentId,
         sun: ContentId,
     ) {
-        self.payload_buttons = None;
-        self.reset_search(items, unlocks, planet, sun);
+        let entries = self.reset_search(items, unlocks, planet, sun);
+        if items.first().is_some_and(|item| {
+            matches!(item.content.content_value(), ContentValue::Item(_))
+        }) {
+            self.set_buttons(entries, true);
+        } else {
+            self.buttons = None;
+        }
     }
     fn reset_search(
         &mut self,
@@ -98,15 +104,22 @@ impl ItemSelection {
         sun: ContentId,
     ) {
         let entries = self.reset_search(items, unlocks, planet, sun);
-        self.payload_buttons = Some(PayloadButtons {
+        self.set_buttons(entries, false);
+    }
+    fn set_buttons(&mut self, entries: Vec<ContentValue>, item_grid: bool) {
+        self.buttons = Some(SelectionButtons {
             packed_columns: entries.len().min(self.columns),
+            item_grid,
             query: String::new(),
             entries,
             pressed: None,
         });
     }
+    fn item_grid(&self) -> bool {
+        self.buttons.as_ref().is_some_and(|buttons| buttons.item_grid)
+    }
     pub(super) fn packed_width(&self, scale: f32) -> f32 {
-        let columns = self.payload_buttons.as_ref().map_or(self.columns, |buttons| buttons.packed_columns);
+        let columns = self.buttons.as_ref().map_or(self.columns, |buttons| buttons.packed_columns);
         columns as f32 * 40.0 * scale
     }
     pub fn filtered(
@@ -116,7 +129,7 @@ impl ItemSelection {
         planet: ContentId,
         sun: ContentId,
     ) -> Vec<ContentValue> {
-        if let Some(buttons) = &self.payload_buttons {
+        if let Some(buttons) = &self.buttons {
             return buttons.entries.clone();
         }
         Self::button_entries(&self.search, items, unlocks, planet, sun)
@@ -146,8 +159,9 @@ impl ItemSelection {
             + if self.search_shown { 44.0 } else { 0.0 })
             * scale;
         self.bounds = Bounds::new(x, top - height, self.packed_width(scale), height);
-        // ScrollPane does not offset its widget when there is no vertical scroll.
-        if self.payload_buttons.is_some() && count.div_ceil(self.columns) <= self.rows {
+        if self.buttons.as_ref().is_some_and(|buttons| !buttons.item_grid)
+            && count.div_ceil(self.columns) <= self.rows
+        {
             self.scroll = 0.0;
         }
     }
@@ -206,7 +220,7 @@ impl ItemSelection {
         self.search_cursor = start;
         start != end
     }
-    fn pane(&self) -> Bounds {
+    pub(super) fn pane(&self) -> Bounds {
         Bounds::new(
             self.bounds.x,
             self.bounds.y,
@@ -219,14 +233,31 @@ impl ItemSelection {
                 },
         )
     }
-    fn cell(&self, index: usize) -> Bounds {
+    pub(super) fn cell(&self, index: usize) -> Bounds {
         let pane = self.pane();
+        let size = 40.0 * self.scale;
+        let (left, offset) = match &self.buttons {
+            Some(buttons) if buttons.item_grid => {
+                let count = buttons.entries.len();
+                let width = count.min(self.columns) as f32 * size;
+                let rows = count.div_ceil(self.columns);
+                // ScrollPane.draw ignores amountY while the widget fits. The
+                // saved amount belongs to the block, even across search edits.
+                let offset = if rows > self.rows {
+                    let max_y = rows as f32 * size - pane.height;
+                    max_y - (max_y - self.scroll).trunc()
+                } else {
+                    0.0
+                };
+                (pane.x + (pane.width - width) / 2.0, offset)
+            }
+            _ => (pane.x, self.scroll),
+        };
         Bounds::new(
-            pane.x + (index % self.columns) as f32 * 40.0 * self.scale,
-            pane.y + pane.height + self.scroll
-                - (index / self.columns + 1) as f32 * 40.0 * self.scale,
-            40.0 * self.scale,
-            40.0 * self.scale,
+            left + (index % self.columns) as f32 * size,
+            pane.y + pane.height + offset - (index / self.columns + 1) as f32 * size,
+            size,
+            size,
         )
     }
     /// ItemSelection installs a pane exit listener that releases scroll focus.
@@ -247,7 +278,7 @@ impl ItemSelection {
     /// Scene cancellation releases that button without changing its value.
     pub fn cancel_touch_focus(&mut self) {
         self.pressed = None;
-        if let Some(buttons) = &mut self.payload_buttons {
+        if let Some(buttons) = &mut self.buttons {
             buttons.pressed = None;
         }
     }
@@ -271,17 +302,25 @@ impl ItemSelection {
         sun: ContentId,
     ) -> Option<Option<ContentValue>> {
         let ids = self.filtered(items, unlocks, planet, sun);
+        if self.search_focused && !self.item_grid()
+            && matches!(&event, UiInput::Text(_) | UiInput::KeyBackspace | UiInput::KeyDelete)
+        {
+            self.scroll = 0.0;
+        }
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::PointerDown => {
                 let index = self.hit_index(&ids);
                 self.pressed = index.map(|index| ids[index].clone());
-                if let Some(buttons) = &mut self.payload_buttons {
+                if let Some(buttons) = &mut self.buttons {
                     buttons.pressed = index;
                 }
-                self.search_focused = self.search_shown
-                    && self.bounds.contains(self.pointer[0], self.pointer[1])
-                    && !self.pane().contains(self.pointer[0], self.pointer[1]);
+                let [x, y] = self.pointer;
+                self.search_focused = self.search_shown && if self.item_grid() {
+                    self.search_field().contains(x, y)
+                } else {
+                    self.bounds.contains(x, y) && !self.pane().contains(x, y)
+                };
                 self.search_anchor = None;
                 if self.search_focused {
                     let x = self.pointer[0] - self.search_field().x + self.search_offset;
@@ -295,7 +334,7 @@ impl ItemSelection {
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
                 let index = self.hit_index(&ids);
-                if let Some(buttons) = &mut self.payload_buttons {
+                if let Some(buttons) = &mut self.buttons {
                     if buttons.pressed.take() != index {
                         return None;
                     }
@@ -308,6 +347,9 @@ impl ItemSelection {
             }
             UiInput::Scroll { amount } if self.has_scroll_focus(self.pointer) => {
                 // ScrollPane.getMouseWheelY uses the viewport without the search row.
+                if self.item_grid() && ids.len().div_ceil(self.columns) <= self.rows {
+                    return None;
+                }
                 let height = self.pane().height;
                 let content = ids.len().div_ceil(self.columns) as f32 * 40.0 * self.scale;
                 self.scroll = (self.scroll + amount * (height * 0.9 / 4.0))
@@ -320,7 +362,6 @@ impl ItemSelection {
                     self.search_cursor += character.len_utf8();
                 }
                 self.search_positions.clear();
-                self.scroll = 0.0;
             }
             UiInput::KeyBackspace if self.search_focused => {
                 if !self.erase_search_selection() && self.search_cursor > 0 {
@@ -333,7 +374,6 @@ impl ItemSelection {
                     self.search_cursor = previous;
                 }
                 self.search_positions.clear();
-                self.scroll = 0.0;
             }
             UiInput::KeyDelete if self.search_focused => {
                 if !self.erase_search_selection() && self.search_cursor < self.search.len() {
@@ -346,7 +386,6 @@ impl ItemSelection {
                     self.search.replace_range(self.search_cursor..next, "");
                 }
                 self.search_positions.clear();
-                self.scroll = 0.0;
             }
             UiInput::KeyLeft if self.search_focused => {
                 self.search_anchor = None;
@@ -376,7 +415,7 @@ impl ItemSelection {
             }
             _ => {}
         }
-        if let Some(buttons) = &mut self.payload_buttons {
+        if let Some(buttons) = &mut self.buttons {
             if buttons.query != self.search {
                 buttons.query.clone_from(&self.search);
                 buttons.entries = Self::button_entries(&self.search, items, unlocks, planet, sun);
@@ -389,7 +428,7 @@ impl ItemSelection {
     fn checked(&self, holder: Option<&ContentValue>, id: &ContentValue, index: usize) -> bool {
         // ButtonGroup permits one check. In actor order the last matching
         // button unchecks its predecessor without submitting a clear.
-        holder == Some(id) && self.payload_buttons.as_ref().is_none_or(|buttons| {
+        holder == Some(id) && self.buttons.as_ref().is_none_or(|buttons| {
             buttons.entries.iter().rposition(|entry| entry == id) == Some(index)
         })
     }
@@ -519,7 +558,7 @@ impl ItemSelection {
                 .content;
             let cell = self.cell(index);
             let state = if self.pressed.as_ref() == Some(&id)
-                && self.payload_buttons.as_ref().is_none_or(|buttons| buttons.pressed == Some(index))
+                && self.buttons.as_ref().is_none_or(|buttons| buttons.pressed == Some(index))
             {
                 "down"
             } else if self.checked(holder, &id, index) {

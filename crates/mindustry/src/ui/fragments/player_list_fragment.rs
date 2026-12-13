@@ -2,7 +2,10 @@
 use crate::{
     EntityId, TeamId,
     arc::{
-        scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
+        scene::ui::{
+            scroll_pane::{DrawableMetrics, ScrollPane},
+            text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
+        },
         util::{Interval, strings::strip_colors},
     },
     core::Logic,
@@ -13,11 +16,13 @@ use crate::{
     ui::{
         Bundle, Styles, UiAction, UiInput,
         dialogs::network_widgets::DialogFrame,
-        element::{Bounds, TextMetrics, WHITE, rgba},
+        element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
-        menu_builder::MenuAssetSource,
+        menu_builder::{MenuAssetSource, PaneGesture, pane_bounds},
+        styles::Drawable,
     },
 };
+use std::time::Instant;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlayerListCommand {
@@ -70,7 +75,10 @@ pub struct PlayerListFragment {
     search: TextField,
     query: String,
     reason: TextField,
-    scroll: f32,
+    scroll: ScrollPane,
+    gesture: Option<PaneGesture>,
+    scroll_focus: bool,
+    row_count: usize,
     refresh: Interval,
     server: bool,
     local_admin: bool,
@@ -90,7 +98,13 @@ impl Default for PlayerListFragment {
             search: TextField::default(),
             query: String::new(),
             reason: TextField::default(),
-            scroll: 0.0,
+            scroll: ScrollPane {
+                disable: [true, false],
+                ..ScrollPane::default()
+            },
+            gesture: None,
+            scroll_focus: false,
+            row_count: 0,
             refresh: Interval::default(),
             server: false,
             local_admin: false,
@@ -110,8 +124,11 @@ impl PlayerListFragment {
         self.shown = !self.shown;
         self.frame.pressed = None;
         self.error = None;
-        self.scroll = 0.0;
         if !self.shown {
+            self.gesture = None;
+            self.scroll_focus = false;
+            self.scroll.cancel();
+            self.scroll.panning = false;
             self.popup = None;
             self.search = TextField::default();
             self.reason = TextField::default();
@@ -173,7 +190,7 @@ impl PlayerListFragment {
             })
             .collect();
         self.players.sort_by_key(|player| (player.team, !player.admin));
-        self.scroll = self.scroll.min(self.max_scroll());
+        self.layout_pane();
         // A row index can refer to a different player after a leave or team change.
         if pressed != self.pressed_player() {
             self.frame.pressed = None;
@@ -202,11 +219,93 @@ impl PlayerListFragment {
         let row = rows.get(id / 2)?;
         Some((row.reference.clone(), self.can_manage(row)))
     }
-    fn max_scroll(&self) -> f32 {
-        ((self.visible().len() as f32 * 64.0 + 5.0) * self.frame.scale - self.pane().height).max(0.0)
+    fn content_height(&self) -> f32 {
+        (self.row_count.max(1) as f32 * 64.0 + 5.0) * self.frame.scale
+    }
+    fn layout_pane(&mut self) {
+        self.row_count = self.visible().len();
+        let p = self.pane();
+        let height = self.content_height();
+        self.scroll.layout(p.width, p.height, [p.width, height]);
+        self.scroll.prepare_draw();
+    }
+    pub fn act(&mut self, delta_seconds: f32, pointer: [f32; 2]) {
+        self.frame.pointer = pointer;
+        self.scroll_focus = self.has_scroll_focus(pointer);
+        self.scroll.act(delta_seconds);
+    }
+    // ScrollPane requests focus on enter or touch down; leaving it alone does
+    // not release the focus. Scene clears it when the list is hidden.
+    pub fn has_scroll_focus(&self, [x, y]: [f32; 2]) -> bool {
+        self.shown && self.popup.is_none() && (self.scroll_focus || self.pane().contains(x, y))
+    }
+    fn prepare_pane(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
+        let style = styles.get("defaultPane");
+        let scale = self.frame.scale;
+        let metric = |key: &str| {
+            let Drawable::Atlas(name) = style.drawable(key).unwrap() else { unreachable!() };
+            let region = assets.region(name);
+            DrawableMetrics {
+                min_width: region.width * scale,
+                min_height: region.height * scale,
+                ..DrawableMetrics::default()
+            }
+        };
+        self.scroll.style.v_scroll = Some(metric("vScroll"));
+        self.scroll.style.v_knob = Some(metric("vScrollKnob"));
+        self.layout_pane();
+    }
+    fn pane_input(&mut self, event: &UiInput) -> bool {
+        let p = self.pane();
+        let [x, y] = self.frame.pointer;
+        self.scroll_focus = self.has_scroll_focus([x, y]);
+        match event {
+            UiInput::Scroll { amount } if self.scroll_focus => {
+                self.scroll.wheel(0.0, *amount)
+            }
+            UiInput::PointerDown if p.contains(x, y) => {
+                if self.scroll.pointer_down(x - p.x, y - p.y, 0, true) {
+                    self.frame.pressed = None;
+                    return true;
+                }
+                if self.scroll.scroll[1] {
+                    self.scroll.gesture_touch_down();
+                    self.gesture = Some(PaneGesture::new(0, [x, y], 0, Instant::now()));
+                }
+                false
+            }
+            UiInput::PointerMoved { .. } => {
+                if self.scroll.pointer_dragged(x - p.x, y - p.y, 0) {
+                    return true;
+                }
+                if let Some(gesture) = &mut self.gesture {
+                    if let Some([dx, dy]) = gesture.dragged(
+                        [x, y], 0, Instant::now(), self.scroll.half_tap_square_size,
+                    ) {
+                        self.scroll.panning = true;
+                        if self.scroll.pan(dx, dy) {
+                            self.frame.pressed = None;
+                        }
+                    }
+                }
+                false
+            }
+            UiInput::PointerUp => {
+                if let Some(mut gesture) = self.gesture.take() {
+                    if gesture.up([x, y], 0, Instant::now(), &mut self.scroll) {
+                        self.frame.pressed = None;
+                    }
+                }
+                self.scroll.pointer_up(0)
+            }
+            _ => false,
+        }
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
+        if self.shown {
+            self.layout_pane();
+        }
     }
     pub fn request_failed(&mut self, error: String) {
         self.error = Some(error);
@@ -235,17 +334,20 @@ impl PlayerListFragment {
             .collect()
     }
     fn panel(&self) -> Bounds {
-        self.frame
-            .center(if self.mobile { 404.0 } else { 524.0 }, 650.0)
+        let width = if self.mobile || self.row_count == 0 { 404.0 } else { 524.0 };
+        let height = 200.0 * self.frame.scale + self.content_height();
+        let w = (width * self.frame.scale + self.scroll.scroll_bar_width()).min(self.frame.width);
+        let h = height.min(self.frame.height);
+        Bounds::new((self.frame.width - w) / 2.0, (self.frame.height - h) / 2.0, w, h)
     }
     fn pane(&self) -> Bounds {
         let p = self.panel();
         let s = self.frame.scale;
         Bounds::new(
             p.x + 14.0 * s,
-            p.y + 74.0 * s,
+            p.y + 84.0 * s,
             p.width - 28.0 * s,
-            p.height - 190.0 * s,
+            p.height - 200.0 * s,
         )
     }
     fn search_bounds(&self) -> Bounds {
@@ -260,13 +362,30 @@ impl PlayerListFragment {
     }
     fn row(&self, index: usize) -> Bounds {
         let p = self.pane();
+        let [dx, dy] = self.scroll.widget_position();
         let s = self.frame.scale;
         Bounds::new(
-            p.x + 13.0 * s,
-            p.y + p.height + self.scroll - (index + 1) as f32 * 64.0 * s,
-            p.width - 26.0 * s,
+            p.x + dx + 13.0 * s,
+            p.y + dy + self.scroll.widget_size[1] - (index + 1) as f32 * 64.0 * s,
+            self.scroll.widget_size[0] - 26.0 * s,
             64.0 * s,
         )
+    }
+    fn icon_bounds(&self, row: Bounds) -> Bounds {
+        let s = self.frame.scale;
+        Bounds::new(row.x + 5.0 * s, row.y + 10.0 * s, 50.0 * s, 50.0 * s)
+    }
+    fn icon_clickable(&self, player: &PlayerRow) -> bool {
+        !(self.fog_pvp && player.team != self.local_team)
+    }
+    fn icon_hovered(&self, row: Bounds, player: &PlayerRow) -> bool {
+        let [x, y] = self.frame.pointer;
+        self.icon_clickable(player) && self.icon_bounds(row).contains(x, y)
+            && pane_bounds(self.pane(), self.scroll.widget_area).contains(x, y)
+    }
+    pub fn hand_cursor(&self) -> bool {
+        self.popup.is_none() && self.visible().into_iter().enumerate()
+            .any(|(index, player)| self.icon_hovered(self.row(index), player))
     }
     fn menu_button(&self, index: usize, count: usize) -> Bounds {
         let p = self.frame.center(240.0, count as f32 * 61.0);
@@ -293,11 +412,11 @@ impl PlayerListFragment {
     fn panel_button(&self, index: usize) -> Bounds {
         let p = self.panel();
         let s = self.frame.scale;
-        let w = (p.width - 20.0 * s) / 3.0;
+        let w = (p.width - 48.0 * s) / 3.0;
         Bounds::new(
-            p.x + 10.0 * s + index as f32 * w,
-            p.y + 10.0 * s,
-            w - 4.0 * s,
+            p.x + 24.0 * s + index as f32 * w,
+            p.y + 24.0 * s,
+            w,
             50.0 * s,
         )
     }
@@ -351,22 +470,23 @@ impl PlayerListFragment {
             (1, self.panel_button(0), self.server),
             (2, self.panel_button(1), self.server),
         ];
-        let p = self.pane();
+        let p = pane_bounds(self.pane(), self.scroll.widget_area);
         for (index, player) in self.visible().into_iter().enumerate() {
             let row = self.row(index);
-            if row.y + row.height <= p.y || row.y >= p.y + p.height {
+            let icon = self.icon_bounds(row);
+            if icon.y + icon.height <= p.y || icon.y >= p.y + p.height {
                 continue;
             }
-            let y = row.y.max(p.y);
-            let h = (row.y + 50.0 * s).min(p.y + p.height) - y;
+            let y = icon.y.max(p.y);
+            let h = (icon.y + icon.height).min(p.y + p.height) - y;
             buttons.push((
                 100 + index * 2,
-                Bounds::new(row.x, y, 50.0 * s, h),
-                player.alive && !(self.fog_pvp && player.team != self.local_team),
+                Bounds::new(icon.x, y, icon.width, h),
+                player.alive && self.icon_clickable(player),
             ));
             buttons.push((
                 101 + index * 2,
-                Bounds::new(row.x + row.width - 50.0 * s, y, 50.0 * s, h),
+                Bounds::new(row.x + row.width - 55.0 * s, y, 50.0 * s, h),
                 self.can_manage(player) || self.can_vote(player),
             ));
         }
@@ -527,11 +647,14 @@ impl PlayerListFragment {
             if matches!(event, UiInput::PointerDown) {
                 let [x, y] = self.frame.pointer;
                 field.input(&UiInput::PointerMoved { x, y }, metrics);
+                if search && !field.bounds.contains(x, y) {
+                    field.set_focused(false);
+                }
             }
             let response = field.input(&event, metrics);
             if search && response.changed {
                 self.query = field.text().unwrap().to_lowercase();
-                self.scroll = 0.0;
+                self.layout_pane();
                 self.frame.pressed = None;
             }
             if response.handled {
@@ -540,6 +663,9 @@ impl PlayerListFragment {
                     command => Some(UiAction::TextFieldCommand(command)),
                 }).collect();
             }
+        }
+        if self.popup.is_none() && self.pane_input(&event) {
+            return Vec::new();
         }
         match event {
             UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons()),
@@ -557,9 +683,6 @@ impl PlayerListFragment {
                     self.frame.pressed = None;
                 }
             }
-            UiInput::Scroll { amount } if self.popup.is_none() => {
-                self.scroll = (self.scroll + amount * 40.0 * self.frame.scale).clamp(0.0, self.max_scroll());
-            }
             _ => {}
         }
         Vec::new()
@@ -568,10 +691,11 @@ impl PlayerListFragment {
         &mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles,
         metrics: &impl TextMetrics, assets: &impl MenuAssetSource,
     ) {
+        self.prepare_pane(styles, assets);
         self.prepare_field(bundle, styles, metrics, assets);
         let p = self.panel();
         let s = self.frame.scale;
-        list.color = rgba(0x252525ee);
+        list.color = WHITE;
         list.nine_patch("button-trans", p.rect(), s);
         if let Some(popup) = &self.popup {
             let title = match popup {
@@ -700,24 +824,35 @@ impl PlayerListFragment {
         );
         self.search.draw(list, metrics, 1.0);
         let pane = self.pane();
-        list.push_clip(pane.rect());
+        let viewport = pane_bounds(pane, self.scroll.widget_area);
+        list.push_clip(viewport.rect());
         let visible = self.visible();
         if visible.is_empty() {
-            self.frame.label(list, bundle, "@players.notfound", pane);
+            self.frame.label(list, bundle, "@players.notfound", viewport);
         }
         for (index, player) in visible.into_iter().enumerate() {
             let row = self.row(index);
+            let icon = self.icon_bounds(row);
+            list.color = WHITE;
+            list.nine_patch("underline", row.rect(), s);
             let team = Team::get(player.team.into());
             list.color = team.color;
-            list.rect(row.x, row.y, 50.0 * s, 50.0 * s);
-            list.color = rgba(0x252525ff);
-            list.rect(row.x + 4.0 * s, row.y + 4.0 * s, 42.0 * s, 42.0 * s);
+            if self.icon_hovered(row, player) {
+                list.color.mul(1.3);
+            }
+            let stroke = 4.0 * s;
+            let left = icon.x - stroke / 2.0;
+            let bottom = icon.y - stroke / 2.0;
+            list.rect(left, bottom, icon.width + stroke, stroke);
+            list.rect(left, bottom + icon.height, icon.width + stroke, stroke);
+            list.rect(left, bottom + stroke, stroke, icon.height - stroke);
+            list.rect(left + icon.width, bottom + stroke, stroke, icon.height - stroke);
             list.color = WHITE;
             let fit = (34.0 * s / player.icon.width.max(player.icon.height)).min(1.0);
             list.sprite(
                 &player.icon.name,
-                row.x + 25.0 * s,
-                row.y + 25.0 * s,
+                icon.x + icon.width / 2.0,
+                icon.y + icon.height / 2.0,
                 player.icon.width * fit,
                 player.icon.height * fit,
                 0.0,
@@ -726,22 +861,22 @@ impl PlayerListFragment {
             let action = self.can_manage(player) || self.can_vote(player);
             let right = if action { 50.0 * s } else { 0.0 };
             let badge_width = if badge { 35.0 * s } else { 0.0 };
+            let name_width = row.width - 80.0 * s - right - badge_width;
+            let name_height = metrics.wrapped_height(&player.colored_name, FontKind::Outline, s, name_width);
             list.text_wrapped(
                 &player.colored_name,
-                [row.x + 60.0 * s, row.y + 46.0 * s],
-                row.width - 70.0 * s - right - badge_width,
+                [row.x + 65.0 * s, icon.y + (icon.height + name_height) / 2.0],
+                name_width,
                 s,
                 align::LEFT | align::TOP,
                 FontKind::Outline,
             );
-            list.color = rgba(0x6c6c6cff);
-            list.rect(row.x, row.y - 4.0 * s, row.width, 1.0 * s);
             if badge {
                 list.color = WHITE;
                 crate::ui::icon_draw::centered(
                     list,
                     icon_code("admin").unwrap(),
-                    [row.x + row.width - right - 20.0 * s, row.y + 25.0 * s],
+                    [row.x + row.width - right - 25.0 * s, icon.y + icon.height / 2.0],
                 );
             }
             if action {
@@ -749,7 +884,7 @@ impl PlayerListFragment {
                     list,
                     styles,
                     101 + index * 2,
-                    Bounds::new(row.x + row.width - 50.0 * s, row.y, 50.0 * s, 50.0 * s),
+                    Bounds::new(row.x + row.width - 55.0 * s, icon.y, icon.width, icon.height),
                     if self.can_manage(player) {
                         "menu"
                     } else {
@@ -762,6 +897,17 @@ impl PlayerListFragment {
             }
         }
         list.pop_clip();
+        if self.scroll.scroll[1] {
+            let style = styles.get("defaultPane");
+            for (key, bounds) in [
+                ("vScroll", self.scroll.v_scroll_bounds),
+                ("vScrollKnob", self.scroll.v_knob_bounds),
+            ] {
+                style.drawable(key).unwrap().draw(
+                    list, pane_bounds(pane, bounds), s, self.scroll.draw_alpha(),
+                );
+            }
+        }
         for (index, id, text) in [
             (0, 1, "@server.bans"),
             (1, 2, "@server.admins"),

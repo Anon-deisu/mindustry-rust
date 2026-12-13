@@ -177,6 +177,7 @@ impl Application {
 
     // DesktopInput.update and PlayerListFragment.build share the live desktop binding.
     pub(super) fn update_native_player_list(&mut self) {
+        let was_shown = self.ui.players.shown;
         let toggle = self.input_controller.as_desktop().is_some()
             && self.net.active() && self.logic.state.is_game()
             && self.input.tap(&self.bindings, mindustry::input::Binding::PlayerList)
@@ -188,6 +189,9 @@ impl Application {
             self.ui.players.toggle();
         }
         self.sync_native_player_list(toggle);
+        if was_shown && !self.ui.players.shown {
+            self.native.as_ref().unwrap().surface.set_cursor_icon(crate::client_surface::SurfaceCursor::Default);
+        }
     }
 
     fn sync_native_player_list(&mut self, force: bool) {
@@ -518,6 +522,23 @@ impl Application {
             return Ok(Some((actions, Vec::new())));
         }
         if self.ui.editor.shown {
+            if (self.ui.editor.generate.shown || self.ui.editor.info_generate.shown)
+                && matches!(&event, UiInput::PointerMiddleDown | UiInput::PointerMiddleUp
+                    | UiInput::PointerRightDown | UiInput::PointerRightUp)
+            {
+                let clipboard = if event == UiInput::PointerRightUp {
+                    self.clipboard_text().map_err(|error| io::Error::other(error.to_string()))?
+                } else {
+                    None
+                };
+                let editor = &mut self.ui.editor;
+                let dialog = if editor.info_generate.shown { &mut editor.info_generate } else { &mut editor.generate };
+                if let Some(text) = dialog.block_shortcut(&event, &self.logic.world, clipboard.as_deref()) {
+                    self.copy_text(&text).map_err(|error| io::Error::other(error.to_string()))?;
+                    self.ui.show_info_fade("@copied");
+                }
+                return Ok(Some((Vec::new(), Vec::new())));
+            }
             if self.ui.editor.objectives.shown {
                 let clipboard = self.clipboard_text().map_err(|error| io::Error::other(error.to_string()))?;
                 self.ui.editor.objectives.set_clipboard_available(clipboard.as_deref());
@@ -560,6 +581,7 @@ impl Application {
             }
             if self.ui.editor.info_generate.shown {
                 self.input_editor_info_generate(event)?;
+                self.open_filter_logic();
                 return Ok(Some((Vec::new(), Vec::new())));
             }
             if self.ui.editor.sector_generate.shown {
@@ -693,6 +715,9 @@ impl Application {
                     &mut frame,
                 )
             })?;
+            if self.ui.editor.generate.shown {
+                self.open_filter_logic();
+            }
             return Ok(Some((
                 actions.into_iter().map(UiAction::EditorCommand).collect(),
                 Vec::new(),
@@ -724,6 +749,7 @@ impl Application {
             if self.ui.players.needs_live_target(&event) {
                 self.sync_native_player_list(true);
                 if !self.ui.players.shown {
+                    self.native.as_ref().unwrap().surface.set_cursor_icon(crate::client_surface::SurfaceCursor::Default);
                     return Ok(Some((Vec::new(), Vec::new())));
                 }
             }
@@ -731,6 +757,9 @@ impl Application {
             let actions = self.ui.players.input(
                 event, &self.ui.bundle, &self.ui.styles, renderer.font_metrics(), renderer,
             );
+            if !self.ui.players.shown {
+                self.native.as_ref().unwrap().surface.set_cursor_icon(crate::client_surface::SurfaceCursor::Default);
+            }
             return Ok(Some((actions, Vec::new())));
         }
         // Keep the context-backed dialogs above and the original simple-dialog
@@ -842,6 +871,9 @@ impl Application {
         } else {
             HashMap::new()
         };
+        if self.ui.players.shown {
+            self.ui.players.act(delta_ticks / 60.0, self.input.pointer);
+        }
         self.update_plan_config(delta_ticks / 60.0);
         let scene = self.prepare_campaign_scene(delta_ticks);
         if scene.is_some() {
@@ -1139,6 +1171,13 @@ impl Application {
             &self.planets,
             &self.sector_presets,
         );
+        if self.ui.players.shown && self.ui.player_list_binding_available() {
+            native.surface.set_cursor_icon(if self.ui.players.hand_cursor() {
+                crate::client_surface::SurfaceCursor::Pointer
+            } else {
+                crate::client_surface::SurfaceCursor::Default
+            });
+        }
         // StatValues.withTooltip installs the hand cursor on visible item links.
         // Re-hit the laid-out links when scrolling moves an icon under the mouse.
         let result_covers_icons = self.ui.restart.shows_menu_button();
@@ -1760,6 +1799,13 @@ impl Application {
             sun_id: mindustry::content::Planets::SUN,
         };
         if self.ui.hud.shown() {
+            if self.input_controller.as_desktop().is_some() {
+                self.ui.placement.prepare_block_header(
+                    self.input_controller.handler().block.as_ref(),
+                    self.logic.players.player(self.local_player_id).team, &context,
+                    &self.bindings, &self.ui.bundle, self.native.as_ref().unwrap().renderer.font_metrics(),
+                );
+            }
             self.ui.placement.draw(
                 &mut self.draw_list,
                 self.input_controller.handler().block.as_ref(),

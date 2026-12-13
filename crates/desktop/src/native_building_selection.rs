@@ -17,6 +17,19 @@ impl Application {
     /// the building hover display; a configuration panel is not a world target.
     pub(super) fn native_world_mouse_captured(&mut self) -> bool {
         self.native_non_hint_mouse_captured() || self.ui.hints.has_mouse(self.input.pointer)
+            || self.native_desktop_hint_has_mouse()
+    }
+
+    // InputHandler sends its group to the back of hudGroup. Its labels cover
+    // world tiles but never occlude the HintsFragment skip button or block grid.
+    pub(super) fn native_desktop_hint_has_mouse(&self) -> bool {
+        self.input_controller.as_desktop().is_some_and(|desktop| {
+            desktop.build_hint_has_mouse(self.input.pointer) || desktop.schematic_controls_has_mouse(
+                self.input.pointer, self.native.as_ref().unwrap().surface.inner_size().width as f32,
+                self.ui_scale, self.ui.hud.shown(), self.ui.settings.settings.get_bool("hints"),
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+            )
+        })
     }
 
     /// The existing scene actors above the hints also determine its ClickListener hit.
@@ -29,12 +42,6 @@ impl Application {
             || self.ui.hud.has_mouse(self.input.pointer, &self.logic)
             || self.ui.hud_unit_info.has_mouse(self.input.pointer)
             || self.ui.console.captures_pointer(self.input.pointer)
-            || self.input_controller.as_desktop().is_some_and(|desktop| desktop.schematic_controls_has_mouse(
-                self.input.pointer, self.native.as_ref().unwrap().surface.inner_size().width as f32,
-                self.ui_scale,
-                self.ui.hud.shown(), &self.bindings, &self.ui.bundle,
-                self.native.as_ref().unwrap().renderer.font_metrics(),
-            ))
         {
             return true;
         }

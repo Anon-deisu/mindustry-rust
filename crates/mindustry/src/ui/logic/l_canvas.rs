@@ -65,9 +65,17 @@ struct Selection {
     values: Vec<&'static str>,
     scroll: f32,
     anchor: Bounds,
+    columns: usize,
     cell: [f32; 2],
     closing: Option<f32>,
 }
+
+impl Selection {
+    fn height(&self, scale: f32) -> f32 {
+        self.values.len().div_ceil(self.columns) as f32 * self.cell[1] * scale
+    }
+}
+
 struct Drag {
     statement: StatementId,
     address: usize,
@@ -104,6 +112,7 @@ pub struct LCanvas {
     jump_heights: BTreeMap<StatementId, f32>,
     editors: BTreeMap<(StatementId, usize), TextField>,
     text_style: TextFieldStyle,
+    op_equals_width: f32,
     tooltip_cache: tooltips::TooltipCache,
     content_tabs: BTreeMap<StatementId, usize>,
 }
@@ -131,6 +140,7 @@ impl Default for LCanvas {
             jump_heights: BTreeMap::new(),
             editors: BTreeMap::new(),
             text_style: TextFieldStyle::default(),
+            op_equals_width: 0.0,
             tooltip_cache: Default::default(),
             content_tabs: BTreeMap::new(),
         }
@@ -207,6 +217,7 @@ impl LCanvas {
         self.text_style = style;
     }
     pub fn prepare(&mut self, metrics: &impl TextMetrics) {
+        self.op_equals_width = metrics.width(" = ", FontKind::Default, self.scale);
         for (id, card) in self.cards() {
             let fields = self.fields(&self.statement(id).statement);
             for (position, field) in fields.into_iter().enumerate() {
@@ -427,9 +438,11 @@ impl LCanvas {
         let before = self.statement(id).statement.fields.clone();
         statement_editor::choose(&mut self.statement_mut(id).statement, field, value);
         let after = self.statement(id).statement.fields.clone();
-        // JumpStatement and SelectStatement both rebuild the comparison table.
-        let rebuild = matches!(self.statement(id).statement.opcode.as_str(), "jump" | "select")
-            && field == 1;
+        // OperationStatement rebuilds all inputs from dest, a and the retained b.
+        let rebuild = matches!(
+            (self.statement(id).statement.opcode.as_str(), field),
+            ("jump" | "select", 1) | ("op", 0)
+        );
         self.editors
             .retain(|(statement, index), _| *statement != id || (!rebuild && before[*index] == after[*index]));
         self.focused = self.focused.filter(|key| self.editors.contains_key(key));
@@ -441,6 +454,9 @@ impl LCanvas {
     fn height(&self, element: &StatementElem) -> f32 {
         if element.statement.opcode == "jump" {
             return (49.0 + 64.0) * self.scale;
+        }
+        if element.statement.opcode == "op" {
+            return self.operation_layout(&element.statement).0;
         }
         let count = self.fields(&element.statement).len();
         (49.0 + count.div_ceil(self.columns()) as f32 * 64.0) * self.scale
@@ -523,7 +539,47 @@ impl LCanvas {
             30.0 * self.scale,
         )
     }
+    // OperationStatement uses a left-aligned WrapTable. Bounds are relative
+    // to the top left of the card, in visual order, including the gap for " = ".
+    fn operation_layout(&self, statement: &LStatement) -> (f32, [Bounds; 4]) {
+        let mut bounds = [Bounds::default(); 4];
+        let left = 8.0 * self.scale;
+        let right = self.target_width() - left;
+        let mut x = left;
+        let mut top = 40.0 * self.scale;
+        let mut row_start = 0;
+        let mut row_height = 0.0_f32;
+        let height = 40.0 * self.scale;
+        for (i, field) in self.fields(statement).iter().enumerate() {
+            let (width, pad) = if field.index == 0 { (64.0, 4.0) } else { (180.0, 2.0) };
+            let width = width * self.scale;
+            let pad = pad * self.scale;
+            let cell_width = width + 2.0 * pad;
+            if x + cell_width > right {
+                top += row_height;
+                row_start = i;
+                row_height = 0.0;
+                x = left;
+            }
+            row_height = row_height.max(height + 2.0 * pad);
+            bounds[i] = Bounds::new(x + pad, 0.0, width, height);
+            for cell in &mut bounds[row_start..=i] {
+                cell.y = -top - (row_height + height) / 2.0;
+            }
+            x += cell_width;
+            if field.index == 1 {
+                x += self.op_equals_width;
+            }
+        }
+        (top + row_height + 11.0 * self.scale, bounds)
+    }
     fn field_bounds(&self, statement: &LStatement, card: Bounds, position: usize) -> Bounds {
+        if statement.opcode == "op" {
+            let mut bounds = self.operation_layout(statement).1[position];
+            bounds.x += card.x;
+            bounds.y += card.y + card.height;
+            return bounds;
+        }
         // JumpStatement.useWrapping is false. Leave room at the right for the node.
         if statement.opcode == "jump" {
             let operand = if self.is_compact() { 140.0 } else { 180.0 };
@@ -582,9 +638,8 @@ impl LCanvas {
     }
     fn selection_pane(&self) -> Bounds {
         let selection = self.selection.as_ref().unwrap();
-        let [w, h] = selection.cell;
-        let width = (w * 3.0 * self.scale).min(self.screen[0]);
-        let height = (selection.values.len().div_ceil(3) as f32 * h * self.scale).min(self.screen[1]);
+        let width = (selection.cell[0] * selection.columns as f32 * self.scale).min(self.screen[0]);
+        let height = selection.height(self.scale).min(self.screen[1]);
         let anchor = selection.anchor;
         Bounds::new(
             (anchor.x + (anchor.width - width) / 2.0).clamp(0.0, self.screen[0] - width),
@@ -598,8 +653,8 @@ impl LCanvas {
         let selection = self.selection.as_ref().unwrap();
         let [w, h] = selection.cell.map(|size| size * self.scale);
         Bounds::new(
-            pane.x + (index % 3) as f32 * w,
-            pane.y + pane.height + selection.scroll - (index / 3 + 1) as f32 * h,
+            pane.x + (index % selection.columns) as f32 * w,
+            pane.y + pane.height + selection.scroll - (index / selection.columns + 1) as f32 * h,
             w,
             h,
         )
@@ -873,15 +928,19 @@ impl LCanvas {
                                 let position = self.fields(statement).iter()
                                     .position(|entry| entry.index == field).unwrap();
                                 let card = self.cards().into_iter().find(|(other, _)| *other == id).unwrap().1;
-                                let condition = matches!(statement.opcode.as_str(), "jump" | "select")
-                                    && field == 1;
+                                let (columns, cell) = match (statement.opcode.as_str(), field) {
+                                    ("op", 0) => (4, [64.0, 38.0]),
+                                    ("jump" | "select", 1) => (3, [95.0, 38.0]),
+                                    _ => (3, [160.0, 44.0]),
+                                };
                                 self.selection = Some(Selection {
                                     statement: id,
                                     field,
                                     values: descriptor.choices,
                                     scroll: 0.0,
                                     anchor: self.field_bounds(statement, card, position),
-                                    cell: if condition { [95.0, 38.0] } else { [160.0, 44.0] },
+                                    columns,
+                                    cell,
                                     closing: None,
                                 });
                             }
@@ -927,7 +986,7 @@ impl LCanvas {
                 if self.has_popup() {
                     let pane = self.selection_pane();
                     let selection = self.selection.as_mut().unwrap();
-                    let height = selection.values.len().div_ceil(3) as f32 * selection.cell[1] * self.scale;
+                    let height = selection.height(self.scale);
                     selection.scroll = (selection.scroll + amount * 40.0 * self.scale)
                         .clamp(0.0, (height - pane.height).max(0.0));
                 } else {
@@ -1131,14 +1190,28 @@ impl LCanvas {
             list.color = alpha(WHITE, opacity);
             list.nine_patch("pane-solid", pane.rect(), self.scale);
             list.push_clip(pane.rect());
+            let statement = &self.statement(selection.statement).statement;
+            let current = &statement.fields[selection.field];
             for (index, value) in selection.values.iter().enumerate() {
                 let b = self.choice_bounds(index);
-                let current =
-                    &self.statement(selection.statement).statement.fields[selection.field];
-                list.color = alpha(if current == value { Pal::ACCENT } else { WHITE }, opacity);
+                if statement.opcode == "op" {
+                    let state = if self.pressed == Some(Hit::Choice(index)) {
+                        "down"
+                    } else if current == value {
+                        "checked"
+                    } else if b.contains(self.pointer[0], self.pointer[1]) {
+                        "over"
+                    } else {
+                        "up"
+                    };
+                    styles.get("logicTogglet").drawable(state).unwrap().draw(list, b, self.scale, opacity);
+                    list.color = alpha(WHITE, opacity);
+                } else {
+                    list.color = alpha(if current == value { Pal::ACCENT } else { WHITE }, opacity);
+                }
                 list.text(
                     statement_editor::choice_label(
-                        &self.statement(selection.statement).statement,
+                        statement,
                         selection.field,
                         value,
                         bundle,
@@ -1165,22 +1238,37 @@ impl LCanvas {
         bounds: Bounds,
         metrics: &impl TextMetrics,
     ) {
-        let label = if self.localized {
-            bundle
-                .get(&format!("name.token.{}", field.label))
-                .unwrap_or(field.label)
+        let operation = element.statement.opcode == "op";
+        if operation {
+            if field.index == 1 {
+                list.color = WHITE;
+                list.text(
+                    " = ",
+                    [bounds.x + bounds.width + 2.0 * self.scale, bounds.y + bounds.height / 2.0],
+                    self.scale,
+                    0.0,
+                    align::LEFT,
+                    FontKind::Default,
+                );
+            }
         } else {
-            field.label
-        };
-        list.color = statement_editor::color(&element.statement.opcode);
-        list.text(
-            label,
-            [bounds.x + 4.0 * self.scale, bounds.y + 48.0 * self.scale],
-            self.scale * 0.8,
-            0.0,
-            align::LEFT,
-            FontKind::Default,
-        );
+            let label = if self.localized {
+                bundle
+                    .get(&format!("name.token.{}", field.label))
+                    .unwrap_or(field.label)
+            } else {
+                field.label
+            };
+            list.color = statement_editor::color(&element.statement.opcode);
+            list.text(
+                label,
+                [bounds.x + 4.0 * self.scale, bounds.y + 48.0 * self.scale],
+                self.scale * 0.8,
+                0.0,
+                align::LEFT,
+                FontKind::Default,
+            );
+        }
         if !field.button && field.choices.is_empty() {
             let editor = self.editors.get_mut(&(element.id, field.index)).unwrap();
             editor.draw(list, metrics, 1.0);
@@ -1196,11 +1284,24 @@ impl LCanvas {
                 );
             }
         } else {
-            styles
-                .get("nodeField")
-                .drawable("background")
-                .unwrap()
-                .draw(list, bounds, self.scale, 1.0);
+            let (x, alignment) = if operation {
+                let state = if self.pressed == Some(Hit::Field(element.id, field.index)) {
+                    "down"
+                } else if !self.has_popup() && bounds.contains(self.pointer[0], self.pointer[1]) {
+                    "over"
+                } else {
+                    "up"
+                };
+                styles.get("logict").drawable(state).unwrap().draw(list, bounds, self.scale, 1.0);
+                (bounds.x + bounds.width / 2.0, align::CENTER)
+            } else {
+                styles
+                    .get("nodeField")
+                    .drawable("background")
+                    .unwrap()
+                    .draw(list, bounds, self.scale, 1.0);
+                (bounds.x + 5.0 * self.scale, align::LEFT)
+            };
             list.push_clip(bounds.rect());
             list.color = WHITE;
             list.text(
@@ -1211,10 +1312,10 @@ impl LCanvas {
                     bundle,
                     self.localized,
                 ),
-                [bounds.x + 5.0 * self.scale, bounds.y + bounds.height / 2.0],
+                [x, bounds.y + bounds.height / 2.0],
                 self.scale,
                 0.0,
-                align::LEFT,
+                alignment,
                 FontKind::Default,
             );
             list.pop_clip();

@@ -687,7 +687,7 @@ pub fn stack_conveyor(
             _ => unreachable!("Original logistics definition matches its building subtype"),
         });
 
-    use super::super::stack_conveyor::StackConveyorState;
+    use super::super::{StackConveyor, StackConveyorState};
     use crate::arc::{graphics::Color, math::Mathf};
     let needs_item = state_refs::with_build_state(world, access, source, None, None, |body, state| {
         let LogisticsState::StackConveyor(state) = state.unwrap() else {
@@ -720,12 +720,8 @@ pub fn stack_conveyor(
         loop {
             let item = stack_state(world, access, source).last_item.clone();
             let moved = if let Some(item) = item.as_ref().filter(|_| !config().output_router) {
-                let destination = nearby(
-                    world,
-                    access,
-                    source,
-                    building(world, access, source).rotation,
-                );
+                let body = building(world, access, source);
+                let destination = StackConveyor::end_ref(world, body, body.rotation);
                 if let Some(destination) = destination.filter(|other| {
                     building(world, access, other).team == building(world, access, source).team
                         && transfer_refs::accept_item_ref(
@@ -791,7 +787,7 @@ pub fn stack_conveyor(
         if stack_state(world, access, source).state != StackConveyorState::Load
             || body.items.as_ref().unwrap().total() >= world.resolve_block(&body.block).item_capacity
         {
-            let destination = nearby(world, access, source, body.rotation);
+            let destination = StackConveyor::end_ref(world, body, body.rotation);
             if let Some(destination) = destination.filter(|other| {
                 building(world, access, other).team == building(world, access, source).team
                     && matches!(state_refs::state(world, access, other, None, None), Some(LogisticsState::StackConveyor(state)) if state.link == -1)

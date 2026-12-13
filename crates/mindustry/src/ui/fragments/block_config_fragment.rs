@@ -408,6 +408,9 @@ impl BlockConfigFragment {
             _ => {}
         }
         if block.clear_on_double_tap && same {
+            if matches!(self.panel, Some(Panel::Items | Panel::Liquids)) {
+                self.display_holder = None;
+            }
             self.hide_config();
             if world.cargo.definitions.get(&building.block.object_id()).is_some_and(|handle| matches!(&*handle.borrow(), CargoDefinition::UnloadPoint(_))) {
                 self.actions.push(BuildingConfigCommand::ConfigureRef {
@@ -1168,14 +1171,16 @@ impl BlockConfigFragment {
             let scroll = selector.scroll;
             world.resolve_block_mut(&block).select_scroll = scroll;
             if let Some(content) = change {
+                // hide_config clears selected before the next table update.
+                if matches!(self.panel, Some(Panel::Items | Panel::Liquids | Panel::Factory)) {
+                    self.display_holder = content.clone();
+                }
                 let value = if self.panel == Some(Panel::Factory) {
                     let definition = world.payloads.definitions[&block.object_id()].borrow();
                     let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &*definition
                     else {
                         unreachable!()
                     };
-                    // Keep the clicked state during the closing animation.
-                    self.display_holder = content.clone();
                     let index = content.and_then(|content| {
                         let ContentValue::Unit(reference) = content else {
                             unreachable!("factory selector contains unit types");

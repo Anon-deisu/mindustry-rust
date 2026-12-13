@@ -126,14 +126,13 @@ impl FileChooserRequest {
     pub fn native_result(&self, mut files: Vec<PathBuf>) -> Vec<PathBuf> {
         if !self.open {
             if let Some(file) = files.first_mut() {
-                let matches =
-                    file.extension()
-                        .and_then(|ext| ext.to_str())
-                        .is_some_and(|extension| {
-                            self.extensions
-                                .iter()
-                                .any(|allowed| allowed.eq_ignore_ascii_case(extension))
-                        });
+                // Fi.extension also treats the leading dot in ".MSAV" as a separator.
+                let name = file.file_name().unwrap().to_string_lossy();
+                let matches = name.rsplit_once('.').is_some_and(|(_, extension)| {
+                    self.extensions
+                        .iter()
+                        .any(|allowed| allowed.eq_ignore_ascii_case(extension))
+                });
                 if !matches {
                     replace_extension(file, &self.extensions[0]);
                 }

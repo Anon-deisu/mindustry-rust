@@ -88,6 +88,15 @@ impl World {
             }
         }
 
+        if matches!(self.logistics.definition(&block).as_deref(), Some(LogisticsBlock::ItemSource(_))) {
+            if let Some(item) = item_source_config(self, value) {
+                let LogisticsState::ItemSource(state) = self.logistics.states.get_mut(&position).unwrap() else {
+                    unreachable!()
+                };
+                state.output_item = item;
+                return Ok(());
+            }
+        }
         if definition_matches(self.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::Sorter(_)
                     | LogisticsBlock::DuctRouter(_)
                     | LogisticsBlock::StackRouter(_)
@@ -486,21 +495,31 @@ pub fn configured_parts_detached(
     value: &Object,
     mut detached: Option<&mut crate::entities::Unit>,
 ) -> io::Result<()> {
-    let block = world.resolve_building_ref_with_detached(
-        units, reference, &[], detached.as_deref().as_slice(), &[],
-    ).block.clone();
-    let recache = definition_matches(
-        world.logistics.definitions.get(&block.object_id()),
-        |definition| matches!(definition, LogisticsBlock::ItemSource(_) | LogisticsBlock::Unloader(_)),
-    );
     configured_base_parts_detached(
         world, units, combat, frame, reference, builder, value, detached.as_deref_mut(),
     )?;
-    if recache {
-        let building = world.resolve_building_ref_with_detached(
-            units, reference, &[], detached.as_deref().as_slice(), &[],
-        );
-        frame.recache_building(world, building);
+    if frame.services.headless {
+        return Ok(());
+    }
+    let building = world.resolve_building_ref_with_detached(
+        units, reference, &[], detached.as_deref().as_slice(), &[],
+    );
+    match world.logistics.definition(&building.block).as_deref() {
+        // SorterBuild and DuctRouterBuild refresh both views after super.configured.
+        Some(LogisticsBlock::Sorter(_) | LogisticsBlock::DuctRouter(_) | LogisticsBlock::StackRouter(_)) => {
+            frame.recache_building(world, building);
+            frame.services.minimap.as_deref_mut().unwrap().update_tile(
+                world, world.resolve_tile(building.tile_ref()), frame.state.is_game(),
+            );
+        }
+        Some(LogisticsBlock::ItemSource(_) | LogisticsBlock::Unloader(_)) => {
+            frame.recache_building(world, building);
+        }
+        // DirectionalUnloader recaches inside its Item and configClear handlers.
+        Some(LogisticsBlock::DirectionalUnloader(_)) if matches!(value, Object::Item(_) | Object::Null) => {
+            frame.recache_building(world, building);
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -638,6 +657,15 @@ fn configured_base_parts_detached(
     Ok(())
 }
 
+// ItemSource alone treats a removed item as a clear, including copied configs.
+fn item_source_config(world: &World, value: &Object) -> Option<Option<ContentRef>> {
+    match value {
+        Object::Null => Some(None),
+        Object::Item(item) => Some((!world.items.resolve(item).removed).then(|| item.clone())),
+        _ => None,
+    }
+}
+
 fn configure_logistics_reference(
     world: &mut World,
     units: &mut UnitWorld,
@@ -652,10 +680,14 @@ fn configure_logistics_reference(
         return false;
     }
     let liquid = match value {Object::Null=>Some(None),Object::Liquid(reference)=>Some((!world.liquids.resolve(reference).removed).then(|| reference.clone())),_=>None};
-    let item = match value {
-        Object::Null => Some(None),
-        Object::Item(item) => Some(Some(item.clone())),
-        _ => None,
+    let item = if matches!(world.logistics.definition(&block).as_deref(), Some(LogisticsBlock::ItemSource(_))) {
+        item_source_config(world, value)
+    } else {
+        match value {
+            Object::Null => Some(None),
+            Object::Item(item) => Some(Some(item.clone())),
+            _ => None,
+        }
     };
     let landing = definition_matches(world.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::LandingPad(_)));
     let landing_allowed = if landing {
@@ -682,7 +714,6 @@ fn configure_logistics_reference(
         }
         _ => None,
     };
-    let item = if definition_matches(world.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::ItemSource(_))) { item.map(|entry| entry.filter(|reference| !world.items.resolve(reference).removed)) } else { item };
     let mut access = UnitCombatAccess::new(units);
     let Some(state) = crate::world::blocks::distribution::state_refs::state_mut(
         world,

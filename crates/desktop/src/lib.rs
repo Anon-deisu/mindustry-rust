@@ -480,6 +480,9 @@ impl Application {
         simulation_events.on(&ui.research_dialog.unlock_listener());
         ui.hud.core_info.register(&simulation_events);
         ui.placement.flow.register(&simulation_events);
+        if !loading.startup.mobile {
+            ui.placement.register_block_header(&simulation_events);
+        }
         let os_username = loading.username.clone();
         let mut net = mindustry::net::Net::default();
         let mut net_client = mindustry::core::net_client::NetClient::new();
@@ -840,6 +843,9 @@ impl Application {
         // This standalone launcher uses Platform.getWorkshopContent's original
         // empty result; it does not initialize a Steam Workshop provider.
         self.initialize_native_ui(&[])?;
+        if let Some(desktop) = self.input_controller.as_desktop_mut() {
+            desktop.refresh_schematic_hint(&self.bindings, &self.ui.bundle);
+        }
         loading.stage_settings("contentinit", &mut self.ui.settings.settings).await?;
         self.mod_messages.extend(mod_load_messages(self.mods.initialize_content(
             &mut self.logic.world, Some(&mut self.logic.units),
@@ -1177,6 +1183,9 @@ impl Application {
     }
     fn desktop_scroll_focus(&self) -> bool {
         let point = self.input.pointer;
+        if self.ui.players.has_scroll_focus(point) {
+            return true;
+        }
         let plan = self.input_controller.handler().plan_config.borrow();
         if self.native_minimap_has_mouse() {
             true
@@ -1206,7 +1215,7 @@ impl Application {
             // before pollInputPlayer. Scene scroll ownership only gates zoom.
             self.input.scroll = amount;
             if self.logic.state.is_game()
-                && !self.ui.has_dialog() && !self.ui.chat.shown && !self.ui.console.shown()
+                && self.ui.player_list_binding_available() && !self.ui.chat.shown && !self.ui.console.shown()
                 && (!self.desktop_scroll_focus()
                     || self.input.down(&self.bindings, mindustry::input::Binding::DiagonalPlacement))
             {
@@ -1351,6 +1360,11 @@ impl Application {
         }
         self.ui.paused_dialog.sync(&self.logic.state);
         self.ui.paused_dialog.set_pointer(self.input.pointer);
+        // Control.update samples Saves before opening the menu. The local dialog
+        // pauses immediately and its shown callback persists campaign stats.
+        if !self.ui.paused_dialog.network_active {
+            self.update_save_playtime((&self.logic.state).into());
+        }
         let actions = self.ui.paused_dialog.show();
         self.dispatch_ui_actions(actions, event_loop);
         true
@@ -1645,10 +1659,11 @@ impl Application {
             let mobile_view = self.mobile_ui_view();
             if let Some(desktop) = self.input_controller.as_desktop_mut() {
                 let native = self.native.as_ref().unwrap();
+                let uncovered = hint_uncovered && !self.ui.hints.has_mouse(self.input.pointer);
                 let (consumed, save) = desktop.schematic_controls_input(
                     &event, self.input.pointer, native.surface.inner_size().width as f32,
                     self.ui_scale,
-                    self.ui.hud.shown(), &self.bindings, &self.ui.bundle, native.renderer.font_metrics(),
+                    self.ui.hud.shown(), uncovered, native.renderer.font_metrics(),
                 );
                 if consumed {
                     if save {
@@ -2379,6 +2394,9 @@ impl Application {
         Ok(())
     }
     fn reset_world_placement(&mut self) {
+        if let Some(desktop) = self.input_controller.as_desktop_mut() {
+            desktop.reset_builder_plans();
+        }
         self.ui
             .placement
             .world_loaded(&mut self.input_controller.handler_mut().block);
@@ -2484,6 +2502,11 @@ impl Application {
             return Ok(());
         }
         let desktop = self.input_controller.as_desktop_mut().unwrap();
+        // Capture the queue before sync_player_unit records the new unit and
+        // before this frame's clear, drag cancellation or break selection.
+        desktop.update_builder_plans(
+            self.logic.players.player(self.local_player_id), &mut self.logic.world, &mut self.logic.units,
+        );
         desktop.double_tap_mine = self.ui.settings.settings.get_bool("doubletapmine");
         let size = self.native.as_ref().unwrap().surface.inner_size();
         let cursor = desktop.sample_mouse_world(self.input.pointer, size.width, size.height);
@@ -2513,6 +2536,7 @@ impl Application {
         }
         let grid_active = hud_shown && !keyboard_captured && !modal && !command_mode;
         let minimap_has_mouse = self.native_minimap_has_mouse();
+        let desktop_hint_has_mouse = self.native_desktop_hint_has_mouse();
         let (mouse_captured, info) = {
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
@@ -2554,17 +2578,11 @@ impl Application {
                 || self.input_controller.handler().plan_config.borrow().has_config_mouse(self.input.pointer)
                 || self.ui.config.has_config_mouse(self.input.pointer)
                 || self.ui.inventory.has_mouse(self.input.pointer)
-                || self.ui.console.captures_pointer(self.input.pointer)
-                || self.input_controller.as_desktop().unwrap().schematic_controls_has_mouse(
-                    self.input.pointer, size.width as f32,
-                    self.ui_scale,
-                    self.ui.hud.shown(), &self.bindings, &self.ui.bundle,
-                    self.native.as_ref().unwrap().renderer.font_metrics(),
-                );
+                || self.ui.console.captures_pointer(self.input.pointer);
             self.ui.hud.sync_pointer(self.input.pointer);
             self.ui.placement.sync_grid_pointer(self.input.pointer, &context, hud_shown && !covered);
             let selected = self.input_controller.handler().block.as_ref();
-            let captured = covered || keyboard_captured
+            let captured = covered || keyboard_captured || desktop_hint_has_mouse
                 || self.ui.hud.has_mouse(self.input.pointer, &self.logic)
                 || hud_shown && self.ui.hud_unit_info.has_mouse(self.input.pointer)
                 || hud_shown && self.ui.placement.has_mouse(self.input.pointer, selected, &context)
@@ -2591,8 +2609,11 @@ impl Application {
             scene_has_dialog = true;
         }
         let mut position = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
+        // PlayerListFragment is a HUD table, not a Dialog. Keep its pointer
+        // capture, but allow camera controls to end spectating with the list up.
+        let camera_dialog = !self.ui.player_list_binding_available() || overlay_captured;
         self.input_controller.as_desktop_mut().unwrap().update_camera(
-            &self.input, &self.bindings, scene_has_field, scene_has_dialog, mouse_captured,
+            &self.input, &self.bindings, scene_has_field, camera_dialog, mouse_captured,
             self.ui.chat.shown, delta * 60.0, [size.width as f32, size.height as f32],
             &mut position, mindustry::arc::math::Vec2::new(cursor[0], cursor[1]),
             self.logic.players.player(self.local_player_id), &mut self.logic.world,
@@ -2617,7 +2638,7 @@ impl Application {
         let zoom = self.input_controller.as_desktop().unwrap().camera_zoom_amount(
             &self.input,
             &self.bindings,
-            scene_has_dialog,
+            camera_dialog,
             self.desktop_scroll_focus(),
             self.desktop_zoom_wheel,
             self.ui.chat.shown,
@@ -2631,6 +2652,11 @@ impl Application {
                 &self.ui.settings.settings, self.ui_scale, &self.input_controller.handler().cutscene,
             );
             self.camera.zoom(zoom, bounds);
+        }
+        if !mouse_captured && !scene_has_keyboard
+            && self.input.tap(&self.bindings, mindustry::input::Binding::Ping)
+        {
+            self.request_location_ping(mindustry::ui::menus::PingTarget::WorldCursor)?;
         }
         // DesktopInput checks dialogs again after HUD bindings, before keyRelease(select).
         let command_rect_has_dialog = !self.ui.player_list_binding_available();
@@ -3079,6 +3105,7 @@ impl Application {
             .sync_planet_meshes(&mut self.planet_renderer)?;
         let size = native.surface.inner_size();
         if size.width == 0 || size.height == 0 {
+            self.run_desktop_load_tasks()?;
             return Ok(());
         }
         PerfCounter::Render.begin_part();
@@ -3638,6 +3665,7 @@ impl Application {
         self.update_native_network(delta);
         self.sync_native_modal_pause()?;
         self.run_native_app_tasks()?;
+        self.run_desktop_load_tasks()?;
         let native = self.native.as_ref().unwrap();
         native.surface.present()?;
         self.performance_overlay.presented();

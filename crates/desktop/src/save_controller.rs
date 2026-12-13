@@ -40,7 +40,7 @@ use std::{
     collections::{HashMap, VecDeque},
     fs, io,
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
     task::Poll,
 };
 
@@ -48,13 +48,23 @@ pub(super) enum SaveControlTask {
     SaveAndReset,
 }
 
-enum NativeFilePurpose {
+pub(super) enum NativeFilePurpose {
     Save {
         kind: SaveDialogKind,
         command: SaveDialogCommand,
     },
     Ui(NativeUiFileRequest),
     Canvas(crate::native_building_config::CanvasFileRequest),
+}
+
+impl NativeFilePurpose {
+    fn is_desktop_data_export(&self, mobile: bool) -> bool {
+        !mobile && matches!(
+            self,
+            Self::Ui(NativeUiFileRequest::DataExport)
+                | Self::Save { command: SaveDialogCommand::Export(_), .. }
+        )
+    }
 }
 
 #[derive(Default)]
@@ -632,6 +642,42 @@ impl super::Application {
         })
     }
 
+    pub(super) fn update_save_playtime(&mut self, frame: SaveFrame) {
+        self.saves.update_playtime(frame, self.ui.has_dialog(), |change| {
+            let planet = self.logic.state.rules.borrow().sector.unwrap().planet;
+            let stats_owner = self.planets.all[planet as usize]
+                .stat_parent
+                .unwrap_or(planet);
+            let stats = &mut self.planets.all[stats_owner as usize].campaign_stats;
+            stats.playtime = stats.playtime.wrapping_add(change);
+        });
+    }
+
+    fn sync_slot_autosave(&mut self) -> bool {
+        let autosave = self
+            .saves
+            .get_current()
+            .is_some_and(|slot| slot.is_autosave(&self.ui.settings.settings));
+        // PausedDialog uses this same slot preference for both the label and exit command.
+        self.ui.paused_dialog.save_autosave = autosave;
+        autosave
+    }
+
+    /// SDL runs UI.loadAnd's posted task after Control.update and rendering.
+    pub(super) fn run_desktop_load_tasks(&mut self) -> io::Result<()> {
+        if self.ui.menu.platform.mobile {
+            return Ok(());
+        }
+        for command in self.ui.load_dialog.update(self.logic.state.is_menu()) {
+            self.handle_save_command(SaveDialogKind::Load, command)?;
+            // Escape can open the pause menu before the next Control.update.
+            self.ui.sync_game(&self.logic.state);
+            self.sync_slot_autosave();
+            self.write_pending_save_previews();
+        }
+        Ok(())
+    }
+
     /// Saves.update: playtime first, then autosave using scalar settings snapshots.
     /// No Settings/World/Logic owner is copied to get around the backend borrow.
     pub(super) fn update_save_controller(&mut self, _delta_ticks: f32) -> io::Result<()> {
@@ -640,30 +686,19 @@ impl super::Application {
         let mods = self.mods.mod_strings();
         self.ui.load_dialog.installed_mods.clone_from(&mods);
         self.ui.save_dialog.installed_mods = mods;
-        let commands = self.ui.update_saves(self.logic.state.is_menu());
-        for (kind, command) in commands {
-            self.handle_save_command(kind, command)?;
+        let is_menu = self.logic.state.is_menu();
+        if self.ui.menu.platform.mobile {
+            for (kind, command) in self.ui.update_saves(is_menu) {
+                self.handle_save_command(kind, command)?;
+            }
+        } else {
+            for command in self.ui.save_dialog.update(is_menu) {
+                self.handle_save_command(SaveDialogKind::Save, command)?;
+            }
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64;
         let frame = SaveFrame::from(&self.logic.state);
-        let change = self.saves.update_playtime(now, frame, self.ui.has_dialog());
-        if frame.is_campaign {
-            let planet = self.logic.state.rules.borrow().sector.unwrap().planet;
-            let stats_owner = self.planets.all[planet as usize]
-                .stat_parent
-                .unwrap_or(planet);
-            let stats = &mut self.planets.all[stats_owner as usize].campaign_stats;
-            stats.playtime = stats.playtime.wrapping_add(change);
-        }
-        let autosave = self
-            .saves
-            .get_current()
-            .is_some_and(|slot| slot.is_autosave(&self.ui.settings.settings));
-        // PausedDialog uses this same slot preference for both the label and exit command.
-        self.ui.paused_dialog.save_autosave = autosave;
+        self.update_save_playtime(frame);
+        let autosave = self.sync_slot_autosave();
         let interval = self.ui.settings.settings.get_int("saveinterval");
         let disable = self.ui.paused_dialog.disable_save;
         if let Some(request) =
@@ -756,7 +791,12 @@ impl super::Application {
                 match self.services.choose_file(request, last) {
                     Ok(dialog) => self.native_files.active = Some((dialog, purpose)),
                     Err(error) => {
+                        let desktop_export = purpose.is_desktop_data_export(self.ui.menu.platform.mobile);
                         self.cancel_native_file(purpose);
+                        if desktop_export {
+                            self.ui.show_exception("", &error);
+                            return Ok(());
+                        }
                         return Err(error);
                     }
                 }
@@ -797,17 +837,19 @@ impl super::Application {
                     &mut self.ui.settings.settings,
                     &selection.last_directory,
                 );
-                match purpose {
-                    NativeFilePurpose::Ui(request @ (NativeUiFileRequest::EditorExport
+                if matches!(
+                    purpose,
+                    NativeFilePurpose::Ui(NativeUiFileRequest::EditorExport
                         | NativeUiFileRequest::EditorImageExport
-                        | NativeUiFileRequest::SchematicExport(_))) => {
-                        // FileChooser.export runs the writer inside UI.loadAnd. Keep the
-                        // selected dialog until the writer has produced its actual result.
-                        self.schedule_editor_load(crate::ui_actions::EditorLoadTask::Export {
-                            dialog, request, files: selection.files,
-                        });
-                        return Ok(());
-                    }
+                        | NativeUiFileRequest::SchematicExport(_))
+                ) || purpose.is_desktop_data_export(self.ui.menu.platform.mobile) {
+                    // FileChooser.export starts UI.loadAnd only after a selection.
+                    self.schedule_editor_load(crate::ui_actions::EditorLoadTask::Export {
+                        dialog, purpose, files: selection.files,
+                    });
+                    return Ok(());
+                }
+                match purpose {
                     NativeFilePurpose::Save { command, .. } => {
                         self.complete_native_save_file(command, selection.files)
                     }
@@ -833,9 +875,14 @@ impl super::Application {
                 false
             }
             Err(error) => {
+                let desktop_export = purpose.is_desktop_data_export(self.ui.menu.platform.mobile);
                 self.cancel_native_file(purpose);
-                eprintln!("{error}");
-                self.ui.show_error_message(error.to_string());
+                if desktop_export {
+                    self.ui.show_exception("", &error);
+                } else {
+                    eprintln!("{error}");
+                    self.ui.show_error_message(error.to_string());
+                }
                 false
             }
         };
@@ -865,6 +912,51 @@ impl super::Application {
             }
         }
         self.start_next_native_file()
+    }
+
+    pub(super) fn complete_native_export(
+        &mut self,
+        dialog: Box<dyn PendingFileDialog>,
+        purpose: NativeFilePurpose,
+        files: Vec<PathBuf>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let finish = |write: Result<(), Box<dyn std::error::Error>>| {
+            let completion = dialog.complete(write.is_ok());
+            write.and(completion.map_err(Into::into))
+        };
+        match purpose {
+            NativeFilePurpose::Save { kind, command: SaveDialogCommand::Export(id) } => {
+                let result = finish(self.write_save_export(id, &files[0]).map_err(Into::into));
+                if result.is_ok() {
+                    self.ui.save_command_completed(kind, &SaveDialogCommand::Export(id));
+                } else {
+                    self.ui.save_command_failed(kind);
+                }
+                result
+            }
+            NativeFilePurpose::Ui(NativeUiFileRequest::DataExport) => {
+                // SettingsMenuDialog.exportData archives the existing settings file.
+                let result = finish(self.ui.settings.export_data(&files[0]).map_err(Into::into));
+                if result.is_ok() {
+                    self.ui.game_data.operation_completed(&GameDataCommand::ExportData);
+                } else {
+                    // UI.loadAnd presents the exception. Only release the pending button here.
+                    self.ui.game_data.operation_cancelled();
+                }
+                result
+            }
+            NativeFilePurpose::Ui(request) => finish(self.complete_native_ui_file(request, files)),
+            _ => unreachable!("Only exports run in FileChooser.export"),
+        }
+    }
+
+    fn write_save_export(&mut self, id: i32, target: &Path) -> io::Result<()> {
+        match self.saves.prepare_export(id, target) {
+            SaveExportRequest::Copy { source, target } => fs::copy(source, target).map(|_| ()),
+            SaveExportRequest::Write { target, options } => {
+                self.with_save_runtime(|runtime| runtime.write(&target, &options))
+            }
+        }
     }
 
     fn complete_native_save_file(
@@ -919,15 +1011,7 @@ impl super::Application {
                 succeeded
             }
             SaveDialogCommand::Export(id) => {
-                let result = match self.saves.prepare_export(id, &files[0]) {
-                    SaveExportRequest::Copy { source, target } => {
-                        fs::copy(source, target).map(|_| ())
-                    }
-                    SaveExportRequest::Write { target, options } => {
-                        self.with_save_runtime(|runtime| runtime.write(&target, &options))
-                    }
-                };
-                match result {
+                match self.write_save_export(id, &files[0]) {
                     Ok(()) => true,
                     Err(error) => {
                         eprintln!("{error}");

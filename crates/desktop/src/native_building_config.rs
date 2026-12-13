@@ -183,6 +183,14 @@ impl super::Application {
                 // LogicDialog hidden consumer compresses/configures its code.
                 self.ui.logic_dialog.begin_hidden();
                 self.sync_native_modal_pause()?;
+                let editor = &mut self.ui.editor;
+                let generator = if editor.info_generate.shown { &mut editor.info_generate } else { &mut editor.generate };
+                if generator.logic_code().is_some() {
+                    self.ui.logic_dialog.canvas.validate_text()?;
+                    generator.finish_logic(self.ui.logic_dialog.edited_code());
+                    self.ui.logic_dialog.applied();
+                    return Ok(());
+                }
                 if self.ui.editor.objectives.editing_logic() {
                     self.ui.logic_dialog.canvas.validate_text()?;
                     let code = self.ui.logic_dialog.edited_code();

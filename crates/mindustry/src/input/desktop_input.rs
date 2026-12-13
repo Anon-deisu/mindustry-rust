@@ -43,6 +43,7 @@ pub struct DesktopInput {
     pub schematic_y: i32,
     pub last_schematic: Option<SchematicHandle>,
     pub(crate) schematic_save_pressed: bool,
+    pub(super) schematic_hint: String,
     pub selected_plan: Option<BuildPlanRef>,
     pub double_tap_mine: bool,
     pub detached_camera: bool,
@@ -63,6 +64,7 @@ pub struct DesktopInput {
     deleting: bool,
     build_hint: String,
     build_hint_alpha: f32,
+    build_hint_label: Option<crate::ui::element::Bounds>,
 }
 impl Default for DesktopInput {
     fn default() -> Self {
@@ -82,6 +84,7 @@ impl Default for DesktopInput {
             schematic_y: 0,
             last_schematic: None,
             schematic_save_pressed: false,
+            schematic_hint: String::new(),
             selected_plan: None,
             double_tap_mine: false,
             detached_camera: false,
@@ -102,10 +105,38 @@ impl Default for DesktopInput {
             deleting: false,
             build_hint: String::new(),
             build_hint_alpha: 0.0,
+            build_hint_label: None,
         }
     }
 }
 impl DesktopInput {
+    // InputHandler.reset and DesktopInput.reset discard the previous world's
+    // queue and the left-drag gesture that cancels demolition plans.
+    pub fn reset_builder_plans(&mut self) {
+        self.handler.last_unit = None;
+        self.handler.last_plans.clear();
+        self.deleting = false;
+    }
+
+    // InputHandler.update runs before pollInputPlayer. Keep the actual queue
+    // references so moving a plan also moves its preview between snapshots.
+    pub fn update_builder_plans(&mut self, player: &Player, world: &mut World, units: &mut UnitWorld) {
+        if !player.is_builder(world, units) {
+            return;
+        }
+        let plans = &mut player.unit_mut(world, units).unwrap().plans;
+        let last = &mut self.handler.last_plans;
+        if self.handler.last_unit != player.unit && plans.len() <= 1 {
+            plans.extend(last.iter().cloned());
+        }
+        if last.len() != plans.len()
+            || last.first().zip(plans.front()).is_some_and(|(a, b)| !a.ptr_eq(b))
+        {
+            last.clear();
+            last.extend(plans.iter().cloned());
+        }
+    }
+
     // PlayerComp.unit clears the local input block on a new non-null unit.
     pub(crate) fn sync_player_unit(&mut self, player: &Player) {
         if self.handler.last_unit != player.unit {
@@ -121,11 +152,18 @@ impl DesktopInput {
     pub fn update_state(&mut self, state: &crate::game::GameState) {
         self.handler.update_state(state);
         if state.is_menu() {
+            self.reset_builder_plans();
+            self.build_hint_label = None;
             self.mode = PlaceMode::None;
             self.handler.select_block(None);
             self.selected_plan = None;
             self.clear_schematic();
         }
+    }
+
+    // Table is childrenOnly. Only its Label participates in Scene.hasMouse.
+    pub fn build_hint_has_mouse(&self, pointer: [f32; 2]) -> bool {
+        self.build_hint_label.is_some_and(|label| label.contains(pointer[0], pointer[1]))
     }
 
     // DesktopInput.buildUI keeps the last label while the bottom table fades out.
@@ -148,11 +186,8 @@ impl DesktopInput {
             show = enable || unit.is_building() || !unit.spawned_by_core;
             if show {
                 let hint = |key: &str, binding| {
-                    let name = match bindings.get(binding) {
-                        BindingValue::Key(key) => key.display_name().to_owned(),
-                        BindingValue::Axis(a, b) => format!("{} / {}", a.display_name(), b.display_name()),
-                    };
-                    bundle.format(key, &[&name])
+                    let BindingValue::Key(bound) = bindings.get(binding) else { unreachable!() };
+                    bundle.format(key, &[bound.display_name()])
                 };
                 self.build_hint.clear();
                 if unit.is_building() {
@@ -177,18 +212,25 @@ impl DesktopInput {
             self.build_hint_alpha, if show { 1.0 } else { 0.0 }, 0.15, logic.time.delta,
         );
         if self.build_hint_alpha <= 0.001 {
+            self.build_hint_label = None;
             return;
         }
         let margin = 10.0 * scale;
         let w = metrics.width(&self.build_hint, FontKind::Outline, scale);
         let h = metrics.wrapped_height(&self.build_hint, FontKind::Outline, scale, f32::INFINITY);
-        let x = (width - w) / 2.0;
+        let panel_width = (w + 2.0 * margin).round();
+        let panel_height = (h + 2.0 * margin).round();
+        let x = ((width - w - 2.0 * margin) / 2.0).round();
+        let label = crate::ui::element::Bounds::new(
+            x + margin.round(), panel_height - margin.round() - h.round(), w.round(), h.round(),
+        );
+        self.build_hint_label = Some(label);
         draw.reset();
         draw.z = Layer::MAX;
         draw.color = Color::new(0.0, 0.0, 0.0, 0.6 * self.build_hint_alpha);
-        draw.rect(x - margin, 0.0, w + 2.0 * margin, h + 2.0 * margin);
+        draw.rect(x, 0.0, panel_width, panel_height);
         draw.color = Color::new(1.0, 1.0, 1.0, self.build_hint_alpha);
-        draw.text(&self.build_hint, [x, margin + h / 2.0], scale, 0.0, align::LEFT, FontKind::Outline);
+        draw.text(&self.build_hint, [label.x, label.y + label.height / 2.0], scale, 0.0, align::LEFT, FontKind::Outline);
         draw.reset();
     }
 

@@ -11,7 +11,7 @@ use mindustry::{
         minimap_renderer::{MinimapDrawContext, MinimapRegion},
         objective_marker_renderer::{MarkerChannel, MarkerDrawContext}},
     input::{Binding, Key},
-    ui::{UiInput, minimap::{Minimap, MinimapAction},
+    ui::{UiInput, menus::PingTarget, minimap::{Minimap, MinimapAction},
         fragments::minimap_fragment::{MinimapAction as FullAction, MinimapView}},
 };
 use std::{cell::RefCell, collections::BTreeMap, error::Error, io, rc::Rc, time::Instant};
@@ -132,6 +132,32 @@ impl Application {
             self.camera.x=position.x;self.camera.y=position.y;
         }
     }
+    pub(super) fn request_location_ping(&mut self, target: PingTarget) -> io::Result<()> {
+        let ctrl = if cfg!(target_os = "macos") {
+            self.input.pressed(Key::Sym)
+        } else {
+            self.input.pressed(Key::ControlLeft) || self.input.pressed(Key::ControlRight)
+        };
+        if ctrl {
+            self.ui.menus.ping_text(target, self.ui.bundle.resolve("@ping.text").to_owned());
+            Ok(())
+        } else {
+            self.send_location_ping(target, None)
+        }
+    }
+    pub(super) fn send_location_ping(&mut self, target: PingTarget, text: Option<&str>) -> io::Result<()> {
+        // MinimapFragment copies its point on keyDown. DesktopInput reads
+        // mouseWorld inside the confirmation callback, after any cursor motion.
+        let [x, y] = match target {
+            PingTarget::Minimap(point) => point,
+            PingTarget::WorldCursor => {
+                let size = self.native.as_ref().unwrap().surface.inner_size();
+                self.input_controller.as_desktop_mut().unwrap()
+                    .sample_mouse_world(self.input.pointer, size.width, size.height)
+            }
+        };
+        self.submit_location_ping_optional(x, y, text)
+    }
     pub(super) fn update_native_minimap_input(&mut self)->io::Result<()> {
         if !self.logic.state.is_game() {return Ok(());}
         let field=self.native_text_focus() || self.ui.config.has_keyboard_focus()
@@ -153,9 +179,7 @@ impl Application {
             let(screen,scale,world,margins)=self.minimap_screen();
             let view = self.full_map_view(screen, scale, world, margins);
             let p = view.convert(self.ui.minimapfrag.pointer());
-            if self.input.pressed(Key::ControlLeft)||self.input.pressed(Key::ControlRight) {
-                self.ui.menus.minimap_ping_text([p.x,p.y],self.ui.bundle.resolve("@ping.text").to_owned());
-            } else {self.submit_location_ping_optional(p.x,p.y,None)?;}
+            self.request_location_ping(PingTarget::Minimap([p.x, p.y]))?;
         }
         Ok(())
     }

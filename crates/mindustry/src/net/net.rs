@@ -344,11 +344,23 @@ impl Net {
     /// Delivers one application event before decoding the next packet. A world
     /// reload or connect-confirm handler can change priority gates between frames.
     pub fn poll_next(&mut self) -> io::Result<Option<NetEvent>> {
-        if let Some(event) = self.event_pending.pop_front() {
+        if self.event_pending.is_empty() && self.transport_pending.is_empty() {
+            self.transport_pending.extend(self.provider.poll()?);
+        }
+        self.next_pending()
+    }
+    /// Finish the headless batch, including outgoing streams and local disconnects.
+    /// Socket replies to these handlers belong to the next application frame.
+    pub fn poll_server_pending(&mut self) -> io::Result<Option<NetEvent>> {
+        if let Some(event) = self.next_pending()? {
             return Ok(Some(event));
         }
-        if self.transport_pending.is_empty() {
-            self.transport_pending.extend(self.provider.poll()?);
+        self.transport_pending.extend(self.provider.poll_server_output()?);
+        self.next_pending()
+    }
+    fn next_pending(&mut self) -> io::Result<Option<NetEvent>> {
+        if let Some(event) = self.event_pending.pop_front() {
+            return Ok(Some(event));
         }
         while let Some(event) = self.transport_pending.pop_front() {
             let mut events = Vec::new();

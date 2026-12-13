@@ -1,9 +1,12 @@
 // Source: core/src/mindustry/core/Logic.java (sectorCapture)
+// Source: core/src/mindustry/core/Control.java (update: unlock core items)
 // Source: core/src/mindustry/game/Saves.java (saveSector and SaveSlot.save)
 use mindustry::{
+    ContentId,
     content::{TechTree, runtime_context::{self, RuntimeTechSaveContext}},
     core::{Logic, Version, runtime_context::RuntimeServices},
-    game::Saves,
+    ctype::RuntimeUnlockContext,
+    game::{Saves, event_type::UnlockEvent},
     graphics::g3d::PlanetRenderer,
     input::InputHandler,
     io::{
@@ -194,8 +197,8 @@ impl mindustry::core::simulation_events::GameOverSaveHandler for CaptureSaveHost
                 }, &SaveOptions::default())
             })
         })?;
-        let meta = save_io::get_meta(
-            &mut save_io::get_stream(&request.file)?, context.scripts.registry, Some(self.maps),
+        let meta = save_io::get_meta_file(
+            &request.file, context.scripts.registry, Some(self.maps),
             &mindustry::io::json_io::JsonReadContext {
                 building: &|position| context.world.current_build_ref(position),
                 marker_textures: context.actions.marker_textures,
@@ -213,7 +216,39 @@ impl crate::Application {
             logic.update(delta, services, Some(host), |logic| {
                 logic.collect_retained(&mut **tree.borrow_mut());
             })
-        })
+        })?;
+        if self.input_controller.as_desktop().is_some() && self.logic.state.is_game()
+            && !self.net.client() && self.logic.state.is_campaign()
+        {
+            self.unlock_campaign_core_items()?;
+        }
+        Ok(())
+    }
+
+    fn unlock_campaign_core_items(&mut self) -> io::Result<()> {
+        let state = &self.logic.state;
+        let Some(core) = state.teams.player_cores(&state.rules.borrow()).first() else {
+            return Ok(());
+        };
+        // ItemModule shares storage. Each synchronous listener can change later slots.
+        let items = self.logic.world.resolve_building_ref(&self.logic.units, core, None)
+            .items.clone().unwrap();
+        for id in 0..items.length() {
+            if items.get_id(id as ContentId) == 0 {
+                continue;
+            }
+            let mut event = None;
+            self.logic.world.items[id].unlock(&mut RuntimeUnlockContext {
+                state: &self.logic.state,
+                network_client: self.net.client(),
+                settings: &mut self.ui.settings.settings,
+                unlocked_event: |content| event = Some(UnlockEvent::new(content)),
+            });
+            if let Some(mut event) = event {
+                self.fire_campaign_event(&mut event)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn with_campaign_control<R>(
