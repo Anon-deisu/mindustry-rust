@@ -41,9 +41,11 @@ impl std::fmt::Debug for LogicDisplayBufferData {
 pub struct LogicDisplayBuffer(Rc<LogicDisplayBufferData>);
 impl LogicDisplayBuffer {
     pub fn new(width: i32, height: i32) -> Self {
+        // Arc FrameBuffer.create limits each attachment dimension independently.
         Self(Rc::new(LogicDisplayBufferData {
             id: NEXT_DISPLAY_BUFFER.fetch_add(1, Ordering::Relaxed),
-            width, height, disposed: Cell::new(false), native: RefCell::new(None),
+            width: width.max(2), height: height.max(2),
+            disposed: Cell::new(false), native: RefCell::new(None),
         }))
     }
     pub fn bind_native(&self, texture: crate::graphics::draw::TextureAllocation, release_framebuffer: impl Fn() + 'static) {

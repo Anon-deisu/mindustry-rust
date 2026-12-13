@@ -176,7 +176,7 @@ impl LanguageDialog {
         }
         None
     }
-    pub fn input(&mut self, input: UiInput, settings: &mut Settings) -> Vec<UiAction> {
+    pub fn input(&mut self, input: UiInput, settings: &mut Settings, clicked: &mut bool) -> Vec<UiAction> {
         match input {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
@@ -218,6 +218,7 @@ impl LanguageDialog {
                 }
                 let pressed = self.pressed.take();
                 if pressed == self.hit() {
+                    *clicked |= pressed.is_some();
                     match pressed {
                         Some(usize::MAX) => self.hide(),
                         Some(index) if self.selected != self.locales[index] => {

@@ -229,7 +229,7 @@ impl Default for JoinDialog {
             show_hidden: false,
             search: String::new(),
             scroll: 0.0,
-            focused: 1,
+            focused: 0,
             popup: None,
             address_draft: String::new(),
             reconnect_generation: 0,
@@ -269,7 +269,7 @@ impl JoinDialog {
         let name_bounds = self.name_field();
         let search_bounds = self.rows(metrics).0.into_iter()
             .find(|row| matches!(row.kind, RowKind::Search)).map(|row| row.bounds);
-        if self.popup.is_none() {
+        if matches!(self.popup, None | Some(Popup::Delete(_))) {
             let name = self.name_editor.get_or_insert_with(|| {
                 let mut editor = TextField::new(&self.name, metrics);
                 editor.max_length = 40; // Vars.maxNameLength
@@ -297,11 +297,15 @@ impl JoinDialog {
                 editor.style = self.field_style.clone();
                 editor.scale = self.frame.scale;
                 editor.mobile = self.mobile;
-                editor.set_focused(active && match &self.popup {
+                let focused = active && id == self.focused && match &self.popup {
                     Some(Popup::Address { .. }) => id == 22,
                     Some(_) => false,
-                    None => id == self.focused && (id != 15 || search_bounds.is_some()),
-                });
+                    None => id == 1 || (id == 15 && search_bounds.is_some()),
+                };
+                if editor.focused() && !focused && editor.composition.is_some() {
+                    editor.text_input(&TextFieldInput::ImeCancel, metrics);
+                }
+                editor.set_focused(focused);
                 editor.prepare(metrics);
                 editor.input(&UiInput::PointerMoved { x: self.frame.pointer[0], y: self.frame.pointer[1] }, metrics);
             }
@@ -310,15 +314,27 @@ impl JoinDialog {
     fn input_text(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> (bool, Vec<JoinCommand>) {
         if !self.shown || self.connecting { return (false, Vec::new()); }
         let (id, editor) = match &self.popup {
-            Some(Popup::Address { .. }) => (22, self.address_editor.as_mut()),
+            Some(Popup::Address { .. }) if self.focused == 22 => (22, self.address_editor.as_mut()),
             Some(_) => return (false, Vec::new()),
             None if self.focused == 1 => (1, self.name_editor.as_mut()),
             None if self.focused == 15 && self.community_enabled => (15, self.search_editor.as_mut()),
             None => return (false, Vec::new()),
         };
         let editor = editor.unwrap();
+        // A commit may arrive without an empty preedit first. Compare it
+        // against the real IP even if it matches the selected candidate.
+        if id == 22 && editor.composition.is_some() && matches!(event, UiInput::TextField(TextFieldInput::ImeCommit(_))) {
+            editor.text_input(&TextFieldInput::ImeCancel, metrics);
+        }
+        // Arc paste fires changes for deleting the selection and inserting its
+        // replacement, even when the final IP equals the edit prefill.
+        let replaced_address = id == 22
+            && matches!(event, UiInput::TextField(
+                TextFieldInput::ClipboardPaste(_) | TextFieldInput::ClipboardPasteUtf16 { .. }
+            ))
+            && !editor.selection_utf16().is_empty();
         let response = editor.input(event, metrics);
-        let text = response.changed.then(|| editor.text().unwrap());
+        let text = (response.changed || (response.handled && replaced_address)).then(|| editor.text().unwrap());
         let mut commands = Vec::new();
         if let Some(text) = text {
             match id {
@@ -380,6 +396,9 @@ impl JoinDialog {
     pub fn show(&mut self) {
         self.name_editor = None;
         self.search_editor = None;
+        self.popup = None;
+        self.focused = 0;
+        self.frame.pressed = None;
         self.shown = true;
         self.scroll = 0.0;
         self.error = None;
@@ -804,14 +823,29 @@ impl JoinDialog {
         self.popup = Some(Popup::Address { index });
     }
     fn can_save_address(&self) -> bool {
-        !self.address_editor.as_ref().unwrap().text_utf16().is_empty() && !self.network_active
+        !self.address_draft.is_empty() && !self.network_active
     }
     fn address_button(&self, ok: bool) -> Bounds {
         let s = self.frame.scale;
         let offset = if ok { 4.0 } else { -144.0 };
         Bounds::new(self.frame.width / 2.0 + offset * s, 8.0 * s, 140.0 * s, 60.0 * s)
     }
-    fn buttons(&self, metrics: &impl TextMetrics) -> Vec<(usize, Bounds, bool)> {
+    // UI.showConfirm uses a packed dialog, with the buttons directly below
+    // its wrapped message. Drawing and hit testing use the same layout.
+    fn delete_layout(&self, bundle: &Bundle, metrics: &impl TextMetrics) -> (Bounds, Bounds, [Bounds; 2]) {
+        let s = self.frame.scale;
+        let width = (500.0 * s).min(self.frame.width - 64.0 * s);
+        let height = metrics.wrapped_height(bundle.resolve("@server.delete"), FontKind::Default, s, width);
+        let title = metrics.line_height(FontKind::Default, s);
+        let panel = self.frame.center(width / s + 40.0, (title + height) / s + 126.0);
+        let message = Bounds::new(panel.x + 20.0 * s, panel.y + 84.0 * s, width, height);
+        let w = (200.0 * s).min((width - 4.0 * s) / 2.0);
+        let buttons = [-w - 2.0 * s, 2.0 * s].map(|offset| {
+            Bounds::new(self.frame.width / 2.0 + offset, panel.y + 16.0 * s, w, 54.0 * s)
+        });
+        (panel, message, buttons)
+    }
+    fn buttons(&self, bundle: &Bundle, metrics: &impl TextMetrics) -> Vec<(usize, Bounds, bool)> {
         if let Some(popup) = &self.popup {
             return match popup {
                 Popup::Info(_) => vec![(20, self.frame.footer(0, 1), true)],
@@ -820,10 +854,10 @@ impl JoinDialog {
                     (21, self.address_button(true), self.can_save_address()),
                     (22, self.address_editor.as_ref().unwrap().bounds, true),
                 ],
-                Popup::Delete(_) => vec![
-                    (20, self.frame.footer(0, 2), true),
-                    (21, self.frame.footer(1, 2), true),
-                ],
+                Popup::Delete(_) => {
+                    let (_, _, [cancel, ok]) = self.delete_layout(bundle, metrics);
+                    vec![(20, cancel, true), (21, ok, true)]
+                }
             };
         }
         if self.connecting {
@@ -831,7 +865,7 @@ impl JoinDialog {
         }
         let mut buttons = vec![
             (0, self.frame.footer(0, 2), true),
-            (3, self.frame.footer(1, 2), !self.network_active),
+            (3, self.frame.footer(1, 2), true),
             (1, self.name_field(), true),
             (2, self.color_button(), true),
         ];
@@ -992,16 +1026,11 @@ impl JoinDialog {
     }
     fn accept_popup(&mut self, metrics: &impl TextMetrics) -> Vec<JoinCommand> {
         let popup = self.popup.take().unwrap();
-        let mut commands = Vec::new();
         match popup {
             Popup::Address { index } => {
-                let value = self.address_editor.as_ref().unwrap().text().unwrap();
-                let address = SavedServer::parse(&value);
-                // Programmatic setText does not emit the user's changed callback.
-                if self.address_draft != value {
-                    self.address_draft = value.clone();
-                    commands.push(JoinCommand::AddressDraft(value));
-                }
+                // JoinDialog reads settings.ip. setText and IME preedit only
+                // change the visible field until the changed listener runs.
+                let address = SavedServer::parse(&self.address_draft);
                 match index {
                     Some(index) => {
                         let server = &mut self.remote[index];
@@ -1020,8 +1049,7 @@ impl JoinDialog {
         }
         // Editing a wrapped address or removing a row can shorten the scroll pane.
         self.scroll = self.scroll.min((self.rows(metrics).1 - self.pane().height).max(0.0));
-        commands.extend(self.save_remote(false));
-        commands
+        self.save_remote(false)
     }
     fn activate(&mut self, id: usize, bundle: &Bundle, metrics: &impl TextMetrics) -> Vec<JoinCommand> {
         match id {
@@ -1130,16 +1158,18 @@ impl JoinDialog {
         if let UiInput::PointerMoved { x, y } = &event {
             self.frame.pointer = [*x, *y];
         }
-        if matches!(event, UiInput::PointerDown) && self.popup.is_none() && !self.connecting {
-            if let Some(id @ (1 | 15)) = self.frame.hits(self.buttons(metrics)) {
-                self.focused = id;
-            }
+        if matches!(event, UiInput::PointerDown) && !self.connecting {
+            // Dialog.show focuses the dialog. UI.update clears field focus
+            // when the pointer goes down outside a TextField.
+            self.focused = match self.frame.hits(self.buttons(bundle, metrics)) {
+                Some(id @ (1 | 15 | 22)) => id,
+                _ => 0,
+            };
         }
         self.prepare_text(bundle, metrics);
-        let enter = matches!(event, UiInput::KeyEnter | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }));
-        let field_pointer = !matches!(event, UiInput::PointerDown)
-            || matches!(self.frame.hits(self.buttons(metrics)), Some(1 | 15 | 22));
-        if !enter && !matches!(event, UiInput::KeyEscape) && field_pointer {
+        let enter = matches!(event, UiInput::KeyEnter | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }))
+            || (matches!(self.popup, Some(Popup::Delete(_))) && matches!(event, UiInput::KeyShiftEnter));
+        if (!enter || self.focused == 22) && !matches!(event, UiInput::KeyEscape) {
             let (handled, commands) = self.input_text(&event, metrics);
             if handled {
                 self.prepare_text(bundle, metrics);
@@ -1148,12 +1178,17 @@ impl JoinDialog {
         }
         let mut commands = Vec::new();
         match event {
-            UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons(metrics)),
+            UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons(bundle, metrics)),
             UiInput::PointerUp => {
                 let pressed = self.frame.pressed.take();
-                if let Some(id) = self.frame.hits(self.buttons(metrics)).filter(|id| Some(*id) == pressed) {
+                if let Some(id) = self.frame.hits(self.buttons(bundle, metrics)).filter(|id| Some(*id) == pressed) {
                     commands = self.activate(id, bundle, metrics);
                 }
+            }
+            // The add/edit BaseDialog only binds Cancel and OK. Unlike
+            // UI.showConfirm it has no Enter or closeOnBack listener.
+            UiInput::KeyEscape if !self.connecting && matches!(self.popup, Some(Popup::Address { .. })) => {
+                self.input_text(&UiInput::TextField(TextFieldInput::ImeCancel), metrics);
             }
             UiInput::KeyEscape => {
                 if self.connecting {
@@ -1164,9 +1199,7 @@ impl JoinDialog {
             }
             UiInput::KeyF5 if self.popup.is_none() && !self.connecting => commands = self.refresh(),
             _ if enter && !self.connecting => {
-                if matches!(&self.popup, Some(Popup::Address { .. }) if self.can_save_address())
-                    || matches!(self.popup, Some(Popup::Delete(_)))
-                {
+                if matches!(self.popup, Some(Popup::Delete(_))) {
                     commands = self.accept_popup(metrics);
                 } else if self.focused == 15 && self.community_enabled && self.popup.is_none() {
                     commands.push(self.refresh_community());
@@ -1282,6 +1315,35 @@ impl JoinDialog {
         );
         list.pop_clip();
     }
+    fn draw_delete(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl TextMetrics) {
+        let (panel, message, [cancel, ok]) = self.delete_layout(bundle, metrics);
+        let s = self.frame.scale;
+        let center = self.frame.width / 2.0;
+        let dialog = styles.get("defaultDialog");
+        dialog.drawable("stageBackground").unwrap().draw(
+            list, Bounds::new(0.0, 0.0, self.frame.width, self.frame.height), s, 1.0,
+        );
+        dialog.drawable("background").unwrap().draw(list, panel, s, 1.0);
+        let line = message.y + message.height + 10.0 * s;
+        list.color = rgba(0xffd37fff);
+        list.text(
+            bundle.resolve("@confirm"), [center, (line + panel.y + panel.height) / 2.0],
+            s, 0.0, align::CENTER, FontKind::Default,
+        );
+        list.rect(message.x, line, message.width, 3.0 * s);
+        list.color = WHITE;
+        list.text_wrapped(
+            bundle.resolve("@server.delete"), [center, message.y + message.height / 2.0],
+            message.width, s, align::CENTER, FontKind::Default,
+        );
+        for (id, bounds, text, icon) in [(20, cancel, "@cancel", "cancel"), (21, ok, "@ok", "ok")] {
+            self.frame.button(list, bundle, styles, id, bounds, text, true);
+            self.frame.icon_button(
+                list, styles, id, Bounds::new(bounds.x, bounds.y, bounds.height, bounds.height),
+                icon, "emptyi", true, false,
+            );
+        }
+    }
     pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl TextMetrics) {
         self.prepare_text(bundle, metrics);
         let title = match &self.popup {
@@ -1311,30 +1373,8 @@ impl JoinDialog {
                     );
                 }
                 Popup::Delete(_) => {
-                    self.frame.label(
-                        list,
-                        bundle,
-                        "@server.delete",
-                        self.frame.center(400.0, 100.0),
-                    );
-                    self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        20,
-                        self.frame.footer(0, 2),
-                        "@cancel",
-                        true,
-                    );
-                    self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        21,
-                        self.frame.footer(1, 2),
-                        "@ok",
-                        true,
-                    );
+                    self.draw_servers(list, bundle, styles, metrics);
+                    self.draw_delete(list, bundle, styles, metrics);
                 }
                 Popup::Info(text) => {
                     self.frame
@@ -1353,6 +1393,9 @@ impl JoinDialog {
             list.reset();
             return;
         }
+        self.draw_servers(list, bundle, styles, metrics);
+    }
+    fn draw_servers(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl TextMetrics) {
         let name = self.name_field();
         let s = self.frame.scale;
         self.frame.label(
@@ -1530,7 +1573,7 @@ impl JoinDialog {
                 id,
                 self.frame.footer(index, 2),
                 text,
-                id != 3 || !self.network_active,
+                true,
             );
         }
         if !self.steam && !self.mobile {

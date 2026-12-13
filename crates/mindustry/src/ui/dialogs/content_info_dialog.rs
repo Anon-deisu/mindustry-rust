@@ -2072,7 +2072,8 @@ impl ContentInfoDialog {
             && !(self.content_width > pane.width && self.horizontal_track().contains(x, y))
             && !(self.content_height > pane.height && self.vertical_track().contains(x, y))
             && self.links.iter().any(|(bounds, target, _)| {
-                matches!(target, ContentValue::Item(_)) && bounds.contains(x, y)
+                matches!(target, ContentValue::Item(_) | ContentValue::Liquid(_))
+                    && bounds.contains(x, y)
             })
     }
     fn hit(&self) -> Option<usize> {
@@ -2836,25 +2837,20 @@ impl ContentInfoDialog {
                 time_period,
                 per_second,
             } => {
+                // StatValues.liquids adds all displays to one stat, each with padRight(5).
+                let mut row = Vec::new();
                 for stack in stacks.borrow().iter() {
                     let stack = stack.borrow();
-                    self.stat_cells(
-                        &StatValue::Liquid {
-                            liquid: stack.liquid.clone(),
-                            amount: stack.amount * (60.0 / time_period),
-                            per_second: *per_second,
-                        },
-                        logic,
-                        network_client,
+                    Self::display_liquid(
+                        &mut row,
+                        world.liquids.resolve(&stack.liquid),
+                        stack.amount * (60.0 / time_period),
+                        *per_second,
                         bundle,
-                        icons,
-                        atlas,
-                        path,
-                        cells,
-                        planets,
-                        presets,
                     );
+                    row.push(InfoCell::Space { width: 5.0, height: 0.0 });
                 }
+                cells.push(Cell::Table(InfoTable { rows: vec![row], ..InfoTable::default() }));
             }
             StatValue::PayloadStack { stack } => {
                 let stack = stack.borrow();
@@ -2910,31 +2906,9 @@ impl ContentInfoDialog {
                 amount,
                 per_second,
             } => {
-                let liquid = world.liquids.resolve(liquid);
-                let mut table = InfoTable {
-                    gap: 3.0,
-                    ..InfoTable::default()
-                };
-                let mut icon = InfoCell::content(&liquid.unlockable, liquid.is_hidden(), 32.0);
-                if let InfoCell::Image {
-                    amount: overlay,
-                    amount_padding,
-                    ..
-                } = &mut icon
-                {
-                    *overlay = (*amount != 0.0).then(|| auto_fixed(*amount, 3));
-                    *amount_padding = true;
-                }
-                let mut row = vec![icon];
-                if *per_second && *amount != 0.0 {
-                    row.push(InfoCell::outline(format!(
-                        "[lightgray]{}",
-                        bundle.get("unit.persecond").unwrap()
-                    )));
-                }
-                row.push(InfoCell::text(&liquid.localized_name));
-                table.rows.push(row);
-                cells.push(Cell::Table(table));
+                let mut row = Vec::new();
+                Self::display_liquid(&mut row, world.liquids.resolve(liquid), *amount, *per_second, bundle);
+                cells.push(Cell::Table(InfoTable { rows: vec![row], ..InfoTable::default() }));
             }
             StatValue::AttributeItems {
                 attribute, floating, speed_scale, output_scale, outputs, time_period,
@@ -3098,6 +3072,32 @@ impl ContentInfoDialog {
         floors
     }
 
+    fn display_liquid(
+        row: &mut Vec<InfoCell>,
+        liquid: &crate::type_::Liquid,
+        amount: f32,
+        per_second: bool,
+        bundle: &Bundle,
+    ) {
+        let mut icon = InfoCell::content(&liquid.unlockable, liquid.is_hidden(), 32.0);
+        if let InfoCell::Image { amount: overlay, amount_padding, .. } = &mut icon {
+            *overlay = (amount != 0.0).then(|| auto_fixed(amount, 3));
+            *amount_padding = true;
+        }
+        row.push(icon);
+        // The icon has 3 px right padding. The rate label adds 2 left and 5 right.
+        row.push(InfoCell::Space { width: 3.0, height: 0.0 });
+        if per_second && amount != 0.0 {
+            row.push(InfoCell::Space { width: 2.0, height: 0.0 });
+            row.push(InfoCell::outline(format!(
+                "[lightgray]{}",
+                bundle.get("unit.persecond").unwrap()
+            )));
+            row.push(InfoCell::Space { width: 5.0, height: 0.0 });
+        }
+        row.push(InfoCell::text(&liquid.localized_name));
+    }
+
     fn item_stack_cells(
         stack: &crate::type_::ItemStackBody,
         world: &crate::core::World,
@@ -3236,18 +3236,16 @@ impl ContentInfoDialog {
         bundle: &Bundle,
         cells: &mut Vec<Cell>,
     ) {
-        let icon = unit.icon.map(|icon| {
-            icon_code(match icon {
-                StatIcon::Power => "power",
-                StatIcon::Liquid => "liquid",
-                StatIcon::Waves => "waves",
-            })
-            .unwrap()
-        });
-        let first = format!(
-            "{}{value}",
-            icon.map(|icon| format!("{icon} ")).unwrap_or_default()
-        );
+        let first = if let Some(icon) = unit.icon {
+            let (name, color) = match icon {
+                StatIcon::Power => ("power", "accent"),
+                StatIcon::Liquid => ("liquid", "sky"),
+                StatIcon::Waves => ("waves", "red"),
+            };
+            format!("[{color}]{}[] {value}", icon_code(name).unwrap())
+        } else {
+            value
+        };
         let second = format!(
             "{}{}",
             if unit.space { " " } else { "" },

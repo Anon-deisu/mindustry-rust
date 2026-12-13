@@ -543,24 +543,35 @@ impl InputHandler {
         if !valid {
             return false;
         }
-        let block = context.world.resolve_block(id);
+        if !player.is_builder(context.world, context.units) {
+            return true;
+        }
+        let unit = player.unit(context.world, context.units).unwrap();
+        Self::plans_allow_placement(context.world, x, y, id, &unit.plans, ignore)
+    }
+
+    fn plans_allow_placement<'a>(
+        world: &World,
+        x: i32,
+        y: i32,
+        id: &ContentRef,
+        plans: impl IntoIterator<Item = &'a BuildPlanRef>,
+        ignore: Option<&BuildPlanRef>,
+    ) -> bool {
+        let block = world.resolve_block(id);
         let bounds = Build::bounds(block, x, y);
-        if let Some(unit) = player.unit(context.world, context.units) {
-            if player.is_builder(context.world, context.units) {
-                for plan in &unit.plans {
-                    if ignore.is_some_and(|other| plan.ptr_eq(other)) {
-                        continue;
-                    }
-                    let plan = plan.borrow();
-                    if plan.breaking || !plan.bounds(context.world).overlaps(bounds) {
-                        continue;
-                    }
-                    if plan.x != x || plan.y != y || !Build::can_replace(
-                        context.world, block, context.world.resolve_block(plan.block.as_ref().unwrap()),
-                    ) {
-                        return false;
-                    }
-                }
+        for plan in plans {
+            if ignore.is_some_and(|other| plan.ptr_eq(other)) {
+                continue;
+            }
+            let plan = plan.borrow();
+            if plan.breaking || !plan.bounds(world).overlaps(bounds) {
+                continue;
+            }
+            if plan.x != x || plan.y != y || !Build::can_replace(
+                world, block, world.resolve_block(plan.block.as_ref().unwrap()),
+            ) {
+                return false;
             }
         }
         true
@@ -640,6 +651,32 @@ impl InputHandler {
         units: &mut UnitWorld,
         environment: &BuildEnvironment<'_>,
     ) -> usize {
+        let mut indexed = Self::placement_index(player, world, units);
+        self.flush_indexed_plans(plans, reverse, player, world, units, environment, &mut indexed)
+    }
+
+    // InputHandler.update fills playerPlanTree before DesktopInput edits the queue.
+    pub(super) fn placement_index(
+        player: &Player,
+        world: &World,
+        units: &UnitWorld,
+    ) -> Vec<BuildPlanRef> {
+        if player.dead(world, units) {
+            return Vec::new();
+        }
+        player.unit(world, units).unwrap().plans.iter().cloned().collect()
+    }
+
+    pub(super) fn flush_indexed_plans(
+        &self,
+        plans: &[BuildPlanRef],
+        reverse: bool,
+        player: &Player,
+        world: &mut World,
+        units: &mut UnitWorld,
+        environment: &BuildEnvironment<'_>,
+        indexed: &mut Vec<BuildPlanRef>,
+    ) -> usize {
         if !player.is_builder(world, units) {
             return 0;
         }
@@ -653,19 +690,25 @@ impl InputHandler {
         for index in order {
             let plan = plans[index].borrow();
             let Some(id) = &plan.block else { continue };
-            if self.valid_place(
+            if Build::valid_place_ignore_units(
                 &environment.context(world, units),
-                player,
+                id,
+                player.team,
                 plan.x,
                 plan.y,
-                id,
                 plan.rotation,
                 true,
-            ) {
+                true,
+            ) && (player.unit(world, units).unwrap().plans.is_empty()
+                || Self::plans_allow_placement(world, plan.x, plan.y, id, indexed.iter(), None))
+            {
+                let copy = BuildPlanRef::new(plan.copy());
                 units.with_unit_ref_mut_access(world, reference, |unit, world, units| {
                     let unit_type = units.resolve_unit_type(unit.type_ref());
-                    unit.add_build(plan.copy(), !reverse, unit_type, world);
+                    unit.add_build(copy.clone(), !reverse, unit_type, world);
                 });
+                // addBuild replaces one queue entry, but the tree keeps both until next frame.
+                indexed.push(copy);
                 inserted += 1;
             }
         }
@@ -731,24 +774,14 @@ impl InputHandler {
     ) -> (usize, Vec<i32>) {
         let area = Placement::normalize_area(x, y, x2, y2, self.rotation, false, max_length);
         let mut found = HashSet::new();
-        let mut count = 0;
         for dx in 0..=(area.x2 - area.x).abs() {
             for dy in 0..=(area.y2 - area.y).abs() {
-                if let Some(tile) =
-                    world.tile_building(x + dx * (x2 - x).signum(), y + dy * (y2 - y).signum())
-                {
-                    if found.insert(tile.pos())
-                        && self.break_block(
-                            tile.x as i32,
-                            tile.y as i32,
-                            player,
-                            world,
-                            units,
-                            environment,
-                        )
-                    {
-                        count += 1;
-                    }
+                let wx = x + dx * (x2 - x).signum();
+                let wy = y + dy * (y2 - y).signum();
+                // Each hit requeues its anchor at the tail via BuilderComp.addBuild.
+                // Only the return count is unique per building.
+                if self.break_block(wx, wy, player, world, units, environment) {
+                    found.insert(world.tile_building(wx, wy).unwrap().pos());
                 }
             }
         }
@@ -784,7 +817,7 @@ impl InputHandler {
                 }
             });
         }
-        (count, removed)
+        (found.len(), removed)
     }
     pub fn update_line(
         &mut self,

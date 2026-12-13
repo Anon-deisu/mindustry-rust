@@ -8,11 +8,13 @@ use crate::{
     game::{Gamemode, Rules, RulesRef, Waves},
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
     maps::Map,
+    type_::ItemStackSeqRef,
 };
 
 pub struct MapPlayDialog {
     pub custom_rules: super::custom_rules_dialog::CustomRulesDialog,
     prepared_rules: Option<Rules>,
+    reset_loadout: Option<ItemStackSeqRef>,
     pub shown: bool,
     pub selected_gamemode: Gamemode,
     pub last_map: Option<Map>,
@@ -31,6 +33,7 @@ impl Default for MapPlayDialog {
         Self {
             custom_rules: super::custom_rules_dialog::CustomRulesDialog::new(true),
             prepared_rules: None,
+            reset_loadout: None,
             shown: false,
             selected_gamemode: Gamemode::Survival,
             last_map: None,
@@ -48,6 +51,7 @@ impl Default for MapPlayDialog {
 impl MapPlayDialog {
     pub fn show(&mut self, map: Map, preview: Option<TextureRegion>) {
         self.prepared_rules = None;
+        self.reset_loadout = None;
         self.custom_rules.changed = false;
         self.custom_rules.shown = false;
         if !self.selected_gamemode.valid(map.spawns, map.teams.len()) {
@@ -101,6 +105,9 @@ impl MapPlayDialog {
         read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
         let rules = self.selection_rules(current, registry, waves, read)?;
+        // The reset provider replaces MapPlayDialog.rules. JsonIO.copy shares
+        // its Seq with the still-open CustomRulesDialog on each reset.
+        self.reset_loadout = Some(rules.loadout.clone());
         self.custom_rules.reset_completed(&rules);
         self.prepared_rules = Some(rules);
         Ok(())
@@ -286,6 +293,13 @@ impl MapPlayDialog {
                 bundle,
                 metrics,
             );
+            if !self.custom_rules.shown {
+                // LoadoutDialog edits the shared Seq in place. Paste can instead
+                // replace the field on the dialog's old Rules object.
+                if let Some(loadout) = self.reset_loadout.take() {
+                    self.prepared_rules.as_mut().unwrap().loadout = loadout;
+                }
+            }
             let mut actions: Vec<_> = self.custom_rules.take_text_commands()
                 .into_iter().map(UiAction::TextFieldCommand).collect();
             if reset {

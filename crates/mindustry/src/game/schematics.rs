@@ -9,13 +9,13 @@ use crate::{
     io::{
         data::{Reads, Writes},
         json_reader,
-        save_file_reader::map_fallback,
-        type_io::{self, Object, BoundWireObject},
+        save_file_reader::{MOD_CONTENT_NAME_MAP, map_fallback},
+        type_io::{self, BoundWireObject, Object},
     },
     type_::TeamEntryStore,
     world::{BlockStore, BuildingRef},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{Engine, alphabet, engine::general_purpose::{GeneralPurpose, NO_PAD, STANDARD}};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use std::{
     collections::HashMap,
@@ -71,7 +71,14 @@ impl Schematics {
         team_entries: &TeamEntryStore,
         tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
     ) -> io::Result<Schematic> {
-        let bytes = STANDARD.decode(text.trim_matches(|c| c <= ' ')).map_err(invalid)?;
+        // Arc Base64Coder checks the complete quartet length before stripping '='.
+        const DECODER: GeneralPurpose =
+            GeneralPurpose::new(&alphabet::STANDARD, NO_PAD.with_decode_allow_trailing_bits(true));
+        let text = text.trim_matches(|c| c <= ' ');
+        if text.len() % 4 != 0 {
+            return Err(invalid("Length of Base64 encoded input string is not a multiple of 4."));
+        }
+        let bytes = DECODER.decode(text.trim_end_matches('=')).map_err(invalid)?;
         Self::read(bytes.as_slice(), registry, block_store, kind, building, unit, team_entries, tech_node)
     }
     pub fn write_base64(
@@ -140,7 +147,6 @@ impl Schematics {
             tags.insert(input.read_utf()?, input.read_utf()?);
         }
         let mut content_map = HashMap::new();
-        let has_content_map = tags.contains_key("contentMap");
         if let Some(text) = tags.get("contentMap") {
             let map: HashMap<String, HashMap<String, i32>> =
                 serde_json::from_value(json_reader::parse(text).map_err(invalid)?)
@@ -150,15 +156,28 @@ impl Schematics {
                 let kind = ContentType::from_ordinal(kind)
                     .ok_or_else(|| invalid("Unknown schematic content type"))?;
                 for (name, id) in names {
-                    content_map.insert((kind, id as ContentId), registry.id(kind, &name));
+                    // ContentLoader.getByName applies only modContentNameMap here.
+                    let name = if kind == ContentType::Block {
+                        MOD_CONTENT_NAME_MAP.iter()
+                            .find(|(old, _)| *old == name.as_str())
+                            .map_or(name.as_str(), |(_, new)| *new)
+                    } else {
+                        name.as_str()
+                    };
+                    content_map.insert((kind, id), registry.id(kind, name));
                 }
             }
         }
+        let lookup = |kind: ContentType, id: ContentId| {
+            content_map.get(&(kind, i32::from(id))).copied().flatten()
+        };
+        let mapper = tags
+            .contains_key("contentMap")
+            .then_some(&lookup as type_io::ContentMapper<'_>);
         // Upstream ignores malformed label metadata without discarding the schematic.
         let labels = tags
             .get("labels")
-            .and_then(|text| json_reader::parse(text).ok())
-            .and_then(|value| serde_json::from_value::<Vec<String>>(value).ok())
+            .and_then(|text| json_reader::read_string_array(&text.replace("io.anuke.", "")).ok())
             .unwrap_or_default();
         let mut blocks = Vec::new();
         for _ in 0..input.read_u8()? {
@@ -185,14 +204,11 @@ impl Schematics {
                 .ok_or_else(|| invalid("Unknown schematic block dictionary entry"))?
                 .clone();
             let position = input.read_i32()?;
-            let mut config = if version[0] == 0 {
+            let config = if version[0] == 0 {
                 map_config(kind(&block), input.read_i32()?, position, registry)
             } else {
-                type_io::read_object_bound(&mut input, tech_node)?
+                type_io::read_object_bound_mapped(&mut input, mapper, tech_node)?
             };
-            if version[0] != 0 && has_content_map {
-                remap_config(&mut config, &content_map);
-            }
             let mut config = config.resolve_blocks(block_store, Some);
             type_io::resolve_object_content(&mut config, registry, block_store)?;
             type_io::bind_team_entries(&mut config, team_entries)?;
@@ -260,6 +276,14 @@ impl Schematics {
                 )),
                 Object::Item(reference) => Some((ContentType::Item, reference.id(), reference.declared_name())),
                 Object::Liquid(reference) => Some((ContentType::Liquid, reference.id(), reference.declared_name())),
+                Object::UnitType(reference) => Some((ContentType::Unit, reference.id(), reference.declared_name())),
+                Object::UnitCommand(id) => Some((
+                    ContentType::UnitCommand,
+                    *id as ContentId,
+                    registry
+                        .name(ContentType::UnitCommand, *id as ContentId)
+                        .ok_or_else(|| invalid("Unknown schematic config content"))?,
+                )),
                 Object::Status(reference) => Some((ContentType::Status, reference.id(), reference.declared_name())),
                 Object::TeamEntry(reference) => Some((
                     ContentType::Team, reference.id(), reference.declared_name(),
@@ -319,35 +343,6 @@ impl Schematics {
 fn invalid(error: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
-fn remap_config(
-    config: &mut BoundWireObject,
-    mapping: &HashMap<(ContentType, ContentId), Option<ContentId>>,
-) {
-    // TypeIO's explicit ContentMapper applies only to contentType, not techNodeType
-    // or unitCommandType; those still resolve through the active content loader.
-    match config {
-        BoundWireObject::Block(id) => {
-            *config = mapping
-                .get(&(ContentType::Block, *id))
-                .copied()
-                .flatten()
-                .map_or(BoundWireObject::Null, BoundWireObject::Block);
-        }
-        BoundWireObject::Content(kind, id) => {
-            *config = mapping
-                .get(&(*kind, *id))
-                .copied()
-                .flatten()
-                .map_or(BoundWireObject::Null, |id| BoundWireObject::Content(*kind, id));
-        }
-        BoundWireObject::Objects(objects) => {
-            for object in objects.borrow_mut().iter_mut() {
-                remap_config(object, mapping);
-            }
-        }
-        _ => {}
-    }
-}
 fn map_config(
     kind: SchematicBlockKind,
     value: i32,
@@ -361,7 +356,7 @@ fn map_config(
             } else {
                 ContentType::Liquid
             };
-            if registry.name(content_type, value as ContentId).is_some() {
+            if (value as usize) < registry.count(content_type) {
                 BoundWireObject::Content(content_type, value as ContentId)
             } else {
                 BoundWireObject::Null

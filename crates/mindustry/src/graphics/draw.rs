@@ -244,6 +244,16 @@ pub enum WorldDrawKind {
     },
     BuildingCacheLayer { layer: usize },
     BlockMask { kind: super::block_shadow::BlockMaskKind, view: [f32; 4] },
+    LogicDisplay(DisplayPass),
+}
+
+/// LogicDisplay schedules buffer creation and command execution at the building's
+/// Z. A tileable display samples its root later, below the separate frame.
+#[derive(Clone, Debug)]
+pub enum DisplayPass {
+    Ensure(crate::world::BuildingRef),
+    Process(crate::world::BuildingRef),
+    Screen { member: crate::world::BuildingRef, full: bool, scale: [f32; 2] },
 }
 #[derive(Clone, Debug)]
 pub struct WorldDrawRequest {

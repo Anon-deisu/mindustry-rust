@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/type/Sector.java (tmpSeq1/near)
+// Source: core/src/mindustry/type/Planet.java and arc-core/src/arc/math/geom/Vec3.java
 // Source: core/src/mindustry/game/SectorInfo.java
 // Source: arc-core/src/arc/struct/Seq.java (SeqIterable/SeqIterator)
 //! Retained Sector children contain native objects, never copied Sector bodies.
@@ -8,6 +9,8 @@ use super::{
     script_host::{HostError, HostValue},
 };
 use crate::{
+    ContentId,
+    arc::math::Vec3,
     ctype::{ContentType, ContentValue},
     game::{SectorInfo, SectorInfoRef},
     type_::{Planet, SectorRef},
@@ -41,13 +44,30 @@ pub struct SectorIterator {
     state: Rc<RefCell<IteratorState>>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum PlanetList {
+    Children,
+    LaunchCandidates,
+}
+
+impl PlanetList {
+    fn ids(self, planet: &Planet) -> &[ContentId] {
+        match self {
+            Self::Children => &planet.children,
+            Self::LaunchCandidates => &planet.launch_candidates,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum SectorChildObject {
     InfoClass,
     ExportStatClass,
     Stats(SectorStatsObject),
-    /// Reads the actual Planet.sectors storage on each operation.
+    /// Resolve the owner's live fields on each access, including retained JS views.
     PlanetSectors(crate::ctype::ContentKey),
+    Planets(crate::ctype::ContentKey, PlanetList),
+    PlanetPosition(crate::ctype::ContentKey),
     Tile(SectorRef),
     Sequence(SectorSequence),
     Iterator(SectorIterator),
@@ -207,13 +227,18 @@ impl SectorSequence {
 }
 
 impl CanonicalRuntime<'_> {
+    pub(super) fn planet_value(&self, id: ContentId) -> HostValue {
+        let key = self.services.planets[id as usize].declaration_key();
+        object(HostObject::Content(self.services.registry.value(key)))
+    }
+
     pub(super) fn sector_link(&self, reference: &SectorRef, name: &str) -> HostValue {
         let sector = reference.borrow();
-        let content = |key| object(HostObject::Content(self.services.registry.value(key)));
         match name {
-            "planet" => content(self.services.planets[sector.key.planet as usize].declaration_key()),
+            "planet" => self.planet_value(sector.key.planet),
             "preset" => sector.preset.map_or(HostValue::Null, |id| {
-                content(self.services.presets[id as usize].declaration_key())
+                let key = self.services.presets[id as usize].declaration_key();
+                object(HostObject::Content(self.services.registry.value(key)))
             }),
             "shieldTarget" => self.sector_key_value(sector.shield_target),
             _ => unreachable!(),
@@ -253,6 +278,8 @@ impl SectorChildObject {
             Self::ExportStatClass => "exportstatclass".to_owned(),
             Self::Stats(value) => value.identity_key(),
             Self::PlanetSectors(key) => format!("planetsectors:{}", key.id),
+            Self::Planets(key, list) => format!("planetlist:{}:{list:?}", key.id),
+            Self::PlanetPosition(key) => format!("planetposition:{}", key.id),
             Self::Tile(value) => format!("sectortile:{}", value.allocation_id()),
             Self::Sequence(value) => format!("sectorseq:{}", value.allocation_id()),
             Self::Iterator(value) => format!("sectorseqiterator:{}", Rc::as_ptr(&value.state) as usize),
@@ -266,7 +293,8 @@ impl SectorChildObject {
             Self::InfoClass => "mindustry.game.SectorInfo",
             Self::ExportStatClass => "mindustry.game.SectorInfo$ExportStat",
             Self::Stats(value) => value.class_name(),
-            Self::PlanetSectors(_) | Self::Sequence(_) | Self::Resources(_) => "arc.struct.Seq",
+            Self::PlanetSectors(_) | Self::Planets(..) | Self::Sequence(_) | Self::Resources(_) => "arc.struct.Seq",
+            Self::PlanetPosition(_) => "arc.math.geom.Vec3",
             Self::Tile(_) => "mindustry.graphics.g3d.PlanetGrid.Ptile",
             Self::Iterator(_) => "arc.struct.Seq.SeqIterable.SeqIterator",
             Self::Info(_) => "mindustry.game.SectorInfo",
@@ -278,7 +306,9 @@ impl SectorChildObject {
             Self::InfoClass => &["ExportStat"],
             Self::ExportStatClass => &[],
             Self::Stats(value) => value.fields(),
-            Self::PlanetSectors(_) | Self::Resources(_) => &["size"],
+            Self::PlanetSectors(_) | Self::Planets(..) => &["size", "ordered"],
+            Self::PlanetPosition(_) => &["x", "y", "z"],
+            Self::Resources(_) => &["size"],
             Self::Tile(_) => &["id"],
             Self::Sequence(_) => &["size", "ordered"],
             Self::Iterator(_) => &[],
@@ -298,8 +328,8 @@ impl SectorChildObject {
             Self::InfoClass => &[],
             Self::ExportStatClass => &["<init>"],
             Self::Stats(value) => value.methods(),
-            Self::PlanetSectors(_) => &["get", "first", "peek", "isEmpty", "any", "contains", "indexOf", "equals"],
-            Self::Resources(_) => &[
+            Self::PlanetPosition(_) => &["len", "len2", "dst", "dst2", "dot", "within", "isZero", "equals"],
+            Self::PlanetSectors(_) | Self::Planets(..) | Self::Resources(_) => &[
                 "get", "first", "firstOpt", "peek", "isEmpty", "any", "contains", "indexOf", "equals",
             ],
             Self::Tile(_) => &["equals"],
@@ -324,10 +354,26 @@ impl SectorChildObject {
             },
             Self::ExportStatClass => return Err(error(format!("ExportStat class has no field '{name}'"))),
             Self::Stats(value) => return value.get(name),
-            Self::PlanetSectors(key) => match name {
-                "size" => HostValue::Number(runtime.services.planets[key.id as usize].sectors.len() as f64),
-                _ => return Err(error(format!("Seq has no field '{name}'"))),
-            },
+            Self::PlanetSectors(key) | Self::Planets(key, _) => {
+                let planet = &runtime.services.planets[key.id as usize];
+                match name {
+                    "size" => HostValue::Number(match self {
+                        Self::Planets(_, list) => list.ids(planet).len(),
+                        _ => planet.sectors.len(),
+                    } as f64),
+                    "ordered" => HostValue::Bool(true),
+                    _ => return Err(error(format!("Seq has no field '{name}'"))),
+                }
+            }
+            Self::PlanetPosition(key) => {
+                let position = runtime.services.planets[key.id as usize].position;
+                HostValue::Number(match name {
+                    "x" => position.x,
+                    "y" => position.y,
+                    "z" => position.z,
+                    _ => return Err(error(format!("Vec3 has no field '{name}'"))),
+                } as f64)
+            }
             Self::Tile(value) => match name {
                 "id" => HostValue::Number(value.borrow().tile.id as i32 as f64),
                 _ => return Err(error(format!("Ptile has no field '{name}'"))),
@@ -391,7 +437,8 @@ impl SectorChildObject {
         match self {
             Self::InfoClass | Self::ExportStatClass => return Err(error(format!("Class field '{name}' is not writable"))),
             Self::Stats(receiver) => return receiver.set(name, value),
-            Self::PlanetSectors(_) => return Err(error(format!("Planet sector sequence field '{name}' has no bound assignment"))),
+            Self::PlanetSectors(_) | Self::Planets(..) | Self::PlanetPosition(_) =>
+                return Err(error(format!("Planet child field '{name}' is read-only"))),
             Self::Resources(_) => return Err(error(format!("SectorInfo.resources.{name} is read-only"))),
             Self::Tile(reference) => match name {
                 "id" => reference.borrow_mut().tile.id = number(&value)? as i32 as usize,
@@ -466,6 +513,14 @@ impl SectorChildObject {
             },
             Self::Stats(value) => value.call(runtime, name, args),
             Self::PlanetSectors(key) => planet_sectors_call(runtime, *key, name, args),
+            Self::Planets(key, list) => {
+                let ids = list.ids(&runtime.services.planets[key.id as usize]);
+                planet_list_call(runtime, ids, name, args)
+            }
+            Self::PlanetPosition(key) => {
+                let position = runtime.services.planets[key.id as usize].position;
+                planet_position_call(runtime, position, name, args)
+            }
             Self::Resources(info) => resources_call(&info.borrow().resources, name, args),
             Self::Tile(value) => match (name, args) {
                 ("equals", [other]) => Ok(HostValue::Bool(matches!(other, HostValue::Object(HostObject::SectorChild(Self::Tile(other))) if value == other))),
@@ -538,6 +593,17 @@ impl SectorChildObject {
             Self::InfoClass => "mindustry.game.SectorInfo".to_owned(),
             Self::ExportStatClass => "mindustry.game.SectorInfo$ExportStat".to_owned(),
             Self::Stats(value) => value.display_string(runtime),
+            Self::PlanetPosition(key) => {
+                use crate::arc::util::floating_decimal::float_to_java_string as float;
+                let p = runtime.services.planets[key.id as usize].position;
+                format!("({},{},{})", float(p.x), float(p.y), float(p.z))
+            }
+            Self::Planets(key, list) => {
+                let planets = &*runtime.services.planets;
+                let names = list.ids(&planets[key.id as usize]).iter()
+                    .map(|&id| planets[id as usize].name.as_str()).collect::<Vec<_>>();
+                format!("[{}]", names.join(", "))
+            }
             Self::PlanetSectors(key) => {
                 let contents = runtime.services.planets[key.id as usize].sectors.iter().map(|value| {
                     EventFieldObject::Sector(value.clone()).display_string(runtime.services.planets, runtime.services.presets, runtime.services.bundle)
@@ -723,6 +789,73 @@ fn iterator_call(value: &SectorIterator, name: &str, args: &[HostValue]) -> Resu
     })
 }
 
+fn planet_position_call(
+    runtime: &CanonicalRuntime<'_>, position: Vec3, name: &str, args: &[HostValue],
+) -> Result<HostValue, HostError> {
+    let other = |key: &crate::ctype::ContentKey| runtime.services.planets[key.id as usize].position;
+    Ok(match (name, args) {
+        ("len", []) => HostValue::Number(position.len() as f64),
+        ("len2", []) => HostValue::Number(position.len2() as f64),
+        ("isZero", []) => HostValue::Bool(position.is_zero()),
+        ("isZero", [margin]) => HostValue::Bool(position.is_zero_margin(number(margin)? as f32)),
+        ("equals", [value]) => HostValue::Bool(matches!(value,
+            HostValue::Object(HostObject::SectorChild(SectorChildObject::PlanetPosition(key)))
+                if position == other(key))),
+        ("within", [HostValue::Object(HostObject::SectorChild(SectorChildObject::PlanetPosition(key))), distance]) =>
+            HostValue::Bool(position.within(other(key), number(distance)? as f32)),
+        ("dst" | "dst2" | "dot", args) => {
+            let v = match args {
+                [HostValue::Object(HostObject::SectorChild(SectorChildObject::PlanetPosition(key)))] => other(key),
+                [x, y, z] => Vec3::new(number(x)? as f32, number(y)? as f32, number(z)? as f32),
+                _ => return Err(error(format!("Vec3.{name} expects Vec3 or x, y, z"))),
+            };
+            HostValue::Number(match name {
+                "dst" => position.dst(v),
+                "dst2" => position.dst2(v),
+                "dot" => position.dot(v),
+                _ => unreachable!(),
+            } as f64)
+        }
+        _ => return Err(error(format!("No Vec3.{name} overload for {} arguments", args.len()))),
+    })
+}
+
+fn planet_list_call(
+    runtime: &CanonicalRuntime<'_>, ids: &[ContentId], name: &str, args: &[HostValue],
+) -> Result<HostValue, HostError> {
+    Ok(match (name, args) {
+        ("get", [index]) => {
+            let index = number(index)? as i32;
+            let id = ids.get(index as usize)
+                .ok_or_else(|| error(format!("IndexOutOfBoundsException: {index}")))?;
+            runtime.planet_value(*id)
+        }
+        ("firstOpt", []) => ids.first().map_or(HostValue::Null, |&id| runtime.planet_value(id)),
+        ("first" | "peek", []) => {
+            let id = if name == "first" { ids.first() } else { ids.last() };
+            runtime.planet_value(*id.ok_or_else(|| error("IllegalStateException: Array is empty."))?)
+        }
+        ("any", []) => HostValue::Bool(!ids.is_empty()),
+        ("isEmpty", []) => HostValue::Bool(ids.is_empty()),
+        ("contains" | "indexOf", [arg]) | ("contains" | "indexOf", [arg, HostValue::Bool(_)]) => {
+            let index = match arg {
+                HostValue::Object(HostObject::Content(ContentValue::Other(key))) if key.content_type == ContentType::Planet =>
+                    ids.iter().position(|id| *id == key.id),
+                _ => None,
+            };
+            if name == "contains" {
+                HostValue::Bool(index.is_some())
+            } else {
+                HostValue::Number(index.map_or(-1.0, |i| i as f64))
+            }
+        }
+        ("equals", [value]) => HostValue::Bool(matches!(value,
+            HostValue::Object(HostObject::SectorChild(SectorChildObject::Planets(key, list)))
+                if ids == list.ids(&runtime.services.planets[key.id as usize]))),
+        _ => return Err(error(format!("No Seq.{name} overload for {} arguments", args.len()))),
+    })
+}
+
 // Source: Planet.java.sectors and Arc Seq's read operations. Every operation
 // reads the owning Planet's current native list; entries retain Sector bodies.
 fn planet_sectors_call(
@@ -731,6 +864,7 @@ fn planet_sectors_call(
 ) -> Result<HostValue, HostError> {
     let values = &runtime.services.planets[key.id as usize].sectors;
     Ok(match (name, args) {
+        ("firstOpt", []) => sector_value(values.first().cloned()),
         ("get", [index]) => {
             let index = number(index)? as i32;
             let sector = values.get(index as usize)

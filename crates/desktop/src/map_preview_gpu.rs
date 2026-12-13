@@ -103,9 +103,6 @@ impl super::Application {
                     }
                 };
                 list.previews.insert(reference.clone(), texture);
-                // MapIO.createMap starts with no teams. read_map_info has already
-                // scanned the cores, so replace that set with the cached teams.
-                map.teams.clear();
                 let cache_result = File::open(map.cache_file(&directory))
                     .and_then(|mut input| mindustry::maps::maps::read_cache(map, &mut input));
                 if let Err(error) = cache_result {

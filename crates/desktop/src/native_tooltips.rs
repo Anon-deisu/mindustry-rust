@@ -26,7 +26,10 @@ impl Application {
         let logic_hover = self.ui.logic_dialog.shown && dialog_hover;
         let campaign_hover = self.ui.planet_dialog.campaign_rules.shown && dialog_hover
             && !self.ui.logic_dialog.shown && !self.ui.difficulty_guide.shown && !self.ui.menu.platform.mobile;
-        let in_game = self.logic.state.is_game() && !self.ui.planet_dialog.shown && self.ui.hud.shown();
+        // The full map's opaque, touchable actor covers the HUD even outside the texture.
+        let map_covers_hud = self.input_controller.as_desktop().is_some() && self.ui.minimapfrag.shown();
+        let in_game = self.logic.state.is_game() && !self.ui.planet_dialog.shown && self.ui.hud.shown()
+            && !map_covers_hud;
         let hover_enabled = in_game && !self.ui.has_dialog()
             && !self.input_controller.handler().plan_config.borrow().has_config_mouse(self.input.pointer)
             && !self.ui.config.has_config_mouse(self.input.pointer)
@@ -42,7 +45,7 @@ impl Application {
             targets.extend(self.ui.hud_unit_info.targets());
             targets
         } else { Vec::new() };
-        if self.logic.state.is_game() && !self.ui.planet_dialog.shown {
+        if self.logic.state.is_game() && !self.ui.planet_dialog.shown && !map_covers_hud {
             targets.extend(self.input_controller.handler().plan_config.borrow().tooltip_targets());
         }
         if campaign_hover {

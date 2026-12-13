@@ -3,7 +3,8 @@ use crate::{
     arc::scene::ui::{
         text_area::TextArea,
         text_field::{
-            TextField, TextFieldCommand, TextFieldFocusTarget, TextFieldStyle, next_focus,
+            TextField, TextFieldCommand, TextFieldFocusTarget, TextFieldInput, TextFieldStyle,
+            next_focus,
         },
     },
     graphics::draw::{DrawList, FontKind, align},
@@ -70,6 +71,7 @@ pub struct MapInfoDialog {
     description: TextArea,
     author: TextField,
     focused: Option<Field>,
+    selection_before_ime: Option<(usize, usize)>,
     pressed: Option<Hit>,
     scroll: f32,
     label_width: f32,
@@ -84,6 +86,7 @@ impl Default for MapInfoDialog {
             description: TextArea::default(),
             author: TextField::default(),
             focused: None,
+            selection_before_ime: None,
             pressed: None,
             scroll: 0.0,
             label_width: 150.0,
@@ -97,24 +100,21 @@ impl MapInfoDialog {
         tags: &mut HashMap<String, String>,
         metrics: &impl TextMetrics,
     ) -> io::Result<()> {
-        // Table.field/area installs its initial text before Cell.maxTextLength.
-        // Existing long metadata is not truncated by merely opening Map Info.
-        self.name = TextField::new(tags.get("name").map_or("", String::as_str), metrics);
-        self.name.max_length = 50;
-        self.description =
-            TextArea::new(tags.get("description").map_or("", String::as_str), metrics);
-        self.description.max_length = 1000;
-        self.author = TextField::new(tags.get("author").map_or("", String::as_str), metrics);
-        self.author.max_length = 50;
-        // setup's name.change(), description.change(), author.change().
+        self.name = TextField::default();
+        self.description = TextArea::default();
+        self.author = TextField::default();
+        // MapInfoDialog.setup creates missing keys. Keep imported metadata intact
+        // across a visit, even when the current font cannot draw every character.
         for field in Field::ALL {
-            tags.insert(
-                field.key().into(),
-                self.field(field).text().map_err(io::Error::other)?,
-            );
+            let input = self.field_mut(field);
+            input.only_font_chars = false;
+            input.set_text(tags.entry(field.key().into()).or_default(), metrics);
+            // Table.field/area loads the initial value before Cell.maxTextLength.
+            input.max_length = if field == Field::Description { 1000 } else { 50 };
         }
         self.shown = true;
         self.focused = None;
+        self.selection_before_ime = None;
         self.pressed = None;
         self.scroll = 0.0;
         Ok(())
@@ -163,6 +163,32 @@ impl MapInfoDialog {
             self.field_mut(next).set_focused(true);
         }
         self.focused = next;
+    }
+    fn update_preedit(
+        &mut self,
+        field: Field,
+        event: &TextFieldInput,
+        metrics: &impl TextMetrics,
+    ) {
+        // The candidate owns the temporary selection. Restore the original
+        // range even when the host sends an empty preedit before ImeCommit.
+        let input = self.field(field);
+        if input.composition.is_none() && matches!(event, TextFieldInput::ImePreedit { .. }) {
+            self.selection_before_ime = input
+                .has_selection()
+                .then(|| (input.selection_start(), input.cursor_position()));
+        }
+        // Arc's IME uses setText for both preview and restoration. Neither
+        // operation should clip the original suffix or a long imported value.
+        let input = self.field_mut(field);
+        let limit = std::mem::take(&mut input.max_length);
+        input.text_input(event, metrics);
+        input.max_length = limit;
+        if input.composition.is_none() {
+            if let Some((start, end)) = self.selection_before_ime.take() {
+                self.field_mut(field).set_selection(start, end);
+            }
+        }
     }
     fn pane(&self) -> Bounds {
         let s = self.frame.scale;
@@ -286,6 +312,31 @@ impl MapInfoDialog {
             let bounds = self.field_bounds(field);
             self.field_mut(field).set_bounds(bounds, metrics);
         }
+        if let Some(field) = self.focused {
+            match &event {
+                UiInput::TextField(
+                    ime @ (TextFieldInput::ImePreedit { .. }
+                    | TextFieldInput::ImeCancel
+                    | TextFieldInput::NativeFocusLost),
+                ) => {
+                    self.update_preedit(field, ime, metrics);
+                    return Ok(out);
+                }
+                // Restore the committed buffer before typing or leaving the field.
+                // An identical candidate and commit must still fire ChangeEvent.
+                UiInput::KeyEscape
+                | UiInput::SelectAll
+                | UiInput::Text(_)
+                | UiInput::TextField(
+                    TextFieldInput::ImeCommit(_)
+                    | TextFieldInput::ClipboardPaste(_)
+                    | TextFieldInput::ClipboardPasteUtf16 { .. },
+                ) if self.field(field).composition.is_some() => {
+                    self.update_preedit(field, &TextFieldInput::ImeCancel, metrics);
+                }
+                _ => {}
+            }
+        }
         if let UiInput::PointerMoved { x, y } = &event {
             self.frame.pointer = [*x, *y];
             for field in Field::ALL {
@@ -300,7 +351,12 @@ impl MapInfoDialog {
                         .pane()
                         .contains(self.frame.pointer[0], self.frame.pointer[1])
             });
-            self.focus(next);
+            if self.focused != next {
+                if let Some(previous) = self.focused {
+                    self.update_preedit(previous, &TextFieldInput::ImeCancel, metrics);
+                }
+                self.focus(next);
+            }
         }
         if let Some(field) = self.focused {
             let response = self.field_mut(field).input(&event, metrics);

@@ -5,7 +5,7 @@ use crate::{
     core::World,
     graphics::{
         DrawList, Layer,
-        draw::{BlendMode, RegionSource},
+        draw::{BlendMode, DisplayPass, RegionSource, WorldDrawKind},
     },
     world::{Block, Building, BuildingRef, TILE_SIZE, blocks::tile_bitmask::TileBitmask},
 };
@@ -213,7 +213,7 @@ impl TileableLogicDisplayBuild {
     /// existing LogicDisplay renderer; slices retain the six-pixel frame offset.
     pub fn draw(
         &self,
-        definition: &TileableLogicDisplay,
+        _definition: &TileableLogicDisplay,
         building: &Building,
         block: &Block,
         root_buffer: Option<TileableBuffer>,
@@ -252,58 +252,18 @@ impl TileableLogicDisplayBuild {
                 (buffer.id % 1_000_000) as f32 / 1_000_000.0 * 0.01
             });
         draw.z = Layer::BLOCK + offset;
-        draw.blend = BlendMode::Disabled;
-        if let Some(buffer) = root_buffer {
-            if self.rectangular {
-                if draw_full {
-                    let x = building.x
-                        + TILE_SIZE
-                            * (self.tiles_width - 1 - 2 * (building.tile_x() - self.origin_x))
-                                as f32
-                            / 2.0;
-                    let y = building.y
-                        + TILE_SIZE
-                            * (self.tiles_height - 1 - 2 * (building.tile_y() - self.origin_y))
-                                as f32
-                            / 2.0;
-                    draw.sprite(
-                        buffer.region_name(),
-                        x,
-                        y,
-                        buffer.width as f32 * definition.display.scale_factor * 0.25,
-                        buffer.height as f32 * definition.display.scale_factor * 0.25,
-                        0.0,
-                    );
-                }
-            } else {
-                draw.sprite_slice(
-                    buffer.region_name(),
-                    [
-                        ((building.tile_x() - self.origin_x) * 32 - definition.frame_size) as f32,
-                        // SpriteSlice crops the already flipped root region
-                        // from its top-left, unlike the source raw FBO region.
-                        (buffer.height
-                            - ((building.tile_y() - self.origin_y) * 32 - definition.frame_size
-                                + 32)) as f32,
-                        32.0,
-                        32.0,
-                    ],
-                    [building.x, building.y],
-                    [TILE_SIZE, TILE_SIZE],
-                    0.0,
-                );
-            }
-        } else {
-            draw.sprite(
-                &back.name,
-                building.x,
-                building.y,
-                back.width * back.scale,
-                back.height * back.scale,
-                0.0,
-            );
+        // A newly linked rectangle still has no root buffer at submission.
+        // Its first frame uses drawTile for every member, after the merge.
+        let full = self.rectangular && root_buffer.is_some();
+        if !full || draw_full {
+            draw.blend = BlendMode::Disabled;
+            draw.defer_world(WorldDrawKind::LogicDisplay(DisplayPass::Screen {
+                member: building.object_ref(),
+                full,
+                scale: draw.scale,
+            }));
+            draw.blend = BlendMode::Normal;
         }
-        draw.blend = BlendMode::Normal;
         if self.bits != 255 {
             draw.z = Layer::BLOCK + 0.02;
             draw.sprite(
@@ -313,6 +273,46 @@ impl TileableLogicDisplayBuild {
                 tile.width * tile.scale,
                 tile.height * tile.scale,
                 0.0,
+            );
+        }
+    }
+    pub fn draw_screen(
+        &self,
+        definition: &TileableLogicDisplay,
+        building: &Building,
+        block: &Block,
+        root_buffer: Option<&TileableBuffer>,
+        full: bool,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
+        let Some(buffer) = root_buffer else {
+            let back = regions.region(&format!("{}-back", block.name));
+            draw.sprite(&back.name, building.x, building.y, back.width * back.scale,
+                back.height * back.scale, 0.0);
+            return;
+        };
+        let tx = building.tile_x() - self.origin_x;
+        let ty = building.tile_y() - self.origin_y;
+        if full {
+            draw.sprite(
+                buffer.region_name(),
+                building.x + TILE_SIZE * (self.tiles_width - 1 - 2 * tx) as f32 / 2.0,
+                building.y + TILE_SIZE * (self.tiles_height - 1 - 2 * ty) as f32 / 2.0,
+                buffer.width as f32 * definition.display.scale_factor * 0.25,
+                buffer.height as f32 * definition.display.scale_factor * 0.25,
+                0.0,
+            );
+        } else {
+            // SpriteSlice addresses the already flipped root from its top edge.
+            draw.sprite_slice(
+                buffer.region_name(),
+                [
+                    (tx * 32 - definition.frame_size) as f32,
+                    (buffer.height - (ty * 32 - definition.frame_size + 32)) as f32,
+                    32.0, 32.0,
+                ],
+                [building.x, building.y], [TILE_SIZE, TILE_SIZE], 0.0,
             );
         }
     }

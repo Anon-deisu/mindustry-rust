@@ -127,6 +127,7 @@ struct NativeWindow {
 }
 struct Application {
     config: DesktopConfig,
+    save_name_locale: Option<String>,
     ui: Ui,
     native: Option<NativeWindow>,
     startup_renderer: Option<Renderer>,
@@ -231,7 +232,7 @@ impl Application {
         loading.stage_settings("settings", &mut settings.settings).await?;
         loading.stage_settings("bundles", &mut settings.settings).await?;
         let system_locale = system_locale();
-        let locale = config
+        let selected_locale = config
             .locale
             .clone()
             .or_else(|| {
@@ -240,8 +241,8 @@ impl Application {
                     .get_string("locale")
                     .filter(|locale| *locale != "default")
                     .map(str::to_owned)
-            })
-            .unwrap_or_else(|| system_locale.clone());
+            });
+        let locale = selected_locale.clone().unwrap_or_else(|| system_locale.clone());
         let language = locale.split('_').next().unwrap();
         for variant in if language == locale {
             vec![locale.as_str()]
@@ -590,12 +591,10 @@ impl Application {
         let mut maps = Vec::new();
         for name in mindustry::maps::maps::DEFAULT_MAP_NAMES {
             let path = config.assets.join("maps/default").join(format!("{name}.msav"));
-            let mut map = mindustry::io::map_io::read_map_info(&path, &logic.world, &loader.registry)?;
-            map.custom = false;
-            maps.push(map);
+            maps.push(mindustry::io::map_io::create_map(&path, false, version.build)?);
         }
         for path in map_files(&data_directory.join("maps"))? {
-            match mindustry::io::map_io::read_map_info(&path, &logic.world, &loader.registry) {
+            match mindustry::io::map_io::create_map(&path, true, version.build) {
                 Ok(map) => maps.push(map),
                 Err(error) => eprintln!(
                     "Failed to load custom map file '{}': {error}",
@@ -603,6 +602,8 @@ impl Application {
                 ),
             }
         }
+        // Maps.loadMap sorts the catalog before preview attributes are loaded.
+        maps.sort_by(mindustry::maps::Map::compare_to);
         ui.set_maps(maps);
         loading.stage_settings("menu", &mut ui.settings.settings).await?;
         let seed = logic.world.rng.next_long();
@@ -627,6 +628,8 @@ impl Application {
         mindustry::core::simulation_events::register_game_over_save(&simulation_events);
         let mut application = Box::new(Self {
             config,
+            // Vars.loadSettings applies the selected locale at startup, before playMap.
+            save_name_locale: selected_locale.filter(|_| !loading.startup.mobile),
             ui,
             native: None,
             startup_renderer: Some(startup_renderer),
@@ -1105,11 +1108,11 @@ impl Application {
             Some(event) => self.input_performance_overlay(event),
             None => self.performance_overlay.captures_pointer(self.input.pointer),
         };
-        let config_release = button == MouseButton::Left && state == ElementState::Released
-            && self.input_controller.as_desktop().is_some() && self.ui.config.has_touch_focus();
+        let desktop_release = button == MouseButton::Left && state == ElementState::Released
+            && self.input_controller.as_desktop().is_some();
         if overlay_handled || owned_release {
-            if config_release {
-                self.ui.config.cancel_touch_focus();
+            if desktop_release {
+                self.release_building_touch_focus();
             }
             if state == ElementState::Pressed {
                 self.performance_overlay_buttons.insert(button);
@@ -1145,6 +1148,10 @@ impl Application {
         }
         self.button_native_tooltips(state, button);
         if let Some(event) = event {
+            if state == ElementState::Pressed && self.ui.logic_dialog.shown {
+                // The last motion may have gone to an overlaid EffectsDialog.
+                self.ui.logic_dialog.set_pointer(self.input.pointer);
+            }
             self.ui_input_unhandled(event, event_loop);
         } else if state == ElementState::Pressed && self.ui.wants_key_capture() {
             // Side buttons have no scene click event, but are bindable like other buttons.
@@ -1152,15 +1159,20 @@ impl Application {
                 self.ui_input_unhandled(UiInput::KeyBindingEvent(key), event_loop);
             }
         }
-        // A higher scene actor can consume the up. Its hit cannot click the
-        // config button that accepted the down, but releases that focus too.
-        if config_release && self.ui.config.has_touch_focus() {
-            self.ui.config.cancel_touch_focus();
+        // A higher actor may have handled the up before the pressed cell.
+        if desktop_release {
+            self.release_building_touch_focus();
         }
         if let Some(key) = mouse_key(button) {
             if let Err(error) = self.native_command_pointer_button(state, key, scene_handled) {
                 self.fail(event_loop, error);
             }
+        }
+    }
+    fn release_building_touch_focus(&mut self) {
+        self.ui.inventory.cancel_touch_focus();
+        if self.ui.config.has_touch_focus() {
+            self.ui.config.cancel_touch_focus();
         }
     }
     fn desktop_scroll_focus(&self) -> bool {
@@ -1571,6 +1583,7 @@ impl Application {
         // Scene keeps a touch accepted on down until its release, including a
         // release outside the actor or one that closes the actor itself.
         let pointer_down = event == UiInput::PointerDown;
+        let pointer_up = event == UiInput::PointerUp;
         if pointer_down && (!hint_uncovered || self.ui.hints.has_mouse(self.input.pointer)) {
             self.mark_mobile_ui_consumed();
         }
@@ -1593,6 +1606,7 @@ impl Application {
             && matches!(&event, UiInput::PointerMoved { .. } | UiInput::PointerUp)
         {
             if let Some(actions) = self.ui.hints.input(&event) {
+                self.play_scene_click(pointer_up, &actions);
                 self.dispatch_ui_actions(actions, event_loop);
             }
             if event == UiInput::PointerUp { return; }
@@ -1602,6 +1616,11 @@ impl Application {
         match self.input_context_ui(event.clone()) {
             Ok(Some((actions, saves))) => {
                 if pointer_down { self.mark_mobile_ui_consumed(); }
+                self.play_scene_click(pointer_up, &actions);
+                // UI.showConfirm hides the dialog before invoking the save callback.
+                if !saves.is_empty() && self.input_controller.as_desktop().is_some() {
+                    if let Err(error) = self.sync_native_modal_pause() { self.fail(event_loop, error); return; }
+                }
                 if let Err(error) = self.prepare_map_rules() {
                     self.ui.show_error_message(error);
                     return;
@@ -1632,7 +1651,11 @@ impl Application {
                     self.ui.hud.shown(), &self.bindings, &self.ui.bundle, native.renderer.font_metrics(),
                 );
                 if consumed {
-                    if save { self.dispatch_ui_actions(vec![UiAction::SaveCapturedSchematic], event_loop); }
+                    if save {
+                        let actions = vec![UiAction::SaveCapturedSchematic];
+                        self.play_scene_click(pointer_up, &actions);
+                        self.dispatch_ui_actions(actions, event_loop);
+                    }
                     return;
                 }
             } else if let Some(mobile) = self.input_controller.as_mobile_mut() {
@@ -1666,6 +1689,9 @@ impl Application {
                 return;
             }
             let (_, can_withdraw) = self.inventory_access();
+            let inventory_release = pointer_up && self.input_controller.as_desktop().is_some()
+                && self.ui.inventory.has_touch_focus();
+            let inventory_click = inventory_release && self.ui.inventory.releases_over_item(self.input.pointer);
             let player = self.logic.players.player(self.local_player_id).reference.clone();
             let inventory_consumed = self.with_input_simulation(
                 |controller, input, _, _, inventory, _, logic, services| {
@@ -1687,11 +1713,17 @@ impl Application {
                 },
             );
             match inventory_consumed {
-                Ok(true) => {
+                Ok(hit) if hit || inventory_release => {
                     if pointer_down { self.mark_mobile_ui_consumed(); }
+                    // Arc ClickListener.clicked runs even when the item callback
+                    // skips withdrawal (held, paused, out of range, or full).
+                    if inventory_click {
+                        self.ui.button_clicked = true;
+                        self.play_scene_click(true, &[]);
+                    }
                     return;
                 }
-                Ok(false) => {},
+                Ok(_) => {},
                 Err(error) => { self.ui.show_error_message(error.to_string()); return; }
             }
             let visibility = visibility(&self.logic);
@@ -1729,6 +1761,7 @@ impl Application {
             );
             if config_consumed {
                 if pointer_down { self.mark_mobile_ui_consumed(); }
+                self.play_scene_click(pointer_up, &actions);
                 self.dispatch_ui_actions(actions, event_loop);
                 return;
             }
@@ -1777,12 +1810,14 @@ impl Application {
                 &context,
                 |name| self.native.as_ref().unwrap().renderer.content_icons().unicode(name),
                 self.ui.hud.shown(),
+                &mut self.ui.button_clicked,
             ));
         }
         let (game_actions, save_commands) =
             self.ui
                 .input_game_with_saves(event, &mut self.logic, &self.saves);
         actions.extend(game_actions);
+        self.play_scene_click(pointer_up, &actions);
         for (kind, command) in save_commands {
             if let Err(error) = self.handle_save_command(kind, command) {
                 self.ui.show_error_message(error.to_string());
@@ -1793,6 +1828,21 @@ impl Application {
             return;
         }
         self.dispatch_ui_actions(actions, event_loop);
+    }
+    // ClickListener.touchUp precedes the listener action and BaseDialog.hidden.
+    // A release can change local state only, or dispatch several commands.
+    fn play_scene_click(&mut self, pointer_up: bool, actions: &[UiAction]) {
+        let clicked = self.ui.take_button_click();
+        if self.input_controller.is_mobile() || !pointer_up { return; }
+        // Other scene buttons report their release through a command. Sliders,
+        // text input and menu callbacks do not identify a button press.
+        let command_button = actions.iter().any(|action| !matches!(action,
+            UiAction::SettingsChanged(_) | UiAction::TextFieldCommand(_) | UiAction::MenuCommand(_)
+                | UiAction::HostCommand(_)
+        ));
+        if (clicked || command_button) && let Some(audio) = &mut self.audio {
+            audio.play_ui("uiButton");
+        }
     }
     fn dispatch_ui_actions(&mut self, actions: Vec<UiAction>, event_loop: &ClientControl) {
         for action in actions {
@@ -1809,14 +1859,10 @@ impl Application {
                 }
                 continue;
             }
-            if let Some(audio) = &mut self.audio {
-                // Arc volume sliders fire ChangeEvent on drag and release, without a button click.
-                let desktop_volume_change = !self.input_controller.is_mobile()
-                    && matches!(&action, UiAction::SettingsChanged(change)
-                        if matches!(change.name.as_str(), "musicvol" | "sfxvol" | "ambientvol"));
-                if !desktop_volume_change {
-                    audio.play_ui("uiButton");
-                }
+            if (self.input_controller.is_mobile() || matches!(&action, UiAction::HostCommand(_)))
+                && let Some(audio) = &mut self.audio
+            {
+                audio.play_ui("uiButton");
             }
             let action = match self.handle_native_ui_action(action) {
                 Ok(Some(action)) => action,
@@ -1979,6 +2025,8 @@ impl Application {
         self.with_save_runtime(|runtime| runtime.reset_game())
     }
     fn fire_client_load(&mut self) -> std::io::Result<()> {
+        // Maps' ClientLoadEvent listener sorts again with the preview teams.
+        self.ui.custom.list.maps.sort_by(mindustry::maps::Map::compare_to);
         self.with_simulation(|logic, services| {
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
                 event_owners: mindustry::core::simulation_events::EventOwners::default(),
@@ -2315,8 +2363,13 @@ impl Application {
         self.fog_renderer.world_loaded();
         self.with_simulation(|logic, services| logic.play(services))?;
         if self.ui.settings.settings.get_bool("savecreate") && !self.logic.world.is_invalid_map() && self.logic.state.playtesting_map.is_none() {
-            let date=mindustry::service::date_format::format_new_save_date(mindustry::arc::util::Time::millis())?;
-            let name=format!("{} {}",self.logic.state.map.name(),date);
+            use mindustry::service::date_format;
+            let now = mindustry::arc::util::Time::millis();
+            let date = match self.save_name_locale.as_deref() {
+                Some(locale) => date_format::format_new_save_date_for_locale(now, locale)?,
+                None => date_format::format_new_save_date(now)?,
+            };
+            let name = format!("{} {}", self.logic.state.map.name(), date);
             self.add_game_save(name)?;
         }
         self.fire_native_control(false)?;
@@ -3323,10 +3376,6 @@ impl Application {
                 laser_opacity: self.blocks.laser_opacity,
                 lod: self.blocks.lod,
             };
-            builder_plan_textures.extend(native_builder_plan::draw_player_plans(
-                &self.logic, self.input_controller.handler(), self.local_player_id,
-                &mut native.renderer, plan_options, view, &mut self.draw_list,
-            )?);
             let pointer = self.input_controller.as_mobile().map_or(self.input.pointer, |mobile| mobile.pointer);
             let command_cursor = match &mut self.input_controller {
                 NativeInputController::Desktop(desktop) => {
@@ -3338,6 +3387,19 @@ impl Application {
                     view.y + (pointer[1] / size.height as f32 - 0.5) * view.height,
                 ],
             };
+            if self.input_controller.as_desktop().is_some()
+                && self.ui.settings.settings.get_bool_or("showotherbuildplans", true)
+            {
+                builder_plan_textures.extend(native_builder_plan::draw_other_build_plans(
+                    &mut self.logic, self.local_player_id, &mut native.renderer, plan_options,
+                    view, command_cursor, self.ui.settings.settings.get_bool("pixelate"),
+                    self.ui_scale, &mut self.draw_list,
+                )?);
+            }
+            builder_plan_textures.extend(native_builder_plan::draw_player_plans(
+                &self.logic, self.input_controller.handler(), self.local_player_id,
+                &mut native.renderer, plan_options, view, &mut self.draw_list,
+            )?);
             if let Some(desktop) = self.input_controller.as_desktop() {
                 let (textures, held) = native_builder_plan::draw_placement_plans(
                     &self.logic, desktop, command_cursor, self.local_player_id, &mut native.renderer,
@@ -3828,6 +3890,7 @@ impl Application {
                             self.input.pointer = point;
                             self.ui.prepare(self.native.as_ref().unwrap().renderer.font_metrics());
                             let actions = self.ui.input_menu_touch(touch.id, point, phase);
+                            self.play_scene_click(phase == PaneTouchPhase::Ended, &actions);
                             self.dispatch_ui_actions(actions, event_loop);
                             self.sync_native_text_focus();
                         }
@@ -3851,11 +3914,12 @@ impl Application {
                 self.cancel_performance_overlay_pointer();
                 self.cancel_plan_config_pointer();
                 if self.input_controller.as_desktop().is_some() {
+                    self.ui.inventory.cancel_touch_focus();
                     self.ui.config.cancel_touch_focus();
                 }
                 self.ui.cancel_menu_pointer();
                 self.leave_native_tooltips();
-                if self.native_text_focus() {
+                if self.native_text_focus() || self.ui.logic_dialog.shown {
                     self.ui_input(UiInput::TextField(mindustry::arc::scene::ui::text_field::TextFieldInput::NativeFocusLost),event_loop);
                 }
                 self.native_text_modifiers=ModifiersState::empty();
@@ -4012,11 +4076,10 @@ fn map_files(directory: &Path) -> std::io::Result<Vec<PathBuf>> {
         let path = entry.path();
         if entry.file_type()?.is_dir() {
             files.extend(map_files(&path)?);
-        } else if path.extension().and_then(|s| s.to_str()) == Some("msav") {
+        } else if path.extension().and_then(|s| s.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("msav")) {
             files.push(path);
         }
     }
-    files.sort();
     Ok(files)
 }
 

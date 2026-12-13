@@ -32,7 +32,12 @@ use mindustry::{
     net::Net,
     service::AchievementContext,
     type_::{Planet, SectorId, SectorPreset},
-    ui::WorldUiReset,
+    ui::{
+        WorldUiReset,
+        fragments::{
+            block_inventory_fragment::BlockInventoryFragment, placement_fragment::PlacementFragment,
+        },
+    },
 };
 use std::io;
 
@@ -235,6 +240,8 @@ pub struct DesktopCampaignHooks<'audio, 'a> {
     pub command_selection: mindustry::input::CommandSelection,
     pub cutscene: mindustry::input::LogicCutscene,
     pub world_ui: WorldUiReset<'a>,
+    pub placement: &'a mut PlacementFragment,
+    pub inventory: &'a mut BlockInventoryFragment,
     pub effect_viewport: Option<mindustry::graphics::Viewport>,
 }
 
@@ -325,6 +332,11 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
         event: StateChangeEvent,
     ) -> io::Result<()> {
         self.saves.state_changed(event.to());
+        // A map rotation can enter Playing again before the next Scene.act.
+        let hud = &*self.world_ui.hud;
+        self.world_ui.announcements.update(
+            0.0, logic.state.is_menu(), hud.shown, hud.shown(),
+        );
         for listener in &mut self.events.state_changed {
             listener(logic, event.clone())?;
         }
@@ -346,6 +358,8 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
         }
         self.landing_buildings.reset();
         self.world_ui.reset();
+        self.placement.reset();
+        self.inventory.force_hide();
         self.saves.reset_save();
         for listener in &mut self.events.reset {
             listener(logic)?;

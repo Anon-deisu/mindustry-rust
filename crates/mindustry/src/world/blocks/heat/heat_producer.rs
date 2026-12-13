@@ -1,10 +1,10 @@
 // Source: core/src/mindustry/world/blocks/heat/HeatProducer.java
 use super::HeatBlock;
+use crate::arc::math::Mathf;
 use crate::world::blocks::production::{
-    CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionBlock, ProductionContext,
-    approach, read_f32,
+    CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionBlock, ProductionContext, read_f32,
 };
-use crate::world::{Block, Definition};
+use crate::world::{Block, Building, Definition};
 use std::io::{Read, Write};
 
 pub struct HeatProducer {
@@ -29,6 +29,15 @@ impl HeatProducer {
             heat_output: 10.0,
             warmup_rate: 0.15,
         }
+    }
+
+    pub(crate) fn next_heat(&self, heat: f32, building: &Building, delta: f32) -> f32 {
+        Mathf::approach_delta(
+            heat,
+            self.heat_output * building.efficiency,
+            self.warmup_rate * building.delta(delta),
+            delta,
+        )
     }
 }
 pub struct HeatProducerBuild {
@@ -57,11 +66,7 @@ impl HeatProducerBuild {
             unreachable!()
         };
         self.heat_output = block.heat_output;
-        self.heat = approach(
-            self.heat,
-            block.heat_output * self.crafter.base.efficiency,
-            block.warmup_rate * self.crafter.base.delta(delta) * delta,
-        );
+        self.heat = block.next_heat(self.heat, &self.crafter.base, delta);
         Ok(())
     }
     pub fn write_state(&self, block: &HeatProducer, write: &mut impl Write) -> std::io::Result<()> {

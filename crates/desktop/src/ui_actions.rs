@@ -548,7 +548,8 @@ impl super::Application {
                     self.start_editor_playtest(map, rules)?;
                 } else {
                     self.ui_actions.editor_playtest = Some(map.file.clone());
-                    self.ui.custom.play.show(map, None);
+                    let preview = self.ui.custom.list.previews.get(&map.reference()).cloned();
+                    self.ui.custom.play.show(map, preview);
                     self.prepare_map_rules()?;
                 }
             }
@@ -663,13 +664,14 @@ impl super::Application {
             self.with_save_runtime(|runtime| {
                 mindustry::maps::maps::write_map(runtime, &mut map, false)
             })?;
-            map.workshop = workshop.is_some();
             let previous = self.ui.custom.list.maps.iter()
                 .find(|previous| previous.name() == map.name()).map(|map| map.reference());
             if let Some(previous) = &previous {
                 self.dispose_editor_map_preview(previous);
             }
             self.publish_editor_saved_map_preview(&map, previous.as_ref())?;
+            // MapEditorDialog restores the Steam flag after Maps.saveMap writes the file's preview.
+            map.workshop = workshop.is_some();
             mindustry::maps::maps::finish_save(&mut self.ui.custom.list.maps, map.clone());
             self.ui.editor.saved_map(&map);
             self.ui.show_info_fade("@editor.saved");

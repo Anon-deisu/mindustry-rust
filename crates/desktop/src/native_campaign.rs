@@ -103,6 +103,12 @@ struct RetainedSector {
 
 impl super::Application {
     pub(super) fn initialize_native_campaign(&mut self) -> io::Result<()> {
+        // PlanetDialog reads lastplanet once. The first campaign choice only writes campaignselect.
+        let last_planet = self.ui.settings.settings.get_string_or("lastplanet", "serpulo");
+        self.ui.planet_dialog.state.planet = self.planets.all.iter()
+            .find(|planet| planet.name == last_planet)
+            .map_or(Planets::SERPULO, |planet| planet.id());
+
         let high_score = Rc::clone(&self.native_campaign.high_score);
         self.simulation_events
             .on(&mindustry::arc::events::EventListener::<

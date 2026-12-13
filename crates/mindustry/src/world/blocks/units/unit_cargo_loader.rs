@@ -98,11 +98,7 @@ impl UnitTransportSourceBuild {
             self.unit = None;
         }
         if self.read_unit_id != -1 {
-            self.unit = if let Some(unit) = detached_unit.filter(|unit| unit.added && unit.id == self.read_unit_id) {
-                Some(unit.unit_ref())
-            } else {
-                units.unit_ref(self.read_unit_id)
-            };
+            self.unit = units.unit_ref(self.read_unit_id);
             if self.unit.is_some() || !network_client {
                 self.read_unit_id = -1;
             }
@@ -115,11 +111,12 @@ impl UnitTransportSourceBuild {
         can_create: bool,
         delta: f32,
     ) -> bool {
-        self.warmup = Mathf::approach(self.warmup, building.efficiency, delta / 60.0);
-        self.readiness = Mathf::approach(
+        self.warmup = Mathf::approach_delta(self.warmup, building.efficiency, 1.0 / 60.0, delta);
+        self.readiness = Mathf::approach_delta(
             self.readiness,
             if self.unit.is_some() { 1.0 } else { 0.0 },
-            delta / 60.0,
+            1.0 / 60.0,
+            delta,
         );
         if self.unit.is_none() && can_create {
             self.build_progress += building.edelta(delta) / config.unit_build_time;

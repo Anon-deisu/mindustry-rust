@@ -301,6 +301,8 @@ pub struct Ui {
     pub message_config: dialogs::message_config_dialog::MessageConfigDialog,
     building_color_target: Option<crate::world::BuildingRef>,
     pending_actions: Vec<UiAction>,
+    /// One accepted ClickListener release, independent of the number of commands it produces.
+    pub button_clicked: bool,
     pub modal_pause: ModalPauseState,
     base_dialogs: base_dialog::BaseDialogState,
     active_stat_planet: Option<crate::ContentId>,
@@ -662,7 +664,7 @@ impl Ui {
             self.loading.input(event.clone());
             Some(Vec::new())
         } else if self.error_message.text.is_some() {
-            self.error_message.input(event.clone());
+            self.error_message.input(event.clone(), &mut self.button_clicked);
             if self.language.shown && self.error_message.text.is_none() {
                 self.language.pointer = self.error_message.pointer;
             }
@@ -867,7 +869,7 @@ impl Ui {
         if let Some(actions) = self.input_overlay(&event) {
             return actions;
         }
-        match self.settings.input(event, &self.bundle, metrics, assets) {
+        match self.settings.input(event, &self.bundle, metrics, assets, &mut self.button_clicked) {
             Ok(actions) => actions,
             Err(error) => {
                 self.show_error_message(error.to_string());
@@ -978,6 +980,7 @@ impl Ui {
             pending_actions: Vec::new(),
             modal_pause: ModalPauseState::default(),
             base_dialogs: base_dialog::BaseDialogState::default(),
+            button_clicked: false,
             active_stat_planet: None,
             game_rules: dialogs::custom_rules_dialog::CustomRulesDialog::new(false),
             game_rules_value: None,
@@ -1365,7 +1368,9 @@ impl Ui {
         } else {
             (SaveDialogKind::Load, &mut self.load_dialog)
         };
-        let commands = dialog.input(event, saves, &mut self.settings.settings, &self.bundle, metrics)
+        let commands = dialog.input(
+            event, saves, &mut self.settings.settings, &self.bundle, metrics, &mut self.button_clicked,
+        )
             .into_iter().map(|command| (kind, command)).collect();
         let actions = dialog.take_text_commands().into_iter()
             .map(UiAction::TextFieldCommand).collect();
@@ -1597,7 +1602,7 @@ impl Ui {
         if self.game_data.shown {
             return self
                 .game_data
-                .input(event)
+                .input(event, &mut self.button_clicked)
                 .into_iter()
                 .map(UiAction::GameDataCommand)
                 .collect();
@@ -1636,10 +1641,10 @@ impl Ui {
                 .collect();
         }
         if self.discord.shown {
-            return self.discord.input(event);
+            return self.discord.input(event, &mut self.button_clicked);
         }
         if self.language.shown {
-            let actions = self.language.input(event, &mut self.settings.settings);
+            let actions = self.language.input(event, &mut self.settings.settings, &mut self.button_clicked);
             if !actions.is_empty() {
                 self.error_message.show_language_restart(self.language.pointer);
             } else if !self.language.shown {
@@ -1648,7 +1653,7 @@ impl Ui {
             return actions;
         }
         if self.paused_dialog.shown {
-            let actions = self.paused_dialog.input(event);
+            let actions = self.paused_dialog.input(event, &mut self.button_clicked);
             if actions.contains(&UiAction::Settings) {
                 self.settings.show();
                 return actions
@@ -1659,7 +1664,7 @@ impl Ui {
             return actions;
         }
         if self.about.shown {
-            return self.about.input(event);
+            return self.about.input(event, &mut self.button_clicked);
         }
         if self.custom.shown() {
             let mut actions = self.custom.input(event, &self.bundle);
@@ -1687,7 +1692,7 @@ impl Ui {
         if self.paused_dialog.mobile && !self.menu.visible && event == UiInput::KeyEscape {
             return self.paused_dialog.show();
         }
-        let mut actions = self.menu.input(event);
+        let mut actions = self.menu.input(event, &mut self.button_clicked);
         actions.retain(|action| {
             if *action == UiAction::ModContentError {
                 self.show_info("@mod.noerrorplay");
@@ -1738,6 +1743,9 @@ impl Ui {
             info.elapsed += delta_seconds;
         }
         self.info_fades.retain(|info| info.elapsed < info.duration);
+    }
+    pub fn take_button_click(&mut self) -> bool {
+        std::mem::take(&mut self.button_clicked) | self.menus.take_button_click()
     }
     pub fn take_actions(&mut self) -> Vec<UiAction> {
         std::mem::take(&mut self.pending_actions)

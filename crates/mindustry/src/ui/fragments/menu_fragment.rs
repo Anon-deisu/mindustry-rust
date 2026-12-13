@@ -479,7 +479,7 @@ impl MenuFragment {
         }
     }
 
-    pub fn input(&mut self, input: UiInput) -> Vec<UiAction> {
+    pub fn input(&mut self, input: UiInput, clicked: &mut bool) -> Vec<UiAction> {
         if !self.visible || self.covered || self.dialog.is_some() {
             return Vec::new();
         }
@@ -535,12 +535,14 @@ impl MenuFragment {
                         .discord_bounds()
                         .contains(self.pointer[0], self.pointer[1])
                 {
+                    *clicked = true;
                     return vec![UiAction::Discord];
                 }
                 if let Some((button, bounds, _)) = hit {
                     if pressed != Some(button.id) {
                         return Vec::new();
                     }
+                    *clicked = true;
                     if self.current_menu == Some(button.id) {
                         self.current_menu = None;
                         self.fade_out();

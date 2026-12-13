@@ -964,6 +964,7 @@ impl SettingsMenuDialog {
         bundle: &Bundle,
         metrics: &impl TextMetrics,
         assets: &impl MenuAssetSource,
+        clicked: &mut bool,
     ) -> Result<Vec<UiAction>, FromUtf16Error> {
         self.layout(bundle, metrics, assets);
         if let Some(actions) = self.input_text(&event, metrics)? {
@@ -1021,8 +1022,12 @@ impl SettingsMenuDialog {
                 }
                 if pressed == self.hit() {
                     match pressed {
-                        Some(Hit::Back) => self.back(),
+                        Some(Hit::Back) => {
+                            *clicked = true;
+                            self.back();
+                        }
                         Some(Hit::Menu(index)) => {
+                            *clicked = true;
                             let (_, _, category, command) = self.menu_entries()[index];
                             if let Some(category) = category {
                                 self.page = Page::Category(category);
@@ -1038,6 +1043,7 @@ impl SettingsMenuDialog {
                             };
                             let setting = self.table(category).settings[index].clone();
                             if matches!(setting.kind, SettingKind::Check) {
+                                *clicked = true;
                                 return Ok(Self::actions(self.change(
                                     &setting.name,
                                     SettingValue::Bool(!self.settings.get_bool(&setting.name)),
@@ -1045,6 +1051,7 @@ impl SettingsMenuDialog {
                             }
                         }
                         Some(Hit::Reset) => {
+                            *clicked = true;
                             let Page::Category(category) = self.page else {
                                 unreachable!()
                             };

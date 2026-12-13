@@ -39,13 +39,14 @@ impl DiscordDialog {
                 .contains(self.pointer[0], self.pointer[1])
         })
     }
-    pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
+    pub fn input(&mut self, event: UiInput, clicked: &mut bool) -> Vec<UiAction> {
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::PointerDown => self.pressed = self.hit(),
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
                 if pressed == self.hit() {
+                    *clicked |= pressed.is_some();
                     match pressed {
                         Some(0) => self.shown = false,
                         Some(1) => return vec![UiAction::CopyToClipboard(DISCORD_URL.into())],

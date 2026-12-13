@@ -182,6 +182,8 @@ impl super::Application {
                     restart: &mut self.ui.restart,
                     hud: &mut self.ui.hud,
                 },
+                placement: &mut self.ui.placement,
+                inventory: &mut self.ui.inventory,
             };
             let mut runtime = SaveRuntime {
                 logic: &mut self.logic,
@@ -607,8 +609,12 @@ impl super::Application {
             );
         }
         let old_rules = self.logic.state.rules.clone();
-        rules.retain_content_fields(&old_rules.borrow(), |content| {
-            self.logic.state.data.borrow().is_patched(content)
+        rules.retain_content_fields(&old_rules.borrow(), |content| match content {
+            // Only map-defined items require replacing the selected loadout.
+            mindustry::ctype::ContentValue::Item(item) => {
+                self.logic.world.items.resolve(item).is_patch_content()
+            }
+            _ => self.logic.state.data.borrow().is_patched(content),
         });
         rules.sector = None;
         rules.editor = false;

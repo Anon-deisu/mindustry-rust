@@ -77,10 +77,5 @@ pub fn liquid(liquid: crate::type_::LiquidRef, amount: f32, per_second: bool) ->
     }
 }
 pub fn liquids(time_period: f32, per_second: bool, stacks: &[LiquidStack]) -> StatValue {
-    StatValue::Sequence(
-        stacks
-            .iter()
-            .map(|s| liquid(s.liquid.clone(), s.amount * (60.0 / time_period), per_second))
-            .collect(),
-    )
+    required_liquids(time_period, per_second, stacks.to_vec().into())
 }

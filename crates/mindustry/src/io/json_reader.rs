@@ -91,6 +91,16 @@ pub fn parse_hjson(text: &str) -> Result<SerdeValue, ParseError> {
 /// JsonReader.parse(...).asStringArray: scalar numbers and booleans are converted;
 /// null stays null. The array conversion uses numeric values, not child lexemes.
 pub fn parse_string_array(text: &str) -> Result<Vec<Option<String>>, ParseError> {
+    string_array(text, false)
+}
+
+/// Json.readValue(String[].class) uses JsonValue.asString on each element.
+/// Unlike asStringArray, that keeps the original spelling of numeric labels.
+pub(crate) fn read_string_array(text: &str) -> Result<Vec<String>, ParseError> {
+    Ok(string_array(text, true)?.into_iter().flatten().collect())
+}
+
+fn string_array(text: &str, preserve_number_text: bool) -> Result<Vec<Option<String>>, ParseError> {
     let mut parser = Parser::new(text, false);
     parser.space();
     if !parser.take('[') {
@@ -106,6 +116,10 @@ pub fn parse_string_array(text: &str) -> Result<Vec<Option<String>>, ParseError>
         let converted = match value {
             Jval::Null => None,
             Jval::Bool(value) => Some(value.to_string()),
+            Jval::Number(_) if preserve_number_text => {
+                let raw: String = parser.chars[start..parser.index].iter().collect();
+                Some(raw.trim_end().to_owned())
+            }
             Jval::Number(value) => Some(if value.is_f64() {
                 crate::arc::util::floating_decimal::double_to_java_string(value.as_f64().unwrap())
             } else {
@@ -114,7 +128,7 @@ pub fn parse_string_array(text: &str) -> Result<Vec<Option<String>>, ParseError>
             Jval::String(value) => {
                 // JsonReader accepts overflowing Double.parseDouble numbers; serde Number cannot hold them.
                 let raw: String = parser.chars[start..parser.index].iter().collect();
-                if !quoted
+                if !preserve_number_text && !quoted
                     && raw.trim().contains(['.', 'e', 'E'])
                     && raw
                         .trim()

@@ -538,6 +538,10 @@ impl LoadDialog {
             _ => Vec::new(),
         }
     }
+    pub(in crate::ui) fn confirming(&self) -> bool {
+        matches!(self.popup, Some(Popup::Confirm { .. }))
+    }
+
     pub fn input(
         &mut self,
         event: UiInput,
@@ -545,6 +549,7 @@ impl LoadDialog {
         settings: &mut Settings,
         bundle: &Bundle,
         metrics: &impl TextMetrics,
+        clicked: &mut bool,
     ) -> Vec<SaveDialogCommand> {
         if let UiInput::PointerMoved { x, y } = &event { self.pointer = [*x, *y]; }
         self.prepare_text(metrics, bundle);
@@ -573,6 +578,7 @@ impl LoadDialog {
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
                 if pressed == self.hit(saves, settings, bundle, metrics) {
+                    *clicked |= pressed.is_some();
                     match pressed {
                         Some(Hit::Back) => self.shown = false,
                         Some(Hit::Cancel) => self.popup = None,

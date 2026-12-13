@@ -247,7 +247,7 @@ impl ErrorMessage {
             None
         }
     }
-    pub fn input(&mut self, input: UiInput) {
+    pub fn input(&mut self, input: UiInput, clicked: &mut bool) {
         match input {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => self.close(),
@@ -256,6 +256,7 @@ impl ErrorMessage {
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
                 if pressed == self.hit() {
+                    *clicked |= pressed.is_some();
                     match pressed {
                         Some(Button::Ok) => self.close(),
                         Some(Button::Details) => {

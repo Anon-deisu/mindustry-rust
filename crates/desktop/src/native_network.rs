@@ -695,6 +695,8 @@ impl DesktopClientContext<'_> {
                 headless: false,
             },
         )?;
+        // Finish the world UI before setClientLoaded delivers queued RPCs.
+        self.ui.placement.world_loaded(&mut self.input.block);
         *self.render_dirty = true;
         Ok(())
     }
@@ -754,8 +756,8 @@ impl DesktopClientContext<'_> {
             command_selection: self.input.command_units.clone(),
             cutscene: self.input.cutscene.clone(),
             world_ui: mindustry::ui::WorldUiReset {
-                    announcements: self.ui.announcements.clone(),
-                    placement: self.ui.placement.categories_handle(),
+                announcements: self.ui.announcements.clone(),
+                placement: self.ui.placement.categories_handle(),
                 labels: &mut self.ui.labels,
                 config: &mut self.ui.config,
                 research_dialog: &mut self.ui.research_dialog,
@@ -763,6 +765,8 @@ impl DesktopClientContext<'_> {
                 restart: &mut self.ui.restart,
                 hud: &mut self.ui.hud,
             },
+            placement: &mut self.ui.placement,
+            inventory: &mut self.ui.inventory,
             effect_viewport: Some(viewport),
         };
         let mut save_client = SaveClient {
@@ -1619,11 +1623,6 @@ impl super::Application {
                     return Ok(());
                 }
                 self.fog_renderer.world_loaded();
-                self.ui
-                    .placement
-                    .world_loaded(&mut self.input_controller.handler_mut().block);
-                self.ui.placement.reset();
-                self.ui.hud.core_info.reset_used();
                 let player = self.logic.players.player(self.local_player_id);
                 self.camera.x = player.x;
                 self.camera.y = player.y;

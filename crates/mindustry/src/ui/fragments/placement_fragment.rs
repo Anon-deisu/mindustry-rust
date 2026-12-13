@@ -176,6 +176,7 @@ pub struct PlacementFragment {
     pub flow: super::placement_flow::PlacementFlow,
     hovered_building: Option<crate::world::BuildingRef>,
     hovered_unit: Option<crate::entities::unit_ref::UnitRef>,
+    hovered_tile_block: Option<ContentRef>,
     unit_hover: super::unit_hover_view::UnitHoverView,
     hovered_bounds: Option<Bounds>,
     building_bars: super::building_bars::BuildingBars,
@@ -203,6 +204,7 @@ impl Default for PlacementFragment {
             flow: super::placement_flow::PlacementFlow::default(),
             hovered_building: None,
             hovered_unit: None,
+            hovered_tile_block: None,
             unit_hover: super::unit_hover_view::UnitHoverView::default(),
             hovered_bounds: None,
             building_bars: super::building_bars::BuildingBars::default(),
@@ -287,6 +289,7 @@ impl PlacementFragment {
         self.menu_hover_block = None;
         self.hovered_building = None;
         self.hovered_unit = None;
+        self.hovered_tile_block = None;
         self.unit_hover.clear();
         self.hovered_bounds = None;
         self.building_bars.clear();
@@ -558,6 +561,21 @@ impl PlacementFragment {
             (50.0 + block.requirements.len() as f32 * 22.0 + extra) * self.scale,
         ))
     }
+    // Tile.displayable and Tile.display select the surface that supplies the drop.
+    fn tile_display_block(world: &crate::core::World, tile: &crate::world::Tile) -> Option<ContentRef> {
+        let block = world.resolve_block(&tile.block);
+        if block.is_air() {
+            if world.resolve_block(&tile.overlay).item_drop.is_some() {
+                return Some(tile.overlay.clone());
+            }
+            return (world.resolve_block(&tile.floor).item_drop.is_some()
+                || world.floor(&tile.floor).unwrap().liquid_drop.is_some())
+                .then(|| tile.floor.clone());
+        }
+        crate::world::blocks::production::beam_drill::wall_drop(world, tile)?;
+        Some(if block.item_drop.is_some() { tile.block.clone() } else { tile.overlay.clone() })
+    }
+
     /// PlacementFragment.hovered: current-world unit overlap takes precedence
     /// over the building under the pointer. The flow observer retains its next
     /// building just as the original hovered() assignment does.
@@ -567,6 +585,7 @@ impl PlacementFragment {
     ) {
         self.hovered_building = None;
         self.hovered_unit = None;
+        self.hovered_tile_block = None;
         let blocked = scene_has_mouse || self.frame().contains(self.pointer[0],self.pointer[1]) || self.hovered_bounds.is_some_and(|b| b.contains(self.pointer[0], self.pointer[1]));
         if !blocked {
             let player = logic.players.player(player_id);
@@ -613,12 +632,15 @@ impl PlacementFragment {
                                 self.flow.observe(reference.clone());
                             }
                         }
+                        if !self.mobile && self.hovered_building.is_none() {
+                            self.hovered_tile_block = Self::tile_display_block(&logic.world, tile);
+                        }
                     }
                 }
             }
         }
         if self.menu_hover_block.as_ref().or(selected).is_some()
-            || (self.hovered_building.is_none() && self.hovered_unit.is_none())
+            || (self.hovered_building.is_none() && self.hovered_unit.is_none() && self.hovered_tile_block.is_none())
         {
             self.hovered_bounds = None;
         }
@@ -652,8 +674,37 @@ impl PlacementFragment {
             return;
         }
         self.unit_hover.clear();
+        if let Some(id) = &self.hovered_tile_block {
+            self.building_bars.clear();
+            self.building_consumption.clear();
+            let world = &logic.world;
+            let block = world.resolve_block(id);
+            let floor = world.floor(id);
+            let (name, icon): (&str, _) = if block.kind == crate::world::BlockKind::OreBlock {
+                let item = world.items.resolve(block.item_drop.as_ref().unwrap());
+                (&item.localized_name, block.ui_icon.as_ref().unwrap())
+            } else if let Some(liquid) = floor.as_ref().and_then(|floor| floor.liquid_drop.as_ref()) {
+                let liquid = world.liquids.resolve(liquid);
+                (&liquid.localized_name, liquid.ui_icon.as_ref().unwrap())
+            } else {
+                (&block.localized_name, block.ui_icon.as_ref().unwrap())
+            };
+            let scale = self.scale;
+            let height = (32.0 * scale).max(metrics.wrapped_height(name, FontKind::Default, scale, 190.0 * scale));
+            let bounds = Bounds::new(self.frame().x, self.frame().height + 4.0 * scale,
+                302.0 * scale, height + 10.0 * scale);
+            self.hovered_bounds = Some(bounds);
+            list.color = WHITE;
+            list.nine_patch("button-edge-2", bounds.rect(), scale);
+            let center = bounds.y + bounds.height / 2.0;
+            let fit = 32.0 * scale / icon.width.max(icon.height);
+            list.sprite(&icon.name, bounds.x + 21.0 * scale, center, icon.width * fit, icon.height * fit, 0.0);
+            list.text_wrapped(name, [bounds.x + 42.0 * scale, center], 190.0 * scale, scale,
+                align::LEFT, FontKind::Default);
+            return;
+        }
         let Some(reference) = self.hovered_building.as_ref() else { self.hovered_bounds = None; self.building_consumption.hide(); return; };
-        self.building_bars.prepare(logic,reference,player_team,bundle,icons);
+        self.building_bars.prepare(logic, reference, player_team, bundle, icons, !self.mobile);
         self.building_consumption.prepare(logic,reference,player_team,planets,presets);
         let height = super::building_flow_view::height(&logic.world,&logic.units,reference,player_team,network_active,&self.building_bars,&self.building_consumption,self.scale,bundle,metrics);
         let bounds = Bounds::new(self.frame().x,self.frame().height+4.0*self.scale,302.0*self.scale,height);
@@ -817,6 +868,7 @@ impl PlacementFragment {
         context: &PlacementContext<'_, U>,
         content_emoji: impl Fn(&str) -> Option<char>,
         hud_shown: bool,
+        clicked: &mut bool,
     ) -> Vec<UiAction> {
         if !hud_shown {
             match &event {
@@ -866,6 +918,7 @@ impl PlacementFragment {
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
                 if pressed == self.hit(selected.as_ref(), context) {
+                    *clicked |= pressed.is_some();
                     match pressed {
                         Some(Hit::Block(id)) => {
                             if (input.pressed(Key::ShiftLeft) || input.pressed(Key::ControlLeft))
@@ -956,6 +1009,7 @@ impl PlacementFragment {
         context: &PlacementContext<'_, U>,
         bundle: &Bundle,
         styles: &Styles,
+        metrics: &dyn crate::ui::element::TextMetrics,
     ) {
         let frame = self.frame();
         let grid = self.grid();
@@ -1165,10 +1219,29 @@ impl PlacementFragment {
                     icon.height * fit,
                     0.0,
                 );
+                let mut name = item.localized_name.to_string();
+                let name_x = x + 18.0 * self.scale;
+                let (amount_x, amount_align) = if self.mobile {
+                    (bounds.x + bounds.width - 8.0 * self.scale, align::RIGHT)
+                } else {
+                    // PlacementFragment gives each requirement its own left-aligned row.
+                    let width = metrics.width(&name, FontKind::Default, self.scale);
+                    let limit = 140.0 * self.scale;
+                    if width > limit {
+                        let dots = metrics.width("...", FontKind::Default, self.scale);
+                        while name.pop().is_some() {
+                            if metrics.width(&name, FontKind::Default, self.scale) + dots <= limit {
+                                break;
+                            }
+                        }
+                        name.push_str("...");
+                    }
+                    (name_x + width.min(limit) + 5.0 * self.scale, align::LEFT)
+                };
                 list.color = rgba(0xbfbfbfff);
                 list.text(
-                    &item.localized_name,
-                    [x + 18.0 * self.scale, y],
+                    name,
+                    [name_x, y],
                     self.scale,
                     0.0,
                     align::LEFT,
@@ -1197,10 +1270,10 @@ impl PlacementFragment {
                 list.color = WHITE;
                 list.text(
                     amount,
-                    [bounds.x + bounds.width - 8.0 * self.scale, y],
+                    [amount_x, y],
                     self.scale,
                     0.0,
-                    align::RIGHT,
+                    amount_align,
                     FontKind::Default,
                 );
             }

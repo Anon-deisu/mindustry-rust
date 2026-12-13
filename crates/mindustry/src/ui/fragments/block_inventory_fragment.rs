@@ -106,14 +106,25 @@ impl BlockInventoryFragment {
         self.visible = false;
         self.actions.clear();
         self.clear_cells();
+        self.holding = false;
+        self.last_item = None;
     }
     // Table.clearChildren removes the item stacks and cancels their touch focus.
     fn clear_cells(&mut self) {
         self.items.clear();
         self.container.clear();
-        self.pressed = None;
-        self.holding = false;
-        self.last_item = None;
+        // Only listeners that accepted the down receive Arc's cancelled up.
+        // A non-left hold has no focus and survives a table rebuild.
+        self.cancel_touch_focus();
+    }
+    pub fn has_touch_focus(&self) -> bool {
+        self.pressed.is_some()
+    }
+    pub fn cancel_touch_focus(&mut self) {
+        if self.pressed.take().is_some() {
+            self.holding = false;
+            self.last_item = None;
+        }
     }
     fn rebuild(&mut self, world: &World, units: &UnitWorld, actions: bool) {
         let build = world.resolve_building_ref(units, self.target_ref.as_ref().unwrap(), None);
@@ -369,6 +380,9 @@ impl BlockInventoryFragment {
     pub fn consumes_pointer_down(&self, point: [f32; 2]) -> bool {
         self.visible && self.touchable && self.hit_at(point).is_some()
     }
+    pub fn releases_over_item(&self, point: [f32; 2]) -> bool {
+        self.touchable && self.has_touch_focus() && self.pressed == self.hit_at(point)
+    }
     // Element.parentToLocalCoordinates; absolute-layout cells retain the table's translation.
     fn actor_point(&self, point: [f32; 2]) -> [f32; 2] {
         [
@@ -391,41 +405,31 @@ impl BlockInventoryFragment {
             return false;
         }
         match event {
-            UiInput::PointerDown => {
-                self.held = false;
-                self.pressed = self.hit_at(pointer);
-                if let Some(item) = self.pressed.clone() {
+            UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown => {
+                if let Some(item) = self.hit_at(pointer) {
+                    // BlockInventoryFragment starts the hold before super.touchDown
+                    // filters buttons. Only the left button gets Scene touch focus.
+                    self.held = false;
                     if self.valid_click(&item, world, units, frame.players.resolve_handle(player_handle), frame.state) {
                         self.last_item = Some(item.clone());
                         self.holding = true;
                     }
-                }
-            }
-            UiInput::PointerUp => {
-                let pressed = self.pressed.take();
-                if pressed == self.hit_at(pointer) {
-                    if let Some(item) = pressed {
-                        if self.valid_click(&item, world, units, frame.players.resolve_handle(player_handle), frame.state) && !self.held {
-                            self.last_item = Some(item.clone());
-                            let requested = world.resolve_building_ref(units, self.target_ref.as_ref().unwrap(), None)
-                                .items
-                                .as_ref()
-                                .unwrap()
-                                .get(&item);
-                            self.take_item(
-                                requested,
-                                can_withdraw,
-                                handler,
-                                world,
-                                units,
-                                player_handle,
-                                frame,
-                            );
-                        }
+                    if event == UiInput::PointerDown {
+                        self.pressed = Some(item);
                     }
                 }
-                self.holding = false;
-                self.last_item = None;
+            }
+            UiInput::PointerUp if self.has_touch_focus() => {
+                if self.releases_over_item(pointer) && !self.held {
+                    let item = self.pressed.as_ref().unwrap();
+                    if self.valid_click(item, world, units, frame.players.resolve_handle(player_handle), frame.state) {
+                        let requested = world.resolve_building_ref(units, self.target_ref.as_ref().unwrap(), None)
+                            .items.as_ref().unwrap().get(item);
+                        self.last_item = Some(item.clone());
+                        self.take_item(requested, can_withdraw, handler, world, units, player_handle, frame);
+                    }
+                }
+                self.cancel_touch_focus();
             }
             _ => {}
         }

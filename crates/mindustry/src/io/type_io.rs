@@ -609,7 +609,7 @@ pub fn read_object_with_options<R: Read>(
     safe: bool,
     allow_arrays: bool,
 ) -> io::Result<WireObject> {
-    read_object_with_node(input, safe, allow_arrays, &|key| Ok(Some(key)))
+    read_object_with_node(input, safe, allow_arrays, None, &|key| Ok(Some(key)))
 }
 pub fn read_object_type<R: Read>(
     input: &mut Reads<R>,
@@ -617,15 +617,24 @@ pub fn read_object_type<R: Read>(
     safe: bool,
     allow_arrays: bool,
 ) -> io::Result<WireObject> {
-    read_object_type_with_node(input, kind, safe, allow_arrays, &|key| Ok(Some(key)))
+    read_object_type_with_node(input, kind, safe, allow_arrays, None, &|key| Ok(Some(key)))
 }
+
+pub(crate) type ContentMapper<'a> = &'a dyn Fn(ContentType, ContentId) -> Option<ContentId>;
 
 /// Runtime TypeIO.readObject binds tag9 before reading the next array element.
 pub fn read_object_bound<R: Read>(
     input: &mut Reads<R>,
     tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
 ) -> io::Result<BoundWireObject> {
-    read_object_with_node(input, false, true, tech_node)
+    read_object_with_node(input, false, true, None, tech_node)
+}
+pub(crate) fn read_object_bound_mapped<R: Read>(
+    input: &mut Reads<R>,
+    mapper: Option<ContentMapper<'_>>,
+    tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
+) -> io::Result<BoundWireObject> {
+    read_object_with_node(input, false, true, mapper, tech_node)
 }
 pub fn read_object_type_bound<R: Read>(
     input: &mut Reads<R>,
@@ -634,22 +643,24 @@ pub fn read_object_type_bound<R: Read>(
     allow_arrays: bool,
     tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
 ) -> io::Result<BoundWireObject> {
-    read_object_type_with_node(input, kind, safe, allow_arrays, tech_node)
+    read_object_type_with_node(input, kind, safe, allow_arrays, None, tech_node)
 }
 fn read_object_with_node<R: Read, N>(
     input: &mut Reads<R>,
     safe: bool,
     allow_arrays: bool,
+    mapper: Option<ContentMapper<'_>>,
     tech_node: &dyn Fn(ContentKey) -> io::Result<Option<N>>,
 ) -> io::Result<Object<ContentId, TilePosition, N>> {
     let kind = input.read_u8()?;
-    read_object_type_with_node(input, kind, safe, allow_arrays, tech_node)
+    read_object_type_with_node(input, kind, safe, allow_arrays, mapper, tech_node)
 }
 fn read_object_type_with_node<R: Read, N>(
     input: &mut Reads<R>,
     kind: u8,
     safe: bool,
     allow_arrays: bool,
+    mapper: Option<ContentMapper<'_>>,
     tech_node: &dyn Fn(ContentKey) -> io::Result<Option<N>>,
 ) -> io::Result<Object<ContentId, TilePosition, N>> {
     // This intentionally follows upstream's safe ? 1000 : 200 limit.
@@ -668,6 +679,14 @@ fn read_object_type_with_node<R: Read, N>(
         }
         5 => {
             let (kind, id) = read_content(input)?;
+            // Map tag 5 here, while UnitCommand is still distinct from legacy tag 23.
+            let id = match mapper {
+                Some(map) => match map(kind, id) {
+                    Some(mapped) => mapped,
+                    None => return Ok(Object::Null),
+                },
+                None => id,
+            };
             if kind == ContentType::Block {
                 Object::Block(id)
             } else if kind == ContentType::UnitCommand {
@@ -744,7 +763,7 @@ fn read_object_type_with_node<R: Read, N>(
             limit(length, max)?;
             Object::Objects(
                 (0..length)
-                    .map(|_| read_object_with_node(input, safe, false, tech_node))
+                    .map(|_| read_object_with_node(input, safe, false, mapper, tech_node))
                     .collect::<io::Result<_>>()?,
             )
         }
@@ -1115,7 +1134,7 @@ pub fn read_plan<R: Read>(
         let block = header.map_id(registry, ContentType::Block, input.read_i16()?);
         let rotation = input.read_i8()? as i32;
         let has_config = input.read_u8()? == 1;
-        let mut config = read_object_with_node(input, true, true, &|key| {
+        let mut config = read_object_with_node(input, true, true, None, &|key| {
             match header.map_id(registry, key.content_type, key.id) {
                 Some(id) => tech_node(ContentKey { content_type: key.content_type, id }),
                 None => Ok(None),

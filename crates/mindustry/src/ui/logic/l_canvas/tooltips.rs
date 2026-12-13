@@ -29,7 +29,7 @@ impl LCanvas {
                 let Some(key) = statement_editor::parameter_tooltip_key(
                     statement, field, bundle, self.localized,
                 ) else { continue; };
-                let field_bounds = self.field_bounds(card, position);
+                let field_bounds = self.field_bounds(statement, card, position);
                 let label = if self.localized {
                     bundle.get(&format!("name.token.{}", field.label)).unwrap_or(field.label)
                 } else { field.label };
@@ -41,13 +41,13 @@ impl LCanvas {
                     metrics.width(label, FontKind::Default, scale),
                     height,
                 );
-                let bounds = if self.selection.is_none() {
+                let bounds = if !self.has_popup() {
                     clipped(bounds, self.bounds)
                 } else { None };
                 actors.push(((id, field.index, false, key), bounds));
             }
         }
-        if let Some(selection) = &self.selection {
+        if let Some(selection) = &self.selection && selection.closing.is_none() {
             let statement = &self.statement(selection.statement).statement;
             for (index, value) in selection.values.iter().enumerate() {
                 let Some(key) = statement_editor::enum_tooltip_key(

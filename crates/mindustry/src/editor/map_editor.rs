@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     TeamId, TilePosition,
+    arc::math::Mathf,
     core::World,
     core::runtime_context::UnitFrameContext,
     ctype::ContentRef,
@@ -404,9 +405,10 @@ impl MapEditor {
     pub fn has_overlap(&self, world: &World, x: i32, y: i32) -> bool {
         let block = world.resolve_block(&self.draw_block);
         if let Some(tile) = world.tile(x, y) {
+            // A surviving proxy can occupy its cropped center's old position.
             let is_center = world
                 .build(x, y)
-                .is_none_or(|building| building.tile == tile.pos());
+                .is_none_or(|building| building.tile_ref() == &tile.object_ref());
             if is_center
                 && tile.block != self.draw_block
                 && world.resolve_block(&tile.block).size == block.size
@@ -455,7 +457,10 @@ impl MapEditor {
         for dx in 0..block.size {
             for dy in 0..block.size {
                 let (wx, wy) = (x + offset + dx, y + offset + dy);
-                let tile = world.tiles.getn(wx, wy);
+                // Tile.setBlock only clears linked cells inside the map.
+                let Some(tile) = world.tile(wx, wy) else {
+                    continue;
+                };
                 let previous = world.resolve_block(&tile.block);
                 if previous.is_air() {
                     continue;
@@ -504,8 +509,12 @@ impl MapEditor {
         let team = self.draw_team;
         let rotation = self.rotation;
         if block.is_multiblock() {
-            x = x.clamp((block.size - 1) / 2, world.width() - block.size / 2 - 1);
-            y = y.clamp((block.size - 1) / 2, world.height() - block.size / 2 - 1);
+            // An imported image can be narrower than the footprint. Arc's
+            // clamp selects the lower bound when the limits cross.
+            let min = (block.size - 1) / 2;
+            let margin = block.size / 2 + 1;
+            x = Mathf::clamp_int(x, min, world.width() - margin);
+            y = Mathf::clamp_int(y, min, world.height() - margin);
             if !self.has_overlap(world, x, y) {
                 self.record_covered_blocks(world, x, y, access);
                 let reference = self.draw_block.clone();

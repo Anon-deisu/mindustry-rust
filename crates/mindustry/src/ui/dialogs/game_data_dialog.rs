@@ -397,7 +397,11 @@ impl GameDataDialog {
         Vec::new()
     }
 
-    pub fn input(&mut self, input: UiInput) -> Vec<GameDataCommand> {
+    pub(in crate::ui) fn confirming(&self) -> bool {
+        self.confirmation.is_some()
+    }
+
+    pub fn input(&mut self, input: UiInput, clicked: &mut bool) -> Vec<GameDataCommand> {
         match input {
             UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
             UiInput::KeyEscape if self.pending.is_none() => self.back(),
@@ -411,6 +415,7 @@ impl GameDataDialog {
             UiInput::PointerUp => {
                 let pressed = self.frame.pressed.take();
                 if let Some(id) = self.hit().filter(|id| Some(*id) == pressed) {
+                    *clicked = true;
                     return self.activate(id);
                 }
             }

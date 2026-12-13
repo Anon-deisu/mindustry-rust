@@ -326,7 +326,9 @@ impl Renderer {
                     color,
                     transform,
                 } => {
-                    if let Some(ch) = char::from_u32(character as u32) {
+                    if let Some(ch) = char::from_u32(character as u32)
+                        .filter(|&ch| ch == '\0' || self.fonts.has_glyph(FontKind::Logic, ch))
+                    {
                         let glyph = self.glyph(FontKind::Logic, ch, 16.0)?;
                         if let Some(texture) = &glyph.texture {
                             self.set_transform(transform.as_ref());
@@ -389,7 +391,6 @@ impl Renderer {
                         let root = payload::logic_state(world, units, &state.root).display().unwrap();
                         let key = BufferKey(root.buffer.as_ref().unwrap().id);
                         let buffer = self.logic_gpu.buffers[&key].clone();
-                        draw.z = Layer::BLOCK_OVER;
                         draw.blend = BlendMode::Disabled;
                         draw.sprite(
                             key.region_name(),

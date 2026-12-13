@@ -5,52 +5,22 @@ use super::{BufferKey, Renderer};
 use glow::HasContext;
 use mindustry::{
     core::World,
-    entities::{Unit, UnitWorld},
-    graphics::{BlockRenderer, DrawList, draw::{BlendMode, PayloadDrawState}},
-    world::{Building, BuildingRef, building_ref::{BuildingRefTarget, with_building_ref}, blocks::{
-        logic::{
-            runtime::{LogicDefinition, LogicState},
-            tileable_logic_display::{TileableBuffer, TileableBufferInit},
-        },
-        payloads::BuildingOwnedState,
+    entities::UnitWorld,
+    graphics::{BlockRenderer, DrawList, draw::{
+        BlendMode, DisplayPass, PayloadDrawState, WorldDrawKind, WorldDrawRequest,
     }},
+    world::{
+        Building, BuildingRef, building_ref::{BuildingRefTarget, with_building_ref},
+        blocks::logic::runtime::{LogicDefinition, LogicState},
+    },
 };
-use std::{collections::HashMap, error::Error};
+use std::{collections::{HashMap, HashSet}, error::Error};
 
 pub(super) struct PayloadLogicDraw {
     building: BuildingRef,
     command_index: usize,
     state: PayloadDrawState,
     draw_displays: bool,
-}
-struct TileableDrawGeometry {
-    width: i32,
-    height: i32,
-    origin_x: i32,
-    origin_y: i32,
-    frame_size: i32,
-    max_dimensions: i32,
-    background: mindustry::arc::graphics::Color,
-}
-
-impl TileableDrawGeometry {
-    // Adjacent TileableLogicDisplay subclasses share a root. The member
-    // issuing draw() supplies the frame and the allocation limits.
-    fn for_member(
-        world: &World, units: &UnitWorld, reference: &BuildingRef,
-        state: &mindustry::world::blocks::logic::TileableLogicDisplayBuild,
-    ) -> Self {
-        let building = world.resolve_building_ref(units, reference, None);
-        let definition = world.processors.definitions[&building.block.object_id()].borrow();
-        let LogicDefinition::TileableDisplay(member) = &*definition else { unreachable!() };
-        Self {
-            width: state.tiles_width, height: state.tiles_height,
-            origin_x: state.origin_x, origin_y: state.origin_y,
-            frame_size: member.frame_size,
-            max_dimensions: member.max_display_dimensions,
-            background: member.display.background_color,
-        }
-    }
 }
 
 impl Renderer {
@@ -83,7 +53,7 @@ impl Renderer {
         if logic_state(world, units, &root).display().unwrap().buffer.as_ref().is_none_or(|buffer| buffer.is_disposed()) {
             return Ok(false);
         }
-        self.process_original_display(world, units, &root, None, &mut HashMap::new())?;
+        self.process_display_now(world, units, &root)?;
         Ok(true)
     }
 
@@ -196,21 +166,25 @@ impl Renderer {
     ) -> Result<(), Box<dyn Error>> {
         let receiver = logic_state(world, units, reference);
         let root_ref = receiver.display().map(|state| state.root.clone());
-        let (geometry, rectangular) = match receiver {
-            LogicState::TileableDisplay(state) => (
-                Some(TileableDrawGeometry::for_member(world, units, reference, state)),
-                state.rectangular,
-            ),
-            _ => (None, false),
-        };
-        let key = if draw_displays {
-            match &root_ref {
-                Some(root) => self.process_original_display(world, units, root, geometry.as_ref(), &mut HashMap::new())?,
-                None => None,
-            }
-        } else {
-            None
-        };
+        let rectangular = matches!(receiver, LogicState::TileableDisplay(state) if state.rectangular);
+        let mut passes = Vec::new();
+        if let Some(root) = root_ref.as_ref().filter(|_| draw_displays) {
+            let ensure = match receiver {
+                LogicState::TileableDisplay(state) => {
+                    let member = world.resolve_building_ref(units, reference, None);
+                    let config = world.processors.definitions[&member.block.object_id()].borrow();
+                    let LogicDefinition::TileableDisplay(config) = &*config else { unreachable!() };
+                    logic_state(world, units, root).display().unwrap().buffer.is_none()
+                        && !state.display_too_large(config)
+                }
+                _ => true,
+            };
+            if ensure { passes.push(DisplayPass::Ensure(reference.clone())); }
+            // Draw.draw(ensureBuffer) is still queued when processCommands
+            // checks the root and its off-screen image dependencies.
+            queue_display_commands(world, units, root, &mut HashSet::new(),
+                &mut |source| passes.push(DisplayPass::Process(source)));
+        }
         let (root_buffer, draw_full) = if draw_displays {
             match &root_ref {
                 Some(root) => with_logic_building(world, units, root, |_, state, _, _| {
@@ -246,19 +220,19 @@ impl Renderer {
                     state.draw(config, building, block, draw_displays,
                         &format!("canvas-{}", building.object_id), self, draw);
                 }
-                (LogicDefinition::Display(config), LogicState::Display(_)) => {
+                (LogicDefinition::Display(_), LogicState::Display(_)) => {
                     BlockRenderer::draw_building_default(building, block, self, draw);
                     if draw_displays {
-                        let key = key.unwrap();
-                        let buffer = self.logic_gpu.buffers[&key].clone();
+                        for pass in passes { draw.defer_world(WorldDrawKind::LogicDisplay(pass)); }
                         draw.blend = BlendMode::Disabled;
-                        draw.sprite(key.region_name(), building.x, building.y,
-                            buffer.texture.width as f32 * config.scale_factor * 0.25,
-                            buffer.texture.height as f32 * config.scale_factor * 0.25, 0.0);
+                        draw.defer_world(WorldDrawKind::LogicDisplay(DisplayPass::Screen {
+                            member: reference.clone(), full: true, scale: draw.scale,
+                        }));
                         draw.blend = BlendMode::Normal;
                     }
                 }
                 (LogicDefinition::TileableDisplay(config), LogicState::TileableDisplay(state)) => {
+                    for pass in passes { draw.defer_world(WorldDrawKind::LogicDisplay(pass)); }
                     state.draw(config, building, block, root_buffer, draw_full, draw_displays, self, draw);
                 }
                 (LogicDefinition::Light(_), LogicState::Light(state)) => state.draw(building, block, self, draw),
@@ -273,114 +247,151 @@ impl Renderer {
         })
     }
 
-    pub(super) fn prepare_original_logic_display(
+    pub(in crate::renderer) fn run_display_pass(
         &mut self,
         world: &mut World,
         units: &mut UnitWorld,
-        reference: &BuildingRef,
-    ) -> Result<Option<BufferKey>, Box<dyn Error>> {
-        let receiver = logic_state(world, units, reference);
-        let Some(root) = receiver.display().map(|state| state.root.clone()) else { return Ok(None); };
-        let geometry = match receiver {
-            LogicState::TileableDisplay(state) => {
-                Some(TileableDrawGeometry::for_member(world, units, reference, state))
+        pass: &DisplayPass,
+        request: &WorldDrawRequest,
+        transform: mindustry::arc::math::Mat,
+    ) -> Result<(), Box<dyn Error>> {
+        match pass {
+            DisplayPass::Screen { member, full, scale } => {
+                let building = world.resolve_building_ref(units, member, None);
+                let state = logic_state(world, units, member);
+                let root = &state.display().unwrap().root;
+                let buffer = logic_state(world, units, root).display().unwrap().buffer.as_ref();
+                let definition = world.processors.definitions[&building.block.object_id()].borrow();
+                let mut draw = DrawList::new();
+                draw.blend = request.blend;
+                draw.color = request.color;
+                draw.mix = request.mix;
+                match (&*definition, state) {
+                    (LogicDefinition::Display(config), LogicState::Display(_)) => {
+                        if let Some(buffer) = buffer {
+                            draw.sprite(buffer.region_name(), building.x, building.y,
+                                buffer.width as f32 * config.scale_factor * 0.25,
+                                buffer.height as f32 * config.scale_factor * 0.25, 0.0);
+                        }
+                    }
+                    (LogicDefinition::TileableDisplay(config), LogicState::TileableDisplay(state)) => {
+                        if buffer.is_none() { draw.scale = *scale; }
+                        state.draw_screen(config, building, world.resolve_block(&building.block),
+                            buffer, *full, self, &mut draw);
+                    }
+                    _ => unreachable!(),
+                }
+                for command in &draw.commands {
+                    self.command_with_transform(command, Some(&transform))?;
+                }
+                Ok(())
             }
-            _ => None,
-        };
-        self.process_original_display(world, units, &root, geometry.as_ref(), &mut HashMap::new())
+            DisplayPass::Ensure(_) | DisplayPass::Process(_) => {
+                // Restore the actual parent pass, including pixelation and clip state.
+                let target = super::super::schematic_gpu::TargetState::capture(self);
+                let result = match pass {
+                    DisplayPass::Ensure(member) => self.ensure_world_display(world, units, member),
+                    DisplayPass::Process(root) => self.consume_display_commands(world, units, root),
+                    _ => unreachable!(),
+                };
+                target.restore(self);
+                result
+            }
+        }
     }
 
-    fn process_original_display(
-        &mut self,
-        world: &mut World,
-        units: &mut UnitWorld,
-        reference: &BuildingRef,
-        geometry: Option<&TileableDrawGeometry>,
-        processing: &mut HashMap<BuildingRef, Option<BufferKey>>,
-    ) -> Result<Option<BufferKey>, Box<dyn Error>> {
-        if let Some(key) = processing.get(reference) { return Ok(*key); }
-        with_logic_building(world, units, reference, |building, state, world, units| {
-            let definition = world.processors.definitions[&building.block.object_id()].clone();
-            let definition = definition.borrow();
-            let (key, config) = match (&*definition, &mut *state) {
-                (LogicDefinition::Display(config), LogicState::Display(state)) => {
-                    let owner = state.ensure_buffer(config).clone();
-                    let key = BufferKey(owner.id);
-                    if !self.logic_gpu.buffers.contains_key(&key) {
-                        self.create_logic_buffer(key, owner, config.background_color)?;
-                    }
-                    (Some(key), config)
-                }
-                (LogicDefinition::TileableDisplay(config), LogicState::TileableDisplay(state)) => {
-                    let initialized = geometry.filter(|geometry| state.buffer.is_none()
-                        && geometry.width <= geometry.max_dimensions
-                        && geometry.height <= geometry.max_dimensions).map(|geometry| {
-                        let buffer = TileableBuffer::new(geometry.width * 32 - geometry.frame_size * 2,
-                            geometry.height * 32 - geometry.frame_size * 2);
-                        state.buffer = Some(buffer.clone());
-                        TileableBufferInit {
-                            buffer, background_color: geometry.background,
-                            origin_x: geometry.origin_x, origin_y: geometry.origin_y,
-                            previous: std::mem::take(&mut state.prev_buffers),
-                        }
-                    });
-                    if let Some(initialized) = initialized {
-                        let key = BufferKey(initialized.buffer.id);
-                        let size = [initialized.buffer.width as u32, initialized.buffer.height as u32];
-                        self.create_logic_buffer(key, initialized.buffer.clone(), initialized.background_color)?;
-                        let mut previous = DrawList::new();
-                        initialized.draw_previous(&mut previous);
-                        self.begin_display_pass(size)?;
-                        self.draw_display_list(&previous, None)?;
-                        for previous in &initialized.previous { previous.buffer.dispose(); }
-                    } else if let Some(buffer) = state.buffer.as_ref() {
-                        let key = BufferKey(buffer.id);
-                        if !self.logic_gpu.buffers.contains_key(&key) {
-                            self.create_logic_buffer(key, buffer.clone(),
-                                config.display.background_color)?;
-                        }
-                    }
-                    (state.buffer.as_ref().map(|buffer| BufferKey(buffer.id)), &config.display)
-                }
-                _ => unreachable!("Display root retains the original display subtype"),
+    fn ensure_world_display(
+        &mut self, world: &mut World, units: &mut UnitWorld, member: &BuildingRef,
+    ) -> Result<(), Box<dyn Error>> {
+        let LogicState::TileableDisplay(state) = logic_state(world, units, member) else {
+            self.ensure_marker_display(world, units, member)?;
+            return Ok(());
+        };
+        let root = state.display.root.clone();
+        // Linked members share the root geometry. The member submitting draw()
+        // supplies the frame size and background, even across subclasses.
+        let block = world.resolve_building_ref(units, member, None).block.object_id();
+        with_logic_building(world, units, &root, |_, state, world, _| {
+            let LogicState::TileableDisplay(state) = state else { unreachable!() };
+            let definition = world.processors.definitions[&block].borrow();
+            let LogicDefinition::TileableDisplay(config) = &*definition else { unreachable!() };
+            let previous = if let Some(initialized) = state.prepare_buffer(config) {
+                let buffer = &initialized.buffer;
+                let size = [buffer.width as u32, buffer.height as u32];
+                self.create_logic_buffer(BufferKey(buffer.id), buffer.clone(), initialized.background_color)?;
+                let mut draw = DrawList::new();
+                initialized.draw_previous(&mut draw);
+                self.begin_display_pass(size)?;
+                self.draw_display_list(&draw, None)?;
+                initialized.previous
+            } else {
+                std::mem::take(&mut state.prev_buffers)
             };
-            let Some(key) = key else { return Ok(None); };
-            self.logic_gpu.payload_buffers.insert(key);
-            processing.insert(reference.clone(), Some(key));
-            let mut images = HashMap::new();
-            for index in state.display().unwrap().image_dependencies() {
-                let Some(&target) = world.processors.displays.get(index as usize) else { continue };
-                if target == building.id { continue; }
-                // DisplayCmd.image stores an ordinal into the current live
-                // display registry. Active recursion retains its exact object.
-                if let Some(key) = processing.iter().find(|(reference, _)| reference.current_id() == target)
-                    .and_then(|(_, key)| *key) {
-                    images.insert(index, key);
-                    continue;
-                }
-                let target_state = world.processors.states[&target].display().unwrap();
-                if target_state.buffer.is_none() { continue; }
-                let target_ref = target_state.root.clone();
-                if let Some(key) = processing.get(&target_ref).copied().flatten() {
-                    images.insert(index, key);
-                    continue;
-                }
-                let target_building = world.resolve_building_ref(units, &target_ref, None);
-                let target_key = owned_display_key(logic_state(world, units, &target_ref));
-                if let Some(target_key) = target_key.filter(|key| self.logic_gpu.buffers.contains_key(key)) {
-                    if target_building.added {
-                        self.process_original_display(world, units, &target_ref, None, processing)?;
-                    }
-                    images.insert(index, target_key);
-                }
-            }
-            let operations = state.display_mut().unwrap().process_commands(config);
-            self.render_display_operations(world, units, key, operations, &images)?;
-            processing.remove(reference);
-            Ok(Some(key))
+            for old in previous { old.buffer.dispose(); }
+            Ok(())
         })
     }
 
+    pub(super) fn prepare_original_logic_display(
+        &mut self, world: &mut World, units: &mut UnitWorld, member: &BuildingRef,
+    ) -> Result<(), Box<dyn Error>> {
+        let receiver = logic_state(world, units, member);
+        let Some(display) = receiver.display() else { return Ok(()) };
+        let root = display.root.clone();
+        if logic_state(world, units, &root).display().unwrap().buffer.is_none() {
+            if let LogicState::TileableDisplay(state) = receiver {
+                let building = world.resolve_building_ref(units, member, None);
+                let config = world.processors.definitions[&building.block.object_id()].borrow();
+                let LogicDefinition::TileableDisplay(config) = &*config else { unreachable!() };
+                if state.display_too_large(config) { return Ok(()); }
+            }
+            self.ensure_world_display(world, units, member)
+        } else {
+            self.process_display_now(world, units, &root)
+        }
+    }
+
+    fn process_display_now(
+        &mut self, world: &mut World, units: &mut UnitWorld, root: &BuildingRef,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut sources = Vec::new();
+        queue_display_commands(world, units, root, &mut HashSet::new(),
+            &mut |source| sources.push(source));
+        for reference in sources {
+            self.consume_display_commands(world, units, &reference)?;
+        }
+        Ok(())
+    }
+
+    fn consume_display_commands(
+        &mut self, world: &mut World, units: &mut UnitWorld, root: &BuildingRef,
+    ) -> Result<(), Box<dyn Error>> {
+        let display = logic_state(world, units, root).display().unwrap();
+        let Some(buffer) = &display.buffer else { return Ok(()) };
+        if display.commands.is_empty() { return Ok(()) }
+        let key = BufferKey(buffer.id);
+        // A previous callback may have just created the source. Resolve the
+        // packed ordinal again here, even if the prepass found no dependency.
+        let mut images = HashMap::new();
+        for index in display.image_dependencies() {
+            let Some(&id) = world.processors.displays.get(index as usize) else { continue };
+            let source = world.processors.states[&id].display().unwrap();
+            if source.buffer.is_some() {
+                let source = logic_state(world, units, &source.root).display().unwrap();
+                images.insert(index, BufferKey(source.buffer.as_ref().unwrap().id));
+            }
+        }
+        let operations = with_logic_building(world, units, root, |building, state, world, _| {
+            let config = world.processors.definitions[&building.block.object_id()].borrow();
+            let config = match &*config {
+                LogicDefinition::Display(config) => config,
+                LogicDefinition::TileableDisplay(config) => &config.display,
+                _ => unreachable!(),
+            };
+            state.display_mut().unwrap().process_commands(config)
+        });
+        self.render_display_operations(world, units, key, operations, &images)
+    }
     fn retain_payload_logic_resources(&mut self, world: &World, units: &UnitWorld) {
         visit_payload_logic(world, units, &mut |building, state| {
             match state {
@@ -418,12 +429,25 @@ pub(in crate::renderer) fn with_logic_building<R>(world: &mut World, units: &mut
         BuildingRefTarget::Payload(payload) => action(&payload.build, payload.logic.as_deref_mut().unwrap(), world, units),
     })
 }
-fn owned_display_key(state: &LogicState) -> Option<BufferKey> {
-    match state {
-        LogicState::Display(state) => state.buffer.as_ref().map(|buffer| BufferKey(buffer.id)),
-        LogicState::TileableDisplay(state) => state.buffer.as_ref().map(|buffer| BufferKey(buffer.id)),
-        _ => unreachable!("Display root owns a display state"),
+// SpriteBatch defers the actual drain. Walk only already allocated sources,
+// leaving the queue intact until its first sorted Process callback runs.
+fn queue_display_commands(
+    world: &World, units: &UnitWorld, root: &BuildingRef,
+    processing: &mut HashSet<BuildingRef>, submit: &mut impl FnMut(BuildingRef),
+) {
+    let display = logic_state(world, units, root).display().unwrap();
+    if display.buffer.is_none() || display.commands.is_empty() || !processing.insert(root.clone()) {
+        return;
     }
+    for index in display.image_dependencies() {
+        let Some(&id) = world.processors.displays.get(index as usize) else { continue };
+        let source = world.processors.states[&id].display().unwrap();
+        if source.buffer.is_some() && world.resolve_building_ref(units, &source.root, None).added {
+            queue_display_commands(world, units, &source.root, processing, submit);
+        }
+    }
+    submit(root.clone());
+    processing.remove(root);
 }
 fn visit_payload_logic(world: &World, _units: &UnitWorld, visit: &mut impl FnMut(&Building, &LogicState)) {
     // Wrapper references no longer own nested bodies. Every removed building's

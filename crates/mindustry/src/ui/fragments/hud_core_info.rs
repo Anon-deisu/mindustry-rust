@@ -22,7 +22,6 @@ struct CoreInfoState {
     scale: f32,
     margin: f32,
     core_items: CoreItemsDisplay,
-    core: Option<BuildingRef>,
     core_size: [f32; 2],
     core_bounds: Bounds,
     core_open: bool,
@@ -59,7 +58,7 @@ impl Default for CoreInfo {
         boss.blink_color(WHITE);
         Self(Rc::new(RefCell::new(CoreInfoState {
             visible: true, viewport: [0.0, 0.0], scale: 1.0, margin: 0.0,
-            core_items: CoreItemsDisplay::default(), core: None,
+            core_items: CoreItemsDisplay::default(),
             core_size: [0.0, 0.0], core_bounds: Bounds::default(), core_open: false,
             pause_height: 0.0, pause_disabled_duration: 0.0,
             pause_disabled_alpha: 1.0, pause_disabled_visible: false,
@@ -90,18 +89,14 @@ impl CoreInfo {
         state.show_hud_text = true;
     }
     pub fn show_text(&self, shown: bool) { self.0.borrow_mut().show_hud_text = shown; }
-    pub fn reset_used(&self) { self.0.borrow_mut().core_items.reset_used(); }
+    pub fn reset_used(&self) { self.0.borrow_mut().reset_items(); }
     pub fn show_pause_disabled(&self) { self.0.borrow_mut().pause_disabled_duration = 60.0; }
 
     pub fn register(&self, events: &SimulationEventBus) {
         let actor = self.clone();
         events.on(&EventListener::<SimulationEvents, ResetEvent>::new(move |_, _, _| {
             let mut state = actor.0.borrow_mut();
-            state.core_items.reset_used();
-            state.core_items.clear();
-            state.core_size = state.core_items.empty_preferred_size(state.scale);
-            state.targets.clear();
-            state.layout();
+            state.reset_items();
             state.hud_alpha = 0.0;
             state.show_hud_text = false;
             Ok(())
@@ -148,10 +143,9 @@ impl CoreInfo {
             } else { 0.0 };
             // Collapser's child table acts before its collapsed predicate is evaluated.
             let player = logic.players.player(player_id);
-            state.core = player.core(&logic.state, &logic.world, &logic.units)
-                .map(|core| core.reference.clone());
-            let core = state.core.as_ref().map(|reference| logic.world.resolve_building_ref(&logic.units, reference, None));
-            state.core_items.act(&logic.world.items, core.and_then(|core| core.items.as_ref()));
+            let items = player.core(&logic.state, &logic.world, &logic.units)
+                .and_then(|core| core.items.as_ref());
+            state.core_items.act(&logic.world.items, items, bundle);
             state.core_open = show_items && !mobile;
             // Element.addAction permits the same CollapseAction in several slots.
             // Each entry operates on this same Collapser state before its predicate.
@@ -188,13 +182,12 @@ impl CoreInfo {
                 && !(mobile && viewport[1] > viewport[0]);
             state.hud_alpha = Mathf::lerp_delta(state.hud_alpha, if state.show_hud_text { 1.0 } else { 0.0 }, 0.2, ticks);
         }
-        let core = state.core.as_ref().map(|reference| logic.world.resolve_building_ref(&logic.units, reference, None));
-        state.core_size = state.core_items.preferred_size(core.and_then(|core| core.items.as_ref()), bundle, metrics, scale);
+        state.core_size = state.core_items.preferred_size(metrics, scale);
         state.hud_size = [metrics.width(&state.hud_text, FontKind::Outline, scale) + 8.0 * scale,
             metrics.wrapped_height(&state.hud_text, FontKind::Outline, scale, f32::MAX) + 8.0 * scale];
         state.layout();
         state.targets = if shown && state.core_open && !logic.state.is_menu() {
-            state.core_items.tooltip_targets(state.core_bounds, core.and_then(|core| core.items.as_ref()), bundle, metrics, scale)
+            state.core_items.tooltip_targets(state.core_bounds, metrics, scale)
         } else { Vec::new() };
     }
 
@@ -203,10 +196,8 @@ impl CoreInfo {
         let mut state = self.0.borrow_mut();
         if !state.visible || logic.state.is_menu() { return; }
         let scale = state.scale;
-        let core = state.core.as_ref().map(|reference| logic.world.resolve_building_ref(&logic.units, reference, None));
         if state.core_open {
-            state.core_items.draw(draw, state.core_bounds, &logic.world.items,
-                core.and_then(|core| core.items.as_ref()), bundle, metrics, scale, 1.0);
+            state.core_items.draw(draw, state.core_bounds, &logic.world.items, metrics, scale, 1.0);
         }
         if state.attack_height > 1.0 {
             let bounds = state.attack_bounds;
@@ -292,6 +283,14 @@ impl CoreInfo {
 }
 
 impl CoreInfoState {
+    fn reset_items(&mut self) {
+        self.core_items.reset_used();
+        self.core_items.clear();
+        self.core_size = self.core_items.empty_preferred_size(self.scale);
+        self.targets.clear();
+        self.layout();
+    }
+
     fn layout(&mut self) {
         let s = self.scale;
         let items_height = if self.core_open { self.core_size[1] } else { 0.0 };

@@ -1515,11 +1515,7 @@ impl ProductionRuntime {
                     let config = definition.borrow();
                     let ProductionBlock::HeatProducer(heat) = &*config else { unreachable!() };
                     let state = world.production.heat_states.get_mut(&id).unwrap();
-                    state.heat = super::approach(
-                        state.heat,
-                        heat.heat_output * build.base.efficiency,
-                        heat.warmup_rate * build.base.delta(delta) * delta,
-                    );
+                    state.heat = heat.next_heat(state.heat, &build.base, delta);
                 }
                 let GenericCrafterBuild {
                     base,

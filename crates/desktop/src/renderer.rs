@@ -988,6 +988,9 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                     WorldDrawKind::BuildingCacheLayer { layer } => {
                         blocks.draw_cached_layer(renderer, *layer, &transform, extent)
                     }
+                    WorldDrawKind::LogicDisplay(pass) => {
+                        renderer.run_display_pass(blocks.world, blocks.units, pass, request, transform)
+                    }
                     WorldDrawKind::BlockMask { kind, view } => {
                         blocks.draw_mask(renderer, *kind, mindustry::graphics::Viewport {
                             x: view[0], y: view[1], width: view[2], height: view[3],
@@ -2107,12 +2110,9 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         Ok(missing)
     }
     pub fn logic_font_metrics(&self) -> (i32, i32, Vec<u16>) {
-        let glyphs = (0u16..=u16::MAX)
-            .filter(|code| {
-                char::from_u32(*code as u32)
-                    .is_some_and(|ch| self.fonts.has_glyph(FontKind::Logic, ch))
-            })
-            .collect();
+        // Fonts.logic includes a non-empty missingGlyph. FontData.hasGlyph
+        // accepts every UTF-16 unit; getGlyph is checked only after unpacking.
+        let glyphs = (0u16..=u16::MAX).collect();
         (
             self.fonts.advance(FontKind::Logic, ' ', 16.0) as i32,
             self.fonts.line_height(FontKind::Logic, 16.0) as i32,

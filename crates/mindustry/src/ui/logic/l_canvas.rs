@@ -6,7 +6,10 @@ use super::statement_editor::{self, StatementField};
 use crate::{
     arc::{
         math::geom::{Intersector, Vec2},
-        scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
+        scene::ui::text_field::{
+            TextField, TextFieldCommand, TextFieldFocusTarget, TextFieldInput, TextFieldStyle,
+            next_focus,
+        },
     },
     graphics::{
         Pal,
@@ -61,11 +64,22 @@ struct Selection {
     field: usize,
     values: Vec<&'static str>,
     scroll: f32,
+    anchor: Bounds,
+    cell: [f32; 2],
+    closing: Option<f32>,
 }
 struct Drag {
     statement: StatementId,
+    address: usize,
     grab: [f32; 2],
     insert: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DragButton {
+    Left,
+    Right,
+    Middle,
 }
 
 pub struct LCanvas {
@@ -84,8 +98,10 @@ pub struct LCanvas {
     pressed: Option<Hit>,
     focused: Option<(StatementId, usize)>,
     selection: Option<Selection>,
+    drag_button: Option<DragButton>,
     dragging: Option<Drag>,
     connecting: Option<StatementId>,
+    jump_heights: BTreeMap<StatementId, f32>,
     editors: BTreeMap<(StatementId, usize), TextField>,
     text_style: TextFieldStyle,
     tooltip_cache: tooltips::TooltipCache,
@@ -109,8 +125,10 @@ impl Default for LCanvas {
             pressed: None,
             focused: None,
             selection: None,
+            drag_button: None,
             dragging: None,
             connecting: None,
+            jump_heights: BTreeMap::new(),
             editors: BTreeMap::new(),
             text_style: TextFieldStyle::default(),
             tooltip_cache: Default::default(),
@@ -132,6 +150,40 @@ impl LCanvas {
         self.focused.and_then(|key| self.editors.get(&key))
             .filter(|field| field.focused())
             .map(TextField::instance_id)
+    }
+
+    pub(crate) fn composing(&self) -> bool {
+        self.focused.is_some_and(|key| self.editors[&key].composition.is_some())
+    }
+
+    // Dialog.show/hide temporarily transfers keyboard focus. Keep the field key
+    // for restoration, but never carry SDL's candidate selection across fields.
+    pub(crate) fn set_keyboard_active(&mut self, active: bool, metrics: &impl TextMetrics) {
+        if let Some(key) = self.focused {
+            let field = self.editors.get_mut(&key).unwrap();
+            if field.focused() && !active {
+                field.text_input(&TextFieldInput::NativeFocusLost, metrics);
+            }
+            field.set_focused(active);
+        }
+    }
+
+    pub(crate) fn blur(&mut self, metrics: &impl TextMetrics) {
+        self.set_keyboard_active(false, metrics);
+        self.focused = None;
+    }
+
+    pub(crate) fn set_pointer(&mut self, pointer: [f32; 2]) {
+        self.pointer = pointer;
+    }
+
+    pub(crate) fn cancel_press(&mut self) {
+        self.pressed = None;
+        self.drag_button = None;
+        self.connecting = None;
+        if let Some(drag) = self.dragging.take() {
+            self.reorder(drag.statement, drag.address);
+        }
     }
 
     pub fn is_compact(&self) -> bool {
@@ -158,11 +210,17 @@ impl LCanvas {
         for (id, card) in self.cards() {
             let fields = self.fields(&self.statement(id).statement);
             for (position, field) in fields.into_iter().enumerate() {
+                let mut bounds = self.field_bounds(&self.statement(id).statement, card, position);
+                if let Some(selection) = &mut self.selection
+                    && selection.statement == id && selection.field == field.index
+                    && selection.closing.is_none()
+                {
+                    selection.anchor = bounds;
+                }
                 if field.button || !field.choices.is_empty() {
                     continue;
                 }
                 let key = (id, field.index);
-                let mut bounds = self.field_bounds(card, position);
                 if Self::has_accessory(&self.statement(id).statement, field.index) { bounds.width -= 40.0 * self.scale; }
                 let value = self.statement(id).statement.fields[field.index].clone();
                 let editor = self
@@ -172,7 +230,6 @@ impl LCanvas {
                 editor.scale = self.scale;
                 editor.style = self.text_style.clone();
                 editor.set_bounds(bounds, metrics);
-                editor.set_focused(self.focused == Some(key));
                 editor.prepare(metrics);
             }
         }
@@ -191,18 +248,14 @@ impl LCanvas {
         let mut commands = Vec::new();
         for command in response.commands {
             match command {
-                TextFieldCommand::TraverseFocus { backwards } => {
-                    if !self.traverse(backwards) {
-                        commands.push(TextFieldCommand::OnscreenKeyboard(false));
-                    }
-                }
+                TextFieldCommand::TraverseFocus { backwards } => self.traverse(key, backwards),
                 TextFieldCommand::Typed(_) => {}
                 command => commands.push(command),
             }
         }
         (!commands.is_empty()).then_some(CanvasAction::TextField(commands))
     }
-    fn traverse(&mut self, backwards: bool) -> bool {
+    fn traverse(&mut self, current: (StatementId, usize), backwards: bool) {
         let fields: Vec<_> = self
             .statements
             .iter()
@@ -212,34 +265,23 @@ impl LCanvas {
                     .filter(|field| !field.button && field.choices.is_empty())
                     .map(move |field| (element.id, field.index))
             })
+            .map(|id| {
+                let field = &self.editors[&id];
+                TextFieldFocusTarget {
+                    id,
+                    position: [field.bounds.x, field.bounds.y],
+                    visible: true,
+                    disabled: field.disabled,
+                    focus_traversal: field.focus_traversal,
+                }
+            })
             .collect();
-        if fields.len() <= 1 {
-            return false;
+        let bounds = self.editors[&current].bounds;
+        if let Some(next) = next_focus(current, [bounds.x, bounds.y], &fields, backwards) {
+            self.editors.get_mut(&current).unwrap().set_focused(false);
+            self.focused = Some(next);
+            self.editors.get_mut(&next).unwrap().set_focused(true);
         }
-        let next = match self.focused {
-            Some(key) => {
-                let index = fields.iter().position(|field| *field == key).unwrap();
-                if backwards {
-                    (index + fields.len() - 1) % fields.len()
-                } else {
-                    (index + 1) % fields.len()
-                }
-            }
-            None => {
-                if backwards {
-                    fields.len() - 1
-                } else {
-                    0
-                }
-            }
-        };
-        for field in self.editors.values_mut() {
-            field.set_focused(false);
-        }
-        self.focused = Some(fields[next]);
-        let field = self.editors.get_mut(&fields[next]).unwrap();
-        field.set_focused(true);
-        true
     }
     pub fn can_add(&self) -> bool {
         self.statements.len() < MAX_INSTRUCTIONS
@@ -253,6 +295,15 @@ impl LCanvas {
     pub fn index(&self, id: StatementId) -> usize {
         self.statements.iter().position(|s| s.id == id).unwrap()
     }
+    fn address(&self, id: StatementId) -> usize {
+        // DragLayout only refreshes the labels of children still in the layout.
+        if let Some(drag) = &self.dragging {
+            if drag.statement == id {
+                return drag.address;
+            }
+        }
+        self.index(id)
+    }
     pub fn statement(&self, id: StatementId) -> &StatementElem {
         &self.statements[self.index(id)]
     }
@@ -264,6 +315,9 @@ impl LCanvas {
         statement_editor::prepare_ui(&mut statement);
         let id = StatementId(self.next_id);
         self.next_id += 1;
+        if statement.opcode == "jump" {
+            self.jump_heights.insert(id, 60.0);
+        }
         self.statements.insert(
             at,
             StatementElem {
@@ -276,13 +330,23 @@ impl LCanvas {
     }
     pub fn copy(&mut self, id: StatementId) -> StatementId {
         let index = self.index(id);
-        let source = self.statements[index].clone();
-        let copy = self.add_at(index + 1, source.statement);
-        self.statement_mut(copy).destination = source.destination;
+        let destination = self.statements[index].destination;
+        let jump = self.statements[index].statement.opcode == "jump";
+        if jump {
+            self.statements[index].statement.fields[0] = self.destination_field(destination);
+        }
+        let copy = self.add_at(index + 1, self.statements[index].statement.clone());
+        self.statements[index + 1].destination = destination;
+        if jump {
+            // Resolve after insertion: only a forward target has shifted by one.
+            self.statements[index + 1].statement.fields[0] = self.destination_field(destination);
+        }
         copy
     }
     pub fn remove(&mut self, id: StatementId) {
+        self.clear_interaction();
         self.statements.remove(self.index(id));
+        self.jump_heights.remove(&id);
         self.editors.retain(|(statement, _), _| *statement != id);
         self.content_tabs.remove(&id);
         for statement in &mut self.statements {
@@ -290,7 +354,6 @@ impl LCanvas {
                 statement.destination = None;
             }
         }
-        self.clear_interaction();
         self.clamp_scroll();
     }
     pub fn reorder(&mut self, id: StatementId, at: usize) {
@@ -301,19 +364,26 @@ impl LCanvas {
         self.statement_mut(from).destination = to;
     }
     pub fn clear_statements(&mut self) {
+        self.clear_interaction();
         self.statements.clear();
+        self.jump_heights.clear();
         self.editors.clear();
         self.content_tabs.clear();
         self.scroll = 0.0;
-        self.clear_interaction();
     }
     fn clear_interaction(&mut self) {
         self.clear_tooltips();
-        self.pressed = None;
-        self.focused = None;
+        self.cancel_press();
+        if let Some(key) = self.focused.take() {
+            self.editors.get_mut(&key).unwrap().set_focused(false);
+        }
         self.selection = None;
-        self.dragging = None;
-        self.connecting = None;
+    }
+    fn destination_field(&self, destination: Option<StatementId>) -> String {
+        match destination {
+            Some(id) => self.index(id).to_string(),
+            None => "-1".into(),
+        }
     }
     pub fn save(&self) -> String {
         let statements: Vec<_> = self
@@ -322,10 +392,7 @@ impl LCanvas {
             .map(|element| {
                 let mut statement = element.statement.clone();
                 if statement.opcode == "jump" {
-                    statement.fields[0] = match element.destination {
-                        Some(id) => self.index(id).to_string(),
-                        None => "-1".into(),
-                    };
+                    statement.fields[0] = self.destination_field(element.destination);
                 }
                 statement
             })
@@ -360,14 +427,21 @@ impl LCanvas {
         let before = self.statement(id).statement.fields.clone();
         statement_editor::choose(&mut self.statement_mut(id).statement, field, value);
         let after = self.statement(id).statement.fields.clone();
+        // JumpStatement and SelectStatement both rebuild the comparison table.
+        let rebuild = matches!(self.statement(id).statement.opcode.as_str(), "jump" | "select")
+            && field == 1;
         self.editors
-            .retain(|(statement, index), _| *statement != id || before[*index] == after[*index]);
+            .retain(|(statement, index), _| *statement != id || (!rebuild && before[*index] == after[*index]));
+        self.focused = self.focused.filter(|key| self.editors.contains_key(key));
         self.clamp_scroll();
     }
     fn columns(&self) -> usize {
         ((self.target_width() - 16.0 * self.scale) / (200.0 * self.scale)) as usize
     }
     fn height(&self, element: &StatementElem) -> f32 {
+        if element.statement.opcode == "jump" {
+            return (49.0 + 64.0) * self.scale;
+        }
         let count = self.fields(&element.statement).len();
         (49.0 + count.div_ceil(self.columns()) as f32 * 64.0) * self.scale
     }
@@ -382,14 +456,13 @@ impl LCanvas {
             .scroll
             .clamp(0.0, (self.total_height() - self.bounds.height).max(0.0));
     }
+    fn card_x(&self) -> f32 {
+        self.bounds.x + (self.bounds.width - self.target_width()) * 0.5
+            - if self.is_compact() { 0.0 } else { 25.0 * self.scale }
+    }
     fn cards(&self) -> Vec<(StatementId, Bounds)> {
         let width = self.target_width();
-        let x = self.bounds.x + (self.bounds.width - width) * 0.5
-            - if self.is_compact() {
-                0.0
-            } else {
-                25.0 * self.scale
-            };
+        let x = self.card_x();
         let mut y = self.bounds.y + self.bounds.height + self.scroll;
         let mut cards = Vec::new();
         let mut position = 0;
@@ -450,7 +523,27 @@ impl LCanvas {
             30.0 * self.scale,
         )
     }
-    fn field_bounds(&self, card: Bounds, position: usize) -> Bounds {
+    fn field_bounds(&self, statement: &LStatement, card: Bounds, position: usize) -> Bounds {
+        // JumpStatement.useWrapping is false. Leave room at the right for the node.
+        if statement.opcode == "jump" {
+            let operand = if self.is_compact() { 140.0 } else { 180.0 };
+            let (x, width) = if statement.fields[1] == "always" {
+                (12.0, 90.0)
+            } else {
+                match position {
+                    0 => (8.0, operand),
+                    1 => (operand + 14.0, 48.0),
+                    2 => (operand + 68.0, operand),
+                    _ => unreachable!(),
+                }
+            };
+            return Bounds::new(
+                card.x + x * self.scale,
+                card.y + 15.0 * self.scale,
+                width * self.scale,
+                40.0 * self.scale,
+            );
+        }
         let width = (card.width - 16.0 * self.scale) / self.columns() as f32;
         Bounds::new(
             card.x + 8.0 * self.scale + (position % self.columns()) as f32 * width,
@@ -475,7 +568,7 @@ impl LCanvas {
         let field = Self::content_field(statement).unwrap();
         let position = self.fields(statement).iter().position(|entry| entry.index == field).unwrap();
         let card = self.cards().into_iter().find(|(other, _)| *other == id).unwrap().1;
-        self.effect_color_button(self.field_bounds(card, position))
+        self.effect_color_button(self.field_bounds(statement, card, position))
     }
     pub fn content_tab(&self, id: StatementId) -> usize {
         self.content_tabs.get(&id).copied().unwrap_or(0)
@@ -488,26 +581,40 @@ impl LCanvas {
             40.0 * self.scale, bounds.height)
     }
     fn selection_pane(&self) -> Bounds {
+        let selection = self.selection.as_ref().unwrap();
+        let [w, h] = selection.cell;
+        let width = (w * 3.0 * self.scale).min(self.screen[0]);
+        let height = (selection.values.len().div_ceil(3) as f32 * h * self.scale).min(self.screen[1]);
+        let anchor = selection.anchor;
         Bounds::new(
-            self.screen[0] / 2.0 - 240.0 * self.scale,
-            self.screen[1] * 0.1,
-            480.0 * self.scale,
-            self.screen[1] * 0.8,
+            (anchor.x + (anchor.width - width) / 2.0).clamp(0.0, self.screen[0] - width),
+            (anchor.y + (anchor.height - height) / 2.0).clamp(0.0, self.screen[1] - height),
+            width,
+            height,
         )
     }
     fn choice_bounds(&self, index: usize) -> Bounds {
         let pane = self.selection_pane();
+        let selection = self.selection.as_ref().unwrap();
+        let [w, h] = selection.cell.map(|size| size * self.scale);
         Bounds::new(
-            pane.x + (index % 3) as f32 * 160.0 * self.scale,
-            pane.y + pane.height + self.selection.as_ref().unwrap().scroll
-                - (index / 3 + 1) as f32 * 44.0 * self.scale,
-            160.0 * self.scale,
-            44.0 * self.scale,
+            pane.x + (index % 3) as f32 * w,
+            pane.y + pane.height + selection.scroll - (index / 3 + 1) as f32 * h,
+            w,
+            h,
         )
+    }
+    fn hide_selection(&mut self) {
+        self.pressed = None;
+        self.selection.as_mut().unwrap().closing = Some(0.0);
+    }
+    pub(crate) fn closing_over_pointer(&self) -> bool {
+        self.selection.as_ref().is_some_and(|selection| selection.closing.is_some())
+            && self.selection_pane().contains(self.pointer[0], self.pointer[1])
     }
     fn hit(&self) -> Option<Hit> {
         let has = |bounds: Bounds| bounds.contains(self.pointer[0], self.pointer[1]);
-        if let Some(selection) = &self.selection {
+        if let Some(selection) = &self.selection && selection.closing.is_none() {
             if has(self.selection_pane()) {
                 for index in 0..selection.values.len() {
                     if has(self.choice_bounds(index)) {
@@ -541,7 +648,7 @@ impl LCanvas {
                 .iter()
                 .enumerate()
             {
-                let bounds = self.field_bounds(card, position);
+                let bounds = self.field_bounds(&element.statement, card, position);
                 if element.statement.opcode == "effect" && field.index == 4 && has(self.effect_color_button(bounds)) {
                     return Some(Hit::EffectColor(id));
                 }
@@ -559,30 +666,42 @@ impl LCanvas {
         if !self.bounds.contains(self.pointer[0], self.pointer[1]) {
             return None;
         }
+        let has = |bounds: Bounds| bounds.contains(self.pointer[0], self.pointer[1]);
         self.cards()
-            .iter()
-            .find(|(_, b)| b.contains(self.pointer[0], self.pointer[1]))
-            .map(|(id, _)| *id)
+            .into_iter()
+            .rev()
+            .find(|(id, card)| {
+                has(*card)
+                    || (self.statement(*id).statement.opcode == "jump" && has(self.jump_node(*card)))
+            })
+            .map(|(id, _)| id)
     }
     fn move_drag(&mut self) {
         if let Some(drag) = &self.dragging {
             let top = self.pointer[1] - drag.grab[1] + self.height(self.statement(drag.statement));
             let mut y = self.bounds.y + self.bounds.height + self.scroll;
+            let mut rows = self.statements.iter().filter(|s| s.id != drag.statement)
+                .enumerate().peekable();
             let mut insert = 0;
-            for element in &self.statements {
-                if element.id == drag.statement {
-                    continue;
-                }
+            while let Some((index, element)) = rows.next() {
                 y -= self.height(element);
-                if top < y {
-                    insert += 1;
+                let next_top = y - 10.0 * self.scale;
+                if top < y && rows.peek().is_none_or(|(_, next)| top > next_top - self.height(next)) {
+                    insert = index + 1;
+                    break;
                 }
-                y -= 10.0 * self.scale;
+                y = next_top;
             }
             self.dragging.as_mut().unwrap().insert = insert;
         }
     }
     pub fn update(&mut self, delta_ticks: f32) {
+        if let Some(Selection { closing: Some(elapsed), .. }) = &mut self.selection {
+            *elapsed += delta_ticks / 60.0;
+            if *elapsed >= 0.3 {
+                self.selection = None;
+            }
+        }
         if self.dragging.is_some() || self.connecting.is_some() {
             let distance = (self.pointer[1] - self.bounds.y).min(self.screen[1] - self.pointer[1]);
             if distance < 100.0 * self.scale {
@@ -594,6 +713,21 @@ impl LCanvas {
                 self.move_drag();
             }
         }
+        let (base, step) = if self.screen[0] < self.screen[1] {
+            (20.0, 8.0)
+        } else {
+            (40.0, 10.0)
+        };
+        let mut lanes = self.jump_lanes();
+        if let Some(source) = self.connecting {
+            lanes.insert(source, 0);
+        }
+        let decay = 0.9_f32.powf(delta_ticks);
+        for (id, lane) in lanes {
+            let target = (base + lane as f32 * step) * self.scale;
+            let height = self.jump_heights.get_mut(&id).unwrap();
+            *height = target + (*height - target) * decay;
+        }
     }
     pub fn input(&mut self, event: UiInput, metrics: &impl TextMetrics) -> Option<CanvasAction> {
         self.prepare(metrics);
@@ -603,27 +737,60 @@ impl LCanvas {
                 self.move_drag();
                 return self.edit_input(&UiInput::PointerMoved { x, y }, metrics);
             }
-            UiInput::PointerDown => {
-                self.pressed = self.hit();
-                self.focused = None;
-                for field in self.editors.values_mut() {
-                    field.set_focused(false);
+            UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown => {
+                // LStatement.showSelectTable: the full-screen hitter owns this
+                // press. Blank space inside the table is not the hitter.
+                if self.closing_over_pointer() {
+                    return None;
+                }
+                if self.has_popup()
+                    && !self.selection_pane().contains(self.pointer[0], self.pointer[1])
+                {
+                    self.hide_selection();
+                    return None;
+                }
+                let hit = self.hit();
+                let button = match event {
+                    UiInput::PointerRightDown => DragButton::Right,
+                    UiInput::PointerMiddleDown => DragButton::Middle,
+                    _ => DragButton::Left,
+                };
+                if let (DragButton::Middle, Some(Hit::Header(id))) = (button, hit) {
+                    self.copy(id);
+                    return None;
+                }
+                if self.pressed.is_some()
+                    || (button != DragButton::Left && !matches!(hit, Some(Hit::Header(_) | Hit::Jump(_))))
+                {
+                    return None;
+                }
+                self.pressed = hit;
+                if button == DragButton::Left
+                    && !self.focused.is_some_and(|(id, index)| hit == Some(Hit::Field(id, index)))
+                {
+                    self.blur(metrics);
                 }
                 match self.pressed {
                     Some(Hit::Header(id)) => {
+                        self.drag_button = Some(button);
                         let card = self
                             .cards()
                             .into_iter()
                             .find(|(other, _)| *other == id)
                             .unwrap()
                             .1;
+                        // Arc's toFront changes the child order seen by saveUI as well.
+                        let address = self.index(id);
+                        self.reorder(id, self.statements.len() - 1);
                         self.dragging = Some(Drag {
                             statement: id,
+                            address,
                             grab: [self.pointer[0] - card.x, self.pointer[1] - card.y],
-                            insert: self.index(id),
+                            insert: address,
                         });
                     }
                     Some(Hit::Jump(id)) => {
+                        self.drag_button = Some(button);
                         self.connect(id, None);
                         self.connecting = Some(id);
                     }
@@ -644,17 +811,23 @@ impl LCanvas {
                             return self.edit_input(&UiInput::PointerDown, metrics);
                         }
                     }
-                    None if self.selection.is_some() => self.selection = None,
                     _ => {}
                 }
             }
-            UiInput::PointerMiddleDown => {
-                if let Some(Hit::Header(id)) = self.hit() {
-                    self.copy(id);
+            UiInput::PointerUp | UiInput::PointerRightUp | UiInput::PointerMiddleUp => {
+                let button = match event {
+                    UiInput::PointerRightUp => DragButton::Right,
+                    UiInput::PointerMiddleUp => DragButton::Middle,
+                    _ => DragButton::Left,
+                };
+                if self.pressed.is_none()
+                    || self.drag_button.is_some_and(|active| active != button)
+                    || (self.drag_button.is_none() && button != DragButton::Left)
+                {
+                    return None;
                 }
-            }
-            UiInput::PointerUp => {
-                if self.focused.is_some() {
+                self.drag_button = None;
+                if matches!(self.pressed, Some(Hit::Field(_, _))) {
                     self.edit_input(&UiInput::PointerUp, metrics);
                 }
                 if let Some(drag) = self.dragging.take() {
@@ -696,16 +869,26 @@ impl LCanvas {
                                 });
                             }
                             if !descriptor.choices.is_empty() {
+                                let statement = &self.statement(id).statement;
+                                let position = self.fields(statement).iter()
+                                    .position(|entry| entry.index == field).unwrap();
+                                let card = self.cards().into_iter().find(|(other, _)| *other == id).unwrap().1;
+                                let condition = matches!(statement.opcode.as_str(), "jump" | "select")
+                                    && field == 1;
                                 self.selection = Some(Selection {
                                     statement: id,
                                     field,
                                     values: descriptor.choices,
                                     scroll: 0.0,
+                                    anchor: self.field_bounds(statement, card, position),
+                                    cell: if condition { [95.0, 38.0] } else { [160.0, 44.0] },
+                                    closing: None,
                                 });
                             }
                         }
                         Some(Hit::Choice(index)) => {
-                            let selection = self.selection.take().unwrap();
+                            self.hide_selection();
+                            let selection = self.selection.as_ref().unwrap();
                             self.choose(
                                 selection.statement,
                                 selection.field,
@@ -715,6 +898,11 @@ impl LCanvas {
                         _ => {}
                     }
                 }
+            }
+            UiInput::TextField(TextFieldInput::NativeFocusLost) => {
+                self.cancel_press();
+                self.edit_input(&UiInput::PointerUp, metrics);
+                return self.edit_input(&event, metrics);
             }
             UiInput::Text(_)
             | UiInput::TextField(_)
@@ -732,27 +920,29 @@ impl LCanvas {
             UiInput::KeyTab => {
                 return self.edit_input(&event, metrics);
             }
-            UiInput::KeyF5
-            | UiInput::KeyBindingEvent(_)
-            | UiInput::PointerRightDown
-            | UiInput::PointerRightUp
-            | UiInput::PointerMiddleUp => {}
+            UiInput::KeyF5 | UiInput::KeyBindingEvent(_) => {}
+            UiInput::KeyEscape if self.has_popup() => self.hide_selection(),
             UiInput::KeyEscape => self.clear_interaction(),
             UiInput::Scroll { amount } => {
-                let pane = self.selection_pane();
-                if let Some(selection) = &mut self.selection {
-                    let height = selection.values.len().div_ceil(3) as f32 * 44.0 * self.scale;
+                if self.has_popup() {
+                    let pane = self.selection_pane();
+                    let selection = self.selection.as_mut().unwrap();
+                    let height = selection.values.len().div_ceil(3) as f32 * selection.cell[1] * self.scale;
                     selection.scroll = (selection.scroll + amount * 40.0 * self.scale)
                         .clamp(0.0, (height - pane.height).max(0.0));
                 } else {
                     self.scroll += amount * 40.0 * self.scale;
                     self.clamp_scroll();
+                    self.move_drag();
                 }
             }
         }
         None
     }
     pub fn has_popup(&self) -> bool {
+        self.selection.as_ref().is_some_and(|selection| selection.closing.is_none())
+    }
+    pub(crate) fn selection_visible(&self) -> bool {
         self.selection.is_some()
     }
     pub fn draw(
@@ -764,6 +954,10 @@ impl LCanvas {
     ) {
         self.prepare(metrics);
         let cards = self.cards();
+        let hot_node = match self.hit() {
+            Some(Hit::Jump(id)) => Some(id),
+            _ => None,
+        };
         list.push_clip(self.bounds.rect());
         if let Some(drag) = &self.dragging {
             let mut y = self.bounds.y + self.bounds.height + self.scroll;
@@ -780,7 +974,7 @@ impl LCanvas {
             list.nine_patch(
                 "pane",
                 [
-                    self.bounds.x + (self.bounds.width - self.target_width()) / 2.0,
+                    self.card_x(),
                     y - height,
                     self.target_width(),
                     height,
@@ -800,7 +994,7 @@ impl LCanvas {
             let mut title =
                 statement_editor::localized_name(&element.statement.opcode, bundle, self.localized);
             if let Some(destination) = element.destination {
-                title.push_str(&format!(" -> {}", self.index(destination)));
+                title.push_str(&format!(" -> {}", self.address(destination)));
             }
             list.text(
                 title,
@@ -811,7 +1005,7 @@ impl LCanvas {
                 FontKind::Outline,
             );
             list.text(
-                self.index(*id).to_string(),
+                self.address(*id).to_string(),
                 [
                     card.x + card.width - 104.0 * self.scale,
                     header.y + 19.0 * self.scale,
@@ -847,13 +1041,13 @@ impl LCanvas {
                     styles,
                     &element,
                     field,
-                    self.field_bounds(*card, position),
+                    self.field_bounds(&element.statement, *card, position),
                     metrics,
                 );
             }
             if element.statement.opcode == "jump" {
                 let node = self.jump_node(*card);
-                list.color = WHITE;
+                list.color = if hot_node == Some(*id) { Pal::PLACE } else { WHITE };
                 list.sprite(
                     "logic-node",
                     node.x + node.width / 2.0,
@@ -863,20 +1057,18 @@ impl LCanvas {
                     0.0,
                 );
             }
-            if self.connecting.is_some() && self.hovered() == Some(*id) {
-                list.color = Pal::PLACE;
-                list.stroke = 3.0 * self.scale;
-                outline(list, *card);
-            }
         }
-        let lanes = self.jump_lanes();
-        for element in &self.statements {
+        // JumpCurve.act brings the hovered curve in front of shared segments.
+        for element in self.statements.iter()
+            .filter(|element| Some(element.id) != hot_node)
+            .chain(hot_node.map(|id| self.statement(id)))
+        {
             if element.statement.opcode != "jump" {
                 continue;
             }
             let selecting = self.connecting == Some(element.id);
             let destination = if selecting {
-                self.hovered().filter(|id| *id != element.id)
+                self.hovered()
             } else {
                 element.destination
             };
@@ -891,19 +1083,14 @@ impl LCanvas {
                     let card = cards.iter().find(|(id, _)| *id == destination).unwrap().1;
                     [card.x + card.width, card.y + card.height / 2.0]
                 }
-                None => self.pointer,
+                None => [self.pointer[0] + node.width / 2.0, self.pointer[1] + node.height / 2.0],
             };
             if to[1] == from[1] {
                 continue;
             }
-            let lane = if selecting { 0 } else { lanes[&element.id] };
-            let height = if self.screen[0] < self.screen[1] {
-                20.0 + lane as f32 * 8.0
-            } else {
-                40.0 + lane as f32 * 10.0
-            } * self.scale;
+            let height = self.jump_heights[&element.id];
             let dy = (to[1] - from[1]).signum() * height * 0.5;
-            list.color = if selecting { Pal::PLACE } else { WHITE };
+            list.color = if hot_node == Some(element.id) { Pal::PLACE } else { WHITE };
             list.stroke = 4.0 * self.scale;
             let a = [from[0] + height, from[1] + dy];
             let b = [from[0] + height, to[1] - dy];
@@ -933,17 +1120,22 @@ impl LCanvas {
         }
         list.pop_clip();
         if let Some(selection) = &self.selection {
-            list.color = crate::ui::element::rgba(0x00000099);
-            list.rect(0.0, 0.0, self.screen[0], self.screen[1]);
+            let opacity = match selection.closing {
+                Some(elapsed) => {
+                    let t = elapsed / 0.3;
+                    1.0 - t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+                }
+                None => 1.0,
+            };
             let pane = self.selection_pane();
-            list.color = WHITE;
+            list.color = alpha(WHITE, opacity);
             list.nine_patch("pane-solid", pane.rect(), self.scale);
             list.push_clip(pane.rect());
             for (index, value) in selection.values.iter().enumerate() {
                 let b = self.choice_bounds(index);
                 let current =
                     &self.statement(selection.statement).statement.fields[selection.field];
-                list.color = if current == value { Pal::ACCENT } else { WHITE };
+                list.color = alpha(if current == value { Pal::ACCENT } else { WHITE }, opacity);
                 list.text(
                     statement_editor::choice_label(
                         &self.statement(selection.statement).statement,
@@ -1040,9 +1232,10 @@ impl LCanvas {
         }
         let mut before = BTreeMap::<usize, Curve>::new();
         let mut after = BTreeMap::<usize, Curve>::new();
-        for (index, element) in self.statements.iter().enumerate() {
+        for element in &self.statements {
             if let Some(destination) = element.destination {
-                let end = self.index(destination);
+                let index = self.address(element.id);
+                let end = self.address(destination);
                 let flipped = index >= end;
                 let curve = Curve {
                     begin: index.min(end),
@@ -1101,10 +1294,10 @@ impl LCanvas {
             }
         }
         let mut result = BTreeMap::new();
-        for (index, element) in self.statements.iter().enumerate() {
+        for element in &self.statements {
             if let Some(destination) = element.destination {
-                let target = self.index(destination);
-                let representative = if index >= target {
+                let target = self.address(destination);
+                let representative = if self.address(element.id) >= target {
                     &after[&target]
                 } else {
                     &before[&target]
@@ -1113,17 +1306,5 @@ impl LCanvas {
             }
         }
         result
-    }
-}
-
-fn outline(list: &mut DrawList, b: Bounds) {
-    let points = [
-        [b.x, b.y],
-        [b.x + b.width, b.y],
-        [b.x + b.width, b.y + b.height],
-        [b.x, b.y + b.height],
-    ];
-    for index in 0..4 {
-        list.line(points[index], points[(index + 1) % 4]);
     }
 }

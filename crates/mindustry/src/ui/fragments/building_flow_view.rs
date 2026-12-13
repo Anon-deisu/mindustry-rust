@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java (display/flowItems)
 // Source: core/src/mindustry/world/blocks/sandbox/ItemVoid.java (flowItems)
+// Source: core/src/mindustry/world/blocks/units/UnitAssembler.java (UnitAssemblerBuild.display)
 //! Borrowed header, persistent bars and flow rows for the placement hover panel.
 //! Sampling belongs to PlacementFragment's update listener, never to drawing.
 use crate::{
@@ -13,7 +14,14 @@ use crate::{
         Bundle, Styles,
         element::{Bounds, TextMetrics, WHITE, rgba},
     },
-    world::{BuildingRef, blocks::distribution::runtime::LogisticsState, modules::ItemModule},
+    world::{
+        Building, BuildingRef, modules::ItemModule,
+        blocks::{
+            distribution::runtime::LogisticsState,
+            payloads::{PayloadDefinition, PayloadState},
+            units::{UnitAssemblerBuild, UnitDefinition, UnitState},
+        },
+    },
 };
 use std::borrow::Cow;
 
@@ -94,9 +102,6 @@ struct FactoryOutput<'a> {
 fn factory_output<'a>(
     world: &World, units: &'a UnitWorld, building: &crate::world::Building, bundle: &'a Bundle,
 ) -> Option<FactoryOutput<'a>> {
-    use crate::world::blocks::{
-        payloads::{PayloadDefinition, PayloadState}, units::{UnitDefinition, UnitState},
-    };
     let definition = world.payloads.definitions.get(&building.block.object_id())?.borrow();
     let PayloadDefinition::Units(UnitDefinition::Factory(config)) = &*definition else { return None; };
     let PayloadState::Units(UnitState::Factory(state)) =
@@ -133,6 +138,60 @@ impl FactoryOutput<'_> {
     }
 }
 
+/// UnitAssemblerBuild.display adds images once, then supplies the label from
+/// unit() on every update, even when the assembler is disabled.
+pub(super) struct AssemblerOutput {
+    modules: Vec<TextureRegion>,
+}
+
+impl AssemblerOutput {
+    fn state<'a>(world: &'a World, units: &'a UnitWorld, building: &Building) -> &'a UnitAssemblerBuild {
+        let PayloadState::Units(UnitState::Assembler(state)) =
+            crate::ui::dialogs::building_view::payload_state(world, units, &building.reference)
+        else { unreachable!() };
+        state
+    }
+
+    pub(super) fn capture(world: &World, units: &UnitWorld, building: &Building) -> Option<Self> {
+        let definition = world.payloads.definitions.get(&building.block.object_id())?.borrow();
+        let PayloadDefinition::Units(UnitDefinition::Assembler(_)) = &*definition else { return None; };
+        let mut modules = Vec::new();
+        let mut previous = None;
+        for reference in &Self::state(world, units, building).modules {
+            let module = world.resolve_building_ref(units, reference, None);
+            let id = module.block.object_id();
+            if previous == Some(id) { continue; }
+            previous = Some(id);
+            modules.push(world.resolve_block(&module.block).ui_icon.as_ref().unwrap().clone());
+        }
+        Some(Self { modules })
+    }
+
+    fn height(&self, scale: f32, metrics: &dyn TextMetrics) -> f32 {
+        let icons = if self.modules.is_empty() { 0.0 } else { 32.0 * scale };
+        metrics.line_height(FontKind::Default, scale).max(icons) + 8.0 * scale
+    }
+
+    fn draw(
+        &self, list: &mut DrawList, world: &World, units: &UnitWorld, building: &Building,
+        icons: &crate::ui::fonts::ContentIcons, mut x: f32, top: f32, scale: f32, metrics: &dyn TextMetrics,
+    ) {
+        let center = top - self.height(scale, metrics) / 2.0;
+        for region in &self.modules {
+            icon(list, region, x, center + 16.0 * scale, 32.0 * scale);
+            x += 36.0 * scale;
+        }
+        let definition = world.payloads.definitions[&building.block.object_id()].borrow();
+        let PayloadDefinition::Units(UnitDefinition::Assembler(config)) = &*definition else { unreachable!() };
+        let unit = units.resolve_unit_type(&Self::state(world, units, building).plan(config).unit);
+        list.color = WHITE;
+        list.text(
+            format!("[accent] -> []{} {}", icons.unicode_str(&unit.name), unit.localized_name),
+            [x, center], scale, 0.0, align::LEFT, FontKind::Default,
+        );
+    }
+}
+
 fn header_height(name: &str, scale: f32, metrics: &dyn TextMetrics) -> f32 {
     (32.0 * scale).max(metrics.wrapped_height(name, FontKind::Default, scale, 190.0 * scale))
 }
@@ -163,6 +222,9 @@ pub fn height(
     height -= 10.0 * scale;
     height += bars.height(scale);
     height += consumption.height(scale, bundle, metrics);
+    if let Some(output) = &bars.assembler_output {
+        height += output.height(scale, metrics);
+    }
     if displays_flow(world, &building.block) {
         if let Some(items) = flow_items(world, units, reference) {
             height += world
@@ -335,5 +397,8 @@ pub fn draw(
         }
     }
     if let Some(output) = output { output.draw(list, x, y, scale, metrics); }
+    if let Some(output) = &bars.assembler_output {
+        output.draw(list, world, units, building, icons, x, y, scale, metrics);
+    }
     list.color = WHITE;
 }

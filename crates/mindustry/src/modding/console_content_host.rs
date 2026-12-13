@@ -1,10 +1,12 @@
 // Source: core/src/mindustry/core/ContentLoader.java
 // Source: core/src/mindustry/ctype/UnlockableContent.java
 // Source: core/src/mindustry/content/TechTree.java
+// Source: core/src/mindustry/type/Planet.java
 // Sources: world/Block.java, type/Category.java, world/meta/{BlockGroup,BuildVisibility}.java
 //! Script content receivers retain canonical ContentValue/TechNodeRef identities.
 use super::{
     console_host::{CanonicalRuntime, HostObject, argument, boolean, error, missing, nullable, number, object, string},
+    console_sector_children::{PlanetList, SectorChildObject},
     script_host::{HostError, HostValue},
 };
 use crate::{
@@ -497,6 +499,20 @@ fn sequence_index(length: usize, value: &HostValue) -> Result<usize, HostError> 
     if index < 0 || index as usize >= length { return Err(error(format!("IndexOutOfBoundsException: {index}"))); }
     Ok(index as usize)
 }
+pub(super) const PLANET_FIELDS: &[&str] = &[
+    "id", "name", "localizedName", "description", "details", "alwaysUnlocked", "techNode",
+    "parent", "solarSystem", "statParent", "children", "launchCandidates", "position", "sectors",
+    "startSector", "sectorSeed", "sectorApproxRadius", "accessible", "visible", "hideDatabase",
+    "icon", "defaultCore", "defaultEnv", "techTree", "radius", "camRadius", "minZoom", "maxZoom",
+    "orbitSpacing", "orbitRadius", "totalRadius", "orbitTime", "orbitOffset", "rotateTime",
+    "drawOrbit", "tidalLock", "hasAtmosphere", "allowLaunchSchematics", "allowLaunchLoadout",
+    "allowLaunchToNumbered", "allowSectorInvasion", "allowSelfSectorLaunch",
+];
+pub(super) const PLANET_METHODS: &[&str] = &[
+    "getContentType", "unlocked", "unlockedNow", "locked", "isHidden", "getSector",
+    "getStartSector", "getLastSector", "hasGrid", "isLandable", "getOrbitAngle", "getRotation",
+];
+
 fn is_unlockable(kind: ContentType) -> bool {
     matches!(kind, ContentType::Block | ContentType::Unit | ContentType::Weather | ContentType::Team
         | ContentType::Item | ContentType::Liquid | ContentType::Status | ContentType::Planet | ContentType::Sector)
@@ -617,9 +633,6 @@ impl CanonicalRuntime<'_> {
                     return Ok(text(name));
                 }
                 match (value, name) {
-                    (ContentValue::Other(key), "sectors") if key.content_type == crate::ctype::ContentType::Planet => {
-                        return Ok(object(HostObject::SectorChild(super::console_sector_children::SectorChildObject::PlanetSectors(*key))));
-                    }
                     (ContentValue::Unit(r), name @ ("health" | "speed" | "hitSize" | "targetPriority" | "itemCapacity" | "hidden")) => {
                         let unit = self.logic.units.resolve_unit_type(r);
                         return Ok(match name {
@@ -635,6 +648,9 @@ impl CanonicalRuntime<'_> {
                     "localizedName" => text(&content.localized_name), "description" => optional_text(&content.description),
                     "details" => optional_text(&content.details), "alwaysUnlocked" => HostValue::Bool(content.always_unlocked),
                     "techNode" => nullable(content.tech_node.clone(), TechNode),
+                    _ if value.key().content_type == crate::ctype::ContentType::Planet => {
+                        return self.planet_field(receiver, value.key(), name);
+                    }
                     _ if matches!(value, ContentValue::Item(_) | ContentValue::Liquid(_) | ContentValue::Block(_)) => {
                         return self.resource_field(value, content, name);
                     }
@@ -821,17 +837,6 @@ impl CanonicalRuntime<'_> {
                 }
                 object(ContentSequence(kind))
             }
-            Content(value @ ContentValue::Other(key))
-                if key.content_type == crate::ctype::ContentType::Planet && name == "getSector" => {
-                let [HostValue::Object(HostObject::SectorChild(super::console_sector_children::SectorChildObject::Tile(tile)))] = args else {
-                    return Err(error("Planet.getSector expects Ptile; Ray overload is not bound"));
-                };
-                let tile_id = tile.borrow().tile.id;
-                let planet = &self.services.planets[value.key().id as usize];
-                let sector = planet.sectors.get(tile_id)
-                    .ok_or_else(|| error(format!("IndexOutOfBoundsException: {tile_id}")))?;
-                object(HostObject::EventField(super::console_event_objects::EventFieldObject::Sector(sector.clone())))
-            }
             Content(value) => match name {
                 "toString" => HostValue::String(self.content_string(value)?),
                 "getContentType" => object(ContentType(value.key().content_type)),
@@ -845,6 +850,9 @@ impl CanonicalRuntime<'_> {
                     HostValue::Bool(if name == "locked" { !unlocked } else { unlocked })
                 }
                 "isHidden" => HostValue::Bool(self.content_hidden(value)?),
+                _ if value.key().content_type == crate::ctype::ContentType::Planet => {
+                    return self.planet_call(value.key(), name, args);
+                }
                 _ if matches!(value, ContentValue::Item(_) | ContentValue::Liquid(_) | ContentValue::Block(_)) => {
                     return self.resource_call(value, name, args);
                 }
@@ -1044,6 +1052,70 @@ impl CanonicalRuntime<'_> {
                 _ => return Err(missing(receiver, name)),
             },
             _ => return Err(missing(receiver, name)),
+        })
+    }
+
+    fn planet_field(&self, receiver: &HostObject, key: ContentKey, name: &str) -> Result<HostValue, HostError> {
+        let planet = &self.services.planets[key.id as usize];
+        let child = |field| object(HostObject::SectorChild(field));
+        Ok(match name {
+            "parent" => planet.parent.map_or(HostValue::Null, |id| self.planet_value(id)),
+            "solarSystem" => self.planet_value(planet.solar_system),
+            "statParent" => planet.stat_parent.map_or(HostValue::Null, |id| self.planet_value(id)),
+            "children" => child(SectorChildObject::Planets(key, PlanetList::Children)),
+            "launchCandidates" => child(SectorChildObject::Planets(key, PlanetList::LaunchCandidates)),
+            "position" => child(SectorChildObject::PlanetPosition(key)),
+            "sectors" => child(SectorChildObject::PlanetSectors(key)),
+            "startSector" => HostValue::Number(planet.start_sector as f64),
+            "sectorSeed" => HostValue::Number(planet.sector_seed as f64),
+            "sectorApproxRadius" => HostValue::Number(planet.sector_approx_radius as f64),
+            "accessible" => HostValue::Bool(planet.accessible),
+            "visible" => HostValue::Bool(planet.visible),
+            "hideDatabase" => HostValue::Bool(planet.hide_database),
+            "icon" => text(&planet.icon),
+            "defaultCore" => object(HostObject::Content(ContentValue::Block(planet.default_core.clone()))),
+            "defaultEnv" => HostValue::Number(planet.default_env as f64),
+            "techTree" => nullable(planet.tech_tree.map(|id| self.tech_tree.reference(id)), HostObject::TechNode),
+            "radius" => HostValue::Number(planet.radius as f64),
+            "camRadius" => HostValue::Number(planet.cam_radius as f64),
+            "minZoom" => HostValue::Number(planet.min_zoom as f64),
+            "maxZoom" => HostValue::Number(planet.max_zoom as f64),
+            "orbitSpacing" => HostValue::Number(planet.orbit_spacing as f64),
+            "orbitRadius" => HostValue::Number(planet.orbit_radius as f64),
+            "totalRadius" => HostValue::Number(planet.total_radius as f64),
+            "orbitTime" => HostValue::Number(planet.orbit_time as f64),
+            "orbitOffset" => HostValue::Number(planet.orbit_offset as f64),
+            "rotateTime" => HostValue::Number(planet.rotate_time as f64),
+            "drawOrbit" => HostValue::Bool(planet.draw_orbit),
+            "tidalLock" => HostValue::Bool(planet.tidal_lock),
+            "hasAtmosphere" => HostValue::Bool(planet.has_atmosphere),
+            "allowLaunchSchematics" => HostValue::Bool(planet.allow_launch_schematics),
+            "allowLaunchLoadout" => HostValue::Bool(planet.allow_launch_loadout),
+            "allowLaunchToNumbered" => HostValue::Bool(planet.allow_launch_to_numbered),
+            "allowSectorInvasion" => HostValue::Bool(planet.allow_sector_invasion),
+            "allowSelfSectorLaunch" => HostValue::Bool(planet.allow_self_sector_launch),
+            _ => return Err(missing(receiver, name)),
+        })
+    }
+
+    fn planet_call(&self, key: ContentKey, name: &str, args: &[HostValue]) -> Result<HostValue, HostError> {
+        let planet = &self.services.planets[key.id as usize];
+        let seconds = || self.services.universe.secondsf(self.services.net.client());
+        Ok(match (name, args) {
+            ("getSector", [HostValue::Object(HostObject::SectorChild(SectorChildObject::Tile(tile)))]) => {
+                let tile_id = tile.borrow().tile.id;
+                let sector = planet.sectors.get(tile_id)
+                    .ok_or_else(|| error(format!("IndexOutOfBoundsException: {tile_id}")))?;
+                object(HostObject::EventField(super::console_event_objects::EventFieldObject::Sector(sector.clone())))
+            }
+            ("getSector", _) => return Err(error("Planet.getSector expects Ptile; Ray overload is not bound")),
+            ("getStartSector", []) => self.sector_key_value(planet.get_start_sector().map(|s| s.key)),
+            ("getLastSector", []) => self.sector_key_value(planet.get_last_sector(self.services.settings).map(|s| s.key)),
+            ("hasGrid", []) => HostValue::Bool(planet.has_grid()),
+            ("isLandable", []) => HostValue::Bool(planet.is_landable()),
+            ("getOrbitAngle", []) => HostValue::Number(planet.get_orbit_angle(seconds()) as f64),
+            ("getRotation", []) => HostValue::Number(planet.get_rotation(seconds()) as f64),
+            _ => return Err(error(format!("No Planet.{name} overload for {} arguments", args.len()))),
         })
     }
 

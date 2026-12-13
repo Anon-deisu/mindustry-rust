@@ -199,6 +199,10 @@ impl ContentPicker {
         self.shown || self.opacity > 0.0
     }
 
+    pub(super) fn covers(&self, pointer: [f32; 2]) -> bool {
+        self.visible() && self.frame().contains(pointer[0], pointer[1])
+    }
+
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.screen = [width, height];
         self.scale = scale;
@@ -332,12 +336,19 @@ impl ContentPicker {
     pub fn input(&mut self, event: UiInput) -> Option<String> {
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::PointerDown => self.pressed = Some(self.hit()),
+            UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown => {
+                // Element.tapped on LStatement's full-screen hitter fires on touchDown.
+                let hit = self.hit();
+                if hit == Hit::Outside {
+                    self.hide();
+                } else if matches!(event, UiInput::PointerDown) {
+                    self.pressed = Some(hit);
+                }
+            }
             UiInput::PointerUp => {
                 let hit = self.hit();
                 if self.pressed.take() == Some(hit) {
                     match hit {
-                        Hit::Outside => self.hide(),
                         Hit::Tab(index) => {
                             self.detach_tooltips();
                             self.selected = index;
@@ -348,7 +359,7 @@ impl ContentPicker {
                             self.hide();
                             return Some(value);
                         }
-                        Hit::Pane => {}
+                        Hit::Pane | Hit::Outside => {}
                     }
                 }
             }
@@ -357,6 +368,9 @@ impl ContentPicker {
                 self.clamp_scroll();
             }
             UiInput::KeyEscape => self.hide(),
+            UiInput::TextField(crate::arc::scene::ui::text_field::TextFieldInput::NativeFocusLost) => {
+                self.pressed = None;
+            }
             _ => {}
         }
         None

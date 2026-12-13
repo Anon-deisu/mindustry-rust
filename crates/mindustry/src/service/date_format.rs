@@ -51,7 +51,10 @@ struct SystemDateFormatter {
 
 impl SystemDateFormatter {
     fn new() -> Result<Self, DateFormatError> {
-        let locale = system_format_locale()?;
+        Self::for_locale(system_format_locale()?)
+    }
+
+    fn for_locale(locale: Locale) -> Result<Self, DateFormatError> {
         let mut preferences: DateTimeFormatterPreferences = (&locale).into();
         // Calendar.createCalendar recognizes these three Java calendar types.
         // ICU's locale-preferred Persian/Islamic calendar is not Java's default.
@@ -152,6 +155,16 @@ pub fn format_save_date(timestamp_millis: i64) -> Result<String, DateFormatError
 pub fn format_new_save_date(timestamp_millis: i64) -> Result<String, DateFormatError> {
     // Control constructs a new SimpleDateFormat with current defaults for each save.
     SystemDateFormatter::new()?.new_save_date(timestamp_millis)
+}
+
+/// Control.playMap uses Locale.getDefault() after Vars applies the game language.
+pub fn format_new_save_date_for_locale(
+    timestamp_millis: i64,
+    locale: &str,
+) -> Result<String, DateFormatError> {
+    let locale = Locale::try_from_str(&locale.replace('_', "-"))
+        .map_err(|error| DateFormatError::new("Parsing game locale", error))?;
+    SystemDateFormatter::for_locale(locale)?.new_save_date(timestamp_millis)
 }
 
 fn system_format_locale() -> Result<Locale, DateFormatError> {

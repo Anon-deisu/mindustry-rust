@@ -2489,7 +2489,9 @@ impl UiTree {
         self.pressed = None;
         self.cancel_touch_focus = false;
     }
-    pub fn input_touch(&mut self, id: u64, point: [f32; 2], phase: PaneTouchPhase) -> Option<MenuResult> {
+    pub fn input_touch(
+        &mut self, id: u64, point: [f32; 2], phase: PaneTouchPhase, clicked: &mut bool,
+    ) -> Option<MenuResult> {
         let pointer = if phase == PaneTouchPhase::Started {
             let pointer = self.touch_ids.iter().position(Option::is_none)?;
             self.touch_ids[pointer] = Some(id);
@@ -2499,9 +2501,9 @@ impl UiTree {
         };
         self.pointer = point;
         let result = match (phase, pointer) {
-            (PaneTouchPhase::Started, 0) => self.input_pointer(UiInput::PointerDown, 0),
-            (PaneTouchPhase::Moved, 0) => self.input_pointer(UiInput::PointerMoved { x: point[0], y: point[1] }, 0),
-            (PaneTouchPhase::Ended, 0) => self.input_pointer(UiInput::PointerUp, 0),
+            (PaneTouchPhase::Started, 0) => self.input_pointer(UiInput::PointerDown, 0, clicked),
+            (PaneTouchPhase::Moved, 0) => self.input_pointer(UiInput::PointerMoved { x: point[0], y: point[1] }, 0, clicked),
+            (PaneTouchPhase::Ended, 0) => self.input_pointer(UiInput::PointerUp, 0, clicked),
             (PaneTouchPhase::Started, _) => { self.pane_pointer_down(pointer as i32, true); None }
             (PaneTouchPhase::Moved, _) => { self.pane_pointer_dragged(pointer as i32); None }
             (PaneTouchPhase::Ended, _) => { self.pane_pointer_up(pointer as i32, false); None }
@@ -2512,10 +2514,10 @@ impl UiTree {
         }
         result
     }
-    pub fn input(&mut self, event: UiInput) -> Option<MenuResult> {
-        self.input_pointer(event, 0)
+    pub fn input(&mut self, event: UiInput, clicked: &mut bool) -> Option<MenuResult> {
+        self.input_pointer(event, 0, clicked)
     }
-    fn input_pointer(&mut self, event: UiInput, pointer: i32) -> Option<MenuResult> {
+    fn input_pointer(&mut self, event: UiInput, pointer: i32, clicked: &mut bool) -> Option<MenuResult> {
         match event {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
@@ -2566,6 +2568,7 @@ impl UiTree {
                         self.nodes[index].kind,
                         UiKey::Button | UiKey::ImageButton | UiKey::ButtonTable | UiKey::Check
                     ) {
+                        *clicked = true;
                         self.set_checked(index, !self.nodes[index].checked);
                         if self.nodes[index].kind != UiKey::Check {
                             if let Some(result) =

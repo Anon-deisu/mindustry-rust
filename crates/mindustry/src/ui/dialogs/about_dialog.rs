@@ -133,7 +133,7 @@ impl AboutDialog {
             self.shown = false;
         }
     }
-    pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
+    pub fn input(&mut self, event: UiInput, clicked: &mut bool) -> Vec<UiAction> {
         match event {
             UiInput::TextField(_) => {}
             UiInput::KeyLeft
@@ -177,6 +177,7 @@ impl AboutDialog {
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
                 if pressed == self.hit() {
+                    *clicked |= pressed.is_some();
                     match pressed {
                         Some(usize::MAX) => self.back(),
                         Some(value) if value == usize::MAX - 1 => {

@@ -271,12 +271,9 @@ impl MapEditorDialog {
             && y >= pane.y && y < pane.y + pane.height);
     }
     pub fn sync_view_pointer(&mut self, pointer: [f32; 2], world: &World) {
+        // Scene.act updates hover, but enter/exit do not move MapView's brush.
         self.pointer = pointer;
         self.update_scroll_focus(world);
-        let view = self.view_bounds();
-        if view.contains(pointer[0], pointer[1]) {
-            self.view_mouse = [pointer[0] - view.x, pointer[1] - view.y];
-        }
     }
     pub fn set_tool(&mut self, tool: EditorTool) {
         self.tool = tool;
@@ -914,7 +911,9 @@ impl MapEditorDialog {
                 if !self.menu_shown {
                     self.update_scroll_focus(world);
                 }
-                if !self.menu_shown && (self.drawing || over_view) {
+                // Arc sends drags to the element that took touch focus on press.
+                let mouse_moved = over_view && self.pressed.is_none() && self.right_tool_press.is_none();
+                if !self.menu_shown && (!self.canvas_buttons.is_empty() || mouse_moved) {
                     self.view_mouse = [x - view.x, y - view.y];
                 }
                 if self.drawing && !self.menu_shown {
@@ -1362,7 +1361,6 @@ impl MapEditorDialog {
         list.rect(0.0, 0.0, self.width, self.height);
         if world.width() != 0 && world.height() != 0 {
             let bounds = self.map_bounds(world);
-            let unit = bounds.width / world.width() as f32;
             list.push_clip(self.view_bounds().rect());
             list.color = crate::graphics::Pal::REMOVE;
             list.stroke = 2.0;
@@ -1374,7 +1372,10 @@ impl MapEditorDialog {
             // local coordinates across zoom, pan and window resizes.
             let mut transform = crate::arc::math::Mat::new();
             transform.set_to_translation(bounds.x, bounds.y)
-                .scale(unit / crate::world::TILE_SIZE, unit / crate::world::TILE_SIZE)
+                .scale(
+                    bounds.width / (world.width() as f32 * crate::world::TILE_SIZE),
+                    bounds.height / (world.height() as f32 * crate::world::TILE_SIZE),
+                )
                 .translate(crate::world::TILE_SIZE / 2.0, crate::world::TILE_SIZE / 2.0);
             list.push(crate::graphics::draw::Primitive::EditorMap {
                 draw: self.rendered_map.clone(), transform,

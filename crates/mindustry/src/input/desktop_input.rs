@@ -485,6 +485,9 @@ impl DesktopInput {
         config: &mut BlockConfigFragment,
         unlocked_event: impl FnMut(ContentValue),
     ) -> io::Result<Vec<DesktopInputEvent>> {
+        let mut indexed_plans = InputHandler::placement_index(
+            frame.players.resolve_handle(player_handle), world, units,
+        );
         if !mouse_captured && !locked && frame.state.rules.borrow().possession_allowed
             && input.down(bindings, Binding::Control) && input.tap(bindings, Binding::Select)
         {
@@ -654,6 +657,22 @@ impl DesktopInput {
                 self.handler.build_was_auto_paused = true;
             }
             self.move_schematic(cursor_world);
+            if input.tap(bindings, Binding::Deselect)
+                && !minimap_shown
+                && !self.handler.is_placing()
+                && !self.handler.command_mode
+                && !player.dead(world, units)
+            {
+                let unit = player.unit_mut(world, units).unwrap();
+                if unit.plans.is_empty() {
+                    unit.mine_tile = None;
+                }
+            }
+            // A rebuild selection released this frame appends to the cleared queue.
+            let clear_building = input.tap(bindings, Binding::ClearBuilding);
+            if clear_building {
+                player.unit_mut(world, units).unwrap().clear_building();
+            }
             if (input.tap(bindings, Binding::SchematicSelect)
                 || input.tap(bindings, Binding::RebuildSelect))
                 && !scene_has_keyboard
@@ -662,7 +681,7 @@ impl DesktopInput {
                 self.schem_x = World::to_tile(cursor_world.x);
                 self.schem_y = World::to_tile(cursor_world.y);
             }
-            if input.tap(bindings, Binding::ClearBuilding) || self.handler.is_placing() {
+            if clear_building || self.handler.is_placing() {
                 self.clear_schematic();
             }
             if !scene_has_keyboard
@@ -729,21 +748,6 @@ impl DesktopInput {
             events.push(DesktopInputEvent::BuildingPaused(!self.handler.is_building));
         }
 
-            if input.tap(bindings, Binding::Deselect)
-                && !minimap_shown
-                && !self.handler.is_placing()
-                && !self.handler.command_mode
-                && !player.dead(world, units)
-            {
-                let unit = player.unit_mut(world, units).unwrap();
-                if unit.plans.is_empty() {
-                    unit.mine_tile = None;
-                }
-            }
-            if input.tap(bindings, Binding::ClearBuilding) && !player.dead(world, units) {
-                player.unit_mut(world, units).unwrap().clear_building();
-            }
-        
         if self.mode == PlaceMode::Placing
             && self.handler.is_placing()
             && (self.cursor_x != self.last_line_x
@@ -783,13 +787,14 @@ impl DesktopInput {
             if input.down(bindings, Binding::BreakBlock) {
                 self.mode = PlaceMode::None;
             } else if !self.handler.select_plans.is_empty() {
-                self.handler.flush_plans(
+                self.handler.flush_indexed_plans(
                     &self.handler.select_plans,
                     false,
                     player,
                     world,
                     units,
                     environment,
+                    &mut indexed_plans,
                 );
                 self.moved_plan = true;
             } else if self.handler.is_placing() && player.is_builder(world, units) {
@@ -917,14 +922,15 @@ impl DesktopInput {
             }
             let mut removed = Vec::new();
             match self.mode {
-                PlaceMode::Placing => {
-                    self.handler.flush_plans(
+                PlaceMode::Placing if self.handler.is_placing() => {
+                    self.handler.flush_indexed_plans(
                         &self.handler.line_plans,
                         input.down(bindings, Binding::Boost),
                         player,
                         world,
                         units,
                         environment,
+                        &mut indexed_plans,
                     );
                     self.handler.line_plans.clear();
                     events.push(DesktopInputEvent::LineConfirmed);

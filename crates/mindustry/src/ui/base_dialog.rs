@@ -93,6 +93,18 @@ impl Ui {
                 rules.banned_units.shown, rules.color_picker.shown]);
             shown.extend(rules.weather.base_dialog_visibility());
         }
-        self.base_dialogs.sync(shown)
+        // UI.showConfirm creates a separate BaseDialog above its owner.
+        // MenuBuilder can replace dialogs between syncs, so Menus counts actual hides.
+        let menu_hides = self.menus.take_base_dialog_hides();
+        if self.menu.platform.mobile {
+            return self.base_dialogs.sync(shown);
+        }
+        shown.extend([
+            self.paused_dialog.shown && self.paused_dialog.confirming(),
+            self.game_data.shown && self.game_data.confirming(),
+            self.load_dialog.shown && self.load_dialog.confirming(),
+            self.save_dialog.shown && self.save_dialog.confirming(),
+        ]);
+        self.base_dialogs.sync(shown) + menu_hides
     }
 }

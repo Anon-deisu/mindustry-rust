@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/entities/comp/BuilderComp.java (drawBuilding/drawPlan)
-// Source: core/src/mindustry/input/InputHandler.java (allPlans/planMatches/drawBreaking)
+// Source: core/src/mindustry/input/InputHandler.java (drawOtherBuildPlans/allPlans/planMatches/drawBreaking)
 use crate::renderer::Renderer;
 use mindustry::{
     EntityId,
@@ -8,14 +8,115 @@ use mindustry::{
     entities::units::BuildPlan,
     game::Team,
     graphics::{
-        DrawList, Drawf, Layer, Pal,
-        draw::RegionSource,
-        schematic_renderer::{PlanRenderOptions, PlanRenderer},
+        DrawList, Drawf, FontKind, Layer, Pal,
+        draw::{RegionSource, align},
+        schematic_renderer::{PlanRenderOptions, PlanRenderer, PlanTexture},
     },
     input::InputHandler,
     world::{TILE_SIZE, build::{Build, BuildEnvironment}},
 };
 use std::error::Error;
+
+/// OverlayRenderer.drawBottom shows teammates' previews even while the local player is dead.
+pub fn draw_other_build_plans(
+    logic: &mut Logic,
+    player_id: EntityId,
+    renderer: &mut Renderer,
+    options: PlanRenderOptions,
+    view: mindustry::graphics::Viewport,
+    cursor: [f32; 2],
+    pixelate: bool,
+    ui_scale: f32,
+    draw: &mut DrawList,
+) -> Result<Vec<String>, Box<dyn Error>> {
+    let world = &logic.world;
+    let units = &logic.units;
+    let team = logic.players.player(player_id).team;
+    let now = mindustry::net::net::now_millis();
+    let mut viewport = mindustry::arc::math::geom::Rect::new(
+        view.x - view.width / 2.0, view.y - view.height / 2.0, view.width, view.height,
+    );
+    viewport.grow(TILE_SIZE * 2.0);
+    let mut plans = PlanRenderer::new(world, renderer, options, "other-player-plan");
+    let mut hovered = None;
+    draw.z = Layer::PLANS;
+    for id in logic.players.player_group.copy() {
+        let player = logic.players.player_mut(id);
+        // getPreviewPlans replaces the current group. Carry over the displayed
+        // scale by block and tile before the old group leaves the player.
+        if player.receiving_new_plan_group {
+            let current = &player.preview_plans_current;
+            for next in &mut player.preview_plans_assembling {
+                if let Some(prev) = current.iter().find(|prev| {
+                    prev.x == next.x && prev.y == next.y && prev.block == next.block
+                }) {
+                    next.anim_scale = prev.anim_scale;
+                }
+            }
+        }
+        player.preview_plans(now);
+        if id == player_id || player.team != team {
+            player.preview_plans_current.clear();
+            continue;
+        }
+        player.preview_plans_dirty = false;
+        if player.is_builder(world, units) {
+            let unit = player.unit(world, units).unwrap();
+            // InputHandler compares the player's coordinates with the current build plan.
+            if unit.build_plan().is_some_and(|current| {
+                player.x == current.x as f32 && player.y == current.y as f32
+            }) && unit.actively_building(
+                units.resolve_unit_type(unit.type_ref()), world, &logic.state.rules.borrow(),
+                logic.state.is_editor(),
+            ) {
+                continue;
+            }
+        }
+        let previews = &mut player.preview_plans_current;
+        let mut visible = Vec::new();
+        for (index, plan) in previews.iter_mut().enumerate() {
+            if plan.block.is_none() || plan.is_done(world) { continue; }
+            let bounds = plan.hitbox(world);
+            if !bounds.overlaps(viewport) { continue; }
+            let over = bounds.contains(cursor[0], cursor[1]);
+            if over { hovered = Some((id, index)); }
+            plan.anim_scale = Mathf::lerp_delta(plan.anim_scale, 1.0, 0.2, logic.time.delta);
+            visible.push((index, over));
+        }
+        let all_plans: Vec<_> = previews.iter().collect();
+        for (index, over) in visible {
+            plans.draw_other_player_plan(
+                all_plans[index], &all_plans, if over { 0.7 } else { 0.25 },
+                logic.time.global_time, draw,
+            );
+        }
+    }
+    if let Some((id, index)) = hovered {
+        let player = logic.players.player(id);
+        let plan = &player.preview_plans_current[index];
+        let block = world.resolve_block(plan.block.as_ref().unwrap());
+        let (x, y) = (plan.draw_x(world), plan.draw_y(world));
+        let size = block.size as f32 * TILE_SIZE;
+        Drawf::arrow(draw, x, y, player.x, player.y, size * 0.6 + TILE_SIZE / 2.0, 2.0, player.color);
+        Drawf::selected(draw, plan.x, plan.y, block.size, block.offset, player.color,
+            &renderer.region("block-select"));
+        // Block.drawPlaceText(player.name, ..., player.color, false) omits the underline.
+        if !pixelate {
+            let name = player.name.as_deref().unwrap();
+            let [_, height] = renderer.font_metrics().glyph_layout_metrics(
+                FontKind::Outline, name, 0.25 / ui_scale,
+            );
+            let integer_positions = draw.text_integer_positions;
+            draw.text_integer_positions = false;
+            draw.color = player.color;
+            draw.text(name, [x, y + size / 2.0 + height + 4.0], 0.25, 0.0,
+                align::CENTER | align::TOP, FontKind::Outline);
+            draw.text_integer_positions = integer_positions;
+        }
+    }
+    draw.reset();
+    upload_plan_textures(plans.textures, renderer)
+}
 
 /// OverlayRenderer.drawBottom invokes InputHandler.drawBuildPlans before the
 /// selected controller's temporary plans. Both controllers use these same
@@ -114,8 +215,12 @@ pub fn draw_player_plans(
     }
     draw.reset();
 
-    let images = std::mem::take(&mut plans.textures);
-    drop(plans);
+    upload_plan_textures(plans.textures, renderer)
+}
+
+fn upload_plan_textures(
+    images: Vec<PlanTexture>, renderer: &mut Renderer,
+) -> Result<Vec<String>, Box<dyn Error>> {
     let mut textures = Vec::with_capacity(images.len());
     for image in images {
         renderer.upload_logic_pixels(&image.region, &image.image)?;

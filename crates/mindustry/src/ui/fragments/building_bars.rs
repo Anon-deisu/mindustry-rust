@@ -312,26 +312,31 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
 pub struct BuildingBars {
     target: Option<(BuildingRef, TeamId)>,
     bars: Vec<(BarKind, Bar)>,
+    pub(super) assembler_output: Option<super::building_flow_view::AssemblerOutput>,
 }
 
 impl BuildingBars {
     pub fn clear(&mut self) {
         self.target = None;
         self.bars.clear();
+        self.assembler_output = None;
     }
 
     /// PlacementFragment rebuilds the table on displayed-object/team changes.
     /// Unlock checks belong to that rebuild, not to every animation frame.
-    pub fn prepare(&mut self, logic: &Logic, reference: &BuildingRef, team: TeamId, bundle: &Bundle, icons: &ContentIcons) {
+    pub fn prepare(&mut self, logic: &Logic, reference: &BuildingRef, team: TeamId, bundle: &Bundle, icons: &ContentIcons, desktop: bool) {
         if self.target.as_ref().is_some_and(|(target, previous_team)| target == reference && *previous_team == team) {
             return;
         }
+        self.clear();
         self.target = Some((reference.clone(), team));
-        self.bars.clear();
         let world = &logic.world;
         let building = world.resolve_building_ref(&logic.units, reference, None);
         if building.team != team {
             return;
+        }
+        if desktop {
+            self.assembler_output = super::building_flow_view::AssemblerOutput::capture(world, &logic.units, building);
         }
         let block = world.resolve_block(&building.block);
         for (_, kind) in kinds(world, building, block) {

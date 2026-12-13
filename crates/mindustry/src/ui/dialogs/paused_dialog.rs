@@ -174,7 +174,7 @@ impl PausedDialog {
         self.confirming_abandon = false;
         commands.into_iter().map(UiAction::PauseCommand).collect()
     }
-    fn confirming(&self) -> bool {
+    pub(in crate::ui) fn confirming(&self) -> bool {
         self.confirming_quit || self.confirming_abandon
     }
     fn confirmation_key(&self) -> &'static str {
@@ -472,7 +472,7 @@ impl PausedDialog {
         actions.push(UiAction::PauseCommand(PauseCommand::AbandonSector));
         actions
     }
-    pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
+    pub fn input(&mut self, event: UiInput, clicked: &mut bool) -> Vec<UiAction> {
         match event {
             UiInput::KeyEnter if self.confirming_abandon => return self.accept_abandon(),
             UiInput::KeyEnter if self.confirming_quit => return self.run_exit_save(true),
@@ -491,6 +491,7 @@ impl PausedDialog {
                 let pressed = self.pressed.take();
                 if let Some(button) = self.hit() {
                     if pressed == Some(button.id) {
+                        *clicked = true;
                         match button.id {
                             0 => return self.hide(),
                             1 => return vec![UiAction::Settings],

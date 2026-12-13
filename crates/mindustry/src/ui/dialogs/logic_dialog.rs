@@ -114,7 +114,7 @@ enum Hit {
     ConfirmName,
     Globals,
     Instruction(&'static str),
-    Search,
+    Text,
 }
 
 enum ClipboardState {
@@ -160,6 +160,7 @@ pub struct LogicDialog {
     scale: f32,
     pointer: [f32; 2],
     pressed: Option<Hit>,
+    closing_ticks: f32,
 }
 impl Default for LogicDialog {
     fn default() -> Self {
@@ -198,6 +199,7 @@ impl Default for LogicDialog {
             scale: 1.0,
             pointer: [0.0; 2],
             pressed: None,
+            closing_ticks: 0.0,
         }
     }
 }
@@ -244,6 +246,9 @@ impl LogicDialog {
     }
     pub fn prepare(&mut self, metrics: &impl TextMetrics) {
         self.canvas.prepare(metrics);
+        self.prepare_dialog_editor(metrics);
+    }
+    fn prepare_dialog_editor(&mut self, metrics: &impl TextMetrics) {
         let search_bounds = self.search_bounds();
         let name_bounds = self.menu_button(0, 2);
         let editor = match self.page {
@@ -259,6 +264,7 @@ impl LogicDialog {
                 self.name_editor.get_or_insert_with(|| {
                     let mut editor = TextField::new(&self.tag, metrics);
                     editor.max_length = LogicBlock::MAX_NAME_LENGTH;
+                    editor.set_cursor_position(editor.text_utf16().len());
                     editor.set_focused(true);
                     editor
                 }),
@@ -326,6 +332,7 @@ impl LogicDialog {
         self.variable_counter = -1.0;
         self.covered_variables_scroll = None;
         self.pressed = None;
+        self.closing_ticks = 0.0;
         self.shown = true;
         result
     }
@@ -472,6 +479,8 @@ impl LogicDialog {
         self.shown = false;
     }
     pub fn show_add_dialog(&mut self, position: usize) {
+        self.pressed = None;
+        self.canvas.cancel_press();
         self.search_editor = None;
         self.page = Page::Add {
             position,
@@ -506,8 +515,20 @@ impl LogicDialog {
                 && matches!(self.page, Page::Variables { globals: true, .. })
     }
     pub fn update(&mut self, delta_ticks: f32) {
+        self.closing_ticks = (self.closing_ticks - delta_ticks).max(0.0);
         self.canvas.update(delta_ticks);
         self.content_picker.update(delta_ticks);
+    }
+    pub fn set_pointer(&mut self, pointer: [f32; 2]) {
+        self.pointer = pointer;
+        self.canvas.set_pointer(pointer);
+    }
+
+    // Arc Dialog.ignoreTouchDown spans Mindustry UI's 0.1 second hide action.
+    pub fn dialog_closing(&mut self) {
+        self.closing_ticks = 0.1 * 60.0;
+        self.pressed = None;
+        self.canvas.cancel_press();
     }
     pub fn set_global_entries(&mut self, entries: Vec<GlobalEntry>) {
         self.global_source = None;
@@ -761,10 +782,11 @@ impl LogicDialog {
                 }
             }
             Page::Clear if has(self.menu_button(1, 2)) => return Some(Hit::ConfirmClear),
+            Page::Rename if has(self.menu_button(0, 2)) => return Some(Hit::Text),
             Page::Rename if has(self.menu_button(1, 2)) => return Some(Hit::ConfirmName),
             Page::Add { .. } => {
                 if has(self.search_bounds()) {
-                    return Some(Hit::Search);
+                    return Some(Hit::Text);
                 }
                 let pane = self.pane();
                 if has(pane) && self.pointer[1] < self.search_bounds().y {
@@ -856,6 +878,7 @@ impl LogicDialog {
                     Ok(name) => name,
                     Err(error) => return Some(LogicDialogAction::TextError(error.to_string())),
                 };
+                if name.is_empty() { return None; }
                 self.page = Page::Canvas;
                 return Some(LogicDialogAction::SetTag(name));
             }
@@ -867,7 +890,7 @@ impl LogicDialog {
                     .add_at(position, statement_editor::create(opcode));
                 self.page = Page::Canvas;
             }
-            Hit::Search => {}
+            Hit::Text => {}
         }
         None
     }
@@ -877,8 +900,52 @@ impl LogicDialog {
         bundle: &Bundle,
         metrics: &impl TextMetrics,
     ) -> Option<LogicDialogAction> {
+        if let UiInput::PointerMoved { x, y } = &event {
+            self.set_pointer([*x, *y]);
+        }
+        if self.closing_ticks > 0.0
+            && matches!(event, UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown)
+        {
+            return None;
+        }
+        let was_canvas = matches!(self.page, Page::Canvas);
+        let action = self.input_page(event, bundle, metrics);
+        let is_canvas = matches!(self.page, Page::Canvas);
+        if was_canvas != is_canvas {
+            if is_canvas {
+                self.dialog_closing();
+            }
+            self.canvas.set_keyboard_active(is_canvas, metrics);
+        }
+        // Desktop queries the keyboard recipient immediately after dispatch.
+        if matches!(self.page, Page::Add { .. }) && self.search_editor.is_none()
+            || matches!(self.page, Page::Rename) && self.name_editor.is_none()
+        {
+            self.prepare_dialog_editor(metrics);
+        }
+        action
+    }
+
+    fn page_editor(&mut self) -> Option<&mut TextField> {
+        match self.page {
+            Page::Add { .. } => self.search_editor.as_mut(),
+            Page::Rename => self.name_editor.as_mut(),
+            _ => None,
+        }
+    }
+
+    fn input_page(
+        &mut self,
+        event: UiInput,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
+    ) -> Option<LogicDialogAction> {
         if self.content_picker.shown {
             let statement = self.content_statement.unwrap();
+            if matches!(event, UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown) {
+                let [x, y] = self.pointer;
+                self.content_picker.input(UiInput::PointerMoved { x, y });
+            }
             if let Some(symbol) = self.content_picker.input(event) {
                 let opcode = self.canvas.statements.iter().find(|entry| entry.id == statement).unwrap().statement.opcode.as_str();
                 let field = match opcode { "sensor" => 2, "setprop" => 0, _ => unreachable!() };
@@ -896,17 +963,35 @@ impl LogicDialog {
                 let count = if color.a >= 1.0 { 6 } else { 8 };
                 self.canvas.choose(statement, 4, &format!("%{}", &hex[..count]));
             }
-            if !self.effect_color.shown { self.effect_color_statement = None; }
+            if !self.effect_color.shown {
+                self.effect_color_statement = None;
+                self.dialog_closing();
+            }
             return (!commands.is_empty()).then_some(LogicDialogAction::TextField(commands));
         }
-        self.prepare(metrics);
-        if let UiInput::PointerMoved { x, y } = &event {
-            self.pointer = [*x, *y];
+        // The scene table remains in front of the canvas until fadeOut removes it.
+        if matches!(self.page, Page::Canvas)
+            && matches!(event, UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown)
+            && (self.content_picker.covers(self.pointer) || self.canvas.closing_over_pointer())
+        {
+            return None;
         }
+        self.prepare(metrics);
         if matches!(self.page, Page::Canvas) && self.canvas.has_popup() {
             self.canvas.input(event, metrics);
             return None;
         }
+        let composing = match self.page {
+            Page::Canvas => self.canvas.composing(),
+            _ => self.page_editor().is_some_and(|field| field.composition.is_some()),
+        };
+        let event = match event {
+            UiInput::KeyEscape if composing => UiInput::TextField(TextFieldInput::ImeCancel),
+            UiInput::KeyEnter | UiInput::KeyShiftEnter
+            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. })
+                if composing => return None,
+            event => event,
+        };
         if matches!(self.page, Page::Canvas)
             && matches!(
                 &event,
@@ -924,21 +1009,38 @@ impl LogicDialog {
                 self.show_add_dialog(self.canvas.statements.len());
                 return None;
             }
-            UiInput::KeyEscape => return self.back_action(),
+            UiInput::KeyEscape => {
+                self.pressed = None;
+                self.canvas.cancel_press();
+                return self.back_action();
+            }
+            UiInput::TextField(TextFieldInput::NativeFocusLost) => {
+                self.pressed = None;
+                if let Some(editor) = self.page_editor() {
+                    editor.input(&UiInput::PointerUp, metrics);
+                }
+            }
             UiInput::PointerDown => {
                 self.pressed = self.hit(bundle);
-                if self.pressed.is_some() && self.pressed != Some(Hit::Search) {
+                if self.pressed != Some(Hit::Text) && let Some(editor) = self.page_editor() {
+                    editor.text_input(&TextFieldInput::NativeFocusLost, metrics);
+                    editor.set_focused(false);
+                }
+                if self.pressed.is_some() && self.pressed != Some(Hit::Text) {
+                    if matches!(self.page, Page::Canvas) {
+                        self.canvas.cancel_press();
+                        self.canvas.blur(metrics);
+                    }
                     return None;
                 }
             }
             UiInput::PointerUp => {
-                let pressed = self.pressed.take();
-                if pressed.is_some() && pressed != Some(Hit::Search) && pressed == self.hit(bundle)
-                {
-                    return self.activate(pressed.unwrap());
-                }
-                if pressed.is_some() && pressed != Some(Hit::Search) {
-                    return None;
+                if let Some(pressed) = self.pressed.take() && pressed != Hit::Text {
+                    return if Some(pressed) == self.hit(bundle) {
+                        self.activate(pressed)
+                    } else {
+                        None
+                    };
                 }
             }
             UiInput::KeyEnter
@@ -947,7 +1049,8 @@ impl LogicDialog {
                 ..
             }) => {
                 if let Page::Add { .. } = &self.page {
-                    if !self.search_editor.as_ref().unwrap().text_utf16().is_empty() {
+                    let search = self.search_editor.as_ref().unwrap();
+                    if search.focused() && !search.text_utf16().is_empty() {
                         if let Some((opcode, _)) = self.catalog(bundle).0.first() {
                             return self.activate(Hit::Instruction(opcode));
                         }
@@ -1002,12 +1105,11 @@ impl LogicDialog {
                 }
             }
         } else {
-            let editor = match self.page {
-                Page::Add { .. } => self.search_editor.as_mut(),
-                Page::Rename => self.name_editor.as_mut(),
-                _ => None,
-            };
-            if let Some(editor) = editor {
+            let [x, y] = self.pointer;
+            if let Some(editor) = self.page_editor() {
+                if matches!(event, UiInput::PointerDown) {
+                    editor.input(&UiInput::PointerMoved { x, y }, metrics);
+                }
                 let response = editor.input(&event, metrics);
                 if response.changed {
                     if let Page::Add { scroll, .. } = &mut self.page {
@@ -1018,10 +1120,7 @@ impl LogicDialog {
                     .commands
                     .into_iter()
                     .filter_map(|command| match command {
-                        TextFieldCommand::Typed(_) => None,
-                        TextFieldCommand::TraverseFocus { .. } => {
-                            Some(TextFieldCommand::OnscreenKeyboard(false))
-                        }
+                        TextFieldCommand::Typed(_) | TextFieldCommand::TraverseFocus { .. } => None,
                         command => Some(command),
                     })
                     .collect();
@@ -1052,7 +1151,7 @@ impl LogicDialog {
                 1.0,
             );
         if matches!(self.page, Page::Canvas) {
-            if !self.canvas.has_popup() {
+            if !self.canvas.selection_visible() {
                 self.canvas.draw(list, bundle, styles, metrics);
             }
             for (index, (label, disabled)) in [
@@ -1080,7 +1179,7 @@ impl LogicDialog {
                     disabled,
                 );
             }
-            if self.canvas.has_popup() {
+            if self.canvas.selection_visible() {
                 self.canvas.draw(list, bundle, styles, metrics);
             }
             if self.effect_color.shown {

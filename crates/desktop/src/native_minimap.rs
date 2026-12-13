@@ -12,7 +12,7 @@ use mindustry::{
         objective_marker_renderer::{MarkerChannel, MarkerDrawContext}},
     input::{Binding, Key},
     ui::{UiInput, minimap::{Minimap, MinimapAction},
-        fragments::minimap_fragment::MinimapAction as FullAction},
+        fragments::minimap_fragment::{MinimapAction as FullAction, MinimapView}},
 };
 use std::{cell::RefCell, collections::BTreeMap, error::Error, io, rc::Rc, time::Instant};
 
@@ -20,6 +20,8 @@ struct TouchPoint { current: [f32;2], initial: [f32;2], tap: bool, slot:u8 }
 #[derive(Default)]
 pub(super) struct NativeMinimapState {
     indicators: Rc<RefCell<AttackIndicators>>,
+    mouse_sample: [f32; 2],
+    mouse_height: f32,
     touches: BTreeMap<u64,TouchPoint>,
     pinch_distance: Option<f32>,
     mini_touch: Option<u64>,
@@ -56,6 +58,43 @@ impl Application {
         let (screen,_,_,_)=self.minimap_screen();
         [screen[0]-self.ui.menu.platform.margin_right,screen[1]-self.ui.menu.platform.margin_top]
     }
+    fn full_map_view(&self, screen: [f32; 2], scale: f32, world: [i32; 2],
+        margins: [f32; 2]) -> MinimapView {
+        if self.input_controller.is_mobile() {
+            return self.ui.minimapfrag.view(screen, scale, world, margins);
+        }
+        let texture = self.native.as_ref().unwrap().renderer.minimap_texture();
+        let ratio = match texture {
+            Some(texture) => texture.height / texture.width,
+            None => 1.0, // MinimapFragment.getRectBounds before the texture exists.
+        };
+        self.ui.minimapfrag.desktop_view(screen, scale, world, ratio,
+            self.ui.settings.settings.get_int("uiEdgePadding"))
+    }
+    fn sync_full_map_mouse(&mut self, height: f32, motion_pending: bool) {
+        // winit button events have no position. A stationary cursor retains
+        // its top-left pixel across resize, including the drag's last sample.
+        let state = &mut self.native_minimap;
+        let map = &mut self.ui.minimapfrag;
+        if height != state.mouse_height {
+            map.resize_pointer(height - state.mouse_height);
+            state.mouse_height = height;
+        }
+        // The pending motion must reach the gesture with the previous point
+        // intact. Other actors may have received motion since our last event.
+        if !motion_pending && self.input.pointer != state.mouse_sample {
+            map.pointer_position(self.input.pointer);
+        }
+        state.mouse_sample = self.input.pointer;
+    }
+    fn cancel_released_map_press(&mut self) {
+        // A release handled by a higher actor or focus loss has no map event.
+        if self.native_minimap.touches.is_empty()
+            && self.ui.minimapfrag.pressed_button().is_some_and(|key| !self.input.pressed(key))
+        {
+            self.ui.minimapfrag.cancel_pointer();
+        }
+    }
     fn mini_visible(&self)->bool {
         self.logic.state.is_game() && self.ui.hud.shown() && self.ui.settings.settings.get_bool("minimap")
     }
@@ -78,11 +117,14 @@ impl Application {
         b.contains(self.input.pointer[0],self.input.pointer[1])
     }
     fn toggle_native_minimap(&mut self) {
-        let (screen,scale,world,_)=self.minimap_screen();
+        let (screen,scale,world,margins)=self.minimap_screen();
         let player=self.logic.players.player(self.local_player_id);
         let center=if player.dead(&self.logic.world,&self.logic.units) {[self.camera.x,self.camera.y]} else {[player.x,player.y]};
         let available=self.native.as_ref().unwrap().renderer.minimap_texture().is_some();
-        self.ui.minimapfrag.toggle(available,screen,scale,world,center);
+        let view = self.full_map_view(screen, scale, world, margins);
+        self.ui.minimapfrag.toggle_view(available, &view, center);
+        self.native_minimap.mouse_sample = self.input.pointer;
+        self.native_minimap.mouse_height = screen[1];
         self.ui.minimapfrag.pointer_position(self.input.pointer);
     }
     fn minimap_pan_camera(&mut self,position:Vec2) {
@@ -100,10 +142,17 @@ impl Application {
         if self.ui.minimapfrag.shown() && self.input.tap(&self.bindings,Binding::Menu) {
             self.ui.minimapfrag.hide();
         }
+        if self.ui.minimapfrag.shown() && self.input_controller.as_desktop().is_some()
+            && self.native_minimap.touches.is_empty() {
+            let height = self.native.as_ref().unwrap().surface.inner_size().height as f32;
+            self.sync_full_map_mouse(height, false);
+            self.cancel_released_map_press();
+        }
         if self.ui.minimapfrag.shown() && !self.ui.has_dialog() && !field && !self.ui.chat.shown
             && self.input.tap(&self.bindings,Binding::Ping) {
             let(screen,scale,world,margins)=self.minimap_screen();
-            let p=self.ui.minimapfrag.convert(self.input.pointer,screen,scale,world,margins);
+            let view = self.full_map_view(screen, scale, world, margins);
+            let p = view.convert(self.ui.minimapfrag.pointer());
             if self.input.pressed(Key::ControlLeft)||self.input.pressed(Key::ControlRight) {
                 self.ui.menus.minimap_ping_text([p.x,p.y],self.ui.bundle.resolve("@ping.text").to_owned());
             } else {self.submit_location_ping_optional(p.x,p.y,None)?;}
@@ -119,20 +168,19 @@ impl Application {
                 // Raw Escape must not also reach the pause dialog.
                 UiInput::KeyEscape => return Ok(!self.ui.chat.shown && !self.native_text_focus()),
                 UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown
-                | UiInput::PointerUp | UiInput::PointerRightUp | UiInput::PointerMiddleUp => {
-                    // Unlike Scene's touch events, these button events carry no coordinates.
-                    self.ui.minimapfrag.pointer_position(self.input.pointer);
-                }
-                UiInput::PointerMoved { .. } => {
-                    // A release captured by another actor leaves only hover, not a drag.
-                    if self.ui.minimapfrag.pressed_button().is_some_and(|key| !self.input.pressed(key)) {
-                        self.ui.minimapfrag.cancel_pointer();
-                    }
-                }
-                UiInput::Scroll { .. } => {}
+                | UiInput::PointerUp | UiInput::PointerRightUp | UiInput::PointerMiddleUp
+                | UiInput::PointerMoved { .. } | UiInput::Scroll { .. } => {}
                 _ => return Ok(false),
             }
-            if let Some(FullAction::PanCamera(p)) = self.ui.minimapfrag.input(event,screen,scale,world,margins) {
+            let moved = matches!(event, UiInput::PointerMoved { .. });
+            if self.input_controller.as_desktop().is_some() {
+                self.sync_full_map_mouse(screen[1], moved);
+            } else if !moved {
+                self.ui.minimapfrag.pointer_position(self.input.pointer);
+            }
+            if moved { self.cancel_released_map_press(); }
+            let view = self.full_map_view(screen, scale, world, margins);
+            if let Some(FullAction::PanCamera(p)) = self.ui.minimapfrag.input_view(event, &view) {
                 self.minimap_pan_camera(p);
             }
             return Ok(true);
@@ -238,13 +286,18 @@ impl Application {
     }
     pub(super) fn draw_native_minimap(&mut self)->Result<(),Box<dyn Error>> {
         if !self.logic.state.is_game() {return Ok(());}
-        let(screen,scale,world,_)=self.minimap_screen();
+        let(screen,scale,world,margins)=self.minimap_screen();
         let full=self.ui.minimapfrag.shown();
         if !full && !self.mini_visible() {return Ok(());}
         self.draw_list.reset();self.draw_list.z=Layer::MAX+1.0;
-        let bounds=if full {
-            self.draw_list.color=Color::BLACK;self.draw_list.rect(0.0,0.0,screen[0],screen[1]);self.draw_list.color=Color::WHITE;
-            self.ui.minimapfrag.bounds(screen,scale,world)
+        let full_view = full.then(|| self.full_map_view(screen, scale, world, margins));
+        let bounds=if let Some(view) = &full_view {
+            // Fill.crect covers the window, including margins and any area
+            // exposed by zooming out or dragging the texture off-screen.
+            self.draw_list.color = Color::BLACK;
+            self.draw_list.rect(0.0, 0.0, screen[0], screen[1]);
+            self.draw_list.color = Color::WHITE;
+            view.bounds
         } else {
             let b=Minimap::bounds(self.mini_screen(),scale);
             self.draw_list.nine_patch("pane",b.rect(),scale);
@@ -277,9 +330,9 @@ impl Application {
             self.native.as_mut().unwrap().renderer.submit_minimap(region,[bounds.x,bounds.y,bounds.width,bounds.height],frame,&mut self.draw_list);
             if !full {self.draw_list.pop_clip();}
         }
-        if full {
+        if let Some(view) = &full_view {
             let icon_size=self.native.as_ref().unwrap().renderer.glyph_min_size(mindustry::ui::fonts::icon_code("leftOpen").unwrap(),FontKind::Icon);
-            self.ui.minimapfrag.draw_controls(&mut self.draw_list,screen,scale,&self.ui.bundle,&self.ui.styles,icon_size);
+            self.ui.minimapfrag.draw_controls(&mut self.draw_list,view,scale,&self.ui.bundle,&self.ui.styles,icon_size);
         } else {
             let show_position=self.ui.settings.settings.get_bool("position");
             let show_mouse=self.ui.settings.settings.get_bool("mouseposition");

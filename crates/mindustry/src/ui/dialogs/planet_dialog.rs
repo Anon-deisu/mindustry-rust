@@ -364,19 +364,9 @@ impl PlanetDialog {
             return Err("@map.multiplayer");
         }
         self.mode = PlanetMode::Look;
-        self.state.planet = view
-            .logic
-            .state
-            .rules.borrow()
-            .sector
-            .map(|sector| sector.planet)
-            .unwrap_or_else(|| {
-                view.planets
-                    .all
-                    .iter()
-                    .find(|planet| planet.name == settings.get_string_or("lastplanet", "serpulo"))
-                    .map_or(Planets::SERPULO, |planet| planet.id())
-            });
+        if let Some(sector) = view.logic.state.rules.borrow().sector {
+            self.state.planet = sector.planet;
+        }
         if !self.selectable_planet(&view.planets.all[self.state.planet as usize], view) {
             self.state.planet = Planets::SERPULO;
         }

@@ -205,6 +205,7 @@ pub fn fields(statement: &LStatement) -> Vec<StatementField> {
             fields
         }
         "select" if f[1] == "always" => vec![(0, "result"), (1, "if"), (4, "a"), (5, "b")],
+        "select" => vec![(0, "result"), (2, "comp0"), (1, "op"), (3, "comp1"), (4, "a"), (5, "b")],
         "control" => {
             let mut fields = vec![(0, "type"), (1, "of")];
             fields.extend(

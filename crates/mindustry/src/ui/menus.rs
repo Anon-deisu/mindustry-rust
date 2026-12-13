@@ -214,6 +214,12 @@ impl Menus {
     pub fn shown(&self) -> bool {
         self.0.borrow().shown()
     }
+    pub(super) fn take_button_click(&self) -> bool {
+        std::mem::take(&mut self.0.borrow_mut().button_clicked)
+    }
+    pub(super) fn take_base_dialog_hides(&self) -> usize {
+        std::mem::take(&mut self.0.borrow_mut().base_dialog_hides)
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.0.borrow_mut().resize(width, height, scale);
     }
@@ -312,6 +318,8 @@ impl Menus {
 /// It owns widget state, not a Net, PlayerWorld, renderer or secondary event bus.
 struct MenusState {
     frame: DialogFrame,
+    button_clicked: bool,
+    base_dialog_hides: usize,
     footer_touch: Option<(u64, u64)>,
     dialogs: Vec<RemoteDialog>,
     next_identity: u64,
@@ -326,6 +334,8 @@ impl Default for MenusState {
     fn default() -> Self {
         Self {
             frame: DialogFrame::default(),
+            button_clicked: false,
+            base_dialog_hides: 0,
             footer_touch: None,
             dialogs: Vec::new(),
             next_identity: 0,
@@ -471,6 +481,9 @@ impl MenusState {
         let RemoteDialogKind::Builder { builder, .. } = dialog.kind else {
             unreachable!()
         };
+        // Menus.MenuDialog extends BaseDialog. Replacing it can hide and
+        // show the same menu ID between two scene updates.
+        self.base_dialog_hides += 1;
         self.menu_dialogs.remove(&builder.id);
         self.current_images.borrow_mut().remove(&builder.id);
         if !chosen && self.client {
@@ -583,7 +596,10 @@ impl MenusState {
                 }]
             }
             RemoteDialogKind::TextInput { target, .. } => target.result(None),
-            RemoteDialogKind::Confirm { .. } => Vec::new(),
+            RemoteDialogKind::Confirm { .. } => {
+                self.base_dialog_hides += 1;
+                Vec::new()
+            }
             RemoteDialogKind::Builder { .. } => unreachable!(),
         }
     }
@@ -618,6 +634,7 @@ impl MenusState {
                     Vec::new()
                 };
                 self.dialogs.pop();
+                self.base_dialog_hides += 1;
                 result
             }
         }
@@ -664,6 +681,7 @@ impl MenusState {
                     let pressed = self.frame.pressed.take();
                     let hit = self.frame.hits(dialog.buttons.iter().copied());
                     if let Some(button) = hit.filter(|button| Some(*button) == pressed) {
+                        self.button_clicked = true;
                         self.cancel_pointer();
                         return self.activate(button);
                     }
@@ -686,7 +704,7 @@ impl MenusState {
         }
         let dialog = self.dialogs.last_mut().unwrap();
         if let RemoteDialogKind::Builder { builder, tree } = &mut dialog.kind {
-            let result = tree.input_touch(id, point, phase);
+            let result = tree.input_touch(id, point, phase, &mut self.button_clicked);
             if tree.take_cancel_touch_focus() {
                 self.frame.pressed = None;
                 self.footer_touch = None;
@@ -732,6 +750,7 @@ impl MenusState {
                     .frame
                     .hits(self.dialogs.last().unwrap().buttons.iter().copied());
                 if let Some(id) = hit.filter(|id| Some(*id) == pressed) {
+                    self.button_clicked = true;
                     return self.activate(id);
                 }
             }
@@ -739,7 +758,7 @@ impl MenusState {
         }
         let dialog = self.dialogs.last_mut().unwrap();
         if let RemoteDialogKind::Builder { builder, tree } = &mut dialog.kind {
-            let result = tree.input(event);
+            let result = tree.input(event, &mut self.button_clicked);
             if tree.take_cancel_touch_focus() {
                 self.frame.pressed = None;
                 self.footer_touch = None;

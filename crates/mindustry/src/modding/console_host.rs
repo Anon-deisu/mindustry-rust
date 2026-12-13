@@ -359,10 +359,8 @@ impl HostObject {
             Self::Content(ContentValue::Item(_)) => super::console_resource_host::ITEM_FIELDS,
             Self::Content(ContentValue::Liquid(_)) => super::console_resource_host::LIQUID_FIELDS,
             Self::Content(ContentValue::Block(_)) => super::console_content_host::BLOCK_FIELDS,
-            Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet => &[
-                "id", "name", "localizedName", "description", "details", "alwaysUnlocked",
-                "techNode", "hidden", "sectors",
-            ],
+            Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet =>
+                super::console_content_host::PLANET_FIELDS,
             Self::Content(_) => &[
                 "id",
                 "name",
@@ -575,9 +573,8 @@ impl HostObject {
             Self::Content(ContentValue::Item(_)) => super::console_resource_host::ITEM_METHODS,
             Self::Content(ContentValue::Liquid(_)) => super::console_resource_host::LIQUID_METHODS,
             Self::Content(ContentValue::Block(_)) => super::console_content_host::BLOCK_METHODS,
-            Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet => &[
-                "getContentType", "unlocked", "unlockedNow", "locked", "isHidden", "getSector",
-            ],
+            Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet =>
+                super::console_content_host::PLANET_METHODS,
             Self::Content(_) => &[
                 "getContentType",
                 "unlocked",

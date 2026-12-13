@@ -281,7 +281,12 @@ impl Application {
                 let statement = self.ui.effects_statement.take().unwrap();
                 self.ui.logic_dialog.canvas.choose(statement, 0, &entry.borrow().name);
             }
-            if !self.ui.effects.shown { self.ui.effects_statement = None; }
+            if !self.ui.effects.shown {
+                self.ui.effects_statement = None;
+                if self.ui.logic_dialog.shown {
+                    self.ui.logic_dialog.dialog_closing();
+                }
+            }
             self.native.as_ref().unwrap().surface.set_cursor_icon(if self.ui.effects.hand_cursor() {
                 crate::client_surface::SurfaceCursor::Pointer
             } else { crate::client_surface::SurfaceCursor::Default });
@@ -1761,6 +1766,7 @@ impl Application {
                 &context,
                 &self.ui.bundle,
                 &self.ui.styles,
+                self.native.as_ref().unwrap().renderer.font_metrics(),
             );
             self.ui.placement.draw_building_hover(
                 &mut self.draw_list,self.input_controller.handler().block.as_ref(),&self.logic,
