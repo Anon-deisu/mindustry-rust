@@ -27,6 +27,23 @@ var scriptName = "base.js";
     let activeMod = null;
     const packages = Object.create(null);
     const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+    // Rhino exposes java.lang.Class for getClass()/getRealClass(). Keep the
+    // native descriptor identity, but provide the scalar Class methods that
+    // scripts commonly use when inspecting host receivers.
+    function classDescriptor(name, adaptable) {
+        const separator = name.lastIndexOf(".");
+        const simple = separator < 0 ? name : name.slice(separator + 1);
+        const descriptor = {
+            name, adaptable,
+            getName: () => name,
+            getSimpleName: () => simple,
+            getCanonicalName: () => name,
+            toString: () => "class " + name,
+            isAssignableFrom: other => other !== null && typeof other === "object" &&
+                typeof other.name === "string" && other.name === name
+        };
+        return Object.freeze(descriptor);
+    }
     global.__sweepNativeReceivers = function () {
         for (const [key, weak] of nativeCache) if (weak.deref() === undefined) nativeCache.delete(key);
     };
@@ -98,7 +115,7 @@ var scriptName = "base.js";
             const existing = previous.deref();
             if (existing !== undefined) return existing;
         }
-        if (!nativeClasses.has(className)) nativeClasses.set(className, Object.freeze({name: className, adaptable: false}));
+        if (!nativeClasses.has(className)) nativeClasses.set(className, classDescriptor(className, false));
         const descriptor = nativeClasses.get(className);
         const constructible = methods.includes("<init>");
         const target = constructible ? function (...args) {
@@ -118,6 +135,7 @@ var scriptName = "base.js";
         Object.defineProperty(target, "__hostClass", {value: descriptor});
         Object.defineProperty(target, Symbol.toStringTag, {value: className});
         Object.defineProperty(target, "toString", {value: () => global.__hostCall(native, "toString"), configurable: true});
+        Object.defineProperty(target, "getClass", {value: () => descriptor, configurable: true});
         for (const field of fields) Object.defineProperty(target, field, {
             enumerable: true, configurable: true,
             get: () => global.__hostGet(native, field),
@@ -458,7 +476,7 @@ var scriptName = "base.js";
     function installClass(name, ctor, adaptable) {
         if (classes.has(name)) throw new Error("Host class already registered: " + name);
         if (typeof ctor !== "function") throw new TypeError("Host constructor must be callable");
-        const descriptor = Object.freeze({name: name, adaptable: adaptable});
+        const descriptor = classDescriptor(name, adaptable);
         const wrapped = function (...args) {
             const result = Reflect.construct(ctor, args);
             objectClasses.set(result, descriptor);
@@ -466,6 +484,9 @@ var scriptName = "base.js";
         };
         wrapped.prototype = ctor.prototype;
         Object.setPrototypeOf(wrapped, ctor);
+        if (!own(ctor.prototype, "getClass")) Object.defineProperty(ctor.prototype, "getClass", {
+            value: () => descriptor, configurable: true
+        });
         Object.defineProperty(wrapped, "__hostClass", {value: descriptor});
         classes.set(name, wrapped);
         const segments = name.split(".");
@@ -638,8 +659,11 @@ var scriptName = "base.js";
         }
         return instance;
     };
-    global.getRealClass = value => value === null || (typeof value !== "object" && typeof value !== "function")
-        ? null : objectClasses.get(value);
+    global.getRealClass = value => {
+        if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
+        const descriptor = objectClasses.get(value);
+        return descriptor === undefined && own(value, "__hostClass") ? value.__hostClass : descriptor;
+    };
     global.log = (source, value) => { logs.push({level: "info", source: String(source), message: String(value)}); };
     global.print = value => global.log(modName + "/" + scriptName, value);
     global.newFloats = capacity => new Float32Array(capacity);
@@ -651,8 +675,8 @@ var scriptName = "base.js";
         }
     });
     const scriptMods = Object.freeze({scripts, getScripts: () => scripts, hasScripts: () => scripts != null});
-    objectClasses.set(scripts, Object.freeze({name: "mindustry.mod.Scripts", adaptable: false}));
-    objectClasses.set(scriptMods, Object.freeze({name: "mindustry.mod.Mods", adaptable: false}));
+    objectClasses.set(scripts, classDescriptor("mindustry.mod.Scripts", false));
+    objectClasses.set(scriptMods, classDescriptor("mindustry.mod.Mods", false));
     global.__scriptUtilities = scripts;
 
     // Arc single-method interfaces carry actual JS callbacks. Rust consumers use
