@@ -16,6 +16,8 @@ use std::io::{Read, Write};
 
 #[derive(Debug)]
 pub struct OverdriveProjector {
+    pub(crate) declared_regions: Vec<String>,
+    pub(super) top_region: Option<TextureRegion>,
     pub reload: f32,
     pub range: f32,
     pub speed_boost: f32,
@@ -37,7 +39,11 @@ impl OverdriveProjector {
         block.emit_light = true;
         block.light_radius = 50.0;
         block.env_enabled |= env::SPACE;
+        block.ambient_sound = "loopCircuit".into();
+        block.ambient_sound_volume = 0.13;
         Self {
+            declared_regions: Vec::new(),
+            top_region: None,
             reload: 60.0,
             range: 80.0,
             speed_boost: 1.5,

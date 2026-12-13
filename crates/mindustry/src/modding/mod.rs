@@ -1,6 +1,8 @@
 mod block_class_map;
+mod door_content;
 mod drill_content;
 mod block_content;
+mod barrier_content;
 mod block_content_fields;
 pub(crate) mod crafter_content;
 mod block_content_init;
@@ -10,12 +12,14 @@ mod ground_content;
 mod heat_content;
 mod prop_content;
 mod tree_content;
+mod wall_content;
 mod conveyor_content;
 mod incinerator_content;
 mod liquid_content;
 mod assembler_content;
 mod unit_cargo_content;
 mod logic_content;
+mod mend_content;
 mod overlay_content;
 mod pump_content;
 mod separator_content;
@@ -64,6 +68,7 @@ pub use mods::{LoadedMod, ModMeta, ModState, Mods, resolve_dependencies};
 
 pub mod console_host;
 mod console_content_host;
+mod console_resource_host;
 pub mod script_host;
 
 mod console_build_classes;

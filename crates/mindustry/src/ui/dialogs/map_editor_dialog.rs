@@ -10,7 +10,7 @@ use crate::{
         scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
     },
     ctype::ContentRef,
-    content::{Blocks, ContentRegistry},
+    content::Blocks,
     core::World,
     core::runtime_context::UnitFrameContext,
     editor::{EditorTool, MapEditor, editor_tool::line_tiles},
@@ -264,17 +264,14 @@ impl MapEditorDialog {
     pub fn begin_edit_map(
         &mut self,
         world: &mut World,
-        registry: &ContentRegistry,
-        map: &Map,
+        source: crate::io::map_io::EditorMap,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         let stone = world.block_ref(Blocks::STONE);
         self.editor
-            .begin_edit_map(world, registry, map, stone, combat, access, frame)?;
-        self.show();
-        Ok(())
+            .begin_edit_map(world, source, stone, combat, access, frame)
     }
     pub fn center(&mut self) {
         self.offset = [0.0; 2];
@@ -283,8 +280,9 @@ impl MapEditorDialog {
         // ScrollPane.enter requests scroll. MapEditorDialog returns it to the
         // view on exit, including when a dialog or a layout change moves the pane.
         let [x, y] = self.pointer;
-        self.view_scroll_focus = !(x >= self.width - 302.0 * self.scale && x < self.width
-            && y >= 128.0 * self.scale && y < self.palette_top(world));
+        let pane = self.palette_bounds(world);
+        self.view_scroll_focus = !(x >= pane.x && x < self.width
+            && y >= pane.y && y < pane.y + pane.height);
     }
     pub fn sync_view_pointer(&mut self, pointer: [f32; 2], world: &World) {
         self.pointer = pointer;
@@ -317,12 +315,19 @@ impl MapEditorDialog {
         let block = &self.editor.draw_block;
         world.resolve_block(block).editor_configurable && world.environment.is_glyph_overlay(block)
     }
-    fn palette_top(&self, world: &World) -> f32 {
-        self.height - (if self.character_overlay(world) { 144.0 } else { 100.0 }) * self.scale
+    fn palette_bounds(&self, world: &World) -> Bounds {
+        let s = self.scale;
+        let top = self.height - (if self.character_overlay(world) { 144.0 } else { 100.0 }) * s;
+        Bounds::new(self.width - 302.0 * s, 128.0 * s, 300.0 * s, top - 128.0 * s)
     }
-    fn palette_scroll_limit(&self, count: usize, top: f32) -> f32 {
+    fn palette_scroll_limit(&self, count: usize, pane: Bounds) -> f32 {
         let height = count.div_ceil(6) as f32 * 50.0 * self.scale;
-        (height - (top - 128.0 * self.scale)).max(0.0)
+        (height - pane.height).max(0.0)
+    }
+    fn control_contains(&self, hit: &Hit, bounds: Bounds, world: &World) -> bool {
+        let [x, y] = self.pointer;
+        bounds.contains(x, y)
+            && (!matches!(hit, Hit::Block(_)) || self.palette_bounds(world).contains(x, y))
     }
     fn prepare_character_field(
         &mut self, world: &World, metrics: &impl TextMetrics, styles: &Styles,
@@ -784,17 +789,19 @@ impl MapEditorDialog {
             ),
             self.search.clone(),
         ));
-        let top = self.palette_top(world);
+        let pane = self.palette_bounds(world);
+        let top = pane.y + pane.height;
         let blocks = self.blocks(world);
-        let scroll = self.block_scroll.min(self.palette_scroll_limit(blocks.len(), top));
+        let scroll = self.block_scroll.min(self.palette_scroll_limit(blocks.len(), pane));
         for (index, block) in blocks.into_iter().enumerate() {
             let bounds = Bounds::new(
-                self.width - 302.0 * s + (index % 6) as f32 * 50.0 * s,
+                pane.x + (index % 6) as f32 * 50.0 * s,
                 top - (index / 6 + 1) as f32 * 50.0 * s + scroll,
                 50.0 * s,
                 50.0 * s,
             );
-            if bounds.y >= 128.0 * s && bounds.y + bounds.height <= top {
+            // Arc culls whole cells outside the viewport and clips partial rows.
+            if pane.height > 0.0 && bounds.y < top && bounds.y + bounds.height > pane.y {
                 out.push((Hit::Block(block), bounds, String::new()));
             }
         }
@@ -822,7 +829,7 @@ impl MapEditorDialog {
         }
         self.controls(world)
             .into_iter()
-            .find(|(_, bounds, _)| bounds.contains(self.pointer[0], self.pointer[1]))
+            .find(|(hit, bounds, _)| self.control_contains(hit, *bounds, world))
             .map(|(hit, _, _)| hit)
     }
     fn exit_button(&self, index: usize) -> Bounds {
@@ -965,7 +972,7 @@ impl MapEditorDialog {
             }
             UiInput::Scroll { amount } => {
                 if !self.menu_shown && !self.view_scroll_focus {
-                    let limit = self.palette_scroll_limit(self.blocks(world).len(), self.palette_top(world));
+                    let limit = self.palette_scroll_limit(self.blocks(world).len(), self.palette_bounds(world));
                     self.block_scroll = (self.block_scroll.min(limit) + amount * 40.0 * self.scale)
                         .clamp(0.0, limit);
                 }
@@ -1402,6 +1409,7 @@ impl MapEditorDialog {
                     1.0,
                 );
         }
+        let pane = self.palette_bounds(world);
         for (hit, bounds, label) in self.controls(world) {
             if hit == Hit::Brush {
                 let s = self.scale;
@@ -1449,15 +1457,26 @@ impl MapEditorDialog {
                 Hit::Buildings => self.editor.show_buildings,
                 _ => false,
             };
-            button(
-                list,
-                styles,
-                bounds,
-                self.scale,
-                self.pressed.as_ref() == Some(&hit),
-                checked,
-                bounds.contains(self.pointer[0], self.pointer[1]),
-            );
+            let over = self.control_contains(&hit, bounds, world);
+            let partial_row = bounds.y < pane.y || bounds.y + bounds.height > pane.y + pane.height;
+            if matches!(&hit, Hit::Block(_)) {
+                if partial_row {
+                    list.push_clip(pane.rect());
+                }
+                let state = if over && self.pressed.as_ref() == Some(&hit) {
+                    "down"
+                } else if checked {
+                    "checked"
+                } else if over {
+                    "over"
+                } else {
+                    "up"
+                };
+                styles.get("clearNoneTogglei").drawable(state).unwrap()
+                    .draw(list, bounds, self.scale, 1.0);
+            } else {
+                button(list, styles, bounds, self.scale, self.pressed.as_ref() == Some(&hit), checked, over);
+            }
             list.color = WHITE;
             match hit {
                 Hit::Block(block) => {
@@ -1481,6 +1500,9 @@ impl MapEditorDialog {
                             height,
                             0.0,
                         );
+                    }
+                    if partial_row {
+                        list.pop_clip();
                     }
                 }
                 Hit::Team(team) => {

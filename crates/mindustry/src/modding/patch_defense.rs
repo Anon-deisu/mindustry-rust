@@ -101,6 +101,7 @@ impl BlockPatch for RepairTower {
 impl BlockPatch for Door {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerToggle" => Field::I32(&mut self.timer_toggle),
             "openfx" => Field::EffectName(&mut self.openfx),
             "closefx" => Field::EffectName(&mut self.closefx),
             "doorSound" => Field::SoundName(&mut self.door_sound),
@@ -113,6 +114,7 @@ impl BlockPatch for AutoDoor {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
             "checkInterval" => Field::F32(&mut self.check_interval),
+            "timerToggle" => Field::I32(&mut self.timer_toggle),
             "openfx" => Field::EffectName(&mut self.openfx),
             "closefx" => Field::EffectName(&mut self.closefx),
             "doorSound" => Field::SoundName(&mut self.door_sound),
@@ -176,6 +178,7 @@ impl BlockPatch for ShieldWall {
 impl BlockPatch for MendProjector {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerUse" => Field::I32(&mut self.timer_use),
             "baseColor" => Field::Color(&mut self.base_color),
             "phaseColor" => Field::Color(&mut self.phase_color),
             "reload" => Field::F32(&mut self.reload),
@@ -184,6 +187,7 @@ impl BlockPatch for MendProjector {
             "phaseBoost" => Field::F32(&mut self.phase_boost),
             "phaseRangeBoost" => Field::F32(&mut self.phase_range_boost),
             "useTime" => Field::F32(&mut self.use_time),
+            "mendSound" => Field::SoundName(&mut self.mend_sound),
             "mendSoundVolume" => Field::F32(&mut self.mend_sound_volume),
             _ => return base.field(name),
         })
@@ -208,6 +212,7 @@ impl BlockPatch for OverdriveProjector {
 impl BlockPatch for ForceProjector {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerUse" => Field::I32(&mut self.timer_use),
             "phaseUseTime" => Field::F32(&mut self.phase_use_time),
             "phaseRadiusBoost" => Field::F32(&mut self.phase_radius_boost),
             "phaseShieldBoost" => Field::F32(&mut self.phase_shield_boost),
@@ -221,6 +226,9 @@ impl BlockPatch for ForceProjector {
             "coolantConsumption" => Field::F32(&mut self.coolant_consumption),
             "consumeCoolant" => Field::Bool(&mut self.consume_coolant),
             "crashDamageMultiplier" => Field::F32(&mut self.crash_damage_multiplier),
+            // ForceProjector.breakSound shadows Block.breakSound in Arc Json.getFields.
+            "breakSound" => Field::SoundName(&mut self.break_sound),
+            "hitSound" => Field::SoundName(&mut self.hit_sound),
             "hitSoundVolume" => Field::F32(&mut self.hit_sound_volume),
             "absorbEffect" => Field::EffectName(&mut self.absorb_effect),
             "shieldBreakEffect" => Field::EffectName(&mut self.shield_break_effect),

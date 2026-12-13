@@ -197,26 +197,21 @@ pub fn update_keyboard_selection(
                 .extend(ids);
         }
 
-        // Control groups intentionally store current network IDs in the source.
-        // A selected Unit, in contrast, is retained by its original UnitRef.
+        // Groups.unit keeps its own ID mapping when a payload changes a unit's ID.
         let group = desktop.handler.control_groups[index].as_mut().unwrap();
-        group.retain(|id| {
-            units
-                .units
-                .get(id)
-                .is_some_and(|unit| is_commandable_unit(unit) && unit.is_valid())
+        group.retain(|&id| {
+            units.unit_ref(id).is_some_and(|reference| {
+                let unit = units.group_unit(&reference);
+                is_commandable_unit(unit) && unit.is_valid()
+            })
         });
 
         if !group.is_empty() && !creating {
-            desktop.handler.command_units.borrow_mut().clear();
             desktop.handler.command_buildings.clear();
             {
                 let mut selected = desktop.handler.command_units.borrow_mut();
-                for id in group.iter() {
-                    if let Some(unit) = units.units.get(id) {
-                        selected.push(unit.unit_ref());
-                    }
-                }
+                selected.clear();
+                selected.extend(group.iter().filter_map(|&id| units.unit_ref(id)));
             }
             if desktop.last_ctrl_group == index
                 && now_millis.wrapping_sub(desktop.last_ctrl_group_select_millis) < 400
@@ -230,6 +225,8 @@ pub fn update_keyboard_selection(
                 }
                 desktop.panning = true;
                 *camera = Vec2::new(x / selected.len() as f32, y / selected.len() as f32);
+                // Detached updateMovement reads camera.position later in this update.
+                desktop.camera_target = *camera;
             }
             desktop.last_ctrl_group = index;
             desktop.last_ctrl_group_select_millis = now_millis;

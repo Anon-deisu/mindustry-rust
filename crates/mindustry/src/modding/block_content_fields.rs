@@ -28,6 +28,8 @@ pub(super) fn read_fields(
     }
     super::logic_content::begin_declaration(world, reference, assets.headless);
     super::drill_content::begin_declaration(world, reference);
+    let door = super::door_content::is_door(world, reference);
+    let wall = super::wall_content::begin_declaration(world, reference);
     let crafter = world.production.blocks.get(&reference.object_id())
         .filter(|definition| super::crafter_content::accepts(&definition.borrow()))
         .cloned();
@@ -42,6 +44,9 @@ pub(super) fn read_fields(
             continue;
         }
         let name = raw_name.replace(' ', "_");
+        if door && super::door_content::read_region(&name, value, assets.headless)? {
+            continue;
+        }
         if name == "sizedRegions"
             && super::floor_content::read_sized_regions(world, reference, value, assets.headless)?
         {
@@ -68,8 +73,20 @@ pub(super) fn read_fields(
             super::heat_content::read_conductor_drawer(world, reference, value, registry, &mut warnings)?;
             continue;
         }
+        if matches!(name.as_str(), "topRegion" | "drawer")
+            && super::mend_content::read_field(
+                world, reference, &name, value, registry, assets.headless, &mut warnings,
+            )?
+        {
+            continue;
+        }
         if name == "drawer" && super::pump_content::assign_drawer(
             world, reference, value, registry, &mut warnings,
+        )? {
+            continue;
+        }
+        if super::barrier_content::read_field(
+            world, reference, &name, value, registry, assets, &mut warnings,
         )? {
             continue;
         }
@@ -98,6 +115,20 @@ pub(super) fn read_fields(
             && super::tree_content::read_region(world, reference, &name, value, assets.headless)?
         {
             continue;
+        }
+        if matches!(name.as_str(), "topRegion" | "baseRegion" | "glowRegion" | "region"
+            | "customShadowRegion" | "teamRegion" | "teamRegions" | "variantRegions"
+            | "variantShadowRegions" | "uiIcon" | "fullIcon")
+            && read_overdrive_radar_region(world, reference, &name, value, assets.headless)?
+        {
+            continue;
+        }
+        if let Some(handle) = &wall {
+            if super::wall_content::read_field(
+                handle, world.blocks.resolve_mut(reference), &name, value, registry, assets, &mut warnings,
+            )? {
+                continue;
+            }
         }
         if matches!(name.as_str(), "laser" | "laserEnd")
             && super::power_sandbox_content::read_region(world, reference, value, assets.headless)?
@@ -235,7 +266,14 @@ pub(super) fn read_fields(
                 let known = known_field(world, reference, &name);
                 let block_name = world.resolve_block(reference).content.name.clone();
                 match super::patch_blocks::with_field(world, reference, &name, |field| {
-                    assign_declared(field, value, registry, assets, &mut warnings)
+                    match field {
+                        // The Color class parser runs for an explicit null as well.
+                        Field::OptionalColor(target) if name == "shieldColor" => {
+                            *target = Some(read_color(value, &mut warnings)?);
+                            Ok(())
+                        }
+                        field => assign_declared(field, value, registry, assets, &mut warnings),
+                    }
                 }) {
                     Ok(()) => {},
                     Err(error)
@@ -273,6 +311,39 @@ pub(super) fn read_fields(
     Ok(warnings)
 }
 
+// ContentParser reads these before Block.load and the generated @Load assignments.
+fn read_overdrive_radar_region(
+    world: &World, reference: &ContentRef, name: &str, value: &Jval, headless: bool,
+) -> Result<bool, String> {
+    use crate::world::blocks::defense::runtime::DefenseBlock;
+    let Some(handle) = world.defense.blocks.get(&reference.object_id()) else { return Ok(false) };
+    let mut definition = handle.borrow_mut();
+    let declared = match &mut *definition {
+        DefenseBlock::Overdrive(config) if !matches!(name, "baseRegion" | "glowRegion") => {
+            &mut config.declared_regions
+        }
+        DefenseBlock::Radar(config) if name != "topRegion" => &mut config.declared_regions,
+        _ => return Ok(false),
+    };
+    let values = match name {
+        "teamRegions" | "variantRegions" | "variantShadowRegions" => match value {
+            Jval::Array(values) => values.as_slice(),
+            Jval::Null => &[],
+            _ => return Err(format!("Expected a TextureRegion array for '{name}'")),
+        },
+        _ => std::slice::from_ref(value),
+    };
+    if !headless {
+        for value in values {
+            let sprite = string(value)?;
+            if sprite.strip_prefix("icon-").and_then(crate::ui::fonts::icon_code).is_none() {
+                declared.push(sprite);
+            }
+        }
+    }
+    Ok(true)
+}
+
 fn read_core_thruster(
     world: &World, reference: &ContentRef, value: &Jval, headless: bool,
 ) -> Result<bool, String> {
@@ -289,6 +360,16 @@ fn read_core_thruster(
         }
     }
     Ok(true)
+}
+
+fn read_color(value: &Jval, warnings: &mut Vec<String>) -> Result<crate::arc::graphics::Color, String> {
+    if let Jval::Number(number) = value {
+        let length = number.to_string().len();
+        if length != 6 && length != 8 {
+            warnings.push(format!("Colors should be strings, not numbers: '{number}'"));
+        }
+    }
+    super::patch_fields::color(value)
 }
 
 fn assign_declared(
@@ -371,13 +452,8 @@ fn assign_declared(
             Field::ContentFloatMap(target, kind).assign(value, registry)
         }
         Field::Color(color) => {
-            if let Jval::Number(number) = value {
-                let length = number.to_string().len();
-                if length != 6 && length != 8 {
-                    warnings.push(format!("Colors should be strings, not numbers: '{number}'"));
-                }
-            }
-            Field::Color(color).assign(value, registry)
+            *color = read_color(value, warnings)?;
+            Ok(())
         }
         field => assets.assign(field, value, registry, warnings),
     }
@@ -477,10 +553,26 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
     if BASE_FIELDS.contains(&name) {
         return true;
     }
+    if super::door_content::is_door(world, reference) {
+        return false;
+    }
+    if super::mend_content::is_projector(world, reference) {
+        return false;
+    }
     if world.defense.blocks.get(&reference.object_id()).is_some_and(|definition| {
-        matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))
+        use crate::world::blocks::defense::runtime::DefenseBlock;
+        matches!(&*definition.borrow(), DefenseBlock::Wall(_) | DefenseBlock::ShieldWall(_))
     }) {
-        // The typed defense reader handles all tower fields; only unknown names warn.
+        // patch_defense handles typed assignments. Only unknown names warn.
+        return false;
+    }
+    if world.defense.blocks.get(&reference.object_id()).is_some_and(|definition| {
+        use crate::world::blocks::defense::runtime::DefenseBlock;
+        matches!(&*definition.borrow(),
+            DefenseBlock::RepairTower(_) | DefenseBlock::Overdrive(_) | DefenseBlock::Radar(_)
+            | DefenseBlock::Force(_) | DefenseBlock::BaseShield(_))
+    }) {
+        // The typed defense reader reports conversion errors. Only unknown names warn.
         return false;
     }
     if world.blocks.class(reference) == crate::world::BlockClass::AirBlock {

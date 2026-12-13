@@ -220,6 +220,9 @@ impl MapAtlas<'_> {
                 if junction {
                     block.square_sprite = true;
                 }
+                if let Some(definition) = world.defense.blocks.get(&reference.object_id()) {
+                    definition.borrow_mut().load_draw_regions(block, renderer);
+                }
                 mindustry::world::blocks::production::ProductionRuntime::load_block(world, reference, renderer);
                 mindustry::world::blocks::distribution::runtime::LogisticsRuntime::load_power_drawer(
                     world, reference, renderer,

@@ -40,9 +40,11 @@ pub fn apply_campaign_rules(
     planet: &Planet,
 ) -> io::Result<()> {
     let is_game = state.is_game();
-    if let Some(team) = planet.campaign_rules.apply_before_controller_reset(
+    // resetController reads the updated team rules from this same RulesRef.
+    let reset_team = planet.campaign_rules.apply_before_controller_reset(
         planet.show_rts_ai_rule, &mut state.rules.borrow_mut(), is_game,
-    ) {
+    );
+    if let Some(team) = reset_team {
         reset_team_controllers(world, units, state, team)?;
     }
     planet.campaign_rules.apply_after_controller_reset(&mut state.rules.borrow_mut());

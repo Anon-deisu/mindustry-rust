@@ -451,13 +451,14 @@ impl EditorMapsDialog {
     }
     fn description_rows<'a>(&'a self, bundle: &'a Bundle) -> Vec<(&'a str, &'a str)> {
         let map = self.selected.as_ref().unwrap();
+        let unknown = bundle.resolve("@unknown");
         let author = if !map.custom && map.tags.get("author").is_none_or(String::is_empty) {
             "Anuke"
         } else {
-            map.author()
+            map.tag("author", unknown)
         };
         let mut rows = vec![
-            (bundle.resolve("@editor.mapname"), map.name()),
+            (bundle.resolve("@editor.mapname"), map.tag("name", unknown)),
             (bundle.resolve("@editor.author"), author),
         ];
         if map
@@ -465,7 +466,7 @@ impl EditorMapsDialog {
             .get("description")
             .is_some_and(|value| !value.is_empty())
         {
-            rows.push((bundle.resolve("@editor.description"), map.description()));
+            rows.push((bundle.resolve("@editor.description"), map.tag("description", unknown)));
         }
         rows
     }

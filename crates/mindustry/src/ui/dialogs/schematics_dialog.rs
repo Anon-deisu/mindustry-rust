@@ -14,6 +14,7 @@ use crate::{
     graphics::{
         Layer, Pal,
         draw::{DrawList, FontKind, align},
+        schematic_renderer::SchematicRenderer,
     },
     type_::{ItemStore, ItemSeq},
     ui::{
@@ -795,15 +796,20 @@ impl SchematicsDialog {
             .clamp(0.0, (height - self.pane().height).max(0.0));
         visible
     }
-    fn card(&self, position: usize) -> Bounds {
+    fn card(&self, position: usize, count: usize) -> Bounds {
         let s = self.ui.scale;
-        let cols = self.columns();
         let pane = self.pane();
+        // Table.top() centers the occupied columns, with pad(4) on every side.
+        let cols = self.columns().min(count);
+        let left = (pane.width - cols as f32 * 208.0 * s) / 2.0;
+        let x = left + ((position % cols) as f32 * 208.0 + 4.0) * s;
+        let y = ((position / cols) as f32 * 258.0 + 4.0) * s;
+        let height = (250.0 * s).round();
         Bounds::new(
-            (self.ui.width - cols as f32 * 208.0 * s) / 2.0 + (position % cols) as f32 * 208.0 * s,
-            pane.y + pane.height + self.library_scroll - (position / cols + 1) as f32 * 258.0 * s,
-            200.0 * s,
-            250.0 * s,
+            pane.x + x.round(),
+            pane.y + pane.height + self.library_scroll - y.round() - height,
+            (200.0 * s).round(),
+            height,
         )
     }
     fn capture_dialog_bounds(&self) -> Bounds {
@@ -938,12 +944,9 @@ impl SchematicsDialog {
                     );
                     x += width + 4.0 * s;
                 }
-                for (position, index) in self
-                    .library_rows(catalog.schematics, 0.0)
-                    .into_iter()
-                    .enumerate()
-                {
-                    let card = self.card(position);
+                let visible = self.library_rows(catalog.schematics, 0.0);
+                for (position, index) in visible.iter().copied().enumerate() {
+                    let card = self.card(position, visible.len());
                     let schematic = catalog.schematics[index].borrow();
                     for (button, (hit, icon, tooltip)) in [
                         (Hit::Info(index), "info", "@info.title"),
@@ -972,10 +975,10 @@ impl SchematicsDialog {
                     {
                         add(
                             Bounds::new(
-                                card.x + button as f32 * 50.0 * s,
-                                card.y + 200.0 * s,
-                                50.0 * s,
-                                50.0 * s,
+                                card.x + (button as f32 * 50.0 * s).round(),
+                                card.y + card.width,
+                                (50.0 * s).round(),
+                                (50.0 * s).round(),
                             ),
                             hit,
                             String::new(),
@@ -987,7 +990,7 @@ impl SchematicsDialog {
                         );
                     }
                     add(
-                        Bounds::new(card.x, card.y, card.width, 200.0 * s),
+                        Bounds::new(card.x, card.y, card.width, card.width),
                         Hit::Select(index),
                         String::new(),
                         None,
@@ -1518,40 +1521,39 @@ impl SchematicsDialog {
                     FontKind::Default,
                 );
                 let visible = self.library_rows(catalog.schematics, 0.0);
-                list.push_clip(self.pane().rect());
+                let pane = self.pane();
+                let [mx, my] = self.ui.pointer;
+                let title_height = (metrics.line_height(FontKind::Outline, s) + 2.0 * s).round();
+                list.push_clip(pane.rect());
                 for (position, index) in visible.iter().copied().enumerate() {
-                    let card = self.card(position);
-                    if card.y > self.pane().y + self.pane().height
-                        || card.y + card.height < self.pane().y
-                    {
+                    let card = self.card(position, visible.len());
+                    if card.y >= pane.y + pane.height || card.y + card.height <= pane.y {
                         continue;
                     }
                     list.color = WHITE;
                     list.nine_patch("pane", card.rect(), s);
                     let schematic = catalog.schematics[index].borrow();
-                    let image = Bounds::new(card.x, card.y, card.width, 200.0 * s);
+                    let image = Bounds::new(card.x, card.y, card.width, card.width);
                     SchematicImage::default().draw(
                         list,
                         &schematic,
                         image,
                         s,
-                        image.contains(self.ui.pointer[0], self.ui.pointer[1]),
+                        pane.contains(mx, my) && card.contains(mx, my),
                         render_preview,
                     );
+                    // The source passes Scl.scl(192) to Cell.maxWidth, which scales its argument.
+                    let title_width = (image.width - 8.0 * s).min(192.0 * s * s);
                     let title = Bounds::new(
-                        card.x + 4.0 * s,
-                        card.y + 172.0 * s,
-                        card.width - 8.0 * s,
-                        24.0 * s,
+                        image.x + ((image.width - title_width) / 2.0).round(),
+                        image.y + image.height - (4.0 * s).round() - title_height,
+                        title_width.round(),
+                        title_height,
                     );
-                    list.color = Color {
-                        a: 0.6,
-                        ..Color::BLACK
-                    };
-                    list.rect(title.x, title.y, title.width, title.height);
+                    styles.drawables["black3"].draw(list, title, s, 1.0);
                     list.color = WHITE;
                     list.text(
-                        ellipsis(label_text(&schematic.name(), bundle), title.width - 8.0 * s, metrics, s),
+                        ellipsis(label_text(&schematic.name(), bundle), title.width - 2.0 * s, metrics, s),
                         [title.x + title.width / 2.0, title.y + title.height / 2.0],
                         s,
                         0.0,
@@ -1793,9 +1795,12 @@ impl SchematicsDialog {
         let s = self.ui.scale;
         let pane = self.pane();
         let top = pane.y + pane.height + self.scroll;
-        let max_size = (800.0 * s).min(pane.width);
-        let preview_width = ((schematic.width + 2) as f32 * 32.0).min(max_size);
-        let preview_height = ((schematic.height + 2) as f32 * 32.0).min(max_size);
+        let max_size = 800.0 * s;
+        let max_width = max_size.min(pane.width);
+        let [pref_width, pref_height] = SchematicRenderer::size(schematic);
+        let preview_width = (pref_width as f32 * s).min(max_width);
+        // The info pane scrolls vertically. Only the width is constrained by the viewport.
+        let preview_height = (pref_height as f32 * s).min(max_size).round();
         list.push_clip(pane.rect());
         list.color = Color::LIGHT_GRAY;
         list.text(
@@ -1816,16 +1821,16 @@ impl SchematicsDialog {
         list.color = WHITE;
         list.text(
             bundle.resolve("@schematic.tags"),
-            [(self.ui.width - max_size) / 2.0, top - 65.0 * s],
+            [(self.ui.width - max_width) / 2.0, top - 65.0 * s],
             s,
             0.0,
             align::LEFT,
             FontKind::Default,
         );
         let image = Bounds::new(
-            (self.ui.width - preview_width) / 2.0,
-            top - 98.0 * s - preview_height,
-            preview_width,
+            pane.x + ((pane.width - preview_width) / 2.0).round(),
+            top - (98.0 * s).round() - preview_height,
+            preview_width.round(),
             preview_height,
         );
         SchematicImage::default().draw(list, schematic, image, s, false, render_preview);

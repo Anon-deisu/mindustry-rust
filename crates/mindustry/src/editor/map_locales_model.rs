@@ -26,23 +26,6 @@ pub struct MapLocalesModel {
 }
 
 impl MapLocalesModel {
-    pub fn read_json(text: &str) -> Result<MapLocales, String> {
-        let mut value = crate::io::json_reader::parse(&text.replace("io.anuke.", ""))
-            .map_err(|error| error.to_string())?;
-        if let Some(locales) = value.as_object_mut() {
-            for bundle in locales.values_mut() {
-                if let Some(properties) = bundle.as_object_mut() {
-                    for property in properties.values_mut() {
-                        if property.is_number() || property.is_boolean() {
-                            *property = serde_json::Value::String(property.to_string());
-                        }
-                    }
-                }
-            }
-        }
-        serde_json::from_value(value).map_err(|error| error.to_string())
-    }
-
     pub fn new(selected_locale: String) -> Self {
         Self {
             locales: MapLocales::default(),

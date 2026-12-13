@@ -1,9 +1,10 @@
 // Source: core/src/mindustry/type/weather/ParticleWeather.java (noise asset lifecycle)
 // Source: core/src/mindustry/graphics/EnvRenderers.java
+// Source: core/src/mindustry/ClientLauncher.java (schematic background)
 // Source: core/src/mindustry/graphics/Shaders.java (SurfaceShader)
 // Source: core/assets/shaders/caustics.frag
 // Source: core/assets/shaders/screenspace.vert
-//! Original standalone environment textures and screen-space caustics.
+//! Standalone Draw.wrap textures and screen-space caustics.
 use super::{Renderer, Texture};
 use glow::HasContext;
 use mindustry::{
@@ -13,6 +14,7 @@ use mindustry::{
         env_renderers::{EnvRenderContext, EnvRenderers},
     },
     type_::weather::{particle_weather::WeatherNoiseTexture, render::WeatherView},
+    ui::dialogs::schematic_preview::SCHEMATIC_BACKGROUND,
 };
 use std::{collections::{HashMap, hash_map::Entry}, error::Error, path::Path, rc::Rc};
 
@@ -43,15 +45,16 @@ impl EnvironmentGpu {
         files: &mindustry::core::FileTree,
     ) -> Result<Self, Box<dyn Error>> {
         let mut textures = HashMap::new();
-        for (path, repeat, mipmaps) in [
-            ("sprites/rays.png", false, false),
-            ("sprites/caustics.png", true, false),
-            ("sprites/distortAlpha.png", true, true),
+        for (path, repeat, min_filter) in [
+            ("sprites/rays.png", false, glow::LINEAR),
+            ("sprites/caustics.png", true, glow::LINEAR),
+            ("sprites/distortAlpha.png", true, glow::LINEAR_MIPMAP_LINEAR),
+            (SCHEMATIC_BACKGROUND, true, glow::NEAREST),
         ] {
             let image = image::open(assets.join(path))?.into_rgba8();
             let mut texture =
                 unsafe { super::upload(gl, image.width(), image.height(), image.as_raw())? };
-            texture.fixed_linear = Some(true);
+            texture.fixed_linear = Some(min_filter != glow::NEAREST);
             unsafe {
                 if repeat {
                     texture.allocation.set_wrap([true; 2]);
@@ -66,14 +69,13 @@ impl EnvironmentGpu {
                         glow::REPEAT as i32,
                     );
                 }
-                if mipmaps {
+                if min_filter == glow::LINEAR_MIPMAP_LINEAR {
                     gl.generate_mipmap(glow::TEXTURE_2D);
-                    gl.tex_parameter_i32(
-                        glow::TEXTURE_2D,
-                        glow::TEXTURE_MIN_FILTER,
-                        glow::LINEAR_MIPMAP_LINEAR as i32,
-                    );
                 }
+                if min_filter == glow::NEAREST {
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::NEAREST as i32);
+                }
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, min_filter as i32);
             }
             textures.insert(path.into(), EnvironmentTexture { texture, weather_ref: None });
         }

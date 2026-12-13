@@ -41,6 +41,7 @@ impl DefenseRuntime {
         let definition = self.blocks.get(&block.reference().object_id())?;
         let config = definition.borrow();
         match &*config {
+            DefenseBlock::Wall(_) | DefenseBlock::ShieldWall(_) => Some(Wall::icons(block, regions)),
             DefenseBlock::Thruster(config) => Some(vec![
                 regions.region(&block.name),
                 regions.region(&format!("{}-top", block.name)),
@@ -51,10 +52,7 @@ impl DefenseRuntime {
                 Self::build_turret_base_region(block, regions),
                 regions.region(&block.name),
             ]),
-            DefenseBlock::Radar(config) => Some(vec![
-                regions.region(&format!("{}-base", block.name)),
-                regions.region(&block.name),
-            ]),
+            DefenseBlock::Radar(config) => Some(config.icons()),
             DefenseBlock::TargetDummy(config) => {
                 let preview = format!("{}-preview", block.name);
                 Some(vec![regions.region(if regions.has_region(&preview) {
@@ -233,15 +231,9 @@ impl DefenseRuntime {
                 &regions.region(&format!("{}-top", block.name)),
                 draw,
             ),
-            (DefenseBlock::Radar(config), DefenseState::Radar(state)) => state.draw(
-                building,
-                config,
-                &regions.region(&format!("{}-base", block.name)),
-                &regions.region(&block.name),
-                &regions.region(&format!("{}-glow", block.name)),
-                world.time,
-                draw,
-            ),
+            (DefenseBlock::Radar(config), DefenseState::Radar(state)) => {
+                state.draw_loaded(building, config, world.time, draw);
+            }
             (DefenseBlock::Regen(config), DefenseState::Regen(state)) => {
                 let mut context = crate::world::draw::DrawContext {
                     world,
@@ -369,9 +361,7 @@ impl DefenseRuntime {
                     WallBuild::draw_cached_fields(
                         building,
                         config,
-                        block,
                         *bits,
-                        regions,
                         draw,
                         |building, draw| {
                             crate::graphics::BlockRenderer::draw_building_default(
@@ -388,9 +378,7 @@ impl DefenseRuntime {
                     WallBuild::draw_cached_fields(
                         building,
                         &config.wall,
-                        block,
                         *bits,
-                        regions,
                         draw,
                         |building, draw| {
                             crate::graphics::BlockRenderer::draw_building_default(
@@ -1201,7 +1189,7 @@ impl DefenseRuntime {
                     build.draw(
                         config,
                         block,
-                        &region(&format!("{}-glow", block.name)),
+                        config.glow_region.as_ref().unwrap(),
                         color,
                         world.time,
                         animate_shields,
@@ -1257,7 +1245,7 @@ impl DefenseRuntime {
                     build.draw(
                         config,
                         block,
-                        &region(&format!("{}-top", block.name)),
+                        config.top_region.as_ref().unwrap(),
                         world.time,
                         1.0,
                         true,
@@ -1288,7 +1276,7 @@ impl DefenseRuntime {
                     };
                     build.draw_overlay(
                         config,
-                        &region(&format!("{}-top", block.name)),
+                        config.top_region.as_ref().unwrap(),
                         color,
                         animate_shields,
                         draw,
@@ -1402,7 +1390,7 @@ impl DefenseRuntime {
                     block,
                     *hit,
                     *radius,
-                    &regions.region(&format!("{}-glow", block.name)),
+                    config.glow_region.as_ref().unwrap(),
                     team_color,
                     world.time,
                     animate_shields,
@@ -1453,7 +1441,7 @@ impl DefenseRuntime {
                     block,
                     *heat,
                     *phase_heat,
-                    &regions.region(&format!("{}-top", block.name)),
+                    config.top_region.as_ref().unwrap(),
                     world.time,
                     lod.alpha2,
                     lod.l2,
@@ -1482,7 +1470,7 @@ impl DefenseRuntime {
                     *radscl,
                     *hit,
                     *phase_heat,
-                    &regions.region(&format!("{}-top", block.name)),
+                    config.top_region.as_ref().unwrap(),
                     team_color,
                     animate_shields,
                     draw,
@@ -1554,15 +1542,9 @@ impl DefenseRuntime {
                     world, units, building, config, state, regions, display, ui_scale, &lod, draw,
                 );
             }
-            (DefenseBlock::Radar(config), DefenseState::Radar(state)) => state.draw(
-                building,
-                config,
-                &regions.region(&format!("{}-base", block.name)),
-                &regions.region(&block.name),
-                &regions.region(&format!("{}-glow", block.name)),
-                world.time,
-                draw,
-            ),
+            (DefenseBlock::Radar(config), DefenseState::Radar(state)) => {
+                state.draw_loaded(building, config, world.time, draw);
+            }
             (DefenseBlock::Regen(config), DefenseState::Regen(state)) => {
                 let mut context = crate::world::draw::DrawContext {
                     world,

@@ -17,16 +17,18 @@ use crate::{
     arc::{
         settings::Settings,
         util::{
+            TimerTask,
             command_handler::{Command, CommandHandler, ResponseType},
             strings::parse_int,
         },
     },
     core::Logic,
+    entities::application_tasks::ApplicationTask,
     game::Team,
     io::type_io,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     io,
     rc::Rc,
@@ -88,6 +90,19 @@ pub struct VoteSession {
     pub voted: HashMap<String, i32>,
     pub votes: i32,
     pub deadline: Instant,
+    timer: Option<VoteTimer>,
+}
+
+// The dedicated server drains this timer in the same queue as the next map.
+struct VoteTimer {
+    task: TimerTask<ApplicationTask>,
+    ready: Rc<Cell<bool>>,
+}
+
+impl Drop for VoteTimer {
+    fn drop(&mut self) {
+        self.task.cancel();
+    }
 }
 
 struct VoteCooldown {
@@ -138,8 +153,15 @@ impl ClientCommands {
         2 + i32::from(logic.players.iter_group().count() > 4)
     }
 
-    /// Call from the application/server poll, independently of game pause/time.
-    /// The original Timer checks again at expiry even if group size changed.
+    pub fn vote_timer_ready(&self) -> bool {
+        self.currently_kicking
+            .as_ref()
+            .and_then(|vote| vote.timer.as_ref())
+            .is_some_and(|timer| timer.ready.get())
+    }
+
+    /// The timer's queue position determines the player group at expiry.
+    /// Keep the deadline check for commands dispatched between queue drains.
     pub fn update(
         &mut self,
         admins: &mut Administration,
@@ -148,12 +170,9 @@ impl ClientCommands {
         mut local_message: impl FnMut(LocalCommandMessage),
     ) -> io::Result<()> {
         let local_message = &mut local_message;
-        if self
-            .currently_kicking
-            .as_ref()
-            .is_some_and(|vote| Instant::now() >= vote.deadline)
-            && !self.check_pass(admins, net, logic, local_message)?
-        {
+        let expired = self.vote_timer_ready()
+            || self.currently_kicking.as_ref().is_some_and(|vote| Instant::now() >= vote.deadline);
+        if expired && !self.check_pass(admins, net, logic, local_message)? {
             let vote = self.currently_kicking.as_ref().unwrap();
             let message = format!(
                 "[lightgray]Vote failed. Not enough votes to kick[orange] {}[lightgray].",
@@ -610,12 +629,23 @@ impl ClientCommands {
         } else {
             now + Duration::from_millis(delay_millis as u64)
         };
+        let timer = if logic.units.headless {
+            let timers = &logic.world.wall_timers;
+            let ready = Rc::new(Cell::new(false));
+            let posted = Rc::clone(&ready);
+            let task = timers.task(ApplicationTask::Runnable(Rc::new(move || posted.set(true))));
+            let task = timers.instance()?.schedule_task(task, self.vote_duration, 0.0, 0)?;
+            Some(VoteTimer { task, ready })
+        } else {
+            None
+        };
         let mut session = VoteSession {
             target: target_id,
             target_uuid: player_uuid(net, target_id).into(),
             voted: HashMap::new(),
             votes: 0,
             deadline,
+            timer,
         };
         let message = record_vote(&mut session, admins, net, logic, player, 1);
         self.broadcast(net, logic, &message, local_message)?;

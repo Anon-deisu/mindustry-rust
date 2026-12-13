@@ -300,6 +300,9 @@ pub struct ModContentError {
 /// `root` is the resolved directory, including persistent ZIP materialization.
 #[derive(Debug, Clone)]
 pub struct LoadedMod {
+    /// Only the startup instance can own entries in the current content map.
+    /// A replacement can reuse both its internal name and its file path.
+    pub(crate) from_startup: bool,
     pub file: PathBuf,
     pub root: PathBuf,
     pub name: String,
@@ -661,6 +664,7 @@ impl Mods {
             ModState::Disabled
         };
         self.mods.push(LoadedMod {
+            from_startup: false,
             file: destination,
             root,
             name: name.clone(),
@@ -786,6 +790,7 @@ impl Mods {
                     settings.put(format!("mod-{name}-failed"), SettingValue::Bool(enabled));
                 }
                 Ok(Some(LoadedMod {
+                    from_startup: true,
                     workshop_id: options
                         .workshop_files
                         .contains(&file)

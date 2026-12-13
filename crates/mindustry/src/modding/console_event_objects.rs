@@ -426,7 +426,9 @@ impl EventFieldObject {
             Self::ConnectPacket(_) => CONNECT_PACKET_FIELDS,
             Self::GamemodeClass => &["survival", "sandbox", "attack", "pvp", "editor"],
             Self::Gamemode(_) => &["hidden"],
-            Self::Sector(_) => &["id", "threat", "generateEnemyBase", "info", "tile"],
+            Self::Sector(_) => &[
+                "id", "threat", "generateEnemyBase", "info", "tile", "planet", "preset", "shieldTarget",
+            ],
             Self::AssetSeq(_) => &["size"],
             Self::Asset(value) => {
                 use crate::modding::data::Asset;

@@ -1234,7 +1234,7 @@ impl PaneVelocity {
 
 // ScrollPane does not implement pinch/zoom callbacks. Two fingers suspend pan;
 // releasing either restarts its tracker at the remaining finger, as in Arc.
-struct PaneGesture {
+pub(super) struct PaneGesture {
     pane: usize,
     points: [Option<[f32; 2]>; 2],
     center: [f32; 2],
@@ -1244,7 +1244,7 @@ struct PaneGesture {
     tracker: PaneVelocity,
 }
 impl PaneGesture {
-    fn new(pane: usize, point: [f32; 2], pointer: usize, time: Instant) -> Self {
+    pub(super) fn new(pane: usize, point: [f32; 2], pointer: usize, time: Instant) -> Self {
         let mut gesture = Self {
             pane, points: [None; 2], center: point, in_tap: pointer == 0,
             pinching: pointer == 1, cancelled: false, tracker: PaneVelocity::new(point, time),
@@ -1262,7 +1262,7 @@ impl PaneGesture {
         self.pinching = pointer == 1 || self.points[1].is_some();
         self.in_tap = !self.pinching;
     }
-    fn dragged(&mut self, point: [f32; 2], pointer: usize, time: Instant, half_tap_square_size: f32) -> Option<[f32; 2]> {
+    pub(super) fn dragged(&mut self, point: [f32; 2], pointer: usize, time: Instant, half_tap_square_size: f32) -> Option<[f32; 2]> {
         self.points[pointer]?;
         if self.cancelled { return None; }
         self.points[pointer] = Some(point);
@@ -1274,7 +1274,7 @@ impl PaneGesture {
         }
         (!self.in_tap).then_some(delta)
     }
-    fn up(&mut self, point: [f32; 2], pointer: usize, time: Instant, pane: &mut ScrollPane) -> bool {
+    pub(super) fn up(&mut self, point: [f32; 2], pointer: usize, time: Instant, pane: &mut ScrollPane) -> bool {
         if self.points[pointer].take().is_none() { return false; }
         if (point[0] - self.center[0]).abs() >= pane.half_tap_square_size
             || (point[1] - self.center[1]).abs() >= pane.half_tap_square_size {
@@ -1300,7 +1300,7 @@ impl PaneGesture {
     }
 }
 
-fn pane_bounds(parent: Bounds, rect: PaneRect) -> Bounds {
+pub(super) fn pane_bounds(parent: Bounds, rect: PaneRect) -> Bounds {
     Bounds::new(parent.x + rect.x, parent.y + rect.y, rect.width, rect.height)
 }
 

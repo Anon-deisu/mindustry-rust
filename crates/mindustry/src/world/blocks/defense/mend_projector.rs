@@ -6,7 +6,7 @@ use crate::{
         graphics::Color,
         math::{Mathf, Rand},
     },
-    graphics::draw::{DrawList, Primitive, TextureRegion},
+    graphics::draw::{DrawList, Primitive, RegionSource, TextureRegion},
     world::{
         Block, Building,
         meta::{BlockFlag, BlockGroup, env},
@@ -19,12 +19,14 @@ pub struct MendProjector {
     pub timer_use: i32,
     pub base_color: Color,
     pub phase_color: Color,
+    pub(crate) declared_top_regions: Vec<String>,
     pub reload: f32,
     pub range: f32,
     pub heal_percent: f32,
     pub phase_boost: f32,
     pub phase_range_boost: f32,
     pub use_time: f32,
+    pub mend_sound: String,
     pub mend_sound_volume: f32,
 }
 impl MendProjector {
@@ -47,13 +49,23 @@ impl MendProjector {
             timer_use,
             base_color,
             phase_color: base_color,
+            declared_top_regions: Vec::new(),
             reload: 250.0,
             range: 60.0,
             heal_percent: 12.0,
             phase_boost: 12.0,
             phase_range_boost: 50.0,
             use_time: 400.0,
+            mend_sound: "healWave".into(),
             mend_sound_volume: 0.5,
+        }
+    }
+    pub(super) fn load_regions(&mut self, atlas: &dyn RegionSource) {
+        // The draw paths already resolve @Load("@-top") against the live atlas.
+        for name in self.declared_top_regions.drain(..) {
+            if !atlas.is_found(&atlas.region(&name)) {
+                eprintln!("Sprite not found: '{name}'");
+            }
         }
     }
     pub fn outputs_items(&self) -> bool {
@@ -76,7 +88,7 @@ pub trait MendContext {
     fn health_changed(&mut self, building: &Building);
     fn recently_healed(&mut self, id: EntityId);
     fn heal_effect(&mut self, owner: &Building, id: EntityId, color: Color);
-    fn mend_sound(&mut self, building: &Building, volume: f32);
+    fn mend_sound(&mut self, building: &Building, sound: &str, volume: f32);
 }
 
 pub struct MendBuild {
@@ -173,7 +185,9 @@ impl MendBuild {
                 }
             }
             if any {
-                context.mend_sound(&self.base, definition.with_mend(|config| config.mend_sound_volume));
+                let (sound, volume) = definition
+                    .with_mend(|config| (config.mend_sound.clone(), config.mend_sound_volume));
+                context.mend_sound(&self.base, &sound, volume);
             }
         }
     }

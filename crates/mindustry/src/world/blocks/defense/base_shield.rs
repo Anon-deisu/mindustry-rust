@@ -20,6 +20,7 @@ pub struct BaseShield {
     pub radius: f32,
     pub sides: i32,
     pub shield_color: Option<Color>,
+    pub(crate) declared_regions: Vec<String>,
 }
 impl BaseShield {
     pub fn new(block: &mut Block) -> Self {
@@ -32,6 +33,7 @@ impl BaseShield {
             radius: 200.0,
             sides: 24,
             shield_color: None,
+            declared_regions: Vec::new(),
         }
     }
     pub fn init(&mut self, block: &mut Block) {

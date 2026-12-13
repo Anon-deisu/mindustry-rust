@@ -9,7 +9,8 @@ use crate::{
     ctype::{ContentKey, ContentRef, ContentValue},
     world::{
         Block, BlockStore, Building, BuildingRef,
-        meta::{BlockFlag, BuildVisibility},
+        blocks::distribution::runtime::LogisticsBlock,
+        meta::BuildVisibility,
     },
 };
 use std::{
@@ -327,6 +328,11 @@ impl SchematicsLibrary {
             index += 1;
         }
     }
+    // Schematics.checkLoadout and Schematic.findCore use instanceof CoreBlock.
+    // A block's AI flags can be reassigned independently of its definition.
+    pub(crate) fn is_loadout_core(world: &World, block: &ContentRef) -> bool {
+        matches!(world.logistics.definition(block).as_deref(), Some(LogisticsBlock::Core(_)))
+    }
     fn check_loadout(
         &mut self,
         schematic: &SchematicHandle,
@@ -334,11 +340,7 @@ impl SchematicsLibrary {
         context: &SchematicLibraryContext<'_>,
     ) {
         let value = schematic.borrow();
-        let is_core = |block: &ContentRef| {
-            context.blocks.resolve(block)
-                .flags
-                .contains(&BlockFlag::Core)
-        };
+        let is_core = |block: &ContentRef| Self::is_loadout_core(context.world, block);
         let tiles = value.tiles.borrow();
         let Some(core) = tiles.iter().find(|tile| is_core(&tile.borrow().block)) else {
             return;

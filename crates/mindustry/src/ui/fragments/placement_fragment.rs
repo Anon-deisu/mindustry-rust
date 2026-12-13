@@ -190,6 +190,7 @@ pub struct PlacementFragment {
     scale: f32,
     pointer: [f32; 2],
     pressed: Option<Hit>,
+    category_press_until: [Option<std::time::Instant>; Category::ALL.len()],
 }
 impl Default for PlacementFragment {
     fn default() -> Self {
@@ -216,6 +217,7 @@ impl Default for PlacementFragment {
             scale: 1.0,
             pointer: [0.0, 0.0],
             pressed: None,
+            category_press_until: [None; Category::ALL.len()],
         }
     }
 }
@@ -280,6 +282,7 @@ impl PlacementFragment {
         self.command_view = None;
         self.command_panel.clear();
         self.categories.set_current(Category::Distribution);
+        self.category_press_until.fill(None);
         *selected = None;
         self.menu_hover_block = None;
         self.hovered_building = None;
@@ -852,7 +855,14 @@ impl PlacementFragment {
                     self.block_bounds(index).contains(self.pointer[0], self.pointer[1]).then_some(id)
                 });
             }
-            UiInput::PointerDown => self.pressed = self.hit(selected.as_ref(), context),
+            UiInput::PointerDown => {
+                self.pressed = self.hit(selected.as_ref(), context);
+                if !self.mobile && let Some(Hit::Category(category)) = &self.pressed {
+                    // Arc ClickListener starts the visual press on touchDown.
+                    self.category_press_until[*category as usize] =
+                        Some(std::time::Instant::now() + std::time::Duration::from_millis(100));
+                }
+            }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
                 if pressed == self.hit(selected.as_ref(), context) {
@@ -1017,17 +1027,27 @@ impl PlacementFragment {
             );
         }
         list.pop_clip();
+        let now = std::time::Instant::now();
         for (index, category) in self.categories().into_iter().enumerate() {
             let bounds = self.category_bounds(index);
             if self.categories.is_empty(category) {
                 styles.drawables["black6"].draw(list, bounds, self.scale, 1.0);
                 continue;
             }
-            let state = if self.categories.current() == category {
-                "checked"
-            } else if self.pressed == Some(Hit::Category(category)) {
+            let over = bounds.contains(self.pointer[0], self.pointer[1]);
+            // Keep the original click target for release. Arc's pressed visual
+            // follows drag exit and re-entry after the minimum feedback interval.
+            let held = self.pressed == Some(Hit::Category(category));
+            let down = if self.mobile {
+                held
+            } else {
+                (held && over) || self.category_press_until[category as usize].is_some_and(|until| now < until)
+            };
+            let state = if down {
                 "down"
-            } else if bounds.contains(self.pointer[0], self.pointer[1]) {
+            } else if self.categories.current() == category {
+                "checked"
+            } else if over {
                 "over"
             } else {
                 "up"

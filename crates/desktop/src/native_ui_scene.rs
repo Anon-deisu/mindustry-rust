@@ -19,7 +19,10 @@ use mindustry::{
     game::{Schematic, SchematicHandle},
     graphics::{
         Layer, Pal,
-        draw::{BlendMode, DrawCommand, DrawList, FontKind, Primitive, TextureRegion, align},
+        draw::{
+            BlendMode, DrawCommand, DrawList, FontKind, Primitive, TextureRegion, align,
+            glyph_drawable_rect,
+        },
         g3d::{PlanetRenderer, PlanetScene},
         schematic_renderer::PlanRenderOptions,
     },
@@ -41,9 +44,8 @@ use std::{collections::HashMap, error::Error, io, rc::Rc};
 
 type ContextInput = (Vec<UiAction>, Vec<(SaveDialogKind, SaveDialogCommand)>);
 
-/// SchematicImage calls this inside its clip. Resolve its canonical handle and GPU
-/// texture after text layout releases the renderer's font borrow, then insert at
-/// the original submission position. Only previews actually drawn are requested.
+/// SchematicImage submits between the background and border. Resolve the GPU
+/// texture after text layout releases the renderer's font borrow.
 struct PreviewSubmission {
     index: usize,
     schematic: SchematicHandle,
@@ -53,7 +55,6 @@ struct PreviewSubmission {
     mix: Color,
     blend: BlendMode,
     transform: Mat,
-    scale: [f32; 2],
 }
 
 /// All renderer capabilities in this synchronous event scope borrow the same
@@ -116,13 +117,15 @@ impl mindustry::graphics::g3d::UniverseDrawHost for NativeUniverseDrawHost<'_, '
 }
 
 impl Application {
-    fn resume_content_pointer(&mut self) {
+    pub(super) fn resume_content_pointer(&mut self) {
         // Re-enter the image under the current pointer when its covering
         // ContentInfoDialog is removed, including a posted keyboard close.
         if self.ui.mod_content.shown {
             self.ui.mod_content.resume_pointer(self.input.pointer);
         } else if self.ui.database.shown {
             self.ui.database.resume_pointer(self.input.pointer);
+        } else if self.ui.mods.shown {
+            self.ui.mods.resume_pointer(self.input.pointer);
         } else {
             return;
         }
@@ -338,7 +341,11 @@ impl Application {
         }
         if self.ui.mod_content.shown {
             let actions = self.ui.mod_content.input(event);
-            self.refresh_native_content_cursor();
+            if self.ui.mod_content.shown {
+                self.refresh_native_content_cursor();
+            } else {
+                self.resume_content_pointer();
+            }
             return Ok(Some((actions, Vec::new())));
         }
         if self.ui.database.shown {
@@ -741,6 +748,17 @@ impl Application {
             self.ui.custom.play.custom_rules.set_text_styles(&self.ui.styles, renderer);
             return Ok(Some((self.ui.input_rules(event, &mut self.logic, renderer.font_metrics()), Vec::new())));
         }
+        if self.ui.custom.list.shown && !self.ui.custom.play.shown
+            && !self.ui.traces.shown && !self.ui.players.shown && !self.ui.admins.shown
+            && !self.ui.bans.shown && !self.ui.paused_dialog.shown && !self.ui.about.shown
+        {
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            if let Some(actions) = self.ui.custom.list.input_search(
+                &event, &self.ui.bundle, &self.ui.styles, renderer, renderer.font_metrics(),
+            ) {
+                return Ok(Some((actions, Vec::new())));
+            }
+        }
         Ok(None)
     }
 
@@ -846,7 +864,6 @@ impl Application {
                 mix: list.mix,
                 blend: list.blend,
                 transform: list.transform,
-                scale: list.scale,
             });
         };
         let core_items = self
@@ -1161,18 +1178,22 @@ impl Application {
                 laser_opacity: self.ui.settings.settings.get_int("lasersopacity") as f32 / 100.0,
                 lod: self.blocks.lod,
             });
-        for request in preview_submissions.into_iter().rev() {
+        native.renderer.prepare_schematic_previews(
+            self.ui.menu.platform.mobile,
+            preview_submissions.iter().map(|request| &request.schematic),
+        );
+        // Keep the cache in draw order. Each preceding insertion moves this slot by one.
+        for (inserted, request) in preview_submissions.into_iter().enumerate() {
             let region = native
                 .renderer
                 .schematic_preview(&request.schematic, &self.logic.world);
-            let fit =
-                (request.bounds.width / region.width).min(request.bounds.height / region.height);
-            let size = [
-                region.width * fit * request.scale[0],
-                region.height * fit * request.scale[1],
-            ];
+            let [x, y, width, height] = glyph_drawable_rect(
+                request.bounds.rect(),
+                [region.width * self.ui_scale, region.height * self.ui_scale],
+                true,
+            );
             self.draw_list.insert_command(
-                request.index,
+                request.index + inserted,
                 DrawCommand {
                     z: request.z,
                     color: request.color,
@@ -1181,12 +1202,9 @@ impl Application {
                     transform: request.transform,
                     primitive: Primitive::Sprite {
                         region: region.name,
-                        center: [
-                            request.bounds.x + request.bounds.width / 2.0,
-                            request.bounds.y + request.bounds.height / 2.0,
-                        ],
-                        size,
-                        origin: [size[0] / 2.0, size[1] / 2.0],
+                        center: [x + width / 2.0, y + height / 2.0],
+                        size: [width, height],
+                        origin: [width / 2.0, height / 2.0],
                         rotation: 0.0,
                     },
                 },
@@ -1621,12 +1639,16 @@ impl Application {
         }
         self.refresh_native_command_panel();
         let native_size = self.native.as_ref().unwrap().surface.inner_size();
-        let cursor = self.camera.world_point(self.input.pointer,native_size.width,native_size.height);
-        let scene_has_mouse = self.performance_overlay.captures_pointer(self.input.pointer)
-            || self.native_world_mouse_captured();
-        self.ui.placement.update_building_hover(
-            &self.logic,self.local_player_id,cursor,scene_has_mouse,self.input_controller.handler().block.as_ref(),
-        );
+        // Arc only acts the visible placement group. Trigger.update continues
+        // sampling the previous flow target while the HUD is hidden.
+        if self.ui.hud.shown() {
+            let cursor = self.camera.world_point(self.input.pointer, native_size.width, native_size.height);
+            let scene_has_mouse = self.performance_overlay.captures_pointer(self.input.pointer)
+                || self.native_world_mouse_captured();
+            self.ui.placement.update_building_hover(
+                &self.logic, self.local_player_id, cursor, scene_has_mouse, self.input_controller.handler().block.as_ref(),
+            );
+        }
         let objectives = mindustry::game::objective_text::hud_objective_texts(
             &mut self.logic,
             &self.content,

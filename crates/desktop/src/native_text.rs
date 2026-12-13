@@ -80,6 +80,7 @@ impl super::Application {
                 self.ui.editor.info_rules.cancel_native_repeat(old);
                 self.ui.game_rules.cancel_native_repeat(old);
                 self.ui.custom.play.custom_rules.cancel_native_repeat(old);
+                self.ui.custom.list.cancel_native_repeat(old);
                 self.ui.planet_dialog.loadouts.cancel_native_repeat(old);
                 self.ui.planet_dialog.cancel_native_repeat(old);
             }
@@ -146,6 +147,7 @@ impl super::Application {
         if ui.join.shown { return ui.join.focused_text_field_id(); }
         if ui.paused_dialog.shown || ui.about.shown { return None; }
         if ui.custom.play.custom_rules.shown { return ui.custom.play.custom_rules.focused_text_field_id(); }
+        if !ui.custom.play.shown { return ui.custom.list.focused_text_field_id(); }
         None
     }
 

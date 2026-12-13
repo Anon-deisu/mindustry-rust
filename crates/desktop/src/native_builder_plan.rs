@@ -283,17 +283,30 @@ fn draw_place_arrow(
     draw: &mut DrawList,
 ) {
     let block = world.resolve_block(plan.block.as_ref().unwrap());
-    let direction = mindustry::arc::math::geom::Geometry::d4(plan.rotation);
-    let distance = (block.size / 2) as f32 * mindustry::world::TILE_SIZE;
-    let x = plan.draw_x(world) + direction.x as f32 * distance;
-    let y = plan.draw_y(world) + direction.y as f32 * distance;
+    draw_arrow(block, plan.x, plan.y, plan.rotation, renderer, valid, draw);
+}
+
+// InputHandler.drawArrow is shared by placement plans and quick rotation.
+pub(super) fn draw_arrow(
+    block: &mindustry::world::Block,
+    tile_x: i32,
+    tile_y: i32,
+    rotation: i32,
+    renderer: &Renderer,
+    valid: bool,
+    draw: &mut DrawList,
+) {
+    let direction = mindustry::arc::math::geom::Geometry::d4(rotation);
+    let distance = (block.size / 2) as f32 * TILE_SIZE;
+    let x = tile_x as f32 * TILE_SIZE + block.offset + direction.x as f32 * distance;
+    let y = tile_y as f32 * TILE_SIZE + block.offset + direction.y as f32 * distance;
     let arrow = renderer.region("place-arrow");
     draw.color = if valid { Pal::ACCENT_BACK } else { Pal::REMOVE_BACK };
     draw.sprite(&arrow.name, x, y - 1.0, arrow.width * arrow.scale, arrow.height * arrow.scale,
-        plan.rotation as f32 * 90.0 - 90.0);
+        rotation as f32 * 90.0 - 90.0);
     draw.color = if valid { Pal::ACCENT } else { Pal::REMOVE };
     draw.sprite(&arrow.name, x, y, arrow.width * arrow.scale, arrow.height * arrow.scale,
-        plan.rotation as f32 * 90.0 - 90.0);
+        rotation as f32 * 90.0 - 90.0);
     draw.reset();
 }
 

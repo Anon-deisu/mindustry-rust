@@ -1,9 +1,11 @@
 // Source: core/src/mindustry/ui/dialogs/SchematicsDialog.java (SchematicImage)
 use crate::{
     game::Schematic,
-    graphics::{Pal, draw::DrawList},
+    graphics::{Pal, draw::{DrawList, Primitive}},
     ui::element::{Bounds, WHITE},
 };
+
+pub const SCHEMATIC_BACKGROUND: &str = "sprites/schematic-background.png";
 
 /// The image widget owns no schematic or preview cache. The renderer supplied by
 /// the desktop draws the canonical schematic using its block-plan renderer.
@@ -33,42 +35,29 @@ impl SchematicImage {
         hovered: bool,
         render: &mut impl FnMut(&Schematic, &mut DrawList, Bounds),
     ) {
-        list.push_clip(bounds.rect());
+        let [x, y, width, height] = bounds.rect();
         list.color = WHITE;
-        let columns = (bounds.width / self.scaling).ceil() as usize;
-        let rows = (bounds.height / self.scaling).ceil() as usize;
-        for y in 0..rows {
-            for x in 0..columns {
-                list.sprite(
-                    "schematic-background",
-                    bounds.x + (x as f32 + 0.5) * self.scaling,
-                    bounds.y + (y as f32 + 0.5) * self.scaling,
-                    self.scaling,
-                    self.scaling,
-                    0.0,
-                );
-            }
-        }
+        list.push(Primitive::TextureSprite {
+            texture_path: SCHEMATIC_BACKGROUND.into(),
+            center: [x + width / 2.0, y + height / 2.0],
+            size: [width, height],
+            uv: [0.0, 0.0, width / self.scaling, height / self.scaling],
+            rotation: 0.0,
+        });
         let z = list.z;
         render(schematic, list, bounds);
         list.z = z;
-        list.pop_clip();
         list.color = if hovered {
             Pal::ACCENT
         } else {
             self.border_color
         };
-        list.stroke = self.thickness * scale;
-        list.line([bounds.x, bounds.y], [bounds.x + bounds.width, bounds.y]);
-        list.line(
-            [bounds.x + bounds.width, bounds.y],
-            [bounds.x + bounds.width, bounds.y + bounds.height],
-        );
-        list.line(
-            [bounds.x + bounds.width, bounds.y + bounds.height],
-            [bounds.x, bounds.y + bounds.height],
-        );
-        list.line([bounds.x, bounds.y + bounds.height], [bounds.x, bounds.y]);
-        list.color = WHITE;
+        // Arc Lines.rect keeps all four strips inside the image.
+        let stroke = self.thickness * scale;
+        list.rect(x, y, width, stroke);
+        list.rect(x, y + height - stroke, width, stroke);
+        list.rect(x + width - stroke, y, stroke, height);
+        list.rect(x, y, stroke, height);
+        list.reset();
     }
 }

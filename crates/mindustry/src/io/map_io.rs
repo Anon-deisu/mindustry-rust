@@ -64,14 +64,7 @@ fn map_content(
         .region("map")
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing map region"))?;
     let mut input = Reads::new(bytes);
-    let map = match document.version {
-        1..=3 => save_version::read_legacy_map(&mut input, |id| {
-            world.blocks[resolve_block(&header, registry, id) as usize].synthetic()
-        })?,
-        4..=9 => save_version::read_short_chunk_map(&mut input)?,
-        10..=13 => save_version::read_map(&mut input)?,
-        _ => unreachable!(),
-    };
+    let map = read_stored_map(&mut input, document.version, &header, world, registry)?;
     if input.position() as usize != bytes.len() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -84,10 +77,46 @@ fn map_content(
     }
     Ok((header, map))
 }
+
+fn read_stored_map<R: Read>(
+    input: &mut Reads<R>,
+    version: i32,
+    header: &ContentHeader,
+    world: &World,
+    registry: &ContentRegistry,
+) -> io::Result<StoredMap> {
+    match version {
+        1..=3 => save_version::read_legacy_map(input, |id| {
+            world.block(resolve_block(header, registry, id)).has_building()
+        }),
+        4..=9 => save_version::read_short_chunk_map(input),
+        10..=13 => save_version::read_map(input),
+        _ => unreachable!(),
+    }
+}
+
 fn resolve_block(header: &ContentHeader, registry: &ContentRegistry, id: ContentId) -> ContentId {
     // SaveVersion maps removed blocks to air; old official names use its migration table.
     header.map_id(registry, ContentType::Block, id).unwrap_or(0)
 }
+
+fn stored_team(building: &save_version::StoredBuilding, version: i32) -> io::Result<crate::TeamId> {
+    let mut input = Reads::new(building.data.as_slice());
+    if version <= 3 {
+        input.read_u16()?;
+        let team = input.read_u8()? >> 4;
+        if team == 8 {
+            input.read_u8()
+        } else {
+            Ok(team)
+        }
+    } else {
+        input.read_f32()?;
+        input.read_u8()?;
+        input.read_u8()
+    }
+}
+
 fn info(
     file: &Path,
     document: &save_io::SaveDocument,
@@ -115,21 +144,7 @@ fn info(
     for (&index, building) in &stored.buildings {
         let id = resolve_block(header, registry, stored.tiles.array[index].block);
         if world.blocks[id as usize].flags.contains(&BlockFlag::Core) {
-            let mut input = Reads::new(building.data.as_slice());
-            let team = if document.version <= 3 {
-                input.read_u16()?;
-                let packed = input.read_u8()?;
-                if packed >> 4 == 8 {
-                    input.read_u8()?
-                } else {
-                    packed >> 4
-                }
-            } else {
-                input.read_f32()?;
-                input.read_u8()?;
-                input.read_u8()?
-            };
-            map.teams.insert(team as i32);
+            map.teams.insert(stored_team(building, document.version)? as i32);
         }
     }
     Ok(map)
@@ -142,6 +157,19 @@ pub fn read_map_info(file: &Path, world: &World, registry: &ContentRegistry) -> 
     info(file, &document, &header, &stored, world, registry)
 }
 
+fn preview_region<R: Read, T>(
+    name: &str,
+    input: &mut Reads<R>,
+    read: impl FnOnce(&mut Reads<R>) -> io::Result<T>,
+) -> io::Result<T> {
+    let mut value = None;
+    super::save_file_reader::read_region(name, input, |input| {
+        value = Some(read(input)?);
+        Ok(())
+    })?;
+    Ok(value.unwrap())
+}
+
 /// MapIO.generatePreview(Map): separate floor/wall pixmaps, never a live-world load.
 /// The preview content header resolves names but does not apply the map patch region.
 pub fn generate_preview(
@@ -149,49 +177,75 @@ pub fn generate_preview(
     world: &World,
     registry: &ContentRegistry,
 ) -> io::Result<crate::graphics::unit_icons::RgbaImage> {
-    use crate::graphics::{
-        minimap_renderer::{block_minimap_color, map_color_for},
-        unit_icons::RgbaImage,
+    use super::save_file_reader::skip_chunk;
+    use crate::{
+        content::Blocks,
+        game::team::DERELICT,
+        graphics::{
+            minimap_renderer::{block_minimap_color, map_color_for},
+            unit_icons::RgbaImage,
+        },
+        world::blocks::distribution::runtime::LogisticsBlock,
     };
-    let document = save_io::read_file(&map.file)?;
-    let (header, stored) = map_content(&document, world, registry, None)?;
-    let mut floors = RgbaImage::new(map.width as u32, map.height as u32);
-    let mut walls = RgbaImage::new(map.width as u32, map.height as u32);
-    let mut floor_ids = Vec::with_capacity(stored.tiles.array.len());
-    let mut overlays = Vec::with_capacity(stored.tiles.array.len());
+
     map.spawns = 0;
     map.teams.clear();
+    // MapIO stops at the map region, before entities, markers and custom chunks.
+    let stream = save_io::get_stream(&map.file)?.into_inner();
+    let mut input = Reads::new(io::BufReader::new(stream));
+    let (version, _) = save_io::read_metadata(&mut input)?;
+    if version >= 12 {
+        skip_chunk(&mut input)?;
+    }
+    let mut header = preview_region("content", &mut input, save_version::read_content_header)?;
+    header.install_mapper(registry);
+    if version == 11 {
+        skip_chunk(&mut input)?;
+    }
+    let stored = preview_region("preview_map", &mut input, |input| {
+        read_stored_map(input, version, &header, world, registry)
+    })?;
+
+    let mut floors = RgbaImage::new(map.width as u32, map.height as u32);
+    let mut walls = RgbaImage::new(map.width as u32, map.height as u32);
+    let air = world.block_ref(Blocks::AIR);
+    let mut terrain = vec![(Blocks::AIR, false); (map.width * map.height) as usize];
+    let index_error = || {
+        io::Error::new(io::ErrorKind::InvalidData, "tile index outside map preview")
+    };
     for tile in &stored.tiles {
-        let floor = resolve_block(&header, registry, tile.floor);
-        let floor = if floor == crate::content::Blocks::AIR {
-            crate::content::Blocks::STONE
-        } else {
-            floor
-        };
+        // SaveVersion substitutes the wire floor ID before WorldContext.create
+        // looks up that ID through the preview content mapper.
+        let mut floor = resolve_block(&header, registry, tile.floor);
+        if floor == Blocks::AIR {
+            floor = resolve_block(&header, registry, Blocks::STONE);
+        }
         let overlay = resolve_block(&header, registry, tile.overlay);
-        floor_ids.push(floor);
-        overlays.push(overlay != crate::content::Blocks::AIR);
-        if overlay == crate::content::Blocks::SPAWN {
+        let x = tile.x as i32;
+        let y = tile.y as i32;
+        let color = map_color_for(
+            world,
+            &air,
+            &world.block_ref(floor),
+            &world.block_ref(overlay),
+            DERELICT,
+        );
+        preview_set(&mut floors, x, map.height - 1 - y, color);
+        if overlay == Blocks::SPAWN {
             map.spawns += 1;
         }
-        floors.set_raw(
-            tile.x as u32,
-            floors.height - 1 - tile.y as u32,
-            map_color_for(
-                world,
-                &world.block_ref(crate::content::Blocks::AIR),
-                &world.block_ref(floor),
-                &world.block_ref(overlay),
-                crate::game::team::DERELICT,
-            )
-            .to_be_bytes(),
-        );
+        let cell = (x + y * map.width) as usize;
+        *terrain.get_mut(cell).ok_or_else(index_error)? = (floor, tile.overlay != 0);
     }
-    // Original CachedTile is reused; only coordinates, block and present data
+
+    // Original CachedTile is reused. Only coordinates, block and present data
     // fields are changed while reading. Its floor remains the constructor air.
-    let air = world.block_ref(crate::content::Blocks::AIR);
     let mut cached = crate::world::Tile::with_blocks(0, 0, air.clone(), air.clone(), air.clone());
-    let mut team = crate::game::team::DERELICT;
+    let mut team = DERELICT;
+    // WorldContext.tile also uses the preview width for every block-run tail.
+    let set_position = |tile: &mut crate::world::Tile, index: usize| {
+        tile.set_coordinates(index as i32 % map.width, index as i32 / map.width);
+    };
     let set_block = |cached: &mut crate::world::Tile, block, team,
                      floors: &mut RgbaImage, walls: &mut RgbaImage| {
         cached.block = block;
@@ -209,10 +263,10 @@ pub fn generate_preview(
     let mut index = 0;
     while index < stored.tiles.array.len() {
         let tile = &stored.tiles.array[index];
-        cached.set_coordinates(tile.x as i32, tile.y as i32);
+        set_position(&mut cached, index);
         let block = resolve_block(&header, registry, tile.block);
-        let x = tile.x as i32;
-        let y = floors.height as i32 - 1 - tile.y as i32;
+        let x = cached.x as i32;
+        let y = map.height - 1 - cached.y as i32;
         if !stored.linked_building_tiles.contains(&index) {
             set_block(&mut cached, world.block_ref(block), team, &mut floors, &mut walls);
         }
@@ -221,45 +275,45 @@ pub fn generate_preview(
             cached.floor_data = tile.floor_data;
             cached.overlay_data = tile.overlay_data;
             cached.extra_data = tile.extra_data;
+            let &(floor, _) = terrain.get(index).ok_or_else(index_error)?;
             if !world.resolve_block(&cached.block).synthetic() && cached.block != air {
                 let color = block_minimap_color(world, &cached, &cached.block);
                 if color != 0 {
                     preview_set(&mut walls, x, y, color);
                 }
-            } else if !overlays[index] && cached.block == air {
-                let color = block_minimap_color(world, &cached, &world.block_ref(floor_ids[index]));
-                if color != 0 {
-                    preview_set(&mut floors, x, y, color);
+            } else {
+                // MapIO uses Tile.array() (the current world's stride) for the
+                // raw overlay flag, but the preview's stride for floorIds.
+                let &(_, has_overlay) =
+                    terrain.get(cached.array(world.width())).ok_or_else(index_error)?;
+                if !has_overlay && cached.block == air {
+                    let color = block_minimap_color(world, &cached, &world.block_ref(floor));
+                    if color != 0 {
+                        preview_set(&mut floors, x, y, color);
+                    }
                 }
             }
         }
         if let Some(building) = stored.buildings.get(&index) {
-            if world.block(block).has_building() {
-                let mut input = Reads::new(building.data.as_slice());
-                team = if document.version <= 3 {
-                    input.read_u16()?;
-                    let packed = input.read_u8()?;
-                    if packed >> 4 == 8 {
-                        input.read_u8()?
-                    } else {
-                        packed >> 4
-                    }
-                } else {
-                    input.read_f32()?;
-                    input.read_u8()?;
-                    input.read_u8()?
-                };
-                let color = crate::game::Team::get(team as i32).color.rgba();
-                let size = world.block(block).size;
-                let offset = -(size - 1) / 2;
-                for dx in 0..size {
-                    for dy in 0..size {
-                        preview_set(&mut walls, x + dx + offset, y - dy - offset, color);
-                    }
+            // CachedTile.setBlock initializes a building with the previous team.
+            // SaveVersion still calls onReadBuilding when it skips a removed type.
+            let definition = world.resolve_block(&cached.block);
+            if definition.has_building() {
+                team = stored_team(building, version)?;
+            }
+            let color = crate::game::Team::get(team as i32).color.rgba();
+            let size = definition.size;
+            let offset = -(size - 1) / 2;
+            for dx in 0..size {
+                for dy in 0..size {
+                    preview_set(&mut walls, x + dx + offset, y - dy - offset, color);
                 }
-                if world.block(block).flags.contains(&BlockFlag::Core) {
-                    map.teams.insert(team as i32);
-                }
+            }
+            if matches!(
+                world.logistics.definition(&cached.block).as_deref(),
+                Some(LogisticsBlock::Core(_))
+            ) {
+                map.teams.insert(team as i32);
             }
         }
         if let Some(data) = tile.legacy_data {
@@ -267,9 +321,9 @@ pub fn generate_preview(
             cached.data = data;
         }
         let end = index + tile.block_run as usize + 1;
-        if document.version > 3 || block != crate::content::Blocks::AIR {
-            for next in &stored.tiles.array[index + 1..end] {
-                cached.set_coordinates(next.x as i32, next.y as i32);
+        if version > 3 || block != Blocks::AIR {
+            for next in index + 1..end {
+                set_position(&mut cached, next);
                 set_block(&mut cached, world.block_ref(block), team, &mut floors, &mut walls);
             }
         }
@@ -279,7 +333,6 @@ pub fn generate_preview(
     Ok(floors)
 }
 
-/// Pixmap.set clips at the image edge; setRaw is used only for known floor cells.
 /// MapIO.generatePreview(Tiles): the live editor grid, without minimap fog,
 /// darkness or entity overlays. Tile and Building definitions remain original.
 pub fn generate_preview_tiles(
@@ -330,6 +383,7 @@ pub fn write_image(world: &World) -> crate::graphics::unit_icons::RgbaImage {
     image
 }
 
+/// Arc Pixmap.set clips coordinates at the image edge.
 fn preview_set(image: &mut crate::graphics::unit_icons::RgbaImage, x: i32, y: i32, rgba: u32) {
     if x >= 0 && y >= 0 && x < image.width as i32 && y < image.height as i32 {
         image.set_raw(x as u32, y as u32, rgba.to_be_bytes());
@@ -348,7 +402,7 @@ pub fn load_map(
 ) -> io::Result<Map> {
     load_map_with(file, world, registry, None, combat, access, frame)
 }
-/// FilterContext supplies its post-load work here; editor loads pass no hook.
+/// FilterContext supplies its post-load work here.
 pub fn load_map_with(
     file: &Path,
     world: &mut World,
@@ -579,6 +633,69 @@ pub struct MapReadState<'a> {
     pub read_buildings: &'a mut Vec<crate::world::building_ref::BuildingRef>,
 }
 
+pub struct EditorMap {
+    pub(crate) tags: std::collections::HashMap<String, String>,
+    pub(crate) version: i32,
+    pub(crate) header: ContentHeader,
+    pub(crate) stored: StoredMap,
+}
+
+/// MapEditor.beginEdit copies the selected map's tags, while SaveVersion.readMeta
+/// reads live rules and locales from the file before any buildings are created.
+pub fn read_editor_map<H: super::save_runtime::SaveRuntimeHooks>(
+    map: Map,
+    runtime: &mut super::save_runtime::SaveRuntime<'_, H>,
+) -> io::Result<EditorMap> {
+    use super::save_runtime_meta::{self, MetaReadContext, MetaSource};
+
+    let document = save_io::read_file(&map.file)?;
+    require_unpatched(&document)?;
+    let tags = document.metadata()?;
+    let logic = &mut *runtime.logic;
+    let (header, stored) = map_content(&document, &logic.world, runtime.registry, None)?;
+    let context = MetaReadContext {
+        version: document.version,
+        maps: runtime.maps,
+        custom_map_directory: runtime.custom_map_directory,
+        context_sector: None,
+    };
+    runtime.asset_runtime.with_map_resources(&mut |resources| {
+        save_runtime_meta::apply_metadata(
+            &tags, &mut logic.state, runtime.registry, &context, MetaSource::Editor,
+            None, runtime.waves,
+            |sector, rules, registry, read| runtime.hooks.apply_planet_rules(sector, rules, registry, read),
+            &mut logic.world, &mut logic.units, resources.marker_textures,
+        )?;
+        Ok(())
+    })?;
+    Ok(EditorMap { tags: map.tags, version: document.version, header, stored })
+}
+
+fn require_unpatched(document: &save_io::SaveDocument) -> io::Result<()> {
+    if let Some(bytes) = document.region("patches") {
+        let mut input = Reads::new(bytes);
+        let amount = if document.version == 11 {
+            input.read_u8()? as i32
+        } else {
+            input.read_i32()?;
+            input.read_i32()?
+        };
+        if amount != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "map contains content patches; apply DataPatcher before loading this world",
+            ));
+        }
+        if document.version == 12 && input.read_i32()? != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "map contains image assets; use the asset-aware map loader",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn install_document(
     file: &Path,
     world: &mut World,
@@ -609,26 +726,8 @@ pub fn install_document(
         access.world.rules = frame.state.rules.clone();
         world.processors.rules = frame.state.rules.clone();
     }
-    if let Some(bytes) = document.region("patches").filter(|_| !patches_applied) {
-        let mut input = Reads::new(bytes);
-        let amount = if document.version == 11 {
-            input.read_u8()? as i32
-        } else {
-            input.read_i32()?;
-            input.read_i32()?
-        };
-        if amount != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "map contains content patches; apply DataPatcher before loading this world",
-            ));
-        }
-        if document.version == 12 && input.read_i32()? != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "map contains image assets; use the asset-aware map loader",
-            ));
-        }
+    if !patches_applied {
+        require_unpatched(document)?;
     }
     match before_end {
         Some(before_end) => install_stored_map(

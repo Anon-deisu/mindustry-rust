@@ -19,6 +19,15 @@ pub fn building_status(
     building: &Building,
     game: &GameState,
 ) -> BlockStatus {
+    use crate::world::blocks::distribution::runtime::{LogisticsState, world_power_logistics};
+
+    // ItemBridgeBuild.shouldConsume uses the link result from updateTile.
+    // A disconnected bridge reports noOutput before the efficiency check.
+    if let Some(state @ (LogisticsState::ItemBridge(_) | LogisticsState::LiquidBridge(_)
+        | LogisticsState::BufferedItemBridge(_))) = world_power_logistics(world, &building.reference)
+    {
+        return building.status(game.tick, state.should_consume(building), true);
+    }
     // BatteryBuild.status follows the charge on this battery, even when
     // its graph changes or the building does not run updateTile.
     if matches!(

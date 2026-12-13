@@ -6,7 +6,7 @@
 use super::{Region, Renderer, Texture};
 use glow::HasContext;
 use mindustry::{
-    arc::{graphics::Color, math::Mat},
+    arc::{graphics::Color, math::Mat, util::Time},
     core::World,
     game::SchematicHandle,
     graphics::{
@@ -22,7 +22,6 @@ use std::{
     error::Error,
     path::{Path, PathBuf},
     rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 struct Framebuffer {
@@ -121,7 +120,6 @@ pub(super) struct SchematicGpu {
     previews: SchematicPreviewCache<SchematicBuffer>,
     next_id: u64,
     options: PlanRenderOptions,
-    mobile: bool,
 }
 impl SchematicGpu {
     pub(super) fn new(gl: &Rc<glow::Context>, max_schematic_size: i32) -> Result<Self, Box<dyn Error>> {
@@ -131,7 +129,6 @@ impl SchematicGpu {
             previews: SchematicPreviewCache::default(),
             next_id: 0,
             options: PlanRenderOptions::default(),
-            mobile: false,
         })
     }
     /// Preview textures are registered with Renderer.textures and deleted by
@@ -298,8 +295,20 @@ impl Renderer {
     pub fn set_schematic_render_options(&mut self, options: PlanRenderOptions) {
         self.schematics.options = options;
     }
-    pub fn set_mobile_schematic_cache(&mut self, mobile: bool) {
-        self.schematics.mobile = mobile;
+    /// A cached SchematicImage keeps drawing without calling Schematics.getBuffer.
+    /// Evict on a cache miss, before this frame records any region names.
+    pub(crate) fn prepare_schematic_previews<'a>(
+        &mut self,
+        mobile: bool,
+        mut visible: impl Iterator<Item = &'a SchematicHandle>,
+    ) {
+        if mobile && visible.any(|key| {
+            !self.has_schematic_preview(key) && !self.schematics.previews.errored(key)
+        }) {
+            for buffer in self.schematics.previews.trim_mobile(mobile, Time::millis()) {
+                self.release_schematic_buffer(buffer);
+            }
+        }
     }
     pub fn has_schematic_preview(&self, schematic: &SchematicHandle) -> bool {
         self.schematics.previews.has_preview(schematic)
@@ -334,14 +343,6 @@ impl Renderer {
         schematic: &SchematicHandle,
         world: &World,
     ) -> Result<TextureRegion, Box<dyn Error>> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
-        for buffer in self
-            .schematics
-            .previews
-            .trim_mobile(self.schematics.mobile, now)
-        {
-            self.release_schematic_buffer(buffer);
-        }
         if let Some(buffer) = self.schematics.previews.get(schematic) {
             return Ok(RegionSource::region(self, &buffer.region));
         }

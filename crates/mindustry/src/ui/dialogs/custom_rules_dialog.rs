@@ -274,6 +274,7 @@ impl CustomRulesDialog {
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
         if self.shown && self.loadout.shown { return self.loadout.focused_text_field_id(); }
+        if self.shown && self.color_picker.shown { return self.color_picker.focused_text_field_id(); }
         if !self.shown || self.edit_shown || self.has_content_child() {
             return None;
         }
@@ -286,6 +287,7 @@ impl CustomRulesDialog {
     }
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
         self.loadout.cancel_native_repeat(field_id);
+        self.color_picker.cancel_native_repeat(field_id);
         for editor in self
             .search_editor
             .iter_mut()
@@ -1202,7 +1204,9 @@ impl CustomRulesDialog {
                 .weather
                 .input(event, &mut rules.weather, weather, &mut world.rng);
         } else if self.color_picker.shown {
-            if let Some(color) = self.color_picker.input(event) {
+            let (color, commands) = self.color_picker.input_with_text(event, &self.field_style, metrics);
+            self.text_commands.extend(commands);
+            if let Some(color) = color {
                 rules.ambient_light = color;
                 self.changed = true;
             }
@@ -1228,7 +1232,7 @@ impl CustomRulesDialog {
             );
         }
         if self.color_picker.shown {
-            self.color_picker.draw(list, bundle, styles);
+            self.color_picker.draw_with_text(list, bundle, styles, &self.field_style, metrics);
         }
         if self.loadout.shown {
             self.loadout.draw(list, &logic.world.items, bundle, styles, metrics);

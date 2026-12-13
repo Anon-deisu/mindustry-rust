@@ -214,11 +214,13 @@ impl LogicDialog {
 
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
         self.canvas.cancel_native_repeat(field_id);
+        self.effect_color.cancel_native_repeat(field_id);
         for field in [&mut self.search_editor, &mut self.name_editor].into_iter().flatten() { field.cancel_native_repeat(field_id); }
     }
 
     pub fn focused_text_field_id(&self) -> Option<u64> {
-        if !self.shown || self.effect_color.shown || self.content_picker.shown { return None; }
+        if !self.shown || self.content_picker.shown { return None; }
+        if self.effect_color.shown { return self.effect_color.focused_text_field_id(); }
         match &self.page {
             Page::Canvas => self.canvas.focused_text_field_id(),
             Page::Add { .. } => self.search_editor.as_ref()
@@ -887,14 +889,15 @@ impl LogicDialog {
             return None;
         }
         if self.effect_color.shown {
-            if let Some(color) = self.effect_color.input(event) {
+            let (color, commands) = self.effect_color.input_with_text(event, &self.field_style, metrics);
+            if let Some(color) = color {
                 let statement = self.effect_color_statement.take().unwrap();
                 let hex = color.to_string();
                 let count = if color.a >= 1.0 { 6 } else { 8 };
                 self.canvas.choose(statement, 4, &format!("%{}", &hex[..count]));
             }
             if !self.effect_color.shown { self.effect_color_statement = None; }
-            return None;
+            return (!commands.is_empty()).then_some(LogicDialogAction::TextField(commands));
         }
         self.prepare(metrics);
         if let UiInput::PointerMoved { x, y } = &event {
@@ -1080,7 +1083,9 @@ impl LogicDialog {
             if self.canvas.has_popup() {
                 self.canvas.draw(list, bundle, styles, metrics);
             }
-            if self.effect_color.shown { self.effect_color.draw(list, bundle, styles); }
+            if self.effect_color.shown {
+                self.effect_color.draw_with_text(list, bundle, styles, &self.field_style, metrics);
+            }
             self.content_picker.draw(list, bundle, styles);
             return;
         }

@@ -2,8 +2,8 @@
 use crate::{
     ContentId, EntityId, TeamId,
     arc::graphics::Color,
-    graphics::draw::{BlendMode, DrawList, RegionSource},
-    world::{Block, Building, Definition, meta::BlockGroup},
+    graphics::draw::{BlendMode, DrawList, RegionSource, TextureRegion},
+    world::{Block, Building, Definition, blocks::tile_bitmask::TileBitmask, meta::BlockGroup},
 };
 use super::runtime::DefenseBlock;
 
@@ -19,6 +19,9 @@ pub struct Wall {
     pub flash_color: Color,
     pub deflect_sound: String,
     pub autotile: bool,
+    pub(crate) pre_init_draw_dynamic: Option<bool>,
+    pub(crate) declared_regions: Vec<String>,
+    autotile_regions: Option<Box<[TextureRegion; 47]>>,
 }
 
 impl Wall {
@@ -43,9 +46,15 @@ impl Wall {
             flash_color: Color::WHITE,
             deflect_sound: "none".into(),
             autotile: false,
+            pre_init_draw_dynamic: None,
+            declared_regions: Vec::new(),
+            autotile_regions: None,
         }
     }
     pub fn init(&mut self, block: &mut Block) {
+        if block.is_vanilla() {
+            self.pre_init_draw_dynamic = Some(block.draw_dynamic);
+        }
         if block.size == 2 && block.destroy_sound == "unset" {
             block.destroy_sound = "blockExplodeWall".into();
         }
@@ -53,6 +62,40 @@ impl Wall {
             block.draw_dynamic = false;
         }
         block.draw_cached = true;
+    }
+}
+
+impl Wall {
+    pub(super) fn icons(block: &Block, regions: &dyn RegionSource) -> Vec<TextureRegion> {
+        vec![if regions.has_region(&block.name) {
+            regions.region(&block.name)
+        } else {
+            regions.region(&format!("{}1", block.name))
+        }]
+    }
+}
+
+impl DefenseBlock {
+    // Both the mod atlas pass and a single map content load bind the same fields.
+    pub fn load_wall_regions(&mut self, block: &Block, regions: &dyn RegionSource) {
+        let wall = match self {
+            Self::Wall(wall) => wall,
+            Self::ShieldWall(shield) => {
+                shield.glow_region = Some(regions.region(&format!("{}-glow", block.name)));
+                &mut shield.wall
+            }
+            _ => unreachable!(),
+        };
+        for sprite in wall.declared_regions.drain(..) {
+            if !regions.is_found(&regions.region(&sprite)) {
+                eprintln!("Sprite not found: '{sprite}'");
+            }
+        }
+        if wall.autotile {
+            wall.autotile_regions = Some(Box::new(TileBitmask::load(&block.name, |name| {
+                regions.region(name)
+            })));
+        }
     }
 }
 
@@ -207,18 +250,12 @@ impl WallBuild {
     pub fn draw_cached_fields(
         building: &Building,
         wall: &Wall,
-        block: &Block,
         autotile_bits: u8,
-        regions: &dyn RegionSource,
         draw: &mut DrawList,
         base_draw: impl FnOnce(&Building, &mut DrawList),
     ) {
         if wall.autotile {
-            let region = regions.region(&format!(
-                "{}-{}",
-                block.name,
-                super::super::tile_bitmask::VALUES[autotile_bits as usize]
-            ));
+            let region = &wall.autotile_regions.as_ref().unwrap()[TileBitmask::VALUES[autotile_bits as usize]];
             draw.sprite(
                 &region.name,
                 building.x,

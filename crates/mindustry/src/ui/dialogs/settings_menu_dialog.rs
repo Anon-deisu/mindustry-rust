@@ -320,7 +320,7 @@ pub struct SettingsMenuDialog {
     height: f32,
     scale: f32,
     scroll: f32,
-    pointer: [f32; 2],
+    pub(in crate::ui) pointer: [f32; 2],
     pressed: Option<Hit>,
     dragging: Option<usize>,
     focused_text: Option<usize>,

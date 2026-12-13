@@ -89,8 +89,7 @@ impl MapEditor {
     pub fn begin_edit_map(
         &mut self,
         world: &mut World,
-        registry: &crate::content::ContentRegistry,
-        map: &Map,
+        source: crate::io::map_io::EditorMap,
         stone: ContentRef,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
@@ -99,20 +98,25 @@ impl MapEditor {
         self.clear_op();
         self.brush_size = 1.0;
         self.draw_block = stone;
-        self.tags = map.tags.clone();
+        self.tags = source.tags;
         self.loading = true;
         // MapEditor.Context creates EditorTiles. The shared reader installs its own
         // grid, so apply the editor policy to those same tiles before endMapLoad.
-        crate::io::map_io::load_map_with(
-            &map.file,
+        let registry = frame.services.registry;
+        crate::io::map_io::install_stored_map(
             world,
             registry,
-            Some(&mut |_, world| {
+            &source.header,
+            &source.stored,
+            source.version,
+            Some(&mut |world| {
                 for tile in world.tiles.iter_mut() {
                     tile.kind = crate::world::TileKind::Editor;
                 }
                 Ok(())
             }),
+            true,
+            None,
             combat,
             access,
             frame,

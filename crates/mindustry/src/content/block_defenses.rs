@@ -127,21 +127,4 @@ pub fn install(
     config.range = 170.0;
     config.reload = 80.0;
     initialize(block);
-
-    for id in [Blocks::SHIELD_PROJECTOR, Blocks::LARGE_SHIELD_PROJECTOR] {
-        let reference = blocks.current_ref(id);
-        let definition = runtime.blocks[&reference.object_id()].clone();
-        let mut definition = definition.borrow_mut();
-        let DefenseBlock::BaseShield(config) = &mut *definition else {
-            unreachable!()
-        };
-        let block = blocks.resolve_mut(&reference);
-
-        if id == Blocks::LARGE_SHIELD_PROJECTOR {
-            config.radius = 400.0;
-        }
-        // BaseShield.init calls super.init before updateClipRadius.
-        initialize(block);
-        config.init(block);
-    }
 }

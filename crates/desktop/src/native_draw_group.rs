@@ -280,7 +280,7 @@ fn label_parent_position(logic: &Logic, parent: &WorldLabelParent) -> [f32; 2] {
     }
 }
 
-fn measure_player_text(
+pub(super) fn measure_player_text(
     renderer: &Renderer,
     text: &str,
     scale: f32,

@@ -26,7 +26,7 @@ impl CustomGameDialog {
         self.list.shown || self.play.shown
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
-        self.list.resize(width, height, scale);
+        self.list.resize_custom(width, height, scale, !self.play.shown);
         if self.list.shown {
             self.list.clamp_scroll();
         }
@@ -46,23 +46,27 @@ impl CustomGameDialog {
                 .any(|action| matches!(action, UiAction::PlayMap { .. }))
             {
                 self.list.shown = false;
+                self.list.closed();
             }
             return actions;
         }
-        let filter_release = self.list.filters.shown && event == UiInput::PointerUp;
+        let filter_release = self.list.filters.shown && matches!(event, UiInput::PointerUp | UiInput::PointerRightUp);
         if let Some(index) = self.list.input(event) {
             let map = self.list.maps[index].clone();
             let preview = self.list.previews.get(&map.reference()).cloned();
             self.play.show(map, preview);
+        } else if !self.list.shown {
+            self.list.closed();
         } else if filter_release {
-            self.list.clamp_scroll();
+            self.list.filters_changed();
         }
         Vec::new()
     }
-    pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl crate::ui::element::TextMetrics) {
+    pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles,
+                metrics: &impl crate::ui::element::TextMetrics, assets: &impl crate::ui::menu_builder::MenuAssetSource) {
         if self.list.shown {
             let hover_cards = !self.play.shown && !self.list.filters.shown && self.list.pointer_in_pane();
-            self.list.draw_with_card_hover(list, bundle, styles, hover_cards);
+            self.list.draw_custom(list, bundle, styles, hover_cards, metrics, assets);
         }
         if self.play.shown {
             self.play.draw(list, bundle, styles, metrics);

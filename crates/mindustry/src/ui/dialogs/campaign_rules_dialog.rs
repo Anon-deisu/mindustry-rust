@@ -1,12 +1,13 @@
 // Source: core/src/mindustry/ui/dialogs/CampaignRulesDialog.java
 use crate::{
     ContentId,
+    arc::scene::ui::tooltip::{Tooltip, TooltipTarget},
     game::Difficulty,
     graphics::draw::{DrawList, FontKind, align},
     type_::Planet,
     ui::{
         Bundle, Styles, UiInput,
-        element::{Bounds, WHITE, rgba},
+        element::{Bounds, WHITE},
     },
 };
 
@@ -72,6 +73,8 @@ pub struct CampaignRulesDialog {
     pointer: [f32; 2],
     pressed: Option<Hit>,
     scroll: f32,
+    difficulty_tips: Vec<Tooltip>,
+    rule_tips: Vec<(usize, Tooltip)>,
 }
 impl Default for CampaignRulesDialog {
     fn default() -> Self {
@@ -83,6 +86,8 @@ impl Default for CampaignRulesDialog {
             pointer: [0.0; 2],
             pressed: None,
             scroll: 0.0,
+            difficulty_tips: Vec::new(),
+            rule_tips: Vec::new(),
         }
     }
 }
@@ -90,12 +95,32 @@ impl CampaignRulesDialog {
     pub fn show(&mut self, planet: ContentId) {
         self.planet = Some(planet);
         self.shown = true;
-        self.scroll = 0.0;
-        self.pressed = None;
+        self.rebuild();
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.viewport = [width, height];
         self.scale = scale;
+        if self.shown {
+            self.rebuild();
+        }
+    }
+    fn rebuild(&mut self) {
+        self.scroll = 0.0;
+        self.pressed = None;
+        self.detach_tips();
+    }
+    fn detach_tips(&mut self) {
+        for tip in self.difficulty_tips.drain(..) {
+            tip.set_attached(false);
+        }
+        for (_, tip) in self.rule_tips.drain(..) {
+            tip.set_attached(false);
+        }
+    }
+    fn hide(&mut self) -> Option<ContentId> {
+        self.shown = false;
+        self.detach_tips();
+        self.planet
     }
     fn rules(planet: &Planet) -> Vec<Rule> {
         let mut rules = Vec::new();
@@ -185,6 +210,37 @@ impl CampaignRulesDialog {
             .find(|(i, _)| self.row(*i).contains(x, y))
             .map(|(_, rule)| Hit::Rule(*rule))
     }
+    // Keep the listeners on the current controls as the pane scrolls; only
+    // the part of each cell inside the pane can receive pointer events.
+    pub fn tooltip_targets(&mut self, planet: &Planet, bundle: &Bundle) -> Vec<TooltipTarget> {
+        if self.difficulty_tips.is_empty() {
+            for diff in Difficulty::ALL {
+                let text = diff.info(|key, arg| match arg {
+                    Some(arg) => bundle.format(key, &[arg]),
+                    None => bundle.get(key).unwrap().to_owned(),
+                });
+                self.difficulty_tips.push(Tooltip::new(text));
+            }
+            for (i, rule) in Self::rules(planet).into_iter().enumerate() {
+                if let Some(text) = bundle.get(&format!("{}.info", &rule.key()[1..])) {
+                    self.rule_tips.push((i, Tooltip::new(text)));
+                }
+            }
+        }
+        let pane = self.pane();
+        let difficulties = self.difficulty_tips.iter().enumerate()
+            .map(|(i, tip)| (self.difficulty(i), tip));
+        let rules = self.rule_tips.iter().map(|(i, tip)| (self.row(*i), tip));
+        difficulties.chain(rules).filter_map(|(b, tip)| {
+            let bottom = b.y.max(pane.y);
+            let top = (b.y + b.height).min(pane.y + pane.height);
+            tip.set_attached(top > bottom);
+            (top > bottom).then(|| TooltipTarget {
+                tooltip: tip.clone(),
+                bounds: Bounds::new(b.x, bottom, b.width, top - bottom),
+            })
+        }).collect()
+    }
     /// A returned planet must be saved and applied to the live campaign rules by the owner.
     pub fn input(&mut self, event: UiInput, planet: &mut Planet) -> Option<ContentId> {
         match event {
@@ -194,20 +250,14 @@ impl CampaignRulesDialog {
                 let hit = self.hit(planet);
                 if self.pressed.take() == hit {
                     match hit {
-                        Some(Hit::Back) => {
-                            self.shown = false;
-                            return self.planet;
-                        }
+                        Some(Hit::Back) => return self.hide(),
                         Some(Hit::Difficulty(diff)) => planet.campaign_rules.difficulty = diff,
                         Some(Hit::Rule(rule)) => rule.toggle(planet),
                         None => {}
                     }
                 }
             }
-            UiInput::KeyEscape => {
-                self.shown = false;
-                return self.planet;
-            }
+            UiInput::KeyEscape => return self.hide(),
             UiInput::Scroll { amount } => {
                 let h = (30.0
                     + Difficulty::ALL.len().div_ceil(self.columns()) as f32 * 50.0
@@ -239,13 +289,19 @@ impl CampaignRulesDialog {
             align::CENTER,
             FontKind::Default,
         );
+        let hover = self.hit(planet);
         list.push_clip(self.pane().rect());
         for (i, diff) in Difficulty::ALL.iter().enumerate() {
             let b = self.difficulty(i);
+            let over = hover == Some(Hit::Difficulty(*diff));
             styles
                 .get("flatTogglet")
-                .drawable(if planet.campaign_rules.difficulty == *diff {
+                .drawable(if over && self.pressed == hover {
+                    "down"
+                } else if planet.campaign_rules.difficulty == *diff {
                     "checked"
+                } else if over {
+                    "over"
                 } else {
                     "up"
                 })
@@ -266,10 +322,11 @@ impl CampaignRulesDialog {
             list.color = WHITE;
             styles
                 .get("defaultCheck")
-                .drawable(if rule.checked(planet) {
-                    "checkboxOn"
-                } else {
-                    "checkboxOff"
+                .drawable(match (rule.checked(planet), hover == Some(Hit::Rule(*rule))) {
+                    (true, true) => "checkboxOnOver",
+                    (true, false) => "checkboxOn",
+                    (false, true) => "checkboxOver",
+                    (false, false) => "checkboxOff",
                 })
                 .unwrap()
                 .draw(
@@ -308,20 +365,5 @@ impl CampaignRulesDialog {
             align::CENTER,
             FontKind::Default,
         );
-        if let Some(Hit::Difficulty(diff)) = self.hit(planet) {
-            let text = diff.info(|key, arg| match arg {
-                Some(arg) => bundle.format(key, &[arg]),
-                None => bundle.resolve(&format!("@{key}")).to_owned(),
-            });
-            list.color = rgba(0xbfbfbfff);
-            list.text(
-                text,
-                [self.pointer[0], self.pointer[1] - 20.0 * self.scale],
-                self.scale,
-                0.0,
-                align::TOP | align::LEFT,
-                FontKind::Default,
-            );
-        }
     }
 }

@@ -1,5 +1,8 @@
 // Source: core/src/mindustry/ui/dialogs/ModsDialog.java
-use super::network_widgets::DialogFrame;
+use super::{
+    database_context::DatabaseContext, mod_content_dialog::ModContentDialog,
+    network_widgets::DialogFrame,
+};
 use crate::{
     arc::{
         settings::Settings,
@@ -7,6 +10,7 @@ use crate::{
         util::strings::{check_newer_semver, strip_colors},
     },
     core::Version,
+    ctype::ContentValue,
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
     modding::{LoadedMod, ModListing, ModState, Mods},
     ui::{
@@ -19,6 +23,7 @@ use crate::{
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,7 +39,8 @@ pub enum ModsCommand {
     Reinstall { repo: String, is_java: bool },
     Update { repo: String, is_java: bool },
     UpdateAll(Vec<(String, bool)>),
-    ViewContent(String),
+    ShowDetails(usize),
+    ViewContent { title: String, contents: Arc<[ContentValue]> },
     Reload,
     ViewWorkshop(String),
     Publish(String),
@@ -45,7 +51,6 @@ pub struct ModsCapabilities {
     pub browser: bool,
     pub workshop: bool,
     pub reload: bool,
-    pub view_content: bool,
 }
 /// Presentation of a LoadedMod. All changes run against the application's Mods.
 struct ModRow {
@@ -59,10 +64,22 @@ struct AvailableUpdate {
     is_java: bool,
 }
 
+struct ModDetails {
+    row: Arc<ModRow>,
+    text: String,
+    contents: Arc<[ContentValue]>,
+}
+
+impl ModDetails {
+    fn title(&self) -> &str {
+        self.row.loaded.meta.display_name.as_deref().unwrap()
+    }
+}
+
 enum Popup {
     Import,
     Github(String),
-    Details(String),
+    Details(ModDetails),
     Remove(String),
     Reload,
 }
@@ -82,9 +99,8 @@ pub struct ModsDialog {
     pub progress: Option<f32>,
     frame: DialogFrame,
     directory: PathBuf,
-    rows: Vec<ModRow>,
+    rows: Vec<Arc<ModRow>>,
     icons: BTreeMap<String, TextureRegion>,
-    content_counts: BTreeMap<String, usize>,
     refresh_candidates: BTreeMap<String, LoadedMod>,
     mod_to_listing: BTreeMap<String, ModListing>,
     with_updates: BTreeMap<String, AvailableUpdate>,
@@ -114,7 +130,6 @@ impl Default for ModsDialog {
             directory: PathBuf::new(),
             rows: Vec::new(),
             icons: BTreeMap::new(),
-            content_counts: BTreeMap::new(),
             refresh_candidates: BTreeMap::new(),
             mod_to_listing: BTreeMap::new(),
             with_updates: BTreeMap::new(),
@@ -234,13 +249,13 @@ impl ModsDialog {
         self.rows = mods
             .mods
             .iter()
-            .map(|loaded| ModRow {
+            .map(|loaded| Arc::new(ModRow {
                 loaded: loaded.clone(),
                 repo: loaded.repo(settings).map(str::to_owned),
                 supported: loaded.is_supported(version, false)
                     && loaded.state != ModState::Unsupported,
                 failed: loaded.failed(settings),
-            })
+            }))
             .collect();
         self.with_updates
             .retain(|name, _| self.rows.iter().any(|row| row.loaded.name == *name));
@@ -313,11 +328,11 @@ impl ModsDialog {
         self.frame.resize(width, height, scale);
         self.clamp_scroll();
     }
+    pub fn resume_pointer(&mut self, pointer: [f32; 2]) {
+        self.frame.pointer = pointer;
+    }
     pub fn set_icon(&mut self, name: String, region: TextureRegion) {
         self.icons.insert(name, region);
-    }
-    pub fn set_content_counts(&mut self, counts: BTreeMap<String, usize>) {
-        self.content_counts = counts;
     }
     pub fn operation_completed(&mut self, mods: &Mods, settings: &Settings, version: &Version) {
         self.busy = false;
@@ -393,12 +408,6 @@ impl ModsDialog {
                 Err(message)
             }
         }
-    }
-    fn row_by_name(&self, name: &str) -> &ModRow {
-        self.rows
-            .iter()
-            .find(|row| row.loaded.name == name)
-            .unwrap()
     }
     fn visible(&self) -> Vec<usize> {
         self.rows
@@ -507,6 +516,59 @@ impl ModsDialog {
             70.0 * s,
         )
     }
+    pub fn show_details(&mut self, index: usize, context: &DatabaseContext<'_>, bundle: &Bundle) {
+        let row = self.rows[index].clone();
+        let loaded = &row.loaded;
+        let mut text = format!(
+            "[gray]{}\n[]{}",
+            bundle.resolve("@editor.name"),
+            loaded.meta.display_name.as_ref().unwrap()
+        );
+        for (key, value) in [
+            ("@editor.author", &loaded.meta.author),
+            ("@mod.version", &loaded.meta.version),
+            ("@editor.description", &loaded.meta.description),
+        ] {
+            if let Some(value) = value {
+                text.push_str(&format!("\n\n[gray]{}\n[]{value}", bundle.resolve(key)));
+            }
+        }
+        let details = Self::state_details(&row, bundle);
+        if !details.is_empty() {
+            text.push_str(&format!(
+                "\n\n[accent]{}\n[]{details}",
+                bundle.resolve("@mod.disabled")
+            ));
+        }
+        if row.repo.is_some() && !self.capabilities.github {
+            text.push_str("\n\nReinstall: awaiting GitHub download backend connection.");
+        }
+        let contents = ModContentDialog::loaded_content(loaded, context);
+        self.detail_scroll = 0.0;
+        self.popup = Some(Popup::Details(ModDetails { row, text, contents }));
+    }
+
+    // The book button is a separate row below the scroll pane, above the dialog footer.
+    fn detail_layout(
+        &self,
+        details: &ModDetails,
+        metrics: &impl TextMetrics,
+    ) -> (Bounds, Option<Bounds>, f32) {
+        let s = self.frame.scale;
+        let width = self.frame.width.min(600.0 * s);
+        let height = metrics.wrapped_height(&details.text, FontKind::Default, s, width);
+        let button_row = if details.contents.is_empty() { 0.0 } else { 58.0 * s };
+        let pane_height = height.min(self.frame.height - 146.0 * s - button_row);
+        let bottom = 82.0 * s + (self.frame.height - 146.0 * s - pane_height - button_row) / 2.0;
+        let pane = Bounds::new(
+            (self.frame.width - width) / 2.0, bottom + button_row, width, pane_height,
+        );
+        let button = (!details.contents.is_empty()).then(|| {
+            Bounds::new((self.frame.width - 300.0 * s) / 2.0, bottom + 4.0 * s, 300.0 * s, 50.0 * s)
+        });
+        (pane, button, height - pane_height)
+    }
+
     fn detail_buttons(&self, row: &ModRow) -> Vec<(usize, &'static str, bool)> {
         let mut buttons = vec![(20, "@back", true)];
         if !self.mobile {
@@ -518,16 +580,9 @@ impl ModsDialog {
                 buttons.push((32, "@mods.browser.reinstall", self.capabilities.github));
             }
         }
-        if self
-            .content_counts
-            .get(&row.loaded.name)
-            .is_some_and(|count| *count > 0)
-        {
-            buttons.push((33, "@mods.viewcontent", self.capabilities.view_content));
-        }
         buttons
     }
-    fn buttons(&self) -> Vec<(usize, Bounds, bool)> {
+    fn buttons(&self, metrics: &impl TextMetrics) -> Vec<(usize, Bounds, bool)> {
         if let Some(popup) = &self.popup {
             return match popup {
                 Popup::Import => vec![
@@ -556,16 +611,20 @@ impl ModsDialog {
                         self.capabilities.reload && !self.busy,
                     ),
                 ],
-                Popup::Details(name) => {
-                    let values = self.detail_buttons(self.row_by_name(name));
+                Popup::Details(details) => {
+                    let values = self.detail_buttons(&details.row);
                     let count = values.len();
-                    values
+                    let mut buttons: Vec<_> = values
                         .into_iter()
                         .enumerate()
                         .map(|(index, (id, _, enabled))| {
                             (id, self.frame.footer(index, count), enabled && !self.busy)
                         })
-                        .collect()
+                        .collect();
+                    if let Some(bounds) = self.detail_layout(details, metrics).1 {
+                        buttons.push((33, bounds, !self.busy));
+                    }
+                    buttons
                 }
             };
         }
@@ -728,10 +787,10 @@ impl ModsDialog {
                 return vec![ModsCommand::Reload];
             }
             30..=33 => {
-                let Some(Popup::Details(name)) = &self.popup else {
+                let Some(Popup::Details(details)) = &self.popup else {
                     unreachable!()
                 };
-                let row = self.row_by_name(name);
+                let row = &details.row;
                 return vec![match id {
                     30 => ModsCommand::OpenFolder(row.loaded.file.clone()),
                     31 => ModsCommand::OpenUri(format!(
@@ -742,17 +801,18 @@ impl ModsDialog {
                         repo: row.repo.clone().unwrap(),
                         is_java: row.loaded.is_java(),
                     },
-                    33 => ModsCommand::ViewContent(name.clone()),
+                    33 => ModsCommand::ViewContent {
+                        title: details.title().to_owned(),
+                        contents: details.contents.clone(),
+                    },
                     _ => unreachable!(),
                 }];
             }
             1000.. => {
-                let row = &self.rows[(id - 1000) / 5];
+                let index = (id - 1000) / 5;
+                let row = &self.rows[index];
                 match (id - 1000) % 5 {
-                    0 => {
-                        self.detail_scroll = 0.0;
-                        self.popup = Some(Popup::Details(row.loaded.name.clone()));
-                    }
+                    0 => return vec![ModsCommand::ShowDetails(index)],
                     1 => {
                         let command = ModsCommand::SetEnabled {
                             name: row.loaded.name.clone(),
@@ -793,12 +853,12 @@ impl ModsDialog {
         }
         match event {
             UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
-            UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons()),
+            UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons(metrics)),
             UiInput::PointerUp => {
                 let pressed = self.frame.pressed.take();
                 if let Some(id) = self
                     .frame
-                    .hits(self.buttons())
+                    .hits(self.buttons(metrics))
                     .filter(|id| Some(*id) == pressed)
                 {
                     return self.activate(id);
@@ -820,9 +880,10 @@ impl ModsDialog {
                 }
             }
             UiInput::Scroll { amount } => {
-                if matches!(self.popup, Some(Popup::Details(_))) {
+                if let Some(Popup::Details(details)) = &self.popup {
+                    let (_, _, limit) = self.detail_layout(details, metrics);
                     self.detail_scroll =
-                        (self.detail_scroll + amount * 40.0 * self.frame.scale).max(0.0);
+                        (self.detail_scroll + amount * 40.0 * self.frame.scale).clamp(0.0, limit);
                 } else if self.popup.is_none() {
                     self.scroll += amount * 40.0 * self.frame.scale;
                     self.clamp_scroll();
@@ -896,7 +957,14 @@ impl ModsDialog {
             String::new()
         }
     }
-    fn draw_popup(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, popup: &Popup) {
+    fn draw_popup(
+        &self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        popup: &Popup,
+        metrics: &impl TextMetrics,
+    ) {
         match popup {
             Popup::Import => {
                 self.frame.button(
@@ -992,45 +1060,25 @@ impl ModsDialog {
                     !self.busy && (!reload || self.capabilities.reload),
                 );
             }
-            Popup::Details(name) => {
-                let row = self.row_by_name(name);
-                let loaded = &row.loaded;
-                let mut text = format!(
-                    "[gray]{}\n[]{}",
-                    bundle.resolve("@editor.name"),
-                    loaded.meta.display_name.as_ref().unwrap()
-                );
-                for (key, value) in [
-                    ("@editor.author", &loaded.meta.author),
-                    ("@mod.version", &loaded.meta.version),
-                    ("@editor.description", &loaded.meta.description),
-                ] {
-                    if let Some(value) = value {
-                        text.push_str(&format!("\n\n[gray]{}\n[]{value}", bundle.resolve(key)));
-                    }
-                }
-                let details = Self::state_details(row, bundle);
-                if !details.is_empty() {
-                    text.push_str(&format!(
-                        "\n\n[accent]{}\n[]{details}",
-                        bundle.resolve("@mod.disabled")
-                    ));
-                }
-                if row.repo.is_some() && !self.capabilities.github {
-                    text.push_str("\n\nReinstall: awaiting GitHub download backend connection.");
-                }
-                let p = self
-                    .frame
-                    .center(600.0, self.frame.height / self.frame.scale - 180.0);
-                list.push_clip(p.rect());
+            Popup::Details(details) => {
+                let (pane, button, limit) = self.detail_layout(details, metrics);
+                list.push_clip(pane.rect());
                 self.frame.label(
                     list,
                     bundle,
-                    &text,
-                    Bounds::new(p.x, p.y + self.detail_scroll, p.width, p.height),
+                    &details.text,
+                    Bounds { y: pane.y + self.detail_scroll.min(limit), ..pane },
                 );
                 list.pop_clip();
-                let buttons = self.detail_buttons(row);
+                if let Some(bounds) = button {
+                    self.frame.button(list, bundle, styles, 33, bounds, "@mods.viewcontent", !self.busy);
+                    crate::ui::icon_draw::centered(
+                        list,
+                        icon_code("book").unwrap(),
+                        [bounds.x + 26.0 * self.frame.scale, bounds.y + bounds.height / 2.0],
+                    );
+                }
+                let buttons = self.detail_buttons(&details.row);
                 let count = buttons.len();
                 for (index, (id, label, enabled)) in buttons.into_iter().enumerate() {
                     self.frame.button(
@@ -1108,9 +1156,13 @@ impl ModsDialog {
     }
     pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl TextMetrics) {
         self.prepare_text(bundle, metrics);
-        self.frame.background(list, bundle, styles, "@mods");
+        let title = match &self.popup {
+            Some(Popup::Details(details)) => details.title(),
+            _ => "@mods",
+        };
+        self.frame.background(list, bundle, styles, title);
         if let Some(popup) = &self.popup {
-            self.draw_popup(list, bundle, styles, popup);
+            self.draw_popup(list, bundle, styles, popup, metrics);
             if matches!(popup, Popup::Github(_)) {
                 self.repo_editor.as_mut().unwrap().draw(list, metrics, 1.0);
             }

@@ -3,7 +3,7 @@
 use super::{database_context::DatabaseContext, network_widgets::DialogFrame};
 use crate::{
     arc::graphics::Color,
-    ctype::{ContentKey, ContentValue, ModOrigin},
+    ctype::{ContentValue, ModOrigin},
     graphics::draw::{DrawList, FontKind, align},
     modding::LoadedMod,
     ui::{
@@ -11,45 +11,42 @@ use crate::{
         element::{Bounds, TextMetrics, WHITE},
     },
 };
-use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub struct ModContentDialog {
     pub shown: bool,
     frame: DialogFrame,
     title: String,
-    contents: Vec<ContentValue>,
+    contents: Arc<[ContentValue]>,
     brightness: Vec<Color>,
     scroll: f32,
 }
 
 impl ModContentDialog {
-    /// Both the details button and its grid use exactly the same visibility predicate.
-    fn owner<'a>(context: &'a DatabaseContext<'_>, key: ContentKey) -> Option<&'a str> {
-        match &context.content(key).minfo.origin {
-            Some(ModOrigin::Mod { name, .. }) if !context.hidden(key) => Some(name),
-            _ => None,
+    /// ModsDialog.showMod captures the flattened sequence when the details open.
+    pub(super) fn loaded_content(
+        loaded: &LoadedMod,
+        context: &DatabaseContext<'_>,
+    ) -> Arc<[ContentValue]> {
+        if !loaded.from_startup {
+            return Arc::default();
         }
-    }
-
-    pub fn content_counts(context: &DatabaseContext<'_>) -> BTreeMap<String, usize> {
-        let mut counts = BTreeMap::new();
-        for key in context.keys() {
-            if let Some(name) = Self::owner(context, key) {
-                *counts.entry(name.to_owned()).or_insert(0) += 1;
-            }
-        }
-        counts
-    }
-
-    pub fn show(&mut self, loaded: &LoadedMod, context: &DatabaseContext<'_>) {
-        self.title = loaded.meta.display_name.as_ref().unwrap().clone();
-        self.contents = context
+        context
             .keys()
             .into_iter()
-            .filter(|&key| Self::owner(context, key) == Some(loaded.name.as_str()))
-            .map(|key| context.bind(key))
-            .collect();
+            .map(|key| context.registry.value(key))
+            .filter(|value| {
+                matches!(&context.content_value(value).minfo.origin,
+                    Some(ModOrigin::Mod { name, .. }) if name == &loaded.name)
+                    && !context.hidden_value(value)
+            })
+            .collect()
+    }
+
+    pub fn show(&mut self, title: String, contents: Arc<[ContentValue]>) {
+        self.title = title;
+        self.contents = contents;
         self.brightness = vec![Color::WHITE; self.contents.len()];
         self.scroll = 0.0;
         self.frame.pressed = None;

@@ -104,6 +104,16 @@ impl Default for DesktopInput {
     }
 }
 impl DesktopInput {
+    // PlayerComp.unit clears the local input block on a new non-null unit.
+    pub(crate) fn sync_player_unit(&mut self, player: &Player) {
+        if self.handler.last_unit != player.unit {
+            self.handler.last_unit.clone_from(&player.unit);
+            if player.unit.is_some() {
+                self.handler.block = None;
+            }
+        }
+    }
+
     /// DesktopInput.updateState drops the drag and schematic actors on menu
     /// entry, before a later world can reuse the same tile coordinates.
     pub fn update_state(&mut self, state: &crate::game::GameState) {
@@ -441,6 +451,7 @@ impl DesktopInput {
         scene_has_keyboard: bool,
         minimap_shown: bool,
         scene_has_dialog: bool,
+        command_rect_has_dialog: bool,
         locked: bool,
         delta: f32,
         player_handle: &EntityHandle,
@@ -555,12 +566,14 @@ impl DesktopInput {
         }
         // Gesture callbacks have already marked tappedOne before the original
         // key-release rectangle phase. They retain the original selection.
-        if !scene_has_dialog && Self::release(input, bindings, Binding::Select)
+        if !command_rect_has_dialog && Self::release(input, bindings, Binding::Select)
             && self.handler.command_rect
         {
             self.select_units_rect(cursor_world, world, units, combat, frame, player_handle)?;
         }
         let player = frame.players.resolve_handle_mut(player_handle);
+        // Possession and respawn can switch the unit before the same tap reaches placement.
+        self.sync_player_unit(player);
         // Placement and unlock queries borrow the canonical Frame only until
         // the synchronous inventory-transfer phase below.
         let build_environment = BuildEnvironment {

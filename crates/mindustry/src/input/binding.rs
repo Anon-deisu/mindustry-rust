@@ -1310,9 +1310,10 @@ pub struct InputState {
 }
 impl InputState {
     pub fn key_down(&mut self, key: Key) {
-        if self.held.insert(key) {
-            self.tapped.insert(key);
-        }
+        // Arc KeyboardDevice.keyDown records each non-repeat press, including
+        // a keypad digit pressed while the matching number-row key is held.
+        self.held.insert(key);
+        self.tapped.insert(key);
     }
     pub fn key_up(&mut self, key: Key) {
         self.held.remove(&key);

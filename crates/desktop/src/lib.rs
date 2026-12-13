@@ -1114,8 +1114,8 @@ impl Application {
             if state == ElementState::Released {
                 if let Some(key) = mouse_key(button).filter(|key| self.input.pressed(*key)) {
                     self.input.key_up(key);
+                    // The desktop release poll finishes a rectangle started in the world.
                     self.command_gesture = native_command_selection::CommandGesture::default();
-                    self.input_controller.handler_mut().command_rect = false;
                 }
             }
             return;
@@ -2281,12 +2281,15 @@ impl Application {
         }
         self.fire_native_control(false)?;
         self.map_render_dirty = true;
+        self.reset_world_placement();
+        self.ui.hud.core_info.reset_used();
+        Ok(())
+    }
+    fn reset_world_placement(&mut self) {
         self.ui
             .placement
             .world_loaded(&mut self.input_controller.handler_mut().block);
         self.ui.placement.reset();
-        self.ui.hud.core_info.reset_used();
-        Ok(())
     }
     fn inventory_access(&self) -> (bool, bool) {
         match self
@@ -2399,13 +2402,16 @@ impl Application {
             || self.performance_overlay.captures_pointer(self.input.pointer);
         let scene_has_field = self.native_text_focus() || self.ui.config.has_keyboard_focus()
             || self.input_controller.handler().plan_config.borrow().has_keyboard_focus() || self.ui.chat.shown;
+        // DesktopInput polls groups before opening HUD dialogs. The player list
+        // is a table. Its popups are dialogs. Pointer capture is separate.
+        let command_has_dialog = !self.ui.player_list_binding_available();
         self.update_native_hud_bindings(scene_has_field, self.ui.has_dialog() || overlay_captured)?;
         let hud_shown = self.ui.hud.shown();
         let modal = self.ui.has_dialog() || overlay_captured;
         // Control updates command mode before PlacementFragment polls BlockSelect01..10.
         let was_command_mode = self.input_controller.handler().command_mode;
         let locked = self.input_controller.as_desktop_mut().unwrap().begin_command_selection(
-            &self.input, &self.bindings, scene_has_field, modal,
+            &self.input, &self.bindings, scene_has_field, command_has_dialog,
             self.logic.players.player(self.local_player_id), &self.logic.world, &self.logic.units,
             &self.logic.state, &self.ui.settings.settings, self.native_launch.renderer.is_cutscene(),
         );
@@ -2508,7 +2514,7 @@ impl Application {
         let scene_has_keyboard = scene_has_field || scene_has_dialog || minimap_shown;
         let command_view = self.camera.view(size.width, size.height);
         self.input_controller.as_desktop_mut().unwrap().update_command_selection(
-            &self.input, &self.bindings, scene_has_field, scene_has_dialog,
+            &self.input, &self.bindings, scene_has_field, command_has_dialog,
             &self.logic.world, &self.logic.units, &self.logic.state, &self.ui.settings.settings,
             self.logic.players.player(self.local_player_id).team, command_view, &mut position,
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64,
@@ -2534,6 +2540,8 @@ impl Application {
             );
             self.camera.zoom(zoom, bounds);
         }
+        // DesktopInput checks dialogs again after HUD bindings, before keyRelease(select).
+        let command_rect_has_dialog = !self.ui.player_list_binding_available();
         let player = self.logic.players.player(self.local_player_id).reference.clone();
         let events = self.with_input_simulation(
             |controller, input, bindings, config, _, unlock_events, logic, services| {
@@ -2548,7 +2556,8 @@ impl Application {
                 };
                 desktop.update(
                     input, bindings, mindustry::arc::math::Vec2::new(cursor[0], cursor[1]),
-                    mouse_captured, scene_has_field, scene_has_keyboard, minimap_shown, scene_has_dialog, locked, delta * 60.0, &player,
+                    mouse_captured, scene_has_field, scene_has_keyboard, minimap_shown, scene_has_dialog,
+                    command_rect_has_dialog, locked, delta * 60.0, &player,
                     &mut logic.world, &mut logic.units, &mut logic.combat, &mut frame,
                     &visibility, advanced, mindustry::content::Planets::SUN, config,
                     |key| unlock_events.push(key),

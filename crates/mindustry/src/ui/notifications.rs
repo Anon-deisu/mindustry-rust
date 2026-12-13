@@ -103,15 +103,22 @@ enum Button {
 }
 
 #[derive(Default)]
+struct LanguageRestart {
+    panel: Bounds,
+    label_y: f32,
+}
+
+#[derive(Default)]
 pub struct ErrorMessage {
     pub text: Option<String>,
     pub info: bool,
     width: f32,
     height: f32,
     scale: f32,
-    pointer: [f32; 2],
+    pub(super) pointer: [f32; 2],
     pressed: Option<Button>,
     exception: Option<ExceptionDetails>,
+    language_restart: Option<LanguageRestart>,
 }
 impl ErrorMessage {
     pub(super) fn show(&mut self, text: String, info: bool) {
@@ -119,6 +126,12 @@ impl ErrorMessage {
         self.info = info;
         self.pressed = None;
         self.exception = None;
+        self.language_restart = None;
+    }
+    pub(super) fn show_language_restart(&mut self, pointer: [f32; 2]) {
+        self.show("@language.restart".into(), true);
+        self.pointer = pointer;
+        self.language_restart = Some(LanguageRestart::default());
     }
     pub(super) fn show_exception(&mut self, title: &str, error: &(dyn std::error::Error + 'static)) {
         self.show(format!("{title}\n[lightgray]({error})"), false);
@@ -136,12 +149,28 @@ impl ErrorMessage {
     fn close(&mut self) {
         self.text = None;
         self.exception = None;
+        self.language_restart = None;
         self.pressed = None;
     }
     pub fn details_expanded(&self) -> bool {
         self.exception.as_ref().is_some_and(|details| details.expanded)
     }
-    pub(super) fn prepare(&mut self, metrics: &impl TextMetrics) {
+    pub(super) fn prepare(&mut self, metrics: &impl TextMetrics, bundle: &Bundle) {
+        if let Some(restart) = &mut self.language_restart {
+            let s = self.scale;
+            let label = bundle.resolve(self.text.as_deref().unwrap());
+            let body = metrics.wrapped_height(label, FontKind::Default, s, 400.0 * s);
+            let title = metrics.line_height(FontKind::Default, s);
+            // UI.showInfo packs an empty title, a 15-margin content table
+            // and a 50-high OK button padded by 4 inside Dialog's cells.
+            let width = (400.0 + 30.0 + 12.0 + 8.0) * s;
+            let height = title + body + (42.0 + 64.0 + 4.0) * s;
+            restart.panel = Bounds::new(
+                ((self.width - width) / 2.0).round(), ((self.height - height) / 2.0).round(),
+                width, height,
+            );
+            restart.label_y = restart.panel.y + 87.0 * s + body / 2.0;
+        }
         if let Some(details) = &mut self.exception {
             details.prepare(self.text.as_deref().unwrap(), self.width, self.height, self.scale, metrics);
         }
@@ -180,6 +209,14 @@ impl ErrorMessage {
         self.scale = scale;
     }
     fn button(&self, button: Button) -> Bounds {
+        if let Some(restart) = &self.language_restart {
+            return Bounds::new(
+                restart.panel.x + (restart.panel.width - 110.0 * self.scale) / 2.0,
+                restart.panel.y + 9.0 * self.scale,
+                110.0 * self.scale,
+                50.0 * self.scale,
+            );
+        }
         if let Some(details) = &self.exception {
             let (offset, width) = match button {
                 Button::Details => (-145.0, 180.0),
@@ -214,6 +251,7 @@ impl ErrorMessage {
         match input {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => self.close(),
+            UiInput::KeyEnter | UiInput::KeyShiftEnter if self.language_restart.is_some() => self.close(),
             UiInput::PointerDown => self.pressed = self.hit(),
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
@@ -246,7 +284,10 @@ impl ErrorMessage {
                 self.scale,
                 1.0,
             );
-        if self.info {
+        if let Some(restart) = &self.language_restart {
+            list.color = WHITE;
+            list.nine_patch("window-empty", restart.panel.rect(), self.scale);
+        } else if self.info {
             list.color = WHITE;
             list.nine_patch(
                 "window-empty",
@@ -282,16 +323,20 @@ impl ErrorMessage {
             );
         }
         list.color = WHITE;
+        let (label_y, alignment) = match &self.language_restart {
+            Some(restart) => (restart.label_y, align::CENTER),
+            None => (center_y + 15.0 * self.scale, align::CENTER | align::TOP),
+        };
         list.text_wrapped(
             bundle.resolve(text),
-            [self.width / 2.0, center_y + 15.0 * self.scale],
+            [self.width / 2.0, label_y],
             if self.info {
                 400.0 * self.scale
             } else {
                 self.width - 30.0 * self.scale
             },
             self.scale,
-            align::CENTER | align::TOP,
+            alignment,
             FontKind::Default,
         );
         if self.exception.is_some() {

@@ -232,27 +232,40 @@ textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
         state,
         registry,
         context,
+        MetaSource::Save,
         client,
         waves,
         apply_planet_rules,
-        world, units,
-    textures,
-)?;
+        world, units, textures,
+    )?;
     Ok((tags, pending))
 }
+
+pub enum MetaSource {
+    Save,
+    Editor,
+}
+
 pub fn apply_metadata(
     tags: &BTreeMap<String, String>,
     state: &mut GameState,
     registry: &ContentRegistry,
     context: &MetaReadContext<'_>,
+    source: MetaSource,
     client: Option<MetaReadClient<'_>>,
     waves: &mut Waves,
     apply_planet_rules: impl FnMut(SectorId, &mut Rules, &ContentRegistry, &JsonReadContext<'_>) -> io::Result<()>,
     world: &mut crate::core::World, units: &mut UnitWorld,
-textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
+    textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
 ) -> io::Result<PendingRules> {
+    // SaveIO.load starts with fresh rules. The editor has already checked that
+    // the patch region is empty, so its rules can be applied here even on v13.
+    let (wave_spacing, defer_rules) = match source {
+        MetaSource::Save => (state.rules.borrow().wave_spacing, context.version >= 13),
+        MetaSource::Editor => (Rules::default().wave_spacing, false),
+    };
     state.wave = integer(tags, "wave", 0);
-    state.wavetime = float(tags, "wavetime", state.rules.borrow().wave_spacing);
+    state.wavetime = float(tags, "wavetime", wave_spacing);
     // The source reads a float even though GameState.tick is a double.
     state.tick = f64::from(float(tags, "tick", 0.0));
     state.stats = GameStats::from_json(
@@ -260,14 +273,12 @@ textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
         registry,
     )
     .map_err(invalid)?;
-    state.map_locales = serde_json::from_value::<MapLocales>(parse_json(
-        tags.get("locales").map_or("{}", String::as_str),
-    )?)
-    .map_err(invalid)?;
+    state.map_locales = MapLocales::read_json(tags.get("locales").map_or("{}", String::as_str))
+        .map_err(invalid)?;
     let pending = PendingRules {
         rule_string: Some(tags.get("rules").cloned().unwrap_or_else(|| "{}".into())),
     };
-    if context.version < 13 {
+    if !defer_rules {
         pending.apply(
             state,
             registry,

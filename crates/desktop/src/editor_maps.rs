@@ -114,8 +114,16 @@ impl super::Application {
 
     pub(super) fn open_editor_map_file(&mut self, path: &Path) -> Result<(), Box<dyn Error>> {
         let map = mindustry::io::map_io::create_map(path, true, Version::current().build)?;
+        self.load_editor_source(map)?;
+        self.ui.editor.show();
+        Ok(())
+    }
+
+    pub(super) fn load_editor_source(&mut self, map: mindustry::maps::Map) -> io::Result<()> {
+        let source = self.with_save_runtime(|runtime| {
+            mindustry::io::map_io::read_editor_map(map, runtime)
+        })?;
         self.with_editor_simulation(|editor, logic, services| {
-            let registry = services.registry;
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
                 event_owners: mindustry::core::simulation_events::EventOwners::default(),
                 weather: &mut logic.weather,
@@ -132,8 +140,7 @@ impl super::Application {
             let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
             editor.begin_edit_map(
                 &mut logic.world,
-                registry,
-                &map,
+                source,
                 &mut logic.combat,
                 &mut access,
                 &mut frame,

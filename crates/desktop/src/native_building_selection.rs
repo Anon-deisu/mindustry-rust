@@ -1,13 +1,13 @@
 // Source: core/src/mindustry/graphics/OverlayRenderer.java (selected block)
 use super::Application;
 use mindustry::{
-    arc::math::Mathf,
+    arc::{graphics::Color, math::Mathf},
     core::runtime_context::UnitFrameContext,
     ctype::RuntimeUnlockContext,
     entities::UnitCombatAccess,
     game::Teams,
     graphics::{Drawf, Layer, Pal, building_selection, drawf::line_poly},
-    input::InputHandler,
+    input::{Binding, InputHandler},
     ui::fragments::placement_fragment::PlacementContext,
     world::TILE_SIZE,
 };
@@ -105,23 +105,58 @@ impl Application {
         self.draw_list.reset();
         self.draw_list.z = Layer::OVERLAY_UI;
         let native = self.native.as_ref().unwrap();
+        if let Some(mindustry::world::blocks::logic::runtime::LogicState::Message(message)) =
+            self.logic.world.processors.states.get(&building.id)
+        {
+            message.draw_select(
+                building, &self.ui.bundle, native.renderer.content_icons(),
+                self.ui.settings.settings.get_bool("pixelate"), self.ui_scale, &mut self.draw_list,
+                |text, scale, width| super::native_draw_group::measure_player_text(
+                    &native.renderer, text, scale, Some(width),
+                ),
+            );
+            return;
+        }
         mindustry::graphics::building_select_base::draw_select(
             &self.logic.world, &self.logic.units, &self.logic.state, &reference,
             &self.ui.bundle, self.ui.settings.settings.get_bool("pixelate"),
             self.ui_scale, &mut self.draw_list,
             |font, text, scale| native.renderer.font_metrics().glyph_layout_metrics(font, text, scale),
         );
-        if mindustry::world::blocks::distribution::runtime::LogisticsRuntime::draw_bridge_selection(
+        if !mindustry::world::blocks::distribution::runtime::LogisticsRuntime::draw_bridge_selection(
             &self.logic.world, &self.logic.units, building, &native.renderer, &mut self.draw_list,
         ) {
-            return;
+            super::native_placement::draw_support_selection(
+                &self.logic.world, &self.logic.units, building, &native.renderer, &mut self.draw_list,
+            );
+            building_selection::draw_item_select(
+                &self.logic.world, &self.logic.units, &reference, &mut self.draw_list,
+            );
         }
-        super::native_placement::draw_support_selection(
-            &self.logic.world, &self.logic.units, building, &native.renderer, &mut self.draw_list,
-        );
-        building_selection::draw_item_select(
-            &self.logic.world, &self.logic.units, &reference, &mut self.draw_list,
-        );
+
+        // OverlayRenderer.drawTop applies these after the selected subclass draws.
+        let block = self.logic.world.resolve_block(&building.block);
+        if !building.enabled && block.draw_disabled {
+            let cancel = native.renderer.icon_region("cancel");
+            self.draw_list.color = Color { a: 0.8, ..Color::SCARLET };
+            self.draw_list.sprite(&cancel.name, building.x, building.y, 6.0, 6.0, 0.0);
+            self.draw_list.reset();
+        }
+        if self.input.down(&self.bindings, Binding::RotatePlaced)
+            && block.rotate && block.quick_rotate && Teams::can_interact(player.team, building.team)
+        {
+            super::native_builder_plan::draw_arrow(
+                block, building.tile_x(), building.tile_y(), building.rotation,
+                &native.renderer, true, &mut self.draw_list,
+            );
+            let side = block.size as f32 * TILE_SIZE;
+            self.draw_list.color = Color {
+                a: 0.3 + Mathf::absin(self.logic.world.time, 4.0, 0.2),
+                ..Pal::ACCENT
+            };
+            self.draw_list.rect(building.x - side / 2.0, building.y - side / 2.0, side, side);
+            self.draw_list.color = Color::WHITE;
+        }
     }
 
     /// OverlayRenderer.drawTop: the drag follows the current player unit, even

@@ -185,12 +185,10 @@ impl LogicState {
         registry: &crate::content::ContentRegistry,
         unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> Result<(), AssembleError> {
-        let processor = matches!(self, Self::Processor(_));
         let reference = |kind, id| content(kind, id).and_then(|id| match kind {
-            // WaitI reads a non-null content variable as one second after resuming.
-            ContentType::Item if processor => Some(registry.item_reference(id)),
-            ContentType::Liquid if processor => Some(registry.liquid_reference(id)),
-            ContentType::Status if processor => Some(registry.status_reference(id)),
+            ContentType::Item => Some(registry.item_reference(id)),
+            ContentType::Liquid => Some(registry.liquid_reference(id)),
+            ContentType::Status => Some(registry.status_reference(id)),
             ContentType::Block => Some(world.block_ref(id)),
             ContentType::Weather => Some(registry.weather_reference(id)),
             ContentType::Unit => Some(registry.unit_reference(id)),

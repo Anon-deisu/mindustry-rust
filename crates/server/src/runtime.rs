@@ -496,11 +496,6 @@ impl ServerRuntime {
                 }
             }
         }
-        self.net_server.update_client_commands(
-            &mut self.network,
-            &self.logic,
-            crate::server_network::headless_local_message,
-        )?;
         messages.append(&mut self.network_messages);
         Ok(messages)
     }

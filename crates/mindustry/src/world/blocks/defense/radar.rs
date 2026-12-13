@@ -4,7 +4,7 @@ use crate::{
     ContentId,
     arc::{graphics::Color, math::Mathf},
     graphics::{
-        draw::{DrawList, TextureRegion},
+        draw::{DrawList, RegionSource, TextureRegion},
         drawf::Drawf,
         layer::Layer,
         pal::Pal,
@@ -14,7 +14,16 @@ use crate::{
 use std::io::{Read, Write};
 
 #[derive(Debug)]
+struct RadarRegions {
+    base: TextureRegion,
+    region: TextureRegion,
+    glow: TextureRegion,
+}
+
+#[derive(Debug)]
 pub struct Radar {
+    pub(crate) declared_regions: Vec<String>,
+    regions: Option<RadarRegions>,
     pub discovery_time: f32,
     pub rotate_speed: f32,
     pub glow_color: Color,
@@ -29,12 +38,33 @@ impl Radar {
         block.outline_icon = true;
         block.fog_radius = 10;
         Self {
+            declared_regions: Vec::new(),
+            regions: None,
             discovery_time: 600.0,
             rotate_speed: 2.0,
             glow_color: Pal::TURRET_HEAT,
             glow_scl: 5.0,
             glow_mag: 0.6,
         }
+    }
+
+    pub(super) fn load_regions(&mut self, block: &Block, atlas: &dyn RegionSource) {
+        // Radar draws Block.region, which Block.load replaces with the first variant.
+        let region = if block.variants == 0 {
+            atlas.region(&block.name)
+        } else {
+            atlas.region(&format!("{}1", block.name))
+        };
+        self.regions = Some(RadarRegions {
+            base: atlas.region(&format!("{}-base", block.name)),
+            region,
+            glow: atlas.region(&format!("{}-glow", block.name)),
+        });
+    }
+
+    pub(super) fn icons(&self) -> Vec<TextureRegion> {
+        let regions = self.regions.as_ref().unwrap();
+        vec![regions.base.clone(), regions.region.clone()]
     }
 }
 pub trait RadarContext {
@@ -92,6 +122,13 @@ impl RadarBuild {
             (self.progress + building.edelta(delta) / definition.with_radar(|config| config.discovery_time)).clamp(0.0, 1.0);
         self.total_progress += building.efficiency * building.edelta(delta);
     }
+    pub(super) fn draw_loaded(
+        &self, building: &Building, block: &Radar, time: f32, draw: &mut DrawList,
+    ) {
+        let RadarRegions { base, region, glow } = block.regions.as_ref().unwrap();
+        self.draw(building, block, base, region, glow, time, draw);
+    }
+
     pub fn draw(
         &self,
         building: &Building,

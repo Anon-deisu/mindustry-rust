@@ -220,7 +220,27 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             return Ok(());
         }
     }
+    if super::door_content::initialize(world, reference) {
+        return Ok(());
+    }
+    if super::wall_content::initialize(world, reference) {
+        return Ok(());
+    }
+    if super::mend_content::is_projector(world, reference) {
+        // Both projectors inherit Block.init without a configuration handler.
+        world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
+        return Ok(());
+    }
+    if super::barrier_content::initialize(world, reference) {
+        return Ok(());
+    }
     if let Some(definition) = world.defense.blocks.get(&reference.object_id()) {
+        use crate::world::blocks::defense::runtime::DefenseBlock;
+        if matches!(&*definition.borrow(), DefenseBlock::Overdrive(_) | DefenseBlock::Radar(_)) {
+            // Both inherit Block.init and register no configuration handlers.
+            world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
+            return Ok(());
+        }
         if let crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(tower) =
             &mut *definition.borrow_mut()
         {

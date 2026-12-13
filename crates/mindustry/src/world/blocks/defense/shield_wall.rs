@@ -20,6 +20,7 @@ pub struct ShieldWall {
     pub glow_color: Color,
     pub glow_mag: f32,
     pub glow_scl: f32,
+    pub glow_region: Option<TextureRegion>,
 }
 impl ShieldWall {
     pub fn new(block: &mut Block) -> Self {
@@ -33,6 +34,7 @@ impl ShieldWall {
             glow_color: Color::new(1.0, 117.0 / 255.0, 49.0 / 255.0, 0.5),
             glow_mag: 0.6,
             glow_scl: 8.0,
+            glow_region: None,
         }
     }
     pub fn init(&mut self, block: &mut Block) {

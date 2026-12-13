@@ -73,11 +73,11 @@ impl WorldReloader {
     ) -> io::Result<()> {
         if self.was_server {
             for &id in &self.players {
-                let Some(connection) = net
+                let Some((connection, kicked)) = net
                     .connections
                     .values()
                     .find(|connection| connection.player == Some(id))
-                    .map(|connection| connection.id)
+                    .map(|connection| (connection.id, connection.kicked))
                 else {
                     continue;
                 };
@@ -90,6 +90,11 @@ impl WorldReloader {
                 if logic.state.rules.borrow().pvp {
                     let team = server.assign_team_with_players(logic, Some(id), &self.players)?;
                     logic.players.player_mut(id).team = team;
+                }
+                // A vote can pass earlier in this queue drain. Its transport is
+                // closed before the dedicated server processes the leave event.
+                if server.headless && kicked {
+                    continue;
                 }
                 server.send_world_and_assets(net, logic, connection, |logic, player, output| {
                     write_world(logic, player, output)

@@ -73,6 +73,8 @@ pub(crate) fn resolve_class(
         "TreeBlock" => Ok(BlockClass::TreeBlock),
         "StaticTree" => Ok(BlockClass::StaticTree),
         "TallBlock" => Ok(BlockClass::TallBlock),
+        "Wall" => Ok(BlockClass::Wall),
+        "ShieldWall" => Ok(BlockClass::ShieldWall),
         "GenericCrafter" => Ok(BlockClass::GenericCrafter),
         "AttributeCrafter" => Ok(BlockClass::AttributeCrafter),
         "HeatCrafter" => Ok(BlockClass::HeatCrafter),
@@ -80,6 +82,14 @@ pub(crate) fn resolve_class(
         "HeatConductor" => Ok(BlockClass::HeatConductor),
         "Separator" => Ok(BlockClass::Separator),
         "WallCrafter" => Ok(BlockClass::WallCrafter),
+        "Door" => Ok(BlockClass::Door),
+        "AutoDoor" => Ok(BlockClass::AutoDoor),
+        "MendProjector" => Ok(BlockClass::MendProjector),
+        "RegenProjector" => Ok(BlockClass::RegenProjector),
+        "OverdriveProjector" => Ok(BlockClass::OverdriveProjector),
+        "Radar" => Ok(BlockClass::Radar),
+        "ForceProjector" => Ok(BlockClass::ForceProjector),
+        "BaseShield" => Ok(BlockClass::BaseShield),
         "RepairTower" => Ok(BlockClass::RepairTower),
         "UnitBlock" => Ok(BlockClass::UnitBlock),
         "UnitFactory" => Ok(BlockClass::UnitFactory),
@@ -202,6 +212,31 @@ pub(crate) fn install(
     }
     if matches!(class, BlockClass::Drill | BlockClass::BurstDrill | BlockClass::BeamDrill) {
         return super::drill_content::construct(world, class, id, name);
+    }
+    if matches!(class, BlockClass::Door | BlockClass::AutoDoor) {
+        return super::door_content::construct(world, class, id, name);
+    }
+    if matches!(class, BlockClass::Wall | BlockClass::ShieldWall) {
+        return super::wall_content::construct(world, class, id, name);
+    }
+    if matches!(class, BlockClass::MendProjector | BlockClass::RegenProjector) {
+        return super::mend_content::construct(world, class, id, name);
+    }
+    if matches!(class, BlockClass::OverdriveProjector | BlockClass::Radar) {
+        use crate::world::blocks::defense::{OverdriveProjector, radar::Radar, runtime::DefenseBlock};
+        let mut block = crate::world::Block::new(id, name);
+        let (subclass, definition) = if class == BlockClass::OverdriveProjector {
+            ("OverdriveProjector", DefenseBlock::Overdrive(OverdriveProjector::new(&mut block)))
+        } else {
+            ("Radar", DefenseBlock::Radar(Radar::new(&mut block)))
+        };
+        block.subclass = Some(subclass.into());
+        let reference = world.blocks.declare(block, class);
+        world.defense.register(&reference, definition);
+        return reference;
+    }
+    if matches!(class, BlockClass::ForceProjector | BlockClass::BaseShield) {
+        return super::barrier_content::construct(world, class, id, name);
     }
     if class == BlockClass::RepairTower {
         use crate::world::blocks::{defense::runtime::DefenseBlock, units::repair_tower::RepairTower};

@@ -1,9 +1,9 @@
 {
-  "published_baseline": "ONE175b",
-  "build_baseline": "ONE176a",
-  "direct_changed_paths": 42,
-  "published_changed_paths": 96,
-  "source_lineage_sha256": "46b0121c6537e4f7c35293b23ef7f744cd3437f528d9283b529831c47afca5f9",
+  "published_baseline": "ONE177a",
+  "build_baseline": "ONE178a",
+  "direct_changed_paths": 56,
+  "published_changed_paths": 87,
+  "source_lineage_sha256": "95ae78deb5036e9a3036ead449e69108becd5251e53514ef886a235eb5d2db70",
   "display_version": "release build 160.8 (Rust port)",
   "game_version": {
     "kind": "official",
@@ -15,40 +15,40 @@
   },
   "network_build": 160,
   "version_projection_sha256": "057ee4f23ed30981d0a7ae217774ca0c51706ce7de8315f013eb2e9f7e4d1c37",
-  "bundle_acceptance_sha256": "1b01c62ad81ad4c6185285cfc6ed36ce6f478e9347d92da3670ca63b49ea35a5",
+  "bundle_acceptance_sha256": "7d2bc5a49c57d948661a2276332dd629ca05a613d7e882b97740ae0f275172d3",
   "stages_by_snapshot": {
-    "ONE176a": {
+    "ONE178a": {
       "check": 0
     },
-    "ONE177a": {
+    "ONE179a": {
       "check": 0,
       "desktop": 0,
       "server": 0
     }
   },
-  "snapshot": "ONE177a",
+  "snapshot": "ONE179a",
   "executable": "Mindustry.exe",
-  "sha256": "41e167745b0529c8bfdc86852b5a773e2618c41a142d5c7f9e7d7adf48467610",
+  "sha256": "82292fbfe37b7cc3488da50a839801a75d0379fa41918a2770afca4219529e9e",
   "server_executable": "mindustry-server.exe",
-  "server_sha256": "9b6e34bbf167f278c68af9f7600a6a70c97ccbff590cd3c36a5f883e0d75fd8b",
-  "source_snapshot": "target/verification/wave154/integrate_ready/ONE177a",
-  "source_manifest": "target/verification/wave154/integrate_ready/ONE177a-final.json",
-  "source_manifest_sha256": "477b396875bc25342c36162d592c24827d16912b3a9d6bb13fa191a809e390d9",
-  "source_files": 2050,
-  "previous_snapshot": "ONE175b",
-  "previous_sha256": "8ebd4f8e6c7068cf5f972c5a25812c95ed7a7b93dcdbcf70218d79ec651d54e5",
-  "published_source_parent": "778d91c794f57a81c1f7fbf8e7797c44fe5cf8c2",
+  "server_sha256": "144e70839f28b43ab21fedd4fc156990ee3c88dde6083ca4dbd5798044ea8bf9",
+  "source_snapshot": "target/verification/wave154/integrate_ready/ONE179a",
+  "source_manifest": "target/verification/wave154/integrate_ready/ONE179a-final.json",
+  "source_manifest_sha256": "efd3b05f28313186f3ad075ea9d812b18fa6482832dc14b70773c319014eb328",
+  "source_files": 2055,
+  "previous_snapshot": "ONE177a",
+  "previous_sha256": "41e167745b0529c8bfdc86852b5a773e2618c41a142d5c7f9e7d7adf48467610",
+  "published_source_parent": "83a9a6dedd591260e8b9340e0f60795bcfdcac86",
   "launcher": "Play-Mindustry.cmd",
   "assets": "target/assets",
-  "root_acceptance_record": "target/verification/wave154/root-release177a-acceptance.json",
-  "root_acceptance_record_sha256": "7f4d7fdac982adbb4e1a51d6530bfe92e50c2b8d791ad54f49536f3fc7f14b1b",
-  "bundle_sha256": "b67897f0375e60803b9185750693f9c6bd43a9633723e276b0b2b73cc5b9fd17",
+  "root_acceptance_record": "target/verification/wave154/root-release179a-acceptance.json",
+  "root_acceptance_record_sha256": "1c1aa161f377735959aff9f58b703ead0157a38d09d28b0d271dc01aa5cf30f8",
+  "bundle_sha256": "d10d09b725f159208ec9b8724d9ea261b090b1b1f6665d01bdc19e6a2f29e8b0",
   "verified": [
     "内置资源版在空数据目录中首次解压，进入中文主菜单，显示 release build 160.8 (Rust port)。解压出的客户端与桌面构建一致。",
-    "用鼠标打开设置，点击返回后回到主菜单，设置项根据鼠标位置重新高亮，程序正常退出。"
+    "从开始游戏打开自定义游戏，地图列表正常显示。直接输入 Maze 后只剩对应的地图卡片和预览，按 Esc 回到主菜单，程序正常退出。"
   ],
   "scope_limits": [
-    "本次只运行了内置资源版的中文菜单与设置返回流程。游戏内操作、多人联机、存档和模组改动未在本版本逐项实测。"
+    "本次只运行了内置资源版的中文菜单、地图浏览与搜索返回流程。游戏内操作、多人联机、存档和模组改动未在本版本逐项实测。"
   ],
   "root_visual_approval": true,
   "vendor_license_review": {
@@ -57,7 +57,7 @@
     "unchanged_vendor_source": true
   },
   "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
-  "updated_utc": "2026-12-12T22:49:15.604002+00:00",
-  "release_notes": "docs/SNAPSHOT177A.md",
-  "release_notes_sha256": "15fa9867ea3ecad2310afe1d0f0dfc6d5328b5bcc6393ef09b5cfb7a564d1244"
+  "updated_utc": "2026-12-12T23:59:16.845283+00:00",
+  "release_notes": "docs/SNAPSHOT179A.md",
+  "release_notes_sha256": "382063b2fff3ab06a9a13063669ac7c8386ae3a094943d298280569c2c333726"
 }

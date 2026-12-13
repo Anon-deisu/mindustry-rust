@@ -81,7 +81,7 @@ impl CanonicalRuntime<'_> {
         object(HostObject::Sound { id, random: self.logic.world.declared_sounds.random(id).is_some() })
     }
 
-    fn content_receiver(&self, content: &ContentValue) -> Result<&UnlockableContent, HostError> {
+    pub(super) fn content_receiver(&self, content: &ContentValue) -> Result<&UnlockableContent, HostError> {
         if !is_unlockable(content.key().content_type) {
             return Err(error(format!("{} is not UnlockableContent", content.key().content_type)));
         }
@@ -213,15 +213,16 @@ impl CanonicalRuntime<'_> {
                             "itemCapacity" => HostValue::Number(unit.item_capacity as f64), "hidden" => HostValue::Bool(unit.hidden), _ => unreachable!(),
                         });
                     }
-                    (ContentValue::Item(r), "hidden") => return Ok(HostValue::Bool(self.logic.world.items.resolve(r).hidden)),
-                    (ContentValue::Liquid(r), "hidden") => return Ok(HostValue::Bool(self.logic.world.liquids.resolve(r).hidden)),
                     _ => {}
                 }
-                let value = self.content_receiver(value)?;
+                let content = self.content_receiver(value)?;
                 match name {
-                    "localizedName" => text(&value.localized_name), "description" => optional_text(&value.description),
-                    "details" => optional_text(&value.details), "alwaysUnlocked" => HostValue::Bool(value.always_unlocked),
-                    "techNode" => nullable(value.tech_node.clone(), TechNode),
+                    "localizedName" => text(&content.localized_name), "description" => optional_text(&content.description),
+                    "details" => optional_text(&content.details), "alwaysUnlocked" => HostValue::Bool(content.always_unlocked),
+                    "techNode" => nullable(content.tech_node.clone(), TechNode),
+                    _ if matches!(value, ContentValue::Item(_) | ContentValue::Liquid(_)) => {
+                        return self.resource_field(value, content, name);
+                    }
                     _ => return Err(missing(receiver, name)),
                 }
             }
@@ -428,6 +429,9 @@ impl CanonicalRuntime<'_> {
                     HostValue::Bool(if name == "locked" { !unlocked } else { unlocked })
                 }
                 "isHidden" => HostValue::Bool(self.content_hidden(value)?),
+                _ if matches!(value, ContentValue::Item(_) | ContentValue::Liquid(_)) => {
+                    return self.resource_call(value, name, args);
+                }
                 _ => return Err(missing(receiver, name)),
             },
             ContentType(kind) => match name { "ordinal" => HostValue::Number(*kind as u8 as f64), "name" => text(kind.name()), _ => return Err(missing(receiver, name)) },

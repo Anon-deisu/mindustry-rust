@@ -19,7 +19,7 @@ use crate::{
         bullet::{Bullet, BulletType, defense_adapter::WallBulletRef},
         damage,
     },
-    graphics::draw::{DrawList, TextureRegion},
+    graphics::draw::{DrawList, RegionSource, TextureRegion},
     world::{
         Block, Building, Definition,
         consumers::{ConsumerContext, ConsumptionState},
@@ -62,6 +62,66 @@ pub enum DefenseBlock {
     Force(ForceProjector),
 }
 impl DefenseBlock {
+    pub fn load_draw_regions(&mut self, block: &mut Block, regions: &dyn RegionSource) {
+        match self {
+            wall @ (DefenseBlock::Wall(_) | DefenseBlock::ShieldWall(_)) => {
+                wall.load_wall_regions(block, regions);
+            }
+            DefenseBlock::Mend(config) => config.load_regions(regions),
+            DefenseBlock::Regen(config) => config.drawer.load(block, regions),
+            DefenseBlock::RepairTurret(config) => config.load_regions(block, regions),
+            config @ (DefenseBlock::Overdrive(_) | DefenseBlock::Radar(_)) => {
+                config.load_overdrive_radar_regions(block, regions);
+            }
+            config @ (DefenseBlock::Force(_) | DefenseBlock::BaseShield(_)) => {
+                config.load_barrier_regions(block, regions);
+            }
+            _ => {},
+        }
+    }
+    // ContentParser looks up explicit sprites before Block.load replaces the fields.
+    pub fn load_overdrive_radar_regions(&mut self, block: &Block, atlas: &dyn RegionSource) {
+        let read_sprites = |names: &mut Vec<String>| {
+            for name in names.drain(..) {
+                if !atlas.is_found(&atlas.region(&name)) {
+                    let warning = format!("Sprite not found: '{name}'");
+                    eprintln!("{warning}");
+                    if let Some(asset) = &block.minfo.asset {
+                        asset.content_mut().warnings.push(warning);
+                    }
+                }
+            }
+        };
+        match self {
+            Self::Overdrive(config) => {
+                read_sprites(&mut config.declared_regions);
+                config.top_region = Some(atlas.region(&format!("{}-top", block.name)));
+            }
+            Self::Radar(config) => {
+                read_sprites(&mut config.declared_regions);
+                config.load_regions(block, atlas);
+            }
+            _ => {}
+        }
+    }
+
+    // Shared by Mods.loadSync, the final atlas and DataPatcher's per-content load.
+    pub fn load_barrier_regions(&mut self, block: &Block, atlas: &dyn crate::graphics::draw::RegionSource) {
+        let declared = match self {
+            Self::Force(config) => &mut config.declared_regions,
+            Self::BaseShield(config) => &mut config.declared_regions,
+            _ => return,
+        };
+        for name in declared.drain(..) {
+            if !atlas.is_found(&atlas.region(&name)) {
+                eprintln!("Sprite not found: '{name}'");
+            }
+        }
+        if let Self::Force(config) = self {
+            // ContentRegions.loadRegions: @Load("@-top") has no fallback.
+            config.top_region = Some(atlas.region(&format!("{}-top", block.name)));
+        }
+    }
     pub fn visit_resource_refs(&self, mut visitor: impl FnMut(&ContentRef)) {
         if let Self::Regen(config) = self {
             config.drawer.visit_resource_refs(&mut visitor);
@@ -284,11 +344,7 @@ impl DefenseRuntime {
         TurretRuntime::load_drawers(world, regions);
         for definition in world.defense.blocks.values() {
             let block = world.blocks.resolve_mut(definition.content_ref());
-            match &mut *definition.borrow_mut() {
-                DefenseBlock::Regen(config) => config.drawer.load(block, regions),
-                DefenseBlock::RepairTurret(config) => config.load_regions(block, regions),
-                _ => {},
-            }
+            definition.borrow_mut().load_draw_regions(block, regions);
         }
     }
 

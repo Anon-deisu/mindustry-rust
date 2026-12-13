@@ -1290,12 +1290,19 @@ impl ServerControl {
         Ok(())
     }
     pub fn update(&mut self, delta: f32) -> io::Result<()> {
-        // Reload at this runnable's position, before the next application task.
+        // Both timers run at their own queue positions, on either side of Groups.clear.
         let queue = self.runtime.logic.world.app_tasks.clone();
         queue.try_run(|task| -> io::Result<()> {
             self.runtime.with_runtime_services(|logic, services| {
                 logic.run_app_task(task, services, None)
             })?;
+            if self.runtime.net_server.client_commands.vote_timer_ready() {
+                self.runtime.net_server.update_client_commands(
+                    &mut self.runtime.network,
+                    &self.runtime.logic,
+                    crate::server_network::headless_local_message,
+                )?;
+            }
             if self.next_game.as_ref().is_some_and(|next| next.ready.get()) {
                 let next = self.next_game.take().unwrap();
                 match self.runtime.reload_map(next.map, self.last_mode) {

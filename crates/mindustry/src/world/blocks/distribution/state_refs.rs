@@ -113,7 +113,8 @@ pub fn handle_core_item(
     drop(definition_body);
     let team = building.team;
     if team == frame.state.rules.borrow().default_team {
-        *frame.state.stats.core_item_count.entry(item.clone()).or_insert(0) += 1;
+        let count = frame.state.stats.core_item_count.entry(item.clone()).or_default();
+        *count = count.wrapping_add(1);
     }
     let LogisticsState::Core(core) = state(
         world,

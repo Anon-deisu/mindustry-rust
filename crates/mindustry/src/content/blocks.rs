@@ -7643,16 +7643,6 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "force-projector")?;
             let mut b = Block::new(id, "force-projector");
             let mut config = ForceProjector::new(&mut b);
-            b.update = true;
-            b.solid = true;
-            b.group = BlockGroup::Projectors;
-            b.has_power = true;
-            b.has_liquids = true;
-            b.has_items = true;
-            b.env_enabled |= env::SPACE;
-            b.ambient_sound = "loopShield".into();
-            b.ambient_sound_volume = 0.1;
-            b.flags = vec![BlockFlag::Shield];
             b.size = 3;
             b.subclass = Some("ForceProjector".into());
             config.phase_radius_boost = 80.0;
@@ -7680,9 +7670,9 @@ impl Blocks {
             ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(4.0, 0.0, false)));
-            config.init(&mut b);
-            initialize(&mut b, items, liquids);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1966:26"));
+            logistics.pending_content_initialization.push(reference.clone());
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Force(config));
@@ -7854,11 +7844,6 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "shield-projector")?;
             let mut b = Block::new(id, "shield-projector");
             let config = crate::world::blocks::defense::base_shield::BaseShield::new(&mut b);
-            b.has_power = true;
-            b.update = true;
-            b.solid = true;
-            b.rebuildable = false;
-            b.allowed_in_payloads = false;
             b.size = 3;
             b.subclass = Some("BaseShield".into());
             b.category = Category::Effect;
@@ -7868,6 +7853,7 @@ impl Blocks {
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2050:27"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
+            logistics.pending_content_initialization.push(reference.clone());
             defense.register(&reference, DefenseBlock::BaseShield(config));
             registry.bind_builtin_block(builtin_reference);
         }
@@ -7876,13 +7862,9 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "large-shield-projector")?;
             let mut b = Block::new(id, "large-shield-projector");
-            let config = crate::world::blocks::defense::base_shield::BaseShield::new(&mut b);
-            b.has_power = true;
-            b.update = true;
-            b.solid = true;
-            b.rebuildable = false;
-            b.allowed_in_payloads = false;
+            let mut config = crate::world::blocks::defense::base_shield::BaseShield::new(&mut b);
             b.size = 4;
+            config.radius = 400.0;
             b.subclass = Some("BaseShield".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::EditorOnly;
@@ -7891,6 +7873,7 @@ impl Blocks {
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2058:32"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
+            logistics.pending_content_initialization.push(reference.clone());
             defense.register(&reference, DefenseBlock::BaseShield(config));
             registry.bind_builtin_block(builtin_reference);
         }

@@ -559,6 +559,29 @@ impl HudFragment {
                 FontKind::Outline,
             );
         }
+        if !self.mobile && self.waiting_for_players && logic.state.is_paused() {
+            let text = bundle.resolve("@waiting.players");
+            let pad = 18.0 * self.scale;
+            let width = metrics.width(text, FontKind::Outline, self.scale) + 2.0 * pad;
+            let height = metrics.line_height(FontKind::Outline, self.scale) + 2.0 * pad;
+            // Arc Table rounds the top offset before converting to bottom-left coordinates.
+            let bounds = Bounds::new(
+                ((self.width - width) / 2.0).round(),
+                self.height - ((self.height - height) / 2.0).round() - height.round(),
+                width.round(),
+                height.round(),
+            );
+            styles.drawables["black6"].draw(list, bounds, self.scale, 1.0);
+            list.color = WHITE;
+            list.text(
+                text,
+                [bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Outline,
+            );
+        }
         self.core_info.draw(list, logic, bundle, metrics, icons, self.delta, bar_top_width);
         list.reset();
     }

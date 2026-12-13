@@ -11,7 +11,7 @@ use crate::{
         layer::Layer,
     },
     world::{
-        Block, Building,
+        Block, Building, TILE_SIZE,
         consumers::{ConsumeCoolant, Consumer, ConsumerRef},
         meta::{BlockFlag, BlockGroup, env},
     },
@@ -34,10 +34,14 @@ pub struct ForceProjector {
     pub coolant_consumption: f32,
     pub consume_coolant: bool,
     pub crash_damage_multiplier: f32,
+    pub break_sound: String,
+    pub hit_sound: String,
     pub hit_sound_volume: f32,
     pub absorb_effect: String,
     pub shield_break_effect: String,
     pub force_shrink_effect: String,
+    pub top_region: Option<TextureRegion>,
+    pub(crate) declared_regions: Vec<String>,
     pub item_consumer: Option<ConsumerRef>,
     pub coolant_consumer: Option<ConsumerRef>,
 }
@@ -52,6 +56,8 @@ impl ForceProjector {
         block.has_liquids = true;
         block.has_items = true;
         block.env_enabled |= env::SPACE;
+        block.ambient_sound = "loopShield".into();
+        block.ambient_sound_volume = 0.1;
         block.flags = vec![BlockFlag::Shield];
         let coolant = ConsumeCoolant::new(0.1);
         let coolant = block.add_consumer(Consumer::Coolant(coolant));
@@ -76,10 +82,14 @@ impl ForceProjector {
             coolant_consumption: 0.1,
             consume_coolant: true,
             crash_damage_multiplier: 2.0,
+            break_sound: "shieldBreak".into(),
+            hit_sound: "shieldHit".into(),
             hit_sound_volume: 0.12,
             absorb_effect: "absorb".into(),
             shield_break_effect: "shieldBreak".into(),
             force_shrink_effect: "forceShrink".into(),
+            top_region: None,
+            declared_regions: Vec::new(),
             item_consumer: None,
             coolant_consumer: Some(coolant),
         }
@@ -88,9 +98,10 @@ impl ForceProjector {
         false
     }
     pub fn init(&mut self, block: &mut Block) {
-        block.clip_size = block
-            .clip_size
-            .max((self.radius + self.phase_radius_boost + 3.0) * 2.0);
+        block.clip_size = Mathf::max(
+            block.clip_size,
+            block.size as f32 * TILE_SIZE + (self.radius + self.phase_radius_boost + 3.0) * 2.0,
+        );
     }
 }
 

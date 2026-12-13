@@ -6,6 +6,24 @@ use std::collections::HashMap;
 #[serde(transparent)]
 pub struct MapLocales(pub HashMap<String, HashMap<String, String>>);
 impl MapLocales {
+    /// MapLocales.read requests String.class even for Arc's unquoted scalar values.
+    pub fn read_json(text: &str) -> Result<Self, String> {
+        let mut value = crate::io::json_reader::parse(&text.replace("io.anuke.", ""))
+            .map_err(|error| error.to_string())?;
+        if let Some(locales) = value.as_object_mut() {
+            for bundle in locales.values_mut() {
+                if let Some(properties) = bundle.as_object_mut() {
+                    for property in properties.values_mut() {
+                        if property.is_number() || property.is_boolean() {
+                            *property = serde_json::Value::String(property.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        serde_json::from_value(value).map_err(|error| error.to_string())
+    }
+
     pub fn copy(&self) -> Self {
         self.clone()
     }

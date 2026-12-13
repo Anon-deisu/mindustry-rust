@@ -346,6 +346,7 @@ impl super::Application {
         self.logic.units.network_client = self.net.client();
         let request = self.saves.prepare_slot_load(id);
         let meta = self.with_save_runtime(|runtime| runtime.load(&request.file))?;
+        self.reset_world_placement();
         self.saves.commit_slot_loaded(request.id, meta);
         self.logic.state.rules.borrow_mut().editor = false;
         self.logic.state.rules.borrow_mut().sector = None;

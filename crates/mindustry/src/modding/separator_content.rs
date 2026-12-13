@@ -116,19 +116,7 @@ pub(super) fn read_field(
         (ProductionBlock::WallCrafter(crafter), "itemConsumer") => {
             // ContentParser assigns a separate Consume field. Only "consumes"
             // appends to the block's consumeBuilder.
-            let Jval::Object(entries) = value else {
-                return Err("Consume requires a concrete type".into());
-            };
-            let raw = entries.iter().find(|(key, _)| key.eq_ignore_ascii_case("type"))
-                .map(|(_, value)| string(value)).transpose()?.ok_or("Cannot instantiate abstract class Consume")?;
-            let mut mapped = raw.clone();
-            if let Some(first) = mapped.get_mut(..1) {
-                first.make_ascii_uppercase();
-            }
-            let class = CLASSES.iter().find(|(simple, qualified)| {
-                *simple == mapped || (allow_classes && *qualified == raw)
-            }).map(|(simple, _)| *simple).ok_or_else(|| format!("Unknown Consume type '{raw}'"))?;
-            crafter.item_consumer = Some(read_consumer(value, class, registry, assets, warnings)?);
+            crafter.item_consumer = Some(read_typed_consumer(value, allow_classes, registry, assets, warnings)?);
         }
         (ProductionBlock::WallCrafter(crafter), "timerUse") => {
             Field::Usize(&mut crafter.timer_use).assign(value, registry)?;
@@ -136,6 +124,29 @@ pub(super) fn read_field(
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+// ContentParser.classParsers[Consume] constructs a standalone consumer.
+pub(super) fn read_typed_consumer(
+    value: &Jval,
+    allow_classes: bool,
+    registry: &ContentRegistry,
+    assets: &mut DeclaredReadAssets<'_>,
+    warnings: &mut Vec<String>,
+) -> Result<ConsumerRef, String> {
+    let Jval::Object(entries) = value else {
+        return Err("Consume requires a concrete type".into());
+    };
+    let raw = entries.iter().find(|(key, _)| key.eq_ignore_ascii_case("type"))
+        .map(|(_, value)| string(value)).transpose()?.ok_or("Cannot instantiate abstract class Consume")?;
+    let mut mapped = raw.clone();
+    if let Some(first) = mapped.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    let class = CLASSES.iter().find(|(simple, qualified)| {
+        *simple == mapped || (allow_classes && *qualified == raw)
+    }).map(|(simple, _)| *simple).ok_or_else(|| format!("Unknown Consume type '{raw}'"))?;
+    read_consumer(value, class, registry, assets, warnings)
 }
 
 fn read_consumer(

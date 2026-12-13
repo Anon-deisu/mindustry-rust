@@ -390,7 +390,7 @@ impl Ui {
     pub fn prepare(&mut self, metrics: &impl element::TextMetrics) {
         self.console.set_margin_bottom(self.menu.platform.margin_bottom);
         self.console.prepare(metrics);
-        self.error_message.prepare(metrics);
+        self.error_message.prepare(metrics, &self.bundle);
         self.paused_dialog.prepare(&self.bundle, metrics);
         self.logic_dialog.prepare(metrics);
         self.chat.prepare(metrics);
@@ -663,6 +663,9 @@ impl Ui {
             Some(Vec::new())
         } else if self.error_message.text.is_some() {
             self.error_message.input(event.clone());
+            if self.language.shown && self.error_message.text.is_none() {
+                self.language.pointer = self.error_message.pointer;
+            }
             Some(Vec::new())
         } else if self.menus.shown() {
             Some(
@@ -863,33 +866,12 @@ impl Ui {
         if let Some(actions) = self.input_overlay(&event) {
             return actions;
         }
-        {
-            let actions = match self.settings.input(event, metrics) {
-                Ok(actions) => actions,
-                Err(error) => {
-                    self.show_error_message(error.to_string());
-                    return Vec::new();
-                }
-            };
-            if actions.contains(&UiAction::SettingsCommand(
-                dialogs::settings_menu_dialog::SettingsCommand::Language,
-            )) {
-                let mut output = actions
-                    .into_iter()
-                    .filter(|action| {
-                        *action
-                            != UiAction::SettingsCommand(
-                                dialogs::settings_menu_dialog::SettingsCommand::Language,
-                            )
-                    })
-                    .collect::<Vec<_>>();
-                output.extend(
-                    self.language
-                        .show(&mut self.settings.settings, &self.system_locale),
-                );
-                return output;
+        match self.settings.input(event, metrics) {
+            Ok(actions) => actions,
+            Err(error) => {
+                self.show_error_message(error.to_string());
+                Vec::new()
             }
-            return actions;
         }
     }
     pub fn input_message(
@@ -1080,9 +1062,13 @@ impl Ui {
         waves: &mut crate::game::Waves,
         position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition, read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
+        self.custom.list.prepare_planets(registry, waves, read)?;
         self.custom.play.prepare_rules(registry, blocks, waves, position, read)
     }
     pub fn set_rule_planets(&mut self, planets: &crate::content::Planets) {
+        if !self.menu.platform.mobile {
+            self.custom.list.enable_desktop(planets, &self.bundle);
+        }
         self.custom.play.custom_rules.set_planets(planets);
         self.game_rules.set_planets(planets);
     }
@@ -1654,7 +1640,9 @@ impl Ui {
         if self.language.shown {
             let actions = self.language.input(event, &mut self.settings.settings);
             if !actions.is_empty() {
-                self.show_info("@language.restart");
+                self.error_message.show_language_restart(self.language.pointer);
+            } else if !self.language.shown {
+                self.settings.pointer = self.language.pointer;
             }
             return actions;
         }
@@ -1731,6 +1719,7 @@ impl Ui {
         self.restart.update(delta_seconds);
         self.campaign_complete.update(delta_seconds);
         self.research_dialog.update(delta_seconds);
+        self.language.update(delta_seconds, &mut self.settings.settings, &self.system_locale);
         self.loading.update(delta_seconds);
         self.logic_dialog.update(delta_seconds * 60.0);
         self.pending_actions.extend(self.chat.update().into_iter().map(UiAction::ChatCommand));
@@ -2149,12 +2138,16 @@ impl Ui {
             self.about.draw(list, &self.bundle, &self.styles);
         }
         let custom_shown = self.custom.shown();
+        if !self.menu.platform.mobile && self.custom.list.shown && self.custom.play.shown {
+            let key = self.custom.play.last_map.as_ref().unwrap().high_score_key();
+            self.custom.play.high_score = self.settings.settings.get_int_or(&key, 0);
+        }
         self.menu.draw_dialog(MenuDialog::Custom, custom_shown, list, |list| {
             if custom_shown {
                 self.custom.play.custom_rules.set_text_styles(&self.styles, assets);
-                self.custom.draw(list, &self.bundle, &self.styles, metrics);
+                self.custom.draw(list, &self.bundle, &self.styles, metrics, assets);
             } else {
-                self.custom.list.draw(list, &self.bundle, &self.styles);
+                self.custom.list.draw_custom(list, &self.bundle, &self.styles, false, metrics, assets);
             }
         });
         if self.paused_dialog.shown {
@@ -2175,6 +2168,7 @@ impl Ui {
                 .draw(list, &self.bundle, &self.styles, metrics, assets);
         });
         if self.language.shown {
+            self.language.layout(metrics, assets);
             self.language.draw(list, &self.bundle, &self.styles);
         }
         if self.discord.shown {
@@ -2236,7 +2230,7 @@ impl Ui {
         list.z = crate::graphics::Layer::MAX + 1.0;
         self.loading
             .draw(list, &self.bundle, &self.styles, atlas, metrics);
-        self.error_message.prepare(metrics);
+        self.error_message.prepare(metrics, &self.bundle);
         self.error_message.draw(list, &self.bundle, &self.styles);
         self.error_message.draw_details(list, &self.styles, metrics);
         for info in &self.info_fades {

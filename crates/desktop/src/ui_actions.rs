@@ -88,7 +88,7 @@ pub(super) enum EditorLoadTask {
     NewMap(String),
     OpenMap(PathBuf),
     ImportMaps(Vec<PathBuf>),
-    Catalog(usize),
+    Catalog(mindustry::maps::Map),
     File(PathBuf),
     Image(PathBuf),
     Export {
@@ -131,7 +131,6 @@ impl super::Application {
         self.ui.mods.capabilities.github = true;
         self.ui.mods.capabilities.browser = true;
         self.ui.mods.capabilities.reload = true;
-        self.ui.mods.capabilities.view_content = true;
         self.ui.set_rule_planets(&self.planets);
         self.ui.game_data.set_planets(&self.planets);
         let mut mod_files = Vec::new();
@@ -272,18 +271,6 @@ impl super::Application {
                 self.ui.settings.settings.autosave()?;
             }
             UiAction::Mods => {
-                let visibility = super::visibility(&self.logic);
-                let context = mindustry::ui::dialogs::database_context::DatabaseContext {
-                    logic: &self.logic,
-                    planets: &self.planets,
-                    presets: &self.sector_presets,
-                    registry: &self.content,
-                    visibility: &visibility,
-                    advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
-                };
-                self.ui.mods.set_content_counts(
-                    mindustry::ui::dialogs::mod_content_dialog::ModContentDialog::content_counts(&context),
-                );
                 self.ui
                     .mods
                     .sync(&self.mods, &self.ui.settings.settings, &Version::current());
@@ -393,18 +380,18 @@ impl super::Application {
                     self.ui.game_data.show();
                 }
                 SettingsCommand::Language => {
-                    let changes = self
-                        .ui
-                        .language
-                        .show(&mut self.ui.settings.settings, &self.ui.system_locale);
-                    for action in changes {
-                        let UiAction::SettingsChanged(change) = action else {
-                            unreachable!()
-                        };
-                        self.apply_setting(&change.name)?;
-                    }
+                    self.ui.language.show(
+                        &mut self.ui.settings.settings, &self.ui.system_locale, self.input.pointer,
+                    );
+                    let renderer = &self.native.as_ref().unwrap().renderer;
+                    self.ui.language.layout(renderer.font_metrics(), renderer);
                 }
             },
+            UiAction::SettingsChanged(change) if change.name == "locale" => {
+                self.logic.players.player_mut(self.local_player_id).locale
+                    .clone_from(&self.ui.language.selected);
+                return Ok(Some(UiAction::SettingsChanged(change)));
+            }
             UiAction::PlayerColor(color) => {
                 self.logic.players.player_mut(self.local_player_id).color = color;
                 self.ui.join.set_color(color);
@@ -436,7 +423,7 @@ impl super::Application {
             EditorCommand::Info => self.show_editor_map_info()?,
             EditorCommand::Locales => {
                 let text = self.ui.editor.editor.tags.get("locales").map(String::as_str).unwrap_or("{}");
-                let parsed = mindustry::editor::map_locales_model::MapLocalesModel::read_json(text);
+                let parsed = mindustry::type_::MapLocales::read_json(text);
                 let (locales, error) = match parsed {
                     Ok(locales) => (locales, None),
                     Err(error) => (mindustry::type_::MapLocales::default(), Some(error)),
@@ -519,7 +506,8 @@ impl super::Application {
                 self.ui.editor.menu_shown = false;
             }
             EditorCommand::LoadMap(index) => {
-                self.schedule_editor_load(EditorLoadTask::Catalog(index));
+                let map = self.ui.custom.list.maps[index].clone();
+                self.schedule_editor_load(EditorLoadTask::Catalog(map));
                 self.ui.editor.map_load.hide();
             }
             EditorCommand::Export => self.ui.editor.map_load.show_export(),
@@ -734,49 +722,13 @@ impl super::Application {
             .any(|(_, task)| matches!(task, EditorLoadTask::Export { .. }))
     }
 
-    fn load_editor_catalog_map(&mut self, index: usize) -> io::Result<()> {
-        self.with_ui_maps_simulation(|editor, _, maps, logic, services| {
-            let map = &maps[index];
-            let registry = services.registry;
-            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                event_owners: mindustry::core::simulation_events::EventOwners::default(),
-                weather: &mut logic.weather,
-                detached_turrets: Vec::new(),
-                state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
-                players: &mut logic.players, effects: &mut logic.effects,
-                spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
-            };
-            let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
-            let stone = logic.world.block_ref(mindustry::content::Blocks::STONE);
-            editor.editor.begin_edit_map(&mut logic.world, registry, map, stone,
-                &mut logic.combat, &mut access, &mut frame)
-        })?;
-        self.map_render_dirty = true;
-        Ok(())
-    }
-
     fn import_editor_file_source(&mut self, path: &Path) -> Result<(), Box<dyn Error>> {
         if mindustry::io::map_io::is_image(path) {
             self.ui.show_info("@editor.errorimage");
             return Ok(());
         }
         let map = mindustry::io::map_io::create_map(path, true, Version::current().build)?;
-        self.with_editor_simulation(|editor, logic, services| {
-            let registry = services.registry;
-            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                event_owners: mindustry::core::simulation_events::EventOwners::default(),
-                weather: &mut logic.weather,
-                detached_turrets: Vec::new(),
-                state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
-                players: &mut logic.players, effects: &mut logic.effects,
-                spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
-            };
-            let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
-            let stone = logic.world.block_ref(mindustry::content::Blocks::STONE);
-            editor.editor.begin_edit_map(&mut logic.world, registry, &map,
-                stone, &mut logic.combat, &mut access, &mut frame)
-        })?;
-        self.map_render_dirty = true;
+        self.load_editor_source(map)?;
         Ok(())
     }
 
@@ -1652,8 +1604,7 @@ impl super::Application {
                     self.update_all_mods(queue);
                     return Ok(false);
                 }
-                ModsCommand::ViewContent(name) => {
-                    let loaded = self.mods.mods.iter().find(|loaded| loaded.name == name).unwrap();
+                ModsCommand::ShowDetails(index) => {
                     let visibility = super::visibility(&self.logic);
                     let context = mindustry::ui::dialogs::database_context::DatabaseContext {
                         logic: &self.logic,
@@ -1663,8 +1614,12 @@ impl super::Application {
                         visibility: &visibility,
                         advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
                     };
-                    self.ui.mod_content.show(loaded, &context);
-                    self.ui.mod_content.resume_pointer(self.input.pointer);
+                    self.ui.mods.show_details(index, &context, &self.ui.bundle);
+                    return Ok(false);
+                }
+                ModsCommand::ViewContent { title, contents } => {
+                    self.ui.mod_content.show(title, contents);
+                    self.resume_content_pointer();
                     return Ok(false);
                 }
                 ModsCommand::Reload => {
@@ -1909,7 +1864,7 @@ impl super::Application {
                     }
                     Ok(())
                 }
-                EditorLoadTask::Catalog(index) => self.load_editor_catalog_map(index).map_err(Into::into),
+                EditorLoadTask::Catalog(map) => self.load_editor_source(map).map_err(Into::into),
                 EditorLoadTask::File(path) => {
                     if let Err(error) = self.import_editor_file_source(&path) {
                         self.show_editor_map_error(error.as_ref());

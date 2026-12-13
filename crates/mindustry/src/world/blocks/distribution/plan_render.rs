@@ -39,7 +39,7 @@ use crate::{
     },
     core::World,
     entities::units::BuildPlan,
-    graphics::{DrawList, Drawf, Lod, draw::RegionSource},
+    graphics::{DrawList, Drawf, Lod, draw::RegionSource, drawf::textured_line},
     io::type_io::Object,
     world::{
         Block, TILE_SIZE,
@@ -627,26 +627,6 @@ fn item_bridge_top(
         Angles::angle_between(x, y, other_x, other_y),
     );
     draw.reset();
-}
-
-/// Lines.line(region, ..., false), retaining its uncapped endpoints and UVs.
-fn textured_line(draw: &mut DrawList, region: &str, x: f32, y: f32, x2: f32, y2: f32) {
-    let half_stroke = draw.stroke / 2.0;
-    let length = Mathf::sqrt((x2 - x) * (x2 - x) + (y2 - y) * (y2 - y));
-    let dx = (x2 - x) / length * half_stroke;
-    let dy = (y2 - y) / length * half_stroke;
-    // DrawList's UV order is bottom-left, bottom-right, top-right, top-left;
-    // Arc Fill.quad's first point is the top-left.
-    draw.textured_quad(
-        region,
-        [
-            [x + dy, y - dx],
-            [x2 + dy, y2 - dx],
-            [x2 - dy, y2 + dx],
-            [x - dy, y + dx],
-        ],
-        [draw.color; 4],
-    );
 }
 
 fn direction_bridge_top(

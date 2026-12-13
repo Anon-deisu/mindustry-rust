@@ -7,7 +7,11 @@ use super::{
     console_host::{CanonicalRuntime, HostObject, boolean, error, number, object, string},
     script_host::{HostError, HostValue},
 };
-use crate::{ctype::ContentValue, game::SectorInfoRef, type_::SectorRef};
+use crate::{
+    ctype::{ContentType, ContentValue},
+    game::{SectorInfo, SectorInfoRef},
+    type_::{Planet, SectorRef},
+};
 use std::{cell::RefCell, rc::Rc};
 
 #[path = "console_sector_stats.rs"]
@@ -48,6 +52,8 @@ pub enum SectorChildObject {
     Sequence(SectorSequence),
     Iterator(SectorIterator),
     Info(SectorInfoRef),
+    /// Read the retained info's native list, not the planet's current sector slot.
+    Resources(SectorInfoRef),
 }
 
 thread_local! {
@@ -89,6 +95,27 @@ fn item_reference(value: &HostValue) -> Result<crate::type_::ItemRef, HostError>
         HostValue::Object(HostObject::Content(ContentValue::Item(value))) => Ok(value.clone()),
         _ => Err(error("Expected Item")),
     }
+}
+
+fn planet_arg<'a>(runtime: &'a CanonicalRuntime<'_>, value: &HostValue) -> Result<&'a Planet, HostError> {
+    match value {
+        HostValue::Object(HostObject::Content(ContentValue::Other(key)))
+            if key.content_type == ContentType::Planet => Ok(&runtime.services.planets[key.id as usize]),
+        _ => Err(error("Expected Planet")),
+    }
+}
+
+// eachImport compares the destination's info object, not its sector id. Keep
+// the source sector borrows alive while the model reads their export tables.
+fn with_imports<R>(
+    runtime: &CanonicalRuntime<'_>, receiver: &SectorInfoRef, planet: &Planet,
+    read: impl FnOnce(&[std::cell::Ref<'_, SectorInfo>]) -> R,
+) -> R {
+    let sources = SectorInfo::import_sources(
+        receiver, planet, runtime.services.planets, runtime.logic.state,
+    );
+    let infos: Vec<_> = sources.iter().map(|sector| sector.info.borrow()).collect();
+    read(&infos)
 }
 
 fn stat_map(value: HostValue) -> Result<crate::game::SectorStatMap, HostError> {
@@ -180,6 +207,19 @@ impl SectorSequence {
 }
 
 impl CanonicalRuntime<'_> {
+    pub(super) fn sector_link(&self, reference: &SectorRef, name: &str) -> HostValue {
+        let sector = reference.borrow();
+        let content = |key| object(HostObject::Content(self.services.registry.value(key)));
+        match name {
+            "planet" => content(self.services.planets[sector.key.planet as usize].declaration_key()),
+            "preset" => sector.preset.map_or(HostValue::Null, |id| {
+                content(self.services.presets[id as usize].declaration_key())
+            }),
+            "shieldTarget" => self.sector_key_value(sector.shield_target),
+            _ => unreachable!(),
+        }
+    }
+
     pub(super) fn sector_near_call(
         &mut self, reference: &SectorRef, name: &str, args: &[HostValue],
     ) -> Result<HostValue, HostError> {
@@ -217,6 +257,7 @@ impl SectorChildObject {
             Self::Sequence(value) => format!("sectorseq:{}", value.allocation_id()),
             Self::Iterator(value) => format!("sectorseqiterator:{}", Rc::as_ptr(&value.state) as usize),
             Self::Info(value) => format!("sectorinfo:{}", value.allocation_id()),
+            Self::Resources(info) => format!("sectorresources:{}", info.allocation_id()),
         }
     }
 
@@ -225,7 +266,7 @@ impl SectorChildObject {
             Self::InfoClass => "mindustry.game.SectorInfo",
             Self::ExportStatClass => "mindustry.game.SectorInfo$ExportStat",
             Self::Stats(value) => value.class_name(),
-            Self::PlanetSectors(_) | Self::Sequence(_) => "arc.struct.Seq",
+            Self::PlanetSectors(_) | Self::Sequence(_) | Self::Resources(_) => "arc.struct.Seq",
             Self::Tile(_) => "mindustry.graphics.g3d.PlanetGrid.Ptile",
             Self::Iterator(_) => "arc.struct.Seq.SeqIterable.SeqIterator",
             Self::Info(_) => "mindustry.game.SectorInfo",
@@ -237,14 +278,15 @@ impl SectorChildObject {
             Self::InfoClass => &["ExportStat"],
             Self::ExportStatClass => &[],
             Self::Stats(value) => value.fields(),
-            Self::PlanetSectors(_) => &["size"],
+            Self::PlanetSectors(_) | Self::Resources(_) => &["size"],
             Self::Tile(_) => &["id"],
             Self::Sequence(_) => &["size", "ordered"],
             Self::Iterator(_) => &[],
             Self::Info(_) => &[
                 "production", "rawProduction", "export", "imports", "items", "lastImported",
                 "bestCoreType", "storageCapacity", "hasCore", "lastPresetName", "lastWidth",
-                "lastHeight", "wasCaptured", "waves", "attack", "hasSpawns", "attempts", "wave",
+                "lastHeight", "wasCaptured", "origin", "destination", "resources",
+                "waves", "attack", "hasSpawns", "attempts", "wave",
                 "winWave", "waveSpacing", "spawnPosition", "minutesCaptured", "lightCoverage",
                 "name", "icon", "contentIcon", "waveVersion", "shown",
             ],
@@ -257,6 +299,9 @@ impl SectorChildObject {
             Self::ExportStatClass => &["<init>"],
             Self::Stats(value) => value.methods(),
             Self::PlanetSectors(_) => &["get", "first", "peek", "isEmpty", "any", "contains", "indexOf", "equals"],
+            Self::Resources(_) => &[
+                "get", "first", "firstOpt", "peek", "isEmpty", "any", "contains", "indexOf", "equals",
+            ],
             Self::Tile(_) => &["equals"],
             Self::Sequence(_) => &[
                 "get", "set", "add", "remove", "clear", "contains", "indexOf", "isEmpty",
@@ -264,6 +309,7 @@ impl SectorChildObject {
             ],
             Self::Iterator(_) => &["hasNext", "next", "remove"],
             Self::Info(_) => &[
+                "sectorDataMatches", "getImportRate", "importStats",
                 "getExport", "hasExport", "anyExports", "handleItemExport", "handleItemImport",
                 "handleCoreItem", "handleProduction", "equals",
             ],
@@ -294,6 +340,13 @@ impl SectorChildObject {
                     _ => return Err(error(format!("Seq has no field '{name}'"))),
                 }
             }
+            Self::Resources(info) => match name {
+                "size" => HostValue::Number(info.borrow().resources.len() as f64),
+                _ => return Err(error(format!("Seq has no field '{name}'"))),
+            },
+            Self::Info(info) if name == "resources" => {
+                object(HostObject::SectorChild(Self::Resources(info.clone())))
+            }
             Self::Info(value) => {
                 let value = value.borrow();
                 match name {
@@ -310,6 +363,8 @@ impl SectorChildObject {
                     "lastWidth" => HostValue::Number(value.last_width as f64),
                     "lastHeight" => HostValue::Number(value.last_height as f64),
                     "wasCaptured" => HostValue::Bool(value.was_captured),
+                    "origin" => runtime.sector_key_value(value.origin),
+                    "destination" => runtime.sector_key_value(value.destination),
                     "waves" => HostValue::Bool(value.waves),
                     "attack" => HostValue::Bool(value.attack),
                     "hasSpawns" => HostValue::Bool(value.has_spawns),
@@ -337,6 +392,7 @@ impl SectorChildObject {
             Self::InfoClass | Self::ExportStatClass => return Err(error(format!("Class field '{name}' is not writable"))),
             Self::Stats(receiver) => return receiver.set(name, value),
             Self::PlanetSectors(_) => return Err(error(format!("Planet sector sequence field '{name}' has no bound assignment"))),
+            Self::Resources(_) => return Err(error(format!("SectorInfo.resources.{name} is read-only"))),
             Self::Tile(reference) => match name {
                 "id" => reference.borrow_mut().tile.id = number(&value)? as i32 as usize,
                 _ => return Err(error(format!("Ptile has no field '{name}'"))),
@@ -410,6 +466,7 @@ impl SectorChildObject {
             },
             Self::Stats(value) => value.call(runtime, name, args),
             Self::PlanetSectors(key) => planet_sectors_call(runtime, *key, name, args),
+            Self::Resources(info) => resources_call(&info.borrow().resources, name, args),
             Self::Tile(value) => match (name, args) {
                 ("equals", [other]) => Ok(HostValue::Bool(matches!(other, HostValue::Object(HostObject::SectorChild(Self::Tile(other))) if value == other))),
                 _ => Err(error(format!("No Ptile.{name} overload for {} arguments", args.len()))),
@@ -418,6 +475,37 @@ impl SectorChildObject {
             Self::Iterator(value) => iterator_call(value, name, args),
             Self::Info(value) => {
                 Ok(match (name, args) {
+                    ("sectorDataMatches", [sector]) => {
+                        let sector = sector_arg(sector)?.ok_or_else(|| error("NullPointerException: sector"))?;
+                        let preset = if let Some(id) = sector.borrow().preset {
+                            let preset = &runtime.services.presets[id as usize];
+                            let map = preset.generator.as_ref().and_then(|generator| generator.map.as_ref())
+                                .ok_or_else(|| error("NullPointerException: SectorPreset.generator.map"))?;
+                            Some((preset.name.as_str(), map.width, map.height))
+                        } else {
+                            None
+                        };
+                        HostValue::Bool(value.borrow().sector_data_matches(preset))
+                    }
+                    ("getImportRate", [planet, item]) => {
+                        let planet = planet_arg(runtime, planet)?;
+                        let item = item_id(runtime, item)?;
+                        if value.borrow().import_rate_cache.is_none() {
+                            with_imports(runtime, value, planet, |infos| {
+                                value.borrow_mut().refresh_import_rates(
+                                    runtime.logic.world.items.len(), infos.iter().map(|info| &**info),
+                                );
+                            });
+                        }
+                        HostValue::Number(value.borrow().get_import_rate(item) as f64)
+                    }
+                    ("importStats", [planet]) => {
+                        let planet = planet_arg(runtime, planet)?;
+                        let stats = with_imports(runtime, value, planet, |infos| {
+                            SectorInfo::import_stats(infos.iter().map(|info| &**info))
+                        });
+                        object(HostObject::SectorChild(Self::Stats(SectorStatsObject::Map(stats))))
+                    }
                     ("getExport", [item]) => HostValue::Number(value.borrow_mut().get_export(&item_reference(item)?) as f64),
                     ("hasExport", [item]) => HostValue::Bool(value.borrow().has_export(&item_reference(item)?)),
                     ("anyExports", []) => HostValue::Bool(value.borrow().any_exports()),
@@ -445,8 +533,8 @@ impl SectorChildObject {
         }
     }
 
-    pub(super) fn display_string(&self, runtime: &CanonicalRuntime<'_>) -> String {
-        match self {
+    pub(super) fn display_string(&self, runtime: &mut CanonicalRuntime<'_>) -> Result<String, HostError> {
+        Ok(match self {
             Self::InfoClass => "mindustry.game.SectorInfo".to_owned(),
             Self::ExportStatClass => "mindustry.game.SectorInfo$ExportStat".to_owned(),
             Self::Stats(value) => value.display_string(runtime),
@@ -470,8 +558,55 @@ impl SectorChildObject {
             }
             Self::Iterator(value) => format!("arc.struct.Seq$SeqIterable$SeqIterator@{:x}", Rc::as_ptr(&value.state) as usize),
             Self::Info(value) => format!("mindustry.game.SectorInfo@{:x}", value.allocation_id()),
-        }
+            Self::Resources(info) => {
+                let mut names = Vec::new();
+                for resource in &info.borrow().resources {
+                    let content = HostObject::Content(resource.clone());
+                    let text = runtime.content_call(&content, "toString", &[])?;
+                    names.push(string(&text)?.to_owned());
+                }
+                format!("[{}]", names.join(", "))
+            }
+        })
     }
+}
+
+// Arc Seq.each, find, predicate contains and JS iteration already dispatch via size/get.
+fn resources_call(
+    resources: &[ContentValue], name: &str, args: &[HostValue],
+) -> Result<HostValue, HostError> {
+    let content = |value: &ContentValue| object(HostObject::Content(value.clone()));
+    Ok(match (name, args) {
+        ("get", [index]) => {
+            let index = number(index)? as i32;
+            let value = resources.get(index as usize)
+                .ok_or_else(|| error(format!("IndexOutOfBoundsException: {index}")))?;
+            content(value)
+        }
+        ("firstOpt", []) => resources.first().map_or(HostValue::Null, content),
+        ("first", []) | ("peek", []) => {
+            let value = if name == "first" { resources.first() } else { resources.last() };
+            content(value.ok_or_else(|| error("IllegalStateException: Array is empty."))?)
+        }
+        ("any", []) => HostValue::Bool(!resources.is_empty()),
+        ("isEmpty", []) => HostValue::Bool(resources.is_empty()),
+        ("contains" | "indexOf", [arg]) | ("contains" | "indexOf", [arg, HostValue::Bool(_)]) => {
+            // UnlockableContent uses object identity for both Seq overloads.
+            let index = match arg {
+                HostValue::Object(HostObject::Content(value)) => resources.iter().position(|v| v == value),
+                _ => None,
+            };
+            if name == "contains" {
+                HostValue::Bool(index.is_some())
+            } else {
+                HostValue::Number(index.map_or(-1.0, |i| i as f64))
+            }
+        }
+        ("equals", [other]) => HostValue::Bool(matches!(other,
+            HostValue::Object(HostObject::SectorChild(SectorChildObject::Resources(other)))
+                if resources == other.borrow().resources.as_slice())),
+        _ => return Err(error(format!("No Seq.{name} overload for {} arguments", args.len()))),
+    })
 }
 
 fn optional_string(value: &HostValue) -> Result<Option<String>, HostError> {

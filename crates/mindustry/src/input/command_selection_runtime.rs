@@ -36,6 +36,7 @@ impl DesktopInput {
             let unit = units.resolve_ref(world, reference, None);
             if !unit.is_valid() || unit.team != player.team { self.handler.spectating = None; }
         }
+        self.sync_player_unit(player);
         // InputHandler.update and DesktopInput.update each query the predicates.
         if self.handler.locked(renderer_is_cutscene) { self.handler.block = None; }
         let locked = self.handler.locked(renderer_is_cutscene);

@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     arc::{
+        math::Mathf,
         scene::ui::scroll_pane::{DrawableMetrics, ScrollPane},
         settings::{SettingValue, Settings},
     },
@@ -21,8 +22,9 @@ use crate::{
     ui::{
         Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
+        fonts::icon_code,
     },
-    world::{BuildingRef, meta::BlockFlag},
+    world::BuildingRef,
 };
 use std::{io, rc::Rc};
 
@@ -69,6 +71,13 @@ enum Hit {
     Requirements,
 }
 
+const FOOTER: [(Hit, &str, &str); 4] = [
+    (Hit::Back, "@back", "left"),
+    (Hit::Max, "@resources.max", "add"),
+    (Hit::Resources, "@resources", "edit"),
+    (Hit::Launch, "@launch.text", "ok"),
+];
+
 pub struct LaunchLoadoutDialog {
     pub shown: bool,
     pub mobile: bool,
@@ -93,6 +102,7 @@ pub struct LaunchLoadoutDialog {
     pressed: Option<Hit>,
     scroll: f32,
     button_padding: [f32; 4],
+    footer_icon_sizes: [f32; 4],
     requirements: ScrollPane,
     description_scroll: f32,
     description_height: f32,
@@ -123,6 +133,7 @@ impl Default for LaunchLoadoutDialog {
             pressed: None,
             scroll: 0.0,
             button_padding: [0.0; 4],
+            footer_icon_sizes: [0.0; 4],
             requirements: ScrollPane::default(),
             description_scroll: 0.0,
             description_height: 0.0,
@@ -134,6 +145,9 @@ impl LaunchLoadoutDialog {
         self.loadout.set_text_styles(styles, assets);
         // Styles.togglet uses the same nine-patch margins in every state.
         self.button_padding = assets.drawable_padding("button");
+        self.footer_icon_sizes = FOOTER.map(|(_, _, icon)| {
+            assets.glyph_min_size(icon_code(icon).unwrap(), FontKind::Icon)
+        });
         let metric = |name: &str| {
             let region = assets.region(name);
             DrawableMetrics {
@@ -264,11 +278,7 @@ impl LaunchLoadoutDialog {
     ) -> io::Result<()> {
         let selected = self.selected.as_ref().unwrap().borrow();
         let core = selected
-            .find_core(|reference| {
-                view.logic.world.resolve_block(reference)
-                    .flags
-                    .contains(&BlockFlag::Core)
-            })
+            .find_core(|reference| SchematicsLibrary::is_loadout_core(&view.logic.world, reference))
             .map_err(io::Error::other)?;
         self.last_capacity =
             (view.planets.all[self.from.unwrap().planet as usize].launch_capacity_multiplier
@@ -296,8 +306,11 @@ impl LaunchLoadoutDialog {
             for item in &view.logic.world.items {
                 resources.set(
                     item.id(),
-                    (self.available.get(item.id()) - self.schematic_items.get(item.id()))
-                        .clamp(0, self.last_capacity),
+                    Mathf::clamp_int(
+                        self.available.get(item.id()).wrapping_sub(self.schematic_items.get(item.id())),
+                        0,
+                        self.last_capacity,
+                    ),
                 );
             }
         }
@@ -414,20 +427,21 @@ impl LaunchLoadoutDialog {
             )
         }
     }
+    fn footer_enabled(&self, hit: Hit, settings: &Settings) -> bool {
+        match hit {
+            Hit::Launch => self.valid,
+            Hit::Resources => !settings.get_bool_or("maxresources", true),
+            _ => true,
+        }
+    }
     fn hit(&self, view: &CampaignView<'_>, settings: &Settings) -> Option<Hit> {
         let [x, y] = self.pointer;
         let allow = self.allow_resources(view);
-        for hit in [Hit::Back, Hit::Max, Hit::Resources, Hit::Launch] {
+        for (hit, _, _) in FOOTER {
             if !allow && matches!(hit, Hit::Max | Hit::Resources) {
                 continue;
             }
-            if hit == Hit::Launch && !self.valid {
-                continue;
-            }
-            if hit == Hit::Resources && settings.get_bool_or("maxresources", true) {
-                continue;
-            }
-            if self.footer(hit, allow).contains(x, y) {
+            if self.footer_enabled(hit, settings) && self.footer(hit, allow).contains(x, y) {
                 return Some(hit);
             }
         }
@@ -516,9 +530,19 @@ impl LaunchLoadoutDialog {
                             self.update(view, services)?;
                         }
                         Some(Hit::Resources) => {
-                            self.editing = self.resources.to_seq(|id| view.logic.world.items.current_ref(id));
+                            // The parent holds the sector inventory from show(). The editor
+                            // reads the launch resources and schematic cost when opened.
+                            let world = &view.logic.world;
+                            self.editing = services.universe
+                                .get_launch_resources(services.settings, &world.items)
+                                .map_err(io::Error::other)?
+                                .to_seq(|id| world.items.current_ref(id));
+                            let cost = self.selected.as_ref().unwrap().borrow()
+                                .requirements(&world.blocks, &world.items);
                             self.editing_available = self.available.copy();
-                            self.schematic_items.each(&view.logic.world.items, |item, amount| self.editing_available.remove(view.logic.world.items.resolve(&item).id(), amount));
+                            cost.each(&world.items, |item, amount| {
+                                self.editing_available.remove(world.items.resolve(&item).id(), amount);
+                            });
                             let planet = self.from.unwrap().planet;
                             self.loadout.mobile = self.mobile;
                             self.loadout.show(
@@ -776,34 +800,40 @@ impl LaunchLoadoutDialog {
                 FontKind::Default,
             );
         }
-        for (hit, key) in [
-            (Hit::Back, "@back"),
-            (Hit::Max, "@resources.max"),
-            (Hit::Resources, "@resources"),
-            (Hit::Launch, "@launch.text"),
-        ] {
+        for ((hit, key, icon), icon_size) in FOOTER.into_iter().zip(self.footer_icon_sizes) {
             if !allow && matches!(hit, Hit::Max | Hit::Resources) {
                 continue;
             }
             let b = self.footer(hit, allow);
-            let checked = hit == Hit::Max && settings.get_bool_or("maxresources", true);
-            styles
-                .get("togglet")
-                .drawable(if checked { "checked" } else { "up" })
-                .unwrap()
-                .draw(list, b, self.scale, 1.0);
-            list.color = if (hit == Hit::Launch && !self.valid)
-                || (hit == Hit::Resources && settings.get_bool_or("maxresources", true))
-            {
-                rgba(0x888888ff)
+            let enabled = self.footer_enabled(hit, settings);
+            let over = !self.loadout.shown && b.contains(self.pointer[0], self.pointer[1]);
+            let style = styles.get(if hit == Hit::Max { "togglet" } else { "defaultt" });
+            let state = if !enabled {
+                "disabled"
+            } else if over && self.pressed == Some(hit) {
+                "down"
+            } else if hit == Hit::Max && settings.get_bool_or("maxresources", true) {
+                "checked"
+            } else if over {
+                "over"
             } else {
-                WHITE
+                "up"
             };
-            list.text(
+            style.drawable(state).unwrap().draw(list, b, self.scale, 1.0);
+            let [left, right, top, bottom] = self.button_padding.map(|v| v * self.scale);
+            let x = b.x + left;
+            let y = b.y + (b.height + bottom - top) / 2.0;
+            list.color = WHITE;
+            crate::ui::icon_draw::centered(
+                list, icon_code(icon).unwrap(), [x + icon_size / 2.0, y],
+            );
+            let width = b.width - left - right - icon_size;
+            list.color = style.color(if enabled { "fontColor" } else { "disabledFontColor" }).unwrap();
+            list.text_wrapped(
                 view.bundle.resolve(key),
-                [b.x + b.width / 2.0, b.y + b.height / 2.0],
+                [x + icon_size + width / 2.0, y],
+                width,
                 self.scale,
-                0.0,
                 align::CENTER,
                 FontKind::Default,
             );

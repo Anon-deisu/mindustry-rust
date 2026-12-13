@@ -1024,6 +1024,7 @@ impl super::Application {
                 None,
             )?;
         }
+        self.reset_world_placement();
         self.map_render_dirty = true;
         Ok(())
     }

@@ -21,9 +21,11 @@ impl Application {
             let touched = self.native_tooltip_touched();
             self.ui.tooltips.set_touched(touched);
         }
-        let logic_hover = self.ui.logic_dialog.shown
-            && !self.ui.loading.captures_input() && self.ui.error_message.text.is_none()
+        let dialog_hover = !self.ui.loading.captures_input() && self.ui.error_message.text.is_none()
             && !self.ui.menus.shown() && !self.ui.effects.shown && !self.ui.menu.console_shown;
+        let logic_hover = self.ui.logic_dialog.shown && dialog_hover;
+        let campaign_hover = self.ui.planet_dialog.campaign_rules.shown && dialog_hover
+            && !self.ui.logic_dialog.shown && !self.ui.difficulty_guide.shown && !self.ui.menu.platform.mobile;
         let in_game = self.logic.state.is_game() && !self.ui.planet_dialog.shown && self.ui.hud.shown();
         let hover_enabled = in_game && !self.ui.has_dialog()
             && !self.input_controller.handler().plan_config.borrow().has_config_mouse(self.input.pointer)
@@ -43,7 +45,11 @@ impl Application {
         if self.logic.state.is_game() && !self.ui.planet_dialog.shown {
             targets.extend(self.input_controller.handler().plan_config.borrow().tooltip_targets());
         }
-        if self.ui.logic_dialog.shown {
+        if campaign_hover {
+            let dialog = &mut self.ui.planet_dialog.campaign_rules;
+            let planet = &self.planets.all[dialog.planet.unwrap() as usize];
+            targets = dialog.tooltip_targets(planet, &self.ui.bundle);
+        } else if self.ui.logic_dialog.shown {
             targets = if logic_hover && !self.ui.menu.platform.mobile {
                 self.ui.logic_dialog.tooltip_targets(&self.ui.bundle, &self.ui.styles,
                     self.native.as_ref().unwrap().renderer.font_metrics())
@@ -52,7 +58,14 @@ impl Application {
                 Vec::new()
             };
         }
-        self.ui.tooltips.sync_targets(targets, logic_hover || hover_enabled || plan_hover,
+        let map_hover = self.ui.custom.list.shown && !self.ui.custom.play.shown
+            && !self.ui.menu.platform.mobile && !self.ui.menu.console_shown
+            && !self.ui.loading.captures_input() && self.ui.error_message.text.is_none()
+            && !self.ui.menus.shown() && !self.ui.editor.shown && !self.ui.logic_dialog.shown;
+        if map_hover {
+            targets = self.ui.custom.list.tooltip_targets();
+        }
+        self.ui.tooltips.sync_targets(targets, campaign_hover || logic_hover || hover_enabled || plan_hover || map_hover,
             self.native.as_ref().unwrap().renderer.font_metrics());
         let clickable = if hover_enabled && self.ui.tooltips.mouse_over_scene() && !self.ui.menu.platform.mobile {
             let visibility = super::visibility(&self.logic);

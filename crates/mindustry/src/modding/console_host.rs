@@ -99,6 +99,7 @@ pub enum HostObject {
     Tile(TileRef),
     Items(ItemModule),
     Content(ContentValue),
+    ResourcePart(super::console_resource_host::ResourcePart),
     TechNode(TechNodeRef),
 }
 impl HostObject {
@@ -141,6 +142,7 @@ impl HostObject {
             Self::Building(v) => format!("building:{}", v.object_id()),
             Self::Tile(v) => format!("tile:{}", v.object_id()),
             Self::Items(v) => format!("items:{}", v.allocation_id()),
+            Self::ResourcePart(part) => part.identity_key(),
             Self::Content(v) => match v {
                 ContentValue::Block(r)
                 | ContentValue::Unit(r)
@@ -236,6 +238,9 @@ impl HostObject {
             Self::Building(_) => "mindustry.gen.Building",
             Self::Tile(_) => "mindustry.world.Tile",
             Self::Items(_) => "mindustry.world.modules.ItemModule",
+            Self::ResourcePart(part) => part.class_name(),
+            Self::Content(ContentValue::Item(_)) => "mindustry.type.Item",
+            Self::Content(ContentValue::Liquid(_)) => "mindustry.type.Liquid",
             Self::Content(ContentValue::Block(_)) => "mindustry.world.Block",
             Self::Content(ContentValue::Unit(_)) => "mindustry.type.UnitType",
             Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet => "mindustry.type.Planet",
@@ -332,6 +337,9 @@ impl HostObject {
                 "rotation",
             ],
             Self::Tile(_) => &["x", "y", "build", "data"],
+            Self::ResourcePart(part) => part.fields(),
+            Self::Content(ContentValue::Item(_)) => super::console_resource_host::ITEM_FIELDS,
+            Self::Content(ContentValue::Liquid(_)) => super::console_resource_host::LIQUID_FIELDS,
             Self::Content(ContentValue::Block(_)) => &[
                 "id", "name", "localizedName", "description", "details",
                 "alwaysUnlocked", "techNode", "hidden", "health", "itemCapacity", "size",
@@ -539,6 +547,9 @@ impl HostObject {
                 "unitStances",
                 "unitStance",
             ],
+            Self::ResourcePart(part) => part.methods(),
+            Self::Content(ContentValue::Item(_)) => super::console_resource_host::ITEM_METHODS,
+            Self::Content(ContentValue::Liquid(_)) => super::console_resource_host::LIQUID_METHODS,
             Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet => &[
                 "getContentType", "unlocked", "unlockedNow", "locked", "isHidden", "getSector",
             ],
@@ -938,6 +949,7 @@ impl HostRuntime for CanonicalRuntime<'_> {
                 }
                 self.sound_value(self.logic.world.declared_sounds.reference(name))
             },
+            ResourcePart(part) => part.get(self, name)?,
             LogicGlobals(value) => value.get(self, name)?,
             LogicEntries(value) => value.get(name)?,
             RuleCollection(value) => value.get(name)?,
@@ -961,6 +973,8 @@ impl HostRuntime for CanonicalRuntime<'_> {
             ItemSeq(value) => value.get(name)?,
             EventField(super::console_event_objects::EventFieldObject::Rules(rules))
                 if name == "sector" => self.sector_key_value(rules.borrow().sector),
+            EventField(super::console_event_objects::EventFieldObject::Sector(sector))
+                if matches!(name, "planet" | "preset" | "shieldTarget") => self.sector_link(sector, name),
             EventField(value) => value.get(name)?,
             CommandPosition(reference) => {
                 let value = reference.borrow();
@@ -1330,6 +1344,7 @@ impl HostRuntime for CanonicalRuntime<'_> {
                 }
                 Ok(nullable(self.logic.units.unit_ref(*value.borrow()), Unit))
             }
+            ResourcePart(part) => part.call(self, name, args),
             Call => super::console_menu_outgoing::call(self.services.net, name, args),
             FiClass | Fi(_) | FileTypeClass | FileType(_) =>
                 super::console_fi_host::call(receiver, name, args),
@@ -1528,6 +1543,7 @@ impl CanonicalRuntime<'_> {
         use crate::arc::util::floating_decimal::float_to_java_string;
         use HostObject::*;
         Ok(match receiver {
+            ResourcePart(part) => part.display_string(self),
             SoundsClass => "mindustry.gen.Sounds".to_owned(),
             Sound { .. } => return Err(error("Sound.toString requires canonical audio file metadata binding")),
             LogicGlobals(value) => value.display_string(self)?,
@@ -1553,7 +1569,7 @@ impl CanonicalRuntime<'_> {
             SchematicTile(value) => super::console_schematic_collections::tile_to_string(value),
             SchematicCollection(value) => value.to_string(", ", true),
             RuleCollection(value) => value.display_string(self, ", ", true)?,
-            SectorChild(value) => value.display_string(self),
+            SectorChild(value) => value.display_string(self)?,
             RuleIterator(value) => value.identity_key(),
             RuleEntry(value) => value.text(self)?,
             RuleSequence(value) => value.text(self)?,

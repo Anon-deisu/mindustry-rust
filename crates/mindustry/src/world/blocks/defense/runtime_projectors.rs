@@ -96,8 +96,9 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
             None,
             None,
         );
+        let sound = self.config.with_force(|config| config.break_sound.clone());
         self.common.frame.services.sound_at(
-            &mut self.common.world.rng, "shieldBreak", building.x, building.y, 1.0, 1.0,
+            &mut self.common.world.rng, &sound, building.x, building.y, 1.0, 1.0,
         );
     }
     fn force_projector_break_trigger(&mut self) {
@@ -142,8 +143,9 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
         let bullet = self.combat.captured_bullet_ref(reference);
         let (x, y) = (bullet.x, bullet.y);
         let pitch = 1.0 + self.common.world.rng.range(0.1);
+        let sound = self.config.with_force(|config| config.hit_sound.clone());
         self.common.frame.services.sound_at(
-            &mut self.common.world.rng, "shieldHit", x, y, pitch, hit_sound_volume,
+            &mut self.common.world.rng, &sound, x, y, pitch, hit_sound_volume,
         );
         let effect = self.config.with_force(|config| config.absorb_effect.clone());
         let bullet = self.combat.captured_bullet_ref(reference);
@@ -264,10 +266,10 @@ impl MendContext for RuntimeContext<'_, '_, '_> {
             None,
         );
     }
-    fn mend_sound(&mut self, building: &Building, volume: f32) {
+    fn mend_sound(&mut self, building: &Building, sound: &str, volume: f32) {
         let pitch = 1.0 + self.world.rng.range(0.1);
         self.frame.services.sound_at(
-            &mut self.world.rng, "healWave", building.x, building.y, pitch, volume,
+            &mut self.world.rng, sound, building.x, building.y, pitch, volume,
         );
     }
 }
