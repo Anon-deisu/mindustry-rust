@@ -43,7 +43,7 @@ pub(super) struct EnvironmentGpu {
 impl EnvironmentGpu {
     pub(super) fn new(
         gl: &Rc<glow::Context>,
-        assets: &Path,
+        _assets: &Path,
         files: &mindustry::core::FileTree,
     ) -> Result<Self, Box<dyn Error>> {
         let mut textures = HashMap::new();
@@ -53,7 +53,11 @@ impl EnvironmentGpu {
             ("sprites/distortAlpha.png", true, glow::LINEAR_MIPMAP_LINEAR),
             (SCHEMATIC_BACKGROUND, true, glow::NEAREST),
         ] {
-            let image = image::open(assets.join(path))?.into_rgba8();
+            // Core.assets resolves through the live FileTree, so mod-provided
+            // overrides of these standalone textures must win over the base
+            // asset directory. The old assets.join(path) bypassed that lookup
+            // and made an explicit NoiseEffect.tex bind silently use vanilla.
+            let image = image::open(files.get(path))?.into_rgba8();
             let mut texture =
                 unsafe { super::upload(gl, image.width(), image.height(), image.as_raw())? };
             texture.fixed_linear = Some(min_filter != glow::NEAREST);
@@ -165,9 +169,22 @@ impl EnvironmentGpu {
     ) -> Result<(), Box<dyn Error>> {
         if let Entry::Vacant(entry) = self.textures.entry(path.into()) {
             let image = image::open(files.get(path))?.into_rgba8();
-            let texture = unsafe {
+            let mut texture = unsafe {
                 super::upload(gl, image.width(), image.height(), image.as_raw())?
             };
+            // ParticleWeather.load applies these parameters before its first
+            // draw. NoiseEffect uses the same standalone asset cache directly,
+            // so configure a newly preloaded entry now rather than leaving
+            // scrolling UVs clamped until a weather entity happens to render.
+            texture.fixed_linear = Some(true);
+            texture.allocation.set_wrap([true; 2]);
+            unsafe {
+                gl.bind_texture(glow::TEXTURE_2D, texture.binding());
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+            }
             let noise_ref = Rc::new(WeatherNoiseTexture {
                 path: path.into(),
                 width: texture.width as f32,

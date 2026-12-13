@@ -256,11 +256,14 @@ fn noise(target: &mut NoiseEffect<()>, name: &str, value: &Jval, warnings: &mut 
                 return Ok(true);
             }
             Jval::String(path) => {
+                if path.is_empty() {
+                    return Err("NoiseEffect.tex expects a non-empty standalone texture asset path".into());
+                }
                 // JSON can name an existing standalone asset, but cannot carry
                 // an Arc Texture/GL handle. Resolve the key via EffectRenderAssets
                 // when the definition first renders, matching the nullable cache.
                 target.tex = None;
-                target.tex_path = (!path.is_empty()).then(|| path.clone());
+                target.tex_path = Some(path.clone());
                 return Ok(true);
             }
             _ => {
