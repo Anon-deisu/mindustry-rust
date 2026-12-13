@@ -367,6 +367,7 @@ impl PatchObject for Planet {
             "alwaysPlayMusic" => Field::Bool(&mut self.always_play_music),
             "allowSelfSectorLaunch" => Field::Bool(&mut self.allow_self_sector_launch),
             "autoAssignPlanet" => Field::Bool(&mut self.auto_assign_planet),
+            "alwaysPlayMusic" => Field::Bool(&mut self.always_play_music),
             "showRtsAIRule" => Field::Bool(&mut self.show_rts_ai_rule),
             "loadPlanetData" => Field::Bool(&mut self.load_planet_data),
             "defaultAttributes" => Field::Attributes(&mut self.default_attributes),
