@@ -160,6 +160,14 @@ impl DeclaredReadAssets<'_> {
                     super::patch_fields::weapon_with_assets(value, registry, self, warnings)
                 }).collect::<Result<_, _>>()?;
             }
+            Field::Abilities(target) => {
+                *target = array(value)?.iter().map(|value| {
+                    super::patch_fields::ability_with_assets(value, registry, self, warnings)
+                }).collect::<Result<_, _>>()?;
+            }
+            Field::Ability(target) => {
+                *target = super::patch_fields::ability_with_assets(value, registry, self, warnings)?;
+            }
             Field::Object(object) => {
                 let Jval::Object(fields) = value else { return Err("Object constructor requires an object".into()); };
                 super::content_parser::ContentParser::read_fields(object, fields, registry, self, warnings)?;
@@ -188,6 +196,16 @@ impl DeclaredReadAssets<'_> {
                 };
                 target.extend(values.iter().map(|value| {
                     super::patch_fields::weapon_with_assets(value, registry, self, warnings)
+                }).collect::<Result<Vec<_>, _>>()?);
+                Ok(())
+            }
+            Field::Abilities(target) => {
+                let values = match value {
+                    Jval::Array(values) => values.as_slice(),
+                    value => std::slice::from_ref(value),
+                };
+                target.extend(values.iter().map(|value| {
+                    super::patch_fields::ability_with_assets(value, registry, self, warnings)
                 }).collect::<Result<Vec<_>, _>>()?);
                 Ok(())
             }

@@ -70,6 +70,8 @@ pub(crate) enum Field<'a> {
     OptionalUnit(&'a mut Option<ContentRef>),
     RequiredContentRef(&'a mut ContentRef, ContentType),
     OptionalContentRef(&'a mut Option<ContentRef>, ContentType),
+    RequiredOptionalContentRef(&'a mut Option<ContentRef>, ContentType),
+    RequiredOptionalUnit(&'a mut Option<ContentRef>),
     ContentRefSet(&'a mut HashSet<ContentRef>, ContentType),
     ContentRefVec(&'a mut Vec<ContentRef>, ContentType),
     Content(&'a mut ContentId, ContentType),
@@ -170,6 +172,8 @@ pub(crate) enum Stored {
     OptionalUnit(Option<ContentRef>),
     ContentRef(ContentRef),
     OptionalContentRef(Option<ContentRef>),
+    RequiredOptionalContentRef(Option<ContentRef>),
+    RequiredOptionalUnit(Option<ContentRef>),
     ContentRefSet(HashSet<ContentRef>),
     ContentRefVec(Vec<ContentRef>),
     Content(ContentId),
@@ -207,8 +211,8 @@ pub(crate) enum Stored {
     RequiredItemAmount(RequirementRef<ItemStack>, i32),
     RequiredLiquidContent(RequirementRef<LiquidStack>, ContentRef),
     RequiredLiquidAmount(RequirementRef<LiquidStack>, f32),
-    Abilities(Vec<crate::entities::abilities::Ability>),
-    Ability(crate::entities::abilities::Ability),
+    Abilities(Vec<crate::entities::abilities::Ability>, Vec<i32>),
+    Ability(crate::entities::abilities::Ability, i32),
     Patterns(Vec<crate::entities::pattern::Pattern>),
     Pattern(crate::entities::pattern::Pattern),
     Weapons(WeaponArray),
@@ -388,6 +392,8 @@ impl<'a> Field<'a> {
         }
         if let Self::RequiredContentRef(reference, _) = self { return Some(resource_value((**reference).clone())); }
         if let Self::OptionalContentRef(Some(reference), _) = self { return Some(resource_value(reference.clone())); }
+        if let Self::RequiredOptionalContentRef(Some(reference), _) = self { return Some(resource_value(reference.clone())); }
+        if let Self::RequiredOptionalUnit(Some(reference)) = self { return Some(PatchTarget::Unit(reference.clone())); }
         if let Self::RequiredLiquidField(stack, RequirementMember::Content) = self { return Some(PatchTarget::Liquid(stack.borrow().liquid.clone())); }
         if let Self::StackItem(Some(reference)) = self {
             return Some(PatchTarget::Item(reference.clone()));
@@ -686,6 +692,8 @@ impl<'a> Field<'a> {
             Self::OptionalUnit(v) => Stored::OptionalUnit((**v).clone()),
             Self::RequiredContentRef(v, _) => Stored::ContentRef((**v).clone()),
             Self::OptionalContentRef(v, _) => Stored::OptionalContentRef((**v).clone()),
+            Self::RequiredOptionalContentRef(v, _) => Stored::RequiredOptionalContentRef((**v).clone()),
+            Self::RequiredOptionalUnit(v) => Stored::RequiredOptionalUnit((**v).clone()),
             Self::ContentRefSet(v, _) => Stored::ContentRefSet((**v).clone()),
             Self::ContentRefVec(v, _) => Stored::ContentRefVec((**v).clone()),
             Self::Content(v, _) => Stored::Content(**v),
@@ -728,8 +736,11 @@ impl<'a> Field<'a> {
             Self::RequiredItemField(stack, RequirementMember::Amount) => Stored::RequiredItemAmount(stack.clone(), stack.borrow().amount),
             Self::RequiredLiquidField(stack, RequirementMember::Content) => Stored::RequiredLiquidContent(stack.clone(), stack.borrow().liquid.clone()),
             Self::RequiredLiquidField(stack, RequirementMember::Amount) => Stored::RequiredLiquidAmount(stack.clone(), stack.borrow().amount),
-            Self::Abilities(v) => Stored::Abilities((**v).clone()),
-            Self::Ability(v) => Stored::Ability((**v).clone()),
+            Self::Abilities(v) => Stored::Abilities(
+                (**v).clone(),
+                v.iter().map(|ability| ability.data().identity_hash).collect(),
+            ),
+            Self::Ability(v) => Stored::Ability((**v).clone(), v.data().identity_hash),
             Self::Weapons(v) => Stored::Weapons((**v).clone()),
             Self::WeaponRef(v) => Stored::WeaponRef((**v).clone()),
             Self::PatternRef(v) => Stored::PatternRef((**v).clone()),
@@ -801,6 +812,8 @@ impl<'a> Field<'a> {
             (Self::OptionalUnit(v), Stored::OptionalUnit(p)) => *v = p,
             (Self::RequiredContentRef(v, _), Stored::ContentRef(p)) => *v = p,
             (Self::OptionalContentRef(v, _), Stored::OptionalContentRef(p)) => *v = p,
+            (Self::RequiredOptionalContentRef(v, _), Stored::RequiredOptionalContentRef(p)) => *v = p,
+            (Self::RequiredOptionalUnit(v), Stored::RequiredOptionalUnit(p)) => *v = p,
             (Self::ContentRefSet(v, _), Stored::ContentRefSet(p)) => *v = p,
             (Self::ContentRefVec(v, _), Stored::ContentRefVec(p)) => *v = p,
             (Self::Content(v, _), Stored::Content(p)) => *v = p,
@@ -848,8 +861,16 @@ impl<'a> Field<'a> {
             (Self::LiquidStacks(v), Stored::LiquidStacks(p)) => *v = p,
             (Self::RequiredItems(v), Stored::RequiredItems(p)) => *v = p,
             (Self::RequiredLiquids(v), Stored::RequiredLiquids(p)) => *v = p,
-            (Self::Abilities(v), Stored::Abilities(p)) => *v = p,
-            (Self::Ability(v), Stored::Ability(p)) => *v = p,
+            (Self::Abilities(v), Stored::Abilities(p, identities)) => {
+                *v = p;
+                for (ability, identity) in v.iter_mut().zip(identities) {
+                    ability.data_mut().identity_hash = identity;
+                }
+            }
+            (Self::Ability(v), Stored::Ability(p, identity)) => {
+                *v = p;
+                v.data_mut().identity_hash = identity;
+            }
             (Self::Weapons(v), Stored::Weapons(p)) => *v = p,
             (Self::WeaponRef(v), Stored::WeaponRef(p)) => *v = p,
             (Self::PatternRef(v), Stored::PatternRef(p)) => *v = p,
@@ -1008,6 +1029,14 @@ impl<'a> Field<'a> {
             }
             Self::RequiredContentRef(v, kind) => *v = resource_ref(value, kind, registry)?,
             Self::OptionalContentRef(v, kind) => *v = if matches!(value, Jval::Null) { None } else { Some(resource_ref(value, kind, registry)?) },
+            Self::RequiredOptionalContentRef(v, kind) => {
+                if !matches!(value, Jval::Null) { *v = Some(resource_ref(value, kind, registry)?); }
+            }
+            Self::RequiredOptionalUnit(v) => {
+                if !matches!(value, Jval::Null) {
+                    *v = Some(registry.unit_reference(content(value, ContentType::Unit, registry)?));
+                }
+            }
             Self::ContentRefSet(v, kind) => *v = array(value)?.iter().map(|value| resource_ref(value, kind, registry)).collect::<Result<_, _>>()?,
             Self::Content(v, kind) => *v = content(value, kind, registry)?,
             Self::MassDriverBoltRef(_) => unreachable!("declared assets read the MassDriverBolt class"),
@@ -1736,12 +1765,23 @@ fn ability_with(
         "StatusFieldAbility" => Ability::StatusField(StatusFieldAbility::default()),
         "SuppressionFieldAbility" => Ability::SuppressionField(SuppressionFieldAbility::default()),
         "UnitSpawnAbility" => Ability::UnitSpawn(UnitSpawnAbility::default()),
-        _ => return Err(format!("Unsupported Ability class '{name}'")),
+        _ => return Err(format!("Unsupported Ability class '{name}': no native ContentParser constructor")),
     };
     for (name, value) in fields {
         if name != "type" {
             assign(ability_field(&mut ability, name)?, value)?;
         }
+    }
+    let missing = match &ability {
+        Ability::LiquidExplode(value) if value.liquid.is_none() => Some("liquid"),
+        Ability::LiquidRegen(value) if value.liquid.is_none() => Some("liquid"),
+        Ability::SpawnDeath(value) if value.unit.is_none() => Some("unit"),
+        Ability::StatusField(value) if value.effect.is_none() => Some("effect"),
+        Ability::UnitSpawn(value) if value.unit.is_none() => Some("unit"),
+        _ => None,
+    };
+    if let Some(field) = missing {
+        return Err(format!("'{field}' in {class} is missing and cannot be null"));
     }
     Ok(ability)
 }
@@ -1759,7 +1799,7 @@ fn ability_field<'a>(
     Ok(match ability {
         Ability::ArmorPlate(value) => match name {
             "plateRegion" | "shineRegion" => return Err(format!(
-                "Ability TextureRegion field '{name}' requires an atlas-backed region resolver"
+                "Ability TextureRegion field '{name}' requires an atlas-backed region resolver, not implemented"
             )),
             "plateSuffix" => Field::Text(&mut value.plate_suffix),
             "shineSuffix" => Field::Text(&mut value.shine_suffix),
@@ -1779,7 +1819,7 @@ fn ability_field<'a>(
             "healEffect" => Field::EffectName(&mut value.heal_effect),
             "hitEffect" => Field::EffectName(&mut value.hit_effect),
             "damageEffect" => Field::EffectName(&mut value.damage_effect),
-            "status" => Field::OptionalContentRef(&mut value.status, ContentType::Status),
+            "status" => Field::RequiredOptionalContentRef(&mut value.status, ContentType::Status),
             "shootSound" => Field::SoundName(&mut value.shoot_sound),
             "statusDuration" => Field::F32(&mut value.status_duration),
             "x" => Field::F32(&mut value.x),
@@ -1816,7 +1856,7 @@ fn ability_field<'a>(
             _ => return Err(format!("Unknown ForceFieldAbility field '{name}'")),
         },
         Ability::LiquidExplode(value) => match name {
-            "liquid" => Field::OptionalContentRef(&mut value.liquid, ContentType::Liquid),
+            "liquid" => Field::RequiredOptionalContentRef(&mut value.liquid, ContentType::Liquid),
             "amount" => Field::F32(&mut value.amount),
             "radAmountScale" => Field::F32(&mut value.rad_amount_scale),
             "radScale" => Field::F32(&mut value.rad_scale),
@@ -1825,7 +1865,7 @@ fn ability_field<'a>(
             _ => return Err(format!("Unknown LiquidExplodeAbility field '{name}'")),
         },
         Ability::LiquidRegen(value) => match name {
-            "liquid" => Field::OptionalContentRef(&mut value.liquid, ContentType::Liquid),
+            "liquid" => Field::RequiredOptionalContentRef(&mut value.liquid, ContentType::Liquid),
             "slurpSpeed" => Field::F32(&mut value.slurp_speed),
             "regenPerSlurp" => Field::F32(&mut value.regen_per_slurp),
             "slurpEffectChance" => Field::F32(&mut value.slurp_effect_chance),
@@ -1938,7 +1978,7 @@ fn ability_field<'a>(
             _ => return Err(format!("Unknown ShieldRegenFieldAbility field '{name}'")),
         },
         Ability::SpawnDeath(value) => match name {
-            "unit" => Field::OptionalUnit(&mut value.unit),
+            "unit" => Field::RequiredOptionalUnit(&mut value.unit),
             "amount" => Field::I32(&mut value.amount),
             "randAmount" => Field::I32(&mut value.rand_amount),
             "spread" => Field::F32(&mut value.spread),
@@ -1946,7 +1986,7 @@ fn ability_field<'a>(
             _ => return Err(format!("Unknown SpawnDeathAbility field '{name}'")),
         },
         Ability::StatusField(value) => match name {
-            "effect" => Field::OptionalContentRef(&mut value.effect, ContentType::Status),
+            "effect" => Field::RequiredOptionalContentRef(&mut value.effect, ContentType::Status),
             "duration" => Field::F32(&mut value.duration),
             "reload" => Field::F32(&mut value.reload),
             "range" => Field::F32(&mut value.range),
@@ -1985,7 +2025,7 @@ fn ability_field<'a>(
             _ => return Err(format!("Unknown SuppressionFieldAbility field '{name}'")),
         },
         Ability::UnitSpawn(value) => match name {
-            "unit" => Field::OptionalUnit(&mut value.unit),
+            "unit" => Field::RequiredOptionalUnit(&mut value.unit),
             "spawnTime" => Field::F32(&mut value.spawn_time),
             "spawnX" => Field::F32(&mut value.spawn_x),
             "spawnY" => Field::F32(&mut value.spawn_y),

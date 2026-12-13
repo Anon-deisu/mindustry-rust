@@ -78,7 +78,9 @@ impl DeclaredReadAssets<'_> {
             Field::MassDriverBoltRef(slot) => *slot = self.read_bullet(value, true, registry, warnings)?,
             Field::Content(slot, ContentType::Bullet) => *slot = self.read_bullet(value, false, registry, warnings)?,
             Field::OptionalContent(slot, ContentType::Bullet) =>
-                *slot = Some(self.read_bullet(value, false, registry, warnings)?),
+                *slot = if matches!(value, Jval::Null) { None } else {
+                    Some(self.read_bullet(value, false, registry, warnings)?)
+                },
             Field::ContentVec(slots, ContentType::Bullet) =>
                 *slots = self.read_bullet_array(array(value)?, registry, warnings)?,
             Field::ResourceBulletMap(map, kind) => {
