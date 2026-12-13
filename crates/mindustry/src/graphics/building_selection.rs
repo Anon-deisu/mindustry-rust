@@ -483,6 +483,28 @@ pub fn draw_item_select(
         }
         return true;
     }
+    if let Some(definition) = world.defense.turrets.point_blocks.get(&object_id) {
+        let range = definition.borrow().range;
+        Drawf::dash_circle(
+            draw,
+            building.x,
+            building.y,
+            range,
+            crate::game::Team::get(building.team as i32).color,
+        );
+        return true;
+    }
+    if let Some(definition) = world.defense.turrets.tractor_blocks.get(&object_id) {
+        let range = definition.borrow().range;
+        Drawf::dash_circle(
+            draw,
+            building.x,
+            building.y,
+            range,
+            crate::game::Team::get(building.team as i32).color,
+        );
+        return true;
+    }
     if let Some(PayloadState::Router(state)) = world.payloads.states.get(&building.id) {
         if let Some(sorted) = &state.sorted {
             let icon = match sorted {
