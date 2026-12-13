@@ -39,8 +39,11 @@ var scriptName = "base.js";
             getSimpleName: () => simple,
             getCanonicalName: () => name,
             toString: () => "class " + name,
-            isAssignableFrom: other => other !== null && typeof other === "object" &&
-                typeof other.name === "string" && other.name === name
+            isAssignableFrom: other => {
+                if (other === null || (typeof other !== "object" && typeof other !== "function")) return false;
+                const candidate = own(other, "__hostClass") ? other.__hostClass : other;
+                return typeof candidate.name === "string" && candidate.name === name;
+            }
         };
         return Object.freeze(descriptor);
     }
