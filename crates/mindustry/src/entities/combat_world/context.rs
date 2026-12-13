@@ -154,6 +154,9 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
     }
     pub(super) fn create_fire(&mut self, x: f32, y: f32) -> std::io::Result<()> {
         let position = self.world.tile_world(x, y).map(|tile| tile.pos());
+        self.create_fire_at_tile(position)
+    }
+    fn create_fire_at_tile(&mut self, position: Option<TilePosition>) -> std::io::Result<()> {
         if crate::entities::Fires::create_for_environment(
             self.world,
             position,
@@ -415,13 +418,13 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             definition.trail_color,
         );
     }
-    pub(super) fn splash_units(
+    fn splash_damage_and_status(
         &mut self,
         bullet: &mut Bullet,
         definition: &BulletType,
         x: f32,
         y: f32,
-        multiplier: f32,
+        damage: f32,
     ) -> std::io::Result<()> {
         let units = &mut self.units;
         let radius = definition.splash_damage_radius;
@@ -456,11 +459,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             } else {
                 distance
             };
-            let amount = damage::calculate_damage(
-                falloff_distance,
-                radius,
-                definition.splash_damage * multiplier,
-            );
+            let amount = damage::calculate_damage(falloff_distance, radius, damage);
             units.damage_ref_frame(
                 self.world,
                 self.combat,
@@ -531,7 +530,37 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                     / unit.mass(),
             );
             unit.vel.add(displacement);
+            if definition.splash_damage_pierce && damage >= 9999999.0 && unit.is_player() {
+                self.frame.fire_combat_trigger(
+                    self.world,
+                    units,
+                    self.combat,
+                    crate::game::event_type::Trigger::ExclusionDeath,
+                    self.detached.as_deref_mut(),
+                    self.detached_building.as_deref_mut(),
+                )?;
+            }
         }
+        if definition.collides_ground {
+            let amount = damage * definition.building_damage_multiplier;
+            if definition.splash_damage_pierce {
+                damage::complete_damage(self, Some(bullet.team), x, y, radius, amount)?;
+            } else {
+                self.world.timers.run(
+                    0.0,
+                    SimulationTask::Combat(CombatTask::TileExplosion {
+                        team: Some(bullet.team),
+                        source: Some(bullet.identity.clone()),
+                        x: World::to_tile(x),
+                        y: World::to_tile(y),
+                        radius: radius / 8.0,
+                        damage: amount,
+                    }),
+                );
+            }
+        }
+        // BulletType.createSplashDamage calls Damage.status after Damage.damage returns.
+        let units = &mut self.units;
         if definition.status.as_ref() != Some(units.status_none()) {
             let targets = units.enemy_units_in_rect(
                 self.world,
@@ -765,34 +794,8 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             );
         }
         if definition.splash_damage_radius > 0.0 && !bullet.absorbed {
-            let multiplier = self.damage_multiplier(bullet);
-            self.splash_units(bullet, definition, x, y, multiplier)?;
-            let amount =
-                definition.splash_damage * multiplier * definition.building_damage_multiplier;
-            if definition.collides_ground {
-                if definition.splash_damage_pierce {
-                    damage::complete_damage(
-                        self,
-                        Some(bullet.team),
-                        x,
-                        y,
-                        definition.splash_damage_radius,
-                        amount,
-                    )?;
-                } else {
-                    self.world.timers.run(
-                        0.0,
-                        SimulationTask::Combat(CombatTask::TileExplosion {
-                            team: Some(bullet.team),
-                            source: Some(bullet.identity.clone()),
-                            x: World::to_tile(x),
-                            y: World::to_tile(y),
-                            radius: definition.splash_damage_radius / 8.0,
-                            damage: amount,
-                        }),
-                    );
-                }
-            }
+            let damage = definition.splash_damage * self.damage_multiplier(bullet);
+            self.splash_damage_and_status(bullet, definition, x, y, damage)?;
             if definition.heals() {
                 let candidates = self.world.block_indexer.each_block(
                     self.world,
@@ -839,9 +842,8 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                     |building| building.team != bullet.team,
                 );
                 for id in candidates {
-                    let building = &self.world.buildings[&id];
-                    let (fx, fy) = (building.x, building.y);
-                    self.create_fire(fx, fy)?;
+                    let tile = self.captured_building(id).tile;
+                    self.create_fire_at_tile(Some(tile))?;
                 }
             }
         }
@@ -1643,8 +1645,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         }
         let target = self.building_reference(reference);
         if definition.make_fire && target.team != bullet.team {
-            let (tx, ty) = (target.x, target.y);
-            self.create_fire(tx, ty)?;
+            self.create_fire_at_tile(Some(target.tile))?;
         }
         let target = self.building_reference(reference);
         if definition.heals()
@@ -1962,7 +1963,7 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
                     let reference = self.capture_building(id);
                     let building = self.building_reference(&reference);
                     let position = Vec2::new(building.x, building.y);
-                    let definition = self.frame.effects.find(name).unwrap();
+                    let definition = self.frame.effects.find_or_register(name, self.frame.services.headless).unwrap();
                     let rotation = if definition.follow_parent && definition.rot_with_parent {
                         crate::world::blocks::units::repair_turret_parent::rotation(
                             self.world,

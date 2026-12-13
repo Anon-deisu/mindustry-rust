@@ -148,7 +148,7 @@ impl WaveSpawner {
             && !player_dead
             && self.spawns.iter().any(|reference| {
                 let tile = world.resolve_tile(reference);
-                let (dx, dy) = (tile.worldx() - x, tile.worldy() - y);
+                let (dx, dy) = (tile.x as f32 * TILE_SIZE - x, tile.y as f32 * TILE_SIZE - y);
                 Mathf::sqrt(dx * dx + dy * dy) < state.rules.borrow().drop_zone_radius
                     && player_team != state.rules.borrow().wave_team
             })

@@ -7,6 +7,7 @@ use crate::{
     arc::{
         settings::Settings,
         scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
+        scene::ui::tooltip::{Tooltip, TooltipTarget},
         util::strings::{check_newer_semver, strip_colors},
     },
     core::Version,
@@ -15,6 +16,7 @@ use crate::{
     modding::{LoadedMod, ModListing, ModState, Mods},
     ui::{
         Bundle, Styles, UiInput,
+        border_image::BorderImage,
         element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::icon_code,
         menu_builder::MenuAssetSource,
@@ -100,6 +102,7 @@ pub struct ModsDialog {
     frame: DialogFrame,
     directory: PathBuf,
     rows: Vec<Arc<ModRow>>,
+    state_tips: Vec<Option<Tooltip>>,
     icons: BTreeMap<String, TextureRegion>,
     refresh_candidates: BTreeMap<String, LoadedMod>,
     mod_to_listing: BTreeMap<String, ModListing>,
@@ -129,6 +132,7 @@ impl Default for ModsDialog {
             frame: DialogFrame::default(),
             directory: PathBuf::new(),
             rows: Vec::new(),
+            state_tips: Vec::new(),
             icons: BTreeMap::new(),
             refresh_candidates: BTreeMap::new(),
             mod_to_listing: BTreeMap::new(),
@@ -222,7 +226,11 @@ impl ModsDialog {
         if response.changed {
             let value = editor.text().unwrap();
             match field {
-                Field::Search => { self.search = value; self.scroll = 0.0; }
+                Field::Search => {
+                    self.search = value;
+                    self.state_tips.clear();
+                    self.scroll = 0.0;
+                }
                 Field::Repo => {
                     let Some(Popup::Github(repo)) = &mut self.popup else { unreachable!() };
                     *repo = value;
@@ -246,14 +254,14 @@ impl ModsDialog {
         self.directory = mods.directory.clone();
         self.requires_reload = mods.requires_reload();
         self.last_repo = settings.get_string_or("lastmod", "").into();
+        self.state_tips.clear();
         self.rows = mods
             .mods
             .iter()
             .map(|loaded| Arc::new(ModRow {
                 loaded: loaded.clone(),
                 repo: loaded.repo(settings).map(str::to_owned),
-                supported: loaded.is_supported(version, false)
-                    && loaded.state != ModState::Unsupported,
+                supported: loaded.is_supported(version, false),
                 failed: loaded.failed(settings),
             }))
             .collect();
@@ -331,8 +339,41 @@ impl ModsDialog {
     pub fn resume_pointer(&mut self, pointer: [f32; 2]) {
         self.frame.pointer = pointer;
     }
+    pub fn clear_tooltips(&mut self) {
+        self.state_tips.clear();
+    }
+    pub fn tooltip_targets(&mut self, bundle: &Bundle) -> Vec<TooltipTarget> {
+        if self.popup.is_some() || self.busy {
+            self.clear_tooltips();
+            return Vec::new();
+        }
+        if self.state_tips.is_empty() {
+            self.state_tips = self.rows.iter().map(|row| {
+                let text = Self::state_details(row, bundle);
+                (!text.is_empty()).then(|| Tooltip::wrapped(text, 400.0))
+            }).collect();
+        }
+        let pane = self.pane();
+        self.cards().into_iter().filter_map(|(index, card)| {
+            let tooltip = self.state_tips[index].as_ref()?;
+            let bottom = card.y.max(pane.y);
+            let top = (card.y + card.height).min(pane.y + pane.height);
+            tooltip.set_attached(top > bottom);
+            (top > bottom).then(|| TooltipTarget {
+                tooltip: tooltip.clone(),
+                bounds: Bounds::new(card.x, bottom, card.width, top - bottom),
+            })
+        }).collect()
+    }
     pub fn set_icon(&mut self, name: String, region: TextureRegion) {
         self.icons.insert(name, region);
+    }
+    /// The replacement is a new LoadedMod even when its internal name is unchanged.
+    pub fn mod_imported(&mut self, name: &str) -> Option<TextureRegion> {
+        self.refresh_candidates.retain(|_, loaded| loaded.name != name);
+        self.with_updates.remove(name);
+        self.mod_to_listing.remove(name);
+        self.icons.remove(name)
     }
     pub fn operation_completed(&mut self, mods: &Mods, settings: &Settings, version: &Version) {
         self.busy = false;
@@ -342,6 +383,11 @@ impl ModsDialog {
         self.focused = None;
         self.error = None;
         self.sync(mods, settings, version);
+    }
+    pub fn imports_completed(&mut self, mods: &Mods, settings: &Settings, version: &Version) {
+        self.search.clear();
+        self.search_editor = None;
+        self.operation_completed(mods, settings, version);
     }
     pub fn operation_failed(&mut self, message: String) {
         self.busy = false;
@@ -363,7 +409,8 @@ impl ModsDialog {
     ) -> Result<String, String> {
         match mods.import_mod(file, force_enable, settings) {
             Ok(name) => {
-                self.operation_completed(mods, settings, version);
+                self.mod_imported(&name);
+                self.imports_completed(mods, settings, version);
                 Ok(name)
             }
             Err(message) => {
@@ -922,14 +969,10 @@ impl ModsDialog {
         } else if loaded.meta.is_blacklisted() {
             bundle.resolve("@mod.blacklisted.details").into()
         } else if !row.supported {
-            if loaded.state == ModState::Unsupported && loaded.is_java() {
-                "Java bytecode mod: JVM mod provider is not connected.".into()
-            } else {
-                bundle.format(
-                    "mod.requiresversion.details",
-                    &[loaded.meta.min_game_version.as_deref().unwrap_or("0")],
-                )
-            }
+            bundle.format(
+                "mod.requiresversion.details",
+                &[loaded.meta.min_game_version.as_deref().unwrap_or("null")],
+            )
         } else if loaded.state == ModState::CircularDependencies {
             bundle.resolve("@mod.circulardependencies.details").into()
         } else if loaded.state == ModState::IncompleteDependencies {
@@ -943,16 +986,7 @@ impl ModsDialog {
                 &[&loaded.missing_dependencies.join(", ")],
             )
         } else if loaded.has_content_errors() {
-            format!(
-                "{}\n{}",
-                bundle.resolve("@mod.erroredcontent.details"),
-                loaded
-                    .errored_content
-                    .iter()
-                    .map(|error| format!("{}: {}", error.file.display(), error.message))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            )
+            bundle.resolve("@mod.erroredcontent.details").into()
         } else {
             String::new()
         }
@@ -1236,22 +1270,22 @@ impl ModsDialog {
                 }
                 list.color = rgba(0x454545ff);
                 list.nine_patch("button", b.rect(), s);
-                list.color = rgba(0xffd37fff);
-                list.rect(b.x + 4.0 * s, b.y + 10.0 * s, 94.0 * s, 94.0 * s);
-                list.color = WHITE;
                 let icon = self
                     .icons
                     .get(&loaded.name)
                     .map(|icon| icon.name.as_str())
                     .unwrap_or("nomap");
-                list.sprite(
-                    icon,
-                    b.x + 51.0 * s,
-                    b.y + 57.0 * s,
-                    90.0 * s,
-                    90.0 * s,
-                    0.0,
-                );
+                // The 12-unit card margin and -8 top/left padding leave a 4-unit inset.
+                let inset = 4.0 * s;
+                let side = b.height - 8.0 * s;
+                let text_left = inset + side + 8.0 * s;
+                BorderImage {
+                    bounds: Bounds::new(b.x + inset, b.y + inset, side, side),
+                    color: crate::graphics::Pal::ACCENT,
+                    thickness: 4.0 * s,
+                    pad: 0.0,
+                }
+                .draw(list, icon);
                 let hide_disabled = !row.supported
                     || loaded.has_unmet_dependencies()
                     || loaded.has_content_errors();
@@ -1281,9 +1315,9 @@ impl ModsDialog {
                     bundle,
                     &text,
                     Bounds::new(
-                        b.x + 108.0 * s,
+                        b.x + text_left,
                         b.y + 12.0 * s,
-                        b.width - 220.0 * s,
+                        b.width - text_left - 112.0 * s,
                         b.height - 24.0 * s,
                     ),
                 );

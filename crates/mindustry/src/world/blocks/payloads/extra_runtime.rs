@@ -760,7 +760,7 @@ fn fire_driver(
         None,
         None,
     );
-    let transfer_lifetime = frame.effects.find(&effect).unwrap().lifetime;
+    let transfer_lifetime = frame.effects.find_or_register(&effect, frame.services.headless).unwrap().lifetime;
     with_driver(world, units, target, detached.as_deref_mut(), |_, state| {
         state.rec_payload = Some(payload.clone());
         state.effect_delay_timer = transfer_lifetime;
@@ -1612,11 +1612,11 @@ impl PayloadExtraDefinition {
     }
     pub fn configure_tapped(
         &self,
-        state: &mut PayloadExtraState,
+        state: &PayloadExtraState,
         building: &Building,
         other: &Building,
         other_is_driver: bool,
-    ) -> Option<(bool, bool)> {
+    ) -> Option<crate::world::blocks::distribution::mass_driver::DriverConfigureTap> {
         if let (Self::MassDriver(block), PayloadExtraState::MassDriver(state)) = (self, state) {
             Some(state.configure_tapped(building, other, other_is_driver, block))
         } else {

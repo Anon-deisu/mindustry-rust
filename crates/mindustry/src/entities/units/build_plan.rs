@@ -9,7 +9,83 @@ use crate::{
     world::{Block, Building, TILE_SIZE, Tile},
 };
 use std::cell::{Ref, RefCell, RefMut};
+use std::collections::VecDeque;
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
+
+/// Nullable Java `Queue<BuildPlan>`; queue entries independently use nullable refs.
+#[derive(Clone, Debug)]
+pub struct BuildPlanQueue(Option<VecDeque<BuildPlanRef>>);
+
+impl BuildPlanQueue {
+    pub fn new() -> Self {
+        Self(Some(VecDeque::new()))
+    }
+    pub fn null() -> Self {
+        Self(None)
+    }
+    pub fn is_null(&self) -> bool {
+        self.0.is_none()
+    }
+    pub fn as_option(&self) -> Option<&VecDeque<BuildPlanRef>> {
+        self.0.as_ref()
+    }
+    /// BuilderComp.afterRead replaces a null plans queue with a new empty queue.
+    pub fn after_read(&mut self) {
+        if self.0.is_none() {
+            self.0 = Some(VecDeque::new());
+        }
+    }
+}
+
+impl Default for BuildPlanQueue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl From<VecDeque<BuildPlanRef>> for BuildPlanQueue {
+    fn from(queue: VecDeque<BuildPlanRef>) -> Self {
+        Self(Some(queue))
+    }
+}
+
+impl Deref for BuildPlanQueue {
+    type Target = VecDeque<BuildPlanRef>;
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().unwrap()
+    }
+}
+
+impl DerefMut for BuildPlanQueue {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_mut().unwrap()
+    }
+}
+
+impl<'a> IntoIterator for &'a BuildPlanQueue {
+    type Item = &'a BuildPlanRef;
+    type IntoIter = std::collections::vec_deque::Iter<'a, BuildPlanRef>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.deref().iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut BuildPlanQueue {
+    type Item = &'a mut BuildPlanRef;
+    type IntoIter = std::collections::vec_deque::IterMut<'a, BuildPlanRef>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.deref_mut().iter_mut()
+    }
+}
+
+impl IntoIterator for BuildPlanQueue {
+    type Item = BuildPlanRef;
+    type IntoIter = std::collections::vec_deque::IntoIter<BuildPlanRef>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.unwrap().into_iter()
+    }
+}
 
 /// Java BuildPlan reference identity, including null queue entries. Clone shares
 /// one plan; copy dereferences it and applies the upstream copy() field-reset rules.

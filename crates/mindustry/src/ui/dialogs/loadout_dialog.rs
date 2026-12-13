@@ -6,6 +6,7 @@ use crate::ui::{
     fonts::icon_code,
 };
 use crate::{
+    arc::scene::ui::scroll_pane::{DrawableMetrics, ScrollPane},
     arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldFilter, TextFieldInput, TextFieldKey, TextFieldStyle},
     graphics::draw::{DrawList, FontKind, align},
     type_::{Item, ItemSeq, ItemStackRef, ItemStackSeqRef, ItemStore},
@@ -22,6 +23,12 @@ enum Hit {
     Accept,
     Cancel,
 }
+const FOOTER: [(Hit, &str, &str); 3] = [
+    (Hit::Back, "@back", "left"),
+    (Hit::Max, "@max", "export"),
+    (Hit::Reset, "@settings.reset", "refresh"),
+];
+
 pub enum LoadoutAction {
     Updated,
     Hidden,
@@ -40,7 +47,10 @@ pub struct LoadoutDialog {
     width: f32,
     height: f32,
     scale: f32,
-    scroll: f32,
+    scroll: ScrollPane,
+    drag_origin: Option<[f32; 2]>,
+    button_padding: [f32; 4],
+    footer_icon_sizes: [f32; 3],
     pointer: [f32; 2],
     pressed: Option<Hit>,
 }
@@ -58,7 +68,13 @@ impl Default for LoadoutDialog {
             width: 0.0,
             height: 0.0,
             scale: 1.0,
-            scroll: 0.0,
+            scroll: ScrollPane {
+                overscroll: [false; 2],
+                ..ScrollPane::default()
+            },
+            drag_origin: None,
+            button_padding: [0.0; 4],
+            footer_icon_sizes: [0.0; 3],
             pointer: [0.0, 0.0],
             pressed: None,
         }
@@ -67,6 +83,20 @@ impl Default for LoadoutDialog {
 impl LoadoutDialog {
     pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
         self.field_style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.scale);
+        self.button_padding = assets.drawable_padding("button");
+        self.footer_icon_sizes = FOOTER.map(|(_, _, icon)| {
+            assets.glyph_min_size(icon_code(icon).unwrap(), FontKind::Icon)
+        });
+        let metric = |name: &str| {
+            let region = assets.region(name);
+            DrawableMetrics {
+                min_width: region.width * self.scale,
+                min_height: region.height * self.scale,
+                ..Default::default()
+            }
+        };
+        self.scroll.style.v_scroll = Some(metric("scroll"));
+        self.scroll.style.v_knob = Some(metric("scroll-knob-vertical-black"));
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
         if !self.shown || self.editing.is_none() { return None; }
@@ -124,7 +154,6 @@ impl LoadoutDialog {
         self.capacity = capacity;
         self.reseed(original, items, validator);
         self.shown = true;
-        self.scroll = 0.0;
     }
     pub fn reseed(
         &mut self,
@@ -147,6 +176,8 @@ impl LoadoutDialog {
         original.clear();
         original.extend(self.stacks.iter().filter(|stack| stack.amount() > 0));
         self.shown = false;
+        self.pressed = None;
+        self.end_drag();
         self.close_editor();
     }
     pub fn max_items(&mut self, total: Option<&ItemSeq>, items: &ItemStore) {
@@ -178,27 +209,69 @@ impl LoadoutDialog {
             2
         }
     }
+    fn layout_items(&mut self) {
+        // Table margin 10, cell padding 2. Each pane has 3 buttons, a padded
+        // 24px icon, a 90px amount label and 4/8px left/right margins.
+        let columns = self.columns();
+        let pref = [
+            (20.0 + columns.min(self.stacks.len()) as f32 * 258.0) * self.scale,
+            (20.0 + self.stacks.len().div_ceil(columns) as f32 * 52.0) * self.scale,
+        ];
+        let height = pref[1].min(self.height - 154.0 * self.scale);
+        let style = &self.scroll.style;
+        let bar = if height < pref[1] {
+            style.v_scroll.iter().chain(&style.v_knob)
+                .map(|d| d.min_width).fold(0.0, f32::max)
+        } else {
+            0.0
+        };
+        let width = (pref[0] + bar).min(self.width - 12.0 * self.scale);
+        self.scroll.layout(width, height, pref);
+        self.scroll.set_scroll(1, self.scroll.amount[1]);
+        self.scroll.update_visual_scroll();
+        self.scroll.prepare_draw();
+    }
     fn pane(&self) -> Bounds {
+        let width = self.scroll.area[0] + self.scroll.scroll_bar_width();
+        let height = self.scroll.area[1];
         Bounds::new(
-            self.width / 2.0 - self.columns() as f32 * 134.0 * self.scale,
-            82.0 * self.scale,
-            self.columns() as f32 * 268.0 * self.scale,
-            self.height - 154.0 * self.scale,
+            (self.width - width) / 2.0,
+            (self.height - height) / 2.0 + 5.0 * self.scale,
+            width, height,
         )
+    }
+    fn items_area(&self) -> Bounds {
+        let pane = self.pane();
+        let area = self.scroll.widget_area;
+        Bounds::new(pane.x + area.x, pane.y + area.y, area.width, area.height)
     }
     fn row(&self, index: usize) -> Bounds {
         let pane = self.pane();
+        let [dx, dy] = self.scroll.widget_position();
         Bounds::new(
-            pane.x + (index % self.columns()) as f32 * 268.0 * self.scale,
-            pane.y + pane.height + self.scroll
-                - (index / self.columns() + 1) as f32 * 52.0 * self.scale,
-            264.0 * self.scale,
+            pane.x + dx + (12.0 + (index % self.columns()) as f32 * 258.0) * self.scale,
+            pane.y + dy + self.scroll.widget_size[1]
+                - (60.0 + (index / self.columns()) as f32 * 52.0) * self.scale,
+            254.0 * self.scale,
             48.0 * self.scale,
         )
     }
+    fn row_button(&self, row: Bounds, i: usize) -> Bounds {
+        Bounds::new(
+            row.x + (4.0 + i as f32 * 40.0) * self.scale,
+            row.y + 4.0 * self.scale,
+            40.0 * self.scale,
+            40.0 * self.scale,
+        )
+    }
+    fn end_drag(&mut self) {
+        self.drag_origin = None;
+        self.scroll.panning = false;
+        self.scroll.pointer_up(0);
+    }
     fn footer(&self, index: usize) -> Bounds {
         Bounds::new(
-            self.width / 2.0 - 315.0 * self.scale + index as f32 * 210.0 * self.scale,
+            self.width / 2.0 - 321.0 * self.scale + index as f32 * 216.0 * self.scale,
             8.0 * self.scale,
             210.0 * self.scale,
             64.0 * self.scale,
@@ -234,7 +307,7 @@ impl LoadoutDialog {
             }
             return None;
         }
-        for (index, hit) in [Hit::Back, Hit::Max, Hit::Reset].into_iter().enumerate() {
+        for (index, (hit, _, _)) in FOOTER.into_iter().enumerate() {
             if self
                 .footer(index)
                 .contains(self.pointer[0], self.pointer[1])
@@ -242,18 +315,11 @@ impl LoadoutDialog {
                 return Some(hit);
             }
         }
-        if self.pane().contains(self.pointer[0], self.pointer[1]) {
+        if self.items_area().contains(self.pointer[0], self.pointer[1]) {
             for (index, _) in self.stacks.iter().enumerate() {
                 let row = self.row(index);
                 for i in 0..3 {
-                    if Bounds::new(
-                        row.x + 4.0 * self.scale + i as f32 * 40.0 * self.scale,
-                        row.y + 4.0 * self.scale,
-                        40.0 * self.scale,
-                        40.0 * self.scale,
-                    )
-                    .contains(self.pointer[0], self.pointer[1])
-                    {
+                    if self.row_button(row, i).contains(self.pointer[0], self.pointer[1]) {
                         return Some(match i {
                             0 => Hit::Minus(index),
                             1 => Hit::Plus(index),
@@ -293,15 +359,29 @@ impl LoadoutDialog {
         items: &ItemStore,
         metrics: &impl TextMetrics,
     ) -> Option<LoadoutAction> {
-        if let UiInput::PointerMoved { x, y } = &event { self.pointer = [*x, *y]; }
+        self.layout_items();
+        if let UiInput::PointerMoved { x, y } = event {
+            let [last_x, last_y] = self.pointer;
+            self.pointer = [x, y];
+            let pane = self.pane();
+            if !self.scroll.pointer_dragged(x - pane.x, y - pane.y, 0) {
+                if let Some([start_x, start_y]) = self.drag_origin {
+                    let threshold = self.scroll.half_tap_square_size;
+                    if (x - start_x).abs() >= threshold || (y - start_y).abs() >= threshold {
+                        self.scroll.panning = true;
+                    }
+                    if self.scroll.panning && self.scroll.pan(x - last_x, y - last_y) {
+                        self.pressed = None;
+                    }
+                }
+            }
+        }
         self.prepare_text(metrics);
         if matches!(&event, UiInput::KeyEnter | UiInput::KeyShiftEnter
             | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }))
         { return self.enter(); }
         if !matches!(&event, UiInput::KeyEscape) && self.input_text(&event, metrics) { return None; }
         match event {
-            UiInput::KeyEnter => return self.enter(),
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => {
                 if self.editing.is_some() {
                     self.close_editor();
@@ -310,8 +390,21 @@ impl LoadoutDialog {
                     return Some(LoadoutAction::Hidden);
                 }
             }
-            UiInput::PointerDown => self.pressed = self.hit(),
+            UiInput::PointerDown => {
+                let [x, y] = self.pointer;
+                let pane = self.pane();
+                if self.editing.is_none() && pane.contains(x, y) {
+                    if self.scroll.pointer_down(x - pane.x, y - pane.y, 0, true) {
+                        self.pressed = None;
+                        return None;
+                    }
+                    self.drag_origin = Some(self.pointer);
+                    self.scroll.gesture_touch_down();
+                }
+                self.pressed = self.hit();
+            }
             UiInput::PointerUp => {
+                self.end_drag();
                 let pressed = self.pressed.take();
                 if pressed == self.hit() {
                     match pressed {
@@ -356,10 +449,9 @@ impl LoadoutDialog {
                     }
                 }
             }
-            UiInput::Scroll { amount } if self.editing.is_none() => {
-                let height = self.stacks.len().div_ceil(self.columns()) as f32 * 52.0 * self.scale;
-                self.scroll = (self.scroll + amount * 40.0 * self.scale)
-                    .clamp(0.0, (height - self.pane().height).max(0.0));
+            UiInput::Scroll { amount } if self.editing.is_none()
+                && self.pane().contains(self.pointer[0], self.pointer[1]) => {
+                self.scroll.wheel(0.0, amount);
             }
             _ => {}
         }
@@ -371,7 +463,17 @@ impl LoadoutDialog {
             .map(|(index, _)| self.stacks.get(*index).unwrap().borrow().item.as_ref().unwrap().clone())
     }
     pub fn draw(&mut self, list: &mut DrawList, items: &ItemStore, bundle: &Bundle, styles: &Styles, metrics: &impl TextMetrics) {
+        self.layout_items();
         self.prepare_text(metrics);
+        let hover = self.hit();
+        let pressed = self.pressed;
+        let state = |hit| {
+            if hover == Some(hit) {
+                if pressed == Some(hit) { "down" } else { "over" }
+            } else {
+                "up"
+            }
+        };
         list.z = crate::graphics::Layer::MAX + 1.0;
         styles
             .get("defaultDialog")
@@ -398,25 +500,16 @@ impl LoadoutDialog {
             self.width - 40.0 * self.scale,
             3.0 * self.scale,
         );
-        list.push_clip(self.pane().rect());
+        list.push_clip(self.items_area().rect());
         for (index, stack) in self.stacks.iter().enumerate() {
             let row = self.row(index);
             list.color = WHITE;
             list.nine_patch("pane", row.rect(), self.scale);
-            for i in 0..3 {
-                let bounds = Bounds::new(
-                    row.x + 4.0 * self.scale + i as f32 * 40.0 * self.scale,
-                    row.y + 4.0 * self.scale,
-                    40.0 * self.scale,
-                    40.0 * self.scale,
-                );
+            for (i, hit) in [Hit::Minus(index), Hit::Plus(index), Hit::Edit(index)].into_iter().enumerate() {
+                let bounds = self.row_button(row, i);
                 styles
                     .get(if i == 2 { "flati" } else { "flatt" })
-                    .drawable(if bounds.contains(self.pointer[0], self.pointer[1]) {
-                        "over"
-                    } else {
-                        "up"
-                    })
+                    .drawable(state(hit))
                     .unwrap()
                     .draw(list, bounds, self.scale, 1.0);
                 list.color = WHITE;
@@ -459,19 +552,39 @@ impl LoadoutDialog {
             );
         }
         list.pop_clip();
-        for (index, label) in ["@back", "@max", "@settings.reset"].into_iter().enumerate() {
+        if self.scroll.scroll[1] {
+            let pane = self.pane();
+            for (key, rect) in [
+                ("vScroll", self.scroll.v_scroll_bounds),
+                ("vScrollKnob", self.scroll.v_knob_bounds),
+            ] {
+                styles.get("defaultPane").drawable(key).unwrap().draw(
+                    list,
+                    Bounds::new(pane.x + rect.x, pane.y + rect.y, rect.width, rect.height),
+                    self.scale,
+                    1.0,
+                );
+            }
+        }
+        let style = styles.get("defaultt");
+        for (index, (hit, label, icon)) in FOOTER.into_iter().enumerate() {
             let bounds = self.footer(index);
-            styles
-                .get("defaultt")
-                .drawable("up")
-                .unwrap()
-                .draw(list, bounds, self.scale, 1.0);
+            style.drawable(state(hit)).unwrap().draw(list, bounds, self.scale, 1.0);
+            let [left, right, top, bottom] = self.button_padding.map(|v| v * self.scale);
+            let icon_size = self.footer_icon_sizes[index];
+            let x = bounds.x + left;
+            let y = bounds.y + (bounds.height + bottom - top) / 2.0;
             list.color = WHITE;
-            list.text(
+            crate::ui::icon_draw::centered(
+                list, icon_code(icon).unwrap(), [x + icon_size / 2.0, y],
+            );
+            let width = bounds.width - left - right - icon_size;
+            list.color = style.color("fontColor").unwrap();
+            list.text_wrapped(
                 bundle.resolve(label),
-                [bounds.x + bounds.width / 2.0, bounds.y + 32.0 * self.scale],
+                [x + icon_size + width / 2.0, y],
+                width,
                 self.scale,
-                0.0,
                 align::CENTER,
                 FontKind::Default,
             );
@@ -493,6 +606,12 @@ impl LoadoutDialog {
                 align::CENTER,
                 FontKind::Default,
             );
+            list.rect(
+                self.width / 2.0 - 200.0 * self.scale,
+                self.height / 2.0 + 76.0 * self.scale,
+                400.0 * self.scale,
+                4.0 * self.scale,
+            );
             list.color = WHITE;
             list.text(
                 &items.resolve(self.stacks.get(*index).unwrap().borrow().item.as_ref().unwrap()).localized_name,
@@ -506,9 +625,9 @@ impl LoadoutDialog {
             for accept in [false, true] {
                 let bounds = self.popup_button(accept);
                 let enabled = !accept || !text.is_empty();
-                styles
-                    .get("defaultt")
-                    .drawable(if enabled { "up" } else { "disabled" })
+                let hit = if accept { Hit::Accept } else { Hit::Cancel };
+                style
+                    .drawable(if enabled { state(hit) } else { "disabled" })
                     .unwrap()
                     .draw(list, bounds, self.scale, 1.0);
                 list.color = if enabled {

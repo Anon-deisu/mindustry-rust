@@ -26,15 +26,9 @@ pub fn drill_ore(
 ) -> (Option<(super::OreSample, i32)>, bool) {
     let mut tier_required = false;
     let samples = placement_tiles(world, block, x, y).filter_map(|tile| {
-        let item = crate::ai::block_indexer::BlockIndexer::drop(world, tile)?;
-        let content = world.items.resolve(&item);
-        tier_required |= content.hardness > drill.tier || drill.blocked_items.contains(&item);
-        Some(super::OreSample {
-            item,
-            hardness: content.hardness,
-            low_priority: content.low_priority,
-            static_block: world.resolve_block(&tile.block).is_static(),
-        })
+        let ore = super::runtime::ore_sample(world, tile)?;
+        tier_required |= ore.hardness > drill.tier || drill.blocked_items.contains(&ore.item);
+        Some(ore)
     });
     (drill.count_ore(samples), tier_required)
 }

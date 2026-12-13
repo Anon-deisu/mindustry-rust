@@ -43,6 +43,12 @@ impl AiRuntime {
     ) -> Result<(), command_ai::CommandError> {
         if let Some(controller) = self.controllers.get_mut(&unit.id) {
             controller.bind_sync_unit(unit, definition, rules);
+        } else if matches!(unit.controller, UnitControllerKind::Uninitialized) {
+            // UnitComp.setType creates a missing controller before the
+            // afterRead keepState check, including its constructor timers.
+            let controller =
+                Self::loaded_controller(unit, definition, rules, world.time, &mut world.rng)?;
+            self.controllers.insert(unit.id, controller);
         }
         if !self.controller_keeps_state(unit.id) {
             self.controllers.remove(&unit.id);
@@ -191,10 +197,9 @@ impl AiRuntime {
                     AIController::new(id, time, random), *always_flee, *flee_range, *only_assist,
                 ))
             }
-            UnitControllerKind::Command => ControllerState::Command(command_ai::CommandAI::new(
-                AIController::new(id, time, random),
-                definition,
-            )),
+            UnitControllerKind::Command => ControllerState::Command(
+                command_ai::CommandAI::new_uninitialized(AIController::new(id, time, random)),
+            ),
             UnitControllerKind::Ground => {
                 ControllerState::Ground(GroundAI::new(AIController::new(id, time, random)))
             }
@@ -373,47 +378,9 @@ impl AiRuntime {
             return Ok(AiUpdate::Active);
         }
         let controller = &mut owned_controller;
-        let now_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64;
         if let ControllerState::FlyingFollow(follow) = controller {
             follow.prepare_fallback(unit, frame.state, world.time, &mut world.rng);
         }
-        let logic_path = if let ControllerState::Logic(logic) = controller {
-            logic.requested_path(unit).map(|destination| {
-                let definition = units.unit_types.resolve(unit.type_ref());
-                let grid = ControlPathGrid::for_unit(
-                    world,
-                    &frame.state.rules.borrow(),
-                    &frame.paths.pathfinder.tiles,
-                    unit,
-                    definition,
-                );
-                let status_damage = |reference: &crate::type_::StatusEffectRef| units.status_effects.resolve(reference).damage;
-                let building_solid = |building: &Building| world.resolve_block(&building.block).solid;
-                let adapter = WorldPathAdapter {
-                    world,
-                    rules: &frame.state.rules,
-                    status_damage: &status_damage,
-                    building_solid: &building_solid,
-                };
-                units.ai.control_pathfinder.get_path_position(
-                    unit,
-                    definition,
-                    world,
-                    &frame.state.rules.borrow(),
-                    &grid,
-                    destination,
-                    destination,
-                    frame.state.update_id,
-                    now_ms,
-                    |x, y| adapter.dangerous(x, y),
-                )
-            })
-        } else {
-            None
-        };
         let requested_avoidance = matches!(controller,ControllerState::Ground(ground) if ground.stuck_time >= (ground_ai::STUCK_RANGE*2.0/units.unit_types.resolve(unit.type_ref()).speed).max(1.0));
         if requested_avoidance {
             units.ai.avoidance.get_avoidance();
@@ -516,7 +483,44 @@ impl AiRuntime {
                 let definition = units.unit_types.resolve(unit.type_ref());
                 logic.base.update_visuals(unit, definition, &view!());
                 logic.update_targeting(unit, definition, &view!());
-                if !logic.update_movement(unit, definition, &view!(), logic_path) {
+                if logic.begin_movement(unit, &view!()) {
+                    let path = logic.requested_path(unit).map(|destination| {
+                        let grid = ControlPathGrid::for_unit(
+                            world,
+                            &frame.state.rules.borrow(),
+                            &frame.paths.pathfinder.tiles,
+                            unit,
+                            definition,
+                        );
+                        let status_damage = |reference: &crate::type_::StatusEffectRef| {
+                            units.status_effects.resolve(reference).damage
+                        };
+                        let building_solid = |building: &Building| world.resolve_block(&building.block).solid;
+                        let adapter = WorldPathAdapter {
+                            world,
+                            rules: &frame.state.rules,
+                            status_damage: &status_damage,
+                            building_solid: &building_solid,
+                        };
+                        let now_ms = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap()
+                            .as_millis() as u64;
+                        units.ai.control_pathfinder.get_path_position(
+                            unit,
+                            definition,
+                            world,
+                            &frame.state.rules.borrow(),
+                            &grid,
+                            destination,
+                            destination,
+                            frame.state.update_id,
+                            now_ms,
+                            |x, y| adapter.dangerous(x, y),
+                        )
+                    });
+                    logic.apply_movement(unit, definition, &view!(), path);
+                } else {
                     reset_after_logic = true;
                 }
                 None

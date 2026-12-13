@@ -69,16 +69,43 @@ impl SavedValue {
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
         unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> ResolvedValue {
+        let mut value = self.resolve_boxed(content, reference);
+        if let ResolvedValue::Object(object) = &mut value {
+            unbox(object, building, unit);
+        }
+        value
+    }
+    /// TypeIO.readObject(..., box = true) binds content immediately while
+    /// BuildingBox and UnitBox remain ordinary objects until afterReadAll.
+    pub fn resolve_boxed(
+        &self,
+        content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
+        reference: &impl Fn(ContentType, ContentId) -> Option<ContentRef>,
+    ) -> ResolvedValue {
         match self {
             Self::Number(value) => ResolvedValue::Number(*value),
             Self::String(value) => {
                 ResolvedValue::Object(Some(LogicObject::String(value.clone().into())))
             }
             Self::Object(object) => {
-                ResolvedValue::Object(resolve_object(object, content, reference, building, unit))
+                ResolvedValue::Object(resolve_object(object, content, reference))
             }
         }
     }
+}
+
+pub(crate) fn unbox(
+    value: &mut Option<LogicObject>,
+    building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+    unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
+) {
+    let Some(LogicObject::Data(data)) = value else { return };
+    let unboxed = match &data.0 {
+        Object::Building(position) => building(*position).map(LogicObject::Building),
+        Object::UnitBox(id) => unit(*id.borrow()).map(LogicObject::Unit),
+        _ => return,
+    };
+    *value = unboxed;
 }
 pub enum ResolvedValue {
     Number(f64),
@@ -102,17 +129,13 @@ fn resolve_object(
     object: &BoundWireObject,
     content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
     reference: &impl Fn(ContentType, ContentId) -> Option<ContentRef>,
-    building: &impl Fn(TilePosition) -> Option<BuildingRef>,
-    unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
 ) -> Option<LogicObject> {
     Some(match object {
         Object::Null => return None,
         Object::String(s) => LogicObject::string(s),
         Object::StringUtf16(units) => LogicObject::String(units.clone().into()),
         Object::Boolean(value) => LogicObject::Boolean(*value),
-        Object::Building(position) => return building(*position).map(LogicObject::Building),
         Object::Unit(reference) => LogicObject::Unit(reference.clone()),
-        Object::UnitBox(id) => return unit(*id.borrow()).map(LogicObject::Unit),
         Object::Team(id) => LogicObject::Team(*id),
         Object::Block(id) => return reference(ContentType::Block, *id).map(LogicObject::Block),
         Object::Content(kind, id) => {

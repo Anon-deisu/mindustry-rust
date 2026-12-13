@@ -5,8 +5,10 @@ use std::io;
 
 impl super::Application {
     pub(super) fn show_map_resize(&mut self) {
+        let renderer = &self.native.as_ref().unwrap().renderer;
         self.ui.editor.resize_dialog.show(self.logic.world.width(), self.logic.world.height(),
-            self.input.pointer, self.native.as_ref().unwrap().renderer.font_metrics());
+            self.input.pointer, renderer.font_metrics());
+        self.ui.editor.resize_dialog.layout(&self.ui.bundle, renderer.font_metrics(), renderer);
         self.ui.editor.menu_shown = false;
     }
     pub(super) fn map_resize_command(&mut self, command: MapResizeCommand) {

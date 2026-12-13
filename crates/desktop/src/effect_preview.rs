@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/ui/dialogs/EffectsDialog.java (BoundsBatch)
+// Source: Arc/arc-core/src/arc/graphics/g2d/Draw.java
 use super::{Region, Renderer, glyph_rect, rect, rotate};
 use crate::font::font_size;
 use mindustry::{
@@ -105,49 +106,59 @@ impl EffectPreviewGeometry for Renderer {
     fn vertices(&self, primitive: &Primitive) -> io::Result<Vec<[f32; 2]>> {
         let mut out = Vec::new();
         match primitive {
-            Primitive::TextureSprite { center, size, rotation, .. } => {
-                let mut points = rect(center[0] - size[0] / 2.0, center[1] - size[1] / 2.0, size[0], size[1]);
-                rotate(&mut points, *center, *rotation);
-                out.extend(points);
-            }
             // Native full-screen meshes and sorted Draw callbacks submit no
             // BoundsBatch sprite geometry while computing effect preview bounds.
             Primitive::Caustics { .. } | Primitive::Minimap { .. } | Primitive::EditorMap { .. } => {}
+            // Draw.rect already submitted the final dimensions to BoundsBatch.
+            // The atlas trim is accounted for when reading the region size.
             Primitive::Sprite {
-                region,
                 center,
                 size,
                 origin,
                 rotation,
-            } => {
-                let r = self.preview_region(region);
-                let sx = size[0] / r.original[0];
-                let sy = size[1] / r.original[1];
-                out.extend(region_points(
-                    center[0] - size[0] * 0.5 + r.offset[0] * sx,
-                    center[1] - size[1] * 0.5 + r.offset[1] * sy,
-                    origin[0] - r.offset[0] * sx,
-                    origin[1] - r.offset[1] * sy,
-                    r.width * sx,
-                    r.height * sy,
-                    *rotation,
-                ));
-            }
+                ..
+            } => out.extend(region_points(
+                center[0] - size[0] * 0.5,
+                center[1] - size[1] * 0.5,
+                origin[0],
+                origin[1],
+                size[0],
+                size[1],
+                *rotation,
+            )),
             Primitive::BlockBuild {
-                region,
                 center,
                 size,
                 rotation,
                 ..
             }
             | Primitive::UnitBuild {
-                region,
                 center,
                 size,
                 rotation,
                 ..
             }
-            | Primitive::UnitArmor {
+            | Primitive::TextureSprite {
+                center,
+                size,
+                rotation,
+                ..
+            }
+            | Primitive::SpriteSlice {
+                center,
+                size,
+                rotation,
+                ..
+            } => out.extend(region_points(
+                center[0] - size[0] * 0.5,
+                center[1] - size[1] * 0.5,
+                size[0] * 0.5,
+                size[1] * 0.5,
+                size[0],
+                size[1],
+                *rotation,
+            )),
+            Primitive::UnitArmor {
                 region,
                 center,
                 size,
@@ -167,20 +178,6 @@ impl EffectPreviewGeometry for Renderer {
                     *rotation,
                 ));
             }
-            Primitive::SpriteSlice {
-                center,
-                size,
-                rotation,
-                ..
-            } => out.extend(region_points(
-                center[0] - size[0] * 0.5,
-                center[1] - size[1] * 0.5,
-                size[0] * 0.5,
-                size[1] * 0.5,
-                size[0],
-                size[1],
-                *rotation,
-            )),
             Primitive::Polyline {
                 points,
                 stroke,

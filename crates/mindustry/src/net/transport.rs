@@ -1186,21 +1186,14 @@ pub fn discover_servers(port: u16, timeout: Duration) -> io::Result<Receiver<Dis
                         if addresses.contains(&from.ip()) {
                             continue;
                         }
-                        match network_io::read_server_data(
+                        if let Ok(host) = network_io::read_server_data(
                             &mut Reads::new(&buffer[..length]),
                             started.elapsed().as_millis() as i32,
                             from.ip().to_string(),
                         ) {
-                            Ok(host) => {
-                                addresses.push(from.ip());
-                                if sender.send(DiscoveryEvent::Host(host)).is_err() {
-                                    return;
-                                }
-                            }
-                            Err(error) => {
-                                if sender.send(DiscoveryEvent::Error(error)).is_err() {
-                                    return;
-                                }
+                            addresses.push(from.ip());
+                            if sender.send(DiscoveryEvent::Host(host)).is_err() {
+                                return;
                             }
                         }
                     }

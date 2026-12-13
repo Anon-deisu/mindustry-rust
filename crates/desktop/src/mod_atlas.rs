@@ -6,7 +6,7 @@ use crate::asset_runtime::PatchPacker;
 use mindustry::{
     ctype::ModOrigin,
     graphics::{Pal, unit_icons::RgbaImage},
-    modding::mods::Mods,
+    modding::{LoadedMod, Mods},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -793,31 +793,31 @@ impl Renderer {
     /// Original loadSync visits every mod, including disabled entries.
     pub fn load_mod_icons(&mut self, mods: &Mods) -> Result<(), Box<dyn Error>> {
         for loaded in &mods.mods {
-            let icon = loaded.root.join("icon.png");
-            let path = if icon.exists() {
-                icon
-            } else {
-                loaded.root.join("preview.png")
-            };
-            if !path.exists() {
-                continue;
-            }
-            let result = (|| -> Result<(), Box<dyn Error>> {
-                let image = load_image(&path)?;
-                self.register_linear_rgba(
-                    &format!("mod-icon:{}", loaded.name),
-                    image.width,
-                    image.height,
-                    &image.pixels,
-                )
-            })();
-            if let Err(error) = result {
-                eprintln!(
-                    "[Mods] Failed to load icon for mod '{}': {error}",
-                    loaded.name
-                );
-            }
+            self.load_mod_icon(loaded);
         }
         Ok(())
+    }
+
+    pub(crate) fn load_mod_icon(&mut self, loaded: &LoadedMod) {
+        let icon = loaded.root.join("icon.png");
+        let path = if icon.exists() {
+            icon
+        } else {
+            loaded.root.join("preview.png")
+        };
+        if !path.exists() {
+            return;
+        }
+        let result = load_image(&path).and_then(|image| {
+            self.register_linear_rgba(
+                &format!("mod-icon:{}", loaded.name),
+                image.width,
+                image.height,
+                &image.pixels,
+            )
+        });
+        if let Err(error) = result {
+            eprintln!("[Mods] Failed to load icon for mod '{}': {error}", loaded.name);
+        }
     }
 }

@@ -3,8 +3,7 @@
 use crate::{
     arc::{graphics::Color, math::Vec2},
     game::objective_markers::{
-        LightMarker, LineMarker, MarkerKind, ObjectiveMarker, PointMarker, QuadMarker, ShapeMarker,
-        ShapeTextMarker, TextMarker, TextureHolder, TextureMarker, TextureReference,
+        MarkerKind, ObjectiveMarker, TextureHolder, TextureReference,
     },
     world::TILE_SIZE,
 };
@@ -397,15 +396,6 @@ pub fn set(marker: &mut ObjectiveMarker, path: &str, value: MarkerValue) {
 
 /// The original allMarkerTypes order, with the existing canonical constructors.
 pub fn create(index: usize) -> ObjectiveMarker {
-    ObjectiveMarker::new(match index {
-        0 => MarkerKind::ShapeText(ShapeTextMarker::default()),
-        1 => MarkerKind::Point(PointMarker::default()),
-        2 => MarkerKind::Shape(ShapeMarker::default()),
-        3 => MarkerKind::Text(TextMarker::default()),
-        4 => MarkerKind::Line(LineMarker::default()),
-        5 => MarkerKind::Texture(TextureMarker::default()),
-        6 => MarkerKind::Quad(QuadMarker::default()),
-        7 => MarkerKind::Light(LightMarker::default()),
-        _ => unreachable!(),
-    })
+    let constructor = ObjectiveMarker::constructor(TYPE_NAMES[index]).unwrap();
+    ObjectiveMarker::new(constructor())
 }

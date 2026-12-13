@@ -49,7 +49,6 @@ pub struct CommandPathResult {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CommandError {
     ControllerUnavailable(ControllerFactory),
-    PayloadRuntimeUnavailable(ContentId),
     Payload(crate::world::blocks::payloads::PayloadRuntimeError),
     Operation(String),
 }
@@ -58,9 +57,6 @@ impl std::fmt::Display for CommandError {
         match self {
             Self::Operation(error) => f.write_str(error),
             Self::Payload(error) => std::fmt::Display::fmt(error, f),
-            Self::PayloadRuntimeUnavailable(block) => {
-                write!(f, "Payload runtime for block {block} is not implemented")
-            }
             Self::ControllerUnavailable(factory) => {
                 write!(f, "Controller {factory:?} has no runtime implementation")
             }

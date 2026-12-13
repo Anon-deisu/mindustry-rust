@@ -85,6 +85,7 @@ pub trait IosHost {
     /// Returns the persistent Documents copy made INSIDE the coordinator accessor.
     fn coordinate_read_for_uploading(&mut self, url: &DocumentUrl) -> io::Result<PathBuf>;
     fn end_security_scoped_access(&mut self, url: &DocumentUrl) -> io::Result<()>;
+    fn show_document_error(&mut self, error: io::Error);
     fn choose_result(&mut self, params: &FileChooserParams, files: &[PathBuf]) -> io::Result<()>;
     fn import_file(&mut self, file: &Path) -> io::Result<()>;
     fn root_view_bounds(&self) -> (f64, f64, f64, f64);
@@ -215,7 +216,12 @@ impl<H: IosHost> IosLauncher<H> {
             self.host.begin_security_scoped_access(url)?;
             let result = self.host.coordinate_read_for_uploading(url);
             self.host.end_security_scoped_access(url)?;
-            files.push(result?);
+            // IOSLauncher catches coordinator/copy failures per URL and posts
+            // the successful files in the order supplied by the browser.
+            match result {
+                Ok(file) => files.push(file),
+                Err(error) => self.host.show_document_error(error),
+            }
         }
         self.host.dismiss_document_browser()?;
         let params = self

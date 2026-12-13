@@ -10,7 +10,7 @@ use crate::{
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE},
-        fonts::{icon_code, icon_font},
+        fonts::icon_code,
     },
 };
 use std::{
@@ -86,6 +86,7 @@ pub struct MapObjectivesCanvas {
     mobile: bool,
     pan: [f32; 2],
     pointer: [f32; 2],
+    pointer_covered: bool,
     pressed: Option<CanvasButton>,
     pressed_hit: Option<Hit>,
     visual_pressed: Option<Instant>,
@@ -110,6 +111,7 @@ impl Default for MapObjectivesCanvas {
             mobile: false,
             pan: [0.0; 2],
             pointer: [0.0; 2],
+            pointer_covered: false,
             pressed: None,
             pressed_hit: None,
             visual_pressed: None,
@@ -131,6 +133,17 @@ impl MapObjectivesCanvas {
 
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.size = [width, height];
+        if self.scale != scale {
+            // Tile actors and the drag preview both use pixel coordinates.
+            let ratio = scale / self.scale;
+            for tile in self.tile_objects.values_mut() {
+                tile.position = tile.position.map(|p| p * ratio);
+            }
+            if let Some(moving) = &mut self.moving {
+                moving.position = moving.position.map(|p| p * ratio);
+            }
+            self.pan = self.pan.map(|p| p * ratio);
+        }
         self.scale = scale;
     }
 
@@ -140,6 +153,15 @@ impl MapObjectivesCanvas {
 
     pub(super) fn sync_pointer(&mut self, pointer: [f32; 2]) {
         self.pointer = pointer;
+    }
+
+    pub(super) fn set_pointer_covered(&mut self, covered: bool) {
+        self.pointer_covered = covered;
+    }
+
+    fn in_tap_square(&self) -> bool {
+        (self.pointer[0] - self.gesture_origin[0]).abs() < 20.0
+            && (self.pointer[1] - self.gesture_origin[1]).abs() < 20.0
     }
 
     pub(super) fn cancel_gesture(&mut self) {
@@ -475,8 +497,7 @@ impl MapObjectivesCanvas {
                     } else if self.connecting.is_none() {
                         if !self.panned {
                             // GestureDetector's original tap square is 20px.
-                            self.panned = (x - self.gesture_origin[0]).abs() >= 20.0
-                                || (y - self.gesture_origin[1]).abs() >= 20.0;
+                            self.panned = !self.in_tap_square();
                         }
                         if self.panned {
                             let extent = CANVAS_BOUNDS as f32 * self.unit_size();
@@ -564,7 +585,7 @@ impl MapObjectivesCanvas {
                     objective.editor_x = x;
                     objective.editor_y = y;
                     tile.position = [x as f32 * unit, y as f32 * unit];
-                } else if self.is_querying() && !self.panned {
+                } else if self.is_querying() && !self.panned && self.in_tap_square() {
                     self.query_position = self.query_at_pointer();
                     if !self.mobile {
                         self.place_query();
@@ -709,7 +730,7 @@ impl MapObjectivesCanvas {
             );
         }
         list.reset();
-        let hit = if self.is_querying() { None } else { self.hit() };
+        let hit = if self.is_querying() || self.pointer_covered { None } else { self.hit() };
         for &index in &self.tiles {
             self.draw_tile(list, bundle, styles, index, hit);
         }

@@ -2,12 +2,14 @@
 #[path = "map_objective_marker_fields.rs"]
 mod marker_fields;
 
+use super::map_objectives_dialog::{ObjectivePane, close_bounds, draw_close};
 use crate::{
     arc::{
         graphics::Color,
         scene::ui::{
             text_area::TextArea,
             text_field::{TextField, TextFieldCommand, TextFieldFilter, TextFieldStyle},
+            tooltip::{Tooltip, TooltipTarget},
         },
         util::strings,
     },
@@ -146,7 +148,7 @@ enum Hit {
 }
 enum Page {
     Fields,
-    Content(Path, ContentChoice),
+    Content(Path, Vec<ContentValue>),
     Team(Path),
     Alignment(Path, bool, bool),
     Markers,
@@ -161,8 +163,11 @@ pub struct MapObjectiveFieldEditor {
     rows: Vec<Row>,
     page: Page,
     picker: ColorPicker,
-    scroll: f32,
-    select_scroll: f32,
+    picker_style: TextFieldStyle,
+    mobile: bool,
+    fields: ObjectivePane,
+    selection: ObjectivePane,
+    tooltips: Vec<Tooltip>,
     pressed: Option<Hit>,
     focused: Option<usize>,
     rebuild: bool,
@@ -177,8 +182,11 @@ impl Default for MapObjectiveFieldEditor {
             rows: Vec::new(),
             page: Page::Fields,
             picker: ColorPicker::default(),
-            scroll: 0.0,
-            select_scroll: 0.0,
+            picker_style: TextFieldStyle::default(),
+            mobile: false,
+            fields: ObjectivePane::default(),
+            selection: ObjectivePane::default(),
+            tooltips: Vec::new(),
             pressed: None,
             focused: None,
             rebuild: true,
@@ -403,7 +411,7 @@ fn specs(objective: &MapObjective, context: &DatabaseContext<'_>) -> Vec<Spec> {
     for (i, marker) in objective.markers.iter().enumerate() {
         rows.push(Spec {
             path: None,
-            label: marker_type(marker).into(),
+            label: String::new(),
             widget: Widget::MarkerGroup(i),
             value: None,
             remove: Some((Array::Markers, i)),
@@ -545,19 +553,6 @@ fn specs(objective: &MapObjective, context: &DatabaseContext<'_>) -> Vec<Spec> {
     }
     rows
 }
-fn marker_type(marker: &crate::game::objective_markers::ObjectiveMarker) -> &'static str {
-    use crate::game::objective_markers::MarkerKind::*;
-    match marker.kind {
-        ShapeText(_) => "ShapeText",
-        Point(_) => "Point",
-        Shape(_) => "Shape",
-        Text(_) => "Text",
-        Line(_) => "Line",
-        Texture(_) => "Texture",
-        Quad(_) => "Quad",
-        Light(_) => "Light",
-    }
-}
 fn set(objective: &mut MapObjective, path: &Path, value: Value) {
     use MapObjectiveKind::*;
     match (path, value) {
@@ -621,15 +616,23 @@ fn set(objective: &mut MapObjective, path: &Path, value: Value) {
 }
 
 impl MapObjectiveFieldEditor {
+    pub(super) fn set_mobile(&mut self, mobile: bool) {
+        self.mobile = mobile;
+    }
+
+    pub(super) fn update(&mut self, delta_seconds: f32) {
+        self.fields.act(delta_seconds);
+        self.selection.act(delta_seconds);
+    }
+
     pub(super) fn sync_pointer(&mut self, pointer: [f32; 2]) {
         self.frame.pointer = pointer;
     }
 
     pub fn show(&mut self, _objective: &MapObjective, _metrics: &impl TextMetrics) {
         self.shown = true;
-        self.page = Page::Fields;
-        self.scroll = 0.0;
-        self.select_scroll = 0.0;
+        self.fields = ObjectivePane::default();
+        self.clear_selection();
         self.pressed = None;
         self.focused = None;
         self.rows.clear();
@@ -638,6 +641,7 @@ impl MapObjectiveFieldEditor {
     }
     pub fn hide(&mut self) {
         self.shown = false;
+        self.clear_selection();
         self.focused = None;
         self.pressed = None;
         for row in &mut self.rows {
@@ -649,6 +653,8 @@ impl MapObjectiveFieldEditor {
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
         self.picker.resize(width, height, scale);
+        self.layout_fields();
+        self.layout_selection();
         for row in &mut self.rows {
             if let Some(actor) = &mut row.text {
                 actor.field_mut().scale = scale;
@@ -656,6 +662,9 @@ impl MapObjectiveFieldEditor {
         }
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
+        if self.shown && matches!(self.page, Page::Color(_)) {
+            return self.picker.focused_text_field_id();
+        }
         self.shown
             .then_some(self.focused)
             .flatten()
@@ -663,10 +672,10 @@ impl MapObjectiveFieldEditor {
             .map(|i| self.rows[i].text.as_ref().unwrap().field().instance_id())
     }
     pub fn native_text_focus(&self) -> bool {
-        self.shown
-            && (self.focused_text_field_id().is_some() || matches!(self.page, Page::Color(_)))
+        self.focused_text_field_id().is_some()
     }
     pub fn cancel_native_repeat(&mut self, id: u64) {
+        self.picker.cancel_native_repeat(id);
         for row in &mut self.rows {
             if let Some(actor) = &mut row.text {
                 actor.field_mut().cancel_native_repeat(id);
@@ -674,25 +683,37 @@ impl MapObjectiveFieldEditor {
         }
     }
     pub fn accept_logic(&mut self, objective: &mut MapObjective, code: String) {
-        objective.completion_logic_code = Some(code);
+        set(objective, &Path::Logic, Value::Text(code));
     }
     fn area(&self) -> Bounds {
-        let width =
-            (self.frame.width * 0.95 - 20.0 * self.frame.scale).min(700.0 * self.frame.scale);
+        let s = self.frame.scale;
+        let width = (self.frame.width * 0.95 - 20.0 * s * s).min(700.0 * s);
         Bounds::new(
             (self.frame.width - width) / 2.0,
-            84.0 * self.frame.scale,
+            84.0 * s,
             width,
-            self.frame.height - 154.0 * self.frame.scale,
+            (self.frame.height - 154.0 * s).max(0.0),
         )
     }
+    fn layout_fields(&mut self) {
+        let area = self.area();
+        let height = self.total_height();
+        // Quad vertices put four numeric fields and one color picker on a single row.
+        let width = if self.rows.iter().any(|row| vertex_field(row.spec.path.as_ref()).is_some()) {
+            area.width.max((100.0 + 113.0 + 4.0 * (22.0 + 48.0 + 8.0)) * self.frame.scale)
+        } else {
+            area.width
+        };
+        self.fields.layout(area, [width, height]);
+    }
     fn row_height(spec: &Spec) -> f32 {
-        if vertex_field(spec.path.as_ref()).is_some_and(|(_, _, column)| column != 0) {
-            return 0.0;
+        if let Some((_, _, column)) = vertex_field(spec.path.as_ref()) {
+            return if column == 0 { 58.0 } else { 0.0 };
         }
         match spec.widget {
             Widget::Text(true) => 108.0,
             Widget::LabelFlag => 88.0,
+            Widget::Color => 58.0,
             Widget::Group(_) | Widget::MarkerGroup(_) | Widget::Title => 50.0,
             _ => 48.0,
         }
@@ -704,7 +725,7 @@ impl MapObjectiveFieldEditor {
         } else {
             index
         };
-        let a = self.area();
+        let a = self.fields.widget();
         let height = Self::row_height(&self.rows[index].spec) * self.frame.scale;
         let before = self.rows[..index]
             .iter()
@@ -712,7 +733,7 @@ impl MapObjectiveFieldEditor {
             .sum::<f32>();
         Bounds::new(
             a.x,
-            a.y + a.height - before - height + self.scroll,
+            a.y + a.height - before - height,
             a.width,
             height,
         )
@@ -722,12 +743,15 @@ impl MapObjectiveFieldEditor {
         let s = self.frame.scale;
         if let Some((_, _, column)) = vertex_field(self.rows[index].spec.path.as_ref()) {
             let margin = 100.0 * s;
-            let w = (row.width - margin) / 5.0;
-            let label = if column == 2 { 40.0 * s } else { 18.0 * s };
+            let color_width = 113.0 * s;
+            let w = (row.width - margin - color_width) / 4.0;
+            let offset = if column > 2 { color_width - w } else { 0.0 };
+            let label = if column == 2 { 55.0 * s } else { 22.0 * s };
+            let width = if column == 2 { color_width } else { w };
             return Bounds::new(
-                row.x + margin + column as f32 * w + label,
+                row.x + margin + column as f32 * w + offset + label,
                 row.y + 4.0 * s,
-                w - label - 6.0 * s,
+                width - label - 8.0 * s,
                 row.height - 8.0 * s,
             );
         }
@@ -820,8 +844,7 @@ impl MapObjectiveFieldEditor {
                 }
             })
             .collect();
-        let maximum = (self.total_height() - self.area().height).max(0.0);
-        self.scroll = self.scroll.clamp(0.0, maximum);
+        self.layout_fields();
         self.rebuild = false;
     }
     fn contents(&self, choice: ContentChoice, context: &DatabaseContext<'_>) -> Vec<ContentValue> {
@@ -857,29 +880,67 @@ impl MapObjectiveFieldEditor {
             .map(|key| context.bind(key))
             .collect()
     }
-    fn selection_bounds(&self, index: usize, columns: usize, cell: [f32; 2]) -> Bounds {
-        let s = self.frame.scale;
-        let width = columns as f32 * cell[0] * s;
-        Bounds::new(
-            (self.frame.width - width) / 2.0 + (index % columns) as f32 * cell[0] * s,
-            self.frame.height - 100.0 * s - ((index / columns) + 1) as f32 * cell[1] * s
-                + self.select_scroll,
-            cell[0] * s - 4.0 * s,
-            cell[1] * s - 4.0 * s,
-        )
+    fn clear_selection(&mut self) {
+        for tooltip in self.tooltips.drain(..) {
+            tooltip.set_attached(false);
+        }
+        self.selection = ObjectivePane::default();
+        self.page = Page::Fields;
     }
-    fn selection_image_bounds(&self, index: usize, columns: usize, size: f32, pad: f32) -> Bounds {
+    fn layout_selection(&mut self) {
+        let s = self.frame.scale;
+        let (columns, count, cell) = match &self.page {
+            Page::Markers => {
+                self.selection.layout_types(&self.frame, marker_fields::TYPE_NAMES.len());
+                return;
+            }
+            Page::Content(_, entries) => (entries.len().min(10), entries.len(), 38.0 * s),
+            Page::Team(_) => (Team::base_teams().len(), Team::base_teams().len(), 48.0 * s),
+            _ => return,
+        };
+        let content = [columns as f32 * cell, count.div_ceil(10) as f32 * cell];
+        let width = content[0].min(self.frame.width);
+        let height = content[1].min((self.frame.height - 64.0 * s).max(0.0));
+        self.selection.layout(Bounds::new(
+            (self.frame.width - width) / 2.0, (self.frame.height - height - 54.0 * s) / 2.0,
+            width, height,
+        ), content);
+    }
+    fn selection_image_bounds(&self, index: usize) -> Bounds {
+        let (columns, size, pad) = match self.page {
+            Page::Content(..) => (10, 32.0, 3.0),
+            Page::Team(_) => (Team::base_teams().len(), 40.0, 4.0),
+            _ => unreachable!(),
+        };
         let s = self.frame.scale;
         let cell = size + 2.0 * pad;
-        // MapObjectivesDialog attaches the click listener to the Image, not its padded cell.
+        let grid = self.selection.widget();
+        // The Image receives clicks and tooltip events inside its padding.
         Bounds::new(
-            (self.frame.width - columns as f32 * cell * s) / 2.0
-                + ((index % columns) as f32 * cell + pad) * s,
-            self.frame.height - 100.0 * s - ((index / columns) + 1) as f32 * cell * s
-                + self.select_scroll + pad * s,
-            size * s,
-            size * s,
+            grid.x + ((index % columns) as f32 * cell + pad) * s,
+            grid.y + grid.height - ((index / columns + 1) as f32 * cell - pad) * s,
+            size * s, size * s,
         )
+    }
+    pub fn hand_cursor_at(&self, [x, y]: [f32; 2]) -> bool {
+        self.shown && self.selection.clip().contains(x, y)
+            && (0..self.tooltips.len()).any(|i| self.selection_image_bounds(i).contains(x, y))
+    }
+    pub fn tooltip_targets(&self) -> Vec<TooltipTarget> {
+        let clip = self.selection.clip();
+        self.tooltips.iter().enumerate().filter_map(|(index, tooltip)| {
+            let b = self.selection_image_bounds(index);
+            let x = b.x.max(clip.x);
+            let y = b.y.max(clip.y);
+            let width = (b.x + b.width).min(clip.x + clip.width) - x;
+            let height = (b.y + b.height).min(clip.y + clip.height) - y;
+            let visible = self.shown && width > 0.0 && height > 0.0;
+            tooltip.set_attached(visible);
+            visible.then(|| TooltipTarget {
+                tooltip: tooltip.clone(),
+                bounds: Bounds::new(x, y, width, height),
+            })
+        }).collect()
     }
     fn alignment_pane(&self, path: &Path, hor: bool, ver: bool) -> Bounds {
         let index = self
@@ -902,23 +963,15 @@ impl MapObjectiveFieldEditor {
     fn alignment_choice(&self, path: &Path, hor: bool, ver: bool, index: usize) -> Bounds {
         let pane = self.alignment_pane(path, hor, ver);
         let s = self.frame.scale;
+        let width = (pane.width - 8.0 * s) / 3.0;
         Bounds::new(
-            pane.x + 4.0 * s + (index % 3) as f32 * 150.0 * s,
+            pane.x + 4.0 * s + (index % 3) as f32 * width,
             pane.y + pane.height - 4.0 * s - (index / 3 + 1) as f32 * 40.0 * s,
-            150.0 * s,
+            width,
             40.0 * s,
         )
     }
-    fn selection_clip(&self) -> Bounds {
-        let s = self.frame.scale;
-        Bounds::new(
-            0.0,
-            84.0 * s,
-            self.frame.width,
-            self.frame.height - 180.0 * s,
-        )
-    }
-    fn hit(&self, context: &DatabaseContext<'_>) -> Option<Hit> {
+    fn hit(&self) -> Option<Hit> {
         let pointer = self.frame.pointer;
         let has = |b: Bounds| b.contains(pointer[0], pointer[1]);
         if let Page::Alignment(path, hor, ver) = &self.page {
@@ -932,7 +985,7 @@ impl MapObjectiveFieldEditor {
             }
             return None;
         }
-        if has(self.frame.footer(0, 1)) {
+        if matches!(self.page, Page::Fields | Page::Markers) && has(close_bounds(&self.frame)) {
             return Some(Hit::Back);
         }
         match &self.page {
@@ -1018,31 +1071,31 @@ impl MapObjectiveFieldEditor {
                     }
                 }
             }
-            Page::Content(_, choice) => {
-                if !has(self.selection_clip()) {
-                    return None;
-                }
-                for (i, key) in self.contents(*choice, context).into_iter().enumerate() {
-                    if has(self.selection_image_bounds(i, 10, 32.0, 3.0)) {
-                        return Some(Hit::PickContent(key));
+            Page::Content(_, entries) => {
+                if has(self.selection.clip()) {
+                    for (i, entry) in entries.iter().enumerate() {
+                        if has(self.selection_image_bounds(i)) {
+                            return Some(Hit::PickContent(entry.clone()));
+                        }
                     }
                 }
             }
             Page::Team(_) => {
-                for (i, team) in Team::base_teams().iter().enumerate() {
-                    if has(self.selection_image_bounds(i, 6, 40.0, 4.0)) {
-                        return Some(Hit::PickTeam(team.id));
+                if has(self.selection.clip()) {
+                    for (i, team) in Team::base_teams().iter().enumerate() {
+                        if has(self.selection_image_bounds(i)) {
+                            return Some(Hit::PickTeam(team.id));
+                        }
                     }
                 }
             }
             Page::Alignment(..) => unreachable!(),
             Page::Markers => {
-                if !has(self.selection_clip()) {
-                    return None;
-                }
-                for i in 0..marker_fields::TYPE_NAMES.len() {
-                    if has(self.selection_bounds(i, 3, [195.0, 56.0])) {
-                        return Some(Hit::PickMarker(i));
+                if has(self.selection.clip()) {
+                    for i in 0..marker_fields::TYPE_NAMES.len() {
+                        if has(self.selection.type_bounds(i, self.frame.scale)) {
+                            return Some(Hit::PickMarker(i));
+                        }
                     }
                 }
             }
@@ -1070,6 +1123,7 @@ impl MapObjectiveFieldEditor {
         &mut self,
         hit: Hit,
         objective: &mut MapObjective,
+        bundle: &Bundle,
         context: &DatabaseContext<'_>,
     ) -> Vec<ObjectiveFieldCommand> {
         let mut commands = Vec::new();
@@ -1078,8 +1132,7 @@ impl MapObjectiveFieldEditor {
                 if matches!(self.page, Page::Fields) {
                     self.hide();
                 } else {
-                    self.page = Page::Fields;
-                    self.select_scroll = 0.0;
+                    self.clear_selection();
                 }
             }
             Hit::Add(array) => {
@@ -1096,7 +1149,7 @@ impl MapObjectiveFieldEditor {
                     }
                     Array::Markers => {
                         self.page = Page::Markers;
-                        self.select_scroll = 0.0;
+                        self.layout_selection();
                     }
                 }
                 if array != Array::Markers {
@@ -1165,18 +1218,24 @@ impl MapObjectiveFieldEditor {
                     }
                     (Widget::Content(choice), _) => {
                         self.blur();
-                        self.page = Page::Content(path, choice);
-                        self.select_scroll = 0.0;
+                        let entries = self.contents(choice, context);
+                        self.tooltips = entries.iter().map(|value| {
+                            Tooltip::new(context.content_value(value).localized_name.clone())
+                        }).collect();
+                        self.page = Page::Content(path, entries);
+                        self.layout_selection();
                     }
                     (Widget::Team, _) => {
                         self.blur();
+                        self.tooltips = Team::base_teams().iter().map(|team| {
+                            Tooltip::new(team.localized(bundle))
+                        }).collect();
                         self.page = Page::Team(path);
-                        self.select_scroll = 0.0;
+                        self.layout_selection();
                     }
                     (Widget::Alignment { hor, ver }, _) => {
                         self.blur();
                         self.page = Page::Alignment(path, hor, ver);
-                        self.select_scroll = 0.0;
                     }
                     (Widget::Logic, Value::Text(v)) => {
                         self.blur();
@@ -1208,14 +1267,14 @@ impl MapObjectiveFieldEditor {
                     unreachable!()
                 };
                 set(objective, path, Value::Content(key));
-                self.page = Page::Fields;
+                self.clear_selection();
             }
             Hit::PickTeam(team) => {
                 let Page::Team(path) = &self.page else {
                     unreachable!()
                 };
                 set(objective, path, Value::Team(team));
-                self.page = Page::Fields;
+                self.clear_selection();
             }
             Hit::PickAlignment(value) => {
                 let Page::Alignment(path, _, _) = &self.page else {
@@ -1226,7 +1285,7 @@ impl MapObjectiveFieldEditor {
             }
             Hit::PickMarker(index) => {
                 objective.markers.push(marker_fields::create(index));
-                self.page = Page::Fields;
+                self.clear_selection();
                 self.rebuild_array = Some(Array::Markers);
                 self.rebuild = true;
             }
@@ -1237,7 +1296,7 @@ impl MapObjectiveFieldEditor {
         &mut self,
         event: UiInput,
         objective: &mut MapObjective,
-        _bundle: &Bundle,
+        bundle: &Bundle,
         metrics: &impl TextMetrics,
         context: &DatabaseContext<'_>,
     ) -> Vec<ObjectiveFieldCommand> {
@@ -1246,18 +1305,24 @@ impl MapObjectiveFieldEditor {
         }
         self.prepare(objective, metrics, context);
         if let Page::Color(path) = &self.page {
-            let path = path.clone();
-            if let Some(color) = self.picker.input(event) {
-                set(objective, &path, Value::Color(color));
+            if let UiInput::PointerMoved { x, y } = event {
+                self.frame.pointer = [x, y];
+            } else if event == UiInput::PointerDown {
+                let [x, y] = self.frame.pointer;
+                self.picker.input_with_text(UiInput::PointerMoved { x, y }, &self.picker_style, metrics);
+            }
+            let (color, commands) = self.picker.input_with_text(event, &self.picker_style, metrics);
+            if let Some(color) = color {
+                set(objective, path, Value::Color(color));
             }
             if !self.picker.shown {
                 self.page = Page::Fields;
             }
-            return Vec::new();
+            return commands.into_iter().map(ObjectiveFieldCommand::Text).collect();
         }
         if matches!(self.page, Page::Alignment(..))
             && matches!(event, UiInput::PointerUp)
-            && self.hit(context).is_none()
+            && self.hit().is_none()
         {
             self.page = Page::Fields;
             self.pressed = None;
@@ -1268,34 +1333,31 @@ impl MapObjectiveFieldEditor {
             return Vec::new();
         }
         if matches!(event, UiInput::KeyEscape) {
-            return self.activate(Hit::Back, objective, context);
+            self.pressed = None;
+            return self.activate(Hit::Back, objective, bundle, context);
+        }
+        if let UiInput::PointerMoved { x, y } = event {
+            self.frame.pointer = [x, y];
+        }
+        let down = (event == UiInput::PointerDown).then(|| self.hit()).flatten();
+        let consumed = match self.page {
+            Page::Fields => {
+                let text = matches!(down, Some(Hit::Field(i)) if self.rows[i].text.is_some());
+                self.fields.input(&event, self.frame.pointer, text)
+            }
+            Page::Content(..) | Page::Team(_) | Page::Markers => {
+                self.selection.input(&event, self.frame.pointer, false)
+            }
+            Page::Alignment(..) => false,
+            Page::Color(_) => unreachable!(),
+        };
+        if consumed {
+            self.pressed = None;
+            return Vec::new();
         }
         match event {
-            UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
-            UiInput::Scroll { amount } => {
-                if matches!(self.page, Page::Fields) {
-                    self.scroll = (self.scroll + amount * 40.0 * self.frame.scale)
-                        .clamp(0.0, (self.total_height() - self.area().height).max(0.0));
-                } else {
-                    let count = match &self.page {
-                        Page::Content(_, choice) => {
-                            self.contents(*choice, context).len().div_ceil(10) as f32 * 38.0
-                        }
-                        Page::Markers => 3.0 * 56.0,
-                        _ => 0.0,
-                    };
-                    self.select_scroll = (self.select_scroll + amount * 40.0 * self.frame.scale)
-                        .clamp(
-                            0.0,
-                            (count * self.frame.scale
-                                - (self.frame.height - 200.0 * self.frame.scale))
-                                .max(0.0),
-                        );
-                }
-                return Vec::new();
-            }
             UiInput::PointerDown => {
-                self.pressed = self.hit(context);
+                self.pressed = down;
                 match self.pressed {
                     Some(Hit::Field(i)) if self.rows[i].text.is_some() => {
                         if self.focused != Some(i) {
@@ -1306,10 +1368,10 @@ impl MapObjectiveFieldEditor {
                 }
             }
             UiInput::PointerUp => {
-                let hit = self.hit(context);
+                let hit = self.hit();
                 let pressed = self.pressed.take();
                 if hit.is_some() && hit == pressed {
-                    let actions = self.activate(hit.unwrap(), objective, context);
+                    let actions = self.activate(hit.unwrap(), objective, bundle, context);
                     if !actions.is_empty() || !matches!(self.page, Page::Fields) || self.rebuild {
                         return actions;
                     }
@@ -1329,12 +1391,15 @@ impl MapObjectiveFieldEditor {
             if let Some(actor) = &mut row.text {
                 let f = actor.field_mut();
                 f.scale = self.frame.scale;
+                f.mobile = self.mobile;
                 f.set_bounds(bounds, metrics);
-                if matches!(event, UiInput::PointerDown)
-                    && (!area.contains(self.frame.pointer[0], self.frame.pointer[1])
-                        || !bounds.contains(self.frame.pointer[0], self.frame.pointer[1]))
-                {
-                    continue;
+                if matches!(event, UiInput::PointerDown) {
+                    let [x, y] = self.frame.pointer;
+                    if !area.contains(x, y) || !bounds.contains(x, y) {
+                        continue;
+                    }
+                    // A rebuilt sequence can receive a press without a preceding mouse move.
+                    f.input(&UiInput::PointerMoved { x, y }, metrics);
                 }
                 if !matches!(
                     event,
@@ -1376,6 +1441,10 @@ impl MapObjectiveFieldEditor {
                 .enumerate()
                 .filter_map(|(i, row)| row.text.as_ref().map(|_| i))
                 .collect();
+            if fields.len() == 1 {
+                commands.push(ObjectiveFieldCommand::Text(TextFieldCommand::OnscreenKeyboard(false)));
+                return commands;
+            }
             let current = fields.iter().position(|&i| i == index).unwrap();
             let next = if up {
                 (current + fields.len() - 1) % fields.len()
@@ -1543,7 +1612,7 @@ impl MapObjectiveFieldEditor {
             text,
             [b.x, b.y + b.height / 2.0],
             scale,
-            b.width,
+            0.0,
             align::LEFT,
             FontKind::Default,
         );
@@ -1554,10 +1623,10 @@ impl MapObjectiveFieldEditor {
         bounds: Bounds,
         value: &ContentValue,
         context: &DatabaseContext<'_>,
-        assets: &impl MenuAssetSource,
+        selector: bool,
     ) {
         list.color = WHITE;
-        if matches!(value, ContentValue::Block(reference) if reference == &context.logic.world.block_ref(0)) {
+        if selector && matches!(value, ContentValue::Block(reference) if reference == &context.logic.world.block_ref(0)) {
             // The content selector wraps Icon.none.getRegion(), not the
             // natural Fonts.getGlyph drawable, in a 32-unit Scaling.fit Image.
             let size = 32.0 * self.frame.scale;
@@ -1573,9 +1642,8 @@ impl MapObjectiveFieldEditor {
             );
         } else {
             let icon = context.content_value(value).ui_icon.as_ref().unwrap();
-            let size = 32.0 * self.frame.scale;
+            let size = if selector { 32.0 } else { 24.0 } * self.frame.scale;
             let ratio = (size / icon.width).min(size / icon.height);
-            let _ = assets;
             list.sprite(
                 icon.name.clone(),
                 bounds.x + bounds.width / 2.0,
@@ -1661,13 +1729,14 @@ impl MapObjectiveFieldEditor {
             self.page = page;
         }
         if matches!(self.page, Page::Color(_)) {
-            self.picker.draw(list, bundle, styles);
+            self.picker_style = TextFieldStyle::from_style(
+                styles.get("defaultField"), assets, self.frame.scale,
+            );
+            self.picker.draw_with_text(list, bundle, styles, &self.picker_style, metrics);
             return;
         }
         self.frame.pressed = match self.pressed {
-            Some(Hit::Back) => Some(0),
             Some(Hit::Field(i)) => Some(i + 1),
-            Some(Hit::PickMarker(i)) => Some(i + 1),
             _ => None,
         };
         let title = match self.page {
@@ -1676,15 +1745,9 @@ impl MapObjectiveFieldEditor {
             _ => "",
         };
         self.frame.background(list, bundle, styles, title);
-        self.frame.button(
-            list,
-            bundle,
-            styles,
-            0,
-            self.frame.footer(0, 1),
-            "@back",
-            true,
-        );
+        if matches!(self.page, Page::Fields | Page::Markers) {
+            draw_close(&self.frame, list, bundle, styles, metrics, assets, self.pressed == Some(Hit::Back));
+        }
         let s = self.frame.scale;
         match &self.page {
             Page::Fields => {
@@ -1702,18 +1765,16 @@ impl MapObjectiveFieldEditor {
                         spec.widget,
                         Widget::Group(_) | Widget::MarkerGroup(_) | Widget::Title
                     ) {
-                        list.color = rgba(0x454545ff);
-                        list.rect(b.x, b.y, b.width, b.height - 2.0 * s);
+                        list.color = WHITE;
+                        list.nine_patch("button", [b.x, b.y, b.width, b.height - 4.0 * s], s);
                         let label = match spec.widget {
-                            Widget::MarkerGroup(_) => {
-                                let key = format!("marker.{}.name", spec.label.to_lowercase());
-                                bundle.get(&key).unwrap_or(&spec.label).to_owned()
-                            }
+                            Widget::MarkerGroup(_) => String::new(),
                             Widget::Title => bundle
                                 .get(&spec.label)
                                 .unwrap_or(objective.kind.type_name())
                                 .to_owned(),
-                            _ => spec.label.clone(),
+                            Widget::Group(_) => format!("{}:", spec.label),
+                            _ => unreachable!(),
                         };
                         Self::label(
                             list,
@@ -1788,15 +1849,14 @@ impl MapObjectiveFieldEditor {
                                 WHITE,
                             );
                         }
-                        let margin = 100.0 * s;
-                        let w = (b.width - margin) / 5.0;
+                        let label_width = if column == 2 { 55.0 * s } else { 22.0 * s };
                         Self::label(
                             list,
-                            &spec.label,
+                            &format!("{}:", spec.label),
                             Bounds::new(
-                                b.x + margin + column as f32 * w,
+                                control.x - label_width,
                                 b.y,
-                                control.x - (b.x + margin + column as f32 * w),
+                                label_width,
                                 b.height,
                             ),
                             s,
@@ -1890,7 +1950,7 @@ impl MapObjectiveFieldEditor {
                                 Bounds::new(control.x, control.y, 40.0 * s, control.height),
                                 key,
                                 context,
-                                assets,
+                                false,
                             );
                         }
                         (Widget::Team, Value::Team(team)) => {
@@ -1903,7 +1963,7 @@ impl MapObjectiveFieldEditor {
                                 "squarei",
                             );
                             list.color = Team::get(i32::from(*team)).color;
-                            list.rect(b.x + 4.0 * s, b.y + 4.0 * s, 32.0 * s, 32.0 * s);
+                            list.rect(b.x + 8.0 * s, b.y + 8.0 * s, 24.0 * s, 24.0 * s);
                         }
                         (Widget::Color, Value::Color(color)) => {
                             let b = Bounds::new(control.x, control.y, 50.0 * s, control.height);
@@ -1931,9 +1991,9 @@ impl MapObjectiveFieldEditor {
                                 b.height - 8.0 * s,
                             );
                         }
-                        (Widget::Alignment { hor, ver }, Value::Int(value)) => {
-                            let name = alignment_values(*hor, *ver)
-                                .into_iter()
+                        (Widget::Alignment { .. }, Value::Int(value)) => {
+                            let name = crate::logic::l_statement::ALIGNS
+                                .iter().copied()
                                 .find(|(_, v)| v == value)
                                 .map(|(name, _)| name)
                                 .unwrap_or("center");
@@ -1976,53 +2036,29 @@ impl MapObjectiveFieldEditor {
                 }
                 list.pop_clip();
             }
-            Page::Content(_, choice) => {
-                let clip = self.selection_clip();
-                list.push_clip(clip.rect());
-                for (i, key) in self.contents(*choice, context).into_iter().enumerate() {
-                    let b = self.selection_image_bounds(i, 10, 32.0, 3.0);
-                    self.content_icon(list, b, &key, context, assets);
-                    if b.contains(self.frame.pointer[0], self.frame.pointer[1]) {
-                        Self::label(
-                            list,
-                            &context.content_value(&key).localized_name,
-                            Bounds::new(
-                                20.0 * s,
-                                self.frame.height - 90.0 * s,
-                                self.frame.width - 40.0 * s,
-                                32.0 * s,
-                            ),
-                            s,
-                            WHITE,
-                        );
-                    }
+            Page::Content(_, entries) => {
+                list.push_clip(self.selection.clip().rect());
+                for (i, entry) in entries.iter().enumerate() {
+                    self.content_icon(list, self.selection_image_bounds(i), entry, context, true);
                 }
                 list.pop_clip();
             }
             Page::Team(_) => {
+                list.push_clip(self.selection.clip().rect());
                 for (i, team) in Team::base_teams().iter().enumerate() {
-                    let b = self.selection_image_bounds(i, 6, 40.0, 4.0);
+                    let b = self.selection_image_bounds(i);
                     list.color = team.color;
                     list.rect(b.x, b.y, b.width, b.height);
                 }
+                list.pop_clip();
             }
             Page::Alignment(..) => unreachable!(),
             Page::Markers => {
-                list.push_clip(self.selection_clip().rect());
-                for (i, name) in marker_fields::TYPE_NAMES.iter().enumerate() {
-                    let key = format!("marker.{}.name", name.to_lowercase());
-                    let title = bundle.get(&key).unwrap_or(name);
-                    self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        i + 1,
-                        self.selection_bounds(i, 3, [195.0, 56.0]),
-                        title,
-                        true,
-                    );
-                }
-                list.pop_clip();
+                self.selection.type_style(assets, s);
+                self.selection.layout_types(&self.frame, marker_fields::TYPE_NAMES.len());
+                let pressed = match self.pressed { Some(Hit::PickMarker(i)) => Some(i), _ => None };
+                self.selection.draw_types(list, bundle, styles, &self.frame, "marker",
+                    marker_fields::TYPE_NAMES.into_iter(), pressed);
             }
             Page::Color(_) => unreachable!(),
         }

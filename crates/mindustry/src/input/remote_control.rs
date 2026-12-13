@@ -639,7 +639,7 @@ fn emit_effect(
     if frame.services.headless {
         return;
     }
-    let effect = frame.effects.find(name).unwrap().id;
+    let effect = frame.effects.find_or_register(name, frame.services.headless).unwrap().id;
     frame.effects.create(
         EffectSpawn {
             effect,

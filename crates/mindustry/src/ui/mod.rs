@@ -4,6 +4,7 @@ mod base_dialog;
 pub mod unlock_notification;
 pub mod unlock_runtime;
 pub mod bar;
+pub(crate) mod border_image;
 pub mod bundle;
 pub mod core_items_display;
 pub mod dialogs;
@@ -841,7 +842,7 @@ impl Ui {
         }
         if self.research_dialog.shown {
             self.research_dialog
-                .draw(list, &view, &self.styles, metrics, content_icons);
+                .draw(list, &view, &self.styles, metrics, content_icons, atlas);
         }
         if self.planet_dialog.campaign_rules.shown {
             let id = self.planet_dialog.campaign_rules.planet.unwrap();
@@ -856,6 +857,8 @@ impl Ui {
     pub fn update_logic_dialog(&mut self, logic: &crate::core::Logic, delta_ticks: f32) {
         self.message_config.update(&logic.world, &logic.units);
         if self.logic_dialog.shown {
+            self.logic_dialog.mobile = self.menu.platform.mobile;
+            self.logic_dialog.in_menu = logic.state.is_menu();
             self.logic_dialog
                 .refresh_world_variables(&logic.world, &logic.units, delta_ticks);
         }
@@ -1047,6 +1050,7 @@ impl Ui {
         self.paused_dialog.resize(width, height, scale);
         self.load_dialog.mobile = self.menu.platform.mobile;
         self.load_dialog.resize(width, height, scale);
+        self.save_dialog.mobile = self.menu.platform.mobile;
         self.save_dialog.resize(width, height, scale);
         self.loading.resize(width, height, scale);
         self.viewport = [width, height];
@@ -1241,8 +1245,11 @@ impl Ui {
     fn has_dialog_outside_editor(&self) -> bool {
         self.players.shown || self.has_dialog_outside_editor_and_players()
     }
+    pub fn player_list_input_available(&self) -> bool {
+        self.players.shown && !self.editor.shown && !self.has_dialog_outside_editor_and_players()
+    }
     pub fn player_list_binding_available(&self) -> bool {
-        !self.editor.shown && !self.has_dialog_outside_editor_and_players() && !self.players.has_popup()
+        self.player_list_input_available() && !self.players.has_popup()
     }
     pub fn has_dialog(&self) -> bool {
         self.editor.shown || self.has_dialog_outside_editor()
@@ -1562,6 +1569,8 @@ impl Ui {
             .draw(list, logic, &self.bundle, &self.styles, objective_texts, player, metrics, icons, bar_top_width);
         self.hud_unit_info.layout(self.hud.wave_bottom(), self.scale);
         self.hud_unit_info.draw(list);
+        self.hud.draw_spawn_warning(list, logic, &self.bundle, &self.styles, metrics,
+            player.is_some_and(|player| player.near_spawn));
     }
     pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
         if let Some(actions) = self.input_overlay(&event) {
@@ -1726,6 +1735,8 @@ impl Ui {
         self.campaign_complete.update(delta_seconds);
         self.research_dialog.update(delta_seconds);
         self.language.update(delta_seconds, &mut self.settings.settings, &self.system_locale);
+        self.load_dialog.act(delta_seconds);
+        self.save_dialog.act(delta_seconds);
         self.loading.update(delta_seconds);
         self.logic_dialog.update(delta_seconds * 60.0);
         self.pending_actions.extend(self.chat.update().into_iter().map(UiAction::ChatCommand));
@@ -1738,14 +1749,13 @@ impl Ui {
         self.menu.update(delta_seconds);
         self.settings.act(delta_seconds);
         self.database.act(delta_seconds);
-        self.hud.update(delta_seconds);
         for info in &mut self.info_fades {
             info.elapsed += delta_seconds;
         }
         self.info_fades.retain(|info| info.elapsed < info.duration);
     }
     pub fn take_button_click(&mut self) -> bool {
-        std::mem::take(&mut self.button_clicked) | self.menus.take_button_click()
+        std::mem::take(&mut self.button_clicked) | self.menus.take_button_click() | self.custom.take_button_click()
     }
     pub fn take_actions(&mut self) -> Vec<UiAction> {
         std::mem::take(&mut self.pending_actions)

@@ -60,6 +60,13 @@ pub struct NetworkWriteContext<'a> {
 pub trait NetworkReadHooks {
     fn block_post_init(&self, block: &mut crate::world::Block, items: &crate::type_::ItemStore);
     fn random_uuid(&mut self) -> String;
+    fn with_patch_content(
+        &mut self,
+        action: &mut dyn for<'owners> FnMut(
+            &'owners mut crate::content::Planets,
+            &'owners mut crate::content::SectorPresets,
+        ) -> io::Result<()>,
+    ) -> io::Result<()>;
     /// Temporarily borrows the application's real synchronous event/network/
     /// renderer services after the data-asset installation phase has finished.
     fn with_runtime_services(
@@ -96,6 +103,14 @@ pub struct NetworkReadContext<'a> {
     pub player_units: &'a mut dyn PlayerUnitResolver,
     pub hooks: &'a mut dyn NetworkReadHooks,
     pub headless: bool,
+}
+
+fn data_patch_block_post_init(
+    block: &mut crate::world::Block,
+    items: &crate::type_::ItemStore,
+    planets: &mut crate::content::Planets,
+) {
+    block.post_init(items, &planets.all, crate::content::Planets::SUN);
 }
 
 /// Writes the body consumed by the stock NetworkIO.loadWorld, in source order.
@@ -271,6 +286,7 @@ pub fn read_world(
     let registry = &*context.registry;
     let mut install = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
         let time = logic.time.time;
+        let delta = logic.time.delta;
         let mut access = UnitCombatAccess::new(&mut logic.units);
         let mut frame = UnitFrameContext {
             event_owners: crate::core::simulation_events::EventOwners::default(),
@@ -296,6 +312,7 @@ pub fn read_world(
             Some(MapReadState {
                 header: &header,
                 time,
+                delta,
                 read_buildings: &mut read_buildings,
             }),
             &mut logic.combat,
@@ -396,50 +413,62 @@ fn read_patches(
     if let Some(runtime) = context.asset_runtime.as_native() {
         runtime.bind_owner(data.clone());
     }
-    let weather = std::cell::RefCell::new(&mut logic.weather);
-    let effects = std::cell::RefCell::new(&mut logic.effects);
-    let effect_reader = |value: &crate::io::json_reader::Jval, sounds: &crate::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
-        crate::modding::content_parser::ContentParser::read_effect(
-            value, &mut **effects.borrow_mut(), sounds, warnings, false,
-        )
-    };
-    let mut patch_context = PatchContext {
-        world: &mut logic.world,
-        units: Some(&mut logic.units),
-        combat: Some(&mut logic.combat),
-        weather: &weather,
-        effects: &effects,
-        waves: context.waves,
-        registry: context.registry,
-        headless: context.headless,
-        editor: false,
-        planet: planet.as_deref(),
-        block_post_init: &mut |block, items| context.hooks.block_post_init(block, items),
-        effect_reader: &effect_reader,
-        sounds: logic.declared_sounds.clone(),
-        world_lifecycle: None,
-        content_array_fix: data.borrow().content_array_fix.clone(),
-    };
-    let report = match context.asset_runtime.as_native() {
-        Some(runtime) => data.borrow_mut().load(
-            assets,
-            &mut patch_context,
-            context.asset_cache,
-            Some(&mut *runtime),
-        ),
-        None => data
-            .borrow_mut()
-            .load(assets, &mut patch_context, context.asset_cache, None),
-    }
-    .map_err(invalid)?;
-    if !report.unimplemented.is_empty() {
-        match context.asset_runtime.as_native() {
-            Some(runtime) => data
-                .borrow_mut()
-                .unload(&mut patch_context, Some(&mut *runtime)),
-            None => data.borrow_mut().unload(&mut patch_context, None),
+    let mut report = None;
+    let mut load_error = None;
+    let mut load = |planets: &mut crate::content::Planets, presets: &mut crate::content::SectorPresets| {
+        let weather = std::cell::RefCell::new(&mut logic.weather);
+        let effects = std::cell::RefCell::new(&mut logic.effects);
+        let effect_reader = |value: &crate::io::json_reader::Jval, sounds: &crate::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
+            crate::modding::content_parser::ContentParser::read_effect(
+                value, &mut **effects.borrow_mut(), sounds, warnings, false,
+            )
+        };
+        let mut block_post_init = data_patch_block_post_init;
+        let mut patch_context = PatchContext {
+            world: &mut logic.world,
+            units: Some(&mut logic.units),
+            combat: Some(&mut logic.combat),
+            planets,
+            sector_presets: presets,
+            weather: &weather,
+            effects: &effects,
+            waves: context.waves,
+            registry: context.registry,
+            headless: context.headless,
+            editor: false,
+            planet: planet.as_deref(),
+            block_post_init: &mut block_post_init,
+            effect_reader: &effect_reader,
+            sounds: logic.declared_sounds.clone(),
+            world_lifecycle: None,
+            content_array_fix: data.borrow().content_array_fix.clone(),
+        };
+        let current = match context.asset_runtime.as_native() {
+            Some(runtime) => data.borrow_mut().load(
+                assets.clone(), &mut patch_context, context.asset_cache, Some(&mut *runtime),
+            ),
+            None => data.borrow_mut().load(
+                assets.clone(), &mut patch_context, context.asset_cache, None,
+            ),
+        }.map_err(invalid)?;
+        if !current.unimplemented.is_empty() {
+            let unload = match context.asset_runtime.as_native() {
+                Some(runtime) => data.borrow_mut().unload(&mut patch_context, Some(&mut *runtime)),
+                None => data.borrow_mut().unload(&mut patch_context, None),
+            };
+            if let Err(error) = unload.map_err(invalid) {
+                load_error = Some(error);
+            }
         }
-        .map_err(invalid)?;
+        report = Some(current);
+        Ok(())
+    };
+    context.hooks.with_patch_content(&mut load)?;
+    let report = report.unwrap();
+    if let Some(error) = load_error {
+        return Err(error);
+    }
+    if !report.unimplemented.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             report.unimplemented.join("; "),

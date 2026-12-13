@@ -18,7 +18,7 @@
 // Entity-region implementations and inheritance at Mindustry 19a0f40.
 use super::save_version::WireBlockPlan;
 use super::{data::Reads, save_file_reader::skip_legacy_short_chunk, save_version, type_io};
-use crate::{EntityId, content::TechNodeRef, ctype::ContentKey};
+use crate::{content::TechNodeRef, ctype::ContentKey};
 use std::{
     collections::BTreeMap,
     io::{self, Read},
@@ -30,8 +30,14 @@ pub struct EntityRegion {
     pub mapping: BTreeMap<i16, String>,
     pub teams: Vec<TeamPlanRow>,
     pub records: Vec<EntityRecord>,
-    pub reassign_duplicate_ids: bool,
-    pub after_read_all: bool,
+    pub mode: EntityReadMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntityReadMode {
+    Legacy,
+    ShortChunk,
+    Current,
 }
 
 #[derive(Clone, Debug)]
@@ -44,10 +50,9 @@ pub struct TeamPlanRow {
 
 #[derive(Clone, Debug)]
 pub struct EntityRecord {
+    /// Wire slot in this save's copy of EntityMapping.idMap.
     pub class: u8,
-    /// Save4 and Save5 allocate IDs when creating entities instead of reading IDs.
-    pub id: Option<EntityId>,
-    /// The entity's revision and fields, without its chunk length, class, or ID.
+    /// Bytes following typeid. A vacant provider skips these before reading any ID.
     pub data: Vec<u8>,
 }
 
@@ -69,8 +74,7 @@ pub fn read_entities<R: Read>(
                 mapping: BTreeMap::new(),
                 teams,
                 records: Vec::new(),
-                reassign_duplicate_ids: false,
-                after_read_all: false,
+                mode: EntityReadMode::Legacy,
             })
         }
         4..=13 => {
@@ -97,15 +101,8 @@ pub fn read_entities<R: Read>(
                 };
                 let bytes = input.read_bytes(length)?;
                 let mut chunk = Reads::new(bytes.as_slice());
-                let class = chunk.read_u8()?;
-                let id = if version >= 6 {
-                    Some(chunk.read_i32()?)
-                } else {
-                    None
-                };
                 records.push(EntityRecord {
-                    class,
-                    id,
+                    class: chunk.read_u8()?,
                     data: chunk.into_inner().to_vec(),
                 });
             }
@@ -113,8 +110,11 @@ pub fn read_entities<R: Read>(
                 mapping,
                 teams,
                 records,
-                reassign_duplicate_ids: version >= 10,
-                after_read_all: version >= 6,
+                mode: match version {
+                    4 | 5 => EntityReadMode::Legacy,
+                    6..=9 => EntityReadMode::ShortChunk,
+                    _ => EntityReadMode::Current,
+                },
             })
         }
         _ => Err(io::Error::new(

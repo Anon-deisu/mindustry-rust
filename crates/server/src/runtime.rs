@@ -137,7 +137,6 @@ impl ServerRuntime {
             &mut loader.registry,
         )?;
         mindustry::content::Fx::load(&mut logic.effects);
-        mindustry::world::blocks::power::VariableReactor::register_effect(&mut logic.effects);
         logic.world.processors.globals.logic_fx = logic.effects.logic_fx.clone();
         mindustry::content::UnitTypes::load_effects(&mut logic.effects);
         mindustry::content::Blocks::load_effects(&mut logic.effects, &logic.world.liquids);
@@ -246,20 +245,7 @@ impl ServerRuntime {
             &logic.declared_sounds,
             true,
         )?;
-        let initialized = mods.initialize_content(&mut logic.world, Some(&mut logic.units), &mut loader.registry)?;
-        content_report.failures.extend(initialized.failures);
-        content_report.warnings.extend(initialized.warnings);
-        initial_messages.extend(report_mod_load(content_report));
-        if mods.has_content_errors() {
-            return Err(format!(
-                "Error loading mod content:\n{}\nThe server will now exit.",
-                initial_messages.join("\n")
-            )
-            .into());
-        }
-        for log in scripts.take_logs()? {
-            initial_messages.push(format!("[{}] {}: {}", log.level, log.source, log.message));
-        }
+        drop(campaign);
         {
             let mut context = mindustry::content::runtime_context::RuntimeTechContext {
                 world: &mut logic.world,
@@ -276,13 +262,68 @@ impl ServerRuntime {
                 &loader.registry,
             )));
         }
-        if mods.has_content_errors() {
-            return Err(format!(
-                "Error loading mod research:\n{}\nThe server will now exit.",
-                initial_messages.join("\n")
-            )
-            .into());
+        logic.world.unit_stances.load_after_mods(
+            &mut loader.registry,
+            &logic.world.items,
+        )?;
+        logic.world.processors.register_blocks(&logic.world.blocks, &loader.registry);
+        {
+            let script_tree = std::cell::RefCell::new(&mut tree);
+            let declared_sounds = logic.declared_sounds.clone();
+            let mut sound = mindustry::audio::playback::SilentSoundPlayback::new(
+                &declared_sounds,
+                true,
+            );
+            let mut services = mindustry::core::runtime_context::RuntimeServices {
+                script_events: script_events.clone(),
+                script_tech_tree: &script_tree,
+                script_mouse_world: (0.0, 0.0),
+                sound: Some(&mut sound),
+                marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless,
+                marker_graphics: None,
+                logic_text: mindustry::logic::message_runtime::LogicText {
+                    bundle: &bundle, icons: &icons,
+                    system_language: system_locale.split('_').next().unwrap(), mobile: false,
+                },
+                announcements: None,
+                placement: None,
+                announcement_text: None,
+                events: simulation_events.clone(),
+                net: &mut network,
+                net_server: &mut net_server,
+                net_client: None,
+                planets: &mut planets.all,
+                presets: &sector_presets.all,
+                universe: &mut universe,
+                schematics: None,
+                schematic_errors: None,
+                registry: &loader.registry,
+                settings: &mut settings,
+                service: None,
+                achievement: mindustry::service::AchievementContext {
+                    console_shown: false, username: &username,
+                },
+                regions: None,
+                blocks: None,
+                fog_renderer: None,
+                minimap: None,
+                player_units: &mut player_units,
+                local_player_id: None,
+                command_selection: None,
+                cutscene: None,
+                headless: true,
+                effect_viewport: None,
+            };
+            mindustry::modding::console_event_host::fire_simulation_event(
+                &mut logic,
+                &mut services,
+                &mut mindustry::game::event_type::ModContentLoadEvent::new(),
+            )?;
         }
+        let initialized = mods.initialize_content(&mut logic.world, Some(&mut logic.units), &mut loader.registry)?;
+        content_report.failures.extend(initialized.failures);
+        content_report.warnings.extend(initialized.warnings);
+        initial_messages.extend(report_mod_load(content_report));
         mindustry::content::runtime_context::initialize_progression(
             &mut logic,
             &loader.registry,
@@ -355,23 +396,50 @@ impl ServerRuntime {
             system_locale,
             autosave_count: mindustry::arc::util::Interval::default(),
         };
+        runtime.logic.world.unit_stances.init_all();
+        runtime.fire_round_event(&mut mindustry::game::event_type::ContentInitEvent::new())?;
+        {
+            let content_array_fix = runtime.logic.state.data.borrow().content_array_fix.clone();
+            let weather = std::cell::RefCell::new(&mut runtime.logic.weather);
+            let effects = std::cell::RefCell::new(&mut runtime.logic.effects);
+            let effect_reader = |value: &mindustry::io::json_reader::Jval, sounds: &mindustry::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
+                mindustry::modding::content_parser::ContentParser::read_effect(
+                    value, &mut **effects.borrow_mut(), sounds, warnings, false,
+                )
+            };
+            let planet_name = runtime.planets.all[runtime.logic.state.rules.borrow().planet as usize].name.clone();
+            let mut context = mindustry::modding::data_patcher::PatchContext {
+                world: &mut runtime.logic.world, units: Some(&mut runtime.logic.units),
+                combat: Some(&mut runtime.logic.combat), planets: &mut runtime.planets,
+                sector_presets: &mut runtime.sector_presets, registry: &mut runtime.content,
+                weather: &weather, effects: &effects, waves: &mut runtime.waves,
+                headless: true, editor: runtime.logic.state.rules.borrow().editor,
+                planet: Some(&planet_name),
+                block_post_init: &mut |block, items, planets| {
+                    block.post_init(items, &planets.all, mindustry::content::Planets::SUN);
+                },
+                effect_reader: &effect_reader,
+                sounds: runtime.logic.declared_sounds.clone(),
+                world_lifecycle: None,
+                content_array_fix,
+            };
+            runtime.initial_messages.extend(report_mod_load(runtime.mods.load_mod_patches(&mut context)));
+        }
+        for log in runtime.scripts.take_logs()? {
+            runtime.initial_messages.push(format!("[{}] {}: {}", log.level, log.source, log.message));
+        }
+        if runtime.mods.has_content_errors() {
+            return Err(format!(
+                "Error loading mod content:\n{}\nThe server will now exit.",
+                runtime.initial_messages.join("\n")
+            ).into());
+        }
         register_data_patch_listener(&runtime.simulation_events, runtime.data_assets.clone());
         runtime.reload_assets()?;
         Ok(runtime)
     }
     pub fn server_loaded(&mut self) -> io::Result<()> {
-        self.events.fire(
-            &mut crate::save_hooks::ServerSaveEventState {
-                logic: &mut self.logic,
-                registry: &self.content,
-                planets: &mut self.planets,
-                presets: &mut self.sector_presets,
-                settings: &mut self.settings,
-                auto_paused: &mut self.auto_paused,
-                autosave_count: &mut self.autosave_count,
-            },
-            &mut mindustry::game::event_type::ServerLoadEvent::new(),
-        )
+        self.fire_round_event(&mut mindustry::game::event_type::ServerLoadEvent::new())
     }
     pub fn host_descriptor(&self) -> Host {
         Host {
@@ -400,7 +468,7 @@ impl ServerRuntime {
         Ok(())
     }
     pub fn update_network(&mut self) -> io::Result<Vec<String>> {
-        let mut messages = Vec::new();
+        let mut messages = std::mem::take(&mut self.network_messages);
         self.net_server
             .update_transport_settings(&mut self.network, &self.settings);
         // Arc's headless TaskQueue runs one batch before Logic and NetServer.
@@ -457,28 +525,10 @@ impl ServerRuntime {
                     messages.push(format!("Connection {connection} exceeded packetSpamLimit; blacklisted addresses: {}", addresses.join(", ")));
                 }
                 NetEvent::Disconnected { connection, reason, .. } => {
-                    let session = self.network.connections.reference(connection);
-                    let leaving = {
-                        let session = session.borrow();
-                        session.player.filter(|_| !session.has_disconnected)
-                    };
-                    if let Some(id) = leaving {
-                        // NetServer.onDisconnect fires PlayerLeave before removal, even while paused.
-                        if session.borrow().has_connected {
-                            let player = self.logic.players.player(id).reference.clone();
-                            self.fire_round_event(&mut mindustry::game::event_type::PlayerLeave::new(player))?;
-                        }
-                        if self.settings.get_bool("showConnectMessages") {
-                            self.network_messages.push(format!(
-                                "{} has disconnected. [{}] ({})",
-                                self.logic.players.player(id).plain_name(),
-                                session.borrow().uuid,
-                                reason.as_str()
-                            ));
-                        }
-                    }
                     self.with_runtime_services(|logic, services| {
-                        mindustry::core::net_server::NetServer::disconnected(logic, services, connection)
+                        mindustry::core::net_server::NetServer::disconnected_with_log(
+                            logic, services, connection, Some((reason.as_str(), &mut messages)),
+                        )
                     })?;
                 }
                 NetEvent::Rpc { connection, packet } => {
@@ -497,9 +547,9 @@ impl ServerRuntime {
                     ));
                 }
             }
+            messages.append(&mut self.network_messages);
             next = self.network.poll_server_pending()?;
         }
-        messages.append(&mut self.network_messages);
         Ok(messages)
     }
     fn handle_rpc(
@@ -720,63 +770,11 @@ impl ServerRuntime {
                     .get(&target)
                     .filter(|player| player.added)
                     .map(|player| player.id);
-                self.net_server.admin_request(
-                    &mut self.network,
-                    &mut self.logic,
-                    actor,
-                    target,
-                    action,
-                    &params,
-                    |server, net, logic| {
-                        let script_tree = std::cell::RefCell::new(&mut self.tree);
-                        let declared_sounds = logic.declared_sounds.clone();
-                        let mut sound = mindustry::audio::playback::SilentSoundPlayback::new(
-                            &declared_sounds, true,
-                        );
-                        let mut services = mindustry::core::runtime_context::RuntimeServices {
-                            sound: Some(&mut sound),
-            marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless,
-            marker_graphics: None,
-            logic_text: mindustry::logic::message_runtime::LogicText {
-                bundle: &self.bundle, icons: &self.icons,
-                system_language: self.system_locale.split('_').next().unwrap(), mobile: false,
-            },
-            announcements: None,
-            placement: None,
-            announcement_text: None,
-                            events: self.simulation_events.clone(),
-                            script_events: self.script_events.clone(),
-                            script_tech_tree: &script_tree,
-                            script_mouse_world: (0.0, 0.0),
-                            net,
-                            net_server: server,
-                            net_client: None,
-                            planets: &mut self.planets.all,
-                            presets: &self.sector_presets.all,
-                            universe: &mut self.universe,
-                            schematics: None,
-                            schematic_errors: None,
-                            registry: &self.content,
-                            settings: &mut self.settings,
-                            service: None,
-                            achievement: mindustry::service::AchievementContext {
-                                console_shown: false,
-                                username: &self.username,
-                            },
-                            regions: None,
-                            blocks: None,
-                            fog_renderer: None,
-                            minimap: None,
-                            player_units: &mut self.player_units,
-                            local_player_id: None,
-                            command_selection: None,
-                            cutscene: None,
-                            headless: true,
-                            effect_viewport: None,
-                        };
-                        logic.skip_wave(&mut services)
-                    },
-                )?;
+                self.with_runtime_services(|logic, services| {
+                    mindustry::core::net_server::NetServer::admin_request(
+                        logic, services, actor, target, action, &params,
+                    )
+                })?;
                 Ok(())
             }
             RpcId::PingLocation => {
@@ -973,32 +971,22 @@ impl ServerRuntime {
     }
     pub fn update_snapshots(&mut self) -> io::Result<()> {
         let frames_per_second = self.frames_per_second;
-        self.with_runtime_services(|logic, services| {
-            mindustry::core::net_server::NetServer::update_snapshots(
+        let mut messages = std::mem::take(&mut self.network_messages);
+        let result = self.with_runtime_services(|logic, services| {
+            mindustry::core::net_server::NetServer::update_snapshots_with_log(
                 logic,
                 services,
                 frames_per_second,
                 None,
+                Some(&mut messages),
             )
-        })
+        });
+        self.network_messages = messages;
+        result
     }
     pub fn fire_round_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
         self.with_runtime_services(|logic, services| {
-            mindustry::core::runtime_context::UnitFrameContext {
-                event_owners: mindustry::core::simulation_events::EventOwners::default(),
-                detached_turrets: Vec::new(),
-                weather: &mut logic.weather,
-                state: &mut logic.state,
-                paths: &mut logic.pathfinder,
-                fog: &mut logic.fog,
-                players: &mut logic.players,
-                effects: &mut logic.effects,
-                spawner: &mut logic.spawner,
-                unit_physics: &mut logic.physics,
-                services,
-            }.fire_event(
-                &mut logic.world, &mut logic.units, &mut logic.combat, event, None, None,
-            )
+            mindustry::modding::console_event_host::fire_simulation_event(logic, services, event)
         })
     }
     pub fn reset_game(&mut self) -> io::Result<()> {

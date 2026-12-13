@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/payloads/BuildPayload.java
 // Source: core/src/mindustry/world/blocks/payloads/UnitPayload.java
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
-use super::{BuildingOwnedState, Payload, PayloadRef, runtime::PayloadRuntimeError};
+use super::{BuildingOwnedState, Payload, PayloadRef, PayloadRuntime, runtime::PayloadRuntimeError};
 use crate::{
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess, UnitRef, UnitWorld},
@@ -28,7 +28,7 @@ impl PayloadRef {
                 Payload::Build(payload) => payload.build.clone(),
             }
         };
-        let (reference_update, block_id) = {
+        let block_ref = {
             let building = world.resolve_building_ref_with_detached(
                 units,
                 &receiver,
@@ -36,16 +36,50 @@ impl PayloadRef {
                 detached_unit.as_deref().as_slice(),
                 &[],
             );
-            let reference_update = world
-                .logistics
-                .definitions
-                .get(&building.block.object_id())
-                .is_some_and(|definition| {
-                    super::reference_update::needs_reference_update(definition.borrow().kind())
-                });
-            (reference_update, building.block.id())
+            let block = world.resolve_block(&building.block);
+            if unit_holder.is_some()
+                && (!block.update_in_units
+                    || (!frame.state.rules.borrow().unit_payload_update && !block.always_update_in_units))
+            {
+                return Ok(());
+            }
+            building.block.clone()
         };
-        if reference_update {
+        let empty_tile = world.empty_tile_ref();
+        world.resolve_building_ref_mut(units, &receiver, None).bind_tile_ref(empty_tile);
+        if world.payloads.definitions.contains_key(&block_ref.object_id()) {
+            // A carried payload block updates its own contents through the same
+            // receiver. Restore its full state before any nested updateTile call.
+            let update_tile = world.with_building_owned_state_mut(units, &receiver, |owned, world, units| {
+                use crate::world::consumers::{ConsumerContext, ConsumptionInputs, ConsumptionState};
+                let building = &mut owned.build;
+                let state = owned.payloads.as_deref().unwrap();
+                let block = world.resolve_block(&building.block);
+                let definition = &world.payloads.definitions[&building.block.object_id()];
+                building.update_time_scale(delta);
+                let mut consumption = ConsumptionState::base(building);
+                consumption.cheating = frame.state.rules.borrow().teams.get(building.team).cheat;
+                consumption.should_consume = world.payloads.payload_should_consume(
+                    world, building, state, units, frame.state,
+                );
+                building.update_consumption_inputs(
+                    block, delta, consumption,
+                    ConsumerContext { items: &world.items, liquids: &world.liquids },
+                    ConsumptionInputs::for_payload(definition, state, &world.blocks, &frame.state.rules),
+                    None,
+                );
+                building.enabled || !block.no_update_disabled
+            });
+            if update_tile {
+                return PayloadRuntime::update_one_ref(
+                    world, units, combat, frame, &receiver, delta, detached_unit,
+                );
+            }
+            return Ok(());
+        }
+        if world.logistics.definitions.get(&block_ref.object_id()).is_some_and(|definition| {
+            super::reference_update::needs_reference_update(definition.borrow().kind())
+        }) {
             // These families execute synchronous lifecycle callbacks and must
             // keep the receiver's canonical state visible throughout the call.
             let result = super::reference_update::update_payload_ref(
@@ -55,11 +89,10 @@ impl PayloadRef {
                 frame,
                 &receiver,
                 delta,
-                unit_holder.is_some(),
                 detached_unit,
             );
             return result.map_err(|error| PayloadRuntimeError::Event {
-                block: block_id,
+                block: block_ref.id(),
                 error: error.to_string(),
             });
         }
@@ -71,7 +104,6 @@ impl PayloadRef {
                 combat,
                 frame,
                 detached_unit,
-                unit_holder,
                 delta,
             ) {
                 Ok(state) => (state, Ok(())),
@@ -90,16 +122,8 @@ fn update_owned_building_payload(
     combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     detached_unit: Option<&mut Unit>,
-    unit_holder: Option<UnitRef>,
     delta: f32,
 ) -> Result<BuildingOwnedState, (PayloadRuntimeError, BuildingOwnedState)> {
-    let block = world.resolve_block(&payload.build.block);
-    if unit_holder.is_some()
-        && (!block.update_in_units || (!frame.state.rules.borrow().unit_payload_update && !block.always_update_in_units))
-    {
-        return Ok(payload);
-    }
-    payload.build.bind_tile_ref(world.empty_tile_ref());
     if world
         .production
         .blocks
@@ -443,12 +467,13 @@ fn update_owned_building_payload(
             payload.logistics.as_deref(),
             Some(
                 crate::world::blocks::distribution::runtime::LogisticsState::LiquidBlock
+                    | crate::world::blocks::distribution::runtime::LogisticsState::LiquidJunction
                     | crate::world::blocks::distribution::runtime::LogisticsState::PowerGenerator(_)
                     | crate::world::blocks::distribution::runtime::LogisticsState::Storage { .. }
             )
         ) {
-            // LiquidBuild, GeneratorBuild and StorageBuild inherit Building.updatePayload
-            // and the empty updateTile; CoreBuild has its own state and update.
+            // LiquidBuild, LiquidJunctionBuild, GeneratorBuild and StorageBuild
+            // inherit Building.updatePayload and the empty updateTile.
             use crate::world::consumers::{ConsumerContext, ConsumptionState};
             payload.build.update_time_scale(delta);
             let mut consumption = ConsumptionState::base(&payload.build);

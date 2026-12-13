@@ -8,7 +8,7 @@ use crate::{
     socket_input::SocketInput,
 };
 use mindustry::{
-    arc::{settings::SettingValue, util::TimerTask},
+    arc::{settings::SettingValue, util::{TimerTask, command_handler::ResponseType}},
     core::State,
     entities::application_tasks::ApplicationTask,
     game::{Gamemode, Team},
@@ -17,10 +17,11 @@ use mindustry::{
 use std::{
     cell::Cell,
     fs::{self, OpenOptions},
-    io::{self, Write},
-    path::PathBuf,
+    io::{self, BufRead, IsTerminal, Write},
+    path::{Path, PathBuf},
     rc::Rc,
-    time::{Duration, Instant},
+    sync::mpsc,
+    thread,
 };
 
 const DEFAULT_RULES: &str =
@@ -63,10 +64,24 @@ struct NextGame {
     ready: Rc<Cell<bool>>,
 }
 
-#[derive(Clone)]
-struct ManualSave {
-    file: PathBuf,
-    options: SaveOptions,
+enum ServerTask {
+    Startup(Vec<String>),
+    Command(io::Result<String>),
+    Load(PathBuf),
+    Save { file: PathBuf, options: SaveOptions },
+    SaveSettings,
+    Exit,
+}
+
+// Java String.split(",") keeps empty fields except at the end of a nonempty input.
+fn startup_commands(text: &str) -> Vec<&str> {
+    let mut commands: Vec<_> = text.split(',').collect();
+    if !text.is_empty() {
+        while commands.last() == Some(&"") {
+            commands.pop();
+        }
+    }
+    commands
 }
 
 pub struct ServerControl {
@@ -77,15 +92,13 @@ pub struct ServerControl {
     pub in_game_over_wait: bool,
     suggested: Option<String>,
     next_game: Option<NextGame>,
-    pending_saves: Vec<ManualSave>,
-    ready_save: Rc<Cell<Option<ManualSave>>>,
+    ready_task: Rc<Cell<Option<ServerTask>>>,
     update_auto_paused: Rc<Cell<bool>>,
-    next_settings_save: Instant,
     socket: Option<SocketInput>,
     current_log_file: Option<PathBuf>,
 }
 impl ServerControl {
-    pub fn new(runtime: ServerRuntime) -> io::Result<Self> {
+    pub fn new(runtime: ServerRuntime, args: Vec<String>) -> io::Result<Self> {
         let rules_file = runtime.data_directory.join("rules.hjson");
         if !rules_file.exists() && !runtime.settings.has("globalrules") {
             fs::write(&rules_file, DEFAULT_RULES)?;
@@ -102,13 +115,17 @@ impl ServerControl {
             in_game_over_wait: false,
             suggested: None,
             next_game: None,
-            pending_saves: Vec::new(),
-            ready_save: Rc::new(Cell::new(None)),
+            ready_task: Rc::new(Cell::new(None)),
             update_auto_paused: Rc::new(Cell::new(false)),
-            next_settings_save: Instant::now() + Duration::from_secs(60),
             socket: None,
             current_log_file: None,
         };
+        // ServerControl.setup posts this before ServerLoadEvent starts the input thread.
+        control.post(ServerTask::Startup(args));
+        if control.runtime.version.build == -1 {
+            control.log("[W] Your server is running a custom build, which means that client checking is disabled.")?;
+            control.log("[W] It is highly advised to specify which version you're using by building with gradle args -Pbuildversion=<build>")?;
+        }
         if let Some(previous) = control
             .runtime
             .settings
@@ -183,19 +200,140 @@ impl ServerControl {
                 Ok(())
             }),
         );
-        control.toggle_socket()?;
+        let timers = &control.runtime.logic.world.wall_timers;
+        let ready = Rc::clone(&control.ready_task);
+        let save = timers.task(ApplicationTask::Runnable(Rc::new(move || {
+            ready.set(Some(ServerTask::SaveSettings));
+        })));
+        timers.instance()?.schedule_task(save, 60.0, 60.0, -1)?;
+
         for message in std::mem::take(&mut control.runtime.initial_messages) {
             control.log(&message)?;
         }
-        if control.runtime.settings.get_bool("autoUpdate") {
-            let file = control.runtime.data_directory.join("saves/autosavebe.msav");
-            if file.exists() {
-                control.runtime.load_save(&file)?;
-                control.runtime.set_state(State::Playing)?;
-                control.runtime.open_server()?;
+        control.log_data_assets()?;
+        let loaded = control.runtime.mods.ordered_mods().len();
+        if loaded > 0 {
+            control.log(&format!("{loaded} mods loaded."))?;
+        }
+        let unsupported: Vec<_> = control.runtime.mods.mods.iter()
+            .filter(|loaded| !loaded.enabled())
+            .map(|loaded| {
+                let mut state = format!("{:?}", loaded.state);
+                state[..1].make_ascii_lowercase();
+                format!("[E] - {} ({state})", loaded.meta.name.as_deref().unwrap_or("null"))
+            })
+            .collect();
+        if !unsupported.is_empty() {
+            control.log(&format!("[E] There were errors loading {} mod(s):", unsupported.len()))?;
+            for message in unsupported {
+                control.log(&message)?;
             }
         }
+        control.toggle_socket()?;
         Ok(control)
+    }
+    fn post(&self, task: ServerTask) {
+        let ready = Rc::clone(&self.ready_task);
+        let task = Cell::new(Some(task));
+        self.runtime.logic.world.app_tasks.post(ApplicationTask::Runnable(Rc::new(move || {
+            ready.set(task.take());
+        })));
+    }
+    pub fn start_input(&self) -> io::Result<()> {
+        let (sender, receiver) = mpsc::channel();
+        let ready = Rc::clone(&self.ready_task);
+        // Each line takes its own place in the same queue as timers and startup.
+        let input = self.runtime.logic.world.app_tasks.register_local(
+            ApplicationTask::Runnable(Rc::new(move || {
+                ready.set(Some(receiver.try_recv().unwrap()));
+            })),
+        );
+        thread::Builder::new()
+            .name("Server Controls".into())
+            .spawn(move || {
+                let stdin = io::stdin();
+                let terminal = stdin.is_terminal();
+                for line in stdin.lock().lines() {
+                    if terminal && line.as_ref().is_ok_and(String::is_empty) {
+                        continue;
+                    }
+                    if sender.send(ServerTask::Command(line)).is_err() {
+                        return;
+                    }
+                    input.post();
+                }
+                if terminal && sender.send(ServerTask::Exit).is_ok() {
+                    input.post();
+                }
+            })?;
+        Ok(())
+    }
+    fn run_startup(&mut self, args: &[String]) -> io::Result<()> {
+        if self.runtime.settings.get_bool("autoUpdate") {
+            let file = self.runtime.data_directory.join("saves/autosavebe.msav");
+            if file.exists() {
+                if let Err(error) = self.load_and_host(&file, true) {
+                    self.log(&format!("[E] {error}"))?;
+                }
+            }
+        }
+
+        let arguments = args.join(" ");
+        let mut commands = Vec::new();
+        if !args.is_empty() {
+            commands = startup_commands(&arguments);
+            self.log(&format!("Found {} command-line arguments to parse.", commands.len()))?;
+        }
+        let configured = self.runtime.settings.get_string("startCommands").unwrap().to_owned();
+        if !configured.is_empty() {
+            let startup = startup_commands(&configured);
+            self.log(&format!("Found {} startup commands.", startup.len()))?;
+            commands.extend(startup);
+        }
+        for line in commands {
+            let response = self.handler.parse(line);
+            let reason = match response.response_type {
+                ResponseType::Valid => {
+                    let command = response.command.unwrap().runner;
+                    let arguments = response.arguments;
+                    self.run_command(command, &arguments)?;
+                    continue;
+                }
+                ResponseType::NoCommand => "noCommand",
+                ResponseType::UnknownCommand => "unknownCommand",
+                ResponseType::FewArguments => "fewArguments",
+                ResponseType::ManyArguments => "manyArguments",
+            };
+            self.log(&format!("[E] Invalid command argument sent: '{line}': {reason}"))?;
+            self.log("[E] Argument usage: <command-1> <command1-args...>,<command-2> <command-2-args2...>")?;
+        }
+        Ok(())
+    }
+    fn load_and_host(&mut self, file: &Path, auto_update: bool) -> io::Result<()> {
+        self.runtime.load_save(file)?;
+        if auto_update {
+            self.log("Auto-save loaded.")?;
+        } else {
+            self.runtime.logic.state.rules.borrow_mut().sector = None;
+            self.log("Save loaded.")?;
+        }
+        self.runtime.set_state(State::Playing)?;
+        self.open_server()
+    }
+    // NetServer.openServer handles bind and I/O errors before returning to the command.
+    fn open_server(&mut self) -> io::Result<()> {
+        let port = self.runtime.settings.get_int("port");
+        match self.runtime.open_server() {
+            Ok(()) => self.log(&format!("Opened a server on port {port}.")),
+            Err(error) => {
+                if error.kind() == io::ErrorKind::AddrInUse {
+                    self.log(&format!("[E] Unable to host: Port {port} already in use! Make sure no other servers are running on the same port in your network."))?;
+                } else {
+                    self.log(&format!("[E] {error}"))?;
+                }
+                self.runtime.set_state(State::Menu)
+            }
+        }
     }
     pub fn log(&mut self, text: &str) -> io::Result<()> {
         let date = chrono::Local::now().format("%m-%d-%Y %H:%M:%S").to_string();
@@ -235,12 +373,13 @@ impl ServerControl {
             )?;
         }
         if let Some(socket) = &mut self.socket {
-            socket.log(text)?;
+            if let Err(error) = socket.log(text) {
+                eprintln!("[{date}] [E] Error occurred logging to socket: {error}");
+            }
         }
         Ok(())
     }
     pub fn handle_command(&mut self, line: &str) -> io::Result<()> {
-        use mindustry::arc::util::command_handler::ResponseType;
         let response = self.handler.parse(line);
         let command = match response.response_type {
             ResponseType::NoCommand => return Ok(()),
@@ -275,9 +414,12 @@ impl ServerControl {
             ResponseType::Valid => response.command.unwrap().runner,
         };
         let arguments = response.arguments;
-        let result = self.execute(command, &arguments);
+        self.run_command(command, &arguments)?;
         self.suggested = None;
-        match result {
+        Ok(())
+    }
+    fn run_command(&mut self, command: &str, arguments: &[&str]) -> io::Result<()> {
+        match self.execute(command, arguments) {
             Ok(lines) => {
                 for line in lines {
                     self.log(&line)?;
@@ -356,8 +498,9 @@ impl ServerControl {
                 self.runtime.version.combined()
             )),
             "exit" => {
-                self.exit = true;
-                output.push("Shutting down server.".into());
+                self.log("Shutting down server.")?;
+                self.runtime.network.dispose()?;
+                self.post(ServerTask::Exit);
             }
             "stop" => {
                 self.runtime.network.close_server()?;
@@ -408,8 +551,8 @@ impl ServerControl {
                     .settings
                     .put("lastServerMode", SettingValue::String(mode.name().into()));
                 self.runtime.load_map(map, mode)?;
-                self.runtime.open_server()?;
-                output.push("Map loaded; server opened.".into());
+                self.log("Map loaded.")?;
+                self.open_server()?;
             }
             "maps" => {
                 let maps = &self.runtime.maps;
@@ -455,10 +598,10 @@ impl ServerControl {
             }
             "reloadassets" => {
                 self.runtime.reload_assets()?;
-                output.push(format!(
-                    "Loaded {} data asset files.",
-                    self.runtime.data_assets.len()
-                ));
+                if self.runtime.data_assets.is_empty() {
+                    return Err(io::Error::other("No valid asset files found."));
+                }
+                self.log_data_assets()?;
             }
             "status" => {
                 let state = &self.runtime.logic.state;
@@ -750,11 +893,18 @@ impl ServerControl {
                         .min_by(|a, b| a.1.total_cmp(&b.1))
                         .ok_or_else(|| io::Error::other("No auto-saves found! Type `config autosave true` to enable auto-saves."))?.0
                 };
-                self.runtime.load_save(&file)?;
-                self.runtime.logic.state.rules.borrow_mut().sector = None;
-                self.runtime.set_state(State::Playing)?;
-                self.runtime.open_server()?;
-                output.push("Save loaded.".into());
+                let logic = &self.runtime.logic;
+                let read = mindustry::io::json_io::JsonReadContext {
+                    building: &|position| logic.world.current_build_ref(position),
+                    marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless,
+                    unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal,
+                };
+                if !mindustry::io::save_io::is_save_valid(
+                    &file, &self.runtime.content, Some(&self.runtime.maps.all), &read,
+                ) {
+                    return Err(io::Error::other("No (valid) save data found for slot."));
+                }
+                self.post(ServerTask::Load(file));
             }
             "save" => {
                 self.require_game()?;
@@ -768,16 +918,17 @@ impl ServerControl {
                     }),
                     ..SaveOptions::default()
                 };
-                self.pending_saves.push(ManualSave { file, options });
+                self.post(ServerTask::Save { file, options });
             }
             "saves" => {
+                output.push("Save files: ".into());
                 for entry in fs::read_dir(self.runtime.data_directory.join("saves"))? {
                     let path = entry?.path();
                     if path
                         .extension()
                         .is_some_and(|extension| extension == "msav")
                     {
-                        output.push(path.file_stem().unwrap().to_string_lossy().into_owned());
+                        output.push(format!("| {}", path.file_stem().unwrap().to_string_lossy()));
                     }
                 }
             }
@@ -1061,13 +1212,15 @@ impl ServerControl {
     }
     fn configure(&mut self, args: &[&str], output: &mut Vec<String>) -> io::Result<()> {
         if args.is_empty() {
+            output.push("All config values:".into());
             for config in config::all() {
                 output.push(format!(
-                    "{}: {}\n  {}",
+                    "| {}: {}",
                     config.name,
                     config::display(self.runtime.settings.get(config.key).unwrap()),
-                    config.description
                 ));
+                output.push(format!("| | {}", config.description));
+                output.push("|".into());
             }
             return Ok(());
         }
@@ -1075,7 +1228,9 @@ impl ServerControl {
             .into_iter()
             .find(|config| config.name.eq_ignore_ascii_case(args[0]))
             .ok_or_else(|| {
-                io::Error::other("Unknown config. Run config without arguments for a list.")
+                io::Error::other(format!(
+                    "Unknown config: '{}'. Run the command with no arguments to get a list of valid configs.", args[0]
+                ))
             })?;
         if args.len() > 1 {
             let value = if args[1] == "default" {
@@ -1084,23 +1239,31 @@ impl ServerControl {
                 match config.default {
                     SettingValue::Bool(_) => SettingValue::Bool(matches!(args[1], "on" | "true")),
                     SettingValue::Int(_) => {
-                        SettingValue::Int(args[1].parse().map_err(io::Error::other)?)
+                        SettingValue::Int(args[1].parse().map_err(|_| {
+                            io::Error::other(format!("Not a valid number: {}", args[1]))
+                        })?)
                     }
                     SettingValue::String(_) => SettingValue::String(args[1].replace("\\n", "\n")),
                     _ => unreachable!(),
                 }
             };
             self.runtime.settings.put(config.key, value);
-            self.runtime.settings.force_save()?;
             if config.name.starts_with("socketInput") {
                 self.toggle_socket()?;
             }
+            self.log(&format!(
+                "{} set to {}.",
+                config.name,
+                config::display(self.runtime.settings.get(config.key).unwrap())
+            ))?;
+            self.runtime.settings.force_save()?;
+        } else {
+            output.push(format!(
+                "'{}' is currently {}.",
+                config.name,
+                config::display(self.runtime.settings.get(config.key).unwrap())
+            ));
         }
-        output.push(format!(
-            "{}: {}",
-            config.name,
-            config::display(self.runtime.settings.get(config.key).unwrap())
-        ));
         Ok(())
     }
     fn manage_list(
@@ -1182,19 +1345,40 @@ impl ServerControl {
         output.push(format!("{name} {}: {}", args[0], args[1]));
         Ok(())
     }
+    fn log_data_assets(&mut self) -> io::Result<()> {
+        let count = self.runtime.data_assets.len();
+        if count > 0 {
+            self.log(&format!("Loaded {count} data asset files."))?;
+            let external = self.runtime.data_assets.borrow().iter()
+                .filter(|asset| !asset.base().is_always_embedded()).count();
+            if external >= i16::MAX as usize {
+                self.log("[E] Warning: You have more than 32k asset files, which is above the maximum limit. Clients will not be able to connect.")?;
+            }
+        }
+        Ok(())
+    }
     fn toggle_socket(&mut self) -> io::Result<()> {
         self.socket = None;
         if self.runtime.settings.get_bool("socket") {
-            self.socket = Some(SocketInput::bind((
-                self.runtime
-                    .settings
-                    .get_string("socketInputAddress")
-                    .unwrap(),
-                u16::try_from(self.runtime.settings.get_int("socketInputPort"))
-                    .map_err(io::Error::other)?,
-            ))?);
+            let address = self.runtime.settings.get_string("socketInputAddress").unwrap();
+            let port = self.runtime.settings.get_int("socketInputPort");
+            match u16::try_from(port).map_err(io::Error::other)
+                .and_then(|port| SocketInput::bind((address, port)))
+            {
+                Ok(socket) => self.socket = Some(socket),
+                Err(error) => self.socket_error(error)?,
+            }
         }
         Ok(())
+    }
+    fn socket_error(&mut self, error: io::Error) -> io::Result<()> {
+        self.socket = None;
+        if error.kind() == io::ErrorKind::AddrInUse {
+            self.log("[E] Command input socket already in use. Is another instance of the server running?")
+        } else {
+            self.log("[E] Terminating socket server.")?;
+            self.log(&format!("[E] {error}"))
+        }
     }
     fn autosaves(&self) -> io::Result<Vec<(PathBuf, f32)>> {
         let mut result = Vec::new();
@@ -1300,16 +1484,40 @@ impl ServerControl {
         }
         Ok(())
     }
-    pub fn update(&mut self, delta: f32) -> io::Result<()> {
+    pub fn run_tasks(&mut self) -> io::Result<()> {
+        if let Some(socket) = &mut self.socket {
+            match socket.poll() {
+                Ok(commands) => {
+                    for command in commands {
+                        self.post(ServerTask::Command(Ok(command)));
+                    }
+                }
+                Err(error) => self.socket_error(error)?,
+            }
+        }
         // Both timers run at their own queue positions, on either side of Groups.clear.
         let queue = self.runtime.logic.world.app_tasks.clone();
         queue.try_run(|task| -> io::Result<()> {
             self.runtime.with_runtime_services(|logic, services| {
-                logic.run_app_task(task, services, None)
+                logic.run_app_task(task, services, None)?;
+                mindustry::modding::console_event_host::ScriptEventRegistry::dispatch_post(logic, services)
             })?;
-            if let Some(save) = self.ready_save.take() {
-                self.runtime.save_game(&save.file, &save.options)?;
-                self.log(&format!("Saved to {}.", save.file.display()))?;
+            if let Some(task) = self.ready_task.take() {
+                match task {
+                    ServerTask::Startup(args) => self.run_startup(&args)?,
+                    ServerTask::Command(line) => self.handle_command(&line?)?,
+                    ServerTask::Load(file) => {
+                        if self.load_and_host(&file, false).is_err() {
+                            self.log("[E] Failed to load save. Outdated or corrupt file.")?;
+                        }
+                    }
+                    ServerTask::Save { file, options } => {
+                        self.runtime.save_game(&file, &options)?;
+                        self.log(&format!("Saved to {}.", file.display()))?;
+                    }
+                    ServerTask::SaveSettings => self.save_settings()?,
+                    ServerTask::Exit => self.exit = true,
+                }
             }
             if self.runtime.net_server.client_commands.vote_timer_ready() {
                 self.runtime.net_server.update_client_commands(
@@ -1329,21 +1537,9 @@ impl ServerControl {
                 }
             }
             Ok(())
-        })?;
-        if let Some(socket) = &mut self.socket {
-            let commands = socket.poll()?;
-            for command in commands {
-                self.handle_command(&command)?;
-            }
-        }
-        // Console and startup commands arrive before the drain, socket commands after it.
-        // In Arc all three post their save from inside the current application batch.
-        for save in self.pending_saves.drain(..) {
-            let ready = Rc::clone(&self.ready_save);
-            queue.post(ApplicationTask::Runnable(Rc::new(move || {
-                ready.set(Some(save.clone()));
-            })));
-        }
+        })
+    }
+    pub fn update(&mut self, delta: f32) -> io::Result<()> {
         // Discovery reads the live map and Groups.player when the request arrives.
         if self.runtime.network.server() {
             self.runtime
@@ -1354,7 +1550,6 @@ impl ServerControl {
         for message in self.runtime.update_network()? {
             self.log(&message)?;
         }
-        let now = Instant::now();
         if self.runtime.logic.state.is_playing()
             && self.runtime.settings.get_bool("autosave")
             && self.runtime.autosave_count.get_first(
@@ -1381,6 +1576,7 @@ impl ServerControl {
                 // ServerControl ignores Fi.delete()'s boolean result.
                 let _ = fs::remove_file(path);
             }
+            self.log("Autosaving...")?;
             let saved = self.runtime.save_game(
                 &self
                     .runtime
@@ -1390,7 +1586,7 @@ impl ServerControl {
             );
             match saved {
                 Ok(()) => self.log("Autosave completed.")?,
-                Err(error) => self.log(&format!("Autosave failed: {error}"))?,
+                Err(error) => self.log(&format!("[E] Autosave failed. {error}"))?,
             }
         }
         // Lend the pause flag to the synchronous Trigger.update listener. Commands
@@ -1414,23 +1610,18 @@ impl ServerControl {
         if let Some(error) = self.runtime.logic.player_errors.first() {
             return Err(io::Error::other(error.to_string()));
         }
-        if now >= self.next_settings_save {
-            self.runtime
-                .net_server
-                .admins
-                .force_save(&mut self.runtime.settings)?;
-            self.runtime.settings.force_save()?;
-            self.next_settings_save = now + Duration::from_secs(60);
-        }
         Ok(())
     }
-    pub fn dispose(&mut self) -> io::Result<()> {
-        self.runtime.network.dispose()?;
+    fn save_settings(&mut self) -> io::Result<()> {
         self.runtime
             .net_server
             .admins
             .force_save(&mut self.runtime.settings)?;
-        self.runtime.settings.force_save()?;
+        self.runtime.settings.force_save()
+    }
+    pub fn dispose(&mut self) -> io::Result<()> {
+        self.runtime.network.dispose()?;
+        self.save_settings()?;
         self.socket = None;
         Ok(())
     }

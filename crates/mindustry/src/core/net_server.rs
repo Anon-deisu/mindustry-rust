@@ -331,6 +331,7 @@ impl NetServer {
             self.kick(net, connection, KickReason::IdInUse)?;
             return Ok(None);
         }
+        self.admins.get_info(&packet.uuid);
         {
             let mut session = net.connections.get_mut(&connection).unwrap();
             session.has_begun_connecting = true;
@@ -347,7 +348,7 @@ impl NetServer {
             self.kick(net, connection, KickReason::Banned)?;
             return Ok(None);
         }
-        if now < self.admins.get_kick_time(&packet.uuid, &address) {
+        if now_millis() < self.admins.get_kick_time(&packet.uuid, &address) {
             self.kick(net, connection, KickReason::RecentKick)?;
             return Ok(None);
         }
@@ -456,10 +457,13 @@ impl NetServer {
             }
         }
         let name = fix_name(name);
-        if name.trim().is_empty() {
+        // ConnectPacketEvent listeners retain this same packet after admission.
+        packet.name = Some(name.clone());
+        if name.trim_matches(|c| c <= ' ').is_empty() {
             self.kick(net, connection, KickReason::NameEmpty)?;
             return Ok(None);
         }
+        let locale = packet.locale.get_or_insert_with(|| "en".into());
         self.admins
             .update_player_joined(&packet.uuid, &address, &name);
         if packet.version != version.build && version.build != -1 && packet.version != -1 {
@@ -474,25 +478,29 @@ impl NetServer {
             )?;
             return Ok(None);
         }
-        let team = self.assign_team(logic)?;
         let player_id = logic.players.create();
         let player = logic.players.player_mut(player_id);
         player.admin = admin;
         player.name = Some(name);
-        player.locale = packet.locale.clone().unwrap_or_else(|| "en".into());
+        player.locale = locale.clone();
         player.color = Color::rgba8888(packet.color as u32);
         player.color.a = 1.0;
-        player.team = team;
         let mut session = net.connections.get_mut(&connection).unwrap();
-        session.player = Some(player_id);
         session.usid = usid.into();
         session.uuid = packet.uuid.clone();
         session.mobile = packet.mobile;
-        session.modclient = packet.version == -1;
+        if packet.version == -1 {
+            session.modclient = true;
+        }
         let info = self.admins.get_info(&packet.uuid);
         if !admin && !info.admin {
             info.admin_usid = Some(usid.into());
         }
+        session.player = Some(player_id);
+        drop(session);
+        let players = logic.players.player_group.copy();
+        let team = self.assign_team_with_players(logic, Some(player_id), &players)?;
+        logic.players.player_mut(player_id).set_team(team, &mut logic.world, &mut logic.units);
         Ok(Some(player_id))
     }
     pub fn assign_team(&mut self, logic: &mut Logic) -> io::Result<TeamId> {
@@ -836,15 +844,28 @@ impl NetServer {
         services: &mut crate::core::runtime_context::RuntimeServices<'_>,
         connection: ConnectionId,
     ) -> io::Result<()> {
-        let player_id = services.net.connections.get(&connection).unwrap().player;
+        Self::disconnected_with_log(logic, services, connection, None)
+    }
+    pub fn disconnected_with_log(
+        logic: &mut Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+        connection: ConnectionId,
+        server_log: Option<(&str, &mut Vec<String>)>,
+    ) -> io::Result<()> {
+        let session = services.net.connections.reference(connection);
+        let player_id = session.borrow().player;
         let Some(player_id) = player_id else {
             services.net.complete_disconnection(connection);
             return Ok(());
         };
-        let session = services.net.connections.get(&connection).unwrap();
-        let announce = !session.has_disconnected && session.has_connected;
-        drop(session);
-        if announce {
+        let player = logic.players.player(player_id).reference.clone();
+        let leaving = !session.borrow().has_disconnected;
+        if leaving && session.borrow().has_connected {
+            fire_network_event(
+                logic,
+                services,
+                &mut crate::game::event_type::PlayerLeave::new(player.clone()),
+            )?;
             if services.settings.get_bool_or("showConnectMessages", true)
                 && services.net.transmits(RpcId::SendMessage)
             {
@@ -852,7 +873,7 @@ impl NetServer {
                     "[accent]{}[accent] has disconnected.",
                     logic
                         .players
-                        .player(player_id)
+                        .resolve_handle(&player)
                         .name
                         .as_deref()
                         .unwrap_or("null")
@@ -863,11 +884,21 @@ impl NetServer {
             }
             if services.net.transmits(RpcId::PlayerDisconnect) {
                 services.net.send_rpc(&RpcPacket::new(RpcId::PlayerDisconnect, |out| {
-                    out.write_i32(player_id)
+                    out.write_i32(player.id())
                 })?)?;
             }
         }
-        let reference = logic.players.player(player_id).unit.clone();
+        if let Some((reason, log)) = server_log.filter(|_| {
+            leaving && services.settings.get_bool_or("showConnectMessages", true)
+        }) {
+            log.push(format!(
+                "{} has disconnected. [{}] ({})",
+                logic.players.resolve_handle(&player).plain_name(),
+                session.borrow().uuid,
+                reason
+            ));
+        }
+        let reference = logic.players.resolve_handle(&player).unit.clone();
         if let Some(reference) = reference {
             let unit = logic.units.resolve_ref(&logic.world, &reference, None);
             if unit.spawned_by_core && !unit.dead {
@@ -876,17 +907,14 @@ impl NetServer {
         }
         logic
             .players
-            .remove(
-                player_id,
+            .remove_handle(
+                &player,
                 &mut logic.world,
                 &mut logic.units,
                 &logic.state.rules.borrow(),
             )
             .map_err(|error| io::Error::other(error.to_string()))?;
-        services.net.connections
-            .get_mut(&connection)
-            .unwrap()
-            .has_disconnected = true;
+        session.borrow_mut().has_disconnected = true;
         services.net.complete_disconnection(connection);
         Ok(())
     }
@@ -1097,19 +1125,19 @@ impl NetServer {
                 .preview_plans_current
                 .extend(plans.iter().take(1000).cloned());
         }
-        let now = now_millis();
-        for id in logic.players.player_group.copy() {
-            let player = logic.players.player_mut(id);
+        logic.players.player_group.begin_update();
+        while let Some(handle) = logic.players.player_group.next_update() {
+            let id = handle.id();
+            let player = logic.players.resolve_handle_mut(&handle);
             player.last_preview_plan_group_server =
                 player.last_preview_plan_group_server.wrapping_add(1);
             let group = player.last_preview_plan_group_server;
             let team = player.team;
-            let plans = player.preview_plans(now).to_vec();
+            let plans = player.preview_plans(now_millis()).to_vec();
             let targets = logic
                 .state
                 .teams
-                .get(team)
-                .unwrap()
+                .get_mut(team)
                 .players
                 .iter()
                 .copied()
@@ -1150,6 +1178,15 @@ impl NetServer {
         frames_per_second: i32,
         local_plans: Option<(EntityId, &[crate::entities::units::BuildPlan])>,
     ) -> io::Result<()> {
+        Self::update_snapshots_with_log(logic, services, frames_per_second, local_plans, None)
+    }
+    pub fn update_snapshots_with_log(
+        logic: &mut Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+        frames_per_second: i32,
+        local_plans: Option<(EntityId, &[crate::entities::units::BuildPlan])>,
+        mut server_log: Option<&mut Vec<String>>,
+    ) -> io::Result<()> {
         if !services.net.server() || !logic.state.is_game() {
             return Ok(());
         }
@@ -1165,25 +1202,33 @@ impl NetServer {
                 }
             }
         }
-        for player in logic.players.player_group.copy() {
-            if logic.players.player(player).local {
+        let interval = services.settings.get_int_or("snapshotInterval", 200) as i64;
+        // EntityGroup.each visits the player swapped into a removed slot next.
+        logic.players.player_group.begin_update();
+        while let Some(player) = logic.players.player_group.next_update() {
+            if logic.players.resolve_handle(&player).local {
                 continue;
             }
             let connection = services
                 .net
                 .connections
                 .values()
-                .find(|session| session.player == Some(player))
+                .find(|session| session.player == Some(player.id()))
                 .map(|session| session.id);
             match connection {
                 Some(id) if services.net.provider.connection_info(id).is_none() => {
-                    Self::disconnected(logic, services, id)?
+                    Self::disconnected_with_log(
+                        logic,
+                        services,
+                        id,
+                        server_log.as_deref_mut().map(|log| ("disappeared", log)),
+                    )?
                 }
                 None => {
                     logic
                         .players
-                        .remove(
-                            player,
+                        .remove_handle(
+                            &player,
                             &mut logic.world,
                             &mut logic.units,
                             &logic.state.rules.borrow(),
@@ -1193,11 +1238,8 @@ impl NetServer {
                 _ => {}
             }
         }
-        let now = now_millis();
-        if now - services.net_server.snapshot_sync_time
-            >= services.settings.get_int_or("snapshotInterval", 200) as i64
-        {
-            services.net_server.snapshot_sync_time = now;
+        if now_millis() - services.net_server.snapshot_sync_time >= interval {
+            services.net_server.snapshot_sync_time = now_millis();
             services.net_server.write_state_snapshot(
                 services.net,
                 logic,
@@ -1212,10 +1254,11 @@ impl NetServer {
             )?;
         }
         if !logic.players.player_group.is_empty() {
+            // Arc Timekeeper.poll checks strict elapsed time at each call site.
             if services.settings.get_bool_or("blocksync", false)
-                && now - services.net_server.last_block_sync >= 6000
+                && now_millis() - services.net_server.last_block_sync > 6000
             {
-                services.net_server.last_block_sync = now;
+                services.net_server.last_block_sync = now_millis();
                 services.net_server.write_block_snapshots(
                     services.net,
                     logic,
@@ -1223,13 +1266,13 @@ impl NetServer {
                 )?;
             }
             if !services.net_server.build_health_changed.is_empty()
-                && now - services.net_server.last_health_sync >= 500
+                && now_millis() - services.net_server.last_health_sync > 500
             {
-                services.net_server.last_health_sync = now;
+                services.net_server.last_health_sync = now_millis();
                 services.net_server.sync_build_health(services.net, logic)?;
             }
-            if now - services.net_server.last_plan_sync >= 500 {
-                services.net_server.last_plan_sync = now;
+            if now_millis() - services.net_server.last_plan_sync > 500 {
+                services.net_server.last_plan_sync = now_millis();
                 services
                     .net_server
                     .write_plan_previews(services.net, logic, local_plans)?;
@@ -1249,14 +1292,12 @@ impl NetServer {
             < 2
     }
     pub fn admin_request(
-        &mut self,
-        net: &mut Net,
         logic: &mut Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
         actor: EntityId,
         other: Option<EntityId>,
         action: AdminAction,
         params: &type_io::Object,
-        skip_wave: impl FnOnce(&mut Self, &mut Net, &mut Logic) -> io::Result<()>,
     ) -> io::Result<AdminRequestResult> {
         let player = logic.players.player(actor);
         if !player.admin && !player.local {
@@ -1269,27 +1310,50 @@ impl NetServer {
         if other.admin && !player.local && other_id != actor {
             return Ok(AdminRequestResult::Denied);
         }
+        let player = player.reference.clone();
+        let other = other.reference.clone();
+        let mut event = crate::game::event_type::AdminRequestEvent::new(
+            player, Some(other.clone()), action,
+        );
+        fire_network_event(logic, services, &mut event)?;
         match action {
-            AdminAction::Wave => skip_wave(self, net, logic)?,
+            AdminAction::Wave => logic.skip_wave(services)?,
             AdminAction::Kick | AdminAction::Ban => {
-                let connection = net
+                let id = services.net
                     .connections
                     .values()
                     .find(|connection| connection.player == Some(other_id))
+                    .map(|connection| connection.id)
                     .ok_or_else(|| {
                         io::Error::new(
                             io::ErrorKind::NotConnected,
                             "Admin target has no network connection",
                         )
                     })?;
-                let id = connection.id;
                 if action == AdminAction::Ban {
-                    self.admins.ban_player_id(&connection.uuid);
-                    self.admins.ban_player_ip(&connection.address);
+                    let connection = services.net.connections.reference(id);
+                    let uuid = connection.borrow().uuid.clone();
+                    if services.net_server.admins.ban_player_id(&uuid) {
+                        let banned = logic.players.iter_group().find(|player| {
+                            services.net.connections.values().any(|session| {
+                                session.player == Some(player.id) && session.uuid == uuid
+                            })
+                        }).map(|player| player.reference.clone());
+                        fire_network_event(
+                            logic, services,
+                            &mut crate::game::event_type::PlayerBanEvent::new(banned, uuid),
+                        )?;
+                    }
+                    let ip = connection.borrow().address.clone();
+                    if services.net_server.admins.ban_player_ip(&ip) {
+                        fire_network_event(
+                            logic, services,
+                            &mut crate::game::event_type::PlayerIpBanEvent::new(ip),
+                        )?;
+                    }
                 }
-                drop(connection);
-                self.kick(
-                    net,
+                services.net_server.kick(
+                    services.net,
                     id,
                     if action == AdminAction::Ban {
                         KickReason::Banned
@@ -1300,7 +1364,7 @@ impl NetServer {
             }
             AdminAction::SwitchTeam => {
                 if let type_io::Object::Team(team) = params {
-                    logic.players.player_mut(other_id).set_team(
+                    logic.players.resolve_handle_mut(&other).set_team(
                         *team,
                         &mut logic.world,
                         &mut logic.units,
@@ -1308,7 +1372,7 @@ impl NetServer {
                 }
             }
             AdminAction::Trace => {
-                let target = net
+                let target = services.net
                     .connections
                     .values()
                     .find(|connection| connection.player == Some(other_id))
@@ -1318,11 +1382,11 @@ impl NetServer {
                             "Trace target has no network connection",
                         )
                     })?;
-                let stats = self.admins.get_info(&target.uuid);
+                let stats = services.net_server.admins.get_info(&target.uuid);
                 let info = TraceInfo {
                     ip: target.address.clone(),
                     uuid: target.uuid.clone(),
-                    locale: other.locale.clone(),
+                    locale: logic.players.resolve_handle(&other).locale.clone(),
                     modded: target.modclient,
                     mobile: target.mobile,
                     times_joined: stats.times_joined,
@@ -1331,16 +1395,16 @@ impl NetServer {
                     names: stats.names.clone(),
                 };
                 drop(target);
-                let actor_connection = net
+                let actor_connection = services.net
                     .connections
                     .values()
                     .find(|connection| connection.player == Some(actor))
                     .map(|connection| connection.id);
                 if let Some(id) = actor_connection {
-                    net.send_rpc_to(
+                    services.net.send_rpc_to(
                         id,
                         &RpcPacket::new(RpcId::TraceInfo, |out| {
-                            out.write_i32(other_id)?;
+                            out.write_i32(other.id())?;
                             type_io::write_string(out, Some(&info.ip))?;
                             type_io::write_string(out, Some(&info.uuid))?;
                             type_io::write_string(out, Some(&info.locale))?;
@@ -1362,7 +1426,7 @@ impl NetServer {
                     )?;
                 } else {
                     return Ok(AdminRequestResult::Trace {
-                        player: other_id,
+                        player: other.id(),
                         info,
                     });
                 }

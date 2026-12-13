@@ -1,6 +1,7 @@
-// Source: core/src/mindustry/core/UI.java (showErrorMessage, showException, showInfo, showInfoFade)
+// Source: core/src/mindustry/core/UI.java (showErrorMessage, showException, showInfo, showText, showInfoFade)
 use super::{
     Bundle, Styles, UiAction, UiInput,
+    dialogs::full_text_dialog::label_text,
     element::{Bounds, TextMetrics, WHITE, rgba},
 };
 use crate::{
@@ -109,6 +110,15 @@ struct LanguageRestart {
 }
 
 #[derive(Default)]
+struct TextDialog {
+    title: String,
+    alignment: i32,
+    panel: Bounds,
+    body_height: f32,
+    title_height: f32,
+}
+
+#[derive(Default)]
 pub struct ErrorMessage {
     pub text: Option<String>,
     pub info: bool,
@@ -119,14 +129,24 @@ pub struct ErrorMessage {
     pressed: Option<Button>,
     exception: Option<ExceptionDetails>,
     language_restart: Option<LanguageRestart>,
+    text_dialog: Option<TextDialog>,
 }
 impl ErrorMessage {
-    pub(super) fn show(&mut self, text: String, info: bool) {
+    pub(crate) fn show(&mut self, text: String, info: bool) {
         self.text = Some(text);
         self.info = info;
         self.pressed = None;
         self.exception = None;
         self.language_restart = None;
+        self.text_dialog = None;
+    }
+    pub fn show_text(&mut self, title: impl Into<String>, text: impl Into<String>, alignment: i32) {
+        self.show(text.into(), true);
+        self.text_dialog = Some(TextDialog {
+            title: title.into(),
+            alignment,
+            ..Default::default()
+        });
     }
     pub(super) fn show_language_restart(&mut self, pointer: [f32; 2]) {
         self.show("@language.restart".into(), true);
@@ -150,6 +170,7 @@ impl ErrorMessage {
         self.text = None;
         self.exception = None;
         self.language_restart = None;
+        self.text_dialog = None;
         self.pressed = None;
     }
     pub fn details_expanded(&self) -> bool {
@@ -170,6 +191,21 @@ impl ErrorMessage {
                 width, height,
             );
             restart.label_y = restart.panel.y + 87.0 * s + body / 2.0;
+        }
+        if let Some(dialog) = &mut self.text_dialog {
+            let s = self.scale;
+            let body = label_text(self.text.as_deref().unwrap(), bundle);
+            dialog.body_height = metrics.wrapped_height(body, FontKind::Default, s, 400.0 * s);
+            dialog.title_height = metrics.line_height(FontKind::Default, s);
+            // Dialog packs a title, a 4-high rule padded by 2, the label and the OK row.
+            let width = (400.0 + 6.0 + 6.0 + 8.0) * s;
+            let height = dialog.title_height + dialog.body_height + (20.0 + 64.0 + 4.0) * s;
+            dialog.panel = Bounds::new(
+                ((self.width - width) / 2.0).round(),
+                ((self.height - height) / 2.0).round(),
+                width,
+                height,
+            );
         }
         if let Some(details) = &mut self.exception {
             details.prepare(self.text.as_deref().unwrap(), self.width, self.height, self.scale, metrics);
@@ -208,11 +244,17 @@ impl ErrorMessage {
         self.height = height;
         self.scale = scale;
     }
+    fn packed_panel(&self) -> Option<Bounds> {
+        self.text_dialog
+            .as_ref()
+            .map(|dialog| dialog.panel)
+            .or_else(|| self.language_restart.as_ref().map(|restart| restart.panel))
+    }
     fn button(&self, button: Button) -> Bounds {
-        if let Some(restart) = &self.language_restart {
+        if let Some(panel) = self.packed_panel() {
             return Bounds::new(
-                restart.panel.x + (restart.panel.width - 110.0 * self.scale) / 2.0,
-                restart.panel.y + 9.0 * self.scale,
+                panel.x + (panel.width - 110.0 * self.scale) / 2.0,
+                panel.y + 9.0 * self.scale,
                 110.0 * self.scale,
                 50.0 * self.scale,
             );
@@ -285,9 +327,9 @@ impl ErrorMessage {
                 self.scale,
                 1.0,
             );
-        if let Some(restart) = &self.language_restart {
+        if let Some(panel) = self.packed_panel() {
             list.color = WHITE;
-            list.nine_patch("window-empty", restart.panel.rect(), self.scale);
+            list.nine_patch("window-empty", panel.rect(), self.scale);
         } else if self.info {
             list.color = WHITE;
             list.nine_patch(
@@ -323,14 +365,44 @@ impl ErrorMessage {
                 4.0 * self.scale,
             );
         }
-        list.color = WHITE;
-        let (label_y, alignment) = match &self.language_restart {
-            Some(restart) => (restart.label_y, align::CENTER),
-            None => (center_y + 15.0 * self.scale, align::CENTER | align::TOP),
+        let (label, position, alignment) = if let Some(dialog) = &self.text_dialog {
+            let s = self.scale;
+            let panel = dialog.panel;
+            let center = panel.x + panel.width / 2.0;
+            let left = center - 200.0 * s;
+            let body_y = panel.y + 72.0 * s;
+            list.color = crate::graphics::Pal::ACCENT;
+            list.text(
+                label_text(&dialog.title, bundle),
+                [
+                    panel.x + 4.0 * s,
+                    panel.y + panel.height - 2.0 * s - dialog.title_height / 2.0,
+                ],
+                s,
+                0.0,
+                align::LEFT,
+                FontKind::Default,
+            );
+            list.rect(left, body_y + dialog.body_height + 5.0 * s, 400.0 * s, 4.0 * s);
+            let x = if dialog.alignment == align::LEFT { left } else { center };
+            (
+                label_text(text, bundle),
+                [x, body_y + dialog.body_height / 2.0],
+                dialog.alignment,
+            )
+        } else if let Some(restart) = &self.language_restart {
+            (bundle.resolve(text), [self.width / 2.0, restart.label_y], align::CENTER)
+        } else {
+            (
+                bundle.resolve(text),
+                [self.width / 2.0, center_y + 15.0 * self.scale],
+                align::CENTER | align::TOP,
+            )
         };
+        list.color = WHITE;
         list.text_wrapped(
-            bundle.resolve(text),
-            [self.width / 2.0, label_y],
+            label,
+            position,
             if self.info {
                 400.0 * self.scale
             } else {

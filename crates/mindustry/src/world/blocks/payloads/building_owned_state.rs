@@ -372,6 +372,7 @@ impl BuildingOwnedState {
                 }
                 match &mut production.state {
                     ProductionState::Drill { dominant_item, .. } | ProductionState::BurstDrill { dominant_item, .. } => *dominant_item = None,
+                    ProductionState::Pump { amount, .. } => *amount = 0.0,
                     ProductionState::SolidPump { boost, valid_tiles, .. } | ProductionState::Fracker { boost, valid_tiles, .. } => { *boost = 0.0; *valid_tiles = 0.0; }
                     _ => {}
                 }
@@ -403,9 +404,9 @@ impl BuildingOwnedState {
         let build = world.resolve_building_ref_with_detached(
             access.world, reference, &[], detached_unit.as_deref().as_slice(), &[],
         );
-        let (x, y) = (build.tile_x(), build.tile_y());
+        let tile = build.tile_ref().clone();
         let air = world.block_ref(crate::content::Blocks::AIR);
-        world.set_block_with_detached(x, y, air, crate::game::team::DERELICT, 0,
+        world.set_block_on_tile(&tile, air, crate::game::team::DERELICT, 0,
             combat, access, frame, detached_unit.as_deref_mut())?;
         world.with_building_owned_state_mut(access.world, reference, |state, world, _| {
             let mut logistics = state.logistics.take().map(|state| *state);

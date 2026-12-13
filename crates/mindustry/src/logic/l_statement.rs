@@ -1,4 +1,7 @@
 // Source: core/src/mindustry/logic/LStatement.java
+use super::{LAssembler, ParseError};
+use std::collections::HashSet;
+
 /// Lossless statement fields used by the assembler and the visual logic editor.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LStatement {
@@ -21,6 +24,10 @@ impl LStatement {
             out.push_str(field);
         }
         out
+    }
+    pub fn copy(&self, status_names: &HashSet<String>) -> Result<Option<Self>, ParseError> {
+        let statements = LAssembler::read(&self.write(), true, status_names.clone())?;
+        Ok(statements.into_iter().next())
     }
     pub fn sanitize(value: &str) -> String {
         let chars: Vec<char> = value.chars().collect();

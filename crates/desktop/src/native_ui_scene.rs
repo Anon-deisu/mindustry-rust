@@ -124,6 +124,8 @@ impl Application {
             self.ui.mod_content.resume_pointer(self.input.pointer);
         } else if self.ui.database.shown {
             self.ui.database.resume_pointer(self.input.pointer);
+        } else if self.ui.research_dialog.shown {
+            self.ui.research_dialog.resume_pointer(self.input.pointer);
         } else if self.ui.mods.shown {
             self.ui.mods.resume_pointer(self.input.pointer);
         } else {
@@ -133,18 +135,29 @@ impl Application {
     }
 
     fn refresh_native_content_cursor(&self) {
-        let visibility = super::visibility(&self.logic);
-        let context = mindustry::ui::dialogs::database_context::DatabaseContext {
-            logic: &self.logic,
-            planets: &self.planets,
-            presets: &self.sector_presets,
-            registry: &self.content,
-            visibility: &visibility,
-            advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
-        };
         let hand_cursor = if self.ui.mod_content.shown {
             self.ui.mod_content.hand_cursor()
+        } else if self.ui.research_dialog.shown {
+            self.ui.research_dialog.hand_cursor_at(
+                &CampaignView {
+                    logic: &self.logic,
+                    planets: &self.planets,
+                    presets: &self.sector_presets,
+                    tree: &self.tech_tree,
+                    bundle: &self.ui.bundle,
+                },
+                self.input.pointer,
+            )
         } else {
+            let visibility = super::visibility(&self.logic);
+            let context = mindustry::ui::dialogs::database_context::DatabaseContext {
+                logic: &self.logic,
+                planets: &self.planets,
+                presets: &self.sector_presets,
+                registry: &self.content,
+                visibility: &visibility,
+                advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+            };
             self.ui.database.hand_cursor_at(&context, self.input.pointer)
         };
         self.native.as_ref().unwrap().surface.set_cursor_icon(
@@ -158,8 +171,9 @@ impl Application {
 
     pub(super) fn update_native_chat(&mut self) {
         // MinimapFragment requests keyboard focus until ChatFragment takes it.
-        let other_focus = self.ui.has_dialog()
-            || (!self.ui.chat.shown && self.native_text_focus())
+        let player_list_overlay = self.ui.player_list_binding_available();
+        let other_focus = (self.ui.has_dialog() && !player_list_overlay)
+            || self.native_text_focus() && self.ui.chat.focused_text_field_id().is_none()
             || self.ui.config.has_keyboard_focus()
             || self.input_controller.handler().plan_config.borrow().has_keyboard_focus();
         if self.ui.chat.shown {
@@ -182,7 +196,8 @@ impl Application {
             && self.net.active() && self.logic.state.is_game()
             && self.input.tap(&self.bindings, mindustry::input::Binding::PlayerList)
             && self.ui.player_list_binding_available()
-            && !self.native_text_focus() && !self.ui.chat.shown && !self.ui.console.shown()
+            && (!self.native_text_focus() || self.ui.players.focused_text_field_id().is_some())
+            && !self.ui.chat.shown && !self.ui.console.shown()
             && !self.ui.config.has_keyboard_focus()
             && !self.input_controller.handler().plan_config.borrow().has_keyboard_focus();
         if toggle {
@@ -355,6 +370,11 @@ impl Application {
                 let renderer = &self.native.as_ref().unwrap().renderer;
                 self.ui.save_dialog.set_text_styles(&self.ui.styles, renderer);
                 self.ui.load_dialog.set_text_styles(&self.ui.styles, renderer);
+                if self.ui.save_dialog.shown {
+                    self.ui.save_dialog.set_pointer(self.input.pointer);
+                } else {
+                    self.ui.load_dialog.set_pointer(self.input.pointer);
+                }
                 self.ui.input_saves(event, &self.saves, renderer.font_metrics())
             } else {
                 self.ui.input_game_with_saves(event, &mut self.logic, &self.saves)
@@ -438,7 +458,9 @@ impl Application {
         {
             if let UiInput::KeyBindingEvent(key) = &event {
                 use mindustry::input::{Binding, BindingValue};
-                if !self.ui.planet_dialog.campaign_rules.shown {
+                let research_back = self.ui.research_dialog.shown && *key == mindustry::input::Key::Back
+                    && self.bindings.get(Binding::Research) != BindingValue::Key(*key);
+                if !self.ui.planet_dialog.campaign_rules.shown && !research_back {
                     let action = if self.ui.research_dialog.shown
                         && self.bindings.get(Binding::Research) == BindingValue::Key(*key)
                     {
@@ -601,6 +623,9 @@ impl Application {
                 let clipboard = self.clipboard_text().map_err(|error| io::Error::other(error.to_string()))?;
                 self.ui.editor.assets.clipboard_available = clipboard.is_some();
                 let commands = self.ui.editor.assets.input(event, self.native.as_ref().unwrap().renderer.font_metrics())?;
+                if commands.contains(&mindustry::editor::map_assets_dialog::MapAssetsCommand::Closed) {
+                    self.ui.editor.rebuild_block_selection();
+                }
                 let actions = commands.into_iter().map(|command| match command {
                     mindustry::editor::map_assets_dialog::MapAssetsCommand::Text(command) => UiAction::TextFieldCommand(command),
                     command => UiAction::MapAssetsCommand(command),
@@ -677,15 +702,15 @@ impl Application {
                     Vec::new(),
                 )));
             }
-            if !self.ui.editor.has_child_dialog() {
+            if !self.ui.editor.has_child_dialog() || self.ui.editor.color_picker.shown {
                 if matches!(&event, UiInput::PointerDown | UiInput::PointerMiddleDown
                     | UiInput::PointerRightDown | UiInput::Scroll { .. })
                 {
                     self.ui.editor.sync_view_pointer(self.input.pointer, &self.logic.world);
                 }
                 let renderer = &self.native.as_ref().unwrap().renderer;
-                if let Some(commands) = self.ui.editor.input_character_field(
-                    &event, self.input.pointer, &mut self.logic.world, renderer.font_metrics(),
+                if let Some(commands) = self.ui.editor.input_fields(
+                    &event, self.input.pointer, &mut self.logic.world, &self.ui.bundle, renderer.font_metrics(),
                     &self.ui.styles, renderer,
                 ) {
                     return Ok(Some((
@@ -725,9 +750,7 @@ impl Application {
                 Vec::new(),
             )));
         }
-        let chat_pointer = self.ui.minimapfrag.shown()
-            && self.ui.chat.focused_text_field_id().is_some()
-            && self.native_chat_input_ready()
+        let chat_pointer = self.native_chat_input_ready()
             && self.ui.chat.captures_pointer(&event, self.input.pointer);
         if !chat_pointer && self.input_native_minimap(&event)? {
             return Ok(Some((Vec::new(), Vec::new())));
@@ -746,7 +769,24 @@ impl Application {
             self.ui.mods.set_text_styles(&self.ui.styles, renderer);
             return Ok(Some((self.ui.input_mods(event, renderer.font_metrics()), Vec::new())));
         }
-        if self.ui.players.shown && !self.ui.traces.shown && !self.ui.admins.shown && !self.ui.bans.shown {
+        let chat_keyboard = self.ui.chat.focused_text_field_id().is_some()
+            && !matches!(&event, UiInput::PointerDown | UiInput::PointerUp
+                | UiInput::PointerRightDown | UiInput::PointerRightUp
+                | UiInput::PointerMiddleDown | UiInput::PointerMiddleUp
+                | UiInput::PointerMoved { .. } | UiInput::Scroll { .. });
+        if self.native_chat_input_ready() && (chat_keyboard || chat_pointer) {
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            self.ui.chat.set_text_styles(&self.ui.styles, renderer);
+            let mut actions = Vec::new();
+            if chat_pointer && matches!(&event, UiInput::PointerDown) {
+                // The full map received hover. Give the field the actual press position.
+                let [x, y] = self.input.pointer;
+                actions.extend(self.ui.input_chat(UiInput::PointerMoved { x, y }, renderer.font_metrics()));
+            }
+            actions.extend(self.ui.input_chat(event, renderer.font_metrics()));
+            return Ok(Some((actions, Vec::new())));
+        }
+        if self.ui.player_list_input_available() {
             // A network poll can remove or replace the pressed player between frames.
             if self.ui.players.needs_live_target(&event) {
                 self.sync_native_player_list(true);
@@ -766,18 +806,6 @@ impl Application {
         }
         // Keep the context-backed dialogs above and the original simple-dialog
         // priority ahead of ChatFragment, without passing text through twice.
-        if self.ui.chat.network_active && self.ui.chat.hud_shown && self.native_chat_input_ready() {
-            let renderer = &self.native.as_ref().unwrap().renderer;
-            self.ui.chat.set_text_styles(&self.ui.styles, renderer);
-            let mut actions = Vec::new();
-            if chat_pointer && matches!(event, UiInput::PointerDown) {
-                // The full map received hover. Give the field the actual press position.
-                let [x, y] = self.input.pointer;
-                actions.extend(self.ui.input_chat(UiInput::PointerMoved { x, y }, renderer.font_metrics()));
-            }
-            actions.extend(self.ui.input_chat(event, renderer.font_metrics()));
-            return Ok(Some((actions, Vec::new())));
-        }
         if !rules_input && self.ui.host.shown
             && !self.ui.traces.shown && !self.ui.players.shown && !self.ui.admins.shown
             && !self.ui.bans.shown
@@ -895,7 +923,7 @@ impl Application {
                 .all()
                 .iter()
                 .cloned()
-                .chain(self.schematics.loadouts().values().flatten().cloned())
+                .chain(self.schematics.loadouts().values().flatten().flatten().cloned())
                 .chain(self.loadouts.all())
             {
                 let address = {
@@ -950,11 +978,12 @@ impl Application {
                 &native.renderer, self.frames,
             )?;
             native.renderer.prepare_editor_caches(self.ui.editor.rendered_map(), &masks)?;
+            self.ui.editor.prepare_palette(&self.logic.world, &self.ui.styles, &native.renderer);
         }
         self.ui.draw_editor(&mut self.draw_list, &self.logic.world);
-        if self.ui.editor.shown && !self.ui.editor.has_child_dialog() {
-            self.ui.editor.draw_character_field(
-                &mut self.draw_list, &self.logic.world, native.renderer.font_metrics(),
+        if self.ui.editor.shown && (!self.ui.editor.has_child_dialog() || self.ui.editor.color_picker.shown) {
+            self.ui.editor.draw_fields(
+                &mut self.draw_list, &self.logic.world, &self.ui.bundle, native.renderer.font_metrics(),
                 &self.ui.styles, &native.renderer,
             );
         }
@@ -1266,6 +1295,7 @@ impl Application {
                     color: request.color,
                     mix: request.mix,
                     blend: request.blend,
+                    force_nearest: false,
                     transform: request.transform,
                     primitive: Primitive::Sprite {
                         region: region.name,
@@ -1476,7 +1506,10 @@ impl Application {
                         .sync_planet_meshes(&mut self.planet_renderer)
                         .map_err(|error| io::Error::other(error.to_string()))?;
                 }
-                task => self.with_campaign_control(|logic, services, host| logic.run_app_task(task, services, Some(host)))?,
+                task => self.with_campaign_control(|logic, services, host| {
+                    logic.run_app_task(task, services, Some(host))?;
+                    mindustry::modding::console_event_host::ScriptEventRegistry::dispatch_post(logic, services)
+                })?,
             }
             if self.ui.content_info.apply_posted_hide() {
                 self.resume_content_pointer();
@@ -1615,6 +1648,10 @@ impl Application {
         let size = native.surface.inner_size();
         let mobile = self.ui.menu.platform.mobile;
         self.ui.hud.mobile = mobile;
+        self.ui.hud.update_editor_blocks(
+            &self.logic, self.input_controller.handler().block.as_ref(), &self.ui.settings.settings,
+            &self.ui.styles, &self.ui.bundle, native.renderer.font_metrics(), &native.renderer, delta_seconds,
+        );
         self.ui.placement.set_mobile(mobile);
         // UI.updateMargins adds equal side margins in landscape, leaving the
         // top center unchanged. In portrait the HUD root ends below the top inset.
@@ -1969,6 +2006,9 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
     };
     HudPlayerDisplay {
         team: player.team,
+        near_spawn: logic.spawner.player_near(
+            &logic.world, &logic.state, dead, player.team, player.x, player.y,
+        ),
         icon,
         health_fraction,
         shield_fraction,

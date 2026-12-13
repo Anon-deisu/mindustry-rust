@@ -104,6 +104,17 @@ var scriptName = "base.js";
         const target = constructible ? function (...args) {
             return global.__hostCall(native, "<init>", ...args);
         } : native;
+        if (className === "mindustry.Vars") {
+            Object.defineProperty(target, "mods", {value: scriptMods, enumerable: true});
+        }
+        if (className === "mindustry.core.ContentLoader") {
+            Object.defineProperties(target, {
+                transformName: {value: name => activeMod === null ? name : modName + "-" + name},
+                each: {value: cons => {
+                    for (const seq of proxy.getContentMap()) seq.each(cons);
+                }}
+            });
+        }
         Object.defineProperty(target, "__hostClass", {value: descriptor});
         Object.defineProperty(target, Symbol.toStringTag, {value: className});
         Object.defineProperty(target, "toString", {value: () => global.__hostCall(native, "toString"), configurable: true});
@@ -351,6 +362,13 @@ var scriptName = "base.js";
                 registerTextInput: {value: listener => register("__registerTextInput", listener)}
             });
         }
+        if (className === "arc.Application") {
+            Object.defineProperty(target, "post", {value: runnable => {
+                const id = global.__registerHostCallback(runnable, "run");
+                try { global.__hostCall(native, "__post", id); }
+                catch (error) { eventCallbacks.delete(id); throw error; }
+            }});
+        }
         if (className === "arc.Events") {
             const subscribe = (nativeMethod, type, listener, method) => {
                 const id = global.__registerHostCallback(listener, method);
@@ -431,6 +449,7 @@ var scriptName = "base.js";
     global.__dispatchHostEvent = function (id, payload) {
         if (!eventCallbacks.has(id)) throw new Error("Unregistered native event callback: " + id);
         const record = eventCallbacks.get(id);
+        if (record.method === "run") return callback(record.value, record.method);
         return record.spread
             ? callback(record.value, record.method, payload[0], payload[1])
             : callback(record.value, record.method, payload);
@@ -488,6 +507,7 @@ var scriptName = "base.js";
         if (cache.has(resolved.key)) return cache.get(resolved.key).exports;
         if (!records.has(resolved.key)) throw new Error("Module not found: " + resolved.key);
         const record = records.get(resolved.key);
+        if (record.readError != null) throw new Error(record.file + ": " + record.readError);
         const module = {id: resolved.key, uri: record.file, exports: {}};
         // Cache before execution: cycles observe the same partially built exports.
         cache.set(resolved.key, module);
@@ -551,6 +571,13 @@ var scriptName = "base.js";
         Object.defineProperty(target, segments[segments.length - 1], {enumerable: true, get: getter});
         Object.defineProperty(global, name, {enumerable: true, get: getter});
     }
+    // Install short names from the native event registry, without resolving a
+    // receiver until the application enters the script's runtime scope.
+    global.__importEventTypes = names => {
+        for (const name of names) Object.defineProperty(global, name, {
+            enumerable: true, get: () => global.EventType[name]
+        });
+    };
     global.__registerHostClass = installClass;
     global.__installScriptModules = function (values) {
         records.clear();
@@ -584,7 +611,10 @@ var scriptName = "base.js";
     global.importClass = function (type) {
         if (type === null || (typeof type !== "function" && typeof type !== "object") || !own(type, "__hostClass")) throw new TypeError("Class has no native Rust binding");
         const name = type.__hostClass.name.split(".").pop();
-        if (own(global, name) && global[name] !== type) throw new Error("Conflicting imported class: " + name);
+        if (own(global, name)) {
+            if (global[name] !== type) throw new Error("Conflicting imported class: " + name);
+            return;
+        }
         global[name] = type;
     };
     global.JavaAdapter = function (Base, definition, ...args) {
@@ -613,7 +643,16 @@ var scriptName = "base.js";
     global.log = (source, value) => { logs.push({level: "info", source: String(source), message: String(value)}); };
     global.print = value => global.log(modName + "/" + scriptName, value);
     global.newFloats = capacity => new Float32Array(capacity);
-    const scripts = Object.freeze({log: global.log, newFloats: global.newFloats, getClass: global.getRealClass});
+    const scripts = Object.freeze({
+        log: global.log, newFloats: global.newFloats, getClass: global.getRealClass,
+        runConsole(text) {
+            try { return global.__formatScriptValue(global.eval(String(text))); }
+            catch (error) { return String(error); }
+        }
+    });
+    const scriptMods = Object.freeze({scripts, getScripts: () => scripts, hasScripts: () => scripts != null});
+    objectClasses.set(scripts, Object.freeze({name: "mindustry.mod.Scripts", adaptable: false}));
+    objectClasses.set(scriptMods, Object.freeze({name: "mindustry.mod.Mods", adaptable: false}));
     global.__scriptUtilities = scripts;
 
     // Arc single-method interfaces carry actual JS callbacks. Rust consumers use

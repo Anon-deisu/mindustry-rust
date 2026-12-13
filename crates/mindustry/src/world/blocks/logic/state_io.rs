@@ -16,7 +16,7 @@ use crate::{
     game::{Rules, RulesRef},
     io::data::{Reads, Writes},
     logic::{AssembleError, GlobalVars},
-    world::{Block, Building, building_ref::BuildingRef},
+    world::{Building, building_ref::BuildingRef},
 };
 use std::io::{self, Read, Write};
 
@@ -37,7 +37,9 @@ impl LogicDefinition {
                 LogicState::Light(crate::world::blocks::power::light_block::LightBuild::default())
             }
             Self::Processor(definition) => {
-                LogicState::Processor(LogicBuild::new(definition, privileged, globals))
+                let mut processor = LogicBuild::new(definition, privileged, globals);
+                processor.executor.processor = Some(reference);
+                LogicState::Processor(processor)
             }
             Self::Memory(definition) => {
                 LogicState::Memory(MemoryBuild::new(definition.memory_capacity))
@@ -57,7 +59,7 @@ impl LogicRuntime {
         units: &mut crate::entities::UnitWorld,
         rules: &RulesRef,
         references: &[crate::world::building_ref::BuildingRef],
-        content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
+        _content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
     ) -> io::Result<()> {
         use crate::world::building_ref::{BuildingRefTarget, with_building_ref};
         self.rules = rules.clone();
@@ -80,8 +82,6 @@ impl LogicRuntime {
                                 world,
                                 &rules.borrow(),
                                 &self.globals,
-                                content,
-                                &self.registry,
                                 &|id| units.unit_ref(id),
                             );
                             self.states.insert(id, state);
@@ -98,8 +98,6 @@ impl LogicRuntime {
                                 world,
                                 &rules.borrow(),
                                 &self.globals,
-                                content,
-                                &self.registry,
                                 &|id| units.unit_ref(id),
                             )
                         }
@@ -128,11 +126,25 @@ impl LogicState {
     pub fn read_saved<R: Read>(
         &mut self,
         definition: &LogicDefinition,
-        block: &Block,
+        building: &Building,
+        world: &World,
+        rules: &Rules,
         input: &mut Reads<R>,
         revision: u8,
+        registry: &crate::content::ContentRegistry,
+        content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
         tech_node: &dyn Fn(crate::ctype::ContentKey) -> io::Result<Option<crate::content::TechNodeRef>>,
     ) -> io::Result<()> {
+        let reference = |kind, id| content(kind, id).and_then(|id| match kind {
+            ContentType::Item => Some(registry.item_reference(id)),
+            ContentType::Liquid => Some(registry.liquid_reference(id)),
+            ContentType::Status => Some(registry.status_reference(id)),
+            ContentType::Block => Some(world.block_ref(id)),
+            ContentType::Weather => Some(registry.weather_reference(id)),
+            ContentType::Unit => Some(registry.unit_reference(id)),
+            ContentType::Team => world.team_entries.current(id),
+            _ => None,
+        });
         match (self, definition) {
             (Self::Canvas(state), LogicDefinition::Canvas(_)) => state.read_saved(input),
             (Self::Light(state), LogicDefinition::Light(_)) => state.read_saved(input),
@@ -140,9 +152,11 @@ impl LogicState {
                 state.read(input, revision)
             }
             (Self::Processor(state), LogicDefinition::Processor(definition)) => {
-                state.read_saved(input, revision, definition, block.privileged, tech_node)
+                state.read_saved(input, revision, definition, building, world, rules, content, &reference, tech_node)
             }
-            (Self::Memory(state), LogicDefinition::Memory(_)) => state.read_saved(input, revision, tech_node),
+            (Self::Memory(state), LogicDefinition::Memory(_)) => {
+                state.read_saved(input, revision, content, &reference, tech_node)
+            }
             (Self::Message(state), LogicDefinition::Message(_)) => state.read_saved(input),
             (Self::Display(state), LogicDefinition::Display(_)) => state.read(input, revision),
             _ => unreachable!("logic state belongs to its block definition"),
@@ -181,20 +195,8 @@ impl LogicState {
         world: &World,
         rules: &Rules,
         globals: &GlobalVars,
-        content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
-        registry: &crate::content::ContentRegistry,
         unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> Result<(), AssembleError> {
-        let reference = |kind, id| content(kind, id).and_then(|id| match kind {
-            ContentType::Item => Some(registry.item_reference(id)),
-            ContentType::Liquid => Some(registry.liquid_reference(id)),
-            ContentType::Status => Some(registry.status_reference(id)),
-            ContentType::Block => Some(world.block_ref(id)),
-            ContentType::Weather => Some(registry.weather_reference(id)),
-            ContentType::Unit => Some(registry.unit_reference(id)),
-            ContentType::Team => world.team_entries.current(id),
-            _ => None,
-        });
         match (self, definition) {
             (Self::Processor(state), LogicDefinition::Processor(definition)) => state.finish_read(
                 definition,
@@ -202,14 +204,10 @@ impl LogicState {
                 world,
                 rules,
                 globals,
-                content,
-                &reference,
                 unit_exists,
             ),
             (Self::Memory(state), LogicDefinition::Memory(_)) => {
                 state.finish_read(
-                    content,
-                    &reference,
                     &|position| world.build_at(position).map(Building::object_ref),
                     unit_exists,
                 );

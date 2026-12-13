@@ -14,10 +14,11 @@ use std::{error::Error, io};
 
 impl super::Application {
     pub(super) fn show_editor_map_info(&mut self) -> io::Result<()> {
-        self.ui.editor.info.show(
-            &mut self.ui.editor.editor.tags,
-            self.native.as_ref().unwrap().renderer.font_metrics(),
-        )?;
+        let renderer = &self.native.as_ref().unwrap().renderer;
+        let metrics = renderer.font_metrics();
+        self.ui.editor.info.show(&mut self.ui.editor.editor.tags, metrics)?;
+        self.ui.editor.info.layout(&self.ui.bundle, metrics, renderer);
+        self.ui.editor.info.sync_pointer(self.input.pointer, metrics);
         self.ui.editor.menu_shown = false;
         Ok(())
     }

@@ -4,6 +4,7 @@ use super::StorageBlock;
 use crate::{
     TeamId,
     arc::math::{Interp, Vec2},
+    io::{data::{Reads, Writes}, type_io},
     world::{Block, command_building::CommandPositionRef, meta::BlockFlag},
 };
 use std::cell::RefCell;
@@ -352,31 +353,17 @@ impl CoreBuild {
         if incinerate {
             0
         } else {
-            amount.min(self.storage_capacity - current)
+            amount.min(self.storage_capacity.wrapping_sub(current))
         }
     }
     pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
-        let (x, y) = self.command_position.as_ref().map_or(
-            (f32::from_bits(0x7fc00000), f32::from_bits(0x7fc00000)),
-            |position| {
-                let position = position.borrow();
-                (position.x, position.y)
-            },
-        );
-        output.write_all(&x.to_be_bytes())?;
-        output.write_all(&y.to_be_bytes())
+        let position = self.command_position.as_ref().map(|position| *position.borrow());
+        type_io::write_vec_nullable(&mut Writes::new(output), position)
     }
     pub fn read(&mut self, input: &mut impl Read, revision: u8) -> io::Result<()> {
-        if revision >= 1 {
-            let mut bytes = [0; 8];
-            input.read_exact(&mut bytes)?;
-            let x = f32::from_be_bytes(bytes[..4].try_into().unwrap());
-            let y = f32::from_be_bytes(bytes[4..].try_into().unwrap());
-            self.command_position = if x.is_nan() || y.is_nan() {
-                None
-            } else {
-                Some(CommandPositionRef::new(RefCell::new(Vec2::new(x, y))))
-            };
+        if revision as i8 >= 1 {
+            self.command_position = type_io::read_vec_nullable(&mut Reads::new(input))?
+                .map(|position| CommandPositionRef::new(RefCell::new(position)));
         }
         Ok(())
     }

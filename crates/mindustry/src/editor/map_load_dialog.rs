@@ -5,6 +5,7 @@ use crate::{
     maps::{Map, map::MapRef},
     ui::{
         Bundle, Styles, UiInput,
+        border_image::BorderImage,
         dialogs::network_widgets::DialogFrame,
         element::{Bounds, WHITE, rgba},
         fonts::icon_code,
@@ -325,21 +326,13 @@ impl MapLoadDialog {
                 let (name, w, h) = preview
                     .map(|r| (r.name.as_str(), r.width, r.height))
                     .unwrap_or(("error", 1., 1.));
-                let fit = (64. * s / w).min(64. * s / h);
-                list.color = WHITE;
-                let center = [b.x + 45. * s, b.y + b.height / 2.];
-                list.sprite(name, center[0], center[1], w * fit, h * fit, 0.);
-                list.color = crate::graphics::Pal::GRAY;
-                // BorderImage outlines the fitted image, not its 64px cell.
-                let x = center[0] - w * fit / 2.;
-                let y = center[1] - h * fit / 2.;
-                let iw = w * fit;
-                let ih = h * fit;
-                list.rect(x - s, y - s, iw + 2. * s, 2. * s);
-                list.rect(x - s, y + ih - s, iw + 2. * s, 2. * s);
-                list.rect(x - s, y + s, 2. * s, ih - 2. * s);
-                list.rect(x + iw - s, y + s, 2. * s, ih - 2. * s);
-                list.color = WHITE;
+                let image = Bounds::new(
+                    b.x + 13.0 * s,
+                    b.y + b.height / 2.0 - 32.0 * s,
+                    64.0 * s,
+                    64.0 * s,
+                );
+                BorderImage::fit(image, w, h, 2.0 * s).draw(list, name);
                 list.text_wrapped(
                     map.name(),
                     [b.x + 82. * s, b.y + b.height / 2.],

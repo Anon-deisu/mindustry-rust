@@ -58,6 +58,19 @@ impl super::Application {
         Ok(())
     }
 
+    pub(super) fn generate_editor_preview(&mut self, index: usize) -> std::io::Result<RgbaImage> {
+        // with_simulation borrows the catalog. The cloned Map keeps its identity,
+        // and generatePreview writes only the two cache attributes.
+        let mut source = self.ui.custom.list.maps[index].clone();
+        let result = self.with_simulation(|logic, services| {
+            mindustry::io::map_io::generate_preview_runtime(&mut source, logic, services)
+        });
+        let map = &mut self.ui.custom.list.maps[index];
+        map.spawns = source.spawns;
+        map.teams = source.teams;
+        result
+    }
+
     /// Resolve each original Map independently. A corrupt preview/map cannot
     /// abort preparation of the remaining catalog entries.
     pub(super) fn prepare_editor_map_previews(&mut self) -> Result<(), Box<dyn Error>> {
@@ -119,15 +132,15 @@ impl super::Application {
 
         let mut failed = Vec::new();
         for (index, reference) in regenerate {
-            let map = &mut list.maps[index];
             let result = (|| -> Result<(), Box<dyn Error>> {
-                let image =
-                    mindustry::io::map_io::generate_preview(map, &self.logic.world, &self.content)?;
+                let image = self.generate_editor_preview(index)?;
+                let renderer = &mut self.native.as_mut().unwrap().renderer;
+                let list = &mut self.ui.custom.list;
                 let name = format!("map-preview:{}", reference.object_id());
                 renderer.register_nearest_rgba(&name, image.width, image.height, &image.pixels)?;
                 list.previews
                     .insert(reference.clone(), RegionSource::region(renderer, &name));
-                queue_preview_write(map, &directory, image)?;
+                queue_preview_write(&list.maps[index], &directory, image)?;
                 Ok(())
             })();
             if let Err(error) = result {
@@ -136,13 +149,13 @@ impl super::Application {
                 failed.push(reference);
                 eprintln!(
                     "[Maps] Failed to generate preview for {}: {error}",
-                    map.file.display()
+                    self.ui.custom.list.maps[index].file.display()
                 );
             }
         }
         for reference in failed {
-            list.previews
-                .insert(reference, renderer.map_preview_error_region());
+            let renderer = &mut self.native.as_mut().unwrap().renderer;
+            self.ui.custom.list.previews.insert(reference, renderer.map_preview_error_region());
         }
         Ok(())
     }

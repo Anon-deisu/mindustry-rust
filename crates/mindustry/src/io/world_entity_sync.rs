@@ -53,30 +53,17 @@ pub struct WorldSyncRead {
     pub added: bool,
 }
 
-/// Resolve an ID-keyed Fire/Puddle/Weather store by its actual Groups.sync
-/// reference, not merely an entity with the same ID. WorldLabels are instead
-/// keyed directly by allocation handle and use their handle-only entry points.
-/// The returned ID is the canonical store key; an entity's current network ID
-/// can differ after Entityc.id(int), which does not rename group lookup keys.
+/// NetServer.writeEntity writes the class and current ID of the selected
+/// allocation. Several group entries may have the same current ID.
 pub fn resolve_world_sync_entity(
     reference: &SyncEntity,
     world: &World,
-    weather: &WeatherWorld,
+    _weather: &WeatherWorld,
 ) -> io::Result<(u8, EntityId)> {
-    let found = match reference {
-        SyncEntity::Fire(identity) => world
-            .fires
-            .by_id
-            .iter()
-            .find(|(_, entity)| entity.identity.ptr_eq(identity))
-            .map(|(&key, _)| (FIRE_CLASS, key)),
-        SyncEntity::Puddle(identity) => world
-            .puddles
-            .by_id
-            .iter()
-            .find(|(_, entity)| entity.identity.ptr_eq(identity))
-            .map(|(&key, _)| (PUDDLE_CLASS, key)),
-        SyncEntity::Weather(identity) => Some((WEATHER_CLASS, world.weather_entities.resolve(identity).id)),
+    Ok(match reference {
+        SyncEntity::Fire(identity) => (FIRE_CLASS, world.fires.resolve(identity).id),
+        SyncEntity::Puddle(identity) => (PUDDLE_CLASS, world.puddles.resolve(identity).id),
+        SyncEntity::Weather(identity) => (WEATHER_CLASS, world.weather_entities.resolve(identity).id),
         SyncEntity::WorldLabel(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -89,12 +76,6 @@ pub fn resolve_world_sync_entity(
                 "Unit and Player sync references use their own generated codecs",
             ));
         }
-    };
-    found.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "Groups.sync reference has no matching canonical world entity",
-        )
     })
 }
 
@@ -123,16 +104,17 @@ pub fn read_world_entity_sync(
         return read_world_label_sync(id, world, input, now_millis, already_removed);
     }
     let created = reference.is_none();
-    let (class, key) = if let Some(reference) = reference {
-        resolve_world_sync_entity(&reference, world, weather)?
+    let entity = if let Some(reference) = reference {
+        reference
     } else {
         // EntityMapping registers fresh constructors, not pooled create().
-        // NetClient sets the ID without EntityGroup.checkNextId.
+        // A late snapshot can still register a tile in afterSync even when
+        // NetClient suppresses add(). Only add() installs the live ID slot.
         match class {
             FIRE_CLASS => {
                 let mut entity = Fire::new(&mut world.rng);
                 entity.set_id(id);
-                world.fires.by_id.insert(id, entity);
+                SyncEntity::Fire(world.fires.retain_unadded(entity))
             }
             PUDDLE_CLASS => {
                 let mut entity = Puddle::new(
@@ -146,57 +128,31 @@ pub fn read_world_entity_sync(
                     &mut world.rng,
                 );
                 entity.set_id(id);
-                world.puddles.by_id.insert(id, entity);
+                SyncEntity::Puddle(world.puddles.retain_unadded(entity))
             }
             _ => return Err(unsupported_class(class)),
         }
-        (class, id)
     };
-    if let Err(error) =
-        read_world_entity_sync_fields(class, key, world, weather, registry, input, now_millis)
-    {
-        if created {
-            discard_unadded_entity(class, key, world, weather);
-        }
-        return Err(error);
-    }
-    if created {
-        snap_world_entity_sync(class, key, world, weather, now_millis)?;
-    }
+    read_tile_sync_fields(&entity, world, registry, input, now_millis)?;
     let added = created && !already_removed;
-    if added {
-        match class {
-            FIRE_CLASS => Fires::add_existing(world, key),
-            PUDDLE_CLASS => Puddles::add_existing(world, key),
+    if created {
+        match &entity {
+            SyncEntity::Fire(reference) => {
+                fire_position(world.fires.resolve_mut(reference)).snap_sync(now_millis);
+                if added {
+                    Fires::add_retained(world, reference);
+                }
+            }
+            SyncEntity::Puddle(reference) => {
+                puddle_position(world.puddles.resolve_mut(reference)).snap_sync(now_millis);
+                if added {
+                    Puddles::add_retained(world, reference);
+                }
+            }
             _ => unreachable!(),
-        }
-    } else if created {
-        // afterSync can retain an unadded Fire/Puddle through its tile. Such
-        // objects stay canonical but never enter Groups.sync. Weather has no
-        // afterSync registration, so the unused fresh object is released.
-        let retained = match class {
-            FIRE_CLASS => world.fires.by_id[&key].tile.is_some(),
-            PUDDLE_CLASS => world.puddles.by_id[&key].liquid.is_some(),
-            _ => unreachable!(),
-        };
-        if !retained {
-            discard_unadded_entity(class, key, world, weather);
         }
     }
     Ok(WorldSyncRead { created, added })
-}
-
-fn discard_unadded_entity(class: u8, key: EntityId, world: &mut World, weather: &mut WeatherWorld) {
-    // These fresh objects were never added, removed, or returned to a pool.
-    match class {
-        FIRE_CLASS => {
-            world.fires.by_id.remove(&key);
-        }
-        PUDDLE_CLASS => {
-            world.puddles.by_id.remove(&key);
-        }
-        _ => unreachable!(),
-    }
 }
 
 /// Snapshot enumeration passes the strong Groups.sync reference so another
@@ -204,17 +160,35 @@ fn discard_unadded_entity(class: u8, key: EntityId, world: &mut World, weather: 
 pub fn write_world_entity_sync_ref(
     reference: &SyncEntity,
     world: &World,
-    weather: &WeatherWorld,
+    _weather: &WeatherWorld,
     output: &mut dyn Write,
 ) -> io::Result<()> {
-    if let SyncEntity::WorldLabel(reference) = reference {
-        return write_world_label_sync(reference, world, output);
+    match reference {
+        SyncEntity::WorldLabel(reference) => write_world_label_sync(reference, world, output),
+        SyncEntity::Weather(reference) => write_weather_sync(reference, world, output),
+        SyncEntity::Fire(reference) => {
+            let entity = world.fires.resolve(reference);
+            let mut output = Writes::new(output);
+            output.write_f32(entity.lifetime)?;
+            output.write_i32(entity.tile.unwrap_or(-1))?;
+            output.write_f32(entity.time)?;
+            output.write_f32(entity.x)?;
+            output.write_f32(entity.y)
+        }
+        SyncEntity::Puddle(reference) => {
+            let entity = world.puddles.resolve(reference);
+            let mut output = Writes::new(output);
+            output.write_f32(entity.amount)?;
+            output.write_i16(entity.liquid.as_ref().map_or(-1, |liquid| liquid.id()))?;
+            output.write_i32(entity.tile)?;
+            output.write_f32(entity.x)?;
+            output.write_f32(entity.y)
+        }
+        SyncEntity::Unit(_) | SyncEntity::Player(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Unit and Player sync references use their own generated codecs",
+        )),
     }
-    if let SyncEntity::Weather(reference) = reference {
-        return write_weather_sync(reference, world, output);
-    }
-    let (class, key) = resolve_world_sync_entity(reference, world, weather)?;
-    write_world_entity_sync(class, key, world, weather, output)
 }
 
 /// WeatherState's canonical body is keyed by its original allocation, not its
@@ -241,14 +215,7 @@ pub fn read_weather_sync(
         return Err(error);
     }
     if created {
-        let state = world.weather_entities.resolve_mut(&reference);
-        let position = weather_position(state);
-        *position.update_spacing = 16;
-        *position.last_updated = now_millis;
-        *position.x_last = *position.x_target;
-        *position.x = *position.x_target;
-        *position.y_last = *position.y_target;
-        *position.y = *position.y_target;
+        weather_position(world.weather_entities.resolve_mut(&reference)).snap_sync(now_millis);
     }
     let added = created && !already_removed;
     if added {
@@ -415,6 +382,14 @@ pub fn read_world_label_sync_manual(
     label.y_target = buffer[1];
 }
 
+fn tile_sync_reference(class: u8, id: EntityId, world: &World) -> io::Result<SyncEntity> {
+    match class {
+        FIRE_CLASS => Ok(SyncEntity::Fire(world.fires.by_id[&id].identity.clone())),
+        PUDDLE_CLASS => Ok(SyncEntity::Puddle(world.puddles.by_id[&id].identity.clone())),
+        _ => Err(unsupported_class(class)),
+    }
+}
+
 /// All three classes implement Syncc. Their only @SyncFields are PosComp.x/y;
 /// EntityComp.isLocal is always false for these non-Player, non-Unit classes.
 pub fn write_world_entity_sync(
@@ -427,26 +402,8 @@ pub fn write_world_entity_sync(
     if class == WEATHER_CLASS {
         return write_weather_sync(&weather_sync_reference(world, id), world, output);
     }
-    let mut output = Writes::new(output);
-    match class {
-        FIRE_CLASS => {
-            let entity = &world.fires.by_id[&id];
-            output.write_f32(entity.lifetime)?;
-            output.write_i32(entity.tile.unwrap_or(-1))?;
-            output.write_f32(entity.time)?;
-            output.write_f32(entity.x)?;
-            output.write_f32(entity.y)
-        }
-        PUDDLE_CLASS => {
-            let entity = &world.puddles.by_id[&id];
-            output.write_f32(entity.amount)?;
-            output.write_i16(entity.liquid.as_ref().map_or(-1, |liquid| liquid.id()))?;
-            output.write_i32(entity.tile)?;
-            output.write_f32(entity.x)?;
-            output.write_f32(entity.y)
-        }
-        _ => Err(unsupported_class(class)),
-    }
+    let reference = tile_sync_reference(class, id, world)?;
+    write_world_entity_sync_ref(&reference, world, weather, output)
 }
 
 /// Reads into an existing canonical object, including an object not yet added.
@@ -464,52 +421,68 @@ pub fn read_world_entity_sync_fields(
         let reference = weather_sync_reference(world, id);
         return read_weather_sync_fields(&reference, world, weather, input, now_millis);
     }
-    position_sync(class, id, world, weather)?.begin_sync(now_millis);
+    let reference = tile_sync_reference(class, id, world)?;
+    read_tile_sync_fields(&reference, world, registry, input, now_millis)
+}
+
+fn read_tile_sync_fields(
+    reference: &SyncEntity,
+    world: &mut World,
+    registry: &ContentRegistry,
+    input: &mut dyn Read,
+    now_millis: i64,
+) -> io::Result<()> {
     let mut input = Reads::new(input);
-    match class {
-        FIRE_CLASS => {
-            world.fires.by_id.get_mut(&id).unwrap().lifetime = input.read_f32()?;
-            let tile = input.read_i32()?;
-            let tile = world.tile_at(tile).map(|tile| tile.pos());
-            let entity = world.fires.by_id.get_mut(&id).unwrap();
-            entity.tile = tile;
+    let position = match reference {
+        SyncEntity::Fire(identity) => {
+            let entity = world.fires.resolve_mut(identity);
+            fire_position(entity).begin_sync(now_millis);
+            entity.lifetime = input.read_f32()?;
+            entity.tile = world.tiles.getp(input.read_i32()?).map(|tile| tile.pos());
             entity.time = input.read_f32()?;
+            fire_position(entity)
         }
-        PUDDLE_CLASS => {
-            let entity = world.puddles.by_id.get_mut(&id).unwrap();
+        SyncEntity::Puddle(identity) => {
+            let entity = world.puddles.resolve_mut(identity);
+            puddle_position(entity).begin_sync(now_millis);
             entity.amount = input.read_f32()?;
             let liquid = read_content(&mut input, registry, ContentType::Liquid)?;
             entity.liquid = (liquid >= 0).then(|| registry.liquid_reference(liquid));
-            let tile = input.read_i32()?;
-            let tile = world.tile_at(tile).map_or(-1, |tile| tile.pos());
-            world.puddles.by_id.get_mut(&id).unwrap().tile = tile;
+            entity.tile = world.tiles.getp(input.read_i32()?).map_or(-1, |tile| tile.pos());
+            puddle_position(entity)
         }
-        _ => return Err(unsupported_class(class)),
-    }
-    let position = position_sync(class, id, world, weather)?;
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Expected a Fire or Puddle")),
+    };
     *position.x_last = *position.x;
     *position.x_target = input.read_f32()?;
     *position.y_last = *position.y;
     *position.y_target = input.read_f32()?;
-    after_world_entity_sync(class, id, world)
+    after_tile_sync(reference, world)
 }
 
 /// Generated readSync calls this even before the first generated add().
 pub fn after_world_entity_sync(class: u8, id: EntityId, world: &mut World) -> io::Result<()> {
-    match class {
-        FIRE_CLASS => Fires::register(world, id),
-        PUDDLE_CLASS => {
-            let entity = &world.puddles.by_id[&id];
+    if class == WEATHER_CLASS {
+        return Ok(());
+    }
+    let reference = tile_sync_reference(class, id, world)?;
+    after_tile_sync(&reference, world)
+}
+
+fn after_tile_sync(reference: &SyncEntity, world: &mut World) -> io::Result<()> {
+    match reference {
+        SyncEntity::Fire(identity) => Fires::register_ref(world, identity),
+        SyncEntity::Puddle(identity) => {
+            let entity = world.puddles.resolve(identity);
             if entity.liquid.is_some() && world.tile_at(entity.tile).is_none() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "Puddle.afterSync cannot register a null tile",
                 ));
             }
-            Puddle::after_sync(world, id);
+            Puddle::after_sync_ref(world, identity);
         }
-        WEATHER_CLASS => {}
-        _ => return Err(unsupported_class(class)),
+        _ => unreachable!(),
     }
     Ok(())
 }
@@ -565,13 +538,7 @@ pub fn snap_world_entity_sync(
     weather: &mut WeatherWorld,
     now_millis: i64,
 ) -> io::Result<()> {
-    let position = position_sync(class, id, world, weather)?;
-    *position.update_spacing = 16;
-    *position.last_updated = now_millis;
-    *position.x_last = *position.x_target;
-    *position.x = *position.x_target;
-    *position.y_last = *position.y_target;
-    *position.y = *position.y_target;
+    position_sync(class, id, world, weather)?.snap_sync(now_millis);
     Ok(())
 }
 
@@ -650,6 +617,15 @@ impl PositionSync<'_> {
             *self.update_spacing = now_millis.wrapping_sub(*self.last_updated);
         }
         *self.last_updated = now_millis;
+    }
+
+    fn snap_sync(self, now_millis: i64) {
+        *self.update_spacing = 16;
+        *self.last_updated = now_millis;
+        *self.x_last = *self.x_target;
+        *self.x = *self.x_target;
+        *self.y_last = *self.y_target;
+        *self.y = *self.y_target;
     }
 }
 

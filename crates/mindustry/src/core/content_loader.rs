@@ -54,8 +54,8 @@ impl ContentLoader {
         let blocks = Blocks::load(&mut self.registry, &items.all, &liquids.all)?;
         self.weather_defs = crate::content::Weathers::load(&mut self.registry)?.all;
         let planets = crate::content::Planets::load(&mut self.registry, items.all.len())?;
-        statuses.init();
         liquids.init();
+        statuses.init();
         stances.init_all();
         let mut world = blocks.into_world(items.all, liquids.all);
         world.unit_commands = commands;

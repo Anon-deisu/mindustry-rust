@@ -118,7 +118,7 @@ pub struct Unit {
     pub shadow_alpha: f32,
     pub mine_tile: Option<crate::TilePosition>,
     pub mine_timer: f32,
-    pub plans: std::collections::VecDeque<crate::entities::units::BuildPlanRef>,
+    pub plans: crate::entities::units::BuildPlanQueue,
     pub update_building: bool,
     pub build_counter: f32,
     pub last_active_plan: Option<crate::entities::units::BuildPlanRef>,
@@ -248,7 +248,7 @@ impl Unit {
             shadow_alpha: -1.0,
             mine_tile: None,
             mine_timer: 0.0,
-            plans: std::collections::VecDeque::new(),
+            plans: crate::entities::units::BuildPlanQueue::new(),
             update_building: true,
             build_counter: 0.0,
             last_active_plan: None,
@@ -383,7 +383,7 @@ impl Unit {
             shadow_alpha: -1.0,
             mine_tile: None,
             mine_timer: 0.0,
-            plans: std::collections::VecDeque::new(),
+            plans: crate::entities::units::BuildPlanQueue::new(),
             update_building: true,
             build_counter: 0.0,
             last_active_plan: None,
@@ -514,6 +514,7 @@ impl Unit {
     }
     /// Generated HitboxComp and UnitComp.afterRead hooks; controller restoration is owned by AiRuntime.
     pub fn after_read(&mut self, def: &UnitType) {
+        self.plans.after_read();
         self.hitbox.update_last_position(self.x, self.y);
         self.delta_x = self.hitbox.delta_x;
         self.delta_y = self.hitbox.delta_y;
@@ -732,20 +733,7 @@ impl Unit {
     }
     pub fn floor_speed_multiplier(&self, def: &UnitType, world: &crate::core::World) -> f32 {
         if self.entity_kind == crate::type_::UnitEntityKind::WaterCrawl {
-            let air = world.block_ref(crate::content::Blocks::AIR);
-            let floor = if self.is_flying() {
-                &air
-            } else {
-                world
-                    .tile_world(self.x, self.y)
-                    .filter(|tile| tile.block == air)
-                    .map_or(&air, |tile| &tile.floor)
-            };
-            return (if world.floor(floor).unwrap().shallow {
-                1.0
-            } else {
-                1.3
-            }) * self.speed_multiplier;
+            return self.water_floor_speed_multiplier(world);
         }
         if let Some(water) = &self.water_move {
             return water.floor_speed_multiplier(self, world);
@@ -851,9 +839,7 @@ impl Unit {
     }
     pub fn on_solid(&self, _def: &UnitType, world: &crate::core::World) -> bool {
         if self.entity_kind == crate::type_::UnitEntityKind::WaterCrawl {
-            return world.tile(self.tile_x(), self.tile_y()).is_none_or(|tile| {
-                world.solid(tile.x as i32, tile.y as i32) || !world.floor(&tile.floor).unwrap().is_liquid
-            });
+            return self.on_water_solid(world);
         }
         if let Some(water) = &self.water_move {
             water.on_solid(self, world)

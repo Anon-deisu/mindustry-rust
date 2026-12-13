@@ -207,7 +207,14 @@ pub(super) const UNIT_METHODS: &[&str] = unlockable_methods!(
     "getRequirements", "getFirstRequirements", "getTotalRequirements", "getBuildTime",
 );
 pub(super) const WEATHER_FIELDS: &[&str] = unlockable_fields!("hidden");
-pub(super) const STATUS_FIELDS: &[&str] = unlockable_fields!("show");
+pub(super) const STATUS_FIELDS: &[&str] = unlockable_fields!(
+    "damageMultiplier", "healthMultiplier", "speedMultiplier", "reloadMultiplier",
+    "buildSpeedMultiplier", "dragMultiplier", "transitionDamage", "disarm", "damage",
+    "intervalDamageTime", "intervalDamage", "intervalDamagePierce", "effectChance",
+    "parentizeEffect", "permanent", "reactive", "dynamic", "show", "color", "applyExtend",
+    "applyColor", "parentizeApplyEffect", "outline",
+);
+pub(super) const STATUS_METHODS: &[&str] = unlockable_methods!("reactsWith");
 pub(super) const PRESET_FIELDS: &[&str] = unlockable_fields!("requireUnlock", "showHidden");
 
 // Each entry supplies both the discoverable Java field and its live Rust getter.
@@ -664,7 +671,6 @@ impl CanonicalRuntime<'_> {
                 }
                 match (value, name) {
                     (ContentValue::Weather(r), "hidden") => return Ok(HostValue::Bool(self.logic.weather.definition(r).hidden)),
-                    (ContentValue::Status(r), "show") => return Ok(HostValue::Bool(self.logic.units.status_effects.resolve(r).show)),
                     (ContentValue::Other(key), "requireUnlock" | "showHidden") if key.content_type == crate::ctype::ContentType::Sector => {
                         let preset = &self.services.presets[key.id as usize];
                         return Ok(HostValue::Bool(if name == "requireUnlock" { preset.require_unlock } else { preset.show_hidden }));

@@ -80,7 +80,7 @@ impl DuctBuild {
             && build.items.as_ref().unwrap().total() == 0
             && if config.armored {
                 (block.rotate
-                    && world.nearby(source, from.rotation) == Some(position)
+                    && world.same_at(position, super::StackConveyor::end_tile(from, block, from.rotation))
                     && block.has_items
                     && block.is_duct)
                     || facing == build.rotation
@@ -97,8 +97,8 @@ impl DuctBuild {
         source: K,
         item: &crate::ctype::ContentRef,
     ) {
-        let facing = world.facing_direction(source, position);
-        self.handle_item_building(world.building_mut(position), facing, item);
+        let direction = super::relative_to_edge(world, position, source);
+        self.handle_item_from_edge(world.building_mut(position), direction, item);
     }
     pub fn handle_item_building(
         &mut self,
@@ -106,9 +106,17 @@ impl DuctBuild {
         facing: i32,
         item: &crate::ctype::ContentRef,
     ) {
+        self.handle_item_from_edge(building, (facing + 2) % 4, item);
+    }
+    pub(super) fn handle_item_from_edge(
+        &mut self,
+        building: &mut crate::world::Building,
+        direction: i32,
+        item: &crate::ctype::ContentRef,
+    ) {
         self.current = Some(item.clone());
         self.progress = -1.0;
-        self.received_direction = (facing + 2) % 4;
+        self.received_direction = direction;
         let build = building;
         build.items.as_mut().unwrap().add(item, 1);
         build.no_sleep();

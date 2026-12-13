@@ -41,6 +41,7 @@ impl Application {
         // its ItemSelection buttons retain their own Arc Tooltip listeners.
         let mut targets = if in_game && !self.ui.menu.platform.mobile && !plan_hover {
             let mut targets = self.ui.placement.consumption_tooltip_targets();
+            targets.extend(self.ui.hud.editor_blocks.tooltip_targets());
             targets.extend(self.ui.hud.core_info.targets());
             targets.extend(self.ui.hud_unit_info.targets());
             targets
@@ -75,7 +76,54 @@ impl Application {
             let dialog = if editor.info_generate.shown { &mut editor.info_generate } else { &mut editor.generate };
             targets = dialog.tooltip_targets(&self.logic.world, &self.ui.bundle);
         }
-        self.ui.tooltips.sync_targets(targets, campaign_hover || logic_hover || hover_enabled || plan_hover || map_hover || generate_hover,
+        let mods_hover = dialog_hover && self.ui.mods.shown && !self.ui.menu.platform.mobile
+            && !self.ui.mod_browser.shown && !self.ui.mod_content.shown && !self.ui.content_info.shown;
+        if mods_hover {
+            targets = self.ui.mods.tooltip_targets(&self.ui.bundle);
+        } else {
+            self.ui.mods.clear_tooltips();
+        }
+        let content_hover = dialog_hover && !self.ui.menu.platform.mobile
+            && !self.desktop_game_over_menu_focused() && !self.ui.controls.shown
+            && !self.ui.difficulty_guide.shown && !self.ui.logic_dialog.shown
+            && !self.ui.editor.processors.shown && !self.ui.message_config.shown
+            && !self.ui.content_info.shown && !self.ui.campaign_complete.shown
+            && !self.ui.full_text.shown && !self.ui.player_palette.shown
+            && !self.ui.building_color.shown && !self.ui.canvas.shown
+            && !self.ui.game_data.shown && !self.ui.language.shown && !self.ui.discord.shown;
+        let saves_hover = content_hover && (self.ui.save_dialog.shown || self.ui.load_dialog.shown);
+        let database_hover = content_hover && !saves_hover && self.ui.database.shown
+            && !self.ui.mod_content.shown && !self.ui.settings.shown;
+        let planet_hover = content_hover && self.ui.planet_dialog.shown
+            && !saves_hover && !self.ui.database.shown && !self.ui.settings.shown
+            && !self.ui.research_dialog.shown && !self.ui.planet_dialog.loadouts.shown
+            && !self.ui.planet_dialog.campaign_rules.shown && !self.ui.wave_info.shown;
+        if saves_hover {
+            let dialog = if self.ui.save_dialog.shown { &self.ui.save_dialog.dialog } else { &self.ui.load_dialog };
+            targets = dialog.tooltip_targets(&self.ui.bundle);
+        } else if database_hover {
+            targets = self.ui.database.tooltip_targets();
+        } else if planet_hover {
+            targets = self.ui.planet_dialog.tooltip_targets();
+        }
+        let editor_hover = content_hover && !saves_hover && !self.ui.settings.shown
+            && !self.ui.mod_content.shown && !self.ui.database.shown && !self.ui.mod_browser.shown
+            && !self.ui.restart.shown && !self.ui.planet_dialog.shown && !self.ui.research_dialog.shown
+            && !self.ui.planet_dialog.loadouts.shown && !self.ui.planet_dialog.campaign_rules.shown
+            && !self.ui.schematics.shown;
+        let wave_hover = editor_hover && self.ui.wave_info.shown;
+        let objectives_hover = editor_hover && !wave_hover && self.ui.editor.shown
+            && self.ui.editor.objectives.shown && !self.ui.editor_maps.shown();
+        let palette_hover = editor_hover && self.ui.editor_scene_active();
+        if wave_hover {
+            targets = self.ui.wave_info.tooltip_targets(&self.logic.units, &self.ui.bundle);
+        } else if objectives_hover {
+            targets = self.ui.editor.objectives.fields.tooltip_targets();
+        } else if palette_hover {
+            targets = self.ui.editor.tooltip_targets(&self.logic.world);
+        }
+        self.ui.tooltips.sync_targets(targets, campaign_hover || logic_hover || hover_enabled || plan_hover || map_hover || generate_hover || mods_hover || saves_hover || database_hover
+            || planet_hover || wave_hover || objectives_hover || palette_hover,
             self.native.as_ref().unwrap().renderer.font_metrics());
         let clickable = if hover_enabled && self.ui.tooltips.mouse_over_scene() && !self.ui.menu.platform.mobile {
             let visibility = super::visibility(&self.logic);
@@ -99,6 +147,23 @@ impl Application {
         } else { false };
         let clickable = clickable || (hover_enabled && self.ui.tooltips.mouse_over_scene()
             && !self.ui.menu.platform.mobile && self.ui.hints.consumes_pointer_down(self.input.pointer));
+        let clickable = clickable || (self.ui.tooltips.mouse_over_scene()
+            && ((wave_hover && self.ui.wave_info.team_hand_cursor_at(self.input.pointer))
+                || (objectives_hover && self.ui.editor.objectives.fields.hand_cursor_at(self.input.pointer))));
+        let research_hand = self.ui.research_dialog.shown && dialog_hover
+            && !self.ui.content_info.shown && !self.ui.database.shown
+            && !self.ui.planet_dialog.loadouts.shown && !self.ui.planet_dialog.campaign_rules.shown
+            && self.ui.research_dialog.hand_cursor_at(
+                &mindustry::ui::dialogs::research_dialog::CampaignView {
+                    logic: &self.logic,
+                    planets: &self.planets,
+                    presets: &self.sector_presets,
+                    tree: &self.tech_tree,
+                    bundle: &self.ui.bundle,
+                },
+                self.input.pointer,
+            );
+        let clickable = clickable || research_hand;
         if let Some(change) = self.ui.hand_cursor.sync_hover(clickable) {
             self.native.as_ref().unwrap().surface.set_cursor_icon(match change {
                 CursorChange::Hand => crate::client_surface::SurfaceCursor::Pointer,

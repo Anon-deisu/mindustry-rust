@@ -10,7 +10,7 @@ use crate::{
     },
     arc::math::Mathf,
     core::World,
-    entities::{UnitWorld, unit_ref::UnitRef, units::unit_controller::UnitControllerKind},
+    entities::{UnitWorld, unit_ref::UnitRef},
     game::GameState,
     world::meta::BlockFlag,
 };
@@ -57,29 +57,9 @@ impl UnitLocateInstruction {
             self.outputs[2].borrow_mut().setbool(false);
             return;
         };
-        let unit = units.resolve_ref(world, reference, None);
-        if !unit.is_valid()
-            || !(unit.team == access.team || access.privileged)
-            || !units.is_logic_controllable_ref(world, reference, None)
-        {
+        let Some(ai) = super::unit_control::check_logic_ai(world, units, reference, &access, true) else {
             self.outputs[2].borrow_mut().setbool(false);
             return;
-        }
-        let (x, y, team, range) = (
-            unit.x,
-            unit.y,
-            unit.team,
-            units.resolve_unit_type(unit.type_ref()).max_range,
-        );
-        let old_logic = matches!(&unit.controller, UnitControllerKind::Logic(_));
-        units.logic_mut_ref(world, reference, access.processor);
-        if !old_logic {
-            let unit = units.resolve_ref_mut(world, reference, None);
-            unit.mine_tile = None;
-            unit.clear_building();
-        }
-        let ControllerState::Logic(ai) = units.controller_ref_mut(world, reference, None).unwrap() else {
-            unreachable!()
         };
         ai.control_timer = crate::ai::types::logic_ai::LOGIC_CONTROL_TIMEOUT;
         let ExecutionCache::Locate(cache) = ai
@@ -91,6 +71,8 @@ impl UnitLocateInstruction {
         };
         let mut cache = cache.clone();
         if ai.check_target_timer(self.identity) {
+            let unit = units.resolve_ref(world, reference, None);
+            let (x, y, team) = (unit.x, unit.y, unit.team);
             let mut building_result = false;
             let result = match self.locate {
                 LLocate::Ore => match self.ore.borrow().obj() {
@@ -141,7 +123,8 @@ impl UnitLocateInstruction {
                 }
             };
             let tile = result.as_ref().map(|reference| world.resolve_tile(reference));
-            let building = tile.and_then(|tile| tile.build_id().map(|id| &world.buildings[&id]));
+            let building = tile.and_then(|tile| tile.build.as_ref())
+                .map(|build| world.resolve_building_ref(units, build, None));
             if let Some(tile) = tile.filter(|_| !building_result || building.is_some()) {
                 let (x, y) = if building_result {
                     let building = building.unwrap();
@@ -160,10 +143,10 @@ impl UnitLocateInstruction {
                 self.outputs[2].borrow_mut().setnum(0.0);
             }
             if let Some(building) = building.filter(|building| {
-                units.resolve_ref(world, reference, None).within(
+                unit.within(
                     building.x,
                     building.y,
-                    range.max(220.0),
+                    units.resolve_unit_type(unit.type_ref()).max_range.max(220.0),
                 ) || building.team == access.team
             }) {
                 cache.building = Some(building.object_ref());

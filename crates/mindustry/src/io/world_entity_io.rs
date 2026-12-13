@@ -6,7 +6,8 @@
 //! no parallel entity store and does not retain a decoded region after installation.
 use super::{
     data::{Reads, Writes},
-    entity_save::{EntityReader, EntityWriter, unit_class},
+    entity_save::{EntityReader, EntityWriter},
+    save_legacy::EntityReadMode,
     save_version::{self, ContentHeader},
     world_entity_save::{self, DecodedWorldEntity},
 };
@@ -18,7 +19,7 @@ use crate::{
         runtime_context::{RuntimeServices, UnitFrameContext},
     },
     ctype::ContentType,
-    entities::{comp::unit_comp::Unit, entity_group},
+    entities::{UnitRef, comp::unit_comp::Unit, entity_group, entity_pool::EntityHandle},
     game::team::SHARDED,
 };
 use std::{
@@ -138,7 +139,6 @@ fn write_entity_groups<W: Write>(
         world,
         units,
         registry,
-
         fog,
     };
     // SaveVersion traverses the original Seq a second time after counting;
@@ -169,7 +169,7 @@ pub fn install_entities(
     read_buildings: &[crate::world::building_ref::BuildingRef],
     services: &mut RuntimeServices<'_>,
 ) -> io::Result<()> {
-    let mapping = decoded.mapping;
+    let providers = super::entity_schema::save_mapping(&decoded.mapping, &logic.units, registry)?;
     for row in decoded.teams {
         let data = logic.state.teams.get_mut(row.team as u8);
         let mut target = data.plans.borrow_mut();
@@ -186,7 +186,7 @@ pub fn install_entities(
             super::type_io::bind_team_entries(&mut config, &logic.world.team_entries)?;
             let config = super::type_io::resolve_object_entities(
                 config,
-                &|position| logic.world.build_at(position).map(crate::world::Building::object_ref),
+                &|position| logic.world.current_build_ref(position),
                 &|id| logic.units.unit_ref(id),
             );
             target.push_back(
@@ -205,44 +205,54 @@ pub fn install_entities(
     let mut used = HashSet::new();
     let mut reassign = Vec::new();
     for record in decoded.records {
+        let Some(class) = providers[record.class as usize] else {
+            continue;
+        };
         let bytes = record.data;
         let mut chunk = Reads::new(bytes.as_slice());
-        let saved_class = record.class;
-        let class = if let Some(name) = mapping.get(&(saved_class as i16)) {
-            match class_named(logic, registry, name) {
-                Some(id) => id,
-                None => continue,
-            }
-        } else {
-            saved_class
+        let saved_id = match decoded.mode {
+            EntityReadMode::Legacy => None,
+            EntityReadMode::ShortChunk | EntityReadMode::Current => Some(chunk.read_i32()?),
         };
-        // EntityMapping.idMap is sparse; unregistered classes are skipped by the original reader.
-        if !matches!(class, 10 | 13 | 14 | 15) && super::entity_schema::latest(class).is_err() {
-            if matches!(class, 6 | 7 | 8 | 9 | 11 | 12 | 28 | 35 | 42) {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    format!("generated entity class {class} read provider is not implemented"),
-                ));
-            }
-            continue;
-        }
-        let entity = if matches!(class, 10 | 13 | 14 | 15) {
+        let entity = if matches!(class,
+            world_entity_save::DECAL_CLASS | world_entity_save::FIRE_CLASS
+            | world_entity_save::LAUNCH_CORE_CLASS | world_entity_save::PUDDLE_CLASS
+            | world_entity_save::WEATHER_CLASS | world_entity_save::LAUNCH_PAYLOAD_CLASS
+            | super::world_entity_sync::WORLD_LABEL_CLASS | world_entity_save::POS_TEAM_CLASS
+        ) {
             DecodedEntity::World(world_entity_save::read_entity_with_id(
                 &mut chunk,
                 class,
-                record.id,
+                saved_id,
                 &mut logic.world,
                 &mut logic.weather,
                 &mut |kind, id| header.map_id(registry, kind, id),
             )?)
-        } else {
-            let fresh_id = entity_group::next_id();
-            let id = if let Some(id) = record.id {
+        } else if class == super::player_serialization::PLAYER_CLASS_ID {
+            let reference = if let Some(id) = saved_id {
+                let reference = logic.players.create_pending(id);
                 entity_group::check_next_id(id);
-                id
+                reference
             } else {
-                fresh_id
+                let id = logic.players.create();
+                logic.players.player(id).reference.clone()
             };
+            super::player_serialization::read_player_mapped(
+                logic.players.resolve_handle_mut(&reference),
+                &mut logic.world,
+                &mut logic.units,
+                &mut chunk,
+                &logic.state.rules.borrow(),
+                services.player_units,
+                Some((header, registry)),
+            )?;
+            DecodedEntity::Player(reference)
+        } else if matches!(class, 6 | 7 | 9 | 42) {
+            // These generated definitions have empty EntityComp IO, but their
+            // live state belongs to non-save groups / tile chunk serialization.
+            // A world-entity record cannot reconstruct the Java runtime owner.
+            return Err(unserialized_world_entity_class(class));
+        } else {
             let mut power_graphs = Vec::new();
             let mut frame = UnitFrameContext {
                 event_owners: crate::core::simulation_events::EventOwners::default(),
@@ -266,13 +276,18 @@ pub fn install_entities(
                 header,
                 lifecycle: &mut frame,
                 time: logic.time.time,
+                delta: logic.time.delta,
             }
-            .read_unit(&mut chunk, class, id);
+            .read_generated_unit(&mut chunk, class, entity_group::next_id(), saved_id);
             for graph in power_graphs {
                 logic.world.logistics.graphs.insert(graph.id(), graph);
             }
             let (unit, controller) = result?;
-            DecodedEntity::Unit(unit, controller)
+            // A Player may already reference this object after UnitComp.afterRead.
+            // Keep deferred duplicates addressable without adding them to Groups.unit.
+            let reference = unit.unit_ref();
+            logic.units.retain_removed_with_controller(unit, controller.map(Box::new));
+            DecodedEntity::Unit(reference)
         };
         if chunk.position() as usize != bytes.len() {
             return Err(invalid(format!(
@@ -281,20 +296,19 @@ pub fn install_entities(
                 bytes.len()
             )));
         }
-        let id = entity.id();
         // ShortChunkSaveVersion adds every object with its saved ID; only
         // SaveVersion defers duplicate IDs for reassignment.
-        if decoded.reassign_duplicate_ids && !used.insert(id) {
+        if decoded.mode == EntityReadMode::Current && !used.insert(saved_id.unwrap()) {
             reassign.push(entity);
         } else {
             install_entity(logic, entity, services)?;
         }
     }
     for mut entity in reassign {
-        entity.set_id(entity_group::next_id(), &mut logic.world);
+        entity.set_id(entity_group::next_id(), logic);
         install_entity(logic, entity, services)?;
     }
-    if decoded.after_read_all {
+    if decoded.mode != EntityReadMode::Legacy {
         let group = logic.units.unit_group.clone();
         group.begin_update();
         while let Some(reference) = group.next_update() {
@@ -312,7 +326,7 @@ pub fn install_entities(
         }
         let mut processors = std::mem::take(&mut logic.world.processors);
         let result = (|| {
-            if decoded.reassign_duplicate_ids {
+            if decoded.mode == EntityReadMode::Current {
                 processors.after_read_building_refs(
                     &mut logic.world,
                     &mut logic.units,
@@ -349,10 +363,14 @@ fn install_entity(
     services: &mut RuntimeServices<'_>,
 ) -> io::Result<()> {
     match entity {
+        DecodedEntity::Player(reference) => logic.players.add_pending(&reference),
         DecodedEntity::World(entity) => entity.install(&mut logic.world, &mut logic.weather),
-        DecodedEntity::Unit(unit, mut controller) => {
-            if let Some(state) = &mut controller {
-                state.set_unit(unit.id);
+        DecodedEntity::Unit(reference) => {
+            // BlockUnitComp.tile is transient. The generated add hook rejects
+            // the unattached unit, while UnitPayload.read only retains it.
+            let unit = logic.units.resolve_ref(&logic.world, &reference, None);
+            if unit.entity_kind == crate::type_::UnitEntityKind::Block {
+                return Err(invalid("Cannot add a BlockUnit without its controlling building"));
             }
             let mut frame = UnitFrameContext {
                 event_owners: crate::core::simulation_events::EventOwners::default(),
@@ -367,9 +385,8 @@ fn install_entity(
                 unit_physics: &mut logic.physics,
                 services,
             };
-            logic.units.add(
-                unit,
-                controller.map(Box::new),
+            logic.units.add_retained(
+                &reference,
                 &mut crate::entities::unit_creation::UnitCreateContext {
                     world: &mut logic.world,
                     frame: &mut frame,
@@ -380,63 +397,34 @@ fn install_entity(
     Ok(())
 }
 
-fn class_named(logic: &Logic, registry: &ContentRegistry, name: &str) -> Option<u8> {
-    if let Some(id) = registry.id(ContentType::Unit, name) {
-        return logic
-            .units
-            .unit_types
-            .get(&id)
-            .and_then(|unit| unit_class(unit).ok());
-    }
-    match name {
-        "UnitEntity" => Some(3),
-        "MechUnit" => Some(4),
-        "PayloadUnit" => Some(5),
-        "WaterMoveUnit" => Some(20),
-        "LegsUnit" => Some(24),
-        "BlockUnitUnit" => Some(2),
-        "BuildingTetherPayloadUnit" => Some(36),
-        "TimedKillUnit" => Some(39),
-        "TankUnit" => Some(43),
-        "ElevationMoveUnit" => Some(45),
-        "CrawlUnit" => Some(46),
-        "TargetDummyUnit" => Some(49),
-        "UnitEntityLegacyAlpha" => Some(0),
-        "UnitEntityLegacyBeta" => Some(30),
-        "UnitEntityLegacyGamma" => Some(31),
-        "UnitEntityLegacyMono" => Some(16),
-        "UnitEntityLegacyPoly" => Some(18),
-        "MechUnitLegacyNova" => Some(17),
-        "MechUnitLegacyPulsar" => Some(19),
-        "MechUnitLegacyQuasar" => Some(32),
-        "LegsUnitLegacySpiroct" => Some(21),
-        "LegsUnitLegacyArkyid" => Some(29),
-        "LegsUnitLegacyToxopid" => Some(33),
-        "PayloadUnitLegacyQuad" => Some(23),
-        "PayloadUnitLegacyOct" => Some(26),
-        "Fire" => Some(10),
-        "Puddle" => Some(13),
-        "WeatherState" => Some(14),
-        "LaunchPayload" => Some(15),
-        _ => None,
-    }
+fn unserialized_world_entity_class(class: u8) -> io::Error {
+    let reason = match class {
+        6 => "BuildingComp is serialize=false and building state is stored with its tile; standalone building records have no block/tile owner",
+        7 => "BulletComp is serialize=false and Bullet.add requires a BulletType that no world-entity record contains",
+        9 => "EffectStateComp is serialize=false; its effect definition and transient render state are not stored in world-entity records",
+        42 => "PowerGraphUpdaterComp is serialize=false and its transient graph pointer is initialized by PowerGraph, not by entity IO",
+        _ => unreachable!(),
+    };
+    invalid(format!("entity class {class} cannot be installed from the world-entity region: {reason}"))
 }
 
 enum DecodedEntity {
-    Unit(Unit, Option<crate::ai::types::ControllerState>),
+    Unit(UnitRef),
+    Player(EntityHandle),
     World(DecodedWorldEntity),
 }
 impl DecodedEntity {
-    fn id(&self) -> EntityId {
+    fn set_id(&mut self, id: EntityId, logic: &mut Logic) {
         match self {
-            Self::Unit(unit, _) => unit.id,
-            Self::World(entity) => entity.id(),
-        }
-    }
-    fn set_id(&mut self, id: EntityId, world: &mut crate::core::World) {
-        match self {
-            Self::Unit(unit, _) => unit.set_id(id),
-            Self::World(entity) => entity.set_id(id, world),
+            Self::Unit(reference) => {
+                logic.units.resolve_ref_mut(&mut logic.world, reference, None).set_id(id);
+                if let Some(mut controller) = logic.units.take_controller_ref(&mut logic.world, reference) {
+                    controller.set_unit(id);
+                    logic.units.put_controller_ref(&mut logic.world, reference, controller);
+                }
+            }
+            Self::Player(reference) => logic.players.resolve_handle_mut(reference).set_id(id),
+            Self::World(entity) => entity.set_id(id, &mut logic.world),
         }
     }
 }

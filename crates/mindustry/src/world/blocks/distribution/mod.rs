@@ -73,6 +73,41 @@ pub trait TransportWorldView<K: Copy + Eq = TilePosition> {
     fn facing_direction(&self, source: K, destination: K) -> i32;
 }
 
+/// Building.relativeToEdge uses the receiver's absolute direction to the
+/// facing tile of the other block, including links spanning several tiles.
+fn relative_to_edge<K: Copy + Eq>(
+    world: &impl TransportWorldView<K>,
+    position: K,
+    other: K,
+) -> i32 {
+    let receiver = world.building(position);
+    let source = world.building(other);
+    let size = world.block(&source.block).size;
+    let edge = |from: i32, to: i32| from + (to - from).clamp(-(size - 1) / 2, size / 2);
+    item_bridge::relative_coordinates(
+        world,
+        position,
+        edge(source.tile_x(), receiver.tile_x()),
+        edge(source.tile_y(), receiver.tile_y()),
+    )
+}
+
+/// Building.nearby(int) steps from the anchor, even for a multiblock.
+fn nearby_tile<'a>(
+    world: &'a crate::core::World,
+    building: &Building,
+    direction: i32,
+) -> Option<&'a crate::world::Tile> {
+    let (dx, dy) = match direction {
+        0 => (1, 0),
+        1 => (0, 1),
+        2 => (-1, 0),
+        3 => (0, -1),
+        _ => return None,
+    };
+    world.tile(building.tile_x() + dx, building.tile_y() + dy)
+}
+
 // Existing canonical item views are also spatial views. Forwarding preserves
 // their reference resolver rather than rebuilding identities from tile slots.
 impl<K: Copy + Eq, T: ItemWorldView<K> + ?Sized> TransportWorldView<K> for T {

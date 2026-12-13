@@ -1120,7 +1120,7 @@ fn scan_weapon_target(
         // Bullet allocations remain owned by CombatWorld's pool/retained
         // collector. The stored EntityHandle itself retains the exact body;
         // it is not a Unit/Building edge in this graph.
-        WeaponTargetRef::Bullet(_) | WeaponTargetRef::Position { .. } => {}
+        WeaponTargetRef::Bullet(_) | WeaponTargetRef::Position(_) => {}
     }
 }
 

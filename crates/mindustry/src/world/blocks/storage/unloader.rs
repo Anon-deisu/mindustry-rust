@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/world/blocks/storage/Unloader.java
 use crate::{
     ContentId,
+    arc::math::Mathf,
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess},
     game::Teams,
@@ -76,8 +77,19 @@ impl UnloaderBuild {
         detached_unit: Option<&Unit>,
         detached_building: Option<&Building>,
     ) {
-        self.possible_blocks.clear();
-        self.possible_blocks.extend(Self::proximity_candidates(
+        // ContainerStat.reset clears only the Building. Arc's pool returns
+        // the last freed slot first, including its previous lastUsed value.
+        thread_local! {
+            static FREE_STATS: std::cell::RefCell<Vec<(f32, bool, bool, i32)>> =
+                const { std::cell::RefCell::new(Vec::new()) };
+        }
+        FREE_STATS.with_borrow_mut(|pool| {
+            let remaining = 5000 - pool.len();
+            pool.extend(self.possible_blocks.drain(..).take(remaining).map(|entry| {
+                (entry.load_factor, entry.can_load, entry.can_unload, entry.last_used)
+            }));
+        });
+        self.possible_blocks = Self::proximity_candidates(
             config,
             world,
             access,
@@ -85,7 +97,18 @@ impl UnloaderBuild {
             receiver,
             detached_unit,
             detached_building,
-        ));
+        );
+        FREE_STATS.with_borrow_mut(|pool| {
+            for candidate in &mut self.possible_blocks {
+                let Some(fields) = pool.pop() else { break };
+                (
+                    candidate.load_factor,
+                    candidate.can_load,
+                    candidate.can_unload,
+                    candidate.last_used,
+                ) = fields;
+            }
+        });
     }
     pub fn proximity_candidates(
         config: &Unloader,
@@ -207,18 +230,19 @@ impl UnloaderBuild {
             .then_some(item)
         } else {
             let mut selected = None;
-            for index in 0..world.item_count {
-                let item = world.items.current_ref(((self.rotations as usize + index + 1) % world.item_count) as ContentId);
+            let all_items = world.items.active_refs();
+            for index in 0..all_items.len() {
+                let item = &all_items[(self.rotations as usize + index + 1) % all_items.len()];
                 if self.possible_item(
                     world,
                     access,
                     frame,
                     receiver,
-                    &item,
+                    item,
                     detached_unit.as_deref(),
                     detached_building.as_deref(),
                 ) {
-                    selected = Some(item);
+                    selected = Some(item.clone());
                     break;
                 }
             }
@@ -258,7 +282,7 @@ impl UnloaderBuild {
                 detached_building,
             )?;
         } else {
-            self.unload_timer = self.unload_timer.min(config.speed);
+            self.unload_timer = Mathf::min(self.unload_timer, config.speed);
         }
         Ok(())
     }
@@ -357,7 +381,7 @@ impl UnloaderBuild {
             }
         }
         if !any {
-            self.unload_timer = self.unload_timer.min(config.speed);
+            self.unload_timer = Mathf::min(self.unload_timer, config.speed);
         }
         Ok(())
     }

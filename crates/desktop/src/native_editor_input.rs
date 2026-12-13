@@ -6,7 +6,7 @@ use super::Application;
 impl Application {
     /// Run the editor's parent update, its immediate commands, then MapView.act.
     /// The existing service split borrows the one native input state throughout.
-    pub(super) fn update_editor_input(&mut self) -> Result<(), Box<dyn Error>> {
+    pub(super) fn update_editor_input(&mut self, delta_seconds: f32) -> Result<(), Box<dyn Error>> {
         if !self.ui.editor.shown {
             return Ok(());
         }
@@ -53,6 +53,13 @@ impl Application {
             scroll_focused,
             self.ui.menu.console_shown,
         );
+        self.ui.editor.act_palette(delta_seconds, &self.logic.world);
+        if self.ui.editor.info.shown {
+            self.ui.editor.info.update(delta_seconds);
+        }
+        if self.ui.editor.objectives.shown {
+            self.ui.editor.objectives.update(delta_seconds);
+        }
         Ok(())
     }
 
@@ -93,7 +100,7 @@ impl Application {
                 ui.custom.play.custom_rules.has_field_focus()
             };
         }
-        if editor.color_picker.shown || editor.generate.shown || editor.menu_shown { return false; }
+        if editor.generate.shown || editor.menu_shown { return false; }
         editor.has_field_focus()
     }
 }

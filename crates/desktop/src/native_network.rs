@@ -17,22 +17,23 @@ use crate::{
 };
 use mindustry::{
     EntityId, TeamId,
-    arc::graphics::Color,
+    arc::{events::EventListener, graphics::Color},
     content::{ContentRegistry, Planets, SectorPresets, TechTree},
     core::{
         Logic, Version,
         net_client::{NetClient, get_uuid},
         net_server::{AdminRequestResult, NetServer},
         runtime_context::{RuntimePlayerUnitResolver, RuntimeServices, UnitFrameContext},
-        simulation_events::{ActiveGameService, SimulationEventBus},
+        simulation_events::{ActiveGameService, SimulationEventBus, SimulationEvents},
     },
     game::{
-        Saves, Universe,
+        GameState, Saves, Universe,
         event_type::{
             MenuBuilderOptionChooseEvent, MenuOptionChooseEvent,
-            PlayerChatEvent, TextInputEvent,
+            PlayerChatEvent, ResetEvent, TextInputEvent, Trigger, WorldLoadEvent,
         },
     },
+    graphics::draw::align,
     io::{
         data::Reads,
         network_io::{self, NetworkReadContext, NetworkReadHooks, NetworkWriteContext},
@@ -136,6 +137,57 @@ impl NetworkLoading {
     }
 }
 
+// Source: core/src/mindustry/maps/MapPreviewLoader.java (setupLoaders, checkPreviews)
+#[derive(Clone, Copy)]
+struct WorldRuleLocks {
+    fog: bool,
+    schematics_disabled: bool,
+    static_fog: bool,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct MapPreviewLocks(Rc<Cell<Option<WorldRuleLocks>>>);
+
+impl MapPreviewLocks {
+    pub(super) fn register(&self, events: &SimulationEventBus) {
+        let loaded = self.clone();
+        events.on(&EventListener::<SimulationEvents, WorldLoadEvent>::new(move |_, context, _| {
+            loaded.0.set(context.net.client().then(|| {
+                let rules = context.state.rules.borrow();
+                WorldRuleLocks {
+                    fog: rules.fog,
+                    schematics_disabled: !rules.schematics_allowed,
+                    static_fog: rules.static_fog,
+                }
+            }));
+            Ok(())
+        }));
+        let reset = self.clone();
+        events.on(&EventListener::<SimulationEvents, ResetEvent>::new(move |_, _, _| {
+            reset.0.set(None);
+            Ok(())
+        }));
+        let update = self.clone();
+        events.run(Trigger::Update, move |_, context| {
+            update.check(context.net, context.state);
+            Ok(())
+        });
+    }
+
+    pub(super) fn check(&self, net: &Net, state: &GameState) {
+        // WorldLoadEvent precedes entity decoding. NetClient marks the world
+        // loaded only after read_world succeeds. SetRules can replace RulesRef.
+        if let Some(locks) = self.0.get()
+            && net.client() && net.client_loaded()
+        {
+            let mut rules = state.rules.borrow_mut();
+            rules.fog |= locks.fog;
+            rules.schematics_allowed &= !locks.schematics_disabled;
+            rules.static_fog |= locks.static_fog;
+        }
+    }
+}
+
 pub struct NativeNetworkState {
     loading: NetworkLoading,
     connect_task: Option<(Instant, ConnectAttempt)>,
@@ -217,7 +269,7 @@ struct DesktopReadHooks<'audio, 'a> {
     client: &'a mut NetClient,
     server: &'a mut NetServer,
     planets: &'a mut Planets,
-    presets: &'a SectorPresets,
+    presets: &'a mut SectorPresets,
     universe: &'a mut Universe,
     schematics: &'a mut mindustry::game::SchematicsLibrary,
     schematic_errors: &'a mut mindustry::ui::notifications::ErrorMessage,
@@ -232,6 +284,16 @@ struct DesktopReadHooks<'audio, 'a> {
     frame_size: [u32; 2],
 }
 impl NetworkReadHooks for DesktopReadHooks<'_, '_> {
+    fn with_patch_content(
+        &mut self,
+        action: &mut dyn for<'owners> FnMut(
+            &'owners mut Planets,
+            &'owners mut SectorPresets,
+        ) -> io::Result<()>,
+    ) -> io::Result<()> {
+        action(self.planets, self.presets)
+    }
+
     fn block_post_init(&self, block: &mut mindustry::world::Block, items: &mindustry::type_::ItemStore) {
         block.post_init(items, &self.planets.all, mindustry::content::Planets::SUN);
     }
@@ -306,6 +368,7 @@ impl NetworkReadHooks for DesktopReadHooks<'_, '_> {
         _resources: mindustry::io::save_runtime::MapRuntimeResources<'_>,
         _player_units: &mut dyn PlayerUnitResolver,
     ) -> io::Result<()> {
+        self.fog_renderer.world_loaded();
         let mut camera = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
         let result = crate::campaign_context::world_loaded(
             logic,
@@ -630,6 +693,49 @@ impl DesktopClientContext<'_> {
                 &listeners, world, units, combat, frame, &reference, menu_id, result,
             )
         })
+    }
+
+    fn submit_menu_builder_choice(
+        &mut self,
+        client: &mut NetClient,
+        logic: &mut Logic,
+        net: &mut Net,
+        id: i32,
+        result: &MenuResult,
+    ) -> io::Result<()> {
+        if net.invokes_locally(RpcId::MenuBuilderChoose) {
+            self.menu_builder_choice(client, logic, net, Some(*self.local_player), id, result)?;
+        }
+        if net.transmits(RpcId::MenuBuilderChoose) {
+            let player = net.server().then_some(*self.local_player);
+            net.send_rpc(&RpcPacket::new(RpcId::MenuBuilderChoose, |out| {
+                if let Some(player) = player {
+                    out.write_i32(player)?;
+                }
+                out.write_i32(id)?;
+                result.write(out)
+            })?)?;
+        }
+        Ok(())
+    }
+
+    fn dispatch_menu_commands(
+        &mut self,
+        client: &mut NetClient,
+        logic: &mut Logic,
+        net: &mut Net,
+        commands: Vec<MenuCommand>,
+    ) -> io::Result<()> {
+        for command in commands {
+            match command {
+                // Menus.dialog.hidden calls Call.menuBuilderChoose before the next queued RPC.
+                MenuCommand::MenuBuilderChoose { menu_id, result } => {
+                    self.submit_menu_builder_choice(client, logic, net, menu_id, &result)?;
+                }
+                command => self.pending_actions.push(ClientUiAction::Menu(command)),
+            }
+        }
+        Ok(())
     }
 
     fn load_world(
@@ -1052,6 +1158,8 @@ impl super::Application {
         if let Err(error) = self.pump_network_textures() {
             self.ui.show_error_message(error.to_string());
         }
+        // RPCs arrive after drawing, before the next frame's desktop input.
+        self.preview_locks.check(&self.net, &self.logic.state);
         self.logic.network_client = self.net.client();
         self.ui.join.network_active = self.net.active();
         self.ui.paused_dialog.network_active = self.net.active();
@@ -1333,7 +1441,7 @@ impl super::Application {
                         &Version::current(),
                         &uuid,
                         &mods,
-                        false,
+                        self.ui.menu.platform.mobile,
                         &self.ui.system_locale,
                         |client, net, logic, settings| {
                             let size = self.native.as_ref().unwrap().surface.inner_size();
@@ -1360,7 +1468,7 @@ impl super::Application {
                                 script_tech_tree: &script_tech_tree,
                                 script_mouse_world,
             events: self.simulation_events.clone(),
-                                net,
+                                net: &mut *net,
                                 net_server: &mut self.net_server,
                                 net_client: Some(client),
                                 planets: &mut self.planets.all,
@@ -1387,7 +1495,13 @@ impl super::Application {
                                 effect_viewport: Some(viewport),
                             };
                             logic.clear_groups(&mut services)
-                            })
+                            })?;
+                            self.ui.chat.clear_messages();
+                            if net.client() {
+                                self.ui.loading.hide();
+                                self.network_state.loading.show(&self.ui.loading, "@connecting.establish");
+                            }
+                            Ok(())
                         },
                     )?;
                     if !self.net.client() {
@@ -1396,9 +1510,6 @@ impl super::Application {
                         continue;
                     }
                     self.ui.join.connected();
-                    self.ui.chat.clear_messages();
-                    self.ui.loading.hide();
-                    self.network_state.loading.show(&self.ui.loading, "@connecting.establish");
                 }
                 NetEvent::ConnectPacket { connection, packet } => {
                     let mods = self.mods.mod_strings();
@@ -1526,6 +1637,7 @@ impl super::Application {
             &mut self.logic,
             self.local_player_id,
             self.input_controller.handler(),
+            &plans,
             self.ui.chat.shown,
             self.camera.view(size.width, size.height),
         )?;
@@ -1636,15 +1748,6 @@ impl super::Application {
                         },
                     )
                 })?;
-                // A queued high-level call may have kicked or redirected the
-                // client during setClientLoaded's synchronous packet delivery.
-                if !self.net.client() {
-                    return Ok(());
-                }
-                self.fog_renderer.world_loaded();
-                let player = self.logic.players.player(self.local_player_id);
-                self.camera.x = player.x;
-                self.camera.y = player.y;
             }
             PACKET_ID_ASSET_REQUIREMENT_STREAM => self.net_client.receive_asset_requirements(
                 &mut self.net,
@@ -1979,7 +2082,7 @@ impl super::Application {
                     .filter(|player| player.added)
                     .map(|player| player.id);
                 self.with_simulation(|logic, services| {
-                    admin_request(logic, services, actor, target, action, &params)
+                    NetServer::admin_request(logic, services, actor, target, action, &params)
                 })?;
                 Ok(())
             }
@@ -2037,7 +2140,7 @@ impl super::Application {
         let actor = self.local_player_id;
         if let AdminRequestResult::Trace { player, info } =
             self.with_simulation(|logic, services| {
-                admin_request(logic, services, actor, Some(target), action, &params)
+                NetServer::admin_request(logic, services, actor, Some(target), action, &params)
             })?
         {
             self.ui
@@ -2261,30 +2364,9 @@ impl super::Application {
         id: i32,
         result: &MenuResult,
     ) -> io::Result<()> {
-        if self.net.invokes_locally(RpcId::MenuBuilderChoose) {
-            self.with_network_client(|client, logic, net, context| {
-                context.menu_builder_choice(
-                    client,
-                    logic,
-                    net,
-                    Some(*context.local_player),
-                    id,
-                    result,
-                )
-            })?;
-        }
-        if self.net.transmits(RpcId::MenuBuilderChoose) {
-            let player = self.net.server().then_some(self.local_player_id);
-            self.net
-                .send_rpc(&RpcPacket::new(RpcId::MenuBuilderChoose, |out| {
-                    if let Some(player) = player {
-                        out.write_i32(player)?;
-                    }
-                    out.write_i32(id)?;
-                    result.write(out)
-                })?)?;
-        }
-        Ok(())
+        self.with_network_client(|client, logic, net, context| {
+            context.submit_menu_builder_choice(client, logic, net, id, result)
+        })
     }
 }
 
@@ -2292,102 +2374,6 @@ enum WorldRequest {
     Initial,
     Assets(Vec<i16>),
     Requested,
-}
-
-fn admin_request(
-    logic: &mut Logic,
-    services: &mut RuntimeServices<'_>,
-    actor: EntityId,
-    target: Option<EntityId>,
-    action: AdminAction,
-    params: &Object,
-) -> io::Result<AdminRequestResult> {
-    let RuntimeServices {
-        script_events,
-        script_tech_tree,
-        script_mouse_world,
-        sound,
-        logic_text,
-        marker_textures,
-        marker_graphics,
-        announcements,
-        placement,
-        announcement_text,
-        events,
-        net,
-        net_server,
-        net_client,
-        planets,
-        presets,
-        universe,
-        schematics,
-        schematic_errors,
-        registry,
-        settings,
-        service,
-        achievement,
-        regions,
-        blocks,
-        fog_renderer,
-        minimap,
-        player_units,
-        local_player_id,
-        command_selection,
-        cutscene,
-        headless,
-        effect_viewport,
-    } = services;
-    net_server.admin_request(
-        net,
-        logic,
-        actor,
-        target,
-        action,
-        params,
-        |server, net, logic| {
-            let mut services = RuntimeServices {
-                script_events: script_events.clone(),
-                script_tech_tree: *script_tech_tree,
-                script_mouse_world: *script_mouse_world,
-                sound: sound.as_mut().map(|sound| &mut **sound as &mut dyn mindustry::audio::playback::SoundPlayback),
-                logic_text: *logic_text,
-                marker_textures: *marker_textures,
-                marker_graphics: match &mut *marker_graphics {
-                    Some(graphics) => Some(&mut **graphics), None => None,
-                },
-            announcements: announcements.clone(),
-                placement: placement.clone(),
-                announcement_text: *announcement_text,
-                events: events.clone(),
-                net,
-                net_server: server,
-                net_client: net_client.as_deref_mut(),
-                planets: &mut **planets,
-                presets: *presets,
-                universe: &mut **universe,
-                schematics: schematics.as_deref_mut(),
-                schematic_errors: schematic_errors.as_deref_mut(),
-                registry: *registry,
-                settings: &mut **settings,
-                service: service.as_deref_mut(),
-                achievement: mindustry::service::AchievementContext {
-                    console_shown: achievement.console_shown,
-                    username: achievement.username,
-                },
-                regions: *regions,
-                blocks: blocks.as_deref_mut(),
-                fog_renderer: fog_renderer.as_deref_mut(),
-                minimap: minimap.as_mut().map(|minimap| &mut **minimap as &mut dyn mindustry::graphics::minimap_renderer::MinimapMutation),
-                player_units: &mut **player_units,
-                local_player_id: *local_player_id,
-                command_selection: command_selection.clone(),
-                cutscene: cutscene.clone(),
-                headless: *headless,
-                effect_viewport: *effect_viewport,
-            };
-            logic.skip_wave(&mut services)
-        },
-    )
 }
 
 fn present_chat(
@@ -2499,14 +2485,8 @@ fn receive_client_rpc(
     packet: RpcPacket,
     context: &mut DesktopClientContext<'_>,
 ) -> io::Result<()> {
-    context.pending_actions.extend(
-        context
-            .ui
-            .menus
-            .update(net.active(), net.client(), logic.state.is_game())
-            .into_iter()
-            .map(ClientUiAction::Menu),
-    );
+    let commands = context.ui.menus.update(net.active(), net.client(), logic.state.is_game());
+    context.dispatch_menu_commands(client, logic, net, commands)?;
     match packet.id {
         RpcId::Effect | RpcId::Effect2 | RpcId::EffectReliable => {
             context.with_services(client, logic, net, |logic, services| {
@@ -2774,14 +2754,8 @@ fn receive_client_rpc(
                     ui: NodeBuilder::read(input)?,
                 })
             })?;
-            context.pending_actions.extend(
-                context
-                    .ui
-                    .menus
-                    .menu_builder(builder)
-                    .into_iter()
-                    .map(ClientUiAction::Menu),
-            );
+            let commands = context.ui.menus.menu_builder(builder);
+            context.dispatch_menu_commands(client, logic, net, commands)?;
         }
         RpcId::MenuBuilderUpdate => {
             let (id, table, builder) = packet.read(|input| {
@@ -2801,14 +2775,8 @@ fn receive_client_rpc(
         }
         RpcId::HideMenuBuilder => {
             let id = packet.read(|input| input.read_i32())?;
-            context.pending_actions.extend(
-                context
-                    .ui
-                    .menus
-                    .hide_menu_builder(id)
-                    .into_iter()
-                    .map(ClientUiAction::Menu),
-            );
+            let commands = context.ui.menus.hide_menu_builder(id);
+            context.dispatch_menu_commands(client, logic, net, commands)?;
         }
         RpcId::TextInput | RpcId::TextInput2 => {
             let (id, title, message, length, default, numeric, allow_empty) =
@@ -2906,11 +2874,9 @@ fn receive_client_rpc(
         }
         RpcId::StateSnapshot => {
             let item_count = logic.world.items.len();
-            if let Err(error) = context.with_services(client, logic, net, |logic, services| {
+            context.with_services(client, logic, net, |logic, services| {
                 mindustry::core::net_client::state_snapshot(logic, &packet, services, item_count)
-            }) {
-                eprintln!("[NetClient] Error reading state snapshot: {error}");
-            }
+            })?;
         }
         RpcId::BlockSnapshot => {
             let header = mindustry::io::save_runtime::content_header(&*context.registry);
@@ -2936,6 +2902,7 @@ fn receive_client_rpc(
                     lifecycle: &mut frame,
                     header: &header,
                     time,
+                    delta: logic.time.delta,
                     read_buildings: None,
                 };
                 // blockSnapshot has no NetClient-owned state. The real client
@@ -3259,8 +3226,12 @@ fn receive_client_rpc(
         }
         RpcId::PingLocation => {
             let (actor, x, y, text) = packet.read(|input| {
+                let actor = match logic.world.sync_entities.get_by_id(input.read_i32()?) {
+                    Some(mindustry::entities::sync_group::SyncEntity::Player(player)) => Some(player.id()),
+                    _ => None,
+                };
                 Ok((
-                    input.read_i32()?,
+                    actor,
                     input.read_f32()?,
                     input.read_f32()?,
                     type_io::read_string(input)?,
@@ -3268,7 +3239,7 @@ fn receive_client_rpc(
             })?;
             mindustry::core::net_client::ping_location(
                 logic,
-                (actor != -1).then_some(actor),
+                actor,
                 Some(*context.local_player),
                 x,
                 y,
@@ -3304,7 +3275,7 @@ fn receive_client_rpc(
         }
         RpcId::InfoMessage => {
             if let Some(message) = packet.read(|input| type_io::read_string(input))? {
-                context.ui.show_info(message);
+                context.ui.error_message.show_text("", message, align::CENTER);
             }
         }
         RpcId::Label
@@ -3367,7 +3338,7 @@ fn receive_client_rpc(
             context.ui.loading.hide();
             context.ui.join.connection_cancelled();
             // Arc Label.setTextInternal treats a null string as empty.
-            context.ui.full_text.show("@disconnect", reason.unwrap_or_default());
+            context.ui.error_message.show_text("@disconnect", reason.unwrap_or_default(), align::LEFT);
         }
         RpcId::Kick2 => {
             let reason = packet.read(|input| {
@@ -3392,9 +3363,9 @@ fn receive_client_rpc(
             if !reason.quiet() {
                 let title = format!("@{}", reason.text_key());
                 if let Some(text) = context.ui.bundle.get(&reason.extra_text_key()) {
-                    context.ui.full_text.show(title, text);
+                    context.ui.error_message.show_text(title, text, align::CENTER);
                 } else {
-                    context.ui.full_text.show("@disconnect", title);
+                    context.ui.error_message.show_text("@disconnect", title, align::CENTER);
                 }
             }
         }
@@ -3403,8 +3374,7 @@ fn receive_client_rpc(
             context.with_services(client, logic, net, |logic, services| {
                 logic.clear_groups(services)
             })?;
-            context.reset_world(client, logic, net)?;
-            client.world_data_begin(net);
+            client.world_data_begin(net, |client, net| context.reset_world(client, logic, net))?;
             context.loading.show(&context.ui.loading, "@connecting.establish");
         }
         _ => return Err(unhandled_rpc(&packet)),

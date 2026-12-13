@@ -156,6 +156,8 @@ enum Panel {
     Campaign,
     PowerNode,
     ItemBridge,
+    MassDriver,
+    PayloadMassDriver,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
@@ -336,6 +338,66 @@ impl BlockConfigFragment {
             return true;
         }
         let logistics = world.logistics.definitions.get(&building.block.object_id()).map(|handle| handle.borrow());
+        if let Some(crate::world::blocks::distribution::runtime::LogisticsBlock::MassDriver(definition)) =
+            logistics.as_deref()
+        {
+            let state = crate::world::blocks::distribution::MassDriver::state(world, building.tile).unwrap();
+            match state.configure_tapped(definition, building, other) {
+                crate::world::blocks::distribution::mass_driver::DriverConfigureTap::Configure {
+                    link, deselect,
+                } => {
+                    self.actions.push(BuildingConfigCommand::ConfigureRef {
+                        building: building.reference.clone(),
+                        value: BuildingConfigValue::Integer(link),
+                    });
+                    if deselect {
+                        self.hide_config();
+                    }
+                    return false;
+                }
+                crate::world::blocks::distribution::mass_driver::DriverConfigureTap::Continue => {
+                    return true;
+                }
+            }
+        }
+        if matches!(
+            world.payloads.definitions.get(&building.block.object_id())
+                .map(|definition| definition.borrow()).as_deref(),
+            Some(PayloadDefinition::Extra(
+                crate::world::blocks::payloads::extra_runtime::PayloadExtraDefinition::MassDriver(_)
+            ))
+        ) {
+            let definition = world.payloads.definitions[&building.block.object_id()].clone();
+            let definition = definition.borrow();
+            let PayloadDefinition::Extra(definition) = &*definition else { unreachable!() };
+            let PayloadState::Extra(state) =
+                crate::ui::dialogs::building_view::payload_state(world, context.units, &building.reference)
+            else { unreachable!() };
+            let other_is_driver = matches!(
+                world.payloads.definitions.get(&other.block.object_id())
+                    .map(|definition| definition.borrow()).as_deref(),
+                Some(PayloadDefinition::Extra(
+                    crate::world::blocks::payloads::extra_runtime::PayloadExtraDefinition::MassDriver(_)
+                ))
+            );
+            match definition.configure_tapped(state, building, other, other_is_driver).unwrap() {
+                crate::world::blocks::distribution::mass_driver::DriverConfigureTap::Configure {
+                    link, deselect,
+                } => {
+                    self.actions.push(BuildingConfigCommand::ConfigureRef {
+                        building: building.reference.clone(),
+                        value: BuildingConfigValue::Integer(link),
+                    });
+                    if deselect {
+                        self.hide_config();
+                    }
+                    return false;
+                }
+                crate::world::blocks::distribution::mass_driver::DriverConfigureTap::Continue => {
+                    return true;
+                }
+            }
+        }
         if let Some(node) = logistics.as_deref().and_then(
             crate::world::blocks::distribution::runtime::LogisticsBlock::power_node,
         ) {
@@ -508,6 +570,14 @@ impl BlockConfigFragment {
         let mut command_buttons = None;
         let panel = match block.subclass.as_deref() {
             _ if crate::world::blocks::construction_lifecycle::bridge_definition(world, &build.block).is_some() => Panel::ItemBridge,
+            _ if matches!(logistics.as_deref(), Some(crate::world::blocks::distribution::runtime::LogisticsBlock::MassDriver(_))) => Panel::MassDriver,
+            _ if matches!(
+                world.payloads.definitions.get(&build.block.object_id())
+                    .map(|definition| definition.borrow()).as_deref(),
+                Some(PayloadDefinition::Extra(
+                    crate::world::blocks::payloads::extra_runtime::PayloadExtraDefinition::MassDriver(_)
+                ))
+            ) => Panel::PayloadMassDriver,
             _ if world.logistics.definitions.get(&build.block.object_id()).is_some_and(|handle| handle.borrow().power_node().is_some()) => Panel::PowerNode,
             _ if matches!(logistics.as_deref(), Some(crate::world::blocks::distribution::runtime::LogisticsBlock::LandingPad(_)))
                 && LandingPadBuild::accessible(build, context.game) => Panel::Items,
@@ -925,7 +995,7 @@ impl BlockConfigFragment {
         });
         let (width, height) = match self.panel.unwrap() {
             // Both classes keep the empty Building.buildConfiguration table.
-            Panel::PowerNode | Panel::ItemBridge => (0.0, 0.0),
+            Panel::PowerNode | Panel::ItemBridge | Panel::MassDriver | Panel::PayloadMassDriver => (0.0, 0.0),
             Panel::Dummy => (360.0 * scale, 188.0 * scale),
             Panel::Core => (96.0 * scale, 64.0 * scale),
             Panel::Reconstructor => (commands.len().min(5) as f32 * cell * scale, command_height),

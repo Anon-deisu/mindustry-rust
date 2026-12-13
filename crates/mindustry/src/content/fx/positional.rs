@@ -172,7 +172,7 @@ fn chain(e: &EffectContainer, d: &mut DrawList, to: Vec2, stroke: f32) {
 // endLine(false, false), polyline, preparePointyJoin and prepareFlatEndpoint.
 // Emit the joined strip here: the world renderer's Polyline draws independent
 // segments and cannot represent the original miter/bevel geometry.
-fn chain_polyline(d: &mut DrawList, points: &[Vec2]) {
+pub(super) fn chain_polyline(d: &mut DrawList, points: &[Vec2]) {
     if points.len() < 2 {
         return;
     }

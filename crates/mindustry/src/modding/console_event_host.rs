@@ -19,6 +19,7 @@ use crate::{
 };
 use std::{
     cell::{Cell, OnceCell, Ref, RefCell, RefMut},
+    collections::VecDeque,
     rc::Rc,
 };
 
@@ -98,6 +99,8 @@ struct RegistryData {
     engine: OnceCell<ScriptEngine>,
     menus: OnceCell<crate::ui::menus::Menus>,
     time: Cell<crate::arc::util::Time>,
+    client_loaded: Cell<bool>,
+    ready_post: Rc<RefCell<VecDeque<CallbackLease>>>,
     subscriptions: RefCell<Vec<Registered>>,
 }
 /// Application-owned registry, shared by every real RuntimeServices reborrow.
@@ -105,6 +108,38 @@ struct RegistryData {
 #[derive(Clone, Default)]
 pub struct ScriptEventRegistry(Rc<RegistryData>);
 impl ScriptEventRegistry {
+    pub fn finish_client_load(&self) {
+        self.0.client_loaded.set(true);
+    }
+    pub(super) fn client_loaded(&self) -> bool {
+        self.0.client_loaded.get()
+    }
+    /// A Runnable takes its position in the application's own task queue.
+    /// The backend then lends the live services for that single callback.
+    pub(super) fn post(&self, world: &crate::core::World, callback: u64) {
+        let ready = Rc::clone(&self.0.ready_post);
+        let lease = Cell::new(Some(self.callback_lease(callback)));
+        world.app_tasks.post(crate::entities::application_tasks::ApplicationTask::Runnable(
+            Rc::new(move || ready.borrow_mut().push_back(lease.take().unwrap())),
+        ));
+    }
+
+    pub fn dispatch_post(
+        logic: &mut crate::core::Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+    ) -> std::io::Result<()> {
+        loop {
+            let lease = services.script_events.0.ready_post.borrow_mut().pop_front();
+            let Some(lease) = lease else { break };
+            let mouse_world = services.script_mouse_world;
+            let mut runtime = super::console_host::ConsoleRuntime { logic, services, mouse_world };
+            let result = lease.dispatch(HostValue::Undefined, &mut runtime);
+            lease.engine.release_callback(lease.callback).map_err(std::io::Error::other)?;
+            result.map_err(std::io::Error::other)?;
+        }
+        Ok(())
+    }
+
     /// Event frames borrow disjoint parts of Logic. Only Logic advances Time.
     pub(crate) fn publish_time(&self, time: crate::arc::util::Time) {
         self.0.time.set(time);
@@ -402,6 +437,38 @@ pub struct EventRuntime<'scope, 'world> {
     pub context: &'scope mut SimulationEventContext<'world>,
     pub bus: &'scope SimulationEventBus,
 }
+
+/// Fire a class event through the same bus and live runtime used by scripts.
+/// Startup lifecycle events use this path so callback failures retain their
+/// normal synchronous propagation instead of being recorded as diagnostics.
+pub fn fire_simulation_event<E: 'static>(
+    logic: &mut crate::core::Logic,
+    services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+    event: &mut E,
+) -> std::io::Result<()> {
+    let mut frame = crate::core::runtime_context::UnitFrameContext {
+        event_owners: crate::core::simulation_events::EventOwners::default(),
+        weather: &mut logic.weather,
+        state: &mut logic.state,
+        paths: &mut logic.pathfinder,
+        fog: &mut logic.fog,
+        players: &mut logic.players,
+        effects: &mut logic.effects,
+        spawner: &mut logic.spawner,
+        unit_physics: &mut logic.physics,
+        services,
+        detached_turrets: Vec::new(),
+    };
+    frame.fire_event(
+        &mut logic.world,
+        &mut logic.units,
+        &mut logic.combat,
+        event,
+        None,
+        None,
+    )
+}
+
 impl EventRuntime<'_, '_> {
     fn with_canonical<T>(&mut self, run: impl FnOnce(&mut CanonicalRuntime<'_>) -> T) -> T {
         let context = &mut *self.context;
@@ -447,6 +514,12 @@ impl EventRuntime<'_, '_> {
                 universe: &*context.actions.universe,
                 settings: context.settings,
                 net: context.net,
+                net_client: context.actions.net_client.as_deref_mut(),
+                net_server: context.actions.net_server,
+                announcements: context.actions.announcements.clone(),
+                announcement_text: context.actions.announcement_text,
+                mobile: context.actions.logic_text.mobile,
+                script_events: context.scripts.events.clone(),
                 bundle: context.scripts.bundle,
                 headless: context.scripts.headless,
                 local_player_id: context.local_player_id,

@@ -91,25 +91,61 @@ impl LogisticsRuntime {
 }
 
 /// ConsumePower.requestedPower calls the receiver's virtual shouldConsume().
-/// A full crafter or a drill without ore can still have shouldConsumePower set.
+/// Production blocks may still have shouldConsumePower set when work stops.
 pub(crate) fn crafter_requested_power(world: &World, building: &Building) -> Option<f32> {
-    use crate::world::blocks::production::{
-        CrafterModifiers, GenericCrafterBuild, ProductionBlock, ProductionRuntime,
-    };
+    use crate::world::blocks::production::ProductionRuntime;
 
-    let definition = world.production.blocks.get(&building.block.object_id())?.borrow();
+    let should_consume = ProductionRuntime::should_consume(
+        world, building, &world.logistics.power_environment.attributes,
+    )?;
     let block = world.resolve_block(&building.block);
-    let should_consume = match &*definition {
-        ProductionBlock::Crafter(crafter) => GenericCrafterBuild::should_consume_base(
-            building, crafter, block, CrafterModifiers::default(),
-        ),
-        ProductionBlock::Drill(_) | ProductionBlock::BeamDrill(_) => {
-            ProductionRuntime::drill_should_consume(world, building, block)
-        }
-        _ => return None,
-    };
-    drop(definition);
     Some(block.cons_power.as_ref().unwrap().requested_power(building, should_consume))
+}
+
+/// ConsumePower asks the same building state that supplies shouldConsume()
+/// during updateConsumption, including when a graph splits between ticks.
+pub(crate) fn defense_requested_power(world: &World, building: &Building) -> Option<f32> {
+    use crate::world::blocks::defense::runtime::{DefenseBlock, DefenseState};
+
+    let key = building.block.object_id();
+    let defense = &world.defense;
+    let turrets = &defense.turrets;
+    let owned = world.building_owned_state(&building.reference)
+        .and_then(|body| body.defense.as_deref());
+    let should_consume = if let Some(config) = turrets.blocks.get(&key) {
+        let state = match owned {
+            Some(body) => body.turret.as_ref().unwrap(),
+            None => &turrets.states[&building.id],
+        };
+        state.should_consume(&config.borrow(), building)
+    } else if turrets.point_blocks.contains_key(&key) {
+        let state = match owned {
+            Some(body) => body.point.as_ref().unwrap(),
+            None => &turrets.point_states[&building.id],
+        };
+        state.should_consume(building)
+    } else if turrets.tractor_blocks.contains_key(&key) {
+        let state = match owned {
+            Some(body) => body.tractor.as_ref().unwrap(),
+            None => &turrets.tractor_states[&building.id],
+        };
+        state.should_consume(building)
+    } else {
+        let config = defense.blocks.get(&key)?.borrow();
+        let state = match owned {
+            Some(body) => body.defense.as_ref(),
+            None => defense.states.get(&building.id),
+        };
+        match (&*config, state) {
+            (DefenseBlock::Regen(_), Some(DefenseState::Regen(state))) => state.should_consume(),
+            (DefenseBlock::Shockwave(config), Some(DefenseState::Shockwave(state))) => {
+                state.should_consume(config)
+            }
+            _ => return None,
+        }
+    };
+    let power = world.resolve_block(&building.block).cons_power.as_ref().unwrap();
+    Some(power.requested_power(building, should_consume))
 }
 
 /// Original-reference graph access for synchronous building lifecycle callbacks.
@@ -147,6 +183,9 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
     fn requested_power(&self, reference: &BuildingRef) -> f32 {
         let building = self.building(reference);
         if let Some(requested) = crafter_requested_power(self.world, building) {
+            return requested;
+        }
+        if let Some(requested) = defense_requested_power(self.world, building) {
             return requested;
         }
         if self.world.defense.blocks.get(&building.block.object_id()).is_some_and(|definition|
@@ -437,39 +476,39 @@ impl World {
         }
     }
     pub fn configure_power_link(&mut self, position: TilePosition, target: TilePosition) -> bool {
-        let contains = self
-            .build_at(position)
-            .unwrap()
-            .power
-            .as_ref()
-            .unwrap()
-            .links
-            .contains(&target);
+        let delta = self.simulation_delta;
+        self.configure_power_link_with_delta(position, target, delta)
+    }
+    fn configure_power_link_with_delta(
+        &mut self,
+        position: TilePosition,
+        target: TilePosition,
+        delta: f32,
+    ) -> bool {
+        let building = self.build_at(position).unwrap();
+        let position = building.pos();
+        let links = &building.power.as_ref().unwrap().links;
         let valid = self.build_at(target).is_some_and(|b| b.power.is_some());
-        if contains {
+        if let Some(index) = links.iter().position(|&link| link == target) {
             self.build_at_mut(position)
                 .unwrap()
                 .power
                 .as_mut()
                 .unwrap()
                 .links
-                .retain(|&link| link != target);
+                .remove(index);
             if valid {
-                self.build_at_mut(target)
-                    .unwrap()
-                    .power
-                    .as_mut()
-                    .unwrap()
-                    .links
-                    .retain(|&link| link != position);
+                let links = &mut self.build_at_mut(target).unwrap().power.as_mut().unwrap().links;
+                if let Some(index) = links.iter().position(|&link| link == position) {
+                    links.remove(index);
+                }
             }
-            self.reflow_power_branches(&[position, target]);
+            self.reflow_power_branches(&[position, target], delta);
             true
         } else if valid && {
             let config = PowerNode::definition(self, position).unwrap();
             config.link_valid(self, position, target, true)
-                && self.build_at(position).unwrap().power.as_ref().unwrap().links.len()
-                    < config.max_nodes as usize
+                && (links.len() as i32) < config.max_nodes
         } {
             let other_position = self.build_at(target).unwrap().pos();
             let links = &mut self.build_at_mut(position).unwrap().power.as_mut().unwrap().links;
@@ -485,6 +524,7 @@ impl World {
         }
     }
     pub fn configure_power_offsets(&mut self, position: TilePosition, offsets: &[[i32; 2]]) {
+        let delta = self.simulation_delta;
         let old = self
             .build_at(position)
             .unwrap()
@@ -494,14 +534,15 @@ impl World {
             .links
             .clone();
         for target in old {
-            self.configure_power_link(position, target);
+            self.configure_power_link_with_delta(position, target, delta);
         }
         let b = self.build_at(position).unwrap();
         let x = b.tile_x();
         let y = b.tile_y();
         for [dx, dy] in offsets {
-            let target = ((x + dx) as i16 as i32) << 16 | (y + dy) as i16 as u16 as i32;
-            self.configure_power_link(position, target);
+            let target = (x.wrapping_add(*dx) as i16 as i32) << 16
+                | y.wrapping_add(*dy) as i16 as u16 as i32;
+            self.configure_power_link_with_delta(position, target, delta);
         }
     }
     pub fn power_link_offsets(&self, position: TilePosition) -> Vec<[i32; 2]> {
@@ -537,7 +578,7 @@ impl World {
         self.logistics.retired_graphs.insert(retired.id(), retired);
         self.logistics.graphs.insert(survivor, graph);
     }
-    fn reflow_power_branches(&mut self, starts: &[TilePosition]) {
+    fn reflow_power_branches(&mut self, starts: &[TilePosition], delta: f32) {
         let mut old_ids = BTreeSet::new();
         let mut new_ids = BTreeSet::new();
         for &position in starts {
@@ -553,7 +594,7 @@ impl World {
             let mut graph = PowerGraph::new();
             let reference = self.build_at(position).unwrap().object_ref();
             old_ids.extend(graph.reflow(self, &reference));
-            graph.update(self, 1.0);
+            graph.update(self, delta);
             new_ids.insert(graph.id());
             self.logistics.graphs.insert(graph.id(), graph);
         }
@@ -686,21 +727,7 @@ impl World {
     pub fn power_attribute_sum(&self, position: TilePosition, attribute: usize) -> f32 {
         let b = self.build_at(position).unwrap();
         let block = self.resolve_block(&b.block);
-        let offset = -(block.size - 1) / 2;
-        let mut sum = 0.0;
-        for dx in 0..block.size {
-            for dy in 0..block.size {
-                let tile = self
-                    .tiles
-                    .getn(b.tile_x() + offset + dx, b.tile_y() + offset + dy);
-                let deep = self.floor(&tile.floor)
-                    .is_some_and(|floor| floor.is_deep());
-                if !(!block.floating && !block.placeable_liquid && deep) {
-                    sum += self.resolve_block(&tile.floor).attributes.get(attribute);
-                }
-            }
-        }
-        sum
+        crate::world::blocks::production::runtime::attribute_sum(self, b, block, Some(attribute))
     }
     pub fn update_thermal_generator_ref(
         &mut self,
@@ -764,7 +791,7 @@ impl World {
         let environment = {
             let config = definition.borrow();
             let LogisticsBlock::ThermalGenerator(config) = &*config else { unreachable!() };
-            self.logistics.power_environment.attributes.get(config.attribute)
+            frame.state.env_attrs.get(config.attribute)
         };
         let LogisticsState::ThermalGenerator(state) =
             state_refs::state_mut(self, access, receiver, detached_unit.as_deref_mut(), None).unwrap()

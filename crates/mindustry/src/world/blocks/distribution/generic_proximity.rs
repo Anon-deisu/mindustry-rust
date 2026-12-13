@@ -8,7 +8,8 @@ use crate::{
     world::{Building, BuildingRef, blocks::{autotiler, defense::block_unit_world::resolve_building}},
 };
 
-fn nearby(world: &World, building: &Building, rotation: i32) -> Option<BuildingRef> {
+/// Building.front/back/left/right use a symmetric stride from the anchor.
+pub(super) fn side(world: &World, building: &Building, rotation: i32) -> Option<BuildingRef> {
     let distance = world.resolve_block(&building.block).size / 2 + 1;
     let [x, y] = autotiler::direction(rotation);
     let (dx, dy) = (x * distance, y * distance);
@@ -35,8 +36,8 @@ pub fn on_proximity_update(
         frame.recache_building(world, building);
     }
     let bits = autotiler::build_blending_ref(world, access, building, building.rotation);
-    let next = nearby(world, building, building.rotation);
-    let previous = nearby(world, building, building.rotation + 2);
+    let next = side(world, building, building.rotation);
+    let previous = side(world, building, building.rotation + 2);
     let connected = |reference: &BuildingRef| {
         let other = resolve_building(world, access, reference, None, None);
         other.team == building.team && if kind == 2 {

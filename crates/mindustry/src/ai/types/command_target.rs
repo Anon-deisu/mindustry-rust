@@ -26,7 +26,7 @@ impl CommandTarget {
         match reference {
             WeaponTargetRef::Unit(reference) => Self::Unit(reference.clone()),
             WeaponTargetRef::Building(reference) => Self::Building(reference.clone()),
-            WeaponTargetRef::Bullet(_) | WeaponTargetRef::Position { .. } => unreachable!("CommandAI auto targets are Unit or Building"),
+            WeaponTargetRef::Bullet(_) | WeaponTargetRef::Position(_) => unreachable!("CommandAI auto targets are Unit or Building"),
         }
     }
 

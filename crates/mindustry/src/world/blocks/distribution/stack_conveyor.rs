@@ -376,7 +376,7 @@ impl StackConveyor {
         }
         bits
     }
-    fn end_tile(building: &Building, block: &Block, direction: i32) -> TilePosition {
+    pub(super) fn end_tile(building: &Building, block: &Block, direction: i32) -> TilePosition {
         let [dx, dy] = autotiler::direction(direction);
         // BuildingComp.front/back use the same distance in all four directions.
         let distance = block.size / 2 + 1;

@@ -227,6 +227,8 @@ pub struct DrawCommand {
     pub color: Color,
     pub mix: Color,
     pub blend: BlendMode,
+    /// BorderImage.forceNearest applies only to this sprite's texture draw.
+    pub force_nearest: bool,
     /// Batch transform captured at submission, independent of Z sort order.
     pub transform: Mat,
     pub primitive: Primitive,
@@ -444,6 +446,7 @@ impl DrawList {
             color: self.color,
             mix: self.mix,
             blend: self.blend,
+            force_nearest: false,
             transform: self.transform,
             primitive,
         });
@@ -624,6 +627,18 @@ impl DrawList {
             origin: [size[0] / 2.0, size[1] / 2.0],
             rotation,
         });
+    }
+    pub fn sprite_nearest(
+        &mut self,
+        region: impl Into<String>,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        rotation: f32,
+    ) {
+        self.sprite(region, x, y, width, height, rotation);
+        self.commands.last_mut().unwrap().force_nearest = true;
     }
     pub fn nine_patch(&mut self, region: impl Into<String>, rect: [f32; 4], scale: f32) {
         self.push(Primitive::NinePatch {

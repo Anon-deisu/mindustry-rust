@@ -4,6 +4,7 @@
 // Source: core/src/mindustry/world/blocks/logic/LogicDisplay.java
 // Source: core/src/mindustry/world/blocks/logic/CanvasBlock.java
 // Source: core/src/mindustry/mod/DataImagePacker.java
+// Source: core/src/mindustry/ui/BorderImage.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/PixmapPacker.java
 // Source: core/src/mindustry/ui/dialogs/ColorPicker.java
 // Source: core/src/mindustry/ui/Fonts.java
@@ -1194,7 +1195,10 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                     }
                 }
                 RenderOperation::Command(command) => {
-                    if let Primitive::Sprite { region, center, size, origin, rotation } = &command.primitive {
+                    // Flush even on the same atlas page before a temporary filter change.
+                    if let (false, Primitive::Sprite { region, center, size, origin, rotation }) =
+                        (command.force_nearest, &command.primitive)
+                    {
                         let (points, uv, texture) = self.sprite_geometry(region, *center, *size, *origin, *rotation)?;
                         let mut transform = command.transform;
                         if let Some(outer) = outer { transform.mul_left(outer); }
@@ -2513,7 +2517,22 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 rotation,
             } => {
                 let (points, uv, texture) = self.sprite_geometry(region, *center, *size, *origin, *rotation)?;
-                self.quad(points, uv, texture, command.color);
+                if command.force_nearest {
+                    unsafe {
+                        let gl = &self.gl;
+                        gl.active_texture(glow::TEXTURE0);
+                        gl.bind_texture(glow::TEXTURE_2D, texture.binding());
+                        let min = gl.get_tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER);
+                        let mag = gl.get_tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER);
+                        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::NEAREST as i32);
+                        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::NEAREST as i32);
+                        self.quad(points, uv, texture, command.color);
+                        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, min);
+                        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, mag);
+                    }
+                } else {
+                    self.quad(points, uv, texture, command.color);
+                }
             }
             Primitive::SpriteSlice {
                 region,

@@ -13,11 +13,7 @@ pub enum WeaponTargetRef {
     Unit(UnitRef),
     Building(BuildingRef),
     Bullet(EntityHandle),
-    Position {
-        team: crate::TeamId,
-        x_bits: u32,
-        y_bits: u32,
-    },
+    Position(crate::ai::types::PosTeamRef),
 }
 
 /// A read-only projection of a canonical unit/building used for target selection.

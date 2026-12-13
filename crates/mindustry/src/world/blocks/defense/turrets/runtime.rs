@@ -1168,11 +1168,11 @@ fn entity_target_snapshot(
                 valid: world.building_is_valid(building),
             }
         }
-        WeaponTargetRef::Position { team, x_bits, y_bits } => TargetSnapshot {
-            position: Vec2::new(f32::from_bits(*x_bits), f32::from_bits(*y_bits)),
+        WeaponTargetRef::Position(reference) => TargetSnapshot {
+            position: reference.position(),
             delta: Vec2::ZERO,
             hit_size: 0.0,
-            team: *team,
+            team: reference.team(),
             valid: true,
         },
     }

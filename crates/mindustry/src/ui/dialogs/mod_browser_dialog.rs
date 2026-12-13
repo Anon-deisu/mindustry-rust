@@ -15,6 +15,7 @@ use crate::{
     modding::{ModListing, Mods, mods::ModDependencyEntry},
     ui::{
         Bundle, Styles, UiInput,
+        border_image::BorderImage,
         element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::icon_code,
         menu_builder::MenuAssetSource,
@@ -257,14 +258,15 @@ impl ModBrowserDialog {
     }
 
     pub fn download_finished(&mut self) {
-        self.selected = None;
-        self.releases = None;
-        self.frame.pressed = None;
-        if let Some(layer) = &mut self.dependency {
-            layer.underlying_shown = self.browser_shown;
-            self.shown = true;
-        } else {
-            self.shown = self.browser_shown;
+        // View Releases opens over the browser's selection dialog. The
+        // release picker closes on success and exposes its parent again.
+        if self.releases.take().is_some() {
+            self.frame.pressed = None;
+            if let Some(layer) = &mut self.dependency {
+                layer.underlying_shown = self.browser_shown;
+            } else {
+                self.shown = self.browser_shown;
+            }
         }
     }
 
@@ -1374,41 +1376,22 @@ impl ModBrowserDialog {
                 Some(icon) => icon.clone(),
                 None => assets.region("nomap"),
             };
-            let fit = (64.0 * s / region.width).min(64.0 * s / region.height);
-            let icon_width = region.width * fit;
-            let icon_height = region.height * fit;
-            let center = [card.x + 40.0 * s, card.y + card.height / 2.0];
-            list.color = WHITE;
-            list.sprite(
-                &region.name,
-                center[0],
-                center[1],
-                icon_width,
-                icon_height,
-                0.0,
-            );
-            list.color = if self.installed.contains(repo) {
-                Pal::ACCENT
-            } else {
-                rgba(0xbfbfbfff)
-            };
-            list.stroke = 4.0 * s;
-            let border = Bounds::new(
-                center[0] - icon_width / 2.0 - 4.0 * s,
-                center[1] - icon_height / 2.0 - 4.0 * s,
-                icon_width + 8.0 * s,
-                icon_height + 8.0 * s,
-            );
-            list.line([border.x, border.y], [border.x + border.width, border.y]);
-            list.line(
-                [border.x + border.width, border.y],
-                [border.x + border.width, border.y + border.height],
-            );
-            list.line(
-                [border.x + border.width, border.y + border.height],
-                [border.x, border.y + border.height],
-            );
-            list.line([border.x, border.y + border.height], [border.x, border.y]);
+            BorderImage {
+                bounds: Bounds::new(
+                    card.x + 8.0 * s,
+                    card.y + card.height / 2.0 - 32.0 * s,
+                    64.0 * s,
+                    64.0 * s,
+                ),
+                color: if self.installed.contains(repo) {
+                    Pal::ACCENT
+                } else {
+                    crate::arc::graphics::Color::LIGHT_GRAY
+                },
+                thickness: 4.0 * s,
+                pad: 4.0 * s,
+            }
+            .draw(list, &region.name);
             let mut text = format!(
                 "[accent]{}",
                 listing.name.as_deref().unwrap().replace('\n', "")

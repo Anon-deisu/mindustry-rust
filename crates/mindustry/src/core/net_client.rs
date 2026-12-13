@@ -181,11 +181,17 @@ impl NetClient {
     pub fn begin_connecting(&mut self) {
         self.connecting = true;
     }
-    pub fn world_data_begin(&mut self, net: &mut Net) {
+    pub fn world_data_begin(
+        &mut self,
+        net: &mut Net,
+        reset_world: impl FnOnce(&mut NetClient, &mut Net) -> io::Result<()>,
+    ) -> io::Result<()> {
         self.removed.clear();
+        reset_world(self, net)?;
         self.connecting = true;
         self.asset_results = None;
         net.set_client_loaded(false);
+        Ok(())
     }
     pub fn set_quiet(&mut self) {
         self.quiet = true;
@@ -311,6 +317,10 @@ impl NetClient {
             match event {
                 NetEvent::Rpc { packet, .. } => deliver_queued(self, logic, net, packet, context)?,
                 _ => unreachable!("Client loading queue only holds generated RPCs"),
+            }
+            // WorldDataBegin clears Net's remaining queue during synchronous delivery.
+            if !net.client_loaded() {
+                break;
             }
         }
         post_connected(logic, context);
@@ -441,13 +451,13 @@ impl NetClient {
         }
     }
     pub fn player_disconnect(&mut self, logic: &mut Logic, id: EntityId) -> io::Result<()> {
-        if logic.players.players.contains_key(&id) {
+        self.add_removed_entity(id);
+        if let Some(player) = logic.players.player_group.get_by_id(id) {
             logic
                 .players
-                .remove(id, &mut logic.world, &mut logic.units, &logic.state.rules.borrow())
+                .remove_handle(&player, &mut logic.world, &mut logic.units, &logic.state.rules.borrow())
                 .map_err(|error| io::Error::other(error.to_string()))?;
         }
-        self.add_removed_entity(id);
         Ok(())
     }
     pub fn build_health_update(&mut self, logic: &mut Logic, buildings: &[i32]) -> io::Result<()> {
@@ -571,6 +581,7 @@ impl NetClient {
         logic: &mut Logic,
         local_player: EntityId,
         input: &crate::input::input_handler::InputHandler,
+        synced_plans: &[crate::entities::units::BuildPlan],
         chatting: bool,
         camera: crate::graphics::Viewport,
     ) -> io::Result<()> {
@@ -599,16 +610,7 @@ impl NetClient {
             let player = logic.players.player_mut(local_player);
             player.last_preview_plan_group = player.last_preview_plan_group.wrapping_add(1);
             let group = player.last_preview_plan_group;
-            // InputHandler.getSyncedPlans visits lastPlans in order, excluding breaks.
-            let plans = input
-                .last_plans
-                .iter()
-                .filter_map(|plan| {
-                    let plan = plan.borrow();
-                    (!plan.breaking).then(|| plan.clone())
-                })
-                .take(1000)
-                .collect::<Vec<_>>();
+            let plans = &synced_plans[..synced_plans.len().min(1000)];
             let mut send = |plans: &[crate::entities::units::BuildPlan]| -> io::Result<()> {
                 net.send_rpc(&RpcPacket::new(RpcId::ClientPlanSnapshot, |output| {
                     output.write_i32(group)?;

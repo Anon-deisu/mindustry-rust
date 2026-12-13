@@ -154,6 +154,7 @@ impl DesktopInput {
         if state.is_menu() {
             self.reset_builder_plans();
             self.build_hint_label = None;
+            self.handler.dropping_item = false;
             self.mode = PlaceMode::None;
             self.handler.select_block(None);
             self.selected_plan = None;
@@ -665,7 +666,8 @@ impl DesktopInput {
             cursor_world.y,
             self.mode == PlaceMode::Breaking,
         );
-        self.handler.item_deposit_cooldown -= delta / 60.0;
+        // Desktop input receives raw frame ticks before Logic publishes Arc's Time.delta.
+        self.handler.item_deposit_cooldown -= Mathf::clamp_range(delta, 0.0001, 4.0) / 60.0;
         if !player.is_builder(world, units) {
             self.handler.line_plans.clear();
             self.mode = PlaceMode::None;

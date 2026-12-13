@@ -411,11 +411,7 @@ impl super::Application {
             .map(|asset| format!("{}: {}", asset.base().asset_type.name(), asset.base().path))
             .collect::<Vec<_>>();
         if !missing.is_empty() {
-            self.ui.show_info(format!(
-                "{}\n{}",
-                self.ui.bundle.resolve("@save.assets.missing.info"),
-                missing.join("\n")
-            ));
+            self.ui.load_dialog.show_missing_assets(missing);
         }
         Ok(())
     }

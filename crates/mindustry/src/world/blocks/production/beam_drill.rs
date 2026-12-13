@@ -257,7 +257,7 @@ impl BeamDrillBuild {
         }
         let dump_interval = context.block(definition.content_ref()).dump_time as f32
             / self.base.time_scale;
-        if context.dump_timer(&self.base, dump_interval) {
+        if context.dump_timer_building(&mut self.base, dump_interval) {
             context.dump(&mut self.base, None)?;
         }
         Ok(())

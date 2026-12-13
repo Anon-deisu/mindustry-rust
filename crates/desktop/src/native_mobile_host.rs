@@ -30,6 +30,9 @@ impl Application {
         }
     }
     pub(super) fn cancel_mobile_input(&mut self) {
+        self.ui.planet_dialog.cancel_touch();
+        self.ui.editor.pinch.cancel();
+        self.ui.wave_info.graph.cancel_touch_focus();
         if let Some(mobile) = self.input_controller.as_mobile_mut() {
             mobile.focus_lost();
         }
@@ -50,6 +53,67 @@ impl Application {
         // NativeMobileInput is the sole native-ID/Y-coordinate translator.
         // Scene receives primary input first, then world listeners see its ownership.
         for gesture in &gestures {
+            let campaign = self.ui.planet_dialog.shown && !self.ui.research_dialog.shown
+                && !self.ui.content_info.shown && !self.ui.database.shown && !self.ui.settings.shown
+                && !self.ui.loading.captures_input() && self.ui.error_message.text.is_none()
+                && !self.ui.menus.shown() && !self.ui.full_text.shown && !self.ui.difficulty_guide.shown;
+            if campaign && self.ui.planet_dialog.accepts_map_touches() {
+                let dialog = &mut self.ui.planet_dialog;
+                let planet = &self.planets.all[dialog.state.planet as usize];
+                match *gesture {
+                    MobileGesture::TouchDown { pointer, point } if pointer < 2 => {
+                        dialog.touch_down(pointer, point);
+                    }
+                    MobileGesture::TouchDragged { pointer, point } if pointer < 2 => {
+                        if dialog.touch_dragged(pointer, point, planet) {
+                            if pointer == 0 {
+                                self.input.pointer = point;
+                                self.input_controller.as_mobile_mut().unwrap().pointer = point;
+                            }
+                            continue;
+                        }
+                    }
+                    MobileGesture::TouchUp { pointer, point, cancelled, .. } if pointer < 2 => {
+                        if cancelled {
+                            dialog.cancel_touch();
+                        } else {
+                            dialog.touch_up(pointer, point, planet);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let wave = self.ui.wave_info.shown && !self.ui.loading.captures_input()
+                && self.ui.error_message.text.is_none() && !self.ui.menus.shown()
+                && !self.ui.logic_dialog.shown && !self.ui.content_info.shown;
+            if wave || self.ui.editor_scene_active() {
+                let pinch = if wave { &mut self.ui.wave_info.graph.pinch } else { &mut self.ui.editor.pinch };
+                match *gesture {
+                    MobileGesture::TouchDown { pointer, point } if pointer < 2 => pinch.down(pointer, point),
+                    MobileGesture::TouchDragged { pointer, point } if pointer < 2 => {
+                        if let Some((initial, distance)) = pinch.drag(pointer, point) {
+                            let primary = self.input_controller.as_mobile().unwrap().pointer;
+                            let zoomed = if wave {
+                                self.ui.wave_info.graph.pinch_drag(initial, distance, primary)
+                            } else {
+                                self.ui.editor.pinch_zoom(initial, distance, primary)
+                            };
+                            if zoomed {
+                                self.input.pointer = primary;
+                                continue;
+                            }
+                        }
+                    }
+                    MobileGesture::TouchUp { pointer, cancelled, .. } if pointer < 2 => {
+                        if cancelled {
+                            pinch.cancel();
+                        } else if pinch.up(pointer) && wave {
+                            self.ui.wave_info.graph.touch_up();
+                        }
+                    }
+                    _ => {}
+                }
+            }
             let (point, event) = match *gesture {
                 MobileGesture::TouchDown {pointer: 0, point} => {
                     self.mobile_ui_consumed = false;
@@ -94,6 +158,11 @@ impl Application {
                     self.dispatch_ui_actions(actions, control);
                     self.sync_native_text_focus();
                 } else {
+                    if (campaign || wave || self.ui.editor.shown)
+                        && matches!(event, UiInput::PointerDown | UiInput::PointerUp)
+                    {
+                        self.ui_input_unhandled(UiInput::PointerMoved { x: point[0], y: point[1] }, control);
+                    }
                     self.ui_input_unhandled(event, control);
                 }
                 self.touch_native_tooltips_at(touch, point);

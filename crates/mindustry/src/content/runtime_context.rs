@@ -481,6 +481,32 @@ pub fn initialize_progression(
     bundle: Option<&Bundle>,
     tree: &TechTree,
 ) -> io::Result<()> {
+    let wall_ore_suffix = bundle
+        .and_then(|bundle| bundle.get("wallore"))
+        .unwrap_or("???wallore???");
+    let ore_blocks: Vec<_> = logic.world.blocks.active()
+        .filter(|block| block.is_vanilla() && block.kind == crate::world::BlockKind::OreBlock)
+        .map(|block| block.reference())
+        .collect();
+    for reference in ore_blocks {
+        let (item_ref, item_name, item_color) = {
+            let block = logic.world.blocks.resolve(&reference);
+            let item_ref = block.item_drop.clone().unwrap();
+            let item = logic.world.items.resolve(&item_ref);
+            (item_ref, item.localized_name.clone(), item.color)
+        };
+        let mut definition = logic.world.environment.definitions[&reference.object_id()].borrow_mut();
+        let crate::world::blocks::environment::EnvironmentBlock::OreBlock(ore) = &mut *definition else {
+            unreachable!()
+        };
+        ore.setup(
+            logic.world.blocks.resolve_mut(&reference),
+            item_ref,
+            &item_name,
+            item_color,
+            wall_ore_suffix,
+        );
+    }
     logic.combat.initialize_definitions(|reference| {
         let unit = logic.units.resolve_unit_type(reference);
         unit.lifetime * unit.speed

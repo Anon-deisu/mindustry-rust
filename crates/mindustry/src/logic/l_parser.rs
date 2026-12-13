@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/logic/LParser.java
-use super::{LStatement, l_statements};
+use super::{LAssembler, LExecutor, LStatement, l_statements};
 use crate::arc::util::strings;
 use std::collections::{HashMap, HashSet};
 
@@ -28,7 +28,7 @@ impl LParser {
                 .collect(),
             pos: 0,
             privileged,
-            max_instructions: 1000,
+            max_instructions: LExecutor::MAX_INSTRUCTIONS,
             status_names: HashSet::new(),
         }
     }
@@ -164,14 +164,12 @@ impl LParser {
                 continue;
             }
             let mut label = None;
-            if tokens[0] == "jump" && tokens.len() > 1 {
-                // Strings.canParseInt reserves Integer.MIN_VALUE for labels.
-                let address = strings::parse_int(&tokens[1], i32::MIN);
-                if address == i32::MIN {
-                    label = Some(std::mem::replace(&mut tokens[1], "-1".into()));
-                } else {
-                    tokens[1] = address.to_string();
-                }
+            // Strings.canParseInt reserves Integer.MIN_VALUE for labels.
+            if tokens[0] == "jump"
+                && tokens.len() > 1
+                && strings::parse_int(&tokens[1], i32::MIN) == i32::MIN
+            {
+                label = Some(std::mem::replace(&mut tokens[1], "-1".into()));
             }
             for token in tokens.iter_mut().skip(1) {
                 if token == "@configure" {
@@ -181,7 +179,19 @@ impl LParser {
                     *token = "config".into();
                 }
             }
-            let mut statement = l_statements::read(&tokens);
+            let mut statement = if let Some(statement) = l_statements::read(&tokens) {
+                statement
+            } else {
+                let parser = LAssembler::custom_parsers()
+                    .read()
+                    .unwrap()
+                    .get(&tokens[0])
+                    .cloned();
+                match parser {
+                    Some(parse) => parse(tokens)?,
+                    None => LStatement::invalid(),
+                }
+            };
             if !self.privileged && statement.privileged {
                 statement = LStatement::invalid();
             }

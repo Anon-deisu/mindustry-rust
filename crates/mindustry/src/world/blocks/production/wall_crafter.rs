@@ -140,7 +140,7 @@ impl WallCrafterBuild {
         self.state.warmup = approach(
             self.state.warmup,
             if self.base.efficiency > 0.0 { 1.0 } else { 0.0 },
-            delta / 40.0,
+            (1.0 / 40.0) * delta,
         );
         let (dx, dy) =
             [(0.5, 0.0), (0.0, 0.5), (-0.5, 0.0), (0.0, -0.5)][self.base.rotation as usize];
@@ -224,7 +224,7 @@ impl WallCrafterBuild {
             self.base.edelta(delta) * self.state.warmup * if efficiency <= 0.0 { 0.0 } else { 1.0 };
         let dump_interval = context.block(definition.content_ref()).dump_time as f32
             / self.base.time_scale;
-        if context.dump_timer(&self.base, dump_interval) {
+        if context.dump_timer_building(&mut self.base, dump_interval) {
             let output = {
                 let original = definition.borrow();
                 let ProductionBlock::WallCrafter(block) = &*original else {

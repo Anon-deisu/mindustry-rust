@@ -7,9 +7,7 @@ use crate::{
     ai::types::{ControllerState, logic_ai::ExecutionCache},
     arc::{math::Rect, util::Interval},
     core::World,
-    entities::{
-        CombatWorld, Unit, UnitWorld, unit_ref::UnitRef, units::unit_controller::UnitControllerKind,
-    },
+    entities::{CombatWorld, Unit, UnitWorld, unit_ref::UnitRef},
     game::GameState,
     world::blocks::logic::runtime::{LogicDefinition, LogicRuntime},
 };
@@ -67,10 +65,15 @@ impl RadarInstruction {
         access: LogicAccess,
     ) {
         let source = self.radar.borrow().obj().cloned();
+        let direction = if self.order.borrow().bool() { 1.0 } else { -1.0 };
         let origin = match &source {
             Some(LogicObject::Building(reference)) => {
                 let building = world.resolve_building_ref(units, reference, None);
                 let block = world.resolve_block(&building.block);
+                if !access.privileged && (building.team != access.team || block.privileged) {
+                    self.output.borrow_mut().setobj(None);
+                    return;
+                }
                 let processor_range = runtime
                     .definitions
                     .get(&building.block.object_id())
@@ -78,38 +81,21 @@ impl RadarInstruction {
                         LogicDefinition::Processor(config) => Some(config.range),
                         _ => None,
                     });
-                let range = processor_range
-                    .or_else(|| building_range(world, units, combat, reference));
-                range
-                    .filter(|_| {
-                        (access.privileged || building.team == access.team)
-                            && (!block.privileged || access.privileged)
-                    })
+                processor_range
+                    .or_else(|| building_range(world, units, combat, reference))
                     .map(|range| (building.x, building.y, building.team, range, None))
             }
-            Some(LogicObject::Unit(reference)) if bound == Some(reference) => {
+            Some(LogicObject::Unit(reference)) if bound == Some(reference)
+                && super::unit_control::check_logic_ai(world, units, reference, &access, true).is_some() =>
+            {
                 let unit = units.resolve_ref(world, reference, None);
-                if unit.is_valid()
-                    && (access.privileged || unit.team == access.team)
-                    && units.is_logic_controllable_ref(world, reference, None)
-                {
-                    let (x, y, team, range) = (
-                        unit.x,
-                        unit.y,
-                        unit.team,
-                        units.resolve_unit_type(unit.type_ref()).max_range,
-                    );
-                    let was_logic = matches!(&unit.controller, UnitControllerKind::Logic(_));
-                    units.logic_mut_ref(world, reference, access.processor.clone());
-                    if !was_logic {
-                        let unit = units.resolve_ref_mut(world, reference, None);
-                        unit.mine_tile = None;
-                        unit.clear_building();
-                    }
-                    Some((x, y, team, range, Some(reference.clone())))
-                } else {
-                    None
-                }
+                Some((
+                    unit.x,
+                    unit.y,
+                    unit.team,
+                    units.resolve_unit_type(unit.type_ref()).max_range,
+                    Some(reference.clone()),
+                ))
             }
             _ => None,
         };
@@ -141,11 +127,6 @@ impl RadarInstruction {
             } else {
                 vec![team]
             };
-            let direction = if self.order.borrow().bool() {
-                1.0
-            } else {
-                -1.0
-            };
             let mut best = None;
             let mut best_value = 0.0;
             for searched_team in teams {
@@ -156,7 +137,8 @@ impl RadarInstruction {
                 ) {
                     let unit = units.resolve_ref(world, &reference, None);
                     let unit_type = units.resolve_unit_type(unit.type_ref());
-                    if !unit.within(x, y, range)
+                    if !unit.within(x, y, range + unit.hit_size / 2.0)
+                        || !unit.within(x, y, range)
                         || !unit.targetable(unit_type, searched_team)
                         || matches!(&source,Some(LogicObject::Unit(current)) if *current==reference)
                     {

@@ -1,7 +1,10 @@
 // Source: core/src/mindustry/game/SectorInfo.java
 use crate::{
     ContentId, TilePosition,
-    arc::{math::windowed_mean::WindowedMean, util::interval::Interval},
+    arc::{
+        math::{Mathf, windowed_mean::WindowedMean},
+        util::{floating_decimal::float_to_java_string, interval::Interval},
+    },
     content::{Blocks, ContentRegistry},
     ctype::{ContentRef, ContentType, ContentValue},
     type_::{ItemRef, ItemSeq, ItemSeqRef, ItemStackRef, ItemStore, SectorId},
@@ -29,7 +32,7 @@ impl Default for ExportStat {
 }
 impl std::fmt::Display for ExportStat {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.mean.fmt(formatter)
+        formatter.write_str(&float_to_java_string(self.mean))
     }
 }
 
@@ -136,33 +139,33 @@ impl SectorInfo {
         values[item as usize] = values[item as usize].wrapping_add(amount);
     }
     pub fn handle_item_export(&mut self, item: &ItemRef, amount: i32) {
-        stat_for(&self.export, item).borrow_mut().counter += amount as f32;
+        self.export.stat_for(item).borrow_mut().counter += amount as f32;
     }
     pub fn handle_stack_export(&mut self, stack: &ItemStackRef, _items: &ItemStore) {
         let stack = stack.borrow();
         self.handle_item_export(stack.item.as_ref().unwrap(), stack.amount);
     }
     pub fn handle_item_import(&mut self, item: &ItemRef, amount: i32) {
-        stat_for(&self.imports, item).borrow_mut().counter += amount as f32;
+        self.imports.stat_for(item).borrow_mut().counter += amount as f32;
     }
     pub fn get_export(&mut self, item: &ItemRef) -> f32 {
-        stat_for(&self.export, item).borrow().mean
+        self.export.stat_for(item).borrow().mean
     }
     pub fn has_export(&self, item: &ItemRef) -> bool {
         self.export.borrow().get(item).is_some_and(|stat| stat.borrow().mean > 0.0)
     }
     /// Original exportRates allocates a new map while retaining its Item keys.
     pub fn export_rates(&self) -> super::rules_collections::RuleMap<ItemRef, f32> {
-        self.export.borrow().iter()
-            .map(|(item, stat)| (item.clone(), stat.borrow().mean))
+        self.export.stat_entries()
+            .map(|(item, stat)| (item, stat.borrow().mean))
             .collect()
     }
     pub fn any_exports(&self) -> bool {
         if self.export.is_empty() {
             return false;
         }
-        self.export.borrow().values()
-            .fold(0.0, |total, stat| total + stat.borrow().mean) >= 0.01
+        self.export.stat_entries()
+            .fold(0.0, |total, (_, stat)| total + stat.borrow().mean) >= 0.01
     }
     /// Import sources have already passed the source's base/destination/identity checks.
     pub fn refresh_import_rates<'a>(
@@ -170,16 +173,22 @@ impl SectorInfo {
         item_count: usize,
         sources: impl IntoIterator<Item = &'a SectorInfo>,
     ) {
-        let rates = self
-            .import_rate_cache
-            .get_or_insert_with(|| vec![0.0; item_count]);
-        if rates.len() != item_count {
-            *rates = vec![0.0; item_count];
-        } else {
-            rates.fill(0.0);
-        }
+        Self::fill_import_rates(&mut self.import_rate_cache, item_count, sources);
+    }
+    fn fill_import_rates<S: std::ops::Deref<Target = Self>>(
+        cache: &mut Option<Vec<f32>>,
+        item_count: usize,
+        sources: impl IntoIterator<Item = S>,
+    ) {
+        let rates = match cache {
+            Some(rates) if rates.len() == item_count => {
+                rates.fill(0.0);
+                rates
+            }
+            cache => cache.insert(vec![0.0; item_count]),
+        };
         for source in sources {
-            for (item, stat) in source.export.borrow().iter() {
+            for (item, stat) in source.export.stat_entries() {
                 rates[item.id() as usize] += stat.borrow().mean;
             }
         }
@@ -189,8 +198,8 @@ impl SectorInfo {
     ) -> SectorStatMap {
         let imports = SectorStatMap::new();
         for source in sources {
-            for (item, stat) in source.export.borrow().iter() {
-                stat_for(&imports, item).borrow_mut().mean += stat.borrow().mean;
+            for (item, stat) in source.export.stat_entries() {
+                imports.stat_for(&item).borrow_mut().mean += stat.borrow().mean;
             }
         }
         imports
@@ -230,14 +239,14 @@ impl SectorInfo {
     ) {
         let receiver = planets[destination.planet as usize].sectors[destination.id as usize]
             .borrow().info.clone();
-        let rates = Self::calculate_import_rates(
+        Self::refresh_import_cache(
+            &mut receiver.borrow_mut().import_rate_cache,
             &receiver,
             &planets[destination.planet as usize],
             planets,
             state,
             item_count,
         );
-        receiver.borrow_mut().import_rate_cache = Some(rates);
     }
     pub fn with_sector_import_rates<R>(
         destination: SectorId,
@@ -279,26 +288,23 @@ impl SectorInfo {
         // source bodies, and resolves target Info identities across planets.
         let mut rates = info.import_rate_cache.take();
         info.update(time, network_client, items, |item| {
-            rates.get_or_insert_with(|| {
-                Self::calculate_import_rates(&info_ref, planet, planets, state, items.len())
-            })[item as usize]
+            if rates.is_none() {
+                Self::refresh_import_cache(&mut rates, &info_ref, planet, planets, state, items.len());
+            }
+            rates.as_ref().unwrap()[item as usize]
         });
         info.import_rate_cache = rates;
     }
-    fn calculate_import_rates(
+    fn refresh_import_cache(
+        cache: &mut Option<Vec<f32>>,
         receiver: &super::SectorInfoRef,
         planet: &crate::type_::Planet,
         planets: &[crate::type_::Planet],
         state: &super::GameState,
         item_count: usize,
-    ) -> Vec<f32> {
-        let mut rates = vec![0.0; item_count];
-        for sector in Self::import_sources(receiver, planet, planets, state) {
-            for (item, stat) in sector.info.borrow().export.borrow().iter() {
-                rates[item.id() as usize] += stat.borrow().mean;
-            }
-        }
-        rates
+    ) {
+        let sources = Self::import_sources(receiver, planet, planets, state);
+        Self::fill_import_rates(cache, item_count, sources.iter().map(|sector| sector.info.borrow()));
     }
     /// `time` is Arc Time.time, not a delta; network clients do not update statistics.
     pub fn update(
@@ -319,16 +325,16 @@ impl SectorInfo {
             let item = items.current_ref(index as ContentId);
             Self::update_delta(&item, &self.production, core_deltas);
             Self::update_delta(&item, &self.raw_production, production_deltas);
-            let raw = stat_for(&self.raw_production, &item).borrow().mean;
-            let production = stat_for(&self.production, &item);
-            let capped = java_min(production.borrow().mean, raw);
+            let raw = self.raw_production.stat_for(&item).borrow().mean;
+            let production = self.production.stat_for(&item);
+            let capped = Mathf::min(production.borrow().mean, raw);
             production.borrow_mut().mean = capped;
             if let Some(export) = self.export.borrow().get(&item).cloned() {
-                let capped = java_min(export.borrow().mean, raw + java_max(-capped, 0.0));
+                let capped = Mathf::min(export.borrow().mean, raw + Mathf::max(-capped, 0.0));
                 export.borrow_mut().mean = capped;
             }
             if let Some(import) = self.imports.borrow().get(&item).cloned() {
-                let capped = java_min(import.borrow().mean, import_rate(item.id()));
+                let capped = Mathf::min(import.borrow().mean, import_rate(item.id()));
                 import.borrow_mut().mean = capped;
             }
         }
@@ -336,7 +342,7 @@ impl SectorInfo {
         production_deltas.fill(0);
     }
     fn update_stats(map: &SectorStatMap) {
-        for stat in map.borrow().values() {
+        for (_, stat) in map.stat_entries() {
             let mut stat = stat.borrow_mut();
             if !stat.loaded {
                 let mean = stat.mean;
@@ -344,13 +350,13 @@ impl SectorInfo {
                 stat.loaded = true;
             }
             let counter = stat.counter;
-            stat.means.add(java_max(counter, 0.0));
+            stat.means.add(Mathf::max(counter, 0.0));
             stat.counter = 0.0;
             stat.mean = stat.means.raw_mean();
         }
     }
     fn update_delta(item: &ItemRef, map: &SectorStatMap, deltas: &[i32]) {
-        let reference = stat_for(map, item);
+        let reference = map.stat_for(item);
         let mut stat = reference.borrow_mut();
         if !stat.loaded {
             let mean = stat.mean;
@@ -396,11 +402,9 @@ impl SectorInfo {
                 .unwrap().share();
             storage.clear();
             self.items.borrow().each(&world.items, |item, amount| storage.add(&item, amount));
-            let mut stored = Vec::new();
-            storage.each(&world.items, |item, amount| stored.push((item, amount)));
-            for (item, amount) in stored {
-                storage.set(&item, amount.clamp(0, capacity));
-            }
+            storage.share().each(&world.items, |item, amount| {
+                storage.set(&item, Mathf::clamp_int(amount, 0, capacity));
+            });
         }
     }
     /// Caller saves the returned state and invokes the planet generator's beforeSaveWrite.
@@ -421,8 +425,9 @@ impl SectorInfo {
         if let Some(core) = core {
             let storage = core.items.as_ref().unwrap();
             for index in 0..storage.length() {
-                self.items.borrow_mut()
-                    .set(index as ContentId, storage.get_id(index as ContentId));
+                let slot = index as ContentId;
+                let item = world.items.current_ref(slot);
+                self.items.borrow_mut().set(item.id(), storage.get_id(slot));
             }
             if self.spawn_position == 0 {
                 self.spawn_position = core.pos();
@@ -470,14 +475,9 @@ impl SectorInfo {
             }
             self.light_coverage += unit_light;
         }
-        // Only the temporary traversal retains handles: values and keys are
-        // the same native objects. Release the table before accessing a raw
-        // production map that may be the same allocation as production.
-        let production_entries: Vec<_> = self.production.borrow().iter()
-            .map(|(item, stat)| (item.clone(), stat.clone())).collect();
-        for (item, stat) in production_entries {
-            let raw = stat_for(&self.raw_production, &item).borrow().mean;
-            let capped = java_min(stat.borrow().mean, raw);
+        for (item, stat) in self.production.stat_entries() {
+            let raw = self.raw_production.stat_for(&item).borrow().mean;
+            let capped = Mathf::min(stat.borrow().mean, raw);
             stat.borrow_mut().mean = capped;
         }
         if !launch_pad_efficiencies
@@ -503,7 +503,7 @@ impl SectorInfo {
             ("imports", &self.imports),
         ] {
             let mut values = Map::new();
-            for (item, stat) in stats.borrow().iter() {
+            for (item, stat) in stats.stat_entries() {
                 values.insert(
                     item.declared_name().into(),
                     serde_json::json!({"mean":stat.borrow().mean}),
@@ -562,7 +562,7 @@ impl SectorInfo {
         item_defs: &crate::type_::ItemStore,
     ) -> Result<Self, String> {
         let object = value.as_object().ok_or("SectorInfo must be an object")?;
-        let mut info = Self::new(registry.count(ContentType::Item), registry.block_reference(Blocks::CORE_SHARD));
+        let mut info = Self::new(item_defs.len(), registry.block_reference(Blocks::CORE_SHARD));
         macro_rules! fields { ($($field:ident => $name:literal),* $(,)?) => { $(if let Some(value) = object.get($name) { info.$field = serde_json::from_value(value.clone()).map_err(|e| format!("SectorInfo.{}: {e}",$name))?; })* }; }
         fields!(storage_capacity => "storageCapacity", has_core => "hasCore", last_preset_name => "lastPresetName",
             last_width => "lastWidth", last_height => "lastHeight", was_captured => "wasCaptured", waves => "waves",
@@ -580,9 +580,7 @@ impl SectorInfo {
                     .as_object()
                     .ok_or_else(|| format!("SectorInfo.{field} must be an object"))?
                 {
-                    let item = registry.item_reference(registry
-                        .id(ContentType::Item, name)
-                        .unwrap_or(crate::content::Items::COPPER));
+                    let item = read_item(registry, name);
                     let entry = value.as_object().ok_or("ExportStat must be an object")?;
                     let mean = match entry.get("mean") {
                         Some(value) => {
@@ -657,10 +655,7 @@ impl SectorInfo {
                 .ok_or("SectorInfo.importCooldownTimers must be an object")?
             {
                 info.import_cooldown_timers.insert(
-                    registry
-                        .id(ContentType::Item, name)
-                        .map(|id| registry.item_reference(id))
-                        .unwrap_or_else(|| registry.item_builtin_reference(crate::content::Items::COPPER)),
+                    read_item(registry, name),
                     serde_json::from_value(value.clone()).map_err(|e| e.to_string())?,
                 );
             }
@@ -669,12 +664,11 @@ impl SectorInfo {
     }
 }
 
-/// ObjectMap.get(item, ExportStat::new) retains one mutable ExportStat body.
-fn stat_for(map: &SectorStatMap, item: &ItemRef) -> ExportStatRef {
-    if let Some(stat) = map.borrow().get(item).cloned() {
-        return stat;
-    }
-    map.borrow_mut().entry(item.clone()).or_insert_with(ExportStatRef::default).clone()
+// JsonIO resolves removed Item names to the original Items.copper object.
+fn read_item(registry: &ContentRegistry, name: &str) -> ItemRef {
+    registry.id(ContentType::Item, name)
+        .map(|id| registry.item_reference(id))
+        .unwrap_or_else(|| registry.item_builtin_reference(crate::content::Items::COPPER))
 }
 
 // JsonIO's UnlockableContent serializer accepts only the original subclass kinds.
@@ -720,18 +714,4 @@ pub(crate) fn core_storage_capacity(
 ) -> i32 {
     crate::world::blocks::storage::core_lifecycle::core_state_in_world(world, units, reference)
         .storage_capacity
-}
-fn java_min(a: f32, b: f32) -> f32 {
-    if a.is_nan() || b.is_nan() {
-        f32::NAN
-    } else {
-        a.min(b)
-    }
-}
-fn java_max(a: f32, b: f32) -> f32 {
-    if a.is_nan() || b.is_nan() {
-        f32::NAN
-    } else {
-        a.max(b)
-    }
 }

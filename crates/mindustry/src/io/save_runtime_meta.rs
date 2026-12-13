@@ -204,7 +204,8 @@ impl PendingRules {
         let Some(text) = &self.rule_string else {
             return Ok(());
         };
-        state.rules = crate::game::RulesRef::new(super::json_io::read(text, registry, read).map_err(invalid)?);
+        let rules = super::save_io::read_rules(text, registry, read).map_err(invalid)?;
+        state.rules = crate::game::RulesRef::new(rules);
         if state.rules.borrow().spawns.is_empty() {
             state.rules.borrow_mut().spawns = waves.get(registry).map_err(invalid)?;
         }
@@ -229,7 +230,7 @@ pub fn read_metadata<R: Read>(
     waves: &mut Waves,
     apply_planet_rules: impl FnMut(SectorId, &mut Rules, &ContentRegistry, &JsonReadContext<'_>) -> io::Result<()>,
     world: &mut crate::core::World, units: &mut UnitWorld,
-textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
+    textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
 ) -> io::Result<(BTreeMap<String, String>, PendingRules)> {
     let tags = read_string_map(input)?;
     let pending = apply_metadata(
@@ -237,7 +238,6 @@ textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
         state,
         registry,
         context,
-        MetaSource::Save,
         client,
         waves,
         apply_planet_rules,
@@ -246,29 +246,18 @@ textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
     Ok((tags, pending))
 }
 
-pub enum MetaSource {
-    Save,
-    Editor,
-}
-
-pub fn apply_metadata(
+fn apply_metadata(
     tags: &BTreeMap<String, String>,
     state: &mut GameState,
     registry: &ContentRegistry,
     context: &MetaReadContext<'_>,
-    source: MetaSource,
     client: Option<MetaReadClient<'_>>,
     waves: &mut Waves,
     apply_planet_rules: impl FnMut(SectorId, &mut Rules, &ContentRegistry, &JsonReadContext<'_>) -> io::Result<()>,
     world: &mut crate::core::World, units: &mut UnitWorld,
     textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
 ) -> io::Result<PendingRules> {
-    // SaveIO.load starts with fresh rules. The editor has already checked that
-    // the patch region is empty, so its rules can be applied here even on v13.
-    let (wave_spacing, defer_rules) = match source {
-        MetaSource::Save => (state.rules.borrow().wave_spacing, context.version >= 13),
-        MetaSource::Editor => (Rules::default().wave_spacing, false),
-    };
+    let wave_spacing = state.rules.borrow().wave_spacing;
     state.wave = integer(tags, "wave", 0);
     state.wavetime = float(tags, "wavetime", wave_spacing);
     // The source reads a float even though GameState.tick is a double.
@@ -283,7 +272,7 @@ pub fn apply_metadata(
     let pending = PendingRules {
         rule_string: Some(tags.get("rules").cloned().unwrap_or_else(|| "{}".into())),
     };
-    if !defer_rules {
+    if context.version < 13 {
         pending.apply(
             state,
             registry,

@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{
     ContentId, TilePosition,
+    arc::math::Mathf,
     core::World,
     world::{Block, TILE_SIZE, meta::BlockGroup},
 };
@@ -191,6 +192,9 @@ impl ItemBridgeBuild {
         position: K,
         source: K,
     ) -> bool {
+        if world.building(position).tile_ref_opt().is_none() {
+            return true;
+        }
         if let Some(state) = world.bridge_state(source) {
             if config.link_valid_view(world, source, world.building(position).tile, true)
                 && state.link == world.building(position).tile
@@ -200,14 +204,7 @@ impl ItemBridgeBuild {
         }
         if config.link_valid_view(world, position, self.link, true) {
             let link_direction = relative(world, position, world.bridge_at(self.link).unwrap());
-            let incoming = crate::world::blocks::distribution::TransportWorldView::facing_direction(
-                world, source, position,
-            );
-            let source_direction = if incoming == -1 {
-                -1
-            } else {
-                (incoming + 2) % 4
-            };
+            let source_direction = super::relative_to_edge(world, position, source);
             return link_direction != source_direction;
         }
         false
@@ -251,14 +248,7 @@ impl ItemBridgeBuild {
         to: K,
     ) -> bool {
         if !config.link_valid_view(world, position, self.link, true) {
-            let incoming = crate::world::blocks::distribution::TransportWorldView::facing_direction(
-                world, to, position,
-            );
-            let direction = if incoming == -1 {
-                -1
-            } else {
-                (incoming + 2) % 4
-            };
+            let direction = super::relative_to_edge(world, position, to);
             !self.incoming.iter().any(|&other| {
                 relative_coordinates(
                     world,
@@ -288,10 +278,11 @@ impl ItemBridgeBuild {
             self.was_moved = self.moved;
             self.moved = false;
         }
-        self.time_speed = approach(
+        self.time_speed = Mathf::approach_delta(
             self.time_speed,
             if self.was_moved { 1.0 } else { 0.0 },
-            delta / 60.0,
+            1.0 / 60.0,
+            delta,
         );
         self.time += self.time_speed * world.build_at(position).unwrap().delta(delta);
         let mut i = 0;
@@ -311,10 +302,11 @@ impl ItemBridgeBuild {
             if !incoming.contains(&position) {
                 incoming.push(position);
             }
-            self.warmup = approach(
+            self.warmup = Mathf::approach_delta(
                 self.warmup,
                 world.build_at(position).unwrap().efficiency,
-                delta / 30.0,
+                1.0 / 30.0,
+                delta,
             );
             Some(self.link)
         } else {
@@ -355,7 +347,7 @@ fn relative<K: Copy + Eq>(world: &impl BridgeWorldView<K>, position: K, target: 
     let other = world.building(target);
     relative_coordinates(world, position, other.tile_x(), other.tile_y())
 }
-fn relative_coordinates<K: Copy + Eq>(
+pub(super) fn relative_coordinates<K: Copy + Eq>(
     world: &impl super::TransportWorldView<K>,
     position: K,
     x: i32,
@@ -373,14 +365,6 @@ fn relative_coordinates<K: Copy + Eq>(
         x as f32,
         y as f32,
     ) as i32
-}
-
-fn approach(value: f32, target: f32, amount: f32) -> f32 {
-    if value < target {
-        (value + amount).min(target)
-    } else {
-        (value - amount).max(target)
-    }
 }
 
 /// Read access for links whose stored wire/save representation is a tile position.

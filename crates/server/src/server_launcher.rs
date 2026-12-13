@@ -2,9 +2,7 @@
 // Source: Arc/backends/backend-headless/src/arc/backend/headless/HeadlessApplication.java
 use crate::{runtime::ServerRuntime, server_control::ServerControl};
 use std::{
-    io::{self, BufRead},
     path::PathBuf,
-    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -31,35 +29,10 @@ impl ServerLauncher {
             }
         };
         let runtime = ServerRuntime::initialize(PathBuf::from("config"), assets)?;
-        let mut server = ServerControl::new(runtime)?;
-        let (sender, receiver) = mpsc::channel();
-        thread::Builder::new()
-            .name("Server Controls".into())
-            .spawn(move || {
-                for line in io::stdin().lock().lines() {
-                    if sender.send(line).is_err() {
-                        break;
-                    }
-                }
-            })?;
+        let mut server = ServerControl::new(runtime, args)?;
         server.runtime.server_loaded()?;
+        server.start_input()?;
         server.log("Server loaded. Type 'help' for help.")?;
-        let mut commands = Vec::new();
-        if !args.is_empty() {
-            commands.extend(args.join(" ").split(',').map(str::to_owned));
-        }
-        let startup = server
-            .runtime
-            .settings
-            .get_string("startCommands")
-            .unwrap()
-            .to_owned();
-        if !startup.is_empty() {
-            commands.extend(startup.split(',').map(str::to_owned));
-        }
-        for command in commands {
-            server.handle_command(&command)?;
-        }
         let tick = Duration::from_nanos((1.0f32 / 60.0 * 1_000_000_000.0) as u64);
         let mut target = Instant::now() + tick;
         while !server.exit {
@@ -70,9 +43,7 @@ impl ServerLauncher {
             } else {
                 target = now + tick;
             }
-            for line in receiver.try_iter() {
-                server.handle_command(&line?)?;
-            }
+            server.run_tasks()?;
             graphics.begin_frame();
             server.runtime.frames_per_second = graphics.frames_per_second;
             server.update(graphics.delta_time)?;

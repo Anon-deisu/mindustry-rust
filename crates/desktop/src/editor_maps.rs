@@ -120,9 +120,10 @@ impl super::Application {
     }
 
     pub(super) fn load_editor_source(&mut self, map: mindustry::maps::Map) -> io::Result<()> {
-        let source = self.with_save_runtime(|runtime| {
-            mindustry::io::map_io::read_editor_map(map, runtime)
-        })?;
+        let source = mindustry::io::map_io::EditorMap {
+            selected: &map,
+            steam: self.ui.menu.platform.steam,
+        };
         self.with_editor_simulation(|editor, logic, services| {
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
                 event_owners: mindustry::core::simulation_events::EventOwners::default(),
@@ -146,6 +147,8 @@ impl super::Application {
                 &mut frame,
             )
         })?;
+        self.with_save_runtime(|runtime| mindustry::io::map_io::read_editor_map(source, runtime))?;
+        self.ui.editor.editor.finish_edit_map(&self.logic.world);
         self.map_render_dirty = true;
         Ok(())
     }
@@ -225,16 +228,29 @@ impl super::Application {
         source: &Path,
         success: Option<EditorMapImportSuccess>,
     ) -> Result<(), Box<dyn Error>> {
+        use mindustry::maps::maps::{ImportedMap, find_file, remove_map};
+
         let data = self.ui.settings.settings.get_data_directory();
-        let imported = mindustry::maps::maps::import_map(
-            &mut self.ui.custom.list.maps,
-            source,
-            &data.join("maps"),
-            &self.logic.world,
-            &self.content,
-            Version::current().build,
-        )?;
-        let reference = imported.map.reference();
+        // Maps.importMap sorts before createNewPreview. The desktop preview needs
+        // the simulation owners for Building.init and readAll on the cached tile.
+        let directory = data.join("maps");
+        let destination = find_file(&directory, &source.file_name().unwrap().to_string_lossy());
+        std::fs::create_dir_all(&directory)?;
+        std::fs::copy(source, &destination)?;
+        let map = mindustry::io::map_io::create_map(&destination, true, Version::current().build)?;
+        let reference = map.reference();
+        let maps = &mut self.ui.custom.list.maps;
+        maps.push(map);
+        maps.sort_by(mindustry::maps::Map::compare_to);
+        let index = maps.iter().position(|map| map.reference() == reference).unwrap();
+        let preview = match self.generate_editor_preview(index) {
+            Ok(image) => image,
+            Err(error) => {
+                remove_map(&mut self.ui.custom.list.maps, &reference)?;
+                return Err(error.into());
+            }
+        };
+        let imported = ImportedMap { map: self.ui.custom.list.maps[index].clone(), preview };
         let name = format!("map-preview:{}", reference.object_id());
         let renderer = &mut self.native.as_mut().unwrap().renderer;
         if let Err(error) = renderer.register_nearest_rgba(

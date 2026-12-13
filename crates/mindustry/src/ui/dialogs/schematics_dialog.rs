@@ -915,7 +915,7 @@ impl SchematicsDialog {
             height,
         )
     }
-    fn capture_dialog_bounds(&self) -> Bounds {
+    fn prompt_bounds(&self) -> Bounds {
         let s = self.ui.scale;
         let width = if matches!(self.screen, Screen::Create { .. }) { 440.0 } else { 540.0 } * s;
         let height = 230.0 * s;
@@ -923,15 +923,15 @@ impl SchematicsDialog {
     }
     fn capture_field(&self) -> Bounds {
         let s = self.ui.scale;
-        let dialog = self.capture_dialog_bounds();
+        let dialog = self.prompt_bounds();
         Bounds::new(self.ui.width / 2.0 - 200.0 * s, dialog.y + 80.0 * s, 400.0 * s, 50.0 * s)
     }
-    fn capture_button(&self, index: usize) -> Bounds {
+    fn prompt_button(&self, index: usize) -> Bounds {
         let s = self.ui.scale;
         let width = if matches!(self.screen, Screen::Create { .. }) { 120.0 } else { 200.0 } * s;
         let padding = if matches!(self.screen, Screen::Create { .. }) { 4.0 } else { 2.0 } * s;
         Bounds::new(self.ui.width / 2.0 - width - padding + index as f32 * (width + 2.0 * padding),
-            self.capture_dialog_bounds().y + 8.0 * s, width, 54.0 * s)
+            self.prompt_bounds().y + 8.0 * s, width, 54.0 * s)
     }
     fn edit_field(&self, description: bool) -> Bounds {
         let s = self.ui.scale;
@@ -1066,37 +1066,28 @@ impl SchematicsDialog {
                 for (position, index) in visible.iter().copied().enumerate() {
                     let card = self.card(position, visible.len());
                     let schematic = catalog.schematics[index].borrow();
+                    let listing_or_delete = if context.workshop && schematic.steam_id().is_some() {
+                        (Hit::ViewListing(index), "link", "@view.workshop")
+                    } else {
+                        (Hit::Delete(index), "trash", "@save.delete")
+                    };
                     for (button, (hit, icon, tooltip)) in [
                         (Hit::Info(index), "info", "@info.title"),
                         (Hit::Export(index), "upload", "@editor.export"),
                         (Hit::Edit(index), "pencil", "@schematic.edit"),
-                        (
-                            if schematic.steam_id().is_some() {
-                                Hit::ViewListing(index)
-                            } else {
-                                Hit::Delete(index)
-                            },
-                            if schematic.steam_id().is_some() {
-                                "link"
-                            } else {
-                                "trash"
-                            },
-                            if schematic.steam_id().is_some() {
-                                "@view.workshop"
-                            } else {
-                                "@save.delete"
-                            },
-                        ),
+                        listing_or_delete,
                     ]
                     .into_iter()
                     .enumerate()
                     {
+                        let left = (button as f32 * 50.0 * s).round();
+                        let right = ((button + 1) as f32 * 50.0 * s).round();
                         add(
                             Bounds::new(
-                                card.x + (button as f32 * 50.0 * s).round(),
+                                card.x + left,
                                 card.y + card.width,
-                                (50.0 * s).round(),
-                                (50.0 * s).round(),
+                                right - left,
+                                card.height - card.width,
                             ),
                             hit,
                             String::new(),
@@ -1123,7 +1114,7 @@ impl SchematicsDialog {
                 for (i, (hit, label, icon)) in [
                     (Hit::Back, "@back", "left"),
                     (Hit::Export(*index), "@editor.export", "upload"),
-                    (Hit::Edit(*index), "@edit", "pencil"),
+                    (Hit::Edit(*index), "@edit", "edit"),
                 ]
                 .into_iter()
                 .enumerate()
@@ -1141,9 +1132,9 @@ impl SchematicsDialog {
                 }
             }
             Screen::Create { name } => {
-                add(self.capture_button(0), Hit::Back, bundle.resolve("@cancel").into(),
+                add(self.prompt_button(0), Hit::Back, bundle.resolve("@cancel").into(),
                     None, String::new(), true, false, false);
-                add(self.capture_button(1), Hit::Accept, bundle.resolve("@ok").into(),
+                add(self.prompt_button(1), Hit::Accept, bundle.resolve("@ok").into(),
                     None, String::new(), !name.is_empty(), false, false);
                 add(self.capture_field(), Hit::Field(Field::Name), String::new(),
                     None, String::new(), true, false, false);
@@ -1254,33 +1245,11 @@ impl SchematicsDialog {
                     );
                 }
             }
-            Screen::ReplaceCaptured => {
-                add(self.capture_button(0), Hit::Back, bundle.resolve("@cancel").into(),
+            Screen::ReplaceCaptured | Screen::Delete(_) => {
+                add(self.prompt_button(0), Hit::Back, bundle.resolve("@cancel").into(),
                     Some("cancel"), String::new(), true, false, false);
-                add(self.capture_button(1), Hit::Accept, bundle.resolve("@ok").into(),
+                add(self.prompt_button(1), Hit::Accept, bundle.resolve("@ok").into(),
                     Some("ok"), String::new(), true, false, false);
-            }
-            Screen::Delete(_) => {
-                add(
-                    self.ui.footer(0, 2),
-                    Hit::Back,
-                    bundle.resolve("@cancel").into(),
-                    Some("cancel"),
-                    String::new(),
-                    true,
-                    false,
-                    false,
-                );
-                add(
-                    self.ui.footer(1, 2),
-                    Hit::Accept,
-                    bundle.resolve("@ok").into(),
-                    Some("ok"),
-                    String::new(),
-                    true,
-                    false,
-                    false,
-                );
             }
         }
         if let Screen::Info(index) | Screen::Edit { index, .. } = &self.screen {
@@ -1601,8 +1570,8 @@ impl SchematicsDialog {
             Screen::Delete(_) | Screen::ReplaceCaptured => bundle.resolve("@confirm").into(),
             Screen::Create { .. } => bundle.resolve("@schematic.add").into(),
         };
-        if matches!(self.screen, Screen::Create { .. } | Screen::ReplaceCaptured) {
-            let dialog = self.capture_dialog_bounds();
+        if matches!(self.screen, Screen::Create { .. } | Screen::ReplaceCaptured | Screen::Delete(_)) {
+            let dialog = self.prompt_bounds();
             styles.get("defaultDialog").drawable("stageBackground").unwrap().draw(list,
                 Bounds::new(0.0, 0.0, self.ui.width, self.ui.height), self.ui.scale, 1.0);
             styles.get("defaultDialog").drawable("background").unwrap().draw(list, dialog, self.ui.scale, 1.0);
@@ -1650,8 +1619,14 @@ impl SchematicsDialog {
                     if card.y >= pane.y + pane.height || card.y + card.height <= pane.y {
                         continue;
                     }
-                    list.color = WHITE;
-                    list.nine_patch("pane", card.rect(), s);
+                    let over = pane.contains(mx, my) && card.contains(mx, my);
+                    if over {
+                        let state = if self.pressed == Some(Hit::Select(index)) { "down" } else { "over" };
+                        styles.get("flati").drawable(state).unwrap().draw(list, card, s, 1.0);
+                    } else {
+                        list.color = WHITE;
+                        list.nine_patch("pane", card.rect(), s);
+                    }
                     let schematic = catalog.schematics[index].borrow();
                     let image = Bounds::new(card.x, card.y, card.width, card.width);
                     SchematicImage::default().draw(
@@ -1659,7 +1634,7 @@ impl SchematicsDialog {
                         &schematic,
                         image,
                         s,
-                        pane.contains(mx, my) && card.contains(mx, my),
+                        over,
                         render_preview,
                     );
                     // The source passes Scl.scl(192) to Cell.maxWidth, which scales its argument.
@@ -1753,31 +1728,16 @@ impl SchematicsDialog {
                     s, 0.0, align::CENTER, FontKind::Default);
                 self.name_editor.as_mut().unwrap().draw(list, metrics, 1.0);
             }
-            Screen::ReplaceCaptured => {
+            Screen::ReplaceCaptured | Screen::Delete(_) => {
+                let message = if matches!(self.screen, Screen::Delete(_)) {
+                    "@schematic.delete.confirm"
+                } else {
+                    "@schematic.replace"
+                };
                 list.color = WHITE;
-                list.text_wrapped(bundle.resolve("@schematic.replace"),
+                list.text_wrapped(bundle.resolve(message),
                     [self.ui.width / 2.0, self.ui.height / 2.0], 500.0 * s,
                     s, align::CENTER, FontKind::Default);
-            }
-            Screen::Delete(index) => {
-                list.color = Color::LIGHT_GRAY;
-                list.text_wrapped(
-                    bundle.resolve("@schematic.delete.confirm"),
-                    [self.ui.width / 2.0, self.ui.height / 2.0 + 35.0 * s],
-                    self.pane().width,
-                    s,
-                    align::CENTER,
-                    FontKind::Default,
-                );
-                list.color = Pal::ACCENT;
-                list.text(
-                    catalog.schematics[*index].borrow().name(),
-                    [self.ui.width / 2.0, self.ui.height / 2.0 - 12.0 * s],
-                    s,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Default,
-                );
             }
             _ => {}
         }
@@ -1805,14 +1765,16 @@ impl SchematicsDialog {
                 Hit::Info(_) | Hit::Export(_) | Hit::Edit(_) | Hit::Delete(_) | Hit::ViewListing(_)
             ) && matches!(self.screen, Screen::Library)
             {
-                list.color = if control
-                    .bounds
-                    .contains(self.ui.pointer[0], self.ui.pointer[1])
-                {
-                    Pal::ACCENT
+                let [x, y] = self.ui.pointer;
+                let over = self.pane().contains(x, y) && control.bounds.contains(x, y);
+                let color = if over && self.pressed.as_ref() == Some(&control.hit) {
+                    "imageDownColor"
+                } else if over {
+                    "imageOverColor"
                 } else {
-                    WHITE
+                    "imageUpColor"
                 };
+                list.color = styles.get("emptyi").color(color).unwrap();
                 crate::ui::icon_draw::centered(
                     list,
                     icon_code(control.icon.unwrap()).unwrap(),

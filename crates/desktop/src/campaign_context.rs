@@ -297,6 +297,16 @@ impl MetaWriteHooks for DesktopCampaignHooks<'_, '_> {
 }
 
 impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
+    fn with_patch_content(
+        &mut self,
+        action: &mut dyn for<'owners> FnMut(
+            &'owners mut Planets,
+            &'owners mut SectorPresets,
+        ) -> io::Result<()>,
+    ) -> io::Result<()> {
+        action(self.planets, self.presets)
+    }
+
     fn block_post_init(&self, block: &mut mindustry::world::Block, items: &mindustry::type_::ItemStore) {
         block.post_init(items, &self.planets.all, mindustry::content::Planets::SUN);
     }

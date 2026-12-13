@@ -38,7 +38,7 @@ impl Separator {
         })
     }
     pub fn output_percentages(&self) -> Vec<(crate::ctype::ContentRef, i32)> {
-        let sum: i32 = self.results.iter().map(|stack| stack.amount()).sum();
+        let sum = self.result_weight();
         self.results
             .iter()
             .map(|stack| {
@@ -48,6 +48,9 @@ impl Separator {
                 )
             })
             .collect()
+    }
+    fn result_weight(&self) -> i32 {
+        self.results.iter().fold(0_i32, |sum, stack| sum.wrapping_add(stack.amount()))
     }
 }
 
@@ -69,14 +72,17 @@ impl SeparatorBuild {
         }
     }
     pub fn should_consume(&self, block: &Separator, definition: &Block) -> bool {
-        let items = self.base.items.as_ref().unwrap();
+        Self::should_consume_base(&self.base, block, definition)
+    }
+    pub(super) fn should_consume_base(base: &Building, block: &Separator, definition: &Block) -> bool {
+        let items = base.items.as_ref().unwrap();
         let mut total = items.total();
         if let Some(consumed) = block.input_stacks() {
             for stack in consumed.iter() {
-                total -= items.get(stack.borrow().item.as_ref().unwrap());
+                total = total.wrapping_sub(items.get(stack.borrow().item.as_ref().unwrap()));
             }
         }
-        total < definition.item_capacity && self.base.enabled
+        total < definition.item_capacity && base.enabled
     }
     pub fn can_dump(&self, block: &Block, item: &crate::ctype::ContentRef) -> bool {
         !block.consumes_item(item)
@@ -107,17 +113,18 @@ impl SeparatorBuild {
             let item = {
                 let config = definition.borrow();
                 let ProductionBlock::Separator(block) = &*config else { unreachable!() };
-                let sum: i32 = block.results.iter().map(|stack| stack.amount()).sum();
-                let random = Mathf::random_seed_i32(self.seed as i64, 0, sum - 1);
+                let sum = block.result_weight();
+                let random = Mathf::random_seed_i32(self.seed as i64, 0, sum.wrapping_sub(1));
                 self.seed = self.seed.wrapping_add(1);
-                let mut count = 0;
+                let mut count = 0_i32;
                 let mut item = None;
                 for stack in &block.results {
-                    if random >= count && random < count + stack.amount() {
-                        item = Some(stack.borrow().item.as_ref().unwrap().clone());
+                    let next = count.wrapping_add(stack.amount());
+                    if random >= count && random < next {
+                        item = stack.borrow().item.clone();
                         break;
                     }
-                    count += stack.amount();
+                    count = next;
                 }
                 item
             };
@@ -130,7 +137,7 @@ impl SeparatorBuild {
             }
         }
         let interval = context.block(definition.content_ref()).dump_time as f32 / self.base.time_scale;
-        if context.dump_timer(&self.base, interval) {
+        if context.dump_timer_building(&mut self.base, interval) {
             context.dump(&mut self.base, None)?;
         }
         Ok(())

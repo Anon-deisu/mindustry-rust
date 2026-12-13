@@ -1,11 +1,19 @@
 // Source: core/src/mindustry/ui/dialogs/JoinDialog.java
+// Source: core/src/mindustry/Vars.java
+// Source: core/src/mindustry/io/versions/LegacyIO.java
 use super::network_widgets::DialogFrame;
 use crate::{
     arc::{
         graphics::Color,
-        scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
+        scene::ui::{
+            scroll_pane::{DrawableMetrics, ScrollPane},
+            text_field::{
+                TextField, TextFieldCommand, TextFieldFocusTarget, TextFieldInput, TextFieldKey,
+                TextFieldStyle, next_focus,
+            },
+        },
         settings::{SettingValue, Settings},
-        util::strings::{parse_long, strip_colors},
+        util::strings::{parse_int, parse_long, strip_colors},
     },
     core::Version,
     graphics::draw::{DrawList, FontKind, align},
@@ -14,10 +22,11 @@ use crate::{
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
-        menu_builder::MenuAssetSource,
+        menu_builder::{MenuAssetSource, PaneGesture, pane_bounds},
     },
 };
 use serde::{Deserialize, Serialize};
+use std::{io, time::Instant};
 
 /// JoinDialog.Server: only the persisted address, not a second network Host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,23 +41,19 @@ impl SavedServer {
         *port == 0
     }
 
-    // LegacyIO.readServers uses DataInputStream's modified UTF and signed ints.
-    // Desktop reloads "servers" on each show, so persist before retiring the old key.
-    pub fn import_legacy(settings: &mut Settings) -> std::io::Result<()> {
-        let Some(bytes) = settings.get_bytes("server-list") else {
-            return Ok(());
+    // LegacyIO.readServers appends only complete records, even if a later read fails.
+    fn read_legacy(settings: &Settings, servers: &mut Vec<Self>) -> io::Result<()> {
+        let Some(SettingValue::Binary(bytes)) = settings.get("server-list") else {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "server-list is not binary"));
         };
-        let mut input = Reads::new(bytes);
+        let mut input = Reads::new(bytes.as_slice());
         let count = input.read_i32()?;
-        let mut servers = Vec::new();
         if count > 0 {
             input.read_utf()?; // Serialized type name.
             for _ in 0..count {
                 servers.push(Self { ip: input.read_utf()?, port: input.read_i32()? });
             }
         }
-        settings.put_json("servers", &servers)?;
-        settings.remove("server-list");
         Ok(())
     }
 
@@ -172,7 +177,11 @@ pub struct JoinDialog {
     pub reconnecting: bool,
     pub discovery_running: bool,
     pub community_enabled: bool,
-    pub community_status: String,
+    pub force_be_servers: bool,
+    pub default_servers: Vec<ServerGroup>,
+    pub cached_servers: Vec<ServerGroup>,
+    pub loaded_server_cache: bool,
+    pub fetched_servers: bool,
     pub last_address: Option<SavedServer>,
     pub error: Option<String>,
     pub generation: u64,
@@ -182,13 +191,17 @@ pub struct JoinDialog {
     remote_generation: u64,
     local: Vec<HostRef>,
     groups: Vec<CommunityGroup>,
-    // Header order is separate from the catalog indices used by ping replies.
+    // Header order is separate from the group indices used by this round's replies.
     community_order: Vec<usize>,
     collapsed: [bool; 3],
     sort_ping: bool,
     show_hidden: bool,
     search: String,
-    scroll: f32,
+    scroll: ScrollPane,
+    gesture: Option<PaneGesture>,
+    rows: Vec<Row>,
+    last_columns: Option<usize>,
+    refresh_on_resize: bool,
     focused: usize,
     popup: Option<Popup>,
     address_draft: String,
@@ -213,7 +226,11 @@ impl Default for JoinDialog {
             reconnecting: false,
             discovery_running: false,
             community_enabled: true,
-            community_status: "Community server catalog: awaiting backend connection".into(),
+            force_be_servers: false,
+            default_servers: Vec::new(),
+            cached_servers: Vec::new(),
+            loaded_server_cache: false,
+            fetched_servers: false,
             last_address: None,
             error: None,
             generation: 0,
@@ -228,7 +245,11 @@ impl Default for JoinDialog {
             sort_ping: true,
             show_hidden: false,
             search: String::new(),
-            scroll: 0.0,
+            scroll: ScrollPane::default(),
+            gesture: None,
+            rows: Vec::new(),
+            last_columns: None,
+            refresh_on_resize: false,
             focused: 0,
             popup: None,
             address_draft: String::new(),
@@ -245,6 +266,16 @@ impl Default for JoinDialog {
 impl JoinDialog {
     pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
         self.field_style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.frame.scale);
+        let metric = |name: &str| {
+            let region = assets.region(name);
+            DrawableMetrics {
+                min_width: region.width * self.frame.scale,
+                min_height: region.height * self.frame.scale,
+                ..Default::default()
+            }
+        };
+        self.scroll.style.v_scroll = Some(metric("scroll"));
+        self.scroll.style.v_knob = Some(metric("scroll-knob-vertical-black"));
     }
     pub fn take_text_commands(&mut self) -> Vec<TextFieldCommand> {
         std::mem::take(&mut self.text_commands)
@@ -266,21 +297,20 @@ impl JoinDialog {
         editor.filter(|editor| editor.focused()).map(TextField::instance_id)
     }
     fn prepare_text(&mut self, bundle: &Bundle, metrics: &impl TextMetrics) {
+        self.layout_rows(metrics);
         let name_bounds = self.name_field();
-        let search_bounds = self.rows(metrics).0.into_iter()
-            .find(|row| matches!(row.kind, RowKind::Search)).map(|row| row.bounds);
+        let search_bounds = self.rows.iter().find(|row| matches!(row.kind, RowKind::Search))
+            .map(|row| self.search_field(row.bounds, bundle, metrics));
         if matches!(self.popup, None | Some(Popup::Delete(_))) {
             let name = self.name_editor.get_or_insert_with(|| {
                 let mut editor = TextField::new(&self.name, metrics);
                 editor.max_length = 40; // Vars.maxNameLength
-                editor.set_cursor_position(self.name.encode_utf16().count());
                 editor
             });
             name.set_bounds(name_bounds, metrics);
             if let Some(bounds) = search_bounds {
                 let search = self.search_editor.get_or_insert_with(|| TextField::new(&self.search, metrics));
                 search.set_bounds(bounds, metrics);
-                search.message_text = Some(bundle.resolve("@search").to_owned());
             }
         }
         if matches!(self.popup, Some(Popup::Address { .. })) {
@@ -321,9 +351,9 @@ impl JoinDialog {
             None => return (false, Vec::new()),
         };
         let editor = editor.unwrap();
-        // A commit may arrive without an empty preedit first. Compare it
-        // against the real IP even if it matches the selected candidate.
-        if id == 22 && editor.composition.is_some() && matches!(event, UiInput::TextField(TextFieldInput::ImeCommit(_))) {
+        // A commit can arrive without an empty preedit. Compare it against
+        // the real value even if it matches the selected candidate.
+        if matches!(id, 15 | 22) && editor.composition.is_some() && matches!(event, UiInput::TextField(TextFieldInput::ImeCommit(_))) {
             editor.text_input(&TextFieldInput::ImeCancel, metrics);
         }
         // Arc paste fires changes for deleting the selection and inserting its
@@ -359,11 +389,24 @@ impl JoinDialog {
         for command in response.commands {
             match command {
                 TextFieldCommand::Typed(_) => {},
-                TextFieldCommand::TraverseFocus { .. } => {
-                    // Only these TextFields participate in this dialog's
-                    // traversal; address is the only field in its popup.
+                TextFieldCommand::TraverseFocus { backwards } => {
+                    // Arc traverses the live stage positions, including fields
+                    // outside the pane clip. The address popup has no peer.
                     if self.popup.is_none() && self.community_enabled {
-                        self.focused = if id == 1 { 15 } else { 1 };
+                        let fields = [(1, &self.name_editor), (15, &self.search_editor)].map(|(id, field)| {
+                            let field = field.as_ref().unwrap();
+                            TextFieldFocusTarget {
+                                id,
+                                position: [field.bounds.x, field.bounds.y],
+                                visible: true,
+                                disabled: field.disabled,
+                                focus_traversal: field.focus_traversal,
+                            }
+                        });
+                        let position = fields[usize::from(id == 15)].position;
+                        if let Some(next) = next_focus(id, position, &fields, backwards) {
+                            self.focused = next;
+                        }
                     }
                 }
                 command => self.text_commands.push(command),
@@ -371,7 +414,20 @@ impl JoinDialog {
         }
         (response.handled, commands)
     }
-    pub fn load(&mut self, settings: &Settings, version: &Version) {
+    // JoinDialog.loadServers runs once. Only SaveServers writes the in-memory list back.
+    pub fn load(&mut self, settings: &mut Settings, version: &Version) {
+        self.load_preferences(settings, version);
+        let mut saved: Vec<SavedServer> = settings.get_json("servers", Vec::new);
+        if settings.has("server-list") {
+            saved.clear();
+            if let Err(error) = SavedServer::read_legacy(settings, &mut saved) {
+                eprintln!("Error importing server-list: {error}");
+            }
+            settings.remove("server-list");
+        }
+        self.remote = saved.into_iter().map(RemoteServer::new).collect();
+    }
+    pub fn load_preferences(&mut self, settings: &Settings, version: &Version) {
         self.name = settings.get_string_or("name", "").into();
         self.name_editor = None;
         self.color = Color::rgba8888(settings.get_int_or("color-0", -1) as u32);
@@ -386,22 +442,26 @@ impl JoinDialog {
         {
             self.collapsed[index] = settings.get_bool_or(&format!("collapsed-{key}"), false);
         }
-        let saved: Vec<SavedServer> = settings.get_json("servers", Vec::new);
-        // Desktop re-enters load on every show. Keep the existing lastHost
-        // handles when the persisted records are still the same ordered list.
-        if !self.remote.iter().map(|server| &server.address).eq(saved.iter()) {
-            self.remote = saved.into_iter().map(RemoteServer::new).collect();
-        }
     }
     pub fn show(&mut self) {
+        self.popup = None;
+        self.setup_list();
+        self.shown = true;
+        self.error = None;
+    }
+    // JoinDialog.setup replaces the name/search fields and hosts pane.
+    // F5 and refreshCommunity only replace the contents of its tables.
+    fn setup_list(&mut self) {
         self.name_editor = None;
         self.search_editor = None;
-        self.popup = None;
         self.focused = 0;
         self.frame.pressed = None;
-        self.shown = true;
-        self.scroll = 0.0;
-        self.error = None;
+        self.gesture = None;
+        self.scroll = ScrollPane {
+            style: self.scroll.style,
+            disable: [true, false],
+            ..Default::default()
+        };
     }
     pub fn show_info_once(&mut self, settings: &mut Settings) {
         if !self.steam && !settings.get_bool_or("joininfo", false) {
@@ -410,16 +470,21 @@ impl JoinDialog {
         }
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        let changed = (self.frame.width, self.frame.height, self.frame.scale) != (width, height, scale);
         self.frame.resize(width, height, scale);
+        if changed && self.shown && self.popup.is_none() && !self.connecting {
+            let columns = self.columns();
+            if width.min(height) / scale * 0.9 < 500.0 || self.last_columns != Some(columns) {
+                self.setup_list();
+                self.refresh_on_resize = true;
+            }
+            self.last_columns = Some(columns);
+        }
     }
     pub fn refresh(&mut self) -> Vec<JoinCommand> {
+        self.refresh_on_resize = false;
         self.generation += 1;
-        self.error = None;
-        self.discovery_running = true;
-        self.local.clear();
-        let mut commands = vec![JoinCommand::Discover {
-            generation: self.generation,
-        }];
+        let mut commands = self.refresh_local();
         for index in 0..self.remote.len() {
             commands.push(self.refresh_server(index));
         }
@@ -454,6 +519,10 @@ impl JoinDialog {
         commands
     }
     fn refresh_community(&mut self) -> JoinCommand {
+        // Recreated cards may get the same IDs before the mouse is released.
+        if matches!(self.frame.pressed, Some(200_000..)) {
+            self.frame.pressed = None;
+        }
         self.groups.clear();
         self.community_order.clear();
         JoinCommand::RefreshCommunity { generation: self.generation }
@@ -465,6 +534,9 @@ impl JoinDialog {
         self.local.push(HostRef::new(host));
     }
     pub fn refresh_local(&mut self) -> Vec<JoinCommand> {
+        if matches!(self.frame.pressed, Some(4 | 100_000..=199_999)) {
+            self.frame.pressed = None;
+        }
         self.local.clear();
         self.discovery_running = true;
         self.error = None;
@@ -496,29 +568,42 @@ impl JoinDialog {
             }
         }
     }
-    pub fn set_community_groups(&mut self, groups: Vec<ServerGroup>, settings: &Settings) {
-        self.groups = groups
-            .into_iter()
-            .map(|group| {
-                let favorite = settings.get_bool_or(&format!("{}-favorite", group.key()), false);
-                CommunityGroup {
-                    hidden: settings.get_bool_or(&format!("{}-hidden", group.key()), false),
-                    favorite,
-                    player_count: if favorite { FAVORITE_COUNT_OFFSET } else { 0 },
-                    group,
-                    hosts: Vec::new(),
-                }
-            })
-            .collect();
-        // JoinDialog.refreshCommunity starts halfway through the shuffled list.
-        // Prioritized headers reserve their place but stay invisible until a reply.
-        let middle = self.groups.len() / 2;
-        self.community_order = (middle..self.groups.len()).chain(0..middle)
-            .filter(|&index| {
-                let group = &self.groups[index];
-                (!group.hidden || self.show_hidden) && (group.group.prioritized || group.favorite)
-            })
-            .collect();
+    pub fn community_pings(&mut self, settings: &Settings) -> Vec<(usize, String, i32)> {
+        // The current tables keep their groups when a fetch completes mid-refresh.
+        let mut servers = Vec::<&ServerGroup>::new();
+        if !self.fetched_servers {
+            servers.extend(&self.cached_servers);
+        }
+        servers.extend(&self.default_servers);
+        let middle = servers.len() / 2;
+        let mut pings = Vec::new();
+        for group in servers[middle..].iter().chain(&servers[..middle]).copied() {
+            let key = group.key();
+            let hidden = settings.get_bool_or(&format!("{key}-hidden"), false);
+            if hidden && !self.show_hidden {
+                continue;
+            }
+            let favorite = settings.get_bool_or(&format!("{key}-favorite"), false);
+            let index = self.groups.len();
+            // Prioritized headers reserve their place but stay invisible until a reply.
+            if group.prioritized || favorite {
+                self.community_order.push(index);
+            }
+            self.groups.push(CommunityGroup {
+                group: group.clone(),
+                hidden,
+                favorite,
+                player_count: if favorite { FAVORITE_COUNT_OFFSET } else { 0 },
+                hosts: Vec::new(),
+            });
+            for address in &group.addresses {
+                let mut parts = address.split(':');
+                let ip = parts.next().unwrap().to_owned();
+                let port = parts.next().map_or(6567, |port| parse_int(port, i32::MIN));
+                pings.push((index, ip, port));
+            }
+        }
+        pings
     }
     pub fn add_community_host(&mut self, generation: u64, group: usize, host: Host) {
         if generation != self.generation {
@@ -563,6 +648,12 @@ impl JoinDialog {
         true
     }
     pub fn update(&mut self, delta_ticks: f32) -> Vec<JoinCommand> {
+        if self.shown {
+            self.scroll.act(delta_ticks / 60.0);
+            if self.refresh_on_resize {
+                return self.refresh();
+            }
+        }
         if !self.reconnecting {
             return Vec::new();
         }
@@ -639,12 +730,13 @@ impl JoinDialog {
         ((self.frame.width * 0.9 / self.target_width()) as usize).clamp(1, 4)
     }
     fn pane(&self) -> Bounds {
-        let width = self.target_width() * self.columns() as f32;
+        let s = self.frame.scale;
+        let width = (self.target_width() + 5.0 * s) * self.columns() as f32 + 33.0 * s;
         Bounds::new(
             (self.frame.width - width) / 2.0,
-            84.0 * self.frame.scale,
+            14.0 * s,
             width,
-            self.frame.height - 230.0 * self.frame.scale,
+            (self.frame.height - 160.0 * s).max(0.0),
         )
     }
     fn name_field(&self) -> Bounds {
@@ -690,24 +782,25 @@ impl JoinDialog {
     fn address_width(&self) -> f32 {
         self.target_width() - (6.0 + 10.0 + 5.0 * 34.0) * self.frame.scale
     }
-    fn rows(&self, metrics: &impl TextMetrics) -> (Vec<Row>, f32) {
-        let p = self.pane();
+    fn layout_rows(&mut self, metrics: &impl TextMetrics) {
+        let pane = self.pane();
         let s = self.frame.scale;
-        let mut y = p.y + p.height + self.scroll;
-        let mut rows = Vec::new();
+        let mut y = 0.0;
         let columns = self.columns();
         let width = self.target_width();
+        let content_width = (width + 5.0 * s) * columns as f32;
+        let mut rows = Vec::new();
         for section in 0..if self.community_enabled { 3 } else { 2 } {
             y -= 56.0 * s;
             rows.push(Row {
-                bounds: Bounds::new(p.x, y, p.width, 52.0 * s),
+                bounds: Bounds::new(0.0, y, content_width, 52.0 * s),
                 kind: RowKind::Section(section),
             });
             // The search row belongs to the section, outside the Collapser.
             if section == 2 {
-                y -= 64.0 * s;
+                y -= 78.0 * s;
                 rows.push(Row {
-                    bounds: Bounds::new(p.x, y, p.width - 54.0 * s, 54.0 * s),
+                    bounds: Bounds::new(0.0, y + 12.0 * s, content_width, 54.0 * s),
                     kind: RowKind::Search,
                 });
             }
@@ -723,7 +816,7 @@ impl JoinDialog {
                 if section == 0 && count == 0 {
                     y -= 66.0 * s;
                     rows.push(Row {
-                        bounds: Bounds::new(p.x, y, p.width, 62.0 * s),
+                        bounds: Bounds::new(0.0, y, content_width, 62.0 * s),
                         kind: RowKind::Message(
                             if self.discovery_running {
                                 "@hosts.discovering.any"
@@ -750,9 +843,9 @@ impl JoinDialog {
                     }
                     rows.push(Row {
                         bounds: Bounds::new(
-                            p.x + (index % columns) as f32 * width,
+                            (index % columns) as f32 * (width + 5.0 * s),
                             y,
-                            width - 6.0 * s,
+                            width,
                             height,
                         ),
                         kind: if section == 0 {
@@ -763,13 +856,6 @@ impl JoinDialog {
                     });
                 }
             } else {
-                if self.groups.is_empty() && !self.community_status.is_empty() {
-                    y -= 70.0 * s;
-                    rows.push(Row {
-                        bounds: Bounds::new(p.x, y, p.width, 64.0 * s),
-                        kind: RowKind::Message(self.community_status.clone()),
-                    });
-                }
                 for &group_index in &self.community_order {
                     let group = &self.groups[group_index];
                     if group.group.prioritized && group.hosts.is_empty() {
@@ -777,7 +863,7 @@ impl JoinDialog {
                     }
                     y -= 46.0 * s;
                     rows.push(Row {
-                        bounds: Bounds::new(p.x, y, p.width, 42.0 * s),
+                        bounds: Bounds::new(0.0, y, content_width, 42.0 * s),
                         kind: RowKind::Group(group_index),
                     });
                     for host_index in 0..group.hosts.len() {
@@ -786,9 +872,9 @@ impl JoinDialog {
                         }
                         rows.push(Row {
                             bounds: Bounds::new(
-                                p.x + (host_index % columns) as f32 * width,
+                                (host_index % columns) as f32 * (width + 5.0 * s),
                                 y,
-                                width - 6.0 * s,
+                                width,
                                 174.0 * s,
                             ),
                             kind: RowKind::Community(group_index, host_index),
@@ -797,7 +883,18 @@ impl JoinDialog {
                 }
             }
         }
-        (rows, p.y + p.height + self.scroll - y)
+        // makeButtonOverlay leaves the buttons in front of the scrolling
+        // content. The hosts table reserves their height at its bottom.
+        self.scroll.layout(pane.width, pane.height, [content_width, -y + 70.0 * s]);
+        self.scroll.prepare_draw();
+        let [dx, dy] = self.scroll.widget_position();
+        let left = pane.x + dx + (self.scroll.widget_size[0] - content_width) / 2.0;
+        let top = pane.y + dy + self.scroll.widget_size[1];
+        for row in &mut rows {
+            row.bounds.x += left;
+            row.bounds.y += top;
+        }
+        self.rows = rows;
     }
     fn community_card_id(group: usize, host: usize) -> usize {
         1_000_000 + 2 * (group * 10_000 + host)
@@ -806,8 +903,17 @@ impl JoinDialog {
         let size = 45.0 * self.frame.scale;
         Bounds::new(card.x + card.width - size, card.y + card.height - size, size, size)
     }
-    fn search_button(field: Bounds) -> Bounds {
-        Bounds::new(field.x + field.width, field.y, field.height, field.height)
+    fn section_button(&self, row: Bounds, offset: f32) -> Bounds {
+        let s = self.frame.scale;
+        Bounds::new(row.x + row.width - offset * s, row.y + 8.0 * s, 40.0 * s, 40.0 * s)
+    }
+    fn search_field(&self, row: Bounds, bundle: &Bundle, metrics: &impl TextMetrics) -> Bounds {
+        let s = self.frame.scale;
+        let left = metrics.width(bundle.resolve("@search"), FontKind::Default, s) + 18.0 * s;
+        Bounds::new(row.x + left, row.y, row.width - left - 62.0 * s, row.height)
+    }
+    fn search_button(row: Bounds) -> Bounds {
+        Bounds::new(row.x + row.width - row.height, row.y, row.height, row.height)
     }
     // The add dialog owns one TextField. Editing sets its display text, while
     // Add reuses the live draft, selection and caret left by the last close.
@@ -872,9 +978,13 @@ impl JoinDialog {
         if !self.steam && !self.mobile {
             buttons.push((6, self.help_button(), true));
         }
-        let p = self.pane();
+        let p = pane_bounds(self.pane(), self.scroll.widget_area);
+        if !p.contains(self.frame.pointer[0], self.frame.pointer[1]) {
+            return buttons;
+        }
+        let overlay = buttons.len();
         let s = self.frame.scale;
-        for row in self.rows(metrics).0 {
+        for row in &self.rows {
             let b = row.bounds;
             if b.y + b.height <= p.y || b.y >= p.y + p.height {
                 continue;
@@ -889,28 +999,10 @@ impl JoinDialog {
             };
             match row.kind {
                 RowKind::Section(section) => {
-                    buttons.push((10 + section, clip(b), true));
+                    buttons.push((10 + section, clip(self.section_button(b, 50.0)), true));
                     if section == 2 {
-                        buttons.push((
-                            13,
-                            clip(Bounds::new(
-                                b.x + b.width - 130.0 * s,
-                                b.y,
-                                40.0 * s,
-                                b.height,
-                            )),
-                            true,
-                        ));
-                        buttons.push((
-                            14,
-                            clip(Bounds::new(
-                                b.x + b.width - 85.0 * s,
-                                b.y,
-                                40.0 * s,
-                                b.height,
-                            )),
-                            true,
-                        ));
+                        buttons.push((13, clip(self.section_button(b, 133.0)), true));
+                        buttons.push((14, clip(self.section_button(b, 90.0)), true));
                     }
                 }
                 RowKind::Local(index) => {
@@ -927,13 +1019,12 @@ impl JoinDialog {
                                 34.0 * s,
                                 36.0 * s,
                             )),
-                            (operation != 1 || index > 0)
-                                && (operation != 2 || index + 1 < self.remote.len()),
+                            true,
                         ));
                     }
                 }
                 RowKind::Search => {
-                    buttons.push((15, clip(b), true));
+                    buttons.push((15, clip(self.search_field(b, bundle, metrics)), true));
                     buttons.push((16, clip(Self::search_button(b)), true));
                 }
                 RowKind::Group(group) => {
@@ -963,7 +1054,7 @@ impl JoinDialog {
                     buttons.push((id, clip(b), !self.network_active));
                     buttons.push((id + 1, clip(self.community_add_bounds(b)), true));
                 }
-                RowKind::Message(message) => {
+                RowKind::Message(ref message) => {
                     if message == "@hosts.none" {
                         buttons.push((
                             4,
@@ -979,7 +1070,8 @@ impl JoinDialog {
                 }
             }
         }
-        buttons.reverse(); // Children intercept the parent card/section click.
+        // Footer buttons overlay the pane. Card controls precede their parent.
+        buttons[overlay..].reverse();
         buttons
     }
     fn connect(
@@ -1024,7 +1116,7 @@ impl JoinDialog {
     pub fn connect_to(&mut self, ip: String, port: i32, bundle: &Bundle) -> Vec<JoinCommand> {
         self.connect(SavedServer { ip, port }, None, bundle)
     }
-    fn accept_popup(&mut self, metrics: &impl TextMetrics) -> Vec<JoinCommand> {
+    fn accept_popup(&mut self) -> Vec<JoinCommand> {
         let popup = self.popup.take().unwrap();
         match popup {
             Popup::Address { index } => {
@@ -1047,14 +1139,11 @@ impl JoinDialog {
             }
             Popup::Info(_) => return Vec::new(),
         }
-        // Editing a wrapped address or removing a row can shorten the scroll pane.
-        self.scroll = self.scroll.min((self.rows(metrics).1 - self.pane().height).max(0.0));
         self.save_remote(false)
     }
     fn activate(&mut self, id: usize, bundle: &Bundle, metrics: &impl TextMetrics) -> Vec<JoinCommand> {
         match id {
             0 => self.shown = false,
-            1 | 15 => self.focused = id,
             2 => return vec![JoinCommand::ChooseColor],
             3 => self.open_address(None, metrics),
             4 => return self.refresh_local(),
@@ -1083,8 +1172,7 @@ impl JoinDialog {
             }
             16 => return vec![self.refresh_community()],
             20 => self.popup = None,
-            21 => return self.accept_popup(metrics),
-            22 => {}
+            21 => return self.accept_popup(),
             1000..=99_999 => {
                 let index = (id - 1000) / 8;
                 match (id - 1000) % 8 {
@@ -1095,6 +1183,10 @@ impl JoinDialog {
                             None => self.connect(server.address.clone(), None, bundle),
                         };
                     }
+                    // moveRemote has live arrow buttons at both ends. A click
+                    // there does nothing and never activates the parent card.
+                    1 if index == 0 => {}
+                    2 if index + 1 == self.remote.len() => {}
                     1 | 2 => {
                         let other = if (id - 1000) % 8 == 1 {
                             index - 1
@@ -1154,31 +1246,74 @@ impl JoinDialog {
         }
         Vec::new()
     }
-    pub fn input(&mut self, event: UiInput, bundle: &Bundle, metrics: &impl TextMetrics) -> Vec<JoinCommand> {
-        if let UiInput::PointerMoved { x, y } = &event {
-            self.frame.pointer = [*x, *y];
+    fn pointer_down(&mut self, bundle: &Bundle, metrics: &impl TextMetrics) {
+        let hit = self.frame.hits(self.buttons(bundle, metrics));
+        self.frame.pressed = None;
+        // UI.update clears keyboard focus on clicks outside a TextField.
+        // ScrollPane suspends flick scrolling while selecting search text.
+        if let Some(id @ (1 | 15 | 22)) = hit {
+            self.focused = id;
+            return;
         }
-        if matches!(event, UiInput::PointerDown) && !self.connecting {
-            // Dialog.show focuses the dialog. UI.update clears field focus
-            // when the pointer goes down outside a TextField.
-            self.focused = match self.frame.hits(self.buttons(bundle, metrics)) {
-                Some(id @ (1 | 15 | 22)) => id,
-                _ => 0,
-            };
+        self.focused = 0;
+        let pane = self.pane();
+        let [x, y] = self.frame.pointer;
+        if self.popup.is_none() && !matches!(hit, Some(0 | 3 | 6)) && pane.contains(x, y) {
+            if self.scroll.pointer_down(x - pane.x, y - pane.y, 0, true) {
+                return;
+            }
+            if self.scroll.scroll[1] {
+                self.scroll.gesture_touch_down();
+                self.gesture = Some(PaneGesture::new(0, self.frame.pointer, 0, Instant::now()));
+            }
+        }
+        self.frame.pressed = hit;
+    }
+    pub fn input(&mut self, event: UiInput, bundle: &Bundle, metrics: &impl TextMetrics) -> Vec<JoinCommand> {
+        match &event {
+            UiInput::PointerMoved { x, y } => {
+                self.frame.pointer = [*x, *y];
+                if let Some(gesture) = &mut self.gesture {
+                    if let Some([dx, dy]) = gesture.dragged(
+                        self.frame.pointer, 0, Instant::now(), self.scroll.half_tap_square_size,
+                    ) {
+                        self.scroll.panning = true;
+                        if self.scroll.pan(dx, dy) {
+                            self.frame.pressed = None;
+                        }
+                    }
+                } else if self.scroll.is_dragging() {
+                    let pane = self.pane();
+                    self.scroll.pointer_dragged(*x - pane.x, *y - pane.y, 0);
+                }
+            }
+            UiInput::PointerDown if !self.connecting => {
+                self.layout_rows(metrics);
+                self.pointer_down(bundle, metrics);
+            }
+            UiInput::PointerUp => {
+                self.scroll.pointer_up(0);
+                if let Some(mut gesture) = self.gesture.take()
+                    && gesture.up(self.frame.pointer, 0, Instant::now(), &mut self.scroll)
+                {
+                    self.frame.pressed = None;
+                }
+            }
+            _ => {}
         }
         self.prepare_text(bundle, metrics);
-        let enter = matches!(event, UiInput::KeyEnter | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }))
-            || (matches!(self.popup, Some(Popup::Delete(_))) && matches!(event, UiInput::KeyShiftEnter));
-        if (!enter || self.focused == 22) && !matches!(event, UiInput::KeyEscape) {
+        let enter = matches!(event, UiInput::KeyEnter | UiInput::KeyShiftEnter
+            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }));
+        if !matches!(event, UiInput::KeyEscape) {
             let (handled, commands) = self.input_text(&event, metrics);
-            if handled {
+            // The field's Enter listener still runs after TextField.keyDown.
+            if handled && !(enter && self.focused == 15) {
                 self.prepare_text(bundle, metrics);
                 return commands;
             }
         }
         let mut commands = Vec::new();
         match event {
-            UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons(bundle, metrics)),
             UiInput::PointerUp => {
                 let pressed = self.frame.pressed.take();
                 if let Some(id) = self.frame.hits(self.buttons(bundle, metrics)).filter(|id| Some(*id) == pressed) {
@@ -1198,16 +1333,18 @@ impl JoinDialog {
                 }
             }
             UiInput::KeyF5 if self.popup.is_none() && !self.connecting => commands = self.refresh(),
-            _ if enter && !self.connecting => {
-                if matches!(self.popup, Some(Popup::Delete(_))) {
-                    commands = self.accept_popup(metrics);
-                } else if self.focused == 15 && self.community_enabled && self.popup.is_none() {
+            _ if enter && !self.connecting => match self.popup {
+                Some(Popup::Delete(_)) => commands = self.accept_popup(),
+                Some(Popup::Info(_)) => self.popup = None,
+                None if self.focused == 15 && self.community_enabled => {
                     commands.push(self.refresh_community());
                 }
-            }
-            UiInput::Scroll { amount } if self.popup.is_none() => {
-                self.scroll = (self.scroll + amount * 48.0 * self.frame.scale)
-                    .clamp(0.0, (self.rows(metrics).1 - self.pane().height).max(0.0));
+                _ => {}
+            },
+            // Dialog.updateScrollFocus targets its first pane independently
+            // of which field currently has keyboard focus.
+            UiInput::Scroll { amount } if self.popup.is_none() && !self.connecting => {
+                self.scroll.wheel(0.0, amount);
             }
             _ => {}
         }
@@ -1409,8 +1546,8 @@ impl JoinDialog {
         list.color = self.color;
         list.rect(color.x, color.y, color.width, color.height);
         let p = self.pane();
-        list.push_clip(p.rect());
-        for row in self.rows(metrics).0 {
+        list.push_clip(pane_bounds(p, self.scroll.widget_area).rect());
+        for row in &self.rows {
             let b = row.bounds;
             match row.kind {
                 RowKind::Section(section) => {
@@ -1430,7 +1567,7 @@ impl JoinDialog {
                         list,
                         styles,
                         10 + section,
-                        Bounds::new(b.x + b.width - 40.0 * s, b.y, 40.0 * s, b.height),
+                        self.section_button(b, 50.0),
                         if self.collapsed[section] {
                             "downOpen"
                         } else {
@@ -1445,7 +1582,7 @@ impl JoinDialog {
                             list,
                             styles,
                             13,
-                            Bounds::new(b.x + b.width - 130.0 * s, b.y, 40.0 * s, b.height),
+                            self.section_button(b, 133.0),
                             if self.sort_ping {
                                 "chartBar"
                             } else {
@@ -1459,7 +1596,7 @@ impl JoinDialog {
                             list,
                             styles,
                             14,
-                            Bounds::new(b.x + b.width - 85.0 * s, b.y, 40.0 * s, b.height),
+                            self.section_button(b, 90.0),
                             if self.show_hidden { "eye" } else { "eyeOff" },
                             "emptyi",
                             true,
@@ -1467,8 +1604,8 @@ impl JoinDialog {
                         );
                     }
                 }
-                RowKind::Message(message) => {
-                    self.frame.label(list, bundle, &message, b);
+                RowKind::Message(ref message) => {
+                    self.frame.label(list, bundle, message, b);
                     if message == "@hosts.none" {
                         self.frame.icon_button(
                             list,
@@ -1483,6 +1620,11 @@ impl JoinDialog {
                     }
                 }
                 RowKind::Search => {
+                    list.color = WHITE;
+                    list.text(
+                        bundle.resolve("@search"), [b.x, b.y + b.height / 2.0],
+                        s, 0.0, align::LEFT, FontKind::Default,
+                    );
                     self.search_editor.as_mut().unwrap().draw(list, metrics, 1.0);
                     self.frame.icon_button(
                         list, styles, 16, Self::search_button(b), "zoom", "emptyi", true, false,
@@ -1557,7 +1699,7 @@ impl JoinDialog {
                             ),
                             icon,
                             "emptyi",
-                            (op != 0 || index > 0) && (op != 1 || index + 1 < self.remote.len()),
+                            true,
                             false,
                         );
                     }
@@ -1565,6 +1707,17 @@ impl JoinDialog {
             }
         }
         list.pop_clip();
+        if self.scroll.scroll[1] {
+            let style = styles.get("defaultPane");
+            for (key, rect) in [
+                ("vScroll", self.scroll.v_scroll_bounds),
+                ("vScrollKnob", self.scroll.v_knob_bounds),
+            ] {
+                style.drawable(key).unwrap().draw(
+                    list, pane_bounds(p, rect), s, self.scroll.draw_alpha(),
+                );
+            }
+        }
         for (index, id, text) in [(0, 0, "@back"), (1, 3, "@server.add")] {
             self.frame.button(
                 list,

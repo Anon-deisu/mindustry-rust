@@ -4,7 +4,8 @@ use std::{cell::RefCell, ffi::c_void, io, path::{Path, PathBuf}, rc::Rc};
 use jni::{JNIEnv, objects::{GlobalRef, JClass, JObject, JObjectArray, JString, JBooleanArray, JValue},
     sys::{jboolean, jint, jfloat, JNI_TRUE}};
 use mindustry_client::{
-    client_input::{ClientInput, ElementState, KeyCode, PhysicalPosition},
+    client_input::{ClientInput, ElementState, KeyCode, ModifiersState, MouseButton, MouseScrollDelta,
+        PhysicalPosition, Touch as ClientTouch, TouchPhase as Phase},
     client_runtime::{ClientRuntime, ClientStartup, ClientOutcome},
     client_surface::ClientSurface, desktop_launcher::DesktopConfig,
 };
@@ -43,6 +44,9 @@ struct NativeHost {
     cache: PathBuf,
     startup: ClientStartup,
     landscape: bool,
+    // Android IDs are 0..31. Reserve 32 for the mouse's primary contact.
+    contacts: u64,
+    mouse_buttons: i32,
 }
 impl NativeHost {
     fn new(activity: Rc<AndroidActivity>) -> io::Result<Self> {
@@ -53,6 +57,7 @@ impl NativeHost {
             choosers: Rc::new(RefCell::new(Choosers::default())),
             startup: ClientStartup { mobile: true, ios: false, scale_addition: 0.0 },
             landscape: false,
+            contacts: 0, mouse_buttons: 0,
         })
     }
     fn outcome(&mut self, outcome: ClientOutcome) -> io::Result<()> {
@@ -92,17 +97,68 @@ impl NativeHost {
     fn detach(&mut self) -> io::Result<()> {
         // Ordinary SurfaceHolder loss is NOT ClientRuntime::detach_surface:
         // its future/Application and GPU resources retain this exact context.
+        self.input(ClientInput::FocusLost)?;
         self.surface.as_ref().unwrap().release_window()
     }
     fn input(&mut self, event: ClientInput) -> io::Result<()> {
         if let Some(runtime) = &mut self.runtime {
             if runtime.is_loaded() && self.surface.as_ref().is_some_and(|surface| surface.has_window()) {
+                match &event {
+                    ClientInput::Touch(touch) => {
+                        // A DOWN during asset loading or prior to a focus change
+                        // has no matching gesture in the shared client.
+                        let bit = 1u64 << touch.id;
+                        match touch.phase {
+                            // AndroidInput.maxTouches
+                            Phase::Started if self.contacts.count_ones() == 20 => return Ok(()),
+                            Phase::Started => self.contacts |= bit,
+                            _ if self.contacts & bit == 0 => return Ok(()),
+                            Phase::Ended | Phase::Cancelled => self.contacts &= !bit,
+                            Phase::Moved => {}
+                        }
+                    }
+                    ClientInput::FocusLost => {
+                        self.contacts = 0;
+                        self.mouse_buttons = 0;
+                    }
+                    _ => {}
+                }
                 let outcome = runtime.input(event);
                 self.outcome(outcome)?;
             }
         }
         Ok(())
     }
+    fn mouse(&mut self, x: f32, y: f32, buttons: i32) -> io::Result<()> {
+        // Android reports the same transition through both touch and generic
+        // motion callbacks. Dispatch each changed button once, including chords.
+        let changed = self.mouse_buttons ^ buttons;
+        self.mouse_buttons = buttons;
+        let location = position(x, y);
+        // Keep primary drags and long presses on the same gesture path as
+        // fingers. It dispatches scene clicks before world interactions.
+        if (buttons | changed) & 1 != 0 {
+            let phase = if changed & 1 == 0 { Phase::Moved }
+                else if buttons & 1 != 0 { Phase::Started } else { Phase::Ended };
+            self.input(ClientInput::Touch(ClientTouch { id: 32, location, phase }))?;
+        } else {
+            self.input(ClientInput::PointerMoved(location))?;
+        }
+        for (mask, button) in [(2, MouseButton::Right), (4, MouseButton::Middle),
+            (8, MouseButton::Back), (16, MouseButton::Forward)]
+        {
+            if changed & mask != 0 {
+                let state = if buttons & mask == 0 { ElementState::Released } else { ElementState::Pressed };
+                self.input(ClientInput::Button { button, state })?;
+            }
+        }
+        Ok(())
+    }
+}
+// Arc truncates MotionEvent coordinates and uses height - 1 - y. The shared
+// client performs the height - y transform for both pointers and touches.
+fn position(x: f32, y: f32) -> PhysicalPosition {
+    PhysicalPosition::new(x.trunc() as f64, y.trunc() as f64 + 1.0)
 }
 impl AndroidHost for NativeHost {
     type ScriptContext = AndroidScriptContext<NativeAndroidDexHost>;
@@ -123,6 +179,7 @@ impl AndroidHost for NativeHost {
         self.external = directory.to_owned(); Ok(())
     }
     fn pause_client(&mut self) -> io::Result<()> {
+        self.input(ClientInput::FocusLost)?;
         if let Some(runtime) = &mut self.runtime {
             let outcome = runtime.pause(true);
             self.outcome(outcome)?;
@@ -172,9 +229,8 @@ impl AndroidHost for NativeHost {
         Ok(())
     }
     fn touch_client(&mut self, event: Touch) -> io::Result<()> {
-        use mindustry_client::client_input::{Touch as ClientTouch, TouchPhase as Phase};
         self.input(ClientInput::Touch(ClientTouch {
-            id: event.pointer as u64, location: PhysicalPosition::new(event.x as f64, event.y as f64),
+            id: event.pointer as u64, location: position(event.x, event.y),
             phase: match event.phase { TouchPhase::Down => Phase::Started, TouchPhase::Dragged => Phase::Moved,
                 TouchPhase::Up => Phase::Ended, TouchPhase::Cancelled => Phase::Cancelled },
         }))
@@ -324,8 +380,53 @@ pub extern "system" fn Java_mindustry_rust_RustActivity_nativeTouch(mut env: JNI
     })));
 }
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_mindustry_rust_RustActivity_nativeFocusLost(mut env: JNIEnv, _: JClass) {
+    boundary(&mut env, |_| owner(|launcher| launcher.host.input(ClientInput::FocusLost)));
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_mindustry_rust_RustActivity_nativeMouse(mut env: JNIEnv, _: JClass,
+    x: jfloat, y: jfloat, buttons: jint)
+{
+    boundary(&mut env, |_| owner(|launcher| launcher.host.mouse(x, y, buttons)));
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_mindustry_rust_RustActivity_nativePointerLeft(mut env: JNIEnv, _: JClass) {
+    boundary(&mut env, |_| owner(|launcher| launcher.host.input(ClientInput::PointerLeft)));
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_mindustry_rust_RustActivity_nativeScroll(mut env: JNIEnv, _: JClass,
+    horizontal: jfloat, vertical: jfloat)
+{
+    // ClientRuntime converts positive-up wheel deltas to Arc's positive-down scroll.
+    boundary(&mut env, |_| owner(|launcher| launcher.host.input(ClientInput::Scroll(
+        MouseScrollDelta::LineDelta(horizontal, vertical)))));
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_mindustry_rust_RustActivity_nativeModifiers(mut env: JNIEnv, _: JClass,
+    control: jboolean, shift: jboolean, alt: jboolean, meta: jboolean)
+{
+    boundary(&mut env, |_| owner(|launcher| launcher.host.input(ClientInput::Modifiers(ModifiersState {
+        control: control == JNI_TRUE, shift: shift == JNI_TRUE, alt: alt == JNI_TRUE,
+        super_key_pressed: meta == JNI_TRUE,
+    }))));
+}
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_mindustry_rust_RustActivity_nativeKey(mut env: JNIEnv, _: JClass, code: jint, down: jboolean) {
     boundary(&mut env, |_| owner(|launcher| launcher.on_key(code, down == JNI_TRUE)));
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_mindustry_rust_RustActivity_nativePreedit(mut env: JNIEnv, _: JClass,
+    text: JString, cursor: jint)
+{
+    boundary(&mut env, |env| {
+        let text = string(env, text)?;
+        let event = if text.is_empty() {
+            ClientInput::ImeCancel
+        } else {
+            ClientInput::ImePreedit { text, cursor: Some((cursor as usize, cursor as usize)) }
+        };
+        owner(|launcher| launcher.host.input(event))
+    });
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_mindustry_rust_RustActivity_nativeText(mut env: JNIEnv, _: JClass, text: JString) {
@@ -382,18 +483,27 @@ fn key_code(code: i32) -> KeyCode {
     use KeyCode::*;
     match code {
         4 | 111 => Escape, 19 => ArrowUp, 20 => ArrowDown, 21 => ArrowLeft, 22 => ArrowRight,
-        7 => Digit0, 8 => Digit1, 9 => Digit2, 10 => Digit3, 11 => Digit4,
-        12 => Digit5, 13 => Digit6, 14 => Digit7, 15 => Digit8, 16 => Digit9,
+        7 | 144 => Digit0, 8 | 145 => Digit1, 9 | 146 => Digit2, 10 | 147 => Digit3,
+        11 | 148 => Digit4, 12 | 149 => Digit5, 13 | 150 => Digit6, 14 | 151 => Digit7,
+        15 | 152 => Digit8, 16 | 153 => Digit9,
+        26 => Power,
         29 => KeyA, 30 => KeyB, 31 => KeyC, 32 => KeyD, 33 => KeyE, 34 => KeyF,
-        35 => KeyG, 36 => KeyH, 37 => KeyI, 38 => KeyJ, 40 => KeyL, 41 => KeyM,
-        42 => KeyN, 44 => KeyP, 45 => KeyQ, 46 => KeyR, 47 => KeyS, 48 => KeyT,
-        50 => KeyV, 51 => KeyW, 52 => KeyX, 53 => KeyY, 54 => KeyZ,
-        55 => Comma, 56 => Period, 57 => AltLeft, 58 => AltRight,
+        35 => KeyG, 36 => KeyH, 37 => KeyI, 38 => KeyJ, 39 => KeyK, 40 => KeyL,
+        41 => KeyM, 42 => KeyN, 43 => KeyO, 44 => KeyP, 45 => KeyQ, 46 => KeyR,
+        47 => KeyS, 48 => KeyT, 49 => KeyU, 50 => KeyV, 51 => KeyW, 52 => KeyX,
+        53 => KeyY, 54 => KeyZ,
+        55 | 159 => Comma, 56 | 158 => Period, 57 => AltLeft, 58 => AltRight,
         59 => ShiftLeft, 60 => ShiftRight, 61 => Tab, 62 => Space, 66 => Enter,
-        67 => Backspace, 71 => BracketLeft, 72 => BracketRight, 112 => Delete,
-        113 => ControlLeft, 114 => ControlRight, 117 => SuperLeft, 118 => SuperRight,
-        122 => Home, 123 => End, 124 => Insert, 131 => F1, 135 => F5,
-        136 => F6, 138 => F8, 141 => F11, 142 => F12, 160 => NumpadEnter,
+        67 => Backspace, 68 => Backquote, 69 | 156 => Minus, 70 | 161 => Equal,
+        71 => BracketLeft, 72 => BracketRight, 73 => Backslash, 74 => Semicolon,
+        75 => Quote, 76 | 154 => Slash, 81 | 157 => NumpadAdd, 82 => ContextMenu,
+        91 => AudioVolumeMute, 92 => PageUp, 93 => PageDown, 112 => Delete,
+        113 => ControlLeft, 114 => ControlRight, 115 => CapsLock, 116 => ScrollLock,
+        117 => SuperLeft, 118 => SuperRight, 120 => PrintScreen, 121 => Pause,
+        122 => Home, 123 => End, 124 => Insert,
+        131 => F1, 132 => F2, 133 => F3, 134 => F4, 135 => F5, 136 => F6,
+        137 => F7, 138 => F8, 139 => F9, 140 => F10, 141 => F11, 142 => F12,
+        155 => NumpadMultiply, 160 => NumpadEnter,
         _ => Unidentified,
     }
 }

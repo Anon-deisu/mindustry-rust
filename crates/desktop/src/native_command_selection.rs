@@ -191,6 +191,7 @@ impl super::Application {
         };
         self.ui.hud.shown()
             && self.ui.placement.consumes_pointer_down(left, self.input.pointer, self.input_controller.handler().block.as_ref(), &context)
+            || self.ui.hud.shown() && self.ui.hud.editor_blocks.has_scroll_focus(self.input.pointer)
             || left && self.ui.hud.consumes_pointer_down(self.input.pointer, &self.logic)
             || left && self.ui.hints.consumes_pointer_down(self.input.pointer)
     }

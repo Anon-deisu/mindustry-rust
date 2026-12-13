@@ -469,7 +469,7 @@ pub trait LogicHost {
         property: &LogicObject,
         output: &mut LVar,
         access: LogicAccess,
-    );
+    ) -> Result<(), LogicExecutionError>;
     fn name(&self, object: &LogicObject) -> Vec<u16>;
     fn emoji(&self, object: &LogicObject) -> Option<u16>;
     fn lookup_content(&self, kind: u8, id: i32) -> Option<LogicObject>;
@@ -523,7 +523,11 @@ impl LExecutor {
     pub const MAX_GRAPHICS_BUFFER: usize = 256;
     pub const MAX_DISPLAY_BUFFER: usize = 1024;
     pub const MAX_TEXT_BUFFER: usize = 400;
-    pub fn load(mut builder: LAssembler, ipt: i32) -> Self {
+    /// A freshly placed processor has no numbered variables until its first load.
+    pub fn new(privileged: bool, globals: &super::GlobalVars) -> Self {
+        Self::from_builder(LAssembler::new(privileged, globals), 0, Vec::new())
+    }
+    pub fn load(builder: LAssembler, ipt: i32) -> Self {
         let vars: Vec<_> = builder
             .vars
             .iter()
@@ -536,6 +540,9 @@ impl LExecutor {
         for (index, var) in vars.iter().enumerate() {
             var.borrow_mut().id = index as i32;
         }
+        Self::from_builder(builder, ipt, vars)
+    }
+    fn from_builder(mut builder: LAssembler, ipt: i32, vars: Vec<VarRef>) -> Self {
         let counter = builder.get_var("@counter").unwrap();
         let unit = builder.get_var("@unit").unwrap();
         let thisv = builder.get_var("@this").unwrap();
@@ -869,7 +876,11 @@ impl LExecutor {
                 }
             }
             LInstruction::Op { op, dest, a, b } => {
-                let value = op.eval(&a.borrow(), &b.borrow(), &mut self.random.borrow_mut());
+                let value = if op.unary() {
+                    op.eval_unary(a.borrow().num(), &mut self.random.borrow_mut())
+                } else {
+                    op.eval(&a.borrow(), &b.borrow(), &mut self.random.borrow_mut())
+                };
                 dest.borrow_mut().setnum(value);
             }
             LInstruction::Select {
@@ -929,7 +940,7 @@ impl LExecutor {
                 }
                 let value = value.borrow();
                 if value.isobj {
-                    if let Some(object) = value.obj() {
+                    if let Some(object) = value.obj().filter(|object| object.unlockable_key().is_some()) {
                         if let Some(emoji) = host.emoji(object) {
                             self.text_buffer.push(emoji);
                         }
@@ -1046,7 +1057,7 @@ impl LExecutor {
                 }
                 match (target, property) {
                     (Some(target), Some(property)) if !matches!(&property,LogicObject::Access(access) if access.privileged() && !self.privileged) => {
-                        host.sense(&target, &property, &mut to.borrow_mut(), self.access())
+                        host.sense(&target, &property, &mut to.borrow_mut(), self.access())?
                     }
                     _ => to.borrow_mut().setobj(None),
                 }
@@ -1156,37 +1167,14 @@ impl LExecutor {
                 pack_sign(y.numi()),
             );
             if kind == 10 {
-                let packed = match p1.obj() {
-                    // DisplayCmd is the source's numeric graphics protocol.
-                    Some(LogicObject::Item(reference)) => {
-                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Item as i32
-                    }
-                    Some(LogicObject::Liquid(reference)) => {
-                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Liquid as i32
-                    }
-                    Some(LogicObject::Status(reference)) => {
-                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Status as i32
-                    }
-                    Some(LogicObject::Block(reference)) => {
-                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Block as i32
-                    }
-                    Some(LogicObject::TeamEntry(reference)) => {
-                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Team as i32
-                    }
-                    Some(LogicObject::Weather(reference)) => {
-                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Weather as i32
-                    }
-                    Some(LogicObject::UnitType(reference)) => {
-                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Unit as i32
-                    }
-                    Some(LogicObject::Content { kind, id }) => {
-                        (*id as i32) << 5 | (*kind as i32 & 31)
-                    }
-                    Some(LogicObject::Building(reference)) => host
-                        .display_root_index(reference)
+                let packed = if let Some(content) = p1.obj().and_then(LogicObject::unlockable_key) {
+                    (content.id as i32) << 5 | (content.content_type as i32 & 31)
+                } else if let Some(LogicObject::Building(reference)) = p1.obj() {
+                    host.display_root_index(reference)
                         .map(|index| index << 5 | 30)
-                        .unwrap_or(-1),
-                    _ => -1,
+                        .unwrap_or(-1)
+                } else {
+                    -1
                 };
                 num1 = packed & 1023;
                 num4 = packed >> 10;

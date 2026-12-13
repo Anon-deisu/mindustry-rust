@@ -94,13 +94,9 @@ impl LogisticsState {
             | Self::OverflowDuct(_)
             | Self::OverflowGate
             | Self::Sorter(_) => false,
-            Self::Core(_) => return Err("CoreBuild payload item transfer is not ported"),
-            Self::DuctBridge(_)
-            | Self::ItemBridge(_)
-            | Self::BufferedItemBridge(_)
-            | Self::LiquidBridge(_) => {
-                return Err("bridge payload item link acceptance is not ported");
-            }
+            Self::Core(state) => state.accept_item(build.items.as_ref().unwrap().get(item), _item_context.rules.core_incinerates),
+            // Carried bridges have no valid link; pickup clears ItemBridge.link.
+            Self::DuctBridge(_) | Self::ItemBridge(_) | Self::BufferedItemBridge(_) | Self::LiquidBridge(_) => false,
             // These classes do not override Building.acceptItem.
             Self::DirectionLiquidBridge(_)
             | Self::Conduit(_)
@@ -199,7 +195,7 @@ impl LogisticsState {
             Self::Junction(_) | Self::Sorter(_) => {
                 return Err("source=self is rejected by Junction/Sorter.acceptItem");
             }
-            Self::Core(_) => return Err("CoreBuild payload item transfer is not ported"),
+            Self::Core(state) => handle_core_item(world, build, state, item, frame),
             Self::Storage {
                 linked_core: Some(_),
             } => {
@@ -263,12 +259,8 @@ impl LogisticsState {
                 let liquids = build.liquids.as_ref().unwrap();
                 liquids.current() == liquid || liquids.current_amount() < 0.2
             }
-            Self::ItemBridge(_)
-            | Self::BufferedItemBridge(_)
-            | Self::LiquidBridge(_)
-            | Self::DirectionLiquidBridge(_) => {
-                return Err("bridge payload liquid link acceptance is not ported");
-            }
+            // PayloadLoader calls with source == this, whose carried tile has no bridge link.
+            Self::ItemBridge(_) | Self::BufferedItemBridge(_) | Self::LiquidBridge(_) | Self::DirectionLiquidBridge(_) => false,
             // No acceptLiquid override exists on these subclasses.
             Self::ItemSource(_)
             | Self::ItemVoid(_)
@@ -339,10 +331,18 @@ impl LogisticsState {
             }
             Self::DuctJunction(state) => state.remove_stack_from_building(build, item, amount),
             Self::OverflowDuct(state) => state.remove_stack_from_building(build, item, amount),
-            Self::Core(_)
-            | Self::Storage {
+            Self::Core(_) => {
+                let removed = build.remove_stack(item, amount);
+                core_campaign_item(world, frame, build.team, item, -removed);
+                removed
+            }
+            Self::Storage {
                 linked_core: Some(_),
-            } => return Err("core-linked removeStack campaign accounting is not ported"),
+            } => {
+                let removed = build.remove_stack(item, amount);
+                core_campaign_item(world, frame, build.team, item, -removed);
+                removed
+            }
             // No removeStack override exists on these subclasses.
             Self::Storage { linked_core: None }
             | Self::ItemSource(_)
@@ -382,5 +382,94 @@ impl LogisticsState {
             | Self::Unloader(_)
             | Self::DirectionalUnloader(_) => build.remove_stack(item, amount),
         })
+    }
+}
+
+fn core_campaign_item(
+    world: &World,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    team: crate::TeamId,
+    item: &ItemRef,
+    amount: i32,
+) {
+    if team == frame.state.rules.borrow().default_team && frame.state.is_campaign() {
+        let sector = frame.state.rules.borrow().sector.unwrap();
+        frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+            .borrow()
+            .info
+            .borrow_mut()
+            .handle_core_item(item.id(), amount, world.item_count);
+    }
+}
+
+fn core_incinerate_effect(
+    world: &mut World,
+    build: &Building,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+) {
+    if !crate::arc::math::Mathf::chance(&mut world.rng, 0.3) {
+        return;
+    }
+    let tile = world.resolve_tile(build.tile_ref());
+    if build.was_visible {
+        frame.emit_plain_effect(
+            &world.timers,
+            "coreBurn",
+            tile.worldx(),
+            tile.worldy(),
+            0.0,
+            crate::arc::graphics::Color::WHITE,
+        );
+    }
+}
+fn handle_core_item(
+    world: &mut World,
+    build: &mut Building,
+    state: &mut crate::world::blocks::storage::CoreBuild,
+    item: &ItemRef,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+) {
+    let rules = frame.state.rules.borrow();
+    let team = build.team;
+    let default_team = rules.default_team;
+    let core_incinerates = rules.core_incinerates;
+    let sector = rules.sector;
+    drop(rules);
+
+    let definition = world.logistics.definitions[&build.block.object_id()].clone();
+    let definition_body = definition.borrow();
+    let LogisticsBlock::Core(config) = &*definition_body else {
+        unreachable!("CoreBuild owns CoreBlock");
+    };
+    let incinerate = config.incinerate_non_buildable && !world.items.resolve(item).buildable;
+    drop(definition_body);
+
+    if team == default_team {
+        let count = frame.state.stats.core_item_count.entry(item.clone()).or_default();
+        *count = count.wrapping_add(1);
+    }
+
+    let full = build.items.as_ref().unwrap().get(item) >= state.storage_capacity;
+    let no_effect = state.no_effect;
+    if frame.services.net.server() || !frame.services.net.active() {
+        if team == default_team && frame.state.is_campaign() && !incinerate {
+            let sector = sector.unwrap();
+            frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+                .borrow()
+                .info
+                .borrow_mut()
+                .handle_core_item(item.id(), 1, world.item_count);
+        }
+        if full || incinerate {
+            if !no_effect {
+                core_incinerate_effect(world, build, frame);
+            }
+            state.no_effect = false;
+        } else {
+            build.handle_item(item);
+        }
+    } else if ((core_incinerates && full) || incinerate) && !no_effect {
+        core_incinerate_effect(world, build, frame);
+        state.no_effect = false;
     }
 }

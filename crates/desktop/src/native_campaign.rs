@@ -93,6 +93,7 @@ pub(super) struct NativeCampaignState {
     high_score: Rc<Cell<bool>>,
     pub(super) binding_handled: bool,
     pub(super) binding_closed_this_frame: bool,
+    pub(super) had_serpulo_remaps: bool,
 }
 
 struct RetainedSector {
@@ -231,13 +232,17 @@ impl super::Application {
             UiAction::PlanetCommand(command) => self.handle_planet_command(command)?,
             UiAction::ResearchCommand(command) => match command {
                 ResearchCommand::Database => {
+                    self.ui.minimapfrag.hide();
                     self.ui.planet_dialog.setup();
                     return Ok(Some(UiAction::Database));
                 }
                 ResearchCommand::ContentInfo(content) => {
                     return Ok(Some(UiAction::ShowContentInfo(content)));
                 }
-                ResearchCommand::Closed => self.ui.planet_dialog.setup(),
+                ResearchCommand::Closed => {
+                    self.ui.minimapfrag.hide();
+                    self.ui.planet_dialog.setup();
+                }
                 ResearchCommand::Spend(node) => {
                     let outcome = research_dialog::spend(
                         &mut self.ui.research_dialog,
@@ -323,6 +328,14 @@ impl super::Application {
         Ok(None)
     }
 
+    fn campaign_map_shown(&mut self) {
+        self.ui.minimapfrag.hide();
+        let dialog = &mut self.ui.planet_dialog;
+        dialog.rework_notice = !dialog.campaign_choice
+            && self.native_campaign.had_serpulo_remaps
+            && self.ui.settings.settings.get_bool_once("serpulo-remaps-notice");
+    }
+
     pub(super) fn show_campaign(&mut self) -> io::Result<()> {
         if self.logic.network_client {
             self.ui.show_info("@map.multiplayer");
@@ -349,6 +362,7 @@ impl super::Application {
             .planet_dialog
             .show(&view, &self.ui.settings.settings)
             .map_err(io::Error::other)?;
+        self.campaign_map_shown();
         self.native_campaign.listener = None;
         for key in announced {
             let planet = &mut self.planets.all[key.planet as usize];
@@ -587,6 +601,7 @@ impl super::Application {
                         bundle: &self.ui.bundle,
                     },
                 );
+                self.campaign_map_shown();
                 self.native_campaign.listener = Some(SectorListener::LaunchDestination);
             }
             CampaignBuildConfigCommand::AcceleratorLaunch { source, candidates } => {
@@ -602,6 +617,7 @@ impl super::Application {
                     },
                     &mut self.ui.settings.settings,
                 );
+                self.campaign_map_shown();
                 self.native_campaign.listener = Some(SectorListener::Accelerator(building));
                 for mut event in events {
                     self.fire_campaign_event(&mut event)?;

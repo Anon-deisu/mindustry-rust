@@ -962,18 +962,18 @@ pub fn write_items<W: Write>(output: &mut Writes<W>, stack: &ItemStackRef, item_
 /// TypeIO.readItems(Reads, ItemStack): updates the supplied original object and preserves null item.
 pub fn read_items_into<R: Read>(
     input: &mut Reads<R>, stack: &ItemStackRef,
-    mut resolve_item: impl FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
+    resolve_item: impl FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
 ) -> io::Result<ItemStackRef> {
-    let item = resolve_item(input.read_i16()?);
+    let item = read_content_id(input)?.and_then(resolve_item);
     Ok(stack.set(item, input.read_i32()?))
 }
 /// TypeIO.readItems(Reads): allocates a new stack; its constructor normalizes null to static copper.
 pub fn read_items<R: Read>(
     input: &mut Reads<R>,
-    mut resolve_item: impl FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
+    resolve_item: impl FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
     copper: &crate::ctype::ContentRef,
 ) -> io::Result<ItemStackRef> {
-    let item = resolve_item(input.read_i16()?);
+    let item = read_content_id(input)?.and_then(resolve_item);
     Ok(ItemStackRef::new(item, input.read_i32()?, copper))
 }
 pub fn write_item_stacks<W: Write>(output: &mut Writes<W>, stacks: &ItemStackArrayRef, item_id: impl Fn(&crate::ctype::ContentRef) -> ContentId) -> io::Result<()> {
@@ -1125,11 +1125,12 @@ pub fn read_plan<R: Read>(
     let kind = input.read_u8()?;
     let pos = input.read_i32()?;
     // Matches TypeIO.readPlan's early return for plans outside the loaded world.
-    let Some(tile) = world.tiles.getp(pos) else {
+    if world.tile_at(pos).is_none() {
         return Ok(None);
-    };
+    }
+    let Point2 { x, y } = Point2::unpack(pos);
     let plan = if kind == 1 {
-        BuildPlan::breaking(tile.x as i32, tile.y as i32, world)
+        BuildPlan::breaking(x, y, world)
     } else {
         let block = header.map_id(registry, ContentType::Block, input.read_i16()?);
         let rotation = input.read_i8()? as i32;
@@ -1147,21 +1148,21 @@ pub fn read_plan<R: Read>(
         bind_unit_types(&mut config, units);
         let config = resolve_object_entities(
             config,
-            &|position| world.build_at(position).map(crate::world::Building::object_ref),
+            &|position| world.current_build_ref(position),
             &|id| units.unit_ref(id),
         );
         let config = (has_config && !matches!(config, Object::Null)).then_some(Rc::new(config));
         match block {
             Some(block) => BuildPlan::configured(
-                tile.x as i32,
-                tile.y as i32,
+                x,
+                y,
                 rotation,
                 &world.blocks[block as usize],
                 config,
             ),
             None => BuildPlan {
-                x: tile.x as i32,
-                y: tile.y as i32,
+                x,
+                y,
                 config,
                 ..BuildPlan::default()
             },
@@ -1218,6 +1219,30 @@ pub fn read_plans<R: Read>(
         plans.push(read_plan(input, world, units, header, registry, tech_node)?.map(Into::into));
     }
     Ok(Some(plans))
+}
+
+/// TypeIO.readPlansQueue: the ordinary, unbounded builder queue. The queue and
+/// each plan remain nullable; a plan outside the loaded world occupies its slot.
+pub fn read_plans_queue<R: Read>(
+    input: &mut Reads<R>,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    header: &super::save_version::ContentHeader,
+    registry: &crate::content::ContentRegistry,
+    tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
+) -> io::Result<Option<crate::entities::units::BuildPlanQueue>> {
+    let length = input.read_i32()?;
+    if length == -1 {
+        return Ok(None);
+    }
+    let mut plans = std::collections::VecDeque::new();
+    for _ in 0..length {
+        plans.push_back(match read_plan(input, world, units, header, registry, tech_node)? {
+            Some(plan) => plan.into(),
+            None => crate::entities::units::BuildPlanRef::null(),
+        });
+    }
+    Ok(Some(plans.into()))
 }
 
 /// Player cursor previews use their own compact layout, not BuilderComp's queue.
@@ -1300,7 +1325,7 @@ pub fn read_client_plans<R: Read>(
         let kind = input.read_u8()?;
         let mut config = read_client_plan_config(input, kind)?
             .resolve_blocks(&world.blocks, Some)
-            .map_buildings(&mut |position| world.build_at(position).map(crate::world::Building::object_ref));
+            .map_buildings(&mut |position| world.current_build_ref(position));
         bind_team_entries(&mut config, &world.team_entries)?;
         if let Object::Content(kind, id) = config {
             if id < 0 || id as usize >= registry.count(kind) {
@@ -1381,12 +1406,13 @@ pub fn max_synced_plans(
 }
 pub fn write_plans_queue_net<W: Write>(
     output: &mut Writes<W>,
-    plans: Option<&std::collections::VecDeque<crate::entities::units::BuildPlanRef>>,
+    plans: Option<&crate::entities::units::BuildPlanQueue>,
     position: &impl Fn(&BuildingRef) -> TilePosition,
 ) -> io::Result<()> {
-    let Some(plans) = plans else {
+    let Some(queue) = plans.filter(|queue| !queue.is_null()) else {
         return output.write_i32(-1);
     };
+    let plans = queue.as_option().unwrap();
     let used = max_synced_plans(plans);
     output.write_i32(used as i32)?;
     for plan in plans.iter().take(used) {
@@ -1401,7 +1427,7 @@ pub fn read_plans_queue_net<R: Read>(
     units: &crate::entities::UnitWorld,
     registry: &crate::content::ContentRegistry,
     tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
-) -> io::Result<Option<std::collections::VecDeque<Option<crate::entities::units::BuildPlanRef>>>> {
+) -> io::Result<Option<crate::entities::units::BuildPlanQueue>> {
     let used = input.read_i32()?;
     if used == -1 {
         return Ok(None);
@@ -1418,7 +1444,10 @@ pub fn read_plans_queue_net<R: Read>(
     };
     let mut plans = std::collections::VecDeque::new();
     for _ in 0..used {
-        plans.push_back(read_plan(input, world, units, &live, registry, tech_node)?.map(Into::into));
+        plans.push_back(match read_plan(input, world, units, &live, registry, tech_node)? {
+            Some(plan) => plan.into(),
+            None => crate::entities::units::BuildPlanRef::null(),
+        });
     }
-    Ok(Some(plans))
+    Ok(Some(plans.into()))
 }

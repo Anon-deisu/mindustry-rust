@@ -43,15 +43,37 @@ impl DesktopSurface {
         let window = window.expect("DisplayBuilder was given window attributes");
         let raw = window.window_handle()?.as_raw();
         let display = gl_config.display();
-        let attributes = ContextAttributesBuilder::new()
-            .with_profile(if config.core_profile { GlProfile::Core } else { GlProfile::Compatibility })
-            .with_context_api(ContextApi::OpenGl(Some(Version::new(config.gl.0, config.gl.1)))).build(Some(raw));
-        let context = unsafe { display.create_context(&gl_config, &attributes)? };
+        let create_context = |(major, minor)| {
+            let core = config.core_profile;
+            #[cfg(target_os = "windows")]
+            let core = core && major != 2;
+            let attributes = ContextAttributesBuilder::new()
+                .with_profile(if core { GlProfile::Core } else { GlProfile::Compatibility })
+                .with_context_api(ContextApi::OpenGl(Some(Version::new(major, minor))))
+                .build(Some(raw));
+            unsafe { display.create_context(&gl_config, &attributes) }
+        };
+        // Retry only failed context requests on the same window and pixel format.
+        // Create the surface and make the first successful context current once.
+        let context = create_context(config.gl);
+        #[cfg(target_os = "windows")]
+        let context = config.gl_alternatives.iter().fold(context, |result, &version| {
+            result.or_else(|_| create_context(version))
+        });
+        let context = context?;
         let size = window.inner_size();
         let attributes = SurfaceAttributesBuilder::<WindowSurface>::new().build(raw, NonZeroU32::new(size.width).unwrap(), NonZeroU32::new(size.height).unwrap());
         let surface = unsafe { display.create_window_surface(&gl_config, &attributes)? };
         let context = context.make_current(&surface)?;
         let gl = unsafe { glow::Context::from_loader_function(|name| display.get_proc_address(&CString::new(name).unwrap())) };
+        #[cfg(target_os = "windows")]
+        {
+            use glow::HasContext;
+            let vendor = unsafe { gl.get_parameter_string(glow::VENDOR) };
+            if let Err(error) = crate::desktop_launcher::intel_gpu_check::record_vendor(&vendor) {
+                eprintln!("Failed to update the Intel GPU marker: {error}");
+            }
+        }
         Ok((Rc::new(Self { context: Rc::new(context), surface: Rc::new(surface), window: Rc::new(window) }), Rc::new(gl)))
     }
 

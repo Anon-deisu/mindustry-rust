@@ -3,8 +3,9 @@
 use super::{PowerGraph, PowerWorld};
 use crate::{
     TilePosition,
+    arc::math::geom::Geometry,
     core::World,
-    world::{Block, meta::BlockGroup},
+    world::{Block, Building, meta::BlockGroup},
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -34,28 +35,38 @@ impl PowerDiode {
 
     pub fn update(world: &mut World, position: TilePosition) {
         let building = world.build_at(position).unwrap();
-        let team = building.team;
-        let rotation = building.rotation;
-        let Some(front) = crate::world::blocks::distribution::TransportWorldView::nearby(world, position, rotation) else {
-            return;
-        };
-        let Some(back) = crate::world::blocks::distribution::TransportWorldView::nearby(world, position, (rotation + 2) % 4) else {
-            return;
-        };
-        let back = world.build_at(back).unwrap();
-        let front = world.build_at(front).unwrap();
+        if let Some((back, front)) = Self::connections(world, building) {
+            Self::transfer_graphs(world, back, front);
+        }
+    }
+
+    pub(super) fn update_payload(world: &mut World, building: &Building) {
+        if let Some((back, front)) = Self::connections(world, building) {
+            Self::transfer_graphs(world, back, front);
+        }
+    }
+
+    fn connections(world: &World, building: &Building) -> Option<(i32, i32)> {
+        // Building.front() and back() use the same offset in both directions.
+        let distance = world.resolve_block(&building.block).size / 2 + 1;
+        let direction = Geometry::d4(building.rotation);
+        let dx = direction.x * distance;
+        let dy = direction.y * distance;
+        let front = world.build(building.tile_x() + dx, building.tile_y() + dy)?;
+        let back = world.build(building.tile_x() - dx, building.tile_y() - dy)?;
         if !world.resolve_block(&back.block).has_power
             || !world.resolve_block(&front.block).has_power
-            || back.team != team
-            || front.team != team
+            || back.team != building.team
+            || front.team != building.team
         {
-            return;
+            return None;
         }
         let back_id = back.power.as_ref().unwrap().graph;
         let front_id = front.power.as_ref().unwrap().graph;
-        if back_id == front_id {
-            return;
-        }
+        (back_id != front_id).then_some((back_id, front_id))
+    }
+
+    fn transfer_graphs(world: &mut World, back_id: i32, front_id: i32) {
         let mut back = world.logistics.graphs.remove(&back_id).unwrap();
         let mut front = world.logistics.graphs.remove(&front_id).unwrap();
         Self::transfer(&mut back, &mut front, world);

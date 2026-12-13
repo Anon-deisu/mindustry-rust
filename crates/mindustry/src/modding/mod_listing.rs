@@ -1,6 +1,11 @@
 // Source: core/src/mindustry/mod/ModListing.java
 use serde::{Deserialize, Serialize};
 
+fn scalar_string<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    super::mods::optional_string(input)?
+        .ok_or_else(|| serde::de::Error::custom("expected a scalar string value"))
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ModListing {
@@ -20,6 +25,7 @@ pub struct ModListing {
     pub min_game_version: Option<String>,
     #[serde(deserialize_with = "super::mods::optional_string")]
     pub version: Option<String>,
+    #[serde(deserialize_with = "scalar_string")]
     pub icon_hash: String,
     pub has_scripts: bool,
     pub has_java: bool,
@@ -113,7 +119,9 @@ impl std::fmt::Display for ModListing {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModRelease {
+    #[serde(deserialize_with = "scalar_string")]
     pub id: String,
+    #[serde(deserialize_with = "scalar_string")]
     pub version: String,
 }
 
@@ -153,9 +161,14 @@ mod ordered_releases {
                     f.write_str("ordered release mapping")
                 }
                 fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
-                    let mut entries = Vec::new();
-                    while let Some(pair) = map.next_entry()? {
-                        entries.push(pair);
+                    let mut entries: Vec<(String, ModRelease)> = Vec::new();
+                    while let Some((key, release)) = map.next_entry::<String, ModRelease>()? {
+                        // ArrayMap.put replaces a value in its original slot.
+                        if let Some((_, value)) = entries.iter_mut().find(|(name, _)| name == &key) {
+                            *value = release;
+                        } else {
+                            entries.push((key, release));
+                        }
                     }
                     Ok(Entries(entries))
                 }

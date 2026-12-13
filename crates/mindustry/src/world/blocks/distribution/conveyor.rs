@@ -172,6 +172,7 @@ impl ConveyorBuild {
         } else {
             0.0
         };
+        building.no_sleep();
         building.items.as_mut().unwrap().add(item, 1);
         let index = if angle.abs() == 0 { 0 } else { self.mid };
         self.add(index);
@@ -191,19 +192,24 @@ impl ConveyorBuild {
         item: &crate::ctype::ContentRef,
         amount: i32,
     ) {
+        self.handle_stack_building(world.building_mut(position), item, amount);
+    }
+
+    pub(super) fn handle_stack_building(
+        &mut self,
+        building: &mut crate::world::Building,
+        item: &crate::ctype::ContentRef,
+        amount: i32,
+    ) {
         let amount = amount.min((CAPACITY - self.len) as i32);
         for i in (0..amount).rev() {
             self.add(0);
             self.xs[0] = 0.0;
             self.ys[0] = i as f32 * ITEM_SPACE;
             self.ids[0] = Some(item.clone());
-            world
-                .building_mut(position)
-                .items
-                .as_mut()
-                .unwrap()
-                .add(item, 1);
+            building.items.as_mut().unwrap().add(item, 1);
         }
+        building.no_sleep();
     }
 
     pub fn remove_stack(
@@ -221,6 +227,7 @@ impl ConveyorBuild {
         item: &crate::ctype::ContentRef,
         amount: i32,
     ) -> i32 {
+        building.no_sleep();
         let mut removed = 0;
         for _ in 0..amount {
             for i in 0..self.len {
@@ -296,8 +303,8 @@ impl ConveyorBuild {
         Ok(())
     }
 
-    /// Reads both saved conveyor layouts. The world calls update afterwards,
-    /// after neighboring buildings have been restored.
+    /// Reads both saved conveyor layouts. Building.readAll immediately runs
+    /// update_tile with the active frame after this decode completes.
     pub fn read(&mut self, input: &mut impl Read, revision: u8, map_item: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>) -> io::Result<()> {
         let mut bytes = [0; 4];
         input.read_exact(&mut bytes)?;

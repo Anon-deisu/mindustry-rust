@@ -64,14 +64,11 @@ use crate::{
         Unit, UnitCombatAccess, UnitWorld,
         abilities::{Ability, AbilityRef, EmptyDataAbility},
         unit_ref::UnitRef,
-        units::{BuildPlanRef, ai_controller::AIController, unit_controller::UnitControllerKind},
+        units::{BuildPlanQueue, ai_controller::AIController, unit_controller::UnitControllerKind},
     },
     type_::ControllerFactory,
 };
-use std::{
-    collections::VecDeque,
-    io::{self, Read, Write},
-};
+use std::io::{self, Read, Write};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
@@ -401,7 +398,7 @@ fn read_unit_sync_owned(
                 crate::entities::entity_group::next_id(),
                 class,
                 kind,
-                logic.units.unit_type_ref(crate::content::unit_types::UnitTypes::ALPHA),
+                registry.unit_builtin_reference(crate::content::unit_types::UnitTypes::ALPHA),
                 &mut logic.world,
             );
             unit.set_id(id);
@@ -611,10 +608,7 @@ pub fn read_unit_sync_fields(
             }
             Field::Building => {
                 let position = input.read_i32()?;
-                let building = logic
-                    .world
-                    .build_at(position)
-                    .map(|building| building.object_ref());
+                let building = logic.world.current_build_ref(position);
                 let unit = logic
                     .units
                     .resolve_ref_mut(&mut logic.world, reference, None);
@@ -624,7 +618,15 @@ pub fn read_unit_sync_fields(
                     unit.tether_building = building;
                 }
             }
-            Field::Controller => read_controller_sync(reference, logic, &mut input)?,
+            Field::Controller => {
+                read_controller_sync(reference, logic, &mut input)?;
+                // isLocal() follows the controller immediately, including
+                // during nested payload reads. @SyncLocal uses the value
+                // captured once at the beginning of this packet.
+                let unit = logic.units.resolve_ref_mut(&mut logic.world, reference, None);
+                unit.local = matches!(&unit.controller,
+                    UnitControllerKind::Player(player) if player.ptr_eq(local_player));
+            }
             Field::Elevation => {
                 let value = input.read_f32()?;
                 if !local {
@@ -724,23 +726,10 @@ pub fn read_unit_sync_fields(
                     ),
                 )?;
                 if !local {
-                    let plans = plans.ok_or_else(|| {
-                        io::Error::new(
-                            io::ErrorKind::Unsupported,
-                            "Unit.plans does not yet represent a null network queue",
-                        )
-                    })?;
-                    let plans: VecDeque<_> = plans
-                        .into_iter()
-                        .map(|plan| match plan {
-                            Some(plan) => plan,
-                            None => BuildPlanRef::null(),
-                        })
-                        .collect();
                     logic
                         .units
                         .resolve_ref_mut(&mut logic.world, reference, None)
-                        .plans = plans;
+                        .plans = plans.unwrap_or_else(BuildPlanQueue::null);
                 }
             }
             Field::Shield => {
@@ -757,10 +746,11 @@ pub fn read_unit_sync_fields(
                     .spawned_by_core = input.read_bool()?
             }
             Field::Stack => {
-                let item = header.map_id(registry, ContentType::Item, input.read_i16()?)
-                    .map(|id| registry.item_reference(id));
-                let amount = input.read_i32()?;
-                logic.units.resolve_ref_mut(&mut logic.world, reference, None).stack.set(item, amount);
+                let unit = logic.units.resolve_ref(&logic.world, reference, None);
+                type_io::read_items_into(&mut input, &unit.stack, |id| {
+                    header.map_id(registry, ContentType::Item, id)
+                        .map(|id| registry.item_reference(id))
+                })?;
             }
             Field::Statuses => {
                 let count = input.read_i32()?;
@@ -883,6 +873,7 @@ fn with_entity_reader<T>(
         header,
         lifecycle: &mut frame,
         time: logic.time.time,
+        delta: logic.time.delta,
     });
     for graph in power_graphs {
         logic.world.logistics.graphs.insert(graph.id(), graph);
@@ -927,7 +918,7 @@ fn read_controller_sync(
             }
             3 => {
                 let position = input.read_i32()?;
-                let building = logic.world.build_at(position).map(|building| building.object_ref());
+                let building = logic.world.current_build_ref(position);
                 if !matches!(controller.as_deref(), Some(ControllerState::Logic(_))) {
                     replace = true;
                     replacement = Some(Box::new(ControllerState::Logic(LogicAI::new(
@@ -973,8 +964,8 @@ fn read_controller_sync(
                     if input.read_i8()? == 1 {
                         logic
                             .world
-                            .build_at(input.read_i32()?)
-                            .map(|building| CommandTarget::Building(building.reference.clone()))
+                            .current_build_ref(input.read_i32()?)
+                            .map(CommandTarget::Building)
                     } else {
                         ai.read_attack_target = input.read_i32()?;
                         logic
@@ -1001,9 +992,9 @@ fn read_controller_sync(
                     for _ in 0..count {
                         match input.read_i8()? {
                             0 => {
-                                if let Some(building) = logic.world.build_at(input.read_i32()?) {
+                                if let Some(building) = logic.world.current_build_ref(input.read_i32()?) {
                                     ai.command_queue.push(CommandPosition::Target(
-                                        CommandTarget::Building(building.reference.clone()),
+                                        CommandTarget::Building(building),
                                     ));
                                 }
                             }
@@ -1073,9 +1064,16 @@ fn read_controller_sync(
         controller = replacement;
     }
     if let Some(controller) = controller {
-        logic
-            .units
-            .put_controller_ref(&mut logic.world, reference, controller);
+        if controller.bound_unit_object().is_none() {
+            // TypeIO creates an unbound AI before the later type field is read.
+            // Keep it in the object's own slot until afterSync binds it. The
+            // live ID map can only resolve controllers already bound to a Unit.
+            logic.units.retired_controllers.insert(reference.object_id(), controller);
+        } else {
+            logic
+                .units
+                .put_controller_ref(&mut logic.world, reference, controller);
+        }
     }
     let kind = result?;
     logic

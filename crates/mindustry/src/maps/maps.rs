@@ -56,14 +56,29 @@ pub fn read_filters(
         add_default_ores(&mut filters, world);
         Ok(filters)
     } else {
-        let value = crate::io::json_reader::parse(serialized).map_err(|error| error.to_string())?;
-        value
-            .as_array()
-            .ok_or("Generation filters must be an array")?
-            .iter()
-            .map(|value| Filter::from_json(value, registry))
-            .collect()
+        match decode_filters(serialized, registry) {
+            Ok(filters) => Ok(filters),
+            Err(error) => {
+                eprintln!("[Maps.readFilters] {error}");
+                read_filters("", world, registry)
+            }
+        }
     }
+}
+
+fn decode_filters(serialized: &str, registry: &ContentRegistry) -> Result<Vec<Filter>, String> {
+    let value = crate::io::json_reader::parse(&serialized.replace("io.anuke.", ""))
+        .map_err(|error| error.to_string())?;
+    // SectorGenerateDialog writes "{}": Arc reads it as a new, empty Seq.
+    if value.as_object().is_some_and(|fields| fields.is_empty()) {
+        return Ok(Vec::new());
+    }
+    value
+        .as_array()
+        .ok_or("Generation filters must be an array")?
+        .iter()
+        .map(|value| Filter::from_json(value, registry))
+        .collect()
 }
 
 pub fn add_default_ores(filters: &mut Vec<Filter>, world: &World) {

@@ -15,7 +15,7 @@ pub(super) fn read_fields(
     fields: &[(String, Jval)],
     registry: &mut ContentRegistry,
     assets: &mut super::declared_assets::DeclaredReadAssets<'_>,
-    mut floor_status: Option<super::floor_content::StatusReader<'_, '_>>,
+    mut status_reader: Option<super::floor_content::StatusReader<'_, '_>>,
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
     super::repair_content::begin_declaration(world, reference);
@@ -30,7 +30,16 @@ pub(super) fn read_fields(
     super::logic_content::begin_declaration(world, reference, assets.headless);
     super::drill_content::begin_declaration(world, reference);
     let door = super::door_content::is_door(world, reference);
+    let tractor = world.defense.turrets.tractor_blocks.get(&reference.object_id()).cloned();
+    let special_turret = tractor.is_some()
+        || world.defense.turrets.point_blocks.contains_key(&reference.object_id());
     let wall = super::wall_content::begin_declaration(world, reference);
+    let (shockwave, shock_mine) = world.defense.blocks.get(&reference.object_id())
+        .map_or((false, false), |definition| {
+            use crate::world::blocks::defense::runtime::DefenseBlock;
+            let block = definition.borrow();
+            (matches!(&*block, DefenseBlock::Shockwave(_)), matches!(&*block, DefenseBlock::ShockMine(_)))
+        });
     let crafter = world.production.blocks.get(&reference.object_id())
         .filter(|definition| super::crafter_content::accepts(&definition.borrow()))
         .cloned();
@@ -48,16 +57,34 @@ pub(super) fn read_fields(
         if door && super::door_content::read_region(&name, value, assets.headless)? {
             continue;
         }
+        if (shockwave && name == "heatRegion") || (shock_mine && name == "teamRegion") {
+            // @Load replaces the declared regions with "@-heat" and "@-team-top".
+            if !assets.headless {
+                string(value)?;
+            }
+            continue;
+        }
+        if special_turret && super::special_turret_content::read_region(
+            tractor.is_some(), &name, value, assets.headless,
+        )? {
+            continue;
+        }
         if name == "sizedRegions"
             && super::floor_content::read_sized_regions(world, reference, value, assets.headless)?
         {
             continue;
         }
-        if name == "status" && world.resolve_block(reference).is_floor() && !matches!(value, Jval::String(_)) {
+        if name == "status" && !matches!(value, Jval::String(_))
+            && (world.resolve_block(reference).is_floor() || tractor.is_some())
+        {
             let status = super::floor_content::inline_status(
-                value, floor_status.as_mut(), registry, assets, &mut warnings,
+                value, status_reader.as_mut(), registry, assets, &mut warnings,
             )?;
-            world.floor_mut(reference).unwrap().status = Some(status);
+            if let Some(turret) = &tractor {
+                turret.borrow_mut().status = Some(status);
+            } else {
+                world.floor_mut(reference).unwrap().status = Some(status);
+            }
             continue;
         }
         if name == "drawer" && super::power_content::assign_drawer(
@@ -273,6 +300,9 @@ pub(super) fn read_fields(
                 let block_name = world.resolve_block(reference).content.name.clone();
                 match super::patch_blocks::with_field(world, reference, &name, |field| {
                     match field {
+                        field @ Field::OptionalContent(_, ContentType::Bullet) if shock_mine && name == "bullet" => {
+                            assets.assign_bullet(field, value, registry, &mut warnings)
+                        }
                         // The Color class parser runs for an explicit null as well.
                         Field::OptionalColor(target) if name == "shieldColor" => {
                             *target = Some(read_color(value, &mut warnings)?);
@@ -579,6 +609,7 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
         matches!(&*definition.borrow(),
             DefenseBlock::BuildTurret(_) | DefenseBlock::RepairTurret(_) | DefenseBlock::RepairTower(_)
             | DefenseBlock::TargetDummy(_)
+            | DefenseBlock::Shockwave(_) | DefenseBlock::ShockMine(_)
             | DefenseBlock::Overdrive(_) | DefenseBlock::Radar(_)
             | DefenseBlock::Force(_) | DefenseBlock::BaseShield(_))
     }) {
@@ -683,8 +714,6 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
             || world.production.blocks.contains_key(&object_id)
             || world.defense.blocks.contains_key(&object_id)
             || world.defense.turrets.blocks.contains_key(&object_id)
-            || world.defense.turrets.point_blocks.contains_key(&object_id)
-            || world.defense.turrets.tractor_blocks.contains_key(&object_id)
     }
 }
 

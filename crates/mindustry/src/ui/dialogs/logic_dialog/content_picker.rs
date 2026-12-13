@@ -1,10 +1,10 @@
-// Source: core/src/mindustry/logic/LStatements.java (SensorStatement, SetPropStatement)
+// Source: core/src/mindustry/logic/LStatements.java (Sensor, SetProp, UnitBind, ApplyStatus)
 // Source: core/src/mindustry/logic/LStatement.java (showSelectTable)
+use super::LogicPane;
 use crate::{
     arc::scene::ui::tooltip::{Tooltip, TooltipStyle, TooltipTarget},
-    content::StatusEffects,
     ctype::{ContentKey, ContentType},
-    graphics::draw::{DrawList, FontKind, TextureRegion, align},
+    graphics::draw::{DrawList, FontKind, RegionIdentity, TextureRegion, align},
     logic::LAccess,
     ui::{
         Bundle, Styles, UiInput,
@@ -12,6 +12,7 @@ use crate::{
         element::{Bounds, WHITE, alpha},
         fonts::{icon_code, icon_font},
         icon_draw,
+        menu_builder::MenuAssetSource,
     },
 };
 
@@ -19,6 +20,24 @@ use crate::{
 pub enum ContentPickerKind {
     Sensor,
     SetProp,
+    UnitBind,
+    ApplyStatus,
+}
+
+impl ContentPickerKind {
+    pub(super) fn has_tabs(self) -> bool {
+        matches!(self, Self::Sensor | Self::SetProp)
+    }
+
+    fn contents(self) -> &'static [(usize, ContentType)] {
+        use ContentType::*;
+        match self {
+            Self::Sensor => &[(0, Item), (1, Liquid), (2, Unit), (2, Block)],
+            Self::SetProp => &[(0, Item), (1, Liquid), (2, Status)],
+            Self::UnitBind => &[(0, Unit)],
+            Self::ApplyStatus => &[(0, Status)],
+        }
+    }
 }
 
 enum PickerIcon {
@@ -50,7 +69,8 @@ pub struct ContentPicker {
     anchor: Bounds,
     screen: [f32; 2],
     scale: f32,
-    scroll: f32,
+    pane: LogicPane,
+    error_region: Option<RegionIdentity>,
     pointer: [f32; 2],
     pressed: Option<Hit>,
     opacity: f32,
@@ -68,7 +88,8 @@ impl Default for ContentPicker {
             anchor: Bounds::default(),
             screen: [0.0; 2],
             scale: 1.0,
-            scroll: 0.0,
+            pane: LogicPane::default(),
+            error_region: None,
             pointer: [0.0; 2],
             pressed: None,
             opacity: 0.0,
@@ -79,6 +100,11 @@ impl Default for ContentPicker {
 }
 
 impl ContentPicker {
+    pub(super) fn set_style(&mut self, assets: &impl MenuAssetSource) {
+        self.pane.set_style(assets, self.scale);
+        self.error_region = Some(assets.region("error").identity);
+    }
+
     pub fn show(
         &mut self,
         kind: ContentPickerKind,
@@ -92,79 +118,61 @@ impl ContentPicker {
         self.detach_tooltips();
         self.entries = std::array::from_fn(|_| Vec::new());
         self.kind = kind;
-        self.selected = selected;
+        self.selected = if kind.has_tabs() { selected } else { 0 };
         self.anchor = anchor;
         self.pointer = [
             anchor.x + anchor.width / 2.0,
             anchor.y + anchor.height / 2.0,
         ];
-        self.scroll = 0.0;
+        self.pane = self.pane.fresh();
         self.pressed = None;
 
         let rules = context.logic.state.rules.borrow();
-        for (tab, types) in [
-            (0, &[ContentType::Item][..]),
-            (1, &[ContentType::Liquid][..]),
-            (
-                2,
-                if kind == ContentPickerKind::Sensor {
-                    &[ContentType::Unit, ContentType::Block][..]
-                } else {
-                    &[ContentType::Status][..]
-                },
-            ),
-        ] {
-            for &content_type in types {
-                for id in 0..context.registry.count(content_type) {
-                    let key = ContentKey {
-                        content_type,
-                        id: id as crate::ContentId,
-                    };
-                    let content = context.content(key);
-                    let unlocked = content.unlocked_now_rules(
-                        context.logic.state.is_campaign(),
-                        context.logic.network_client,
-                        &rules.researched,
-                    );
-                    let visible = match (kind, content_type) {
-                        (ContentPickerKind::SetProp, ContentType::Item) => !context.hidden(key),
-                        (ContentPickerKind::SetProp, ContentType::Status) => {
-                            unlocked
-                                && context.logic.units.status_effects[id].show
-                                && key.id != StatusEffects::NONE
-                        }
-                        _ => unlocked && !context.hidden(key),
-                    };
-                    if !visible {
-                        continue;
-                    }
-                    let region = content.ui_icon.as_ref().unwrap();
-                    let icon = if content_type == ContentType::Status && region.name == "error" {
-                        PickerIcon::Glyph("effect")
-                    } else {
-                        PickerIcon::Region(region.clone())
-                    };
-                    self.entries[tab].push(Entry {
-                        symbol: if content_type == ContentType::Status {
-                            format!("@status-{}", content.name)
-                        } else {
-                            format!("@{}", content.name)
-                        },
-                        label: if content_type == ContentType::Status {
-                            content.localized_name.clone()
-                        } else {
-                            String::new()
-                        },
-                        icon: Some(icon),
-                        tooltip_text: None,
-                        tooltip: None,
-                    });
+        let units = &context.logic.units;
+        for &(tab, content_type) in kind.contents() {
+            for id in 0..context.registry.count(content_type) {
+                let key = ContentKey { content_type, id: id as crate::ContentId };
+                let content = context.content(key);
+                let unlocked = || content.unlocked_now_rules(
+                    context.logic.state.is_campaign(),
+                    context.logic.network_client,
+                    &rules.researched,
+                );
+                let visible = match (kind, content_type) {
+                    (ContentPickerKind::UnitBind, _) => unlocked() && !context.hidden(key)
+                        && units.unit_type(key.id).logic_controllable,
+                    (ContentPickerKind::ApplyStatus, _) =>
+                        units.status_effects.active_refs()[id] != units.none_status,
+                    (ContentPickerKind::SetProp, ContentType::Item) => !context.hidden(key),
+                    (ContentPickerKind::SetProp, ContentType::Status) => unlocked()
+                        && units.status_effects[id].show
+                        && units.status_effects.active_refs()[id] != units.none_status,
+                    _ => unlocked() && !context.hidden(key),
+                };
+                if !visible {
+                    continue;
                 }
+                let status = content_type == ContentType::Status;
+                let region = content.ui_icon.as_ref().unwrap();
+                let icon = if status && Some(region.identity) == self.error_region {
+                    PickerIcon::Glyph("effect")
+                } else {
+                    PickerIcon::Region(region.clone())
+                };
+                self.entries[tab].push(Entry {
+                    symbol: if status { format!("@status-{}", content.name) }
+                        else { format!("@{}", content.name) },
+                    label: if status { content.localized_name.clone() } else { String::new() },
+                    icon: Some(icon),
+                    tooltip_text: None,
+                    tooltip: None,
+                });
             }
         }
         let properties: Vec<_> = match kind {
             ContentPickerKind::Sensor => LAccess::senseable(privileged).collect(),
             ContentPickerKind::SetProp => LAccess::SETTABLE.to_vec(),
+            ContentPickerKind::UnitBind | ContentPickerKind::ApplyStatus => Vec::new(),
         };
         for property in properties {
             let name = property.name();
@@ -186,6 +194,7 @@ impl ContentPicker {
             });
         }
         self.shown = true;
+        self.layout();
         self.opacity = 0.0;
         self.animation_start = 0.0;
         self.animation_time = 0.0;
@@ -193,6 +202,10 @@ impl ContentPicker {
 
     pub fn selected(&self) -> usize {
         self.selected
+    }
+
+    pub(super) fn has_tabs(&self) -> bool {
+        self.kind.has_tabs()
     }
 
     pub fn visible(&self) -> bool {
@@ -206,15 +219,20 @@ impl ContentPicker {
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.screen = [width, height];
         self.scale = scale;
-        self.clamp_scroll();
+        self.layout();
     }
 
     /// The parent publishes the current pencil actor bounds after a re-layout.
     pub fn set_anchor(&mut self, anchor: Bounds) {
         self.anchor = anchor;
+        self.layout();
     }
 
     pub fn update(&mut self, delta_ticks: f32) {
+        if self.visible() {
+            self.pane.update(delta_ticks);
+            self.layout();
+        }
         self.animation_time = (self.animation_time + delta_ticks / 60.0).min(0.3);
         let t = self.animation_time / 0.3;
         let fade = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
@@ -243,7 +261,21 @@ impl ContentPicker {
     }
 
     fn is_grid(&self) -> bool {
-        self.selected < 2 || (self.selected == 2 && self.kind == ContentPickerKind::Sensor)
+        match self.kind {
+            ContentPickerKind::UnitBind => true,
+            ContentPickerKind::ApplyStatus => false,
+            ContentPickerKind::Sensor => self.selected < 3,
+            ContentPickerKind::SetProp => self.selected < 2,
+        }
+    }
+
+    fn header_height(&self) -> f32 {
+        if self.has_tabs() { 50.0 * self.scale } else { 0.0 }
+    }
+
+    fn content_width(&self) -> f32 {
+        // ApplyStatusStatement gives each 240-wide button padLeft(-1).
+        if self.kind == ContentPickerKind::ApplyStatus { 239.0 * self.scale } else { 240.0 * self.scale }
     }
 
     fn content_height(&self) -> f32 {
@@ -253,12 +285,14 @@ impl ContentPicker {
         } else {
             count
         };
-        (50.0 + rows as f32 * 40.0) * self.scale
+        self.header_height() + rows as f32 * 40.0 * self.scale
     }
 
     fn frame(&self) -> Bounds {
-        let width = (248.0 * self.scale).min(self.screen[0]);
-        let height = (self.content_height() + 8.0 * self.scale).min(self.screen[1]);
+        let preferred_height = self.content_height() + 8.0 * self.scale;
+        let bar = if preferred_height > self.screen[1] { self.pane.bar_width() } else { 0.0 };
+        let width = (self.content_width() + 8.0 * self.scale + bar).min(self.screen[0]);
+        let height = preferred_height.min(self.screen[1]);
         Bounds::new(
             (self.anchor.x + self.anchor.width / 2.0 - width / 2.0)
                 .clamp(0.0, self.screen[0] - width),
@@ -269,51 +303,47 @@ impl ContentPicker {
         )
     }
 
-    fn pane(&self) -> Bounds {
+    fn layout(&mut self) {
         let frame = self.frame();
-        Bounds::new(
+        let bounds = Bounds::new(
             frame.x + 4.0 * self.scale,
             frame.y + 4.0 * self.scale,
             (frame.width - 8.0 * self.scale).max(0.0),
             (frame.height - 8.0 * self.scale).max(0.0),
-        )
+        );
+        self.pane.layout(bounds, [self.content_width(), self.content_height()], false);
     }
 
     fn tab_bounds(&self, index: usize) -> Bounds {
-        let pane = self.pane();
+        let pane = self.pane.widget();
         Bounds::new(
             pane.x + index as f32 * 60.0 * self.scale,
-            pane.y + pane.height + self.scroll - 50.0 * self.scale,
+            pane.y + pane.height - 50.0 * self.scale,
             60.0 * self.scale,
             50.0 * self.scale,
         )
     }
 
     fn entry_bounds(&self, index: usize) -> Bounds {
-        let pane = self.pane();
+        let pane = self.pane.widget();
         let columns = if self.is_grid() { 6 } else { 1 };
         let width = if self.is_grid() { 40.0 } else { 240.0 } * self.scale;
+        let pad = if self.kind == ContentPickerKind::ApplyStatus { -self.scale } else { 0.0 };
         Bounds::new(
-            pane.x + (index % columns) as f32 * width,
-            pane.y + pane.height + self.scroll
-                - (50.0 + (index / columns + 1) as f32 * 40.0) * self.scale,
+            pane.x + pad + (index % columns) as f32 * width,
+            pane.y + pane.height - self.header_height()
+                - (index / columns + 1) as f32 * 40.0 * self.scale,
             width,
             40.0 * self.scale,
         )
-    }
-
-    fn clamp_scroll(&mut self) {
-        self.scroll = self
-            .scroll
-            .clamp(0.0, (self.content_height() - self.pane().height).max(0.0));
     }
 
     fn hit(&self) -> Hit {
         if !self.frame().contains(self.pointer[0], self.pointer[1]) {
             return Hit::Outside;
         }
-        if self.pane().contains(self.pointer[0], self.pointer[1]) {
-            for index in 0..4 {
+        if self.pane.viewport().contains(self.pointer[0], self.pointer[1]) {
+            for index in 0..self.tab_icons().len() {
                 if self
                     .tab_bounds(index)
                     .contains(self.pointer[0], self.pointer[1])
@@ -334,8 +364,14 @@ impl ContentPicker {
     }
 
     pub fn input(&mut self, event: UiInput) -> Option<String> {
+        if let UiInput::PointerMoved { x, y } = &event {
+            self.pointer = [*x, *y];
+        }
+        if self.pane.input(&event, self.pointer) {
+            if !matches!(event, UiInput::Scroll { .. }) { self.pressed = None; }
+            return None;
+        }
         match event {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown => {
                 // Element.tapped on LStatement's full-screen hitter fires on touchDown.
                 let hit = self.hit();
@@ -352,7 +388,7 @@ impl ContentPicker {
                         Hit::Tab(index) => {
                             self.detach_tooltips();
                             self.selected = index;
-                            self.clamp_scroll();
+                            self.layout();
                         }
                         Hit::Entry(index) => {
                             let value = self.entries[self.selected][index].symbol.clone();
@@ -363,10 +399,6 @@ impl ContentPicker {
                     }
                 }
             }
-            UiInput::Scroll { amount } => {
-                self.scroll += amount * 40.0 * self.scale;
-                self.clamp_scroll();
-            }
             UiInput::KeyEscape => self.hide(),
             UiInput::TextField(crate::arc::scene::ui::text_field::TextFieldInput::NativeFocusLost) => {
                 self.pressed = None;
@@ -376,6 +408,14 @@ impl ContentPicker {
         None
     }
 
+    fn tab_icons(&self) -> &'static [&'static str] {
+        match self.kind {
+            ContentPickerKind::Sensor => &["box", "liquid", "units", "tree"],
+            ContentPickerKind::SetProp => &["box", "liquid", "effect", "tree"],
+            ContentPickerKind::UnitBind | ContentPickerKind::ApplyStatus => &[],
+        }
+    }
+
     pub fn draw(&self, list: &mut DrawList, _bundle: &Bundle, styles: &Styles) {
         if !self.visible() {
             return;
@@ -383,18 +423,8 @@ impl ContentPicker {
         let frame = self.frame();
         list.color = alpha(WHITE, self.opacity);
         list.nine_patch("pane-solid", frame.rect(), self.scale);
-        list.push_clip(self.pane().rect());
-        let icons = [
-            "box",
-            "liquid",
-            if self.kind == ContentPickerKind::Sensor {
-                "units"
-            } else {
-                "effect"
-            },
-            "tree",
-        ];
-        for (index, icon) in icons.into_iter().enumerate() {
+        list.push_clip(self.pane.viewport().rect());
+        for (index, &icon) in self.tab_icons().iter().enumerate() {
             let bounds = self.tab_bounds(index);
             let state = if self.pressed == Some(Hit::Tab(index)) {
                 "down"
@@ -473,28 +503,19 @@ impl ContentPicker {
             }
             if !self.is_grid() {
                 list.color = alpha(WHITE, self.opacity);
-                list.text(
+                let inset = if entry.icon.is_some() { (5.0 + 24.0) * self.scale } else { 0.0 };
+                list.text_wrapped(
                     &entry.label,
-                    if entry.icon.is_some() {
-                        [bounds.x + 34.0 * self.scale, bounds.y + bounds.height / 2.0]
-                    } else {
-                        [
-                            bounds.x + bounds.width / 2.0,
-                            bounds.y + bounds.height / 2.0,
-                        ]
-                    },
+                    [bounds.x + (bounds.width + inset) / 2.0, bounds.y + bounds.height / 2.0],
+                    bounds.width - inset,
                     self.scale,
-                    0.0,
-                    if entry.icon.is_some() {
-                        align::LEFT
-                    } else {
-                        align::CENTER
-                    },
+                    align::CENTER,
                     FontKind::Default,
                 );
             }
         }
         list.pop_clip();
+        self.pane.draw_bar(list, styles, self.scale, self.opacity);
         list.reset();
     }
 
@@ -502,7 +523,7 @@ impl ContentPicker {
         if !self.shown {
             return Vec::new();
         }
-        let pane = self.pane();
+        let pane = self.pane.viewport();
         let bounds: Vec<_> = (0..self.entries[self.selected].len())
             .map(|index| self.entry_bounds(index))
             .collect();

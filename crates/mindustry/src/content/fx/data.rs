@@ -134,15 +134,14 @@ fn leg_destroy(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer,
 fn debug_line(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
     // Only render coordinates are materialized; the network's mutable Vec2[]
     // and its elements remain the same objects held by EffectState.data.
-    let points: Vec<[f32; 2]> = if let Some(points) = e.data::<Vec<Vec2>>() {
-        points.iter().map(|point| [point.x, point.y]).collect()
+    let network_points: Vec<Vec2>;
+    let points = if let Some(points) = e.data::<Vec<Vec2>>() {
+        points
     } else if let Some(crate::io::type_io::Object::Vec2Array(points)) =
         e.data::<crate::io::type_io::Object>()
     {
-        points.borrow().iter().map(|point| {
-            let point = point.borrow();
-            [point.x, point.y]
-        }).collect()
+        network_points = points.borrow().iter().map(|point| *point.borrow()).collect();
+        &network_points
     } else {
         return;
     };
@@ -150,14 +149,10 @@ fn debug_line(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, 
     d.stroke = 2.0;
     if points.len() == 2 {
         crate::entities::effect::lines::line(
-            d, points[0][0], points[0][1], points[1][0], points[1][1], true,
+            d, points[0].x, points[0].y, points[1].x, points[1].y, true,
         );
     } else {
-        d.push(crate::graphics::draw::Primitive::Polyline {
-            points,
-            stroke: d.stroke,
-            closed: false,
-        });
+        super::positional::chain_polyline(d, points);
     }
     d.reset();
 }

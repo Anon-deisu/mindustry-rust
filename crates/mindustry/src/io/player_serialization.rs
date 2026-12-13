@@ -17,9 +17,11 @@ use super::{
     type_io,
 };
 use crate::{
-    EntityId, TilePosition,
+    ContentId, EntityId, TilePosition,
     arc::math::Mathf,
+    content::ContentRegistry,
     core::World,
+    ctype::ContentType,
     entities::{UnitWorld, comp::player_comp::Player, unit_ref::UnitRef},
     game::Rules,
     type_::UnitEntityKind,
@@ -129,11 +131,25 @@ pub fn read_player(
     rules: &Rules,
     resolver: &mut dyn PlayerUnitResolver,
 ) -> io::Result<()> {
+    read_player_mapped(player, world, units, input, rules, resolver, None)
+}
+
+// NetworkIO reads its local Player before the content header. A Player in an
+// entity chunk instead uses the same temporary content mapping as a Unit.
+pub(super) fn read_player_mapped(
+    player: &mut Player,
+    world: &mut World,
+    units: &mut UnitWorld,
+    input: &mut dyn Read,
+    rules: &Rules,
+    resolver: &mut dyn PlayerUnitResolver,
+    content: Option<(&super::save_version::ContentHeader, &ContentRegistry)>,
+) -> io::Result<()> {
     let mut input = Reads::new(input);
     let revision = input.read_i16()?;
     match revision {
         0..=PLAYER_REVISION => read_fields(
-            player, world, units, &mut input, rules, resolver, revision, false,
+            player, world, units, &mut input, rules, resolver, revision, false, content,
         ),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -180,6 +196,7 @@ pub fn read_player_sync(
         services.player_units,
         PLAYER_REVISION,
         true,
+        None,
     )?;
     let mut frame = crate::core::runtime_context::UnitFrameContext {
         event_owners: crate::core::simulation_events::EventOwners::default(),
@@ -249,7 +266,12 @@ fn read_fields(
     resolver: &mut dyn PlayerUnitResolver,
     revision: i16,
     sync: bool,
+    content: Option<(&super::save_version::ContentHeader, &ContentRegistry)>,
 ) -> io::Result<()> {
+    let map = |kind: ContentType, id: ContentId| match content {
+        Some((header, registry)) => header.map_id(registry, kind, id),
+        None => Some(id),
+    };
     let local = sync && player.local;
     for field in FIELDS {
         if !field.present(revision, sync) {
@@ -269,7 +291,8 @@ fn read_fields(
                 player.last_command = if id == 255 {
                     None
                 } else {
-                    world.unit_commands.get(id as usize).map(|_| id as i16)
+                    map(ContentType::UnitCommand, id as i16)
+                        .and_then(|id| world.unit_commands.get(id as usize).map(|_| id))
                 };
             }
             Field::MouseX => {
@@ -287,7 +310,8 @@ fn read_fields(
             Field::Name => player.name = type_io::read_string(input)?,
             Field::SelectedBlock => {
                 let id = input.read_i16()?;
-                let value = world.blocks.get(id as usize).map(|block| block.reference());
+                let value = map(ContentType::Block, id)
+                    .and_then(|id| world.blocks.get(id as usize)).map(|block| block.reference());
                 if !local {
                     player.selected_block = value;
                 }

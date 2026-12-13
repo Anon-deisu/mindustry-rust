@@ -3,7 +3,10 @@ use crate::{
     ContentId,
     arc::{
         events::EventListener, graphics::Color, settings::Settings,
-        scene::ui::scroll_pane::ScrollPane,
+        scene::ui::{
+            scroll_pane::{DrawableMetrics, ScrollPane},
+            text_field::TextFieldInput,
+        },
         structs::{JavaHash, ObjectMap},
     },
     content::{
@@ -15,18 +18,20 @@ use crate::{
     entities::{UnitWorld, application_tasks::ApplicationTask},
     game::{Objective, ObjectiveContext, event_type::UnlockEvent},
     graphics::draw::{DrawList, FontKind, align},
+    input::Key,
     type_::{ItemRef, ItemSeq, ItemStore, Sector, SectorId, SectorRef},
     ui::{
         Bundle, Styles, UiInput,
-        element::{Bounds, WHITE, lerp_color, rgba},
+        element::{Bounds, TextMetrics, WHITE, lerp_color, rgba},
         fonts::{ContentIconSource, icon_code},
+        menu_builder::{MenuAssetSource, PaneGesture, pane_bounds},
         layout::{
             branch_tree_layout::{BranchTreeLayout, TreeLocation},
             tree_layout::{Tree, TreeLayout, TreeNode},
         },
     },
 };
-use std::{cell::Cell, io, rc::Rc};
+use std::{cell::Cell, io, rc::Rc, time::Instant};
 
 /// A borrow of application-owned campaign state, shared by the planet and research dialogs.
 pub struct CampaignView<'a> {
@@ -467,8 +472,14 @@ pub struct ResearchDialog {
     // Scene.mouseOverElement survives View.rebuild clearing the info table.
     mouse_over_node: Option<(TechNodeId, bool)>,
     pressed: Option<Hit>,
-    drag_origin: Option<[f32; 2]>,
+    drag_origin: Option<(Key, [f32; 2])>,
+    item_drag: bool,
     root_pane: ScrollPane,
+    root_bounds: Bounds,
+    root_padding: [f32; 4],
+    root_gesture: Option<PaneGesture>,
+    root_checked: bool,
+    selector_bottom: f32,
     moved: bool,
     measured_description: Option<(TechNodeId, f32)>,
     measured_info_width: Option<(TechNodeId, f32)>,
@@ -502,7 +513,13 @@ impl Default for ResearchDialog {
             mouse_over_node: None,
             pressed: None,
             drag_origin: None,
+            item_drag: false,
             root_pane: ScrollPane::default(),
+            root_bounds: Bounds::default(),
+            root_padding: [0.0; 4],
+            root_gesture: None,
+            root_checked: true,
+            selector_bottom: 0.0,
             moved: false,
             measured_description: None,
             measured_info_width: None,
@@ -559,6 +576,20 @@ impl ResearchDialog {
         self.viewport = [width, height];
         self.scale = scale;
     }
+    pub fn resume_pointer(&mut self, pointer: [f32; 2]) {
+        self.pointer = pointer;
+        self.mouse_over_node = None;
+    }
+    fn cancel_press(&mut self) {
+        self.drag_origin = None;
+        self.item_drag = false;
+        self.item_display.cancel_drag();
+        self.pressed = None;
+        self.moved = false;
+        self.root_gesture = None;
+        self.root_pane.panning = false;
+        self.root_pane.cancel();
+    }
     pub fn show(
         &mut self,
         view: &CampaignView<'_>,
@@ -578,9 +609,7 @@ impl ResearchDialog {
             self.pointer = pointer;
         }
         self.select_tree = false;
-        self.drag_origin = None;
-        self.pressed = None;
-        self.moved = false;
+        self.cancel_press();
         // shown() switches trees without resetting View pan/scale; only selector clicks reset them.
         self.switch_tree(view, root);
     }
@@ -803,25 +832,60 @@ impl ResearchDialog {
     }
     fn selector_back(&self) -> Bounds {
         let s = self.scale;
-        Bounds::new(self.viewport[0] / 2.0 - 105.0 * s, 6.0 * s, 210.0 * s, 64.0 * s)
+        Bounds::new(self.viewport[0] / 2.0 - 105.0 * s, self.selector_bottom + 6.0 * s, 210.0 * s, 64.0 * s)
     }
-    fn root_list(&self, count: usize) -> Bounds {
+    fn layout_roots(
+        &mut self,
+        count: usize,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+    ) -> Bounds {
         let s = self.scale;
-        let back = self.selector_back();
-        let bottom = back.y + back.height + 12.0 * s;
-        let height = (count as f32 * 60.0 * s).min(self.viewport[1] - 2.0 * bottom);
-        Bounds::new(
-            self.viewport[0] / 2.0 - 150.0 * s,
-            (self.viewport[1] - height) / 2.0,
-            300.0 * s,
-            height,
-        )
+        let [left, right, top, bottom] = assets.drawable_padding("window-empty").map(|v| v * s);
+        self.selector_bottom = bottom;
+        let title_height = metrics.line_height(FontKind::Default, s);
+        let title = Bounds::new(left, self.viewport[1] - top - title_height,
+            self.viewport[0] - left - right, title_height);
+        let metric = |name: &str| {
+            let region = assets.region(name);
+            DrawableMetrics {
+                min_width: region.width * s,
+                min_height: region.height * s,
+                ..Default::default()
+            }
+        };
+        let track = metric("scroll");
+        let knob = metric("scroll-knob-vertical-black");
+        self.root_pane.style.v_scroll = Some(track);
+        self.root_pane.style.v_knob = Some(knob);
+        self.root_padding = assets.drawable_padding("button").map(|v| v * s);
+        let [l, r, t, b] = self.root_padding;
+        let pref = [300.0 * s + l + r, count as f32 * 60.0 * s + t + b];
+        let available = (title.y - bottom - (11.0 + 76.0 + 12.0) * s).max(0.0);
+        let height = pref[1].min(available);
+        let bar = if pref[1] > height { track.min_width.max(knob.min_width) } else { 0.0 };
+        let width = (pref[0] + bar).min((title.width - 12.0 * s).max(0.0));
+        self.root_bounds = Bounds::new(
+            title.x + (title.width - width) / 2.0,
+            bottom + 82.0 * s + (available - height) / 2.0,
+            width, height,
+        );
+        self.root_pane.layout(width, height, pref);
+        self.root_pane.prepare_draw();
+        title
     }
-    fn root_row(&self, pane: Bounds, index: usize) -> Bounds {
+    fn root_widget(&self) -> Bounds {
+        let [dx, dy] = self.root_pane.widget_position();
+        let [width, height] = self.root_pane.widget_size;
+        Bounds::new(self.root_bounds.x + dx, self.root_bounds.y + dy, width, height)
+    }
+    fn root_row(&self, index: usize) -> Bounds {
+        let widget = self.root_widget();
         let height = 60.0 * self.scale;
         Bounds::new(
-            pane.x, pane.y + pane.height - (index + 1) as f32 * height + self.root_pane.visual_scroll(1),
-            pane.width, height,
+            widget.x + self.root_padding[0],
+            widget.y + widget.height - self.root_padding[2] - (index + 1) as f32 * height,
+            300.0 * self.scale, height,
         )
     }
     fn info_bounds(&self, view: &CampaignView<'_>, id: TechNodeId) -> Bounds {
@@ -881,19 +945,21 @@ impl ResearchDialog {
         list.transform = parent_transform;
     }
     fn hit(&self, view: &CampaignView<'_>) -> Option<Hit> {
-        let [x, y] = self.pointer;
+        self.hit_at(view, self.pointer)
+    }
+    fn hit_at(&self, view: &CampaignView<'_>, [x, y]: [f32; 2]) -> Option<Hit> {
         if self.select_tree {
             if self.selector_back().contains(x, y) {
                 return Some(Hit::Back);
             }
             let roots = self.roots(view);
-            let pane = self.root_list(roots.len());
+            let pane = pane_bounds(self.root_bounds, self.root_pane.widget_area);
             if !pane.contains(x, y) {
                 return None;
             }
             return roots.iter()
                 .enumerate()
-                .find(|(i, _)| self.root_row(pane, *i).contains(x, y))
+                .find(|(i, _)| self.root_row(*i).contains(x, y))
                 .map(|(_, id)| Hit::Root(*id));
         }
         if self.footer(false).contains(x, y) {
@@ -930,6 +996,17 @@ impl ResearchDialog {
             .find(|node| node.visible && self.node_bounds(node).contains(x, y))
             .map(|node| Hit::Node(node.id))
     }
+    pub fn hand_cursor_at(&self, view: &CampaignView<'_>, pointer: [f32; 2]) -> bool {
+        if !self.shown || self.mobile {
+            return false;
+        }
+        match self.hit_at(view, pointer) {
+            Some(Hit::Back | Hit::Database | Hit::RootSelect | Hit::Items) => true,
+            Some(Hit::Node(_)) => !view.logic.network_client,
+            Some(Hit::Info(_)) => self.panel.selectable,
+            _ => false,
+        }
+    }
     fn update_hover(&mut self, view: &CampaignView<'_>) {
         if self.mobile || self.drag_origin.is_some() || self.select_tree {
             return;
@@ -958,12 +1035,15 @@ impl ResearchDialog {
     /// The tree selector is a separate child dialog with its own keyboard focus.
     pub fn close_from_binding(&mut self) -> Option<ResearchCommand> {
         if self.select_tree { return None; }
+        self.cancel_press();
         self.shown = false;
         Some(ResearchCommand::Closed)
     }
     pub fn input(&mut self, event: UiInput, view: &CampaignView<'_>) -> Option<ResearchCommand> {
         match event {
-            UiInput::KeyEscape => {
+            UiInput::TextField(TextFieldInput::NativeFocusLost) => self.cancel_press(),
+            UiInput::KeyEscape | UiInput::KeyBindingEvent(Key::Back) => {
+                self.cancel_press();
                 if self.select_tree {
                     self.select_tree = false;
                 } else {
@@ -974,35 +1054,100 @@ impl ResearchDialog {
             UiInput::PointerMoved { x, y } => {
                 let delta = [x - self.pointer[0], y - self.pointer[1]];
                 self.pointer = [x, y];
-                if let Some(origin) = self.drag_origin {
+                if self.select_tree {
+                    if let Some(gesture) = &mut self.root_gesture {
+                        if let Some([dx, dy]) = gesture.dragged(
+                            self.pointer, 0, Instant::now(), self.root_pane.half_tap_square_size,
+                        ) {
+                            self.root_pane.panning = true;
+                            if self.root_pane.pan(dx, dy) {
+                                self.pressed = None;
+                            }
+                        }
+                    } else {
+                        self.root_pane.pointer_dragged(x - self.root_bounds.x, y - self.root_bounds.y, 0);
+                    }
+                    return None;
+                }
+                if let Some((_, origin)) = self.drag_origin {
                     // ElementGestureListener uses a 20-pixel half tap square, not per-event speed.
                     self.moved |= (x - origin[0]).abs() >= 20.0 || (y - origin[1]).abs() >= 20.0;
-                    if self.moved {
-                        self.pan[0] += delta[0] / self.zoom;
-                        self.pan[1] += delta[1] / self.zoom;
-                        self.clamp();
+                    if self.item_drag {
+                        if self.item_display.pointer_moved(self.pointer) {
+                            self.pressed = None;
+                        }
+                    } else if self.moved {
+                            self.pan[0] += delta[0] / self.zoom;
+                            self.pan[1] += delta[1] / self.zoom;
+                            self.clamp();
                     }
                 }
                 self.update_hover(view);
             }
-            UiInput::PointerDown => {
-                self.pressed = self.hit(view);
-                if self.mobile && self.pressed.is_none() && !self.select_tree
+            UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown => {
+                if self.drag_origin.is_some() {
+                    return None;
+                }
+                let button = match event {
+                    UiInput::PointerRightDown => Key::MouseRight,
+                    UiInput::PointerMiddleDown => Key::MouseMiddle,
+                    _ => Key::MouseLeft,
+                };
+                self.drag_origin = Some((button, self.pointer));
+                self.moved = false;
+                self.pressed = if button == Key::MouseLeft { self.hit(view) } else { None };
+                self.item_drag = self.hit(view) == Some(Hit::ItemPane);
+                if self.item_drag {
+                    self.item_display.pointer_down(button, self.pointer);
+                }
+                if self.select_tree {
+                    let [x, y] = self.pointer;
+                    if self.root_bounds.contains(x, y) {
+                        if self.root_pane.pointer_down(
+                            x - self.root_bounds.x, y - self.root_bounds.y, 0, button == Key::MouseLeft,
+                        ) {
+                            self.pressed = None;
+                        } else if self.root_pane.scroll[0] || self.root_pane.scroll[1] {
+                            self.root_pane.gesture_touch_down();
+                            self.root_gesture = Some(PaneGesture::new(0, self.pointer, 0, Instant::now()));
+                        }
+                    }
+                    return None;
+                }
+                if self.mobile && self.pressed.is_none()
                     && !self.hover_node.is_some_and(|id| {
                         self.info_bounds(view, id).contains(self.pointer[0], self.pointer[1])
                     })
                 {
                     self.clear_info();
                 }
-                self.drag_origin = (!self.select_tree
-                    && (self.pressed.is_none() || matches!(self.pressed, Some(Hit::Node(_)))))
-                    .then_some(self.pointer);
-                self.moved = false;
             }
-            UiInput::PointerUp => {
+            UiInput::PointerUp | UiInput::PointerRightUp | UiInput::PointerMiddleUp => {
+                let button = match event {
+                    UiInput::PointerRightUp => Key::MouseRight,
+                    UiInput::PointerMiddleUp => Key::MouseMiddle,
+                    _ => Key::MouseLeft,
+                };
+                if self.drag_origin?.0 != button {
+                    return None;
+                }
                 self.drag_origin = None;
-                if self.moved {
+                if self.item_display.pointer_up(button, self.pointer) {
+                    self.pressed = None;
+                }
+                self.item_drag = false;
+                if self.select_tree {
+                    self.root_pane.pointer_up(0);
+                    if let Some(mut gesture) = self.root_gesture.take() {
+                        if gesture.up(self.pointer, 0, Instant::now(), &mut self.root_pane) {
+                            self.pressed = None;
+                        }
+                    }
+                } else {
                     self.update_hover(view);
+                }
+                if button != Key::MouseLeft {
+                    return None;
                 }
                 let hit = self.hit(view);
                 if self.pressed.take() == hit && !self.moved {
@@ -1023,9 +1168,11 @@ impl ResearchDialog {
                             self.select_tree = true;
                             self.clear_info();
                             self.root_pane = ScrollPane::default();
+                            self.root_checked = true;
                         }
                         Some(Hit::Root(id)) => {
                             if self.last_node == Some(id) {
+                                self.root_checked = !self.root_checked;
                                 return None;
                             }
                             self.select_tree = false;
@@ -1070,8 +1217,9 @@ impl ResearchDialog {
         list: &mut DrawList,
         view: &CampaignView<'_>,
         styles: &Styles,
-        metrics: &impl crate::ui::element::TextMetrics,
+        metrics: &impl TextMetrics,
         content_icons: &dyn ContentIconSource,
+        assets: &impl MenuAssetSource,
     ) {
         if !self.shown {
             return;
@@ -1141,12 +1289,7 @@ impl ResearchDialog {
                 self.mobile_pans.push((right - self.viewport[0], 0.0));
             }
         }
-        styles.drawables["black9"].draw(
-            list,
-            Bounds::new(0.0, 0.0, self.viewport[0], self.viewport[1]),
-            self.scale,
-            1.0,
-        );
+        self.draw_background(list, styles);
         // View.drawChildren sorts locked branches behind completed ones.
         for completed in [false, true] {
             list.color = if completed { rgba(0xffd37fff) } else { rgba(0x454545ff) };
@@ -1236,7 +1379,7 @@ impl ResearchDialog {
             }
         }
         // The info table is a child of View, behind the stacked item pane and title.
-        self.draw_node_info(list, view, metrics, content_icons);
+        self.draw_node_info(list, view, styles, metrics, content_icons, over);
         let item_margin = if self.viewport[1] > self.viewport[0] && self.show_tech_select(view) {
             60.0 * self.scale
         } else {
@@ -1257,43 +1400,60 @@ impl ResearchDialog {
             view.bundle,
             styles,
             metrics,
+            assets,
             self.scale,
             1.0,
         );
         if self.show_tech_select(view) {
             let bounds = self.title();
-            styles
-                .get("defaultt")
-                .drawable("up")
-                .unwrap()
-                .draw(list, bounds, self.scale, 1.0);
+            let state = self.button_state(Hit::RootSelect, over);
+            styles.get("defaultt").drawable(state).unwrap().draw(list, bounds, self.scale, 1.0);
             self.draw_root_label(list, view, self.last_node.unwrap(), bounds, true);
         }
-        for (right, label) in [(false, "@back"), (true, "@database")] {
-            let b = self.footer(right);
-            styles
-                .get("defaultt")
-                .drawable("up")
-                .unwrap()
-                .draw(list, b, self.scale, 1.0);
-            list.color = WHITE;
-            list.text(
-                view.bundle.resolve(label),
-                [b.x + b.width / 2.0, b.y + b.height / 2.0],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
+        let over = over.filter(|_| !self.select_tree);
+        for (hit, icon, label) in [(Hit::Back, "left", "@back"), (Hit::Database, "book", "@database")] {
+            self.draw_footer(list, styles, assets, self.footer(hit == Hit::Database),
+                self.button_state(hit, over), icon, view.bundle.resolve(label));
         }
-        self.draw_tree_selector(list, view, styles);
+        self.draw_tree_selector(list, view, styles, metrics, assets);
+    }
+    fn button_state(&self, hit: Hit, over: Option<Hit>) -> &'static str {
+        if over != Some(hit) { "up" }
+        else if self.pressed == Some(hit) { "down" }
+        else { "over" }
+    }
+    fn draw_background(&self, list: &mut DrawList, styles: &Styles) {
+        let bounds = Bounds::new(0.0, 0.0, self.viewport[0], self.viewport[1]);
+        let style = styles.get("defaultDialog");
+        for layer in ["stageBackground", "background"] {
+            style.drawable(layer).unwrap().draw(list, bounds, self.scale, 1.0);
+        }
+    }
+    fn draw_footer(
+        &self, list: &mut DrawList, styles: &Styles, assets: &impl MenuAssetSource,
+        bounds: Bounds, state: &str, icon: &str, label: &str,
+    ) {
+        let s = self.scale;
+        let style = styles.get("defaultt");
+        style.drawable(state).unwrap().draw(list, bounds, s, 1.0);
+        let [left, right, top, bottom] = assets.drawable_padding("button").map(|v| v * s);
+        let glyph = icon_code(icon).unwrap();
+        let icon_size = assets.glyph_min_size(glyph, FontKind::Icon);
+        let x = bounds.x + left;
+        let y = bounds.y + (bounds.height + bottom - top) / 2.0;
+        list.color = WHITE;
+        crate::ui::icon_draw::centered(list, glyph, [x + icon_size / 2.0, y]);
+        let width = bounds.width - left - right - icon_size;
+        list.text_wrapped(label, [x + icon_size + width / 2.0, y], width, s, align::CENTER, FontKind::Default);
     }
     fn draw_node_info(
         &self,
         list: &mut DrawList,
         view: &CampaignView<'_>,
-        metrics: &impl crate::ui::element::TextMetrics,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
         content_icons: &dyn ContentIconSource,
+        over: Option<Hit>,
     ) {
         if let Some(id) = self.hover_node {
             let b = self.info_bounds(view, id);
@@ -1318,6 +1478,9 @@ impl ResearchDialog {
             );
             if selectable {
                 let button = self.info_button(view, id);
+                let state = self.button_state(Hit::Info(id), over);
+                styles.get("flati").drawable(state).unwrap().draw(list, button, scale, 1.0);
+                list.color = WHITE;
                 self.draw_info_icon(list, "info", [button.x + button.width / 2.0, button.y + button.height / 2.0]);
             }
             if !self.shows_requirements(view) {
@@ -1429,36 +1592,38 @@ impl ResearchDialog {
             FontKind::Default,
         );
     }
-    fn draw_tree_selector(&mut self, list: &mut DrawList, view: &CampaignView<'_>, styles: &Styles) {
+    fn draw_tree_selector(
+        &mut self, list: &mut DrawList, view: &CampaignView<'_>, styles: &Styles,
+        metrics: &impl TextMetrics, assets: &impl MenuAssetSource,
+    ) {
         if self.select_tree {
-            styles.drawables["black9"].draw(
-                list,
-                Bounds::new(0.0, 0.0, self.viewport[0], self.viewport[1]),
-                self.scale,
-                1.0,
-            );
-            list.color = WHITE;
+            let roots = self.roots(view);
+            let title = self.layout_roots(roots.len(), metrics, assets);
+            let hover = self.hit(view);
+            self.draw_background(list, styles);
+            list.color = styles.get("defaultDialog").color("titleFontColor").unwrap();
             list.text(
                 view.bundle.resolve("@techtree.select"),
-                [self.viewport[0] / 2.0, self.viewport[1] - 36.0 * self.scale],
+                [title.x + title.width / 2.0, title.y + title.height / 2.0],
                 self.scale,
                 0.0,
                 align::CENTER,
                 FontKind::Default,
             );
-            let roots = self.roots(view);
-            let pane = self.root_list(roots.len());
-            let pad = 12.0 * self.scale;
-            list.nine_patch("button", [pane.x - pad, pane.y - pad, pane.width + 2.0 * pad, pane.height + 2.0 * pad], self.scale);
-            self.root_pane.layout(pane.width, pane.height, [pane.width, roots.len() as f32 * 60.0 * self.scale]);
-            list.push_clip(pane.rect());
+            let pad = 4.0 * self.scale;
+            list.rect(title.x + pad, title.y - 7.0 * self.scale, title.width - 2.0 * pad, 3.0 * self.scale);
+            let area = pane_bounds(self.root_bounds, self.root_pane.widget_area);
+            list.push_clip(area.rect());
+            list.color = WHITE;
+            list.nine_patch("button", self.root_widget().rect(), self.scale);
             for (i, &id) in roots.iter().enumerate() {
-                let b = self.root_row(pane, i);
-                let state = if self.pressed == Some(Hit::Root(id)) {
+                let b = self.root_row(i);
+                let over = hover == Some(Hit::Root(id));
+                let state = if over && self.pressed == Some(Hit::Root(id)) {
                     "down"
-                } else if Some(id) == self.last_node {
+                } else if self.root_checked && Some(id) == self.last_node {
                     "checked"
-                } else if b.contains(self.pointer[0], self.pointer[1]) {
+                } else if over {
                     "over"
                 } else {
                     "up"
@@ -1467,21 +1632,18 @@ impl ResearchDialog {
                 self.draw_root_label(list, view, id, b, false);
             }
             list.pop_clip();
-            let back = self.selector_back();
-            styles
-                .get("defaultt")
-                .drawable("up")
-                .unwrap()
-                .draw(list, back, self.scale, 1.0);
-            list.color = WHITE;
-            list.text(
-                view.bundle.resolve("@back"),
-                [back.x + back.width / 2.0, back.y + back.height / 2.0],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
+            if self.root_pane.scroll[1] {
+                let style = styles.get("defaultPane");
+                for (key, rect) in [
+                    ("vScroll", self.root_pane.v_scroll_bounds),
+                    ("vScrollKnob", self.root_pane.v_knob_bounds),
+                ] {
+                    style.drawable(key).unwrap().draw(list,
+                        pane_bounds(self.root_bounds, rect), self.scale, self.root_pane.draw_alpha());
+                }
+            }
+            self.draw_footer(list, styles, assets, self.selector_back(),
+                self.button_state(Hit::Back, hover), "left", view.bundle.resolve("@back"));
         }
     }
 }

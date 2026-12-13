@@ -9,7 +9,7 @@ use crate::{
     ctype::{ContentKey, ContentType},
     graphics::{
         Pal,
-        draw::{DrawList, FontKind, TextureRegion, align},
+        draw::{DrawList, FontKind, TextureRegion, align, glyph_drawable_rect},
     },
     io::json_reader::Jval,
     modding::{
@@ -19,6 +19,7 @@ use crate::{
     },
     ui::{
         Bundle, Styles, UiInput,
+        border_image::BorderImage,
         dialogs::network_widgets::DialogFrame,
         element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::icon_code,
@@ -110,7 +111,7 @@ enum Page {
     ConfirmRemove(MapAssetKey),
     ConfirmClear(bool),
     Text { title: String, text: String, list_scroll: f32 },
-    Image { asset: MapAssetKey, text: String },
+    Image { asset: MapAssetKey, text: String, list_scroll: f32 },
 }
 #[derive(Clone, PartialEq)]
 enum Hit {
@@ -315,6 +316,7 @@ impl MapAssetsDialog {
         self.page = Page::Image {
             asset,
             text: text.into(),
+            list_scroll: self.scroll,
         };
         self.focus_field(None);
         self.scroll = 0.0;
@@ -360,6 +362,11 @@ impl MapAssetsDialog {
             self.frame.width - 20.0 * s,
             self.frame.height - 218.0 * s,
         )
+    }
+    fn image_info_size(&self) -> f32 {
+        // MapImagesView computes maxSize in UI units, then Arc Cell.size applies Scl.
+        let s = self.frame.scale;
+        (self.frame.height / s * 0.8 - (64.0 + 60.0) * s) * s
     }
     fn fields(&self) -> Vec<(Field, Bounds)> {
         let s = self.frame.scale;
@@ -837,7 +844,7 @@ impl MapAssetsDialog {
                             50.0 * s,
                         ),
                         "",
-                        Some(content_icon(kind)),
+                        content_icon(kind),
                         true,
                         self.selected_content == kind,
                         false,
@@ -942,6 +949,7 @@ impl MapAssetsDialog {
             (Page::Text { list_scroll, .. }, DataAssetType::Patch | DataAssetType::Content) => {
                 *list_scroll
             }
+            (Page::Image { list_scroll, .. }, _) => *list_scroll,
             _ => 0.0,
         };
         if self.page == Page::Main {
@@ -1064,9 +1072,7 @@ impl MapAssetsDialog {
                 ) + 24.0 * self.frame.scale
             }
             Page::Image { text, .. } => {
-                let size = (self.frame.height * 0.8 - 124.0 * self.frame.scale)
-                    .min(pane.height - 120.0 * self.frame.scale);
-                size + metrics.wrapped_height(
+                self.image_info_size() + metrics.wrapped_height(
                     text,
                     FontKind::Default,
                     self.frame.scale,
@@ -1553,17 +1559,17 @@ impl MapAssetsDialog {
                 );
                 list.pop_clip();
             }
-            Page::Image { asset, text } => {
+            Page::Image { asset, text, .. } => {
                 let pane = self.pane();
                 list.push_clip(pane.rect());
-                let image_size = (self.frame.height * 0.8 - 124.0 * s).min(pane.height - 120.0 * s);
+                let image_size = self.image_info_size();
                 let image = Bounds::new(
                     self.frame.width / 2.0 - image_size / 2.0,
                     pane.y + pane.height - image_size + self.scroll,
                     image_size,
                     image_size,
                 );
-                self.draw_image(list, assets, asset, image);
+                self.draw_image(list, assets, asset, image, true);
                 list.color = WHITE;
                 list.text_wrapped(
                     text,
@@ -1640,7 +1646,7 @@ impl MapAssetsDialog {
                 list.color = rgba(0x454545ff);
                 list.rect(b.x, b.y + 52.5 * s, b.width, b.height - 52.5 * s);
                 let image = Bounds::new(b.x + 5.0 * s, b.y + 83.0 * s, 190.0 * s, 190.0 * s);
-                self.draw_image(list, assets, &row.key, image);
+                self.draw_image(list, assets, &row.key, image, false);
                 let region_name = format!("dp-{}", row.name);
                 let found = assets.has_region(&region_name);
                 let region = assets.region(if found { &region_name } else { "nomap" });
@@ -1680,12 +1686,14 @@ impl MapAssetsDialog {
             if let Some((kind, id)) = row.content {
                 if last_type != Some(kind) {
                     list.color = Pal::LIGHTISH_GRAY;
-                    crate::ui::icon_draw::centered_font(
-                        list,
-                        icon_code(content_icon(kind)).unwrap(),
-                        crate::ui::fonts::icon_font(content_icon(kind)),
-                        [b.x + 20.0 * s, b.y + 76.0 * s],
-                    );
+                    if let Some(icon) = content_icon(kind) {
+                        crate::ui::icon_draw::centered_font(
+                            list,
+                            icon_code(icon).unwrap(),
+                            crate::ui::fonts::icon_font(icon),
+                            [b.x + 20.0 * s, b.y + 76.0 * s],
+                        );
+                    }
                     list.text(
                         bundle.resolve(&format!("@content.{}", kind.name())),
                         [b.x + 50.0 * s, b.y + 76.0 * s],
@@ -1703,38 +1711,34 @@ impl MapAssetsDialog {
                     last_type = Some(kind);
                 }
                 let icon_bounds = Bounds::new(b.x + 58.0 * s, b.y, 50.0 * s, 50.0 * s);
+                // MapContentView disables touch on the icon button, including hover.
+                styles.get("graySquarei").drawable("up").unwrap().draw(
+                    list,
+                    icon_bounds,
+                    s,
+                    1.0,
+                );
+                list.color = WHITE;
                 if let Some(region) = id.and_then(|id| {
                     self.content_icons.get(&ContentKey {
                         content_type: kind,
                         id,
                     })
                 }) {
-                    styles.get("graySquarei").drawable("up").unwrap().draw(
-                        list,
-                        icon_bounds,
-                        s,
-                        1.0,
-                    );
-                    list.color = WHITE;
-                    let scale = (36.0 * s / region.width).min(36.0 * s / region.height);
-                    list.sprite(
-                        region.name.clone(),
-                        icon_bounds.x + 25.0 * s,
-                        icon_bounds.y + 25.0 * s,
-                        region.width * scale,
-                        region.height * scale,
-                        0.0,
-                    );
-                } else {
-                    self.frame.icon_button(
-                        list,
-                        styles,
-                        usize::MAX,
-                        icon_bounds,
-                        content_icon(kind),
-                        "graySquarei",
+                    // ImageButton.resizeImage(iconMed) uses Scaling.fit in a 32x32 cell.
+                    let [x, y, w, h] = glyph_drawable_rect(
+                        [icon_bounds.x + 9.0 * s, icon_bounds.y + 9.0 * s, 32.0 * s, 32.0 * s],
+                        [region.width, region.height],
                         true,
-                        false,
+                    );
+                    list.sprite(&region.name, x + w / 2.0, y + h / 2.0, w, h, 0.0);
+                } else {
+                    let icon = content_icon(kind).unwrap_or("warning");
+                    crate::ui::icon_draw::centered_font(
+                        list,
+                        icon_code(icon).unwrap(),
+                        crate::ui::fonts::icon_font(icon),
+                        [icon_bounds.x + 25.0 * s, icon_bounds.y + 25.0 * s],
                     );
                 }
             }
@@ -1845,6 +1849,7 @@ impl MapAssetsDialog {
         assets: &impl MenuAssetSource,
         key: &MapAssetKey,
         bounds: Bounds,
+        force_nearest: bool,
     ) {
         let data = self.data.as_ref().unwrap().borrow();
         let image = data
@@ -1858,36 +1863,37 @@ impl MapAssetsDialog {
         } else {
             "nomap"
         });
-        let size = 10.0 * self.frame.scale;
-        list.push_clip(bounds.rect());
-        let columns = (bounds.width / size).ceil() as usize;
-        let rows = (bounds.height / size).ceil() as usize;
-        for y in 0..rows {
-            for x in 0..columns {
-                list.color = rgba(if (x + y) % 2 == 0 {
-                    0x777777ff
-                } else {
-                    0xaaaaaaff
-                });
-                list.rect(
-                    bounds.x + x as f32 * size,
-                    bounds.y + y as f32 * size,
-                    size,
-                    size,
-                );
-            }
-        }
-        let scale = (bounds.width / region.width).min(bounds.height / region.height);
-        list.color = WHITE;
-        list.sprite(
-            region.name,
-            bounds.x + bounds.width / 2.0,
-            bounds.y + bounds.height / 2.0,
-            region.width * scale,
-            region.height * scale,
+        let image = BorderImage::fit(bounds, region.width, region.height, 4.0 * self.frame.scale);
+        let b = image.bounds;
+        // BorderImage.drawAlpha crops the atlas pattern to the fitted part of the cell.
+        let alpha = assets.region("alpha-bg");
+        list.color = crate::arc::graphics::Color::GRAY;
+        list.sprite_slice(
+            alpha.name,
+            [
+                0.0,
+                0.0,
+                alpha.width * b.width / bounds.width,
+                alpha.height * b.height / bounds.height,
+            ],
+            [b.x + b.width / 2.0, b.y + b.height / 2.0],
+            [b.width, b.height],
             0.0,
         );
-        list.pop_clip();
+        if force_nearest {
+            list.color = WHITE;
+            list.sprite_nearest(
+                region.name,
+                b.x + b.width / 2.0,
+                b.y + b.height / 2.0,
+                b.width,
+                b.height,
+                0.0,
+            );
+            image.draw_border(list);
+        } else {
+            image.draw(list, &region.name);
+        }
     }
 }
 fn type_icon(kind: DataAssetType) -> &'static str {
@@ -1900,8 +1906,8 @@ fn type_icon(kind: DataAssetType) -> &'static str {
         DataAssetType::Music => "music",
     }
 }
-fn content_icon(kind: ContentType) -> &'static str {
-    match kind {
+fn content_icon(kind: ContentType) -> Option<&'static str> {
+    Some(match kind {
         ContentType::Item => "box",
         ContentType::Liquid => "liquid",
         ContentType::Unit => "units",
@@ -1909,8 +1915,8 @@ fn content_icon(kind: ContentType) -> &'static str {
         ContentType::Planet => "planet",
         ContentType::Weather => "drizzle",
         ContentType::Status => "power",
-        _ => unreachable!(),
-    }
+        _ => return None,
+    })
 }
 fn count_fields(value: &Jval) -> usize {
     match value {

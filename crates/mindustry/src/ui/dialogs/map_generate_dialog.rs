@@ -12,6 +12,7 @@ use crate::{
     },
     ui::{
         Bundle, Styles, UiInput,
+        border_image::BorderImage,
         element::{Bounds, WHITE, rgba},
         fonts::icon_code,
     },
@@ -248,21 +249,19 @@ impl MapGenerateDialog {
         let s = self.scale;
         Bounds::new(8.0 * s, pane.y, pane.x - 18.0 * s, pane.height)
     }
-    fn preview_bounds(&self, tiles: &Tiles) -> Bounds {
-        let available = self.preview_area();
-        let unit = (available.width / tiles.width as f32).min(available.height / tiles.height as f32);
-        Bounds::new(
-            available.x + (available.width - tiles.width as f32 * unit) / 2.0,
-            available.y + (available.height - tiles.height as f32 * unit) / 2.0,
-            tiles.width as f32 * unit,
-            tiles.height as f32 * unit,
+    fn preview_image(&self, tiles: &Tiles) -> BorderImage {
+        BorderImage::fit(
+            self.preview_area(),
+            tiles.width as f32,
+            tiles.height as f32,
+            4.0 * self.scale,
         )
     }
     fn hit_mirror(&self) -> Option<usize> {
         if self.adding || self.picker.is_some() {
             return None;
         }
-        let bounds = self.preview_bounds(self.preview.as_ref()?);
+        let bounds = self.preview_image(self.preview.as_ref()?).bounds;
         // The original listener belongs to the preview image, not its extended axes.
         if !self.preview_area().contains(self.pointer[0], self.pointer[1]) {
             return None;
@@ -302,7 +301,7 @@ impl MapGenerateDialog {
         }
     }
     fn drag_mirror(&mut self, index: usize, world: &World) {
-        let bounds = self.preview_bounds(self.preview.as_ref().unwrap());
+        let bounds = self.preview_image(self.preview.as_ref().unwrap()).bounds;
         if bounds.width <= 0.0 || bounds.height <= 0.0 {
             return;
         }
@@ -999,16 +998,9 @@ impl MapGenerateDialog {
             } else {
                 self.preview.as_ref().unwrap()
             };
-            let bounds = self.preview_bounds(tiles);
+            let image = self.preview_image(tiles);
+            let bounds = image.bounds;
             if bounds.width > 0.0 && bounds.height > 0.0 {
-                let border = 3.0 * self.scale;
-                list.color = crate::graphics::Pal::GRAY;
-                list.rect(
-                    bounds.x - border,
-                    bounds.y - border,
-                    bounds.width + 2.0 * border,
-                    bounds.height + 2.0 * border,
-                );
                 let unit = bounds.width / tiles.width as f32;
                 for tile in tiles {
                     list.color = rgba(crate::graphics::minimap_renderer::map_color_for(
@@ -1025,6 +1017,7 @@ impl MapGenerateDialog {
                         unit,
                     );
                 }
+                image.draw_border(list);
                 for filter in &self.filters {
                     let FilterKind::Mirror(mirror) = &filter.kind else {
                         continue;

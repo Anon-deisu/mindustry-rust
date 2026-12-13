@@ -60,7 +60,7 @@ impl SorterBuild {
         flip: bool,
         item_context: ItemContext<'_>,
     ) -> Option<K> {
-        let direction = world.facing_direction(source, position);
+        let direction = world.relative_direction(source, position);
         if direction == -1 {
             return None;
         }

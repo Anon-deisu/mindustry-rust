@@ -6,10 +6,13 @@ use super::{
     format::format_amount,
 };
 use crate::{
-    arc::scene::ui::scroll_pane::ScrollPane,
+    arc::scene::ui::scroll_pane::{DrawableMetrics, ScrollPane},
     graphics::draw::{DrawList, FontKind, align},
-    type_::{Item, ItemSeq},
+    input::Key,
+    type_::ItemSeq,
+    ui::menu_builder::{MenuAssetSource, PaneGesture},
 };
+use std::time::Instant;
 
 pub struct DisplayRow {
     pub item: crate::type_::ItemRef,
@@ -24,6 +27,7 @@ pub struct ItemsDisplay {
     openness: f32,
     pane: ScrollPane,
     pane_bounds: Bounds,
+    drag: Option<(Key, Option<PaneGesture>)>,
 }
 
 impl Default for ItemsDisplay {
@@ -35,6 +39,7 @@ impl Default for ItemsDisplay {
             openness: 1.0,
             pane: ScrollPane { disable: [true, false], ..ScrollPane::default() },
             pane_bounds: Bounds::default(),
+            drag: None,
         }
     }
 }
@@ -54,6 +59,7 @@ impl ItemsDisplay {
         // ItemsDisplay.rebuild creates a new ScrollPane even after a partial spend.
         self.pane.set_scroll_force(1, 0.0);
         self.pane_bounds = Bounds::default();
+        self.drag = None;
         self.visible = items.is_some();
         self.openness = if self.collapsed { 0.0 } else { 1.0 };
         if let Some(items) = items {
@@ -73,6 +79,58 @@ impl ItemsDisplay {
     }
     pub(crate) fn scroll_rows(&mut self, amount: f32) -> bool {
         self.pane.wheel(0.0, amount)
+    }
+    pub(crate) fn pointer_down(&mut self, button: Key, point: [f32; 2]) {
+        if !self.pane_bounds.contains(point[0], point[1]) || self.drag.is_some() {
+            return;
+        }
+        let local = [point[0] - self.pane_bounds.x, point[1] - self.pane_bounds.y];
+        if self.pane.pointer_down(local[0], local[1], 0, button == Key::MouseLeft) {
+            self.drag = Some((button, None));
+        } else if self.pane.scroll[1] {
+            self.pane.gesture_touch_down();
+            self.drag = Some((button, Some(PaneGesture::new(0, point, 0, Instant::now()))));
+        }
+    }
+    pub(crate) fn pointer_moved(&mut self, point: [f32; 2]) -> bool {
+        let Some((_, gesture)) = &mut self.drag else {
+            return self.pane.pointer_dragged(
+                point[0] - self.pane_bounds.x,
+                point[1] - self.pane_bounds.y,
+                0,
+            );
+        };
+        if let Some(gesture) = gesture {
+            if let Some([dx, dy]) = gesture.dragged(
+                point,
+                0,
+                Instant::now(),
+                self.pane.half_tap_square_size,
+            ) {
+                self.pane.panning = true;
+                return self.pane.pan(dx, dy);
+            }
+        }
+        false
+    }
+    pub(crate) fn pointer_up(&mut self, button: Key, point: [f32; 2]) -> bool {
+        let Some((owner, gesture)) = self.drag.take() else {
+            self.pane.pointer_up(0);
+            return false;
+        };
+        if owner != button {
+            self.drag = Some((owner, gesture));
+            return false;
+        }
+        self.pane.pointer_up(0);
+        gesture.is_some_and(|mut gesture| {
+            gesture.up(point, 0, Instant::now(), &mut self.pane)
+        })
+    }
+    pub(crate) fn cancel_drag(&mut self) {
+        self.drag = None;
+        self.pane.panning = false;
+        self.pane.cancel();
     }
     pub fn toggle(&mut self) {
         self.collapsed = !self.collapsed;
@@ -100,6 +158,7 @@ impl ItemsDisplay {
         bundle: &Bundle,
         styles: &Styles,
         metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
         scale: f32,
         parent_alpha: f32,
     ) {
@@ -150,6 +209,16 @@ impl ItemsDisplay {
             bounds.width - 24.0 * scale,
             shown_height,
         );
+        let metric = |name: &str| {
+            let region = assets.region(name);
+            DrawableMetrics {
+                min_width: region.width * scale,
+                min_height: region.height * scale,
+                ..Default::default()
+            }
+        };
+        self.pane.style.v_scroll = Some(metric("scroll"));
+        self.pane.style.v_knob = Some(metric("scroll-knob-vertical-black"));
         let numbers_width = self
             .rows
             .iter()
@@ -163,6 +232,7 @@ impl ItemsDisplay {
             .fold(0.0, f32::max);
         let width = self.pane_bounds.width;
         self.pane.layout(width, pane_height.min(content_height), [width, content_height]);
+        self.pane.prepare_draw();
         list.push_clip(self.pane_bounds.rect());
         for (index, row) in self.rows.iter().enumerate() {
             let view = items.resolve(&row.item);
@@ -210,6 +280,25 @@ impl ItemsDisplay {
             );
         }
         list.pop_clip();
+        if self.pane.scroll[1] {
+            let style = styles.get("defaultPane");
+            for (key, rect) in [
+                ("vScroll", self.pane.v_scroll_bounds),
+                ("vScrollKnob", self.pane.v_knob_bounds),
+            ] {
+                style.drawable(key).unwrap().draw(
+                    list,
+                    Bounds::new(
+                        self.pane_bounds.x + rect.x,
+                        self.pane_bounds.y + rect.y,
+                        rect.width,
+                        rect.height,
+                    ),
+                    scale,
+                    self.pane.draw_alpha() * parent_alpha,
+                );
+            }
+        }
         list.reset();
     }
 }

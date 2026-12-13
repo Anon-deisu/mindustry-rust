@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/editor/MapEditorDialog.java
 // Source: core/src/mindustry/ui/dialogs/SchematicsDialog.java
 // Source: core/src/mindustry/ui/dialogs/JoinDialog.java
+// Source: core/src/mindustry/Vars.java
 // Source: core/src/mindustry/ui/dialogs/HostDialog.java
 // Source: core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
 // Source: core/src/mindustry/ui/dialogs/ModsDialog.java
@@ -75,9 +76,43 @@ enum PingTarget {
     Reconnect,
 }
 
+enum CommunityResponse {
+    Fetched { text: String, groups: Vec<ServerGroup> },
+    NextSource(String),
+    Failed(String),
+}
+
 struct CommunityFetch {
-    generation: u64,
-    result: Receiver<Result<Vec<ServerGroup>, String>>,
+    sender: mpsc::Sender<CommunityResponse>,
+    responses: Receiver<CommunityResponse>,
+}
+
+impl Default for CommunityFetch {
+    fn default() -> Self {
+        let (sender, responses) = mpsc::channel();
+        Self { sender, responses }
+    }
+}
+
+impl CommunityFetch {
+    fn request(&self, url: String, next: Option<String>) {
+        let sender = self.sender.clone();
+        if let Err(error) = thread::Builder::new()
+            .name("Mindustry community servers".into())
+            .spawn(move || {
+                let response = match fetch_community_servers(&url) {
+                    Ok(response) => response,
+                    Err(error) => match next {
+                        Some(url) => CommunityResponse::NextSource(url),
+                        None => CommunityResponse::Failed(error.to_string()),
+                    },
+                };
+                let _ = sender.send(response);
+            })
+        {
+            eprintln!("Failed to fetch community servers: {error}");
+        }
+    }
 }
 
 pub(super) enum EditorLoadTask {
@@ -104,7 +139,7 @@ pub struct NativeUiState {
     pub map_processors: crate::map_processors_editor::MapProcessorsNative,
     discovery: Option<(u64, Receiver<DiscoveryEvent>)>,
     pings: Vec<ServerPing>,
-    community: Option<CommunityFetch>,
+    community: CommunityFetch,
     difficulty_guides: Vec<(Instant, mindustry::ContentId)>,
     editor_loads: Vec<(Instant, EditorLoadTask)>,
     schematic_import_errors: Vec<io::Error>,
@@ -119,14 +154,10 @@ impl super::Application {
         workshop_schematics: &[PathBuf],
     ) -> io::Result<()> {
         self.bindings.load(&self.ui.settings.settings)?;
-        if let Err(error) = mindustry::ui::dialogs::join_dialog::SavedServer::import_legacy(
-            &mut self.ui.settings.settings,
-        ) {
-            eprintln!("Error importing server-list: {error}");
-        }
         self.ui
             .join
-            .load(&self.ui.settings.settings, &Version::current());
+            .load(&mut self.ui.settings.settings, &Version::current());
+        self.request_community_servers();
         self.ui.host.load(&self.ui.settings.settings);
         self.ui.mods.capabilities.github = true;
         self.ui.mods.capabilities.browser = true;
@@ -140,7 +171,8 @@ impl super::Application {
                 for entry in std::fs::read_dir(directory)? {
                     let entry = entry?;
                     if !entry.file_type()?.is_dir() {
-                        mod_files.push((loaded.name.clone(), entry.path()));
+                        let name = loaded.meta.display_name.as_ref().unwrap();
+                        mod_files.push((name.clone(), entry.path()));
                     }
                 }
             }
@@ -246,7 +278,7 @@ impl super::Application {
             UiAction::JoinGame => {
                 self.ui
                     .join
-                    .load(&self.ui.settings.settings, &Version::current());
+                    .load_preferences(&self.ui.settings.settings, &Version::current());
                 self.ui.join.network_active = self.net.active();
                 self.ui.join.show();
                 self.ui.join.show_info_once(&mut self.ui.settings.settings);
@@ -391,6 +423,15 @@ impl super::Application {
                     .clone_from(&self.ui.language.selected);
                 return Ok(Some(UiAction::SettingsChanged(change)));
             }
+            UiAction::SettingsChanged(change) if change.name == "communityservers" => {
+                if let Some(SettingValue::Bool(enabled)) = &change.value {
+                    self.ui.join.default_servers.clear();
+                    if *enabled {
+                        self.request_community_servers();
+                    }
+                }
+                return Ok(Some(UiAction::SettingsChanged(change)));
+            }
             UiAction::PlayerColor(color) => {
                 self.logic.players.player_mut(self.local_player_id).color = color;
                 self.ui.join.set_color(color);
@@ -470,7 +511,7 @@ impl super::Application {
                 self.ui.editor.locales.set_icons(icons);
                 self.ui.editor.locales.set_icon_regions(regions);
                 self.ui.editor.menu_shown = false;
-                if let Some(error) = error { self.ui.show_error_message(error); }
+                if let Some(error) = error { self.ui.show_exception("", &io::Error::other(error)); }
             }
             EditorCommand::Waves => {
                 let clipboard = self.clipboard_text()?;
@@ -532,7 +573,7 @@ impl super::Application {
             }
             EditorCommand::Playtest => {
                 self.ui.editor.menu_shown = false;
-                let map = self.save_editor_map()?;
+                let Some(map) = self.save_editor_map()? else { return Ok(()) };
                 if self.input.pressed(mindustry::input::Key::ShiftLeft)
                     || self.input.pressed(mindustry::input::Key::ShiftRight)
                 {
@@ -577,10 +618,9 @@ impl super::Application {
         Ok(())
     }
 
-    fn save_editor_map(&mut self) -> Result<mindustry::maps::Map, Box<dyn Error>> {
+    fn save_editor_map(&mut self) -> Result<Option<mindustry::maps::Map>, Box<dyn Error>> {
         let is_editor = self.logic.state.rules.borrow().editor;
-        let mut validation_failed = false;
-        let result = (|| -> Result<mindustry::maps::Map, Box<dyn Error>> {
+        let result = (|| -> Result<Option<mindustry::maps::Map>, Box<dyn Error>> {
             {
                 let mut rules = self.logic.state.rules.borrow_mut();
                 rules.editor = false;
@@ -635,10 +675,13 @@ impl super::Application {
                 })?;
             }
             if let Err(message) = self.ui.editor.validate_save(&self.ui.custom.list.maps) {
-                validation_failed = true;
+                if message == "@editor.save.noname" {
+                    self.show_editor_map_info()?;
+                }
                 self.ui.editor.menu_shown = false;
                 self.ui.editor.saved = true;
-                return Err(message.into());
+                self.ui.show_error_message(message);
+                return Ok(None);
             }
             let name = self.ui.editor.editor.tags["name"].trim();
             let workshop = self
@@ -677,11 +720,9 @@ impl super::Application {
             mindustry::maps::maps::finish_save(&mut self.ui.custom.list.maps, map.clone());
             self.ui.editor.saved_map(&map);
             self.ui.show_info_fade("@editor.saved");
-            Ok(map)
+            Ok(Some(map))
         })();
-        if result.is_ok() || validation_failed {
-            self.logic.state.rules.borrow_mut().editor = is_editor;
-        }
+        self.logic.state.rules.borrow_mut().editor = is_editor;
         result
     }
 
@@ -1306,21 +1347,46 @@ impl super::Application {
         Ok(())
     }
 
+    fn server_cache_file(&self) -> PathBuf {
+        self.ui.settings.settings.get_data_directory().join("server_list.json")
+    }
+
+    fn request_community_servers(&mut self) {
+        if !self.ui.settings.settings.get_bool_or("communityservers", true) {
+            return;
+        }
+        let cache = self.server_cache_file();
+        if !self.ui.join.loaded_server_cache && cache.exists() {
+            self.ui.join.loaded_server_cache = true;
+            match std::fs::read_to_string(cache)
+                .map_err(Box::<dyn Error>::from)
+                .and_then(|text| parse_community_servers(&text))
+            {
+                Ok(groups) => self.ui.join.cached_servers.extend(groups),
+                Err(error) => eprintln!("Failed to load cached server file: {error}"),
+            }
+        }
+        let file = if Version::current().kind == "bleeding-edge" || self.ui.join.force_be_servers {
+            "servers_be.json"
+        } else {
+            "servers_v8.json"
+        };
+        self.ui_actions.community.request(
+            format!("https://raw.githubusercontent.com/Anuken/MindustryServerList/master/{file}"),
+            Some(format!("https://cdn.jsdelivr.net/gh/anuken/mindustryserverlist/{file}")),
+        );
+    }
+
     fn refresh_community_servers(&mut self, generation: u64) -> io::Result<()> {
         self.ui_actions
             .pings
             .retain(|ping| !matches!(ping.target, PingTarget::Community(_)));
-        let (sender, result) = mpsc::channel();
-        let bleeding_edge = Version::current().kind == "bleeding-edge";
-        thread::Builder::new()
-            .name("Mindustry community servers".into())
-            .spawn(move || {
-                let result =
-                    fetch_community_servers(bleeding_edge).map_err(|error| error.to_string());
-                let _ = sender.send(result);
-            })?;
-        self.ui.join.community_status.clear();
-        self.ui_actions.community = Some(CommunityFetch { generation, result });
+        if !self.ui.join.fetched_servers {
+            self.request_community_servers();
+        }
+        for (group, ip, port) in self.ui.join.community_pings(&self.ui.settings.settings) {
+            self.start_server_ping(generation, PingTarget::Community(group), ip, port)?;
+        }
         Ok(())
     }
 
@@ -1354,28 +1420,13 @@ impl super::Application {
     }
 
     fn import_mod_files(&mut self, files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
-        let result = (|| -> Result<(), Box<dyn Error>> {
-            for file in files {
-                self.mods
-                    .import_mod(file, false, &mut self.ui.settings.settings)?;
-            }
-            self.ui.settings.settings.force_save()?;
-            Ok(())
-        })();
-        match result {
-            Ok(()) => {
-                self.ui.mods.operation_completed(
-                    &self.mods,
-                    &self.ui.settings.settings,
-                    &Version::current(),
-                );
-                Ok(())
-            }
-            Err(error) => {
-                self.ui.mods.operation_failed(error.to_string());
-                Err(error)
+        for file in files {
+            if let Err(error) = self.import_mod_archive(file, true) {
+                eprintln!("[Mods] {error}");
+                self.mod_catalog.import_errors.push(error);
             }
         }
+        self.finish_mod_imports()
     }
 
     fn game_data_command(&mut self, command: GameDataCommand) -> Result<(), Box<dyn Error>> {
@@ -1923,53 +1974,26 @@ impl super::Application {
             self.ui.show_error_message(error.to_string());
         }
         self.poll_mod_catalog();
-        let community =
-            self.ui_actions
-                .community
-                .as_ref()
-                .and_then(|fetch| match fetch.result.try_recv() {
-                    Ok(result) => Some((fetch.generation, result)),
-                    Err(mpsc::TryRecvError::Empty) => None,
-                    Err(mpsc::TryRecvError::Disconnected) => Some((
-                        fetch.generation,
-                        Err("Community server worker ended before its result".into()),
-                    )),
-                });
-        if let Some((generation, result)) = community {
-            self.ui_actions.community = None;
-            if generation == self.ui.join.generation {
-                match result {
-                    Ok(groups) => {
-                        let servers = groups
-                            .iter()
-                            .enumerate()
-                            .flat_map(|(index, group)| {
-                                group.addresses.iter().map(move |address| {
-                                    (
-                                        index,
-                                        mindustry::ui::dialogs::join_dialog::SavedServer::parse(
-                                            address,
-                                        ),
-                                    )
-                                })
-                            })
-                            .collect::<Vec<_>>();
-                        self.ui.join.community_status.clear();
-                        self.ui
-                            .join
-                            .set_community_groups(groups, &self.ui.settings.settings);
-                        for (group, server) in servers {
-                            if let Err(error) = self.start_server_ping(
-                                generation,
-                                PingTarget::Community(group),
-                                server.ip,
-                                server.port,
-                            ) {
-                                self.ui.join.community_status = error.to_string();
-                            }
-                        }
+        // JoinDialog.fetchServers posts the first successful directory to the application thread.
+        for response in self.ui_actions.community.responses.try_iter() {
+            if self.ui.join.fetched_servers {
+                continue;
+            }
+            match response {
+                CommunityResponse::Fetched { text, groups } => {
+                    if let Err(error) = std::fs::write(self.server_cache_file(), text) {
+                        eprintln!("Failed to write server cache: {error}");
                     }
-                    Err(error) => self.ui.join.community_status = error,
+                    self.ui.join.default_servers.extend(groups);
+                    self.ui.join.fetched_servers = true;
+                    let count: usize = self.ui.join.default_servers.iter()
+                        .map(|group| group.addresses.len())
+                        .sum();
+                    println!("Fetched {count} community servers.");
+                }
+                CommunityResponse::NextSource(url) => self.ui_actions.community.request(url, None),
+                CommunityResponse::Failed(error) => {
+                    eprintln!("Failed to fetch community servers: {error}");
                 }
             }
         }
@@ -2047,66 +2071,53 @@ fn ping_server(ip: &str, port: i32) -> io::Result<Host> {
     mindustry::net::dns::ping_host_name(ip, port, &resolver)
 }
 
-fn fetch_community_servers(bleeding_edge: bool) -> Result<Vec<ServerGroup>, Box<dyn Error>> {
-    let file = if bleeding_edge {
-        "servers_be.json"
-    } else {
-        "servers_v8.json"
-    };
-    let urls = [
-        format!("https://raw.githubusercontent.com/Anuken/MindustryServerList/master/{file}"),
-        format!("https://cdn.jsdelivr.net/gh/anuken/mindustryserverlist/{file}"),
-    ];
-    let mut failures = Vec::new();
-    for url in urls {
-        match ureq::get(&url)
-            .call()
-            .and_then(|mut response| response.body_mut().read_to_string())
-        {
-            Ok(text) => return parse_community_servers(&text),
-            Err(error) => failures.push(format!("{url}: {error}")),
-        }
-    }
-    Err(failures.join("\n").into())
+fn fetch_community_servers(url: &str) -> Result<CommunityResponse, Box<dyn Error>> {
+    let text = ureq::get(url).call()?.body_mut().read_to_string()?;
+    let groups = parse_community_servers(&text)?;
+    Ok(CommunityResponse::Fetched { text, groups })
 }
 
 fn parse_community_servers(text: &str) -> Result<Vec<ServerGroup>, Box<dyn Error>> {
-    let value = mindustry::io::json_reader::parse(text)?;
+    use mindustry::io::json_reader::{Jval, parse_hjson_document};
+
+    fn as_string(value: &Jval) -> Result<String, &'static str> {
+        match value {
+            Jval::String(text) => Ok(text.clone()),
+            Jval::Number(number) => Ok(number.to_string()),
+            _ => Err("Expected a server catalog string"),
+        }
+    }
+
+    let Jval::Array(items) = parse_hjson_document(text)? else {
+        return Err("Community server catalog must be an array".into());
+    };
     let mut groups = Vec::new();
-    for value in value
-        .as_array()
-        .ok_or("Community server catalog must be an array")?
-    {
-        let name = value.get("name").map_or(Ok(""), |name| {
-            name.as_str().ok_or("Server group name must be a string")
-        })?;
-        let prioritized = value.get("prioritized").map_or(Ok(false), |flag| {
-            flag.as_bool()
-                .ok_or("Server group priority must be a boolean")
-        })?;
-        let addresses = value
-            .get("addresses")
-            .or_else(|| value.get("address"))
-            .ok_or("Server group has no address")?;
-        let addresses = if let Some(addresses) = addresses.as_array() {
-            addresses
-                .iter()
-                .map(|address| {
-                    address
-                        .as_str()
-                        .map(str::to_owned)
-                        .ok_or("Server address must be a string")
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            vec![
-                addresses
-                    .as_str()
-                    .ok_or("Server address must be a string")?
-                    .to_owned(),
-            ]
+    for item in items {
+        let Jval::Object(fields) = item else {
+            return Err("Server group must be an object".into());
         };
-        groups.push(ServerGroup::new(name.into(), addresses, prioritized));
+        let get = |key: &str| {
+            fields.iter().rev().find(|(name, _)| name == key).map(|(_, value)| value)
+        };
+        let name = match get("name") {
+            None | Some(Jval::Null) => String::new(),
+            Some(value) => as_string(value)?,
+        };
+        let prioritized = match get("prioritized") {
+            None => false,
+            Some(Jval::Bool(value)) => *value,
+            Some(Jval::String(value)) => value.eq_ignore_ascii_case("true"),
+            _ => return Err("Server group priority must be a boolean".into()),
+        };
+        let addresses = match (get("addresses"), get("address")) {
+            (Some(Jval::Array(values)), _) | (None, Some(Jval::Array(values))) => {
+                values.iter().map(as_string).collect::<Result<Vec<_>, _>>()?
+            }
+            (Some(_), _) => return Err("Server addresses must be an array".into()),
+            (None, None | Some(Jval::Null)) => vec!["<invalid>".into()],
+            (None, Some(address)) => vec![as_string(address)?],
+        };
+        groups.push(ServerGroup::new(name, addresses, prioritized));
     }
     let mut random = mindustry::arc::math::Rand::default();
     for index in (1..groups.len()).rev() {

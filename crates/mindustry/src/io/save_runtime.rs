@@ -4,7 +4,8 @@ use super::{
     SaveMeta, SaveOptions,
     data::{Reads, Writes},
     entity_save::EntityWriter,
-    map_io::{self, MapPatchContext, MapReadState},
+    map_io::{self, MapPatchContext, MapReadState, WorldContext},
+    save_file_reader,
     save_io::{self, SaveDocument, SaveRegion},
     save_runtime_meta::{
         self, MetaReadClient, MetaReadContext, MetaWriteContext, MetaWriteControl, MetaWriteHooks,
@@ -113,6 +114,13 @@ pub type SaveMapFilter<'a, H> = dyn for<'resources> FnMut(
     + 'a;
 /// Application event/campaign listeners are required; the save backend does not emulate them.
 pub trait SaveRuntimeHooks: MetaWriteHooks {
+    fn with_patch_content(
+        &mut self,
+        action: &mut dyn for<'owners> FnMut(
+            &'owners mut crate::content::Planets,
+            &'owners mut crate::content::SectorPresets,
+        ) -> io::Result<()>,
+    ) -> io::Result<()>;
     fn block_post_init(&self, block: &mut crate::world::Block, items: &crate::type_::ItemStore);
     fn with_runtime_services(
         &mut self,
@@ -177,7 +185,16 @@ pub(crate) fn fire_data_patch_load(
     services: &mut RuntimeServices<'_>,
     assets: &AssetSeq,
 ) -> io::Result<()> {
-    let mut event = crate::game::event_type::DataPatchLoadEvent::new(assets.clone());
+    fire_load_event(
+        logic, services, &mut crate::game::event_type::DataPatchLoadEvent::new(assets.clone()),
+    )
+}
+
+fn fire_load_event<E: 'static>(
+    logic: &mut Logic,
+    services: &mut RuntimeServices<'_>,
+    event: &mut E,
+) -> io::Result<()> {
     let mut frame = UnitFrameContext {
         event_owners: crate::core::simulation_events::EventOwners::default(),
         weather: &mut logic.weather,
@@ -195,7 +212,7 @@ pub(crate) fn fire_data_patch_load(
         &mut logic.world,
         &mut logic.units,
         &mut logic.combat,
-        &mut event,
+        event,
         None,
         None,
         None,
@@ -250,6 +267,14 @@ pub trait CustomChunk {
     fn write(&mut self, output: &mut dyn Write, logic: &SaveReadView<'_>) -> io::Result<()>;
     fn read(&mut self, input: &mut dyn Read, logic: &mut Logic) -> io::Result<()>;
 }
+
+fn data_patch_block_post_init(
+    block: &mut crate::world::Block,
+    items: &crate::type_::ItemStore,
+    planets: &mut crate::content::Planets,
+) {
+    block.post_init(items, &planets.all, crate::content::Planets::SUN);
+}
 pub struct CustomChunks {
     entries: Vec<(String, Box<dyn CustomChunk>)>,
 }
@@ -286,11 +311,13 @@ impl CustomChunks {
         save_version::write_custom_chunks(output, &chunks)
     }
     pub fn read<R: Read>(&mut self, input: &mut Reads<R>, logic: &mut Logic) -> io::Result<()> {
-        for (name, bytes) in save_version::read_custom_chunks(input)? {
+        let count = input.read_i32()?;
+        for _ in 0..count {
+            let name = input.read_utf()?;
             if let Some((_, chunk)) = self.entries.iter_mut().find(|(key, _)| *key == name) {
-                let mut chunk_input = Reads::new(bytes.as_slice());
-                chunk.read(&mut chunk_input, logic)?;
-                region_consumed("custom", chunk_input.position(), bytes.len())?;
+                save_file_reader::read_chunk(input, |input, _| chunk.read(input, logic))?;
+            } else {
+                save_file_reader::skip_chunk(input)?;
             }
         }
         Ok(())
@@ -520,18 +547,54 @@ pub fn save_file_with(
 fn invalid(error: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
-fn region<'a>(document: &'a SaveDocument, name: &str) -> &'a [u8] {
-    document
-        .region(name)
-        .expect("SaveIO current version has this region")
+/// SaveVersion executes each region before opening the next one. A document
+/// supplied by a caller already has the framing split into separate slices.
+trait SaveRegions {
+    type Input: Read;
+
+    fn region<T>(
+        &mut self,
+        name: &str,
+        read: impl FnOnce(&mut Reads<Self::Input>) -> io::Result<T>,
+    ) -> io::Result<T>;
 }
-fn region_consumed(name: &str, actual: u64, expected: usize) -> io::Result<()> {
-    if actual as usize != expected {
-        return Err(invalid(format!(
-            "Error reading region \"{name}\": read length mismatch. Expected: {expected}; Actual: {actual}"
-        )));
+impl<R: Read> SaveRegions for Reads<R> {
+    type Input = R;
+
+    fn region<T>(
+        &mut self,
+        name: &str,
+        read: impl FnOnce(&mut Reads<R>) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let mut result = None;
+        save_file_reader::read_region(name, self, |input| {
+            result = Some(read(input)?);
+            Ok(())
+        })?;
+        Ok(result.unwrap())
     }
-    Ok(())
+}
+impl<'a> SaveRegions for &'a SaveDocument {
+    type Input = &'a [u8];
+
+    fn region<T>(
+        &mut self,
+        name: &str,
+        read: impl FnOnce(&mut Reads<Self::Input>) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let bytes = SaveDocument::region(*self, name)
+            .ok_or_else(|| invalid(format!("missing {name} region")))?;
+        let mut input = Reads::new(bytes);
+        let value = read(&mut input)?;
+        let actual = input.position();
+        let expected = bytes.len();
+        if actual as usize != expected {
+            return Err(invalid(format!(
+                "Error reading region \"{name}\": read length mismatch. Expected: {expected}; Actual: {actual}"
+            )));
+        }
+        Ok(value)
+    }
 }
 pub fn content_header(registry: &ContentRegistry) -> ContentHeader {
     ContentHeader {
@@ -624,33 +687,73 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                     finish(resources)
                 })
     }
-    fn load_slot_stream(&mut self, file: &Path, mut input: Reads<impl Read>) -> io::Result<()> {
+    fn dispatch_load_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
+        self.asset_runtime.with_map_resources(&mut |resources| {
+            self.hooks.with_runtime_services(
+                self.logic, self.registry, resources,
+                &mut |logic, services| fire_load_event(logic, services, event),
+            )
+        })
+    }
+
+    fn world_context(&self) -> WorldContext {
+        WorldContext {
+            sector: self.context_sector,
+            is_map: self.is_map,
+            finish_load: self.finish_map_load,
+            tile_kind: crate::world::TileKind::Normal,
+        }
+    }
+
+    fn load_stream(
+        &mut self,
+        file: &Path,
+        input: Reads<impl Read>,
+        context: WorldContext,
+        filter: Option<&mut SaveMapFilter<'_, H>>,
+    ) -> io::Result<()> {
         let result = (|| {
             self.reset_game()?;
-            let document = save_io::read_document(&mut input)?;
-            self.install_current_document(file, &document)
+            let mut input = Reads::new(io::BufReader::new(input.into_inner()));
+            save_io::read_header(&mut input)?;
+            let version = save_io::read_version(&mut input)?;
+            self.read_regions(file, version, &mut input, context, filter)
         })();
         self.logic.world.set_generating(false);
         result
     }
+
+    /// SaveIO.load(Fi, WorldContext). Opening the primary file precedes the
+    /// SaveException boundary. A retry runs Logic.reset again with the same context.
+    pub(super) fn load_file(&mut self, file: &Path, context: WorldContext) -> io::Result<()> {
+        let input = save_io::get_stream(file)?;
+        if let Err(error) = self.load_stream(file, input, context, None) {
+            eprintln!("[SaveIO] {error}");
+            let backup = save_io::backup_file_for(file);
+            if !backup.exists() {
+                return Err(error);
+            }
+            self.load_stream(&backup, save_io::get_stream(&backup)?, context, None)?;
+        }
+        Ok(())
+    }
+
     fn load_primary_with_filter(
         &mut self,
         file: &Path,
         filter: Option<&mut SaveMapFilter<'_, H>>,
     ) -> io::Result<SaveMeta> {
-        let result = (|| {
-            self.reset_game()?;
-            let document = save_io::read_file(file)?;
-            self.install_current_document_with_filter(file, &document, filter)?;
-            self.asset_runtime.with_marker_read(&mut |resources| save_io::get_meta(
-                &mut save_io::get_stream(file)?,
-                self.registry,
-                Some(self.maps),
-                &crate::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: resources.marker_textures, unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal },
-            ))
-        })();
-        self.logic.world.set_generating(false);
-        result
+        self.load_stream(file, save_io::get_stream(file)?, self.world_context(), filter)?;
+        self.asset_runtime.with_marker_read(&mut |resources| save_io::get_meta(
+            &mut save_io::get_stream(file)?,
+            self.registry,
+            Some(self.maps),
+            &crate::io::json_io::JsonReadContext {
+                building: &|position| self.logic.world.current_build_ref(position),
+                marker_textures: resources.marker_textures,
+                unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal,
+            },
+        ))
     }
     /// FileMapGenerator's FilterContext uses the complete SaveIO load lifecycle,
     /// including reset, backup retry, and the generating flag's finally block.
@@ -681,78 +784,160 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
     pub fn install_current_document_with_filter(
         &mut self,
         file: &Path,
-        document: &SaveDocument,
-        mut before_end: Option<&mut SaveMapFilter<'_, H>>,
+        mut document: &SaveDocument,
+        before_end: Option<&mut SaveMapFilter<'_, H>>,
     ) -> io::Result<()> {
-        if !(1..=13).contains(&document.version) {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!(
-                    "full runtime region loader for save version {} is not implemented",
-                    document.version
-                ),
-            ));
-        }
+        let version = document.version;
+        save_io::region_names(version)?;
+        self.read_regions(file, version, &mut document, self.world_context(), before_end)
+    }
+
+    fn read_regions(
+        &mut self,
+        file: &Path,
+        version: i32,
+        regions: &mut impl SaveRegions,
+        context: WorldContext,
+        before_end: Option<&mut SaveMapFilter<'_, H>>,
+    ) -> io::Result<()> {
         let read_context = MetaReadContext {
-            version: document.version,
+            version,
             maps: self.maps,
             custom_map_directory: self.custom_map_directory,
-            context_sector: self.context_sector,
+            context_sector: context.sector,
         };
-        let mut metadata = Reads::new(region(document, "meta"));
-        let mut pending_rules = None;
-        self.asset_runtime.with_map_resources(&mut |resources| {
-            let client = self.client.as_mut().map(|client| MetaReadClient {
-                player: self.logic.players.player_mut(client.player_id),
-                camera_position: client.camera_position,
-                controlled_type: &mut client.input.controlled_type,
-                control_groups: &mut client.input.control_groups,
-                network_client: self.logic.network_client,
-            });
-            let (_, decoded) = save_runtime_meta::read_metadata(
-                &mut metadata,
-                &mut self.logic.state,
-                self.registry,
-                &read_context,
-                client,
-                self.waves,
-                |sector, rules, registry, read| self.hooks.apply_planet_rules(sector, rules, registry, read),
-                &mut self.logic.world, &mut self.logic.units,
-            resources.marker_textures,
-    )?;
-            pending_rules = Some(decoded);
-            Ok(())
+        let (tags, pending) = regions.region("meta", |input| {
+            self.asset_runtime.with_marker_read(&mut |resources| {
+                let client = self.client.as_mut().map(|client| MetaReadClient {
+                    player: self.logic.players.player_mut(client.player_id),
+                    camera_position: client.camera_position,
+                    controlled_type: &mut client.input.controlled_type,
+                    control_groups: &mut client.input.control_groups,
+                    network_client: self.logic.network_client,
+                });
+                save_runtime_meta::read_metadata(
+                    input,
+                    &mut self.logic.state,
+                    self.registry,
+                    &read_context,
+                    client,
+                    self.waves,
+                    |sector, rules, registry, read| self.hooks.apply_planet_rules(sector, rules, registry, read),
+                    &mut self.logic.world,
+                    &mut self.logic.units,
+                    resources.marker_textures,
+                )
+            })
         })?;
-        let pending = pending_rules.unwrap();
-        region_consumed("meta", metadata.position(), region(document, "meta").len())?;
-        // v11 resolves the temporary content mapper before applying its patches.
-        // v12 reads rules in meta but resolves the mapper after its patch region.
-        let early_header = if document.version <= 11 {
-            Some(self.read_header(document)?)
-        } else {
-            None
-        };
-        if document.version == 13 && self.client.is_none() {
+
+        // Save11 resolves the mapper before its patch region. Earlier saves
+        // fire the empty patch event inside readContentHeader itself.
+        if version >= 12 {
+            regions.region("patches", |input| self.read_patches(input, version, &pending, context))?;
+        }
+        let header = regions.region("content", |input| {
+            let mut header = save_version::read_content_header(input)?;
+            header.install_mapper(self.registry);
+            if version < 11 {
+                self.apply_assets(AssetSeq::new(Vec::new()))?;
+            }
+            Ok(header)
+        })?;
+        if version == 11 {
+            regions.region("patches", |input| self.read_patches(input, version, &pending, context))?;
+        }
+
+        let mut read_buildings = Vec::new();
+        regions.region("map", |input| {
+            self.read_map_region(
+                input, file, tags, version, context, before_end, &header, &mut read_buildings,
+            )
+        })?;
+        regions.region("entities", |input| {
+            self.read_entities(input, &header, version, &read_buildings)
+        })?;
+        self.logic.refresh_team_stats();
+        if version >= 8 {
+            regions.region("markers", |input| {
+                self.asset_runtime.with_map_resources(&mut |resources| {
+                    self.logic.state.markers = MapMarkers::read(
+                        input, self.registry,
+                        &|position| self.logic.world.current_build_ref(position),
+                        resources.marker_textures,
+                    )?;
+                    Ok(())
+                })
+            })?;
+        }
+        if version >= 7 {
+            regions.region("custom", |input| self.custom_chunks.read(input, self.logic))?;
+        }
+        drop(header);
+
+        let client = self.client.as_ref().map(|client| SaveClientState {
+            player_id: client.player_id,
+            controlled_type: client.input.controlled_type.clone(),
+        });
+        self.asset_runtime.with_map_resources(&mut |resources| {
+            self.hooks.save_load_event(
+                self.logic, self.registry, context.is_map, client.clone(), resources,
+            )
+        })?;
+        self.dispatch_load_event(&mut crate::game::event_type::SaveLoadEvent::new(context.is_map))?;
+        if !context.is_map && !self.logic.state.is_campaign() {
+            self.asset_runtime.with_map_resources(&mut |resources| {
+                self.hooks.rules_load_event(self.logic, self.registry, true, resources)
+            })?;
+        }
+        Ok(())
+    }
+
+    fn read_patches(
+        &mut self,
+        input: &mut Reads<impl Read>,
+        version: i32,
+        pending: &save_runtime_meta::PendingRules,
+        context: WorldContext,
+    ) -> io::Result<()> {
+        if version == 13 && self.client.is_none() {
             if let Some(text) = pending.rule_string.as_deref() {
-                // The upstream headless hint ignores malformed rules here; readRules
-                // still reports their actual parse error after DataPatchLoadEvent.
+                // The headless planet hint precedes the requiredPlanets filter.
                 if let Ok(value) = super::json_reader::parse(text) {
-                    let name = value
-                        .get("planet")
+                    let name = value.get("planet")
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("serpulo");
-                    self.logic.state.rules.borrow_mut().planet = self
-                        .registry
+                    self.logic.state.rules.borrow_mut().planet = self.registry
                         .id(ContentType::Planet, name)
                         .unwrap_or(crate::content::Planets::SERPULO);
                 }
             }
         }
-        let assets = map_io::read_document_assets(
-            document,
-            self.asset_cache,
-            || self.hooks.random_uuid(),
+        let assets = super::data_patches::read_data_patches(
+            input, version, self.asset_cache, || self.hooks.random_uuid(),
         )?;
+        self.apply_assets(assets)?;
+        if version == 13 {
+            self.asset_runtime.with_map_resources(&mut |resources| {
+                pending.apply(
+                    &mut self.logic.state,
+                    self.registry,
+                    self.waves,
+                    context.sector,
+                    |sector, rules, registry, read| self.hooks.apply_planet_rules(sector, rules, registry, read),
+                    &crate::io::json_io::JsonReadContext {
+                        building: &|position| self.logic.world.current_build_ref(position),
+                        marker_textures: resources.marker_textures,
+                        unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal,
+                    },
+                )
+            })?;
+            self.logic.units.rules = self.logic.state.rules.clone();
+            self.logic.world.processors.rules = self.logic.state.rules.clone();
+        }
+        Ok(())
+    }
+
+    fn apply_assets(&mut self, assets: AssetSeq) -> io::Result<()> {
         self.asset_runtime.with_map_resources(&mut |resources| {
             self.hooks.with_runtime_services(
                 self.logic,
@@ -762,22 +947,19 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             )
         })?;
         let data = self.logic.state.data.clone();
-        let mut runtime = self
-            .asset_runtime
-            .as_native();
-        let hooks = std::cell::RefCell::new(&mut *self.hooks);
-        if let Some(runtime) = runtime.as_mut() {
-            runtime.bind_owner(data.clone());
-        }
         let planet = self
             .registry
             .name(ContentType::Planet, self.logic.state.rules.borrow().planet)
             .map(str::to_owned);
-        {
+        let mut apply = |planets: &mut crate::content::Planets, presets: &mut crate::content::SectorPresets| {
+            let mut runtime = self.asset_runtime.as_native();
+            if let Some(runtime) = runtime.as_mut() {
+                runtime.bind_owner(data.clone());
+            }
             map_io::apply_decoded_patches(
                 &mut self.logic.world,
                 self.registry,
-                assets,
+                assets.clone(),
                 MapPatchContext {
                     host: map_io::MapPatchHost {
                         state: &mut data.borrow_mut(),
@@ -785,51 +967,59 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                         headless: self.client.is_none(),
                         planet: planet.as_deref(),
                         sounds: self.logic.declared_sounds.clone(),
-                        block_post_init: &mut |block, items| hooks.borrow().block_post_init(block, items),
-                        random_uuid: &mut || hooks.borrow_mut().random_uuid(),
-                        runtime,
+                        random_uuid: &mut || crate::service::random_uuid(),
+                        runtime: runtime.as_deref_mut(),
                         on_load: None,
                     },
+                    planets,
+                    sector_presets: presets,
                     units: &mut self.logic.units,
                     combat: &mut self.logic.combat,
                     weather: &mut self.logic.weather,
                     effects: &mut self.logic.effects,
                     waves: self.waves,
                 },
-            )?;
-        }
-        if document.version == 13 {
-            self.asset_runtime.with_map_resources(&mut |resources| {
-                pending.apply(
-                    &mut self.logic.state,
-                    self.registry,
-                    self.waves,
-                    self.context_sector,
-                    |sector, rules, registry, read| self.hooks.apply_planet_rules(sector, rules, registry, read),
-                    &crate::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: resources.marker_textures, unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal },
-                )?;
-                Ok(())
-            })?;
-        }
-        self.logic.units.rules = self.logic.state.rules.clone();
-        self.logic.world.processors.rules = self.logic.state.rules.clone();
-        let header = match early_header {
-            Some(header) => header,
-            None => self.read_header(document)?,
+            )
         };
-        let was_generating = self.logic.world.is_generating();
-        let mut read_buildings = Vec::new();
+        self.hooks.with_patch_content(&mut apply)?;
+        Ok(())
+    }
+
+    fn read_map_region(
+        &mut self,
+        input: &mut Reads<impl Read>,
+        file: &Path,
+        tags: BTreeMap<String, String>,
+        version: i32,
+        context: WorldContext,
+        mut before_end: Option<&mut SaveMapFilter<'_, H>>,
+        header: &ContentHeader,
+        read_buildings: &mut Vec<crate::world::building_ref::BuildingRef>,
+    ) -> io::Result<()> {
+        let width = i32::from(input.read_u16()?);
+        let height = i32::from(input.read_u16()?);
+        let opened = !self.logic.world.is_generating();
+        if opened {
+            self.logic.world.begin_map_load();
+            self.dispatch_load_event(&mut crate::game::event_type::WorldLoadBeginEvent::new())?;
+        }
+        self.logic.world.resize(width, height);
+
+        // Only FilterContext needs a Map with the file's tags and spawn/core
+        // counts. readMeta has already resolved state.map by its saved name.
+        let mut filter_map = before_end.as_ref().map(|_| {
+            let build = tags.get("build").and_then(|value| value.parse().ok()).unwrap_or(0);
+            Map::new(file.to_owned(), width, height, tags.into_iter().collect(), true, version, build)
+        });
         let logic = &mut *self.logic;
         let registry = &*self.registry;
         let hooks = &mut *self.hooks;
-        let mut run_map = |mut resources: MapRuntimeResources<'_>| {
-            let mut map = None;
+        let map_result = self.asset_runtime.with_map_resources(&mut |mut resources| {
             hooks.with_runtime_services(
                 logic,
                 registry,
                 resources.reborrow(),
                 &mut |logic, services| {
-                    let time = logic.time.time;
                     let mut access = UnitCombatAccess::new(&mut logic.units);
                     let mut frame = UnitFrameContext {
                         event_owners: crate::core::simulation_events::EventOwners::default(),
@@ -844,111 +1034,47 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                         unit_physics: &mut logic.physics,
                         services,
                     };
-                    map = Some(map_io::install_document(
-                        file,
+                    map_io::read_world_tiles(
+                        input,
                         &mut logic.world,
                         registry,
-                        document,
-                        None,
-                        false,
-                        true,
-                        Some(MapReadState {
-                            header: &header,
-                            time,
-                            read_buildings: &mut read_buildings,
-                        }),
+                        version,
+                        context,
+                        MapReadState {
+                            header,
+                            time: logic.time.time,
+                            delta: logic.time.delta,
+                            read_buildings: &mut *read_buildings,
+                        },
+                        filter_map.as_mut(),
                         &mut logic.combat,
                         &mut access,
                         &mut frame,
-                    )?);
-                    Ok(())
+                    )
                 },
             )?;
             if let Some(filter) = before_end.as_mut() {
-                filter(&map.unwrap(), logic, registry, hooks, resources)?;
+                filter(filter_map.as_ref().unwrap(), logic, registry, hooks, resources)?;
             }
             Ok(())
-        };
-        let map_result = self.asset_runtime.with_map_resources(&mut |resources| {
-                    run_map(resources)
-                });
-        if self.finish_map_load && !was_generating {
+        });
+        // WorldContext.end is in readMap's finally, inside the map region.
+        if context.finish_load && opened {
             self.finish_world_load()?;
         }
-        map_result?;
-        self.read_entities(
-            region(document, "entities"),
-            &header,
-            document.version,
-            &read_buildings,
-        )?;
-        self.logic.refresh_team_stats();
-        if document.version >= 8 {
-            let mut markers = Reads::new(region(document, "markers"));
-            self.asset_runtime.with_map_resources(&mut |resources| {
-                self.logic.state.markers = MapMarkers::read(
-                    &mut markers, self.registry,
-                    &|position| self.logic.world.current_build_ref(position), resources.marker_textures,
-                )?;
-                Ok(())
-            })?;
-            region_consumed(
-                "markers",
-                markers.position(),
-                region(document, "markers").len(),
-            )?;
-        }
-        if document.version >= 7 {
-            let mut custom = Reads::new(region(document, "custom"));
-            self.custom_chunks.read(&mut custom, self.logic)?;
-            region_consumed(
-                "custom",
-                custom.position(),
-                region(document, "custom").len(),
-            )?;
-        }
-        let client = self.client.as_ref().map(|client| SaveClientState {
-            player_id: client.player_id,
-            controlled_type: client.input.controlled_type.clone(),
-        });
-        self.asset_runtime.with_map_resources(&mut |resources| {
-                    self.hooks.save_load_event(
-                        self.logic,
-                        self.registry,
-                        self.is_map,
-                        client.clone(),
-                        resources,
-                    )
-                })?;
-        if !self.is_map && !self.logic.state.is_campaign() {
-            self.asset_runtime.with_map_resources(&mut |resources| {
-                self.hooks.rules_load_event(self.logic, self.registry, true, resources)
-            })?;
-        }
-        Ok(())
+        map_result
     }
-    fn read_header(&self, document: &SaveDocument) -> io::Result<ContentHeader> {
-        let mut content = Reads::new(region(document, "content"));
-        let mut header = save_version::read_content_header(&mut content)?;
-        region_consumed(
-            "content",
-            content.position(),
-            region(document, "content").len(),
-        )?;
-        header.install_mapper(self.registry);
-        Ok(header)
-    }
+
     fn read_entities(
         &mut self,
-        bytes: &[u8],
+        input: &mut Reads<impl Read>,
         header: &ContentHeader,
         version: i32,
         read_buildings: &[crate::world::building_ref::BuildingRef],
     ) -> io::Result<()> {
-        let mut input = Reads::new(bytes);
         let registry = &*self.registry;
         let mut install = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
-            let decoded = super::save_legacy::read_entities(&mut input, version, &|key| {
+            let decoded = super::save_legacy::read_entities(input, version, &|key| {
                 let Some(id) = header.map_id(registry, key.content_type, key.id) else {
                     return Ok(None);
                 };
@@ -971,29 +1097,14 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             )
         };
         self.asset_runtime.with_map_resources(&mut |resources| {
-                    self.hooks.with_runtime_services(
-                        self.logic,
-                        registry,
-                        resources,
-                        &mut install,
-                    )
-                })?;
-        region_consumed("entities", input.position(), bytes.len())
+            self.hooks.with_runtime_services(self.logic, registry, resources, &mut install)
+        })
     }
 }
 
 impl<H: SaveRuntimeHooks> SaveBackend for SaveRuntime<'_, H> {
     fn load(&mut self, file: &Path) -> io::Result<SaveMeta> {
-        // SaveIO.load(Fi) opens the file before entering the stream's SaveException boundary.
-        let input = save_io::get_stream(file)?;
-        if let Err(error) = self.load_slot_stream(file, input) {
-            eprintln!("[SaveIO] {error}");
-            let backup = save_io::backup_file_for(file);
-            if !backup.exists() {
-                return Err(error);
-            }
-            self.load_slot_stream(&backup, save_io::get_stream(&backup)?)?;
-        }
+        self.load_file(file, self.world_context())?;
         // SaveSlot.load reads metadata from the original slot after SaveIO.load returns.
         // A metadata failure can select backup tags without replacing the loaded world.
         self.asset_runtime.with_marker_read(&mut |resources| {
@@ -1034,6 +1145,10 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
 ) -> io::Result<()> {
     let headless = client.is_none();
     let hooks = std::cell::RefCell::new(hooks);
+    let with_patch_content = |action: &mut dyn for<'owners> FnMut(
+        &'owners mut crate::content::Planets,
+        &'owners mut crate::content::SectorPresets,
+    ) -> io::Result<()>| hooks.borrow_mut().with_patch_content(action);
     reset_game(
         logic,
         registry,
@@ -1084,7 +1199,7 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
             hooks.borrow_mut().reset_event(logic, registry, client)
         },
         |logic, registry, event| hooks.borrow_mut().reset_completed(logic, registry, event),
-        &mut |block, items| hooks.borrow().block_post_init(block, items),
+        with_patch_content,
     )
 }
 
@@ -1110,7 +1225,12 @@ pub fn reset_game(
         &ContentRegistry,
         crate::game::StateChangeEvent,
     ) -> io::Result<()>,
-    block_post_init: &mut crate::modding::data_patcher::BlockPostInit<'_>,
+    with_patch_content: impl FnOnce(
+        &mut dyn for<'owners> FnMut(
+            &'owners mut crate::content::Planets,
+            &'owners mut crate::content::SectorPresets,
+        ) -> io::Result<()>,
+    ) -> io::Result<()>,
 ) -> io::Result<()> {
     let registry = std::cell::RefCell::new(registry);
     let runtime = std::cell::RefCell::new(runtime);
@@ -1138,38 +1258,44 @@ pub fn reset_game(
                 let planet = registry
                     .name(ContentType::Planet, logic.state.rules.borrow().planet)
                     .map(str::to_owned);
-                let weather = std::cell::RefCell::new(&mut logic.weather);
-                let effects = std::cell::RefCell::new(&mut logic.effects);
-                let effect_reader = |value: &crate::io::json_reader::Jval, sounds: &crate::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
-                    crate::modding::content_parser::ContentParser::read_effect(
-                        value, &mut **effects.borrow_mut(), sounds, warnings, false,
-                    )
-                };
-                let mut context = PatchContext {
-                    world: &mut logic.world,
-                    units: Some(&mut logic.units),
-                    combat: Some(&mut logic.combat),
-                    weather: &weather,
-                    effects: &effects,
-                    waves,
-                    registry: &mut registry,
-                    headless,
-                    editor: logic.state.rules.borrow().editor,
-                    planet: planet.as_deref(),
-                    block_post_init,
-                    effect_reader: &effect_reader,
-                    sounds: logic.declared_sounds.clone(),
-                    // Logic.reset has already replaced the current grid with 0x0.
-                    world_lifecycle: None,
-                    content_array_fix: data.borrow().content_array_fix.clone(),
-                };
-                match runtime.borrow_mut().as_native() {
-                    Some(backend) => {
-                        backend.bind_owner(data.clone());
-                        data.borrow_mut().unload(&mut context, Some(&mut *backend))
+                let mut unload = |planets: &mut crate::content::Planets, presets: &mut crate::content::SectorPresets| {
+                    let weather = std::cell::RefCell::new(&mut logic.weather);
+                    let effects = std::cell::RefCell::new(&mut logic.effects);
+                    let effect_reader = |value: &crate::io::json_reader::Jval, sounds: &crate::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
+                        crate::modding::content_parser::ContentParser::read_effect(
+                            value, &mut **effects.borrow_mut(), sounds, warnings, false,
+                        )
+                    };
+                    let mut block_post_init = data_patch_block_post_init;
+                    let mut context = PatchContext {
+                        world: &mut logic.world,
+                        units: Some(&mut logic.units),
+                        combat: Some(&mut logic.combat),
+                        planets,
+                        sector_presets: presets,
+                        weather: &weather,
+                        effects: &effects,
+                        waves,
+                        registry: &mut registry,
+                        headless,
+                        editor: logic.state.rules.borrow().editor,
+                        planet: planet.as_deref(),
+                        block_post_init: &mut block_post_init,
+                        effect_reader: &effect_reader,
+                        sounds: logic.declared_sounds.clone(),
+                        // Logic.reset has already replaced the current grid with 0x0.
+                        world_lifecycle: None,
+                        content_array_fix: data.borrow().content_array_fix.clone(),
+                    };
+                    match runtime.borrow_mut().as_native() {
+                        Some(backend) => {
+                            backend.bind_owner(data.clone());
+                            data.borrow_mut().unload(&mut context, Some(&mut *backend)).map_err(io::Error::other)
+                        }
+                        None => data.borrow_mut().unload(&mut context, None).map_err(io::Error::other),
                     }
-                    None => data.borrow_mut().unload(&mut context, None),
-                }
+                };
+                with_patch_content(&mut unload).map_err(|error| error.to_string())
             },
             |logic, event| reset_completed(logic, &registry.borrow(), event),
         )

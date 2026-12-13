@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/ui/fragments/ConsoleFragment.java (injectConsoleVariables)
 // Source: core/src/mindustry/entities/Units.java
+// Sources: entities/comp/{StatusComp,UnitComp}.java and arc/struct/Bits.java
 //! Canonical synchronous script receivers. Only reference handles enter the JS heap;
 //! every body lookup uses the application's current World and RuntimeServices.
 use super::script_host::{HostError, HostRuntime, HostValue};
@@ -35,6 +36,7 @@ pub enum HostObject {
     LogicGlobals(super::console_global_vars_host::GlobalObject),
     LogicEntries(super::console_global_entries::EntryObject),
     Core,
+    Application,
     Input,
     World,
     Units,
@@ -45,6 +47,9 @@ pub enum HostObject {
     Settings,
     Bundle,
     Net,
+    NetClient,
+    NetServer,
+    Ui,
     Event(super::console_event_objects::ScriptEventObject),
     EventField(super::console_event_objects::EventFieldObject),
     Bullet(EntityHandle),
@@ -118,6 +123,7 @@ pub enum HostObject {
     },
     Player(EntityHandle),
     Unit(UnitRef),
+    UnitStatusBits(UnitRef),
     Team(TeamId),
     Building(BuildingRef),
     Tile(TileRef),
@@ -166,6 +172,7 @@ impl HostObject {
             Self::OverlayChange(v) => format!("overlaychange:{}", v.allocation_id()),
             Self::Player(v) => format!("player:{}", v.allocation_id()),
             Self::Unit(v) => format!("unit:{}", v.object_id()),
+            Self::UnitStatusBits(v) => format!("unitStatusBits:{}", v.object_id()),
             Self::Building(v) => format!("building:{}", v.object_id()),
             Self::Tile(v) => format!("tile:{}", v.object_id()),
             Self::Items(v) => format!("items:{}", v.allocation_id()),
@@ -245,6 +252,7 @@ impl HostObject {
             Self::Menus => "mindustry.ui.Menus",
             Self::Call => "mindustry.gen.Call",
             Self::Core => "arc.Core",
+            Self::Application => "arc.Application",
             Self::Input => "arc.Input",
             Self::World => "mindustry.core.World",
             Self::Units => "mindustry.entities.Units",
@@ -254,6 +262,9 @@ impl HostObject {
             Self::Settings => "arc.Settings",
             Self::Bundle => "arc.util.I18NBundle",
             Self::Net => "mindustry.net.Net",
+            Self::NetClient => "mindustry.core.NetClient",
+            Self::NetServer => "mindustry.core.NetServer",
+            Self::Ui => "mindustry.core.UI",
             Self::Groups => "mindustry.gen.Groups",
             Self::UnitGroup | Self::PlayerGroup => "mindustry.entities.EntityGroup",
             Self::TeamClass | Self::Team(_) => "mindustry.game.Team",
@@ -273,6 +284,7 @@ impl HostObject {
             Self::TechTree => "mindustry.content.TechTree",
             Self::Player(_) => "mindustry.gen.Player",
             Self::Unit(_) => "mindustry.gen.Unit",
+            Self::UnitStatusBits(_) => "arc.struct.Bits",
             Self::Building(_) => "mindustry.gen.Building",
             Self::Tile(_) => "mindustry.world.Tile",
             Self::Items(_) => "mindustry.world.modules.ItemModule",
@@ -281,6 +293,7 @@ impl HostObject {
             Self::Content(ContentValue::Liquid(_)) => "mindustry.type.Liquid",
             Self::Content(ContentValue::Block(_)) => "mindustry.world.Block",
             Self::Content(ContentValue::Unit(_)) => "mindustry.type.UnitType",
+            Self::Content(ContentValue::Status(_)) => "mindustry.type.StatusEffect",
             Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet => "mindustry.type.Planet",
             Self::Content(_) => "mindustry.ctype.UnlockableContent",
             Self::TechNode(_) => "mindustry.content.TechTree.TechNode",
@@ -322,9 +335,10 @@ impl HostObject {
             Self::BlockMeta(meta) => meta.fields(),
             Self::ItemStackList(_) => &["size"],
             Self::Vars => &[
-                "player", "world", "state", "content", "net", "tilesize", "headless", "logicVars",
+                "player", "world", "state", "content", "net", "netClient", "netServer", "ui",
+                "tilesize", "headless", "mobile", "clientLoaded", "ios", "android", "logicVars",
             ],
-            Self::Core => &["input", "settings", "bundle"],
+            Self::Core => &["app", "input", "settings", "bundle"],
             Self::TimeClass => &[
                 "time", "delta", "globalTime", "toSeconds", "toMinutes", "toHours", "nanosPerMilli",
             ],
@@ -372,7 +386,14 @@ impl HostObject {
                 "itemTime",
                 "updateBuilding",
                 "buildAlpha",
+                "speedMultiplier",
+                "damageMultiplier",
+                "healthMultiplier",
+                "reloadMultiplier",
                 "buildSpeedMultiplier",
+                "dragMultiplier",
+                "armorOverride",
+                "disarmed",
             ],
             Self::Building(_) => &[
                 "id",
@@ -502,9 +523,11 @@ impl HostObject {
                 "__references",
             ],
             Self::Input => &["mouseWorldX", "mouseWorldY"],
+            Self::Application => &["isDesktop", "isHeadless", "isMobile", "isAndroid", "isIOS", "__post"],
             Self::World => &[
-                "width",
-                "height",
+                "width", "height", "unitWidth", "unitHeight", "floor", "floorWorld", "tileBuilding",
+                "solid", "wallSolid", "wallSolidFull", "passable", "isAccessible", "isGenerating",
+                "isInvalidMap", "conv", "unconv", "packArray",
                 "tile",
                 "tileWorld",
                 "build",
@@ -527,6 +550,16 @@ impl HostObject {
             ],
             Self::Bundle => &["get", "has"],
             Self::Net => &["active", "client", "server"],
+            Self::NetClient => &[
+                "isConnecting", "getPing", "resetTimeout", "beginConnecting", "setQuiet",
+                "isEntityUsed", "addRemovedEntity", "clearRemovedEntity", "disconnectQuietly",
+                "disconnectNoReset",
+            ],
+            Self::NetServer => &["fixName", "checkColor", "isWaitingForPlayers", "votesRequired"],
+            Self::Ui => &[
+                "showInfo", "showErrorMessage", "showText", "showInfoToast", "showInfoPopup",
+                "hasAnnouncement", "announce",
+            ],
             Self::TeamClass => &["get"],
             Self::Team(_) => &[
                 "localized", "coloredName", "data", "core", "cores", "items", "active", "isAlive",
@@ -537,6 +570,9 @@ impl HostObject {
                 "get", "first", "firstOpt", "peek", "isEmpty", "any", "contains",
             ],
             Self::Player(_) => &["unit", "team", "core", "dead", "set", "isLocal", "isAdded"],
+            Self::UnitStatusBits(_) => &[
+                "get", "isEmpty", "length", "nextSetBit", "intersects", "containsAll", "equals", "hashCode",
+            ],
             Self::Unit(_) => &[
                 "set",
                 "heal",
@@ -550,6 +586,12 @@ impl HostObject {
                 "isGrounded",
                 "isPlayer",
                 "isAI",
+                "getDuration",
+                "hasEffect",
+                "statusBits",
+                "sense",
+                "isImmune",
+                "isBoss",
                 "within",
                 "dst2",
                 "item", "itemCapacity", "clearItem", "hasItem",
@@ -575,7 +617,7 @@ impl HostObject {
                 "__eachCurrent",
             ],
             Self::ContentLoader => &[
-                "byName",
+                "getLastAdded", "getContentMap", "byName",
                 "getBy",
                 "getByName",
                 "getByID",
@@ -608,6 +650,7 @@ impl HostObject {
             Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet =>
                 super::console_content_host::PLANET_METHODS,
             Self::Content(ContentValue::Unit(_)) => super::console_content_host::UNIT_METHODS,
+            Self::Content(ContentValue::Status(_)) => super::console_content_host::STATUS_METHODS,
             Self::Content(value) if super::console_content_host::is_unlockable(value.key().content_type) =>
                 super::console_content_host::UNLOCKABLE_METHODS,
             Self::Content(_) => &["getContentType"],
@@ -653,6 +696,12 @@ pub(super) struct ScriptRuntimeServices<'a> {
     pub universe: &'a crate::game::Universe,
     pub settings: &'a mut crate::arc::settings::Settings,
     pub net: &'a mut crate::net::Net,
+    pub net_client: Option<&'a mut crate::core::net_client::NetClient>,
+    pub net_server: &'a mut crate::core::net_server::NetServer,
+    pub announcements: Option<crate::ui::announcements::Announcements>,
+    pub announcement_text: Option<crate::ui::announcements::AnnouncementText<'a>>,
+    pub mobile: bool,
+    pub script_events: super::console_event_host::ScriptEventRegistry,
     pub bundle: &'a crate::ui::bundle::Bundle,
     pub headless: bool,
     pub local_player_id: Option<crate::EntityId>,
@@ -746,6 +795,12 @@ impl ConsoleRuntime<'_, '_> {
                 universe: &*self.services.universe,
                 settings: self.services.settings,
                 net: self.services.net,
+                net_client: self.services.net_client.as_deref_mut(),
+                net_server: self.services.net_server,
+                announcements: self.services.announcements.clone(),
+                announcement_text: self.services.announcement_text,
+                mobile: self.services.logic_text.mobile,
+                script_events: self.services.script_events.clone(),
                 bundle: self.services.logic_text.bundle,
                 headless: self.services.headless,
                 local_player_id: self.services.local_player_id,
@@ -935,6 +990,25 @@ pub(super) fn object(value: HostObject) -> HostValue {
 pub(super) fn nullable<T>(value: Option<T>, wrap: impl FnOnce(T) -> HostObject) -> HostValue {
     value.map_or(HostValue::Null, |v| object(wrap(v)))
 }
+fn status_arg(args: &[HostValue]) -> Result<&crate::type_::StatusEffectRef, HostError> {
+    match args {
+        [HostValue::Object(HostObject::Content(ContentValue::Status(effect)))] => Ok(effect),
+        _ => Err(error("Expected one StatusEffect")),
+    }
+}
+
+// Bits.hashCode folds words up to and including length() >>> 6.
+fn status_bits_hash(unit: &crate::entities::Unit) -> u32 {
+    let length = unit.applied.iter().max().map_or(0, |&id| id as usize + 1);
+    let mut words = vec![0u64; (length >> 6) + 1];
+    for &id in &unit.applied {
+        words[id as usize >> 6] |= 1u64 << (id & 63);
+    }
+    words.into_iter().fold(0u32, |hash, word| {
+        hash.wrapping_mul(127).wrapping_add((word ^ (word >> 32)) as u32)
+    })
+}
+
 fn n(value: impl Into<f64>) -> HostValue {
     HostValue::Number(value.into())
 }
@@ -1075,11 +1149,19 @@ impl HostRuntime for CanonicalRuntime<'_> {
                 "state" => object(State),
                 "content" => object(ContentLoader),
                 "net" => object(Net),
+                "netClient" => if self.services.net_client.is_some() { object(NetClient) } else { HostValue::Null },
+                "netServer" => object(NetServer),
+                "ui" => if self.services.headless { HostValue::Null } else { object(Ui) },
+                "mobile" => b(self.services.mobile),
+                "clientLoaded" => b(self.services.script_events.client_loaded()),
+                "ios" => b(cfg!(target_os = "ios")),
+                "android" => b(cfg!(target_os = "android")),
                 "tilesize" => n(crate::world::TILE_SIZE),
                 "headless" => b(self.services.headless),
                 _ => return Err(missing(receiver, name)),
             },
             Core => match name {
+                "app" => object(Application),
                 "input" => object(Input),
                 "settings" => object(Settings),
                 "bundle" => object(Bundle),
@@ -1171,7 +1253,14 @@ impl HostRuntime for CanonicalRuntime<'_> {
                     "itemTime" => n(u.item_time),
                     "updateBuilding" => b(u.update_building),
                     "buildAlpha" => n(u.build_alpha),
+                    "speedMultiplier" => n(u.speed_multiplier),
+                    "damageMultiplier" => n(u.damage_multiplier),
+                    "healthMultiplier" => n(u.health_multiplier),
+                    "reloadMultiplier" => n(u.reload_multiplier),
                     "buildSpeedMultiplier" => n(u.build_speed_multiplier),
+                    "dragMultiplier" => n(u.drag_multiplier),
+                    "armorOverride" => n(u.armor_override),
+                    "disarmed" => b(u.disarmed),
                     _ => return Err(missing(receiver, name)),
                 }
             }
@@ -1545,7 +1634,93 @@ impl HostRuntime for CanonicalRuntime<'_> {
                 "mouseWorldY" => n(self.mouse_world.1),
                 _ => return Err(missing(receiver, name)),
             }),
+            Application => Ok(match (name, args) {
+                ("isDesktop", []) => b(!self.services.headless && !self.services.mobile),
+                ("isHeadless", []) => b(self.services.headless),
+                ("isMobile", []) => b(self.services.mobile),
+                ("isAndroid", []) => b(cfg!(target_os = "android")),
+                ("isIOS", []) => b(cfg!(target_os = "ios")),
+                ("__post", [callback]) => {
+                    self.services.script_events.post(self.logic.world, number(callback)? as u64);
+                    HostValue::Undefined
+                }
+                _ => return Err(missing(receiver, name)),
+            }),
+            NetClient => {
+                let client = self.services.net_client.as_deref_mut()
+                    .ok_or_else(|| error("NullPointerException: Vars.netClient"))?;
+                match (name, args) {
+                    ("isConnecting", []) => return Ok(b(client.is_connecting())),
+                    ("getPing", []) => return Ok(n(client.get_ping())),
+                    ("isEntityUsed", [id]) => return Ok(b(client.is_entity_used(number(id)? as crate::EntityId))),
+                    ("addRemovedEntity", [id]) => client.add_removed_entity(number(id)? as crate::EntityId),
+                    ("clearRemovedEntity", [id]) => client.clear_removed_entity(number(id)? as crate::EntityId),
+                    ("resetTimeout", []) => client.reset_timeout(),
+                    ("beginConnecting", []) => client.begin_connecting(),
+                    ("setQuiet", []) => client.set_quiet(),
+                    ("disconnectQuietly", []) => client.disconnect_quietly(self.services.net).map_err(|e| error(e.to_string()))?,
+                    ("disconnectNoReset", []) => client.disconnect_no_reset(self.services.net).map_err(|e| error(e.to_string()))?,
+                    _ => return Err(missing(receiver, name)),
+                }
+                Ok(HostValue::Undefined)
+            }
+            NetServer => Ok(match (name, args) {
+                ("fixName", [value]) => s(crate::core::net_server::fix_name(string(value)?)),
+                ("checkColor", [value]) => s(crate::core::net_server::check_color(string(value)?)),
+                ("votesRequired", []) => n(if self.logic.players.player_group.size() > 4 { 3 } else { 2 }),
+                ("isWaitingForPlayers", []) => {
+                    let state = &mut *self.logic.state;
+                    let rules = state.rules.borrow();
+                    b(!state.is_menu() && rules.pvp && !state.game_over &&
+                        state.teams.get_active(&rules).iter()
+                            .filter(|&&team| self.logic.players.iter_group().any(|player| player.team == team))
+                            .count() < 2)
+                }
+                _ => return Err(missing(receiver, name)),
+            }),
+            Ui => self.ui_call(name, args),
+            ContentLoader if name == "getLastAdded" => Ok(nullable(
+                self.services.registry.last_added().map(|key| self.services.registry.value(key)), Content,
+            )),
+            ContentLoader if name == "getContentMap" => Ok(HostValue::Array(
+                crate::ctype::ContentType::ALL.into_iter().map(|kind| object(ContentSequence(kind))).collect(),
+            )),
             World => Ok(match name {
+                "unitWidth" => n(self.logic.world.unit_width()),
+                "unitHeight" => n(self.logic.world.unit_height()),
+                "isGenerating" => b(self.logic.world.is_generating()),
+                "isInvalidMap" => b(self.logic.world.is_invalid_map()),
+                "conv" => n(crate::core::World::conv(num(args, 0)?)),
+                "unconv" => n(crate::core::World::unconv(num(args, 0)?)),
+                "tile" if args.len() == 1 => nullable(self.logic.world.tile_ref_at(number(&args[0])? as i32), Tile),
+                "build" if args.len() == 1 => nullable(self.logic.world.current_build_ref(number(&args[0])? as i32), Building),
+                "floor" | "floorWorld" => {
+                    let tile = if name == "floor" {
+                        self.logic.world.tile(num(args, 0)? as i32, num(args, 1)? as i32)
+                    } else {
+                        self.logic.world.tile_world(num(args, 0)?, num(args, 1)?)
+                    };
+                    let floor = tile.map_or_else(
+                        || self.services.registry.block_builtin_reference(crate::content::Blocks::AIR),
+                        |tile| tile.floor.clone(),
+                    );
+                    object(Content(ContentValue::Block(floor)))
+                }
+                "solid" | "wallSolid" | "wallSolidFull" | "isAccessible" | "passable" | "tileBuilding" | "packArray" => {
+                    let x = num(args, 0)? as i32;
+                    let y = num(args, 1)? as i32;
+                    let world = &self.logic.world;
+                    match name {
+                        "solid" => b(world.solid(x, y)),
+                        "wallSolid" => b(world.wall_solid(x, y)),
+                        "wallSolidFull" => b(world.wall_solid_full(x, y)),
+                        "isAccessible" => b(world.is_accessible(x, y)),
+                        "passable" => b(world.passable(x, y)),
+                        "tileBuilding" => nullable(world.tile_building(x, y).map(|v| v.object_ref()), Tile),
+                        "packArray" => n(world.pack_array(x, y)),
+                        _ => unreachable!(),
+                    }
+                }
                 "width" => n(self.logic.world.width()),
                 "height" => n(self.logic.world.height()),
                 "toTile" => n(crate::core::World::to_tile(num(args, 0)?)),
@@ -1583,6 +1758,32 @@ impl HostRuntime for CanonicalRuntime<'_> {
             Unit(reference) if super::console_unit_items::UNIT_ITEM_METHODS.contains(&name) =>
                 self.unit_items_call(reference, name, args),
             Unit(reference) => self.unit_call(reference, name, args),
+            UnitStatusBits(reference) => {
+                let unit = self.logic.unit(reference);
+                let bits = &unit.applied;
+                Ok(match (name, args) {
+                    ("get", [index]) => {
+                        let index = number(index)? as i32;
+                        b(index >= 0 && ContentId::try_from(index).is_ok_and(|id| bits.contains(&id)))
+                    }
+                    ("isEmpty", []) => b(bits.is_empty()),
+                    ("length", []) => n(bits.iter().max().map_or(0, |&id| i32::from(id) + 1)),
+                    ("nextSetBit", [from]) => {
+                        let start = number(from)? as i32;
+                        n(bits.iter().map(|&id| i32::from(id))
+                            .filter(|&id| start >= 0 && id >= start).min().unwrap_or(-1))
+                    }
+                    ("intersects", [HostValue::Object(UnitStatusBits(other))]) =>
+                        b(!bits.is_disjoint(&self.logic.unit(other).applied)),
+                    ("containsAll", [HostValue::Object(UnitStatusBits(other))]) =>
+                        b(bits.is_superset(&self.logic.unit(other).applied)),
+                    ("equals", [HostValue::Object(UnitStatusBits(other))]) =>
+                        b(bits == &self.logic.unit(other).applied),
+                    ("equals", [_]) => b(false),
+                    ("hashCode", []) => n(status_bits_hash(unit) as i32),
+                    _ => return Err(missing(receiver, name)),
+                })
+            }
             Building(reference) => self.building_call(reference, name, args),
             Tile(reference) => self.tile_call(reference, name, args),
             TeamClass => match (name, args) {
@@ -1885,6 +2086,9 @@ impl CanonicalRuntime<'_> {
                             as u32
                     }
                     Net => self.services.net as *const crate::net::Net as usize as u32,
+                    NetClient => self.services.net_client.as_deref().unwrap() as *const crate::core::net_client::NetClient as usize as u32,
+                    NetServer => self.services.net_server as *const crate::core::net_server::NetServer as usize as u32,
+                    Ui => self.services.schematic_errors.as_deref().unwrap() as *const crate::ui::notifications::ErrorMessage as usize as u32,
                     Bundle => {
                         self.services.bundle as *const crate::ui::bundle::Bundle as usize as u32
                     }
@@ -1893,7 +2097,9 @@ impl CanonicalRuntime<'_> {
                             as u32
                     }
                     UnitGroup => self.logic.units.unit_group.allocation_id() as u32,
+                    UnitStatusBits(reference) => status_bits_hash(self.logic.unit(reference)),
                     PlayerGroup => self.logic.players.player_group.allocation_id() as u32,
+                    Application => &self.logic.world.app_tasks as *const _ as usize as u32,
                     Input => 0x494e5055,
                     _ => unreachable!(),
                 };
@@ -1962,6 +2168,19 @@ impl CanonicalRuntime<'_> {
             "isGrounded" => b(u.is_grounded()),
             "isPlayer" => b(u.is_player()),
             "isAI" => b(u.is_ai()),
+            "isBoss" if args.is_empty() => {
+                let boss = self.services.registry.status_builtin_reference(crate::content::StatusEffects::BOSS);
+                b(u.is_boss(&boss))
+            }
+            "statusBits" if args.is_empty() => object(HostObject::UnitStatusBits(reference.clone())),
+            "getDuration" => n(u.get_duration(status_arg(args)?)),
+            "hasEffect" => b(u.has_effect(status_arg(args)?)),
+            "isImmune" => b(self.logic.units.resolve_unit_type(u.type_ref()).immunities.contains(status_arg(args)?)),
+            "sense" => {
+                // UnitComp.sense(Content) reports seconds only for an applied bit.
+                let effect = status_arg(args)?;
+                n(if u.has_effect(effect) { u.get_duration(effect) / 60.0 } else { 0.0 })
+            }
             "dst2" => {
                 let dx = u.x - num(args, 0)?;
                 let dy = u.y - num(args, 1)?;
@@ -2316,6 +2535,38 @@ impl CanonicalRuntime<'_> {
             }
             _ => unreachable!(),
         }
+    }
+    fn ui_call(&mut self, name: &str, args: &[HostValue]) -> Result<HostValue, HostError> {
+        let announcements = self.services.announcements.as_ref()
+            .ok_or_else(|| error("NullPointerException: Vars.ui"))?;
+        let text = self.services.announcement_text.unwrap();
+        match (name, args) {
+            ("showInfo" | "showErrorMessage", [message]) => {
+                self.services.schematic_errors.as_deref_mut().unwrap()
+                    .show(string(message)?.into(), name == "showInfo");
+            }
+            ("showText", [title, message] | [title, message, _]) => {
+                let align = if args.len() == 3 { number(&args[2])? as i32 } else { crate::graphics::draw::align::CENTER };
+                self.services.schematic_errors.as_deref_mut().unwrap()
+                    .show_text(string(title)?, string(message)?, align);
+            }
+            ("hasAnnouncement", []) => return Ok(b(announcements.has_announcement())),
+            ("announce", [message]) => announcements.announce(string(message)?.into(), 3.0, text),
+            ("announce", [message, duration]) => announcements.announce(string(message)?.into(), number(duration)? as f32, text),
+            ("showInfoToast", [message, duration]) => announcements.show_info_toast(
+                string(message)?.into(), number(duration)? as f32, self.logic.state.is_menu(), text,
+            ),
+            ("showInfoPopup", [message, id, duration, align, top, left, bottom, right]) => {
+                let message = match message { HostValue::Null => None, v => Some(string(v)?.to_owned()) };
+                let id = match id { HostValue::Null => None, v => Some(string(v)?.encode_utf16().collect()) };
+                announcements.show_info_popup(
+                    message, id, number(duration)? as f32, number(align)? as i32,
+                    [number(top)? as i32, number(left)? as i32, number(bottom)? as i32, number(right)? as i32], text,
+                );
+            }
+            _ => return Err(missing(&HostObject::Ui, name)),
+        }
+        Ok(HostValue::Undefined)
     }
     fn settings_call(&mut self, name: &str, args: &[HostValue]) -> Result<HostValue, HostError> {
         use crate::arc::settings::SettingValue;

@@ -88,17 +88,19 @@ impl DuctRouterBuild {
     ) -> Option<TilePosition> {
         let item = self.current.as_ref()?;
         let b = world.building(position);
+        let (x, y) = (b.x, b.y);
         let dump = b.cdump as usize;
         let rotation = b.rotation;
         let team = b.team;
         let proximity = world.proximity(position);
         for i in 0..proximity.len() {
             let other = proximity[(i + dump) % proximity.len()];
-            let relative = world.facing_direction(position, other);
+            let target = world.building(other);
+            let relative = crate::world::Tile::relative_float(x, y, target.x, target.y) as i32;
             let accepted = !(self.sort_item.is_some()
                 && (Some(item) == self.sort_item.as_ref()) != (relative == rotation))
                 && relative != (rotation + 2) % 4
-                && world.building(other).team == team
+                && target.team == team
                 && world.accept_item(other, position, item, item_context);
             let b = world.building_mut(position);
             b.cdump = (b.cdump + 1) % proximity.len() as i32;

@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/content/Fx.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/{Draw,Fill,Lines}.java
 //! All Fx definitions retain their original construction IDs and renderers.
 use crate::{
     arc::{
@@ -205,8 +206,13 @@ fn shield_break(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer
     use crate::world::blocks::defense::runtime::DefenseBlock;
     d.color = e.color;
     d.stroke = 3.0 * e.fout();
-    let projector = e.data::<BlockEffectData>().and_then(|data| {
-        let definition = e.world.defense.blocks.get(&data.block.object_id())?;
+    // Local projector events carry BlockEffectData. TypeIO supplies the
+    // same Block reference as the payload of Object::Block.
+    let block = e.data::<BlockEffectData>().map(|data| &data.block)
+        .or_else(|| e.data::<crate::ctype::ContentRef>()
+            .filter(|reference| reference.key().content_type == crate::ctype::ContentType::Block));
+    let projector = block.and_then(|block| {
+        let definition = e.world.defense.blocks.get(&block.object_id())?;
         match &*definition.borrow() {
             DefenseBlock::Force(projector) => Some((projector.sides, projector.shield_rotation)),
             _ => None,
@@ -260,8 +266,8 @@ fn lancer_laser_charge_begin(
     _: &mut LightRenderer,
     _: &Lighting,
 ) {
-    let margin = 1.0 - ((e.fin() - 0.9) / (1.0 - 0.9)).clamp(0.0, 1.0);
-    let fin = margin.min(e.fin());
+    let margin = 1.0 - Mathf::curve_from(e.fin(), 0.9);
+    let fin = Mathf::min(margin, e.fin());
     draw.color = Pal::LANCER_LASER;
     circle(draw, e.x, e.y, fin * 3.0);
     draw.color = Color::WHITE;
@@ -350,19 +356,7 @@ fn hit_squares_color(
     });
     d.stroke = 0.5 + e.fout();
     Angles::rand_len_vectors(e.id as i64, 5, e.fin() * 17.0, |x, y| {
-        let angle = Mathf::angle(x, y);
-        let radius = e.fout() * 3.2;
-        let cos = Mathf::cos_deg(angle);
-        let sin = Mathf::sin_deg(angle);
-        d.quad(
-            [
-                [-radius, -radius],
-                [radius, -radius],
-                [radius, radius],
-                [-radius, radius],
-            ]
-            .map(|[dx, dy]| [e.x + x + dx * cos - dy * sin, e.y + y + dx * sin + dy * cos]),
-        );
+        square(d, e.x + x, e.y + y, e.fout() * 3.2, Mathf::angle(x, y));
     });
     lights.add(lighting, e.x, e.y, 20.0, e.color, 0.6 * e.fout());
 }
@@ -383,20 +377,8 @@ fn square_wave_effect(
     };
     let radius = e.fin() * rand.random(4.0, 11.0) + 4.0;
     let angle = e.rotation + rand.random_max(360.0) + rotation;
-    let cos = Mathf::cos_deg(angle);
-    let sin = Mathf::sin_deg(angle);
-    let points = [
-        [-radius, -radius],
-        [radius, -radius],
-        [radius, radius],
-        [-radius, radius],
-    ]
-    .map(|[dx, dy]| [e.x + dx * cos - dy * sin, e.y + dx * sin + dy * cos]);
-    d.push(crate::graphics::draw::Primitive::Polyline {
-        points: points.to_vec(),
-        stroke: d.stroke,
-        closed: true,
-    });
+    // Lines.square(x, y, rad, rot) uses the circumradius of a four-sided poly.
+    outline_poly(d, e.x, e.y, 4, radius, angle - 45.0);
     lights.add(lighting, e.x, e.y, 23.0, e.color, e.fout() * 0.7);
 }
 fn hit_bullet_big(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
@@ -606,27 +588,15 @@ fn lerp(mut a: Color, b: Color, t: f32) -> Color {
     a
 }
 fn three_colors(a: Color, b: Color, c: Color, t: f32) -> Color {
-    if t < 0.5 {
-        lerp(a, b, t * 2.0)
-    } else {
-        lerp(b, c, t * 2.0 - 1.0)
-    }
+    let mut color = Color::WHITE;
+    color.lerp_colors(&[a, b, c], t);
+    color
 }
 fn circle(d: &mut DrawList, x: f32, y: f32, radius: f32) {
     d.sprite("circle", x, y, radius * 2.0, radius * 2.0, 0.0);
 }
 fn square(d: &mut DrawList, x: f32, y: f32, radius: f32, rotation: f32) {
-    let c = Mathf::cos_deg(rotation);
-    let s = Mathf::sin_deg(rotation);
-    d.quad(
-        [
-            [-radius, -radius],
-            [radius, -radius],
-            [radius, radius],
-            [-radius, radius],
-        ]
-        .map(|[px, py]| [x + px * c - py * s, y + px * s + py * c]),
-    );
+    d.sprite("white", x, y, radius * 2.0, radius * 2.0, rotation);
 }
 fn line_angle(d: &mut DrawList, x: f32, y: f32, angle: f32, length: f32) {
     crate::entities::effect::lines::line_angle(d, x, y, angle, length, true);
@@ -636,7 +606,7 @@ fn ring(d: &mut DrawList, x: f32, y: f32, radius: f32) {
     outline_poly(d, x, y, count, radius, 0.0);
 }
 fn outline_poly(d: &mut DrawList, x: f32, y: f32, count: i32, radius: f32, rotation: f32) {
-    let step = 360.0 / count as f32;
+    let step = (rotation + 360.0 - rotation) / count as f32;
     let half = d.stroke / 2.0 / Mathf::cos_deg(step / 2.0);
     for i in 0..count {
         let a = step * i as f32 + rotation;

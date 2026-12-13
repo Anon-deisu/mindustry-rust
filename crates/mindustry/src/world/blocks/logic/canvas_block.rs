@@ -1,6 +1,6 @@
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/CanvasBlock.java
 use crate::{
-    arc::math::geom::Geometry,
+    arc::math::{Mathf, geom::Geometry},
     core::World,
     entities::units::BuildPlan,
     graphics::{DrawList, draw::RegionSource},
@@ -77,10 +77,8 @@ impl CanvasBlock {
         for (index, &color) in self.palette.iter().enumerate() {
             self.color_to_index.insert(color, index as i32);
         }
-        self.bits_per_pixel = self.palette.len().next_power_of_two().trailing_zeros() as usize;
-        block.clip_size = block
-            .clip_size
-            .max(block.size as f32 * TILE_SIZE - self.padding);
+        self.bits_per_pixel = Mathf::log2_int(Mathf::next_power_of_two(self.palette.len() as i32)) as usize;
+        block.clip_size = Mathf::max(block.clip_size, block.size as f32 * TILE_SIZE - self.padding);
     }
     pub fn set_palette_from_string(&mut self, value: &str) -> Result<(), ParseIntError> {
         let mut lines: Vec<_> = value.split('\n').collect();
@@ -98,7 +96,8 @@ impl CanvasBlock {
         Ok(())
     }
     pub fn data_length(&self) -> usize {
-        (self.canvas_size as usize * self.canvas_size as usize * self.bits_per_pixel).div_ceil(8)
+        let bits = self.canvas_size.wrapping_mul(self.canvas_size).wrapping_mul(self.bits_per_pixel as i32);
+        Mathf::ceil(bits as f32 / 8.0) as usize
     }
     pub fn get_byte(&self, data: &[u8], bit_offset: usize) -> i32 {
         let mut result = 0;

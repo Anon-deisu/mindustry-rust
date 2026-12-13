@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/world/blocks/production/SolidPump.java
 use super::{ProductionBlock, ProductionContext, ProductionEffect, Pump, PumpBuild, lerp_delta};
+use crate::arc::math::Mathf;
 use crate::{ctype::ContentRef, world::{Block, Building, Definition}};
 
 pub struct SolidPump {
@@ -103,16 +104,17 @@ impl SolidPumpBuild {
             };
             let base = context.block(definition.content_ref());
             self.pump.liquid_drop = Some(block.result.clone());
-            let fraction = (self.valid_tiles
-                + self.boost
-                + block.attribute.map_or(0.0, |attribute| {
+            let fraction = Mathf::max(
+                self.valid_tiles + self.boost + block.attribute.map_or(0.0, |attribute| {
                     context.environment_attribute(attribute)
-                }))
-            .max(0.0);
+                }),
+                0.0,
+            );
             if self.pump.base.efficiency > 0.0
                 && self.type_liquid(block) < base.liquid_capacity - 0.001
             {
-                let amount = (base.liquid_capacity - self.type_liquid(block)).min(
+                let amount = Mathf::min(
+                    base.liquid_capacity - self.type_liquid(block),
                     block.pump.pump_amount
                         * self.pump.base.delta(delta)
                         * fraction

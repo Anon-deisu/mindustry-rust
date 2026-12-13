@@ -107,26 +107,22 @@ impl super::Application {
         let mut icons = Vec::new();
         let data = self.logic.state.data.borrow();
         for asset in &data.assets {
-            if let Asset::Content(asset) = &*asset.borrow() {
-                if let Some(target) = &asset.content {
-                    let key = target.key();
-                    let content = self.editor_asset_content(target);
-                    let renderer = &self.native.as_ref().unwrap().renderer;
-                    if let Some(region) = content
-                        .ui_icon
-                        .as_ref()
-                        .filter(|region| renderer.is_found(region))
-                        .or_else(|| {
-                            content
-                                .full_icon
-                                .as_ref()
-                                .filter(|region| renderer.is_found(region))
-                        })
-                    {
-                        icons.push((key, region.clone()));
-                    }
+            let Asset::Content(asset) = &*asset.borrow() else { continue };
+            let Some(target) = &asset.content else { continue };
+            let content = self.editor_asset_content(target);
+            // MapContentView only considers fullIcon after loadIcon supplied uiIcon.
+            let Some(ui_icon) = &content.ui_icon else { continue };
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            let region = if renderer.is_found(ui_icon) {
+                ui_icon
+            } else {
+                let full_icon = content.full_icon.as_ref().unwrap();
+                if !renderer.is_found(full_icon) {
+                    continue;
                 }
-            }
+                full_icon
+            };
+            icons.push((target.key(), region.clone()));
         }
         drop(data);
         self.ui.editor.assets.set_content_icons(icons);

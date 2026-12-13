@@ -252,7 +252,7 @@ impl MassDriverBuild {
             self.link as i16 as i32 - building.tile_y(),
         ]
     }
-    pub fn on_configure_build_tapped(
+    pub fn configure_tapped(
         &self,
         config: &MassDriver,
         building: &Building,

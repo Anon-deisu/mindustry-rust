@@ -90,7 +90,7 @@ pub fn maximum_accepted_ref(
 }
 
 /// BuildingComp.allowDeposit and StorageBuild.allowDeposit.
-pub(crate) fn allow_deposit(world: &World, building: &Building, rules: &crate::game::Rules) -> bool {
+pub fn allow_deposit(world: &World, building: &Building, rules: &crate::game::Rules) -> bool {
     world.resolve_block(&building.block).always_allow_deposit
         || !rules.only_deposit_core
         || matches!(
@@ -276,15 +276,7 @@ pub fn handle_stack_ref(
                 });
             }
             Some(LogisticsState::Conveyor(state)) => {
-                let amount = amount.min((super::conveyor::CAPACITY - state.len) as i32);
-                for index in (0..amount).rev() {
-                    state.add(0);
-                    state.xs[0] = 0.0;
-                    state.ys[0] = index as f32 * super::conveyor::ITEM_SPACE;
-                    state.ids[0] = Some(item.clone());
-                    build.items.as_mut().unwrap().add(item, 1);
-                }
-                build.no_sleep();
+                state.handle_stack_building(build, item, amount);
             }
             Some(LogisticsState::Duct(state)) => {
                 build.handle_stack(item, amount);
@@ -389,14 +381,10 @@ pub fn remove_stack_ref(
                     });
                 }
                 Some(LogisticsState::Conveyor(state)) => {
-                    let value = state.remove_stack_from_building(build, item, amount);
-                    build.no_sleep();
-                    value
+                    state.remove_stack_from_building(build, item, amount)
                 }
                 Some(LogisticsState::Router(state)) => {
-                    let value = state.remove_stack_from_building(build, item, amount);
-                    build.no_sleep();
-                    value
+                    state.remove_stack_from_building(build, item, amount)
                 }
                 Some(LogisticsState::Duct(state)) => {
                     state.remove_stack_from_building(build, item, amount)

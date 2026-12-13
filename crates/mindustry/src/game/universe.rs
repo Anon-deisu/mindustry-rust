@@ -8,7 +8,7 @@ use crate::{
     },
     content::ContentRegistry,
     ctype::{ContentRef, ContentType},
-    type_::{ItemSeq, Planet, Sector, SectorId, SectorPreset, SectorRef},
+    type_::{ItemSeq, Planet, Sector, SectorPreset, SectorRef},
 };
 use std::{cell::RefCell, collections::HashMap, io, rc::Rc};
 
@@ -261,11 +261,13 @@ impl Universe {
                     planets[planet.solar_system as usize].position,
                     self.secondsf(network_client),
                 );
-                let alpha = Mathf::clamp(
-                    (light - planet.light_src_from) / (planet.light_src_to - planet.light_src_from)
-                        * (planet.light_dst_to - planet.light_dst_from)
-                        + planet.light_dst_from,
-                );
+                let alpha = Mathf::clamp(Mathf::map(
+                    light,
+                    planet.light_src_from,
+                    planet.light_src_to,
+                    planet.light_dst_from,
+                    planet.light_dst_to,
+                ));
                 state.rules.borrow_mut().ambient_light.a = 1.0 - alpha;
                 state.rules.borrow_mut().lighting = !Mathf::equal(alpha, 1.0);
             }
@@ -297,10 +299,9 @@ impl Universe {
             {
                 continue;
             }
-            let legacy = planets[planet_id].campaign_rules.legacy_launch_pads;
-            if legacy {
-                for sector in &mut planets[planet_id].sectors {
-                let sector = &mut *sector.borrow_mut();
+            if planets[planet_id].campaign_rules.legacy_launch_pads {
+                for sector in &planets[planet_id].sectors {
+                    let sector = sector.borrow();
                     if sector.has_base(state) && !sector.is_being_played(state, network_client) {
                         sector.info.borrow().last_imported.borrow_mut().clear();
                     }
@@ -322,8 +323,8 @@ impl Universe {
                     {
                         continue;
                     }
-                    let mut items = ItemSeq::new(registry.count(ContentType::Item));
-                    for (item, stat) in &*source.info.borrow().export.borrow() {
+                    let mut items = ItemSeq::new(world.items.len());
+                    for (item, stat) in source.info.borrow().export.stat_entries() {
                         items.add(item.id(), (stat.borrow().mean * new_seconds_passed as f32) as i32);
                     }
                     drop(source_borrow);
@@ -339,6 +340,7 @@ impl Universe {
                         settings,
                         registry,
                     )?;
+                    // The import statistic counts the whole shipment, including overflow.
                     destination.info.borrow().last_imported.borrow_mut().add_seq(&items, &world.items);
                 }
             }
@@ -356,7 +358,7 @@ impl Universe {
                         key,
                         planets,
                         state,
-                        registry.count(ContentType::Item),
+                        world.items.len(),
                     );
                 }
                 let mut sector_borrow = planets[planet_id].sectors[index].borrow_mut();
@@ -368,27 +370,21 @@ impl Universe {
                 sector.info.borrow_mut().minutes_captured += Self::TURN_DURATION / 60.0 / 60.0;
                 if !sector.is_being_played(state, network_client) {
                     let info = sector.info.borrow();
-                    for (item, stat) in &*info.production.borrow() {
+                    for (item, stat) in info.production.stat_entries() {
                         let amount = (stat.borrow().mean * new_seconds_passed as f32) as i32;
                         let mut stored = info.items.borrow_mut();
                         let available = info.storage_capacity.wrapping_sub(stored.get(item.id()));
                         stored.add(item.id(), amount.min(available));
                     }
-                    if legacy {
-                        for (item, stat) in &*info.export.borrow() {
+                    // A previous sector's synchronous invasion event can change these rules.
+                    if planets[planet_id].campaign_rules.legacy_launch_pads {
+                        for (item, stat) in info.export.stat_entries() {
                             if info.items.borrow().get(item.id()) <= 0 {
-                                // The Java get(key, provider) may read the same
-                                // map being traversed by export.each.
-                                let existing = info.production.borrow().get(item).cloned();
-                                let produced = match existing {
-                                    Some(value) => value,
-                                    None => info.production.borrow_mut().entry(item.clone())
-                                        .or_insert_with(super::ExportStatRef::default).clone(),
-                                };
+                                let produced = info.production.stat_for(&item);
                                 if produced.borrow().mean < 0.0 && stat.borrow().mean > 0.0 {
                                     let imported = info.last_imported.borrow().get(item.id()) as f32;
                                     let mut stat = stat.borrow_mut();
-                                    stat.mean = (imported / new_seconds_passed as f32).min(stat.mean);
+                                    stat.mean = Mathf::min(imported / new_seconds_passed as f32, stat.mean);
                                 }
                             }
                         }

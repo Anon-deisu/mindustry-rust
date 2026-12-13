@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/ui/dialogs/MapListDialog.java
 use crate::ui::{
     Bundle, Styles, UiInput,
+    border_image::BorderImage,
     element::{Bounds, WHITE, rgba},
     fonts::icon_code,
 };
@@ -701,40 +702,13 @@ impl MapListDialog {
             let (name, width, height) = preview
                 .map(|region| (region.name.as_str(), region.width, region.height))
                 .unwrap_or(("error", 1.0, 1.0));
-            let fit = (180.0 * self.scale / width).min(180.0 * self.scale / height);
-            list.color = WHITE;
-            list.sprite(
-                name,
-                bounds.x + bounds.width / 2.0,
-                bounds.y + bounds.height - 146.0 * self.scale,
-                width * fit,
-                height * fit,
-                0.0,
+            let image = Bounds::new(
+                bounds.x + bounds.width / 2.0 - 90.0 * self.scale,
+                bounds.y + bounds.height - 236.0 * self.scale,
+                180.0 * self.scale,
+                180.0 * self.scale,
             );
-            list.color = rgba(0x454545ff);
-            list.stroke = 4.0 * self.scale;
-            list.push(crate::graphics::draw::Primitive::Polyline {
-                points: vec![
-                    [
-                        bounds.x + 10.0 * self.scale,
-                        bounds.y + bounds.height - 236.0 * self.scale,
-                    ],
-                    [
-                        bounds.x + 190.0 * self.scale,
-                        bounds.y + bounds.height - 236.0 * self.scale,
-                    ],
-                    [
-                        bounds.x + 190.0 * self.scale,
-                        bounds.y + bounds.height - 56.0 * self.scale,
-                    ],
-                    [
-                        bounds.x + 10.0 * self.scale,
-                        bounds.y + bounds.height - 56.0 * self.scale,
-                    ],
-                ],
-                stroke: list.stroke,
-                closed: true,
-            });
+            BorderImage::fit(image, width, height, 4.0 * self.scale).draw(list, name);
             if self.display_type {
                 let kind = if map.custom {
                     bundle.resolve("@custom")

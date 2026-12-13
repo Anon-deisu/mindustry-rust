@@ -180,9 +180,9 @@ pub fn read_client_snapshot(
 
         if let Some(plans) = plans {
             for plan in plans {
-                let Some(plan) = plan else {
+                if plan.is_null() {
                     continue;
-                };
+                }
                 let request = plan.borrow();
                 let Some(tile) = world.tile(request.x, request.y) else {
                     continue;

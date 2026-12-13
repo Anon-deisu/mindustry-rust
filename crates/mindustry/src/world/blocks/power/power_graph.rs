@@ -3,8 +3,9 @@
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use crate::world::{Block, Building, BuildingRef};
+use crate::arc::math::Mathf;
 use crate::ctype::ContentRef;
+use crate::world::{Block, Building, BuildingRef};
 
 /// Resolves the original buildings retained by each graph, including retired
 /// and carried owners. Coordinates are not graph member identities.
@@ -19,14 +20,6 @@ pub trait PowerWorld {
 }
 
 static NEXT_GRAPH_ID: AtomicI32 = AtomicI32::new(0);
-const FLOAT_TOLERANCE: f32 = 0.000001;
-
-fn zero(value: f32) -> bool {
-    value.abs() <= FLOAT_TOLERANCE
-}
-fn equal(a: f32, b: f32) -> bool {
-    (a - b).abs() <= FLOAT_TOLERANCE
-}
 
 #[derive(Debug)]
 pub struct PowerGraph {
@@ -123,12 +116,12 @@ impl PowerGraph {
     }
 
     pub fn satisfaction(&self) -> f32 {
-        if zero(self.last_power_produced) {
+        if Mathf::zero(self.last_power_produced) {
             0.0
-        } else if zero(self.last_power_needed) {
+        } else if Mathf::zero(self.last_power_needed) {
             1.0
         } else {
-            (self.last_power_produced / self.last_power_needed).clamp(0.0, 1.0)
+            Mathf::clamp(self.last_power_produced / self.last_power_needed)
         }
     }
 
@@ -201,11 +194,11 @@ impl PowerGraph {
 
     pub fn use_batteries(&mut self, world: &mut impl PowerWorld, needed: f32) -> f32 {
         let stored = self.battery_stored(world);
-        if equal(stored, 0.0) {
+        if Mathf::equal(stored, 0.0) {
             return 0.0;
         }
-        let used = stored.min(needed);
-        let fraction = (needed / stored).min(1.0);
+        let used = Mathf::min(stored, needed);
+        let fraction = Mathf::min(1.0, needed / stored);
         for id in &self.batteries {
             let b = world.building_mut(id);
             if b.enabled {
@@ -217,8 +210,8 @@ impl PowerGraph {
 
     pub fn charge_batteries(&mut self, world: &mut impl PowerWorld, excess: f32) -> f32 {
         let capacity = self.battery_capacity(world);
-        let charged_fraction = (excess / capacity).min(1.0);
-        if equal(capacity, 0.0) {
+        let charged_fraction = Mathf::min(excess / capacity, 1.0);
+        if Mathf::equal(capacity, 0.0) {
             return 0.0;
         }
         for id in &self.batteries {
@@ -228,7 +221,7 @@ impl PowerGraph {
                 *status += (1.0 - *status) * charged_fraction;
             }
         }
-        excess.min(capacity)
+        Mathf::min(excess, capacity)
     }
 
     pub fn transfer_power(&mut self, world: &mut impl PowerWorld, amount: f32) {
@@ -248,32 +241,29 @@ impl PowerGraph {
         charged: bool,
         delta: f32,
     ) {
-        let coverage = if zero(needed) && zero(produced) && !charged && zero(self.last_power_stored)
+        let coverage = if Mathf::zero(needed) && Mathf::zero(produced)
+            && !charged && Mathf::zero(self.last_power_stored)
         {
             0.0
-        } else if zero(needed) {
+        } else if Mathf::zero(needed) {
             1.0
         } else {
-            (produced / needed).min(1.0)
+            Mathf::min(1.0, produced / needed)
         };
         for id in &self.consumers {
             let b = world.building(id);
             let cons = world.block(&b.block).cons_power.as_ref().unwrap().clone();
             let status = if cons.power().buffered {
-                if zero(cons.power().capacity) {
+                if Mathf::zero(cons.power().capacity) {
                     continue;
                 }
                 let rate = world.requested_power(id) * coverage * b.delta(delta);
-                (b.power.as_ref().unwrap().status + rate / cons.power().capacity).clamp(0.0, 1.0)
+                Mathf::clamp(b.power.as_ref().unwrap().status + rate / cons.power().capacity)
             } else if b.should_consume_power {
                 coverage
             } else {
-                let estimate = produced / (needed + cons.power().usage * b.delta(delta));
-                if estimate.is_nan() {
-                    0.0
-                } else {
-                    estimate.min(1.0)
-                }
+                let estimate = Mathf::min(1.0, produced / (needed + cons.power().usage * b.delta(delta)));
+                if estimate.is_nan() { 0.0 } else { estimate }
             };
             world.building_mut(id).power.as_mut().unwrap().status = status;
         }
@@ -302,7 +292,7 @@ impl PowerGraph {
         self.energy_delta = 0.0;
         if !(self.consumers.is_empty() && self.producers.is_empty() && self.batteries.is_empty()) {
             let mut charged = false;
-            if !equal(needed, produced) {
+            if !Mathf::equal(needed, produced) {
                 if needed > produced {
                     let used = self.use_batteries(world, needed - produced);
                     produced += used;

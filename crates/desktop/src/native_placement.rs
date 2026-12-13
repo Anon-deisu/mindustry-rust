@@ -103,10 +103,46 @@ fn draw_resource_preview(
         }
         return;
     }
+    // Block.sumAttribute uses the candidate footprint, not a placed building's
+    // cached sum or the environment bonuses used during production.
+    let sum_attribute = |attribute: usize| {
+        plan_render::placement_tiles(world, block, x, y)
+            .filter(|tile| block.floating || block.placeable_liquid || !world.floor(&tile.floor).unwrap().is_deep())
+            .map(|tile| world.resolve_block(&tile.floor).attributes.get(attribute))
+            .sum::<f32>()
+    };
+    if let Some(LogisticsBlock::ThermalGenerator(config)) =
+        world.logistics.definitions.get(&reference.object_id()).map(|v| v.borrow()).as_deref()
+    {
+        if config.display_efficiency {
+            let percent = sum_attribute(config.attribute) * 100.0 * config.display_efficiency_scale;
+            label(draw, &bundle.format("bar.efficiency", &[&strings::fixed(percent, 1)]), valid);
+        }
+        return;
+    }
     let Some(handle) = world.production.blocks.get(&reference.object_id()) else { return; };
     let definition = handle.borrow();
     let speed = |rate| bundle.format("bar.drillspeed", &[&strings::fixed(rate, 2)]);
     match &*definition {
+        ProductionBlock::AttributeCrafter(config) => {
+            let efficiency = config.display_efficiency && config.boost_scale > 0.0;
+            let scaled_output = config.display_scaled_output && config.output_scale > 0.0;
+            if !efficiency && !scaled_output { return; }
+
+            let sum = sum_attribute(config.attribute);
+            let mut text = String::new();
+            if efficiency {
+                let value = config.base_efficiency + config.max_boost.min(config.boost_scale * sum);
+                text.push_str(&bundle.format("bar.efficiency", &[&((value * 100.0) as i32).to_string()]));
+            }
+            if scaled_output {
+                let value = 1.0 + config.max_boost.min(config.output_scale * sum);
+                // AttributeCrafter.drawPlace prefixes yield with a newline even on its own.
+                text.push('\n');
+                text.push_str(&bundle.format("bar.yield", &[&((value * 100.0) as i32).to_string()]));
+            }
+            label(draw, &text, valid);
+        }
         ProductionBlock::Drill(drill) | ProductionBlock::BurstDrill(
             mindustry::world::blocks::production::BurstDrill { drill, .. },
         ) => {

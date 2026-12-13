@@ -85,10 +85,9 @@ impl JunctionBuild {
                     self.buffer.indexes[direction] = block.capacity as i32;
                 }
                 if let Some(item) = self.buffer.poll(direction, block.speed / time_scale, time) {
-                    if item == -1 {
+                    let Some(item) = world.items().active_refs().get(item as usize).cloned() else {
                         continue;
-                    }
-                    let item = world.items().current_ref(item);
+                    };
                     let item = &item;
                     if let Some(destination) = world.nearby(position, direction as i32) {
                         if world.accept_item(destination, position, item, item_context)

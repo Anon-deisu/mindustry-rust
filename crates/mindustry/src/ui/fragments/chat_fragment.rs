@@ -15,6 +15,7 @@ use crate::{
 use std::time::{Duration, Instant};
 
 pub const MESSAGES_SHOWN: usize = 10;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChatCommand {
     SendMessage(String),
@@ -67,6 +68,7 @@ pub struct ChatFragment {
     fade_time: f32,
     send_at: Option<Instant>,
     field_pressed: bool,
+    prompt: [f32; 2],
     viewport: [f32; 2],
     world_size: [i32; 2],
     scale: f32,
@@ -96,6 +98,7 @@ impl Default for ChatFragment {
             fade_time: 0.0,
             send_at: None,
             field_pressed: false,
+            prompt: [0.0; 2],
             viewport: [0.0; 2],
             world_size: [0; 2],
             scale: 1.0,
@@ -120,6 +123,17 @@ impl ChatFragment {
             _ => false,
         }
     }
+    pub fn clear_focus(&mut self, metrics: &impl TextMetrics) {
+        if self.field.focused() {
+            self.field.input(&UiInput::TextField(TextFieldInput::NativeFocusLost), metrics);
+            self.field.set_focused(false);
+        }
+    }
+    pub fn clear_focus_if_outside(&mut self, point: [f32; 2], metrics: &impl TextMetrics) {
+        if !self.field.bounds.contains(point[0], point[1]) {
+            self.clear_focus(metrics);
+        }
+    }
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
         self.field.cancel_native_repeat(field_id);
     }
@@ -128,6 +142,9 @@ impl ChatFragment {
         self.field.style.background = None;
         self.field.style.font_color = WHITE;
     }
+    fn margin_bottom(&self) -> f32 {
+        if self.mobile { 105.0 * self.scale } else { 4.0 * self.scale * self.scale }
+    }
     pub fn prepare(&mut self, metrics: &impl TextMetrics) {
         self.field.scale = self.scale;
         self.field.mobile = self.mobile;
@@ -135,11 +152,21 @@ impl ChatFragment {
         self.field.focus_traversal = false;
         self.apply_field_text(metrics);
         let s = self.scale;
-        let bottom = if self.mobile { 105.0 * s } else { 4.0 * s };
-        let left = 12.0 * s + metrics.width(">", FontKind::Default, s);
-        let right = self.viewport[0] - if self.mobile { 236.0 * s } else { 4.0 * s };
-        self.field.set_bounds(Bounds::new(left, bottom, right - left, 28.0 * s), metrics);
-        self.field.prepare(metrics);
+        // Table.margin and Cell.pad each apply Scl to the already scaled offsets.
+        let pad = 4.0 * s * s;
+        let bottom = self.margin_bottom();
+        let field_height = 28.0 * s;
+        let prompt_height = metrics.line_height(FontKind::Default, s);
+        let row_height = (field_height + pad).max(prompt_height + 6.0 * s);
+        let left = 3.0 * pad + metrics.width(">", FontKind::Default, s);
+        let right = self.viewport[0] - pad - if self.mobile { 240.0 * s } else { 0.0 };
+        let top = bottom + (row_height + field_height + pad) / 2.0;
+        let prompt_top = bottom + (row_height + prompt_height + 6.0 * s) / 2.0;
+        let round_top = |y: f32| self.viewport[1] - (self.viewport[1] - y).round();
+        self.prompt = [(2.0 * pad).round(), round_top(prompt_top) - prompt_height.round() / 2.0];
+        self.field.set_bounds(Bounds::new(
+            left.round(), round_top(top) - field_height.round(), (right - left).round(), field_height.round(),
+        ), metrics);
     }
     fn reset_field_text(&mut self) {
         // SdlInput invalidates a candidate after an external text change.
@@ -293,9 +320,18 @@ impl ChatFragment {
     fn edit_field(&mut self, event: &UiInput, metrics: &impl TextMetrics) {
         let response = self.field.input(event, metrics);
         match event {
-            UiInput::PointerDown => self.field_pressed = response.handled,
-            UiInput::PointerUp | UiInput::TextField(TextFieldInput::NativeFocusLost) => {
+            UiInput::PointerDown => {
+                self.field_pressed = response.handled;
+                if !response.handled {
+                    self.field.set_focused(false);
+                }
+            }
+            UiInput::PointerUp => {
                 self.field_pressed = false;
+            }
+            UiInput::TextField(TextFieldInput::NativeFocusLost) => {
+                self.field_pressed = false;
+                self.field.set_focused(false);
             }
             _ => {}
         }
@@ -378,6 +414,11 @@ impl ChatFragment {
             && !other_focus && !self.last_frame_had_focus && !console_shown
         {
             self.toggle();
+            if self.send_at.is_none() {
+                // The mouse may already be over the field when chat opens.
+                let [x, y] = input.pointer;
+                self.field.input(&UiInput::PointerMoved { x, y }, metrics);
+            }
         }
         self.last_frame_had_focus = other_focus;
         if self.shown {
@@ -449,20 +490,20 @@ impl ChatFragment {
         }
         self.prepare(metrics);
         let s = self.scale;
-        let bottom = if self.mobile { 105.0 * s } else { 4.0 * s };
         let width = (self.viewport[0] / 1.5).min(700.0 * s);
         if self.shown {
-            list.color = rgba(0x00000080);
+            list.color = rgba(0x000000ff);
+            list.color.a = 0.5;
             list.rect(
                 4.0 * s,
-                bottom,
-                self.viewport[0] - if self.mobile { 240.0 * s } else { 8.0 * s },
-                27.0 * s,
+                self.field.bounds.y,
+                self.field.bounds.width + 15.0,
+                self.field.bounds.height - 1.0,
             );
             list.color = WHITE;
             list.text(
                 ">",
-                [8.0 * s, bottom + 14.0 * s],
+                self.prompt,
                 s,
                 0.0,
                 align::LEFT,
@@ -470,7 +511,10 @@ impl ChatFragment {
             );
             self.field.draw(list, metrics, 1.0);
         }
-        let mut y = 4.0 * s + 50.0 * s + bottom;
+        let mut y = 4.0 * s + 50.0 * s + self.margin_bottom();
+        // Chat uses GlyphLayout.height directly. wrapped_height includes the
+        // extra descent on both sides that Arc Label.getPrefHeight adds.
+        let descent = metrics.text_field_layout(&[], FontKind::Default, s).descent;
         for (position, message) in self
             .messages
             .iter()
@@ -481,10 +525,10 @@ impl ChatFragment {
             if !self.shown && position as f32 >= self.fade_time {
                 break;
             }
-            let height = metrics.wrapped_height(message, FontKind::Default, s, width);
+            let height = metrics.wrapped_height(message, FontKind::Default, s, width) + 2.0 * descent;
             y += height + 10.0 * s;
             if position == self.scroll_pos {
-                y -= 11.0 * s;
+                y -= 10.0 * s + 1.0;
             }
             let fade = if !self.shown && self.fade_time - (position as f32) < 1.0 {
                 self.fade_time - position as f32
@@ -495,7 +539,7 @@ impl ChatFragment {
             list.color.a = 0.5 * fade * self.opacity;
             list.rect(
                 4.0 * s,
-                y - height - 2.0 * s,
+                y - height - 2.0,
                 width + 4.0 * s,
                 height + 10.0 * s,
             );

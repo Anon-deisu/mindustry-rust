@@ -146,7 +146,7 @@ pub fn take_items(
     take_items_ref(world, units, frame, building, item, amount, &unit.unit_ref(), Some(unit))
 }
 
-pub(super) fn take_items_ref(
+pub(crate) fn take_items_ref(
     world: &mut World,
     units: &mut UnitWorld,
     frame: &mut UnitFrameContext<'_, '_>,
@@ -208,7 +208,7 @@ pub fn transfer_item_to(
     )
 }
 
-pub(super) fn transfer_item_to_ref(
+pub(crate) fn transfer_item_to_ref(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,

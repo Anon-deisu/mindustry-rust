@@ -1,24 +1,21 @@
 // Source: core/src/mindustry/logic/LExecutor.java, UnitControlI
 // Source: core/src/mindustry/entities/Units.java, closest / nearby
+// Source: core/src/mindustry/input/InputHandler.java, unitBuildingControlSelect
 use super::LogicExecutionError;
 use crate::{
-    EntityId, arc::math::Rect, core::World, entities::UnitWorld,
-    input::remote_payload::{self, PayloadCall},
+    arc::math::Rect, core::World, entities::{UnitRef, UnitWorld},
+    input::{remote_control, remote_payload::{self, PayloadCall}},
     world::meta::BuildVisibility,
 };
-
-pub(super) fn is_payload_unit(units: &UnitWorld, id: EntityId) -> bool {
-    remote_payload::is_payload_unit(&units.units[&id])
-}
 
 pub(super) fn drop(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    id: EntityId,
+    reference: &UnitRef,
 ) -> Result<(), LogicExecutionError> {
-    let unit = &units.units[&id];
+    let unit = units.resolve_ref(world, reference, None);
     let call = PayloadCall::Dropped { unit: Some(unit.unit_ref()), x: unit.x, y: unit.y };
     remote_payload::call(frame, world, units, combat, call).map_err(Into::into)
 }
@@ -28,9 +25,9 @@ pub(super) fn take_unit(
     units: &mut UnitWorld,
     combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    id: EntityId,
+    reference: &UnitRef,
 ) -> Result<(), LogicExecutionError> {
-    let carrier = &units.units[&id];
+    let carrier = units.resolve_ref(world, reference, None);
     let definition = units.resolve_unit_type(carrier.type_ref());
     let range = definition.hit_size * 2.0;
     let mut closest = None;
@@ -47,7 +44,7 @@ pub(super) fn take_unit(
     ) {
         let unit = units.resolve_ref(world, &candidate, None);
         if !unit.within(carrier.x, carrier.y, range + unit.hit_size / 2.0)
-            || !unit.is_valid()
+            || !super::unit_control::unit_valid(world, units, unit)
             || candidate == carrier.reference
             || !unit.is_ai()
             || !unit.is_grounded()
@@ -76,9 +73,9 @@ pub(super) fn take_building(
     units: &mut UnitWorld,
     combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    id: EntityId,
+    reference: &UnitRef,
 ) -> Result<(), LogicExecutionError> {
-    let carrier = &units.units[&id];
+    let carrier = units.resolve_ref(world, reference, None);
     let definition = units.resolve_unit_type(carrier.type_ref());
     let Some(building) = world
         .build_world(carrier.x, carrier.y)
@@ -113,33 +110,20 @@ pub(super) fn enter(
     units: &mut UnitWorld,
     combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    id: EntityId,
-) -> Result<Option<crate::entities::comp::payload_comp::PayloadUnitIdTask>, LogicExecutionError> {
-    let unit = &units.units[&id];
+    reference: &UnitRef,
+) -> Result<(), LogicExecutionError> {
+    let unit = units.resolve_ref(world, reference, None);
     let Some(building) = world
         .build_world(unit.x, unit.y)
         .filter(|building| building.team == unit.team)
     else {
-        return Ok(None);
+        return Ok(());
     };
-    if !world.can_enter_unit_payload(
-        building.id,
-        unit,
-        units.resolve_unit_type(unit.type_ref()),
-        units,
-        frame.state,
-    )? {
-        return Ok(None);
+    let building = building.object_ref();
+    if remote_control::can_control_select(world, units, &building, reference, frame.state)? {
+        remote_control::call_unit_building_control_select(
+            frame, world, units, combat, Some(reference), Some(&building), None,
+        )?;
     }
-    let building = building.id;
-    let unit = units.units.remove(&id).unwrap();
-    let controller = Box::new(units.ai.controllers.remove(&id).unwrap());
-    match units.control_select_unit_payload(world, combat, unit, building, controller, frame) {
-        Ok(task) => Ok(task),
-        Err((error, unit, controller)) => {
-            units.units.insert(id, unit);
-            units.ai.controllers.insert(id, *controller);
-            Err(error.into())
-        }
-    }
+    Ok(())
 }

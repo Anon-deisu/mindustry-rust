@@ -400,8 +400,8 @@ impl PlanetMeshJob {
     }
 }
 
-/// MultiMesh draws children in declaration order. Keep the MatMesh stack so
-/// each draw multiplies the live planet transform in the original order.
+/// Record the factors of Java's shared MatMesh.tmp in MultiMesh draw order.
+/// Each part snapshots them for multiplication against the live planet transform.
 fn build_declared(
     spec: ParsedMeshSpec,
     planet_radius: f32,
@@ -436,9 +436,14 @@ fn build_declared(
             return;
         }
         ParsedMeshSpec::Mat { mesh, matrix } => {
+            // Nested MatMesh calls mutate the same tmp seen by later siblings.
+            // Only the outermost call received the original planet transform.
+            let outermost = transforms.is_empty();
             transforms.push(matrix);
             build_declared(*mesh, planet_radius, transforms, parts);
-            transforms.pop();
+            if outermost {
+                transforms.clear();
+            }
             return;
         }
     };

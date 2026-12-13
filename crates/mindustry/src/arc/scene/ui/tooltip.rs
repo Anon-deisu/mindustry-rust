@@ -13,6 +13,7 @@ pub struct TooltipStyle {
 pub(super) struct TooltipData {
     pub text: RefCell<String>,
     pub style: Option<TooltipStyle>,
+    pub wrap_width: Option<f32>,
     pub instant: Cell<bool>,
     pub always: Cell<bool>,
     pub allow_mobile: Cell<bool>,
@@ -24,15 +25,18 @@ pub struct Tooltip(pub(super) Rc<TooltipData>);
 
 impl Tooltip {
     pub fn new(text: impl Into<String>) -> Self {
-        Self(Rc::new(TooltipData {
-            text: RefCell::new(text.into()), style: None, instant: Cell::new(true),
-            always: Cell::new(false), allow_mobile: Cell::new(false),
-            attached: Cell::new(true),
-        }))
+        Self::label(text, None, None)
+    }
+    /// Table.add(text).width(width).wrap(), before the table's margins.
+    pub fn wrapped(text: impl Into<String>, width: f32) -> Self {
+        Self::label(text, None, Some(width))
     }
     pub fn styled(text: impl Into<String>, style: TooltipStyle) -> Self {
+        Self::label(text, Some(style), None)
+    }
+    fn label(text: impl Into<String>, style: Option<TooltipStyle>, wrap_width: Option<f32>) -> Self {
         Self(Rc::new(TooltipData {
-            text: RefCell::new(text.into()), style: Some(style), instant: Cell::new(true),
+            text: RefCell::new(text.into()), style, wrap_width, instant: Cell::new(true),
             always: Cell::new(false), allow_mobile: Cell::new(false), attached: Cell::new(true),
         }))
     }

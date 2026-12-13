@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/logic/LVar.java
 use super::LAccess;
-use crate::{ContentId, TeamId, world::BuildingRef};
+use crate::{ContentId, TeamId, ctype::{ContentKey, ContentType}, world::BuildingRef};
 use std::rc::Rc;
 pub type VarRef = Rc<std::cell::RefCell<LVar>>;
 
@@ -72,6 +72,26 @@ impl PartialEq for LogicData {
 }
 
 impl LogicObject {
+    pub fn content_key(&self) -> Option<ContentKey> {
+        match self {
+            Self::Item(reference) | Self::Liquid(reference) | Self::Status(reference)
+            | Self::Block(reference) | Self::TeamEntry(reference) | Self::Weather(reference)
+            | Self::UnitType(reference) => Some(reference.public_key()),
+            Self::Content { kind, id } => Some(ContentKey {
+                content_type: ContentType::ALL[*kind as usize],
+                id: *id,
+            }),
+            _ => None,
+        }
+    }
+    pub fn unlockable_key(&self) -> Option<ContentKey> {
+        self.content_key().filter(|key| matches!(
+            key.content_type,
+            ContentType::Item | ContentType::Liquid | ContentType::Status | ContentType::Block
+            | ContentType::Team | ContentType::Unit | ContentType::Weather | ContentType::Sector
+            | ContentType::Planet
+        ))
+    }
     pub fn string(value: &str) -> Self {
         Self::String(value.encode_utf16().collect::<Vec<_>>().into())
     }

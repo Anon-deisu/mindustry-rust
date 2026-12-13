@@ -1143,7 +1143,18 @@ impl SettingsMenuDialog {
                     let hover = pane.contains(self.pointer[0], self.pointer[1])
                         && bounds.contains(self.pointer[0], self.pointer[1]);
                     match setting.kind {
+                        // Source: core/src/mindustry/ui/Elems.java
                         SettingKind::Check => {
+                            let background = if self.pressed == Some(Hit::Setting(index)) {
+                                "down"
+                            } else if hover {
+                                "over"
+                            } else {
+                                "up"
+                            };
+                            styles.get("grayt").drawable(background).unwrap().draw(
+                                list, bounds, self.scale, 1.0,
+                            );
                             let checked = self.settings.get_bool(&setting.name);
                             let state = match (checked, hover) {
                                 (true, true) => "checkboxOnOver",
@@ -1151,10 +1162,12 @@ impl SettingsMenuDialog {
                                 (false, true) => "checkboxOver",
                                 (false, false) => "checkboxOff",
                             };
+                            // Elems.check uses margin(10), padLeft(-4) and padRight(8).
+                            let icon_x = bounds.x + (10.0 - 4.0) * self.scale;
                             styles.get("defaultCheck").drawable(state).unwrap().draw(
                                 list,
                                 Bounds::new(
-                                    bounds.x + 2.0 * self.scale,
+                                    icon_x,
                                     bounds.y + (bounds.height - 32.0 * self.scale) / 2.0,
                                     32.0 * self.scale,
                                     32.0 * self.scale,
@@ -1165,7 +1178,7 @@ impl SettingsMenuDialog {
                             list.color = WHITE;
                             list.text(
                                 setting.title(bundle),
-                                [bounds.x + 44.0 * self.scale, bounds.y + bounds.height / 2.0],
+                                [icon_x + (32.0 + 8.0) * self.scale, bounds.y + bounds.height / 2.0],
                                 self.scale,
                                 0.0,
                                 align::LEFT,

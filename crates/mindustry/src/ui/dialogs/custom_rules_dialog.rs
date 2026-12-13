@@ -269,11 +269,22 @@ impl CustomRulesDialog {
 
     pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
         self.loadout.set_text_styles(styles, assets);
+        for selector in [&mut self.banned_blocks, &mut self.banned_units] {
+            if selector.shown {
+                selector.set_scroll_style(assets);
+            }
+        }
         self.field_style =
             TextFieldStyle::from_style(styles.get("defaultField"), assets, self.scale);
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
         if self.shown && self.loadout.shown { return self.loadout.focused_text_field_id(); }
+        if self.shown && self.banned_blocks.shown {
+            return self.banned_blocks.focused_text_field_id();
+        }
+        if self.shown && self.banned_units.shown {
+            return self.banned_units.focused_text_field_id();
+        }
         if self.shown && self.weather.shown { return self.weather.focused_text_field_id(); }
         if self.shown && self.color_picker.shown { return self.color_picker.focused_text_field_id(); }
         if !self.shown || self.edit_shown || self.has_content_child() {
@@ -288,6 +299,8 @@ impl CustomRulesDialog {
     }
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
         self.loadout.cancel_native_repeat(field_id);
+        self.banned_blocks.cancel_native_repeat(field_id);
+        self.banned_units.cancel_native_repeat(field_id);
         self.weather.cancel_native_repeat(field_id);
         self.color_picker.cancel_native_repeat(field_id);
         for editor in self
@@ -646,7 +659,16 @@ impl CustomRulesDialog {
             let category = child.category();
             let last = result.iter().rposition(|row| match row {
                 Row::Field(index) => {
-                    child != RulesChild::AmbientLight && self.fields[*index].category == category
+                    let field = &self.fields[*index];
+                    // The selectors precede the hide/whitelist checkboxes in each group.
+                    child != RulesChild::AmbientLight
+                        && field.category == category
+                        && !matches!(
+                            field.label,
+                            "@rules.hidebannedblocks"
+                                | "@bannedblocks.whitelist"
+                                | "@bannedunits.whitelist"
+                        )
                 }
                 Row::Heading(name) => *name == category,
                 Row::Child(other) => other.category() == category,
@@ -1133,8 +1155,8 @@ impl CustomRulesDialog {
     pub fn open_content_child_parts(&mut self, rules: &mut Rules, items: &crate::type_::ItemStore) {
         match self.child_request.take() {
             Some(RulesChild::Loadout) => self.loadout.show(999999, &rules.loadout, items, |_| true),
-            Some(RulesChild::BannedBlocks) => self.banned_blocks.show(),
-            Some(RulesChild::BannedUnits) => self.banned_units.show(),
+            Some(RulesChild::BannedBlocks) => self.banned_blocks.show(self.pointer),
+            Some(RulesChild::BannedUnits) => self.banned_units.show(self.pointer),
             Some(RulesChild::Weather) => {
                 let before = rules.weather.len();
                 self.weather.show(&mut rules.weather);
@@ -1197,11 +1219,17 @@ impl CustomRulesDialog {
             self.changed |= self.banned_blocks.input(
                 event,
                 BannedCatalogMut::Blocks(&world.blocks, &rules.banned_blocks),
+                &self.field_style,
+                metrics,
+                &mut self.text_commands,
             );
         } else if self.banned_units.shown {
             self.changed |= self.banned_units.input(
                 event,
                 BannedCatalogMut::Units(&units.unit_types, &rules.banned_units),
+                &self.field_style,
+                metrics,
+                &mut self.text_commands,
             );
         } else if self.weather.shown {
             self.weather.prepare(&rules.weather, weather, bundle, &self.field_style, metrics);
@@ -1261,6 +1289,8 @@ impl CustomRulesDialog {
                 BannedCatalog::Blocks(&logic.world.blocks, &rules.banned_blocks),
                 bundle,
                 styles,
+                &self.field_style,
+                metrics,
             );
         }
         if self.banned_units.shown {
@@ -1269,6 +1299,8 @@ impl CustomRulesDialog {
                 BannedCatalog::Units(&logic.units.unit_types, &rules.banned_units),
                 bundle,
                 styles,
+                &self.field_style,
+                metrics,
             );
         }
     }
@@ -1379,7 +1411,11 @@ impl CustomRulesDialog {
                         child.width() * self.scale,
                         50.0 * self.scale,
                     );
-                    let over = matches!(child, RulesChild::Weather | RulesChild::AmbientLight)
+                    let over = matches!(
+                        child,
+                        RulesChild::BannedBlocks | RulesChild::BannedUnits
+                            | RulesChild::Weather | RulesChild::AmbientLight
+                    )
                         && !self.has_content_child()
                         && !self.edit_shown
                         && pane.contains(self.pointer[0], self.pointer[1])
@@ -1424,11 +1460,16 @@ impl CustomRulesDialog {
                         );
                         list.color = WHITE;
                         x = button.x + 60.0 * self.scale;
-                    } else if child == RulesChild::Weather {
+                    } else if let Some(icon) = match child {
+                        RulesChild::BannedBlocks => Some("cancel"),
+                        RulesChild::BannedUnits => Some("units"),
+                        RulesChild::Weather => Some("rain"),
+                        _ => None,
+                    } {
                         let width = metrics.width(label, FontKind::Default, self.scale);
                         crate::ui::icon_draw::centered_font(
                             list,
-                            icon_code("rain").unwrap(),
+                            icon_code(icon).unwrap(),
                             FontKind::Default,
                             [x - width / 2.0 - 2.0 * self.scale, y],
                         );

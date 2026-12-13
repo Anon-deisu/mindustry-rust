@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.view.Choreographer;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.PointerIcon;
@@ -37,6 +38,7 @@ public final class RustActivity extends Activity
     private boolean resumed;
     private boolean surfaceAvailable;
     private boolean framePending;
+    private boolean immersive;
     private long previousFrame;
 
     private final Choreographer.FrameCallback frame = new Choreographer.FrameCallback() {
@@ -127,11 +129,21 @@ public final class RustActivity extends Activity
     public void requestFrame() { game.post(this::scheduleFrame); }
 
     public void setImmersive(boolean enabled) {
+        immersive = enabled;
         runOnUiThread(() -> getWindow().getDecorView().setSystemUiVisibility(enabled
                 ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 : View.SYSTEM_UI_FLAG_LAYOUT_STABLE));
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) {
+            if (immersive) setImmersive(true);
+        } else if (resumed && surfaceAvailable) {
+            game.post(RustActivity::nativeFocusLost);
+        }
     }
 
     public void configureClient(boolean immersive, boolean hideStatusBar, boolean useGl30) {
@@ -230,14 +242,54 @@ public final class RustActivity extends Activity
         private void touch(MotionEvent event, int index, int phase) {
             int pointer = event.getPointerId(index);
             float x = event.getX(index), y = event.getY(index);
-            game.post(() -> nativeTouch(pointer, x, y, phase));
+            postInput(() -> nativeTouch(pointer, x, y, phase));
+        }
+
+        private void postInput(Runnable dispatch) {
+            game.post(() -> {
+                if (resumed && surfaceAvailable && hasWindowFocus()) dispatch.run();
+            });
+        }
+
+        private void mouse(MotionEvent event) {
+            float x = event.getX(), y = event.getY();
+            int buttons = event.getButtonState();
+            postInput(() -> nativeMouse(x, y, buttons));
+        }
+
+        @Override public boolean onGenericMotionEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_HOVER_ENTER:
+                case MotionEvent.ACTION_HOVER_MOVE:
+                case MotionEvent.ACTION_BUTTON_PRESS:
+                case MotionEvent.ACTION_BUTTON_RELEASE:
+                    mouse(event);
+                    return true;
+                case MotionEvent.ACTION_HOVER_EXIT:
+                    postInput(RustActivity::nativePointerLeft);
+                    return true;
+                case MotionEvent.ACTION_SCROLL:
+                    mouse(event);
+                    float horizontal = Math.signum(event.getAxisValue(MotionEvent.AXIS_HSCROLL));
+                    float vertical = Math.signum(event.getAxisValue(MotionEvent.AXIS_VSCROLL));
+                    postInput(() -> nativeScroll(horizontal, vertical));
+                    return true;
+                default:
+                    return super.onGenericMotionEvent(event);
+            }
         }
 
         @Override public boolean onTouchEvent(MotionEvent event) {
             int action = event.getActionMasked();
+            if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+                if (action == MotionEvent.ACTION_CANCEL) postInput(RustActivity::nativeFocusLost);
+                else mouse(event);
+                return true;
+            }
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
                 touch(event, event.getActionIndex(), 0);
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP
+                    || action == MotionEvent.ACTION_OUTSIDE) {
                 touch(event, event.getActionIndex(), 2);
             } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_CANCEL) {
                 for (int index = 0; index < event.getPointerCount(); index++) {
@@ -247,22 +299,41 @@ public final class RustActivity extends Activity
             return true;
         }
 
+        private void key(int code, boolean down, KeyEvent event) {
+            boolean control = event.isCtrlPressed(), shift = event.isShiftPressed();
+            boolean alt = event.isAltPressed(), meta = event.isMetaPressed();
+            postInput(() -> {
+                nativeModifiers(control, shift, alt, meta);
+                nativeKey(code, down);
+            });
+        }
+
         @Override public boolean onKeyDown(int code, KeyEvent event) {
             if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
                     || code == KeyEvent.KEYCODE_VOLUME_MUTE) return super.onKeyDown(code, event);
-            game.post(() -> nativeKey(code, true));
+            if (event.getRepeatCount() > 0) return true;
+            key(code, true, event);
             int unicode = event.getUnicodeChar();
-            if (unicode != 0 && !event.isCtrlPressed() && !event.isAltPressed()) {
+            // Enter, Tab and Delete already reach the field via physical_key.
+            if (Character.isValidCodePoint(unicode) && !Character.isISOControl(unicode)
+                    && (!event.isCtrlPressed() || event.isAltPressed()) && !event.isMetaPressed()) {
                 String text = new String(Character.toChars(unicode));
-                game.post(() -> nativeText(text));
+                postInput(() -> nativeText(text));
             }
+            return true;
+        }
+
+        @Override public boolean onKeyMultiple(int code, int count, KeyEvent event) {
+            if (code != KeyEvent.KEYCODE_UNKNOWN) return super.onKeyMultiple(code, count, event);
+            String text = event.getCharacters();
+            postInput(() -> nativeText(text));
             return true;
         }
 
         @Override public boolean onKeyUp(int code, KeyEvent event) {
             if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
                     || code == KeyEvent.KEYCODE_VOLUME_MUTE) return super.onKeyUp(code, event);
-            game.post(() -> nativeKey(code, false));
+            key(code, false, event);
             return true;
         }
 
@@ -273,19 +344,38 @@ public final class RustActivity extends Activity
                     | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
             attributes.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE;
             return new BaseInputConnection(this, false) {
+                private String composing = "";
+
                 @Override public boolean commitText(CharSequence text, int position) {
+                    boolean replaceCandidate = !composing.isEmpty();
+                    composing = "";
                     String committed = text.toString();
-                    game.post(() -> nativeText(committed));
+                    postInput(() -> {
+                        // Restore the real text before typing, even when the
+                        // final character exactly matches the preview.
+                        if (replaceCandidate) nativePreedit("", 0);
+                        nativeText(committed);
+                    });
                     return true;
                 }
 
                 @Override public boolean setComposingText(CharSequence text, int position) {
-                    // A composing candidate is not committed client text.
+                    String candidate = text.toString();
+                    composing = candidate;
+                    // Android offsets > 0 start one unit before the end, others
+                    // start at the beginning. The client's cursor is candidate-local.
+                    int cursor = position > 0 ? candidate.length() : 0;
+                    postInput(() -> nativePreedit(candidate, cursor));
+                    return true;
+                }
+
+                @Override public boolean finishComposingText() {
+                    if (!composing.isEmpty()) return commitText(composing, 1);
                     return true;
                 }
 
                 @Override public boolean deleteSurroundingText(int before, int after) {
-                    game.post(() -> {
+                    postInput(() -> {
                         for (int index = 0; index < before; index++) {
                             nativeKey(KeyEvent.KEYCODE_DEL, true);
                             nativeKey(KeyEvent.KEYCODE_DEL, false);
@@ -299,7 +389,8 @@ public final class RustActivity extends Activity
                 }
 
                 @Override public boolean performEditorAction(int action) {
-                    game.post(() -> {
+                    finishComposingText();
+                    postInput(() -> {
                         nativeKey(KeyEvent.KEYCODE_ENTER, true);
                         nativeKey(KeyEvent.KEYCODE_ENTER, false);
                     });
@@ -318,7 +409,13 @@ public final class RustActivity extends Activity
     private static native void nativePause();
     private static native void nativeFrame(float delta);
     private static native void nativeTouch(int pointer, float x, float y, int phase);
+    private static native void nativeFocusLost();
+    private static native void nativeMouse(float x, float y, int buttons);
+    private static native void nativePointerLeft();
+    private static native void nativeScroll(float horizontal, float vertical);
+    private static native void nativeModifiers(boolean control, boolean shift, boolean alt, boolean meta);
     private static native void nativeKey(int code, boolean down);
+    private static native void nativePreedit(String text, int cursor);
     private static native void nativeText(String text);
     private static native void nativeNewIntent(String uri, String path, String scheme, String host, int port);
     private static native void nativeDocumentResult(int request, boolean ok, String[] uris, String[] paths);

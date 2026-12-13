@@ -6,6 +6,7 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/PowerTurret.java
 // Source: core/src/mindustry/world/blocks/defense/turrets/LiquidTurret.java
 // Source: core/src/mindustry/world/blocks/defense/turrets/PointDefenseTurret.java
+// Source: core/src/mindustry/world/blocks/defense/turrets/TractorBeamTurret.java
 use super::{
     patch_blocks::BlockPatch,
     patch_fields::{Field, PatchObject},
@@ -25,6 +26,7 @@ use crate::{
 impl BlockPatch for TractorBeamTurret {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerTarget" => Field::I32(&mut self.timer_target),
             "retargetTime" => Field::F32(&mut self.retarget_time),
             "shootCone" => Field::F32(&mut self.shoot_cone),
             "shootLength" => Field::F32(&mut self.shoot_length),
@@ -199,6 +201,7 @@ impl BlockPatch for PointDefenseTurret {
         name: &str,
     ) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerTarget" => Field::I32(&mut self.timer_target),
             "retargetTime" => Field::F32(&mut self.retarget_time),
             "color" => Field::Color(&mut self.color),
             "beamEffect" => Field::EffectName(&mut self.beam_effect),

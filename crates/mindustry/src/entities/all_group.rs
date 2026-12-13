@@ -19,6 +19,8 @@ pub enum AllEntity {
     LaunchPayload(EntityHandle),
     LaunchCore(EntityHandle),
     WorldLabel(EntityHandle),
+    /// PosTeam is an empty, serializable Entityc that can live in Groups.all.
+    PosTeam(EntityHandle),
 }
 
 impl AllEntity {
@@ -30,7 +32,8 @@ impl AllEntity {
             | Self::Decal(reference)
             | Self::LaunchPayload(reference)
             | Self::LaunchCore(reference)
-            | Self::WorldLabel(reference) => reference.id(),
+            | Self::WorldLabel(reference)
+            | Self::PosTeam(reference) => reference.id(),
         }
     }
 }

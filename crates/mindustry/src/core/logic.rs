@@ -162,8 +162,10 @@ impl Logic {
             world.sync_entities.clone(),
             world.draw_entities.clone(),
         );
-        let effects = crate::entities::effect::EffectSystem::new(world.draw_entities.clone(), world.rng.share());
         let declared_sounds = world.declared_sounds.clone();
+        let effects = crate::entities::effect::EffectSystem::new(
+            world.draw_entities.clone(), world.rng.share(), declared_sounds.clone(),
+        );
         Self {
             time: crate::arc::util::Time::default(),
             world,
@@ -403,6 +405,7 @@ impl Logic {
                         &mut context,
                     );
                 }
+                AllEntity::PosTeam(_) => {}
             }
             Ok::<(), io::Error>(())
         })?;
@@ -550,6 +553,7 @@ impl Logic {
         self.units.ai.queued_commands = queued_commands;
         self.units.unit_index = Default::default();
         self.events.push(LogicEvent::Reset);
+        self.world.processors.unit_timeouts.clear();
         reset_event(self).map_err(LogicResetError::ResetEvent)?;
         self.world.resize(0, 0);
         self.spawner = WaveSpawner::new();
@@ -722,6 +726,7 @@ impl Logic {
             crate::arc::math::Mathf::clamp_range(raw_delta, 0.0001, 4.0)
         };
         self.time.update_global(delta_seconds, delta);
+        self.world.simulation_delta = self.time.delta;
         self.world.time = self.time.time;
         services.script_events.publish_time(self.time);
         // Original Trigger.update listeners execute before the game-state gate.
@@ -1503,6 +1508,7 @@ impl Logic {
                         &mut context,
                     )?;
                 }
+                AllEntity::PosTeam(_) => {}
             }
             self.dispatch_environment_triggers();
         }

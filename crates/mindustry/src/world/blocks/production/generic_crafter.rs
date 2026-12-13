@@ -300,7 +300,7 @@ impl GenericCrafterBuild {
                 };
                 self.output_accumulator[index] +=
                     output.amount() as f32 * modifiers.output_multiplier;
-                let floored = self.output_accumulator[index].floor() as i32;
+                let floored = Mathf::floor(self.output_accumulator[index]);
                 self.output_accumulator[index] -= floored as f32;
                 for _ in 0..floored {
                     let item = output.borrow().item.as_ref().unwrap().clone();
@@ -326,14 +326,12 @@ impl GenericCrafterBuild {
         if has_items {
             let interval = context.block(definition.content_ref()).dump_time as f32
                 / self.base.time_scale;
-            if context.dump_timer(&self.base, interval) {
+            if context.dump_timer_building(&mut self.base, interval) {
                 // Retain the original output array and each original stack body.
                 // The source enhanced-for captures its output array once.
                 let outputs = definition.borrow().crafter().unwrap().output_items.clone();
                 for output in outputs.iter() {
-                    let amount =
-                        ((output.amount() as f32 * modifiers.output_multiplier + 0.5).floor() as i32)
-                            .max(1);
+                    let amount = Mathf::round(output.amount() as f32 * modifiers.output_multiplier).max(1);
                     for _ in 0..amount {
                         let item = output.borrow().item.as_ref().unwrap().clone();
                         if !context.dump(&mut self.base, Some(&item))? {

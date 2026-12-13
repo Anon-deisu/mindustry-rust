@@ -1,5 +1,6 @@
 // Source: Arc/arc-core/src/arc/scene/ui/TextField.java
 // Source: Arc/arc-core/src/arc/scene/ui/TextArea.java (subclass hooks)
+// Source: Arc/arc-core/src/arc/scene/event/ClickListener.java (touchUp)
 // Source: Arc/backends/backend-sdl/src/arc/backend/sdl/SdlInput.java (handleFieldCandidate)
 //! Arc's shared UTF-16 text editor. Offsets are Java char offsets, not UTF-8 bytes.
 
@@ -8,6 +9,7 @@ use std::{
     rc::Rc,
     string::FromUtf16Error,
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
 };
 
 use super::text_area::AreaState;
@@ -362,6 +364,7 @@ pub struct TextField {
     focused: bool,
     pointer: [f32; 2],
     dragging: bool,
+    last_tap: Option<(Instant, u32)>,
     undo_text: Vec<u16>,
     last_change_time: u64,
     now_millis: u64,
@@ -433,6 +436,7 @@ impl Default for TextField {
             focused: false,
             pointer: [0.0; 2],
             dragging: false,
+            last_tap: None,
             undo_text: Vec::new(),
             last_change_time: 0,
             now_millis: 0,
@@ -504,7 +508,7 @@ impl TextField {
         self.focused = focused;
         if !focused {
             self.repeat = None;
-            self.dragging = false;
+            self.end_drag();
         }
     }
     pub fn clear_selection(&mut self) {
@@ -865,7 +869,8 @@ impl TextField {
                 i.saturating_sub(1)
             }
         } else {
-            let x = x - self.text_offset - self.layout.font_offset
+            let x = x - self.style.background.as_ref().map_or(0.0, |bg| bg.left)
+                - self.text_offset - self.layout.font_offset
                 + self.layout.cursor_x
                 + self.layout.positions[self.visible_start];
             for i in 1..self.layout.positions.len() {
@@ -882,10 +887,10 @@ impl TextField {
     }
     fn position_pointer(&mut self) {
         self.reset_blink();
-        let left = self.background().map_or(0.0, |bg| bg.left);
-        let x = self.pointer[0] - self.bounds.x - left;
+        let mut x = self.pointer[0] - self.bounds.x;
         if let Some(area) = &mut self.area {
             area.move_offset = None;
+            x = (x - self.style.background.as_ref().map_or(0.0, |bg| bg.left)).max(0.0);
             let y = self.pointer[1] - self.bounds.y;
             let line = ((self.bounds.height - y) / self.layout.line_height).floor() as isize
                 + area.first_line as isize;
@@ -895,8 +900,15 @@ impl TextField {
                 area.first_line + area.lines_showing.saturating_sub(1),
             );
         }
-        self.cursor = self.letter_under_cursor(if self.area.is_some() { x.max(0.0) } else { x });
+        self.cursor = self.letter_under_cursor(x);
         self.update_current_line();
+    }
+
+    fn end_drag(&mut self) {
+        if self.dragging && self.selection_start == self.cursor {
+            self.has_selection = false;
+        }
+        self.dragging = false;
     }
 
     pub fn input(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> TextFieldResponse {
@@ -930,9 +942,17 @@ impl TextField {
                 }
             }
             UiInput::PointerUp if self.dragging => {
-                self.dragging = false;
-                if self.selection_start == self.cursor {
-                    self.has_selection = false;
+                self.end_drag();
+                if self.bounds.contains(self.pointer[0], self.pointer[1]) {
+                    let now = Instant::now();
+                    let count = match self.last_tap {
+                        Some((last, count)) if now.duration_since(last) <= Duration::from_millis(400) => {
+                            count.wrapping_add(1)
+                        }
+                        _ => 1,
+                    };
+                    self.last_tap = Some((now, count));
+                    return self.text_input(&TextFieldInput::PointerClick { count }, metrics);
                 }
                 TextFieldResponse {
                     handled: true,
@@ -1060,6 +1080,7 @@ impl TextField {
             TextFieldInput::ImeCancel => self.ime_candidate(&[], None, metrics),
             TextFieldInput::NativeFocusLost => {
                 self.repeat = None;
+                self.end_drag();
                 self.ime_candidate(&[], None, metrics)
             }
             TextFieldInput::PointerClick { count } => {
@@ -1067,7 +1088,8 @@ impl TextField {
                     match count % 4 {
                         0 => self.clear_selection(),
                         2 => {
-                            let (start, end) = self.word_under_cursor(self.cursor);
+                            let at = self.letter_under_cursor(self.pointer[0] - self.bounds.x);
+                            let (start, end) = self.word_under_cursor(at);
                             self.set_selection(start, end);
                         }
                         3 => self.select_all(),

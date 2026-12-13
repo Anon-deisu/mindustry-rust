@@ -5,7 +5,7 @@
 use super::{
     Layer,
     cache_layer::{CacheLayer, CacheLayers},
-    draw::{DrawList, RegionSource},
+    draw::{DrawList, Primitive, RegionSource},
 };
 use crate::{
     ctype::ContentRef,
@@ -269,6 +269,25 @@ impl FloorRenderer {
                     }
                 }
             }
+            // FloorRenderBatch expands each wall sprite by 0.04 on every
+            // side before packing. Keep the rotation pivot in world space.
+            if layer == CacheLayer::WALLS {
+                for command in &mut draw.commands {
+                    match &mut command.primitive {
+                        Primitive::Sprite { size, origin, .. } => {
+                            for axis in 0..2 {
+                                size[axis] += 0.08;
+                                origin[axis] += 0.04;
+                            }
+                        }
+                        Primitive::SpriteSlice { size, .. } => {
+                            size[0] += 0.08;
+                            size[1] += 0.08;
+                        }
+                        _ => {}
+                    }
+                }
+            }
             layers.insert(layer, draw);
         }
         self.cache.insert((cx, cy), layers);
@@ -516,12 +535,17 @@ impl FloorRenderer {
                 {
                     let name = Self::edge_name(world, &ob);
                     let region = regions.region(&name);
-                    let cell_w = region.width / 3.0;
-                    let cell_h = region.height / 3.0;
-                    draw.sprite_slice(name,
-                        [(1-dx) as f32 * cell_w, (1+dy) as f32 * cell_h, cell_w, cell_h],
-                        [tile.worldx(), tile.worldy()],
-                        [cell_w * region.scale, cell_h * region.scale], 0.0);
+                    // Floor.load splits the stencil into 32px cells. Arc's
+                    // TextureRegion.split discards incomplete rows/columns
+                    // and creates fresh regions with the default pixel scale.
+                    if region.width as i32 / 32 == 3 && region.height as i32 / 32 == 3 {
+                        draw.sprite_slice(name,
+                            [(1-dx) as f32 * 32.0, (1+dy) as f32 * 32.0, 32.0, 32.0],
+                            [tile.worldx(), tile.worldy()], [8.0, 8.0], 0.0);
+                    } else {
+                        let error = regions.region("error");
+                        crate::world::draw::sprite(draw, &error, tile.worldx(), tile.worldy(), 0.0);
+                    }
                 }
             }
         }

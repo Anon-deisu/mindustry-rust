@@ -180,7 +180,7 @@ impl LogicRuntime {
                 if !LogicBlock::accessible(block, rules, playtesting) {
                     return Ok(true);
                 }
-                let (code, links) = read_compressed_links(world, base, &data.borrow());
+                let (code, links) = read_compressed_links(world, base, &data.borrow(), true);
                 if let Some(links) = links {
                     processor.links = links;
                 }
@@ -419,10 +419,34 @@ impl LogicRuntime {
 
 }
 
-fn read_compressed_links(
+pub(super) fn read_compressed_links(
     world: &World,
     base: &crate::world::Building,
     data: &[u8],
+    relative: bool,
+) -> (io::Result<String>, Option<Vec<LogicLink>>) {
+    let mut used = HashSet::new();
+    decode_compressed(data, |links, mut name, mut x, mut y| {
+        if relative {
+            x = x.wrapping_add(base.tile_x() as i16);
+            y = y.wrapping_add(base.tile_y() as i16);
+        }
+        if let Some(building) = world.build(x as i32, y as i32) {
+            if !used.insert(building.id) {
+                return;
+            }
+            let block = world.blocks.resolve(&building.block);
+            if !name.starts_with(LogicBlock::link_name(block)) {
+                name = LogicBuild::find_link_name_in(links, block);
+            }
+        }
+        links.push(LogicLink::new(x as i32, y as i32, name, false));
+    })
+}
+
+pub(super) fn decode_compressed(
+    data: &[u8],
+    mut add_link: impl FnMut(&mut Vec<LogicLink>, String, i16, i16),
 ) -> (io::Result<String>, Option<Vec<LogicLink>>) {
     let mut links = None;
     let code = (|| -> io::Result<String> {
@@ -438,24 +462,11 @@ fn read_compressed_links(
         let bytes = input.read_bytes(length as usize)?;
         let current = links.insert(Vec::new());
         let total = input.read_i32()?.min(LogicBlock::MAX_LINKS);
-        let mut used = HashSet::new();
         for _ in 0..total {
             if version == 0 {
                 input.read_i32()?;
             } else {
-                let mut name = input.read_utf()?;
-                let x = input.read_i16()?.wrapping_add(base.tile_x() as i16) as i32;
-                let y = input.read_i16()?.wrapping_add(base.tile_y() as i16) as i32;
-                if let Some(building) = world.build(x, y) {
-                    if !used.insert(building.id) {
-                        continue;
-                    }
-                    let block = world.blocks.resolve(&building.block);
-                    if !name.starts_with(LogicBlock::link_name(block)) {
-                        name = LogicBuild::find_link_name_in(current, block);
-                    }
-                }
-                current.push(LogicLink::new(x, y, name, false));
+                add_link(current, input.read_utf()?, input.read_i16()?, input.read_i16()?);
             }
         }
         Ok(String::from_utf8_lossy(&bytes).into_owned())
@@ -470,7 +481,7 @@ fn configure_compressed(
     rules: &Rules,
 ) -> Result<(), AssembleError> {
     let base = &world.buildings[&id];
-    let (code, links) = read_compressed_links(world, base, data);
+    let (code, links) = read_compressed_links(world, base, data, true);
     match code {
         Ok(code) => {
             let mut links = links.unwrap();

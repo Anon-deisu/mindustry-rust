@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/mod/Mods.java (resolveRoot, loadMod)
 // Source: Arc/arc-core/src/arc/files/ZipFi.java
+use super::mods::ModMeta;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -11,6 +12,10 @@ use std::{
 /// audio retain the same persistent files for the lifetime of the loaded mod.
 pub fn open_root(source: &Path, cache_directory: &Path) -> io::Result<PathBuf> {
     let directory = if source.is_dir() {
+        #[cfg(target_os = "macos")]
+        if source.join(".DS_Store").is_file() {
+            fs::remove_file(source.join(".DS_Store"))?;
+        }
         source.to_owned()
     } else {
         let bytes = fs::read(source)?;
@@ -46,6 +51,49 @@ pub fn resolve_root(directory: &Path) -> io::Result<PathBuf> {
     } else {
         Ok(directory.to_owned())
     }
+}
+
+/// Mods.loadMod probes the declared or conventional class. A main name on
+/// its own selects the path to probe. Only java=true forces a load attempt.
+pub(super) fn java_entrypoint(
+    source: &Path,
+    root: &Path,
+    meta: &ModMeta,
+) -> io::Result<Option<String>> {
+    let main = meta.main.clone().unwrap_or_else(|| {
+        let camel = meta.name.as_ref().unwrap().replace(' ', "");
+        format!("{}.{}Mod", camel.to_lowercase(), camel)
+    });
+    if meta.java {
+        return Ok(Some(main));
+    }
+    let path = if cfg!(target_os = "android") {
+        "classes.dex".to_owned()
+    } else {
+        format!("{}.class", main.replace('.', "/"))
+    };
+    let mut file = root.to_owned();
+    let archive = !source.is_dir();
+    for part in path.split('/').filter(|part| !part.is_empty()) {
+        // ZipFi.child compares each component exactly, even on Windows.
+        if archive {
+            if !file.is_dir() {
+                return Ok(None);
+            }
+            let mut found = false;
+            for entry in fs::read_dir(&file)? {
+                if entry?.file_name() == part {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Ok(None);
+            }
+        }
+        file.push(part);
+    }
+    Ok(file.exists().then_some(main))
 }
 
 pub fn files_recursive(directory: &Path) -> io::Result<Vec<PathBuf>> {

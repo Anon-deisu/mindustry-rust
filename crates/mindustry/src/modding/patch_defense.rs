@@ -131,6 +131,7 @@ impl BlockPatch for Thruster {
 impl BlockPatch for ShockMine {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerDamage" => Field::I32(&mut self.timer_damage),
             "cooldown" => Field::F32(&mut self.cooldown),
             "tileDamage" => Field::F32(&mut self.tile_damage),
             "damage" => Field::F32(&mut self.damage),
@@ -291,6 +292,7 @@ impl BlockPatch for RegenProjector {
 impl BlockPatch for ShockwaveTower {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerCheck" => Field::I32(&mut self.timer_check),
             "range" => Field::F32(&mut self.range),
             "reload" => Field::F32(&mut self.reload),
             "bulletDamage" => Field::F32(&mut self.bullet_damage),

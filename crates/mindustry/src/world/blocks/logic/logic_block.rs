@@ -55,13 +55,13 @@ impl LogicBlock {
         !block.privileged || rules.editor || playtesting || rules.allow_edit_world_processors
     }
     pub fn link_name(block: &Block) -> &str {
-        let split: Vec<_> = block.name.split('-').collect();
-        if split.len() == 1 {
+        if !block.name.contains('-') {
             return &block.name;
         }
+        let split: Vec<_> = block.name.trim_end_matches('-').split('-').collect();
         let last = split[split.len() - 1];
-        if last == "large"
-            || crate::arc::util::strings::parse_float(last, f32::NEG_INFINITY) != f32::NEG_INFINITY
+        if split.len() >= 2 && (last == "large"
+            || crate::arc::util::strings::parse_float(last, f32::NEG_INFINITY) != f32::NEG_INFINITY)
         {
             split[split.len() - 2]
         } else {
@@ -84,31 +84,10 @@ impl LogicBlock {
         output.into_inner().finish()
     }
     pub fn decompress(data: &[u8]) -> io::Result<(String, Vec<LogicLink>)> {
-        use crate::io::data::Reads;
-        let mut input = Reads::new(flate2::read::ZlibDecoder::new(data));
-        let version = input.read_u8()?;
-        let amount = usize::try_from(input.read_i32()?)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        if amount > Self::MAX_BYTE_LEN {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("Malformed logic data! Length: {amount}"),
-            ));
-        }
-        let code = String::from_utf8_lossy(&input.read_bytes(amount)?).into_owned();
-        let total = input.read_i32()?.min(Self::MAX_LINKS);
-        let mut links = Vec::new();
-        for _ in 0..total {
-            if version == 0 {
-                input.read_i32()?;
-            } else {
-                let name = input.read_utf()?;
-                let x = input.read_i16()?;
-                let y = input.read_i16()?;
-                links.push(LogicLink::new(x as i32, y as i32, name, false));
-            }
-        }
-        Ok((code, links))
+        let (code, links) = super::config::decode_compressed(data, |links, name, x, y| {
+            links.push(LogicLink::new(x as i32, y as i32, name, false));
+        });
+        Ok((code?, links.unwrap()))
     }
     pub fn valid_link(
         &self,
@@ -215,18 +194,14 @@ struct PreparedProgram {
     code: String,
 }
 pub struct LogicSavedState {
-    pub compressed: bool,
-    pub variables: Vec<(String, crate::logic::value_io::SavedValue)>,
+    pub variables: Vec<(String, crate::logic::value_io::ResolvedValue)>,
     pub waits: Vec<(usize, f32)>,
 }
 impl LogicBuild {
     pub fn new(definition: &LogicBlock, privileged: bool, globals: &GlobalVars) -> Self {
         Self {
             code: String::new(),
-            executor: LExecutor::load(
-                LAssembler::new(privileged, globals),
-                definition.instructions_per_tick,
-            ),
+            executor: LExecutor::new(privileged, globals),
             accumulator: 0.0,
             links: Vec::new(),
             link_map: LogicLinkMap::default(),
@@ -532,14 +507,26 @@ impl LogicBuild {
         input: &mut crate::io::data::Reads<R>,
         revision: u8,
         definition: &LogicBlock,
-        privileged: bool,
+        base: &Building,
+        world: &World,
+        rules: &Rules,
+        content: &impl Fn(crate::ctype::ContentType, i16) -> Option<i16>,
+        reference: &impl Fn(crate::ctype::ContentType, i16) -> Option<crate::ctype::ContentRef>,
         tech_node: &dyn Fn(crate::ctype::ContentKey) -> io::Result<Option<crate::content::TechNodeRef>>,
     ) -> io::Result<()> {
         use crate::io::type_io;
+        let privileged = world.resolve_block(&base.block).privileged;
         if revision >= 1 {
             let length = type_io::array_length(input.read_i32()?)?;
             let bytes = input.read_bytes(length)?;
-            (self.code, self.links) = LogicBlock::decompress(&bytes)?;
+            let (code, links) = super::config::read_compressed_links(world, base, &bytes, false);
+            if let Some(links) = links {
+                self.links = links;
+            }
+            if let Ok(code) = code {
+                self.update_code(&code, false, definition, base, world, rules, &world.processors.globals)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            }
         } else {
             self.code = input.read_utf()?;
             self.links.clear();
@@ -552,18 +539,19 @@ impl LogicBuild {
         for _ in 0..var_count {
             variables.push((
                 input.read_utf()?,
-                crate::logic::value_io::SavedValue::read(input, tech_node)?,
+                crate::logic::value_io::SavedValue::read(input, tech_node)?
+                    .resolve_boxed(content, reference),
             ));
         }
         let memory = input.read_i32()?;
         input.skip_bytes(memory.wrapping_mul(8) as usize)?;
         if privileged && revision >= 2 {
-            self.ipt = (input.read_i16()? as i32).clamp(1, definition.max_instructions_per_tick);
+            self.ipt = Mathf::clamp_int(input.read_i16()? as i32, 1, definition.max_instructions_per_tick);
         }
         if !privileged && revision >= 5 {
             let value = input.read_i16()?;
             if value != 0 {
-                self.ipt = (value as i32).clamp(1, definition.instructions_per_tick);
+                self.ipt = Mathf::clamp_int(value as i32, 1, definition.instructions_per_tick);
             }
         }
         if revision >= 3 {
@@ -578,7 +566,6 @@ impl LogicBuild {
             self.accumulator = input.read_f32()?;
         }
         self.pending_load = Some(LogicSavedState {
-            compressed: revision >= 1,
             variables,
             waits,
         });
@@ -622,11 +609,11 @@ impl LogicBuild {
         }
         output.write_i32(0)?;
         output.write_i16(if privileged {
-            self.ipt.clamp(1, definition.max_instructions_per_tick)
+            Mathf::clamp_int(self.ipt, 1, definition.max_instructions_per_tick)
         } else if self.ipt == definition.instructions_per_tick {
             0
         } else {
-            self.ipt.clamp(1, definition.instructions_per_tick)
+            Mathf::clamp_int(self.ipt, 1, definition.instructions_per_tick)
         } as i16)?;
         type_io::write_string(output, self.tag.as_deref())?;
         output.write_u16(self.icon_tag)?;
@@ -654,33 +641,12 @@ impl LogicBuild {
         world: &World,
         rules: &Rules,
         globals: &GlobalVars,
-        content: &impl Fn(crate::ctype::ContentType, i16) -> Option<i16>,
-        reference: &impl Fn(crate::ctype::ContentType, i16) -> Option<crate::ctype::ContentRef>,
         unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> Result<(), AssembleError> {
         let Some(pending) = self.pending_load.take() else {
             return Ok(());
         };
-        let mut used = HashSet::new();
-        self.links.retain(|link| {
-            world
-                .build(link.x, link.y)
-                .is_none_or(|building| used.insert(building.id))
-        });
-        for index in 0..self.links.len() {
-            if let Some(building) = world.build(self.links[index].x, self.links[index].y) {
-                let block = world.resolve_block(&building.block);
-                if !self.links[index]
-                    .name
-                    .starts_with(LogicBlock::link_name(block))
-                {
-                    // readCompressed names each link before appending it. Later
-                    // entries must not reserve suffixes during saved-link repair.
-                    self.links[index].name = Self::find_link_name_in(&self.links[..index], block);
-                }
-            }
-        }
-        let prepared = Self::prepare_code(
+        let mut prepared = Self::prepare_code(
             &self.code,
             false,
             definition,
@@ -690,43 +656,36 @@ impl LogicBuild {
             globals,
             &self.executor,
             &mut self.links,
-        );
-        let malformed = matches!(&prepared, Ok(PreparedLogicCode { program: None, .. }));
-        self.apply_code(prepared)?;
-        if malformed {
-            // Only readCompressed runs updateCode before the deferred saved-variable pass.
-            if !pending.compressed {
-                return Ok(());
-            }
-            self.update_code("", false, definition, base, world, rules, globals)?;
-        }
-        for (name, value) in pending.variables {
-            let var = if name == "@unit" {
-                Some(self.executor.unit.clone())
-            } else {
-                self.executor.optional_var_named(&name)
-            };
-            if let Some(var) = var {
+        )?;
+        let Some(program) = &mut prepared.program else {
+            return self.apply_code(Ok(prepared));
+        };
+        for (name, mut value) in pending.variables {
+            if let Some(var) = prepared.assembler.get_var(&name) {
                 let mut var = var.borrow_mut();
                 if !var.constant || name == "@unit" {
-                    value
-                        .resolve(
-                            content,
-                            reference,
+                    if let crate::logic::value_io::ResolvedValue::Object(object) = &mut value {
+                        crate::logic::value_io::unbox(
+                            object,
                             &|position| world.build_at(position).map(Building::object_ref),
                             unit_exists,
-                        )
-                        .apply(&mut var);
+                        );
+                    }
+                    value.apply(&mut var);
                 }
             }
         }
         for (index, time) in pending.waits {
             if let Some(crate::logic::LInstruction::Wait { cur_time, .. }) =
-                self.executor.instructions.get(index)
+                prepared.assembler.instructions.get(index)
             {
                 cur_time.set(time);
             }
         }
-        Ok(())
+        let unit = prepared.assembler.get_var("@unit").unwrap();
+        if let Some(LogicObject::Unit(reference)) = &unit.borrow().objval {
+            program.old_unit = Some(LogicObject::Unit(reference.clone()));
+        }
+        self.apply_code(Ok(prepared))
     }
 }

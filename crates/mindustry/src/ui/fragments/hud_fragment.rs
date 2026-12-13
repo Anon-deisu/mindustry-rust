@@ -1,8 +1,18 @@
 // Source: core/src/mindustry/ui/fragments/HudFragment.java
-//! Wave status, skip-wave controls, pause banner, status text, and the original player side bars.
-//! Placement, minimap, mobile toolbar, and campaign notification actors are separate pending parts.
+//! In-game wave, editor, core and spawn-warning actors.
+use std::{collections::HashSet, io, time::Instant};
 use crate::{
-    arc::{graphics::Color, util::Time},
+    arc::{
+        graphics::Color, math::{Mathf, Mat}, util::Time, settings::{Settings, SettingValue},
+        scene::ui::{
+            scroll_pane::{DrawableMetrics, ScrollPane},
+            text_field::{TextField, TextFieldCommand, TextFieldStyle},
+            tooltip::{Tooltip, TooltipTarget},
+        },
+    },
+    content::{Blocks, Planets},
+    ctype::ContentRef,
+    input::Key,
     core::Logic,
     game::Team,
     graphics::{
@@ -16,6 +26,7 @@ use crate::{
         element::{Bounds, WHITE, alpha, lerp_color},
         fonts::icon_code,
         format::format_time,
+        menu_builder::{MenuAssetSource, PaneGesture, pane_bounds},
     },
 };
 
@@ -53,8 +64,8 @@ impl SideBar {
         if amount < self.last && flash {
             self.blink = 1.0;
         }
-        self.blink += (0.0 - self.blink) * (0.2 * delta).clamp(0.0, 1.0);
-        self.value += (amount - self.value) * (0.15 * delta).clamp(0.0, 1.0);
+        self.blink = Mathf::lerp_delta(self.blink, 0.0, 0.2, delta);
+        self.value = Mathf::lerp_delta(self.value, amount, 0.15, delta);
         self.last = amount;
         if self.value.is_nan() || self.value.is_infinite() {
             self.value = 1.0;
@@ -120,6 +131,7 @@ impl SideBar {
 /// Presentation sampled from the controlled canonical unit; no substitute player is constructed.
 pub struct HudPlayerDisplay<'a> {
     pub team: crate::TeamId,
+    pub near_spawn: bool,
     pub icon: &'a TextureRegion,
     pub health_fraction: f32,
     pub shield_fraction: Option<f32>,
@@ -142,11 +154,12 @@ pub struct HudFragment {
     height: f32,
     wave_height: f32,
     scale: f32,
-    delta: f32,
     pointer: [f32; 2],
     skip_focus: bool,
     skip_visual_until: i64,
+    near_spawn_alpha: f32,
     pressed_team: Option<crate::TeamId>,
+    pub editor_blocks: EditorBlocks,
     health: SideBar,
     shields: SideBar,
     right: SideBar,
@@ -166,11 +179,12 @@ impl Default for HudFragment {
             height: 0.0,
             wave_height: 84.0,
             scale: 1.0,
-            delta: 1.0,
             pointer: [0.0, 0.0],
             skip_focus: false,
             skip_visual_until: 0,
+            near_spawn_alpha: 0.0,
             pressed_team: None,
+            editor_blocks: EditorBlocks::default(),
             health: SideBar::new(true, true, Pal::HEALTH),
             shields: SideBar::new(true, false, Pal::ACCENT),
             right: SideBar::new(false, true, Pal::HEALTH),
@@ -195,9 +209,6 @@ impl HudFragment {
         self.width = width;
         self.height = height;
         self.scale = scale;
-    }
-    pub fn update(&mut self, delta_seconds: f32) {
-        self.delta = delta_seconds * 60.0;
     }
     pub fn can_skip_wave(&self, logic: &Logic) -> bool {
         logic.state.rules.borrow().waves
@@ -345,7 +356,8 @@ impl HudFragment {
         if !self.shown() || logic.state.is_menu() { return false; }
         if self.core_info.has_mouse(point) { return true; }
         if logic.state.is_editor() {
-            return !self.mobile && self.editor_team_panel().contains(point[0], point[1]);
+            return !self.mobile && (self.editor_team_panel().contains(point[0], point[1])
+                || self.editor_blocks.has_mouse(point));
         }
         let skip = self.skip_bounds();
         Bounds::new(0.0, skip.y, skip.x + skip.width, skip.height).contains(point[0], point[1])
@@ -355,6 +367,7 @@ impl HudFragment {
     pub fn consumes_pointer_down(&self, point: [f32; 2], logic: &Logic) -> bool {
         self.shown() && !logic.state.is_menu()
             && (self.core_info.attack_hit(point) || self.editor_team_at(point, logic).is_some()
+                || (logic.state.is_editor() && self.editor_blocks.has_mouse(point))
                 || (!logic.state.is_editor() && self.skip_bounds().contains(point[0], point[1])))
     }
     pub fn releases_over_skip(&self) -> bool {
@@ -362,6 +375,8 @@ impl HudFragment {
     }
     pub fn cancel_skip_touch_focus(&mut self) {
         self.skip_focus = false;
+        self.pressed_team = None;
+        self.editor_blocks.cancel_touch();
     }
     pub fn sync_pointer(&mut self, point: [f32; 2]) {
         self.pointer = point;
@@ -421,6 +436,8 @@ impl HudFragment {
         }
         list.z = crate::graphics::Layer::MAX + 1.0;
         list.reset();
+        // SideBar and Bar both use the client-clamped Time.delta in Mathf.lerpDelta.
+        let delta = logic.time.delta;
         if !logic.state.is_editor() {
             let enabled = self.can_skip_wave(logic);
             let status = self.status_text(logic, bundle, objective_texts);
@@ -486,7 +503,7 @@ impl HudFragment {
                     Bounds::new(4.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
                     player.health_fraction,
                     true,
-                    self.delta,
+                    delta,
                     1.0,
                 );
                 if let Some(shield) = player.shield_fraction {
@@ -496,7 +513,7 @@ impl HudFragment {
                         Bounds::new(4.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
                         shield,
                         true,
-                        self.delta,
+                        delta,
                         1.0,
                     );
                 }
@@ -506,7 +523,7 @@ impl HudFragment {
                     Bounds::new(84.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
                     player.right_fraction,
                     player.flash_right,
-                    self.delta,
+                    delta,
                     1.0,
                 );
                 list.color = WHITE;
@@ -534,7 +551,12 @@ impl HudFragment {
                 FontKind::Default,
             );
         } else if !self.mobile {
-            list.nine_patch("button-edge-4", self.editor_team_panel().rect(), self.scale);
+            let mut panel = self.editor_team_panel();
+            if self.editor_blocks.open {
+                panel.height += panel.y - self.editor_blocks.panel_bottom;
+                panel.y = self.editor_blocks.panel_bottom;
+            }
+            list.nine_patch("button-edge-4", panel.rect(), self.scale);
             let style = styles.get("clearNoneTogglei");
             for (index, team) in Team::base_teams().iter().enumerate() {
                 let bounds = self.editor_team_bounds(index);
@@ -547,6 +569,7 @@ impl HudFragment {
                 let pad = 6.0 * self.scale;
                 list.rect(bounds.x + pad, bounds.y + pad, 33.0 * self.scale, 33.0 * self.scale);
             }
+            self.editor_blocks.draw(list, logic, bundle, styles, metrics, self.pointer);
             list.color = WHITE;
         }
         if logic.state.is_paused()
@@ -579,7 +602,7 @@ impl HudFragment {
                 FontKind::Outline,
             );
         }
-        if !self.mobile && self.waiting_for_players && logic.state.is_paused() {
+        if self.waiting_for_players && logic.state.is_paused() {
             let text = bundle.resolve("@waiting.players");
             let pad = 18.0 * self.scale;
             let width = metrics.width(text, FontKind::Outline, self.scale) + 2.0 * pad;
@@ -602,7 +625,334 @@ impl HudFragment {
                 FontKind::Outline,
             );
         }
-        self.core_info.draw(list, logic, bundle, metrics, icons, self.delta, bar_top_width);
+        self.core_info.draw(list, logic, bundle, metrics, icons, delta, bar_top_width);
         list.reset();
+    }
+
+    // "nearpoint" is a sibling of the HUD's visibility-controlled children.
+    pub(in crate::ui) fn draw_spawn_warning(
+        &mut self, list: &mut DrawList, logic: &Logic, bundle: &Bundle,
+        styles: &crate::ui::Styles, metrics: &impl TextMetrics, near: bool,
+    ) {
+        if logic.state.is_menu() { return; }
+        self.near_spawn_alpha = Mathf::lerp_delta(
+            self.near_spawn_alpha, if near { 1.0 } else { 0.0 }, 0.1, logic.time.delta,
+        );
+        if self.near_spawn_alpha < 0.001 { return; }
+        let text = bundle.resolve("@nearpoint");
+        let pad = 6.0 * self.scale;
+        let width = metrics.width(text, FontKind::Default, self.scale) + 2.0 * pad;
+        let height = metrics.wrapped_height(text, FontKind::Default, self.scale, f32::MAX) + 2.0 * pad;
+        let bounds = Bounds::new(
+            ((self.width - width) / 2.0).round(),
+            self.height - ((self.height - height) / 2.0).round() - height.round(),
+            width.round(), height.round(),
+        );
+        list.z = crate::graphics::Layer::MAX + 1.0;
+        list.reset();
+        styles.drawables["black6"].draw(list, bounds, self.scale, self.near_spawn_alpha);
+        let flash = Mathf::absin(logic.time.time, 10.0, 1.0);
+        list.color = alpha(lerp_color(WHITE, Color::SCARLET, flash), self.near_spawn_alpha);
+        list.text(text, [bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0],
+            self.scale, 0.0, align::CENTER, FontKind::Default);
+        list.reset();
+    }
+}
+
+// Arc Json serializes an ObjectSet as an object with a "values" array.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Favorites {
+    values: HashSet<String>,
+}
+
+#[derive(Default)]
+pub struct EditorBlocks {
+    active: bool,
+    open: bool,
+    toggle: Bounds,
+    toggle_pressed: bool,
+    search: TextField,
+    filter: String,
+    planet: Option<crate::ContentId>,
+    favorites: Favorites,
+    star: Option<(ContentRef, f32)>,
+    entries: Vec<(ContentRef, Tooltip)>,
+    selected: Option<ContentRef>,
+    pane: Bounds,
+    panel_bottom: f32,
+    scroll: ScrollPane,
+    gesture: Option<(Key, PaneGesture)>,
+    pressed: Option<(Key, ContentRef)>,
+}
+
+impl HudFragment {
+    pub fn update_editor_blocks(
+        &mut self, logic: &Logic, selected: Option<&ContentRef>, settings: &Settings,
+        styles: &crate::ui::Styles, bundle: &Bundle, metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource, delta: f32,
+    ) {
+        let toggle = self.editor_team_bounds(Team::base_teams().len());
+        let active = self.shown() && !self.mobile && logic.state.is_game() && logic.state.is_editor();
+        let blocks = &mut self.editor_blocks;
+        blocks.active = active;
+        if !active {
+            blocks.search.set_focused(false);
+            blocks.cancel_touch();
+            if logic.state.is_menu() && blocks.planet.take().is_some() {
+                blocks.search.clear_text(metrics);
+            }
+            return;
+        }
+        blocks.toggle = toggle;
+        blocks.open = settings.get_bool("editor-blocks-shown");
+        blocks.selected = selected.cloned();
+        if !blocks.open { return; }
+        let planet = logic.state.rules.borrow().planet;
+        if blocks.planet != Some(planet) {
+            blocks.planet = Some(planet);
+            blocks.favorites = settings.get_json("editor-block-favorites", Favorites::default);
+            blocks.filter.clear();
+            blocks.rebuild(logic, assets);
+        }
+        let s = self.scale;
+        blocks.search.scale = s;
+        blocks.search.style = TextFieldStyle::from_style(styles.get("defaultField"), assets, s);
+        blocks.search.max_length = 40;
+        blocks.search.message_text = Some(bundle.resolve("@players.search").to_owned());
+        blocks.search.prepare(metrics);
+        let zoom = assets.glyph_min_size(icon_code("zoom").unwrap(), FontKind::Icon);
+        let field_height = blocks.search.pref_height();
+        let search_x = 21.0 * s + zoom;
+        let top = toggle.y + 2.0 * s;
+        blocks.search.set_bounds(Bounds::new(search_x, top - field_height,
+            324.0 * s - search_x, field_height), metrics);
+        let pane_top = top - field_height.max(zoom) + 2.0 * s;
+        let content_height = if blocks.entries.is_empty() {
+            metrics.line_height(FontKind::Default, s) + 10.0 * s
+        } else { blocks.entries.len().div_ceil(6) as f32 * 48.0 * s };
+        let height = content_height.min((pane_top - 12.0 * s).max(0.0));
+        let knob = assets.region("scroll-knob-vertical-thin");
+        blocks.scroll.style.v_knob = Some(DrawableMetrics {
+            min_width: knob.width * s, min_height: knob.height * s, ..Default::default()
+        });
+        let width = 288.0 * s + if content_height > height { knob.width * s } else { 0.0 };
+        blocks.pane = Bounds::new(7.0 * s, pane_top - height, width, height);
+        blocks.panel_bottom = blocks.pane.y - 12.0 * s;
+        blocks.scroll.layout(width, height, [288.0 * s, content_height]);
+        blocks.scroll.act(delta);
+        blocks.scroll.prepare_draw();
+        if let Some((_, age)) = &mut blocks.star {
+            *age += delta;
+            if *age >= 0.2 { blocks.star = None; }
+        }
+    }
+}
+
+impl EditorBlocks {
+    fn rebuild(&mut self, logic: &Logic, assets: &impl MenuAssetSource) {
+        use crate::world::{BlockClass, meta::BuildVisibility};
+        for (_, tooltip) in self.entries.drain(..) { tooltip.set_attached(false); }
+        let mut blocks: Vec<_> = logic.world.blocks.iter().filter(|block| {
+            let remove = matches!(block.id(), Blocks::REMOVE_ORE | Blocks::REMOVE_WALL);
+            (block.in_editor || matches!(logic.world.blocks.class(&block.reference()),
+                BlockClass::RemoveOre | BlockClass::RemoveWall))
+                && block.is_on_planet(self.planet, Planets::SUN)
+                && !matches!(block.build_visibility, BuildVisibility::DebugOnly)
+                && block.ui_icon.as_ref().is_some_and(|icon| assets.is_found(icon))
+                && (remove || block.localized_name.to_lowercase().contains(&self.filter))
+        }).collect();
+        blocks.sort_by_key(|block| {
+            let rank = match block.id() { Blocks::REMOVE_ORE => 0, Blocks::REMOVE_WALL => 1, _ => 2 };
+            (rank, !self.favorites.values.contains(&block.name), block.synthetic(), block.is_overlay(), block.id())
+        });
+        self.entries = blocks.into_iter().map(|block| {
+            (block.reference(), Tooltip::new(block.localized_name.clone()))
+        }).collect();
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        (self.active && self.open && self.search.focused()).then(|| self.search.instance_id())
+    }
+    pub fn cancel_native_repeat(&mut self, id: u64) { self.search.cancel_native_repeat(id); }
+    fn cancel_touch(&mut self) {
+        self.toggle_pressed = false;
+        self.pressed = None;
+        self.gesture = None;
+        self.scroll.cancel();
+        self.scroll.panning = false;
+    }
+    pub fn has_scroll_focus(&self, [x, y]: [f32; 2]) -> bool {
+        self.active && self.open && self.pane.contains(x, y)
+    }
+    fn has_mouse(&self, point: [f32; 2]) -> bool {
+        self.active && (self.toggle.contains(point[0], point[1]) || self.has_scroll_focus(point)
+            || self.open && self.search.bounds.contains(point[0], point[1]))
+    }
+    fn cell(&self, index: usize) -> Bounds {
+        let side = 48.0 * self.search.scale;
+        let top = self.pane.y + self.scroll.widget_position()[1] + self.scroll.widget_size[1];
+        Bounds::new(self.pane.x + (index % 6) as f32 * side,
+            top - (index / 6 + 1) as f32 * side, side, side)
+    }
+    fn at(&self, [x, y]: [f32; 2]) -> Option<ContentRef> {
+        if !pane_bounds(self.pane, self.scroll.widget_area).contains(x, y) { return None; }
+        self.entries.iter().enumerate().find(|(i, _)| self.cell(*i).contains(x, y))
+            .map(|(_, (block, _))| block.clone())
+    }
+    pub fn tooltip_targets(&self) -> Vec<TooltipTarget> {
+        if !self.active || !self.open { return Vec::new(); }
+        let top = self.pane.y + self.pane.height;
+        self.entries.iter().enumerate().filter_map(|(i, (_, tooltip))| {
+            let mut bounds = self.cell(i);
+            let upper = (bounds.y + bounds.height).min(top);
+            bounds.y = bounds.y.max(self.pane.y);
+            bounds.height = upper - bounds.y;
+            (bounds.height > 0.0).then(|| TooltipTarget { tooltip: tooltip.clone(), bounds })
+        }).collect()
+    }
+
+    pub fn input(
+        &mut self, event: &UiInput, point: [f32; 2], logic: &Logic, selected: &mut Option<ContentRef>,
+        settings: &mut Settings, metrics: &impl TextMetrics, assets: &impl MenuAssetSource,
+        actions: &mut Vec<UiAction>, clicked: &mut bool,
+    ) -> io::Result<Option<bool>> {
+        let [x, y] = point;
+        let toggle = self.toggle.contains(x, y);
+        if matches!(event, UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown)
+            && !self.search.bounds.contains(x, y) {
+            self.search.set_focused(false);
+        }
+        if matches!(event, UiInput::PointerDown) { self.toggle_pressed = toggle; }
+        if matches!(event, UiInput::PointerUp) && std::mem::take(&mut self.toggle_pressed) && toggle {
+            self.open = !self.open;
+            settings.put("editor-blocks-shown", SettingValue::Bool(self.open));
+            *clicked = true;
+            return Ok(None);
+        }
+        if !self.open || !self.active { return Ok(None); }
+        if matches!(event, UiInput::PointerDown) {
+            self.search.input(&UiInput::PointerMoved { x, y }, metrics);
+        }
+        let response = self.search.input(event, metrics);
+        actions.extend(response.commands.into_iter().filter_map(|command| match command {
+            TextFieldCommand::Typed(_) => None,
+            TextFieldCommand::TraverseFocus { .. } => Some(UiAction::TextFieldCommand(TextFieldCommand::OnscreenKeyboard(false))),
+            command => Some(UiAction::TextFieldCommand(command)),
+        }));
+        if response.changed {
+            self.filter = self.search.text().map_err(io::Error::other)?.trim().split(' ')
+                .filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ").to_lowercase();
+            self.rebuild(logic, assets);
+        }
+        let button = match event {
+            UiInput::PointerRightDown | UiInput::PointerRightUp => Key::MouseRight,
+            UiInput::PointerMiddleDown | UiInput::PointerMiddleUp => Key::MouseMiddle,
+            _ => Key::MouseLeft,
+        };
+        match event {
+            UiInput::Scroll { amount } if self.has_scroll_focus(point) => {
+                self.scroll.wheel(0.0, *amount);
+            }
+            UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown
+                if self.has_scroll_focus(point) => {
+                if self.scroll.pointer_down(x - self.pane.x, y - self.pane.y, 0, button == Key::MouseLeft) {
+                    self.pressed = None;
+                } else {
+                    self.scroll.gesture_touch_down();
+                    self.gesture = Some((button, PaneGesture::new(0, point, 0, Instant::now())));
+                    self.pressed = self.at(point).map(|block| (button, block));
+                }
+            }
+            UiInput::PointerMoved { .. } => {
+                if !self.scroll.pointer_dragged(x - self.pane.x, y - self.pane.y, 0)
+                    && let Some((_, gesture)) = &mut self.gesture
+                    && let Some([dx, dy]) = gesture.dragged(point, 0, Instant::now(), self.scroll.half_tap_square_size)
+                {
+                    self.scroll.panning = true;
+                    if self.scroll.pan(dx, dy) { self.pressed = None; }
+                }
+            }
+            UiInput::PointerUp | UiInput::PointerRightUp | UiInput::PointerMiddleUp => {
+                if button == Key::MouseLeft { self.scroll.pointer_up(0); }
+                if self.gesture.as_ref().is_some_and(|(key, _)| *key == button) {
+                    let (_, mut gesture) = self.gesture.take().unwrap();
+                    if gesture.up(point, 0, Instant::now(), &mut self.scroll) { self.pressed = None; }
+                }
+                if let Some((key, block)) = self.pressed.take()
+                    && key == button && self.at(point).as_ref() == Some(&block)
+                {
+                    if key == Key::MouseLeft {
+                        *clicked = true;
+                        *selected = Some(block);
+                    } else if key == Key::MouseRight && !matches!(block.id(), Blocks::REMOVE_ORE | Blocks::REMOVE_WALL) {
+                        let name = &logic.world.resolve_block(&block).name;
+                        let added = !self.favorites.values.remove(name);
+                        if added {
+                            self.favorites.values.insert(name.clone());
+                            self.star = Some((block.clone(), 0.0));
+                        }
+                        settings.put_json("editor-block-favorites", &self.favorites)?;
+                        self.rebuild(logic, assets);
+                        *selected = Some(block);
+                        return Ok(Some(added));
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    fn draw(&mut self, list: &mut DrawList, logic: &Logic, bundle: &Bundle,
+        styles: &crate::ui::Styles, metrics: &impl TextMetrics, [x, y]: [f32; 2]) {
+        let over = self.toggle.contains(x, y);
+        let color = if over && self.toggle_pressed { "imageDownColor" }
+            else if over { "imageOverColor" } else { "imageUpColor" };
+        list.color = styles.get("emptyi").color(color).unwrap();
+        crate::ui::icon_draw::centered(list, icon_code(if self.open { "upOpen" } else { "downOpen" }).unwrap(),
+            [self.toggle.x + self.toggle.width / 2.0, self.toggle.y + self.toggle.height / 2.0]);
+        list.color = WHITE;
+        if !self.open { return; }
+        let s = self.search.scale;
+        let field = self.search.bounds;
+        crate::ui::icon_draw::centered(list, icon_code("zoom").unwrap(),
+            [(field.x + 5.0 * s) / 2.0, field.y + field.height / 2.0]);
+        self.search.draw(list, metrics, 1.0);
+        let clip = pane_bounds(self.pane, self.scroll.widget_area);
+        list.push_clip(clip.rect());
+        let over = self.at([x, y]);
+        if self.entries.is_empty() {
+            list.color = WHITE;
+            list.text(bundle.resolve("@none.found"), [clip.x + 54.0 * s, clip.y + (clip.height - 10.0 * s) / 2.0],
+                s, 0.0, align::LEFT, FontKind::Default);
+        }
+        for (i, (block, _)) in self.entries.iter().enumerate() {
+            let cell = self.cell(i);
+            if cell.y + cell.height <= clip.y || cell.y >= clip.y + clip.height { continue; }
+            let hover = over.as_ref() == Some(block);
+            let state = if hover && self.pressed.as_ref().is_some_and(|(key, b)| *key == Key::MouseLeft && b == block) { "down" }
+                else if self.selected.as_ref() == Some(block) { "checked" }
+                else if hover { "over" } else { "up" };
+            styles.get("clearNoneTogglei").drawable(state).unwrap().draw(list, cell, s, 1.0);
+            let content = logic.world.resolve_block(block);
+            let icon = content.ui_icon.as_ref().unwrap();
+            let factor = 32.0 * s / icon.width.max(icon.height);
+            list.color = WHITE;
+            list.sprite(&icon.name, cell.x + 24.0 * s, cell.y + 24.0 * s,
+                icon.width * factor, icon.height * factor, 0.0);
+            if self.favorites.values.contains(&content.name) {
+                let progress = self.star.as_ref().filter(|(b, _)| b == block).map_or(1.0, |(_, age)| age / 0.2);
+                let mut transform = Mat::new();
+                transform.translate(cell.x + 35.0 * s, cell.y + 35.0 * s).scale(0.7 * progress, 0.7 * progress);
+                list.push_transform(transform);
+                list.color = alpha(Color::GOLD, progress);
+                crate::ui::icon_draw::centered(list, icon_code("star").unwrap(), [0.0, 0.0]);
+                list.pop_transform();
+            }
+        }
+        list.pop_clip();
+        if self.scroll.scroll[1] {
+            styles.get("smallPane").drawable("vScrollKnob").unwrap().draw(list,
+                pane_bounds(self.pane, self.scroll.v_knob_bounds), s, 1.0);
+        }
     }
 }

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 use crate::world::blocks::distribution::runtime::LiquidEvent;
 use crate::{
-    arc::graphics::Color,
+    arc::{graphics::Color, math::Mathf},
     core::World,
     entities::{PuddleContext, Puddles},
 };
@@ -74,19 +74,15 @@ impl World {
                         crate::world::blocks::defense::block_unit_world::damage_building_direct_ref(
                             self, combat, access, frame, &b_ref, context.delta, None, None,
                         )?;
-                        if crate::arc::math::Mathf::chance_delta(&mut self.rng, 0.1, context.delta)
-                        {
+                        if Mathf::chance_delta(&mut self.rng, 0.1, context.delta) {
                             frame.emit_plain_effect(&self.timers, "fire", x, y, 0.0, Color::WHITE);
                         }
                     } else if steams {
                         let inventory =
                             self.build_at_mut(source).unwrap().liquids.as_mut().unwrap();
-                        inventory.remove(&liquid, inventory.get(&liquid).min(0.7 * context.delta));
-                        if crate::arc::math::Mathf::chance_delta(
-                            &mut self.rng,
-                            0.2f32 as f64,
-                            context.delta,
-                        ) {
+                        let amount = Mathf::min(inventory.get(&liquid), 0.7 * context.delta);
+                        inventory.remove(&liquid, amount);
+                        if Mathf::chance_delta(&mut self.rng, 0.2f32 as f64, context.delta) {
                             frame.emit_plain_effect(&self.timers, "steam", x, y, 0.0, Color::WHITE);
                         }
                     }

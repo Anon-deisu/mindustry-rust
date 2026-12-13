@@ -40,7 +40,12 @@ impl PayloadRuntime {
     ) -> Result<(), PayloadRuntimeError> {
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
         let definition = world.payloads.definitions[&building.block.object_id()].clone();
-        let payload = payload_state(world, units, receiver, detached.as_deref()).payload().cloned();
+        let payload = match payload_state(world, units, receiver, detached.as_deref()) {
+            // Factory, reconstructor, assembler and module override updateTile
+            // without calling PayloadBlockBuild.updateTile.
+            PayloadState::Units(_) => None,
+            state => state.payload().cloned(),
+        };
         if let Some(payload) = payload {
             payload.update(world, units, combat, frame, detached.as_deref_mut(),
                 None, Some(receiver.clone()), delta)?;

@@ -9,34 +9,31 @@ use crate::{
     ContentId, EntityId,
     ai::{
         types::{
-            ControllerState,
+            AssemblerAI, ControllerState, GroundAI, LogicAI,
             command_ai::{CommandAI, CommandPosition},
             command_target::CommandTarget,
         },
         unit_command::UnitCommand,
     },
-    arc::math::{Rand, Vec2},
     content::ContentRegistry,
     core::World,
     ctype::ContentType,
     entities::{
         UnitWorld,
+        abilities::{Ability, AbilityRef, EmptyDataAbility},
         comp::unit_comp::Unit,
         units::{
-            BuildPlan, BuildPlanRef, StatusEntry, StatusEntryRef, ai_controller::AIController,
+            StatusEntry, StatusEntryRef, ai_controller::AIController,
             unit_controller::UnitControllerKind,
         },
     },
     type_::{ControllerFactory, UnitEntityKind, UnitType},
     world::{
         BuildingRef,
-        blocks::payloads::{BuildPayload, BuildingOwnedState, Payload, PayloadRef, PayloadSeq, UnitPayload},
+        blocks::payloads::{BuildingOwnedState, Payload, PayloadRef, UnitPayload},
     },
 };
-use std::{
-    collections::VecDeque,
-    io::{self, Read, Write},
-};
+use std::io::{self, Read, Write};
 
 /// Borrowed definitions used by entity field writers; this is not an entity store.
 pub trait EntityWriteUnits {
@@ -117,6 +114,14 @@ pub struct EntityWriter<'a> {
 /// The reader borrows this same frame; no temporary PlayerWorld or queued event exists.
 pub trait EntityReadLifecycle {
     fn rules(&self) -> &crate::game::RulesRef;
+    fn update_conveyor_after_read(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        receiver: &crate::world::BuildingRef,
+        delta: f32,
+    ) -> io::Result<()>;
     fn tech_node(
         &self,
         blocks: &crate::world::BlockStore,
@@ -138,6 +143,30 @@ pub trait EntityReadLifecycle {
 }
 impl EntityReadLifecycle for crate::core::runtime_context::UnitFrameContext<'_, '_> {
     fn rules(&self) -> &crate::game::RulesRef { &self.state.rules }
+    fn update_conveyor_after_read(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        receiver: &crate::world::BuildingRef,
+        delta: f32,
+    ) -> io::Result<()> {
+        let block = world.resolve_building_ref(units, receiver, None).block.clone();
+        let Some(definition) = world.logistics.definitions.get(&block.object_id()).cloned() else {
+            return Ok(());
+        };
+        if !matches!(
+            &*definition.borrow(),
+            crate::world::blocks::distribution::runtime::LogisticsBlock::Conveyor(_)
+                | crate::world::blocks::distribution::runtime::LogisticsBlock::ArmoredConveyor(_)
+        ) {
+            return Ok(());
+        }
+        let mut access = crate::entities::UnitCombatAccess::new(units);
+        crate::world::blocks::distribution::runtime::transport_update_refs::conveyor(
+            world, combat, &mut access, self, receiver, &definition, delta,
+        )
+    }
     fn tech_node(
         &self,
         blocks: &crate::world::BlockStore,
@@ -178,6 +207,7 @@ pub struct EntityReader<'a> {
     pub registry: &'a ContentRegistry,
     pub header: &'a ContentHeader,
     pub time: f32,
+    pub delta: f32,
 }
 impl EntityReader<'_> {
     pub fn map(&self, kind: ContentType, id: ContentId) -> Option<ContentId> {
@@ -350,11 +380,15 @@ impl EntityWriter<'_> {
                     }
                 }
                 Field::Plans => {
-                    out.write_i32(unit.plans.len() as i32)?;
-                    for plan in &unit.plans {
-                        type_io::write_plan(&mut out, &plan.borrow(), &|reference| {
-                            self.building_position(reference, scope)
-                        })?;
+                    if let Some(plans) = unit.plans.as_option() {
+                        out.write_i32(plans.len() as i32)?;
+                        for plan in plans {
+                            type_io::write_plan(&mut out, &plan.borrow(), &|reference| {
+                                self.building_position(reference, scope)
+                            })?;
+                        }
+                    } else {
+                        out.write_i32(-1)?;
                     }
                 }
                 Field::Rotation => out.write_f32(unit.rotation)?,
@@ -530,79 +564,6 @@ impl EntityWriter<'_> {
     }
 }
 
-struct UnitFields {
-    abilities: Vec<f32>,
-    base_rotation: f32,
-    building: i32,
-    controller: SavedController,
-    elevation: f32,
-    flag: f64,
-    health: f32,
-    is_shooting: bool,
-    lifetime: f32,
-    mine_tile: i32,
-    payloads: PayloadSeq,
-    plans: VecDeque<BuildPlanRef>,
-    rotation: f32,
-    shield: f32,
-    spawned_by_core: bool,
-    stack: Option<(Option<crate::ctype::ContentRef>, i32)>,
-    statuses: Vec<StatusEntryRef>,
-    team: u8,
-    time: f32,
-    type_ref: Option<crate::ctype::ContentRef>,
-    update_building: bool,
-    vel: Vec2,
-    x: f32,
-    y: f32,
-}
-impl Default for UnitFields {
-    fn default() -> Self {
-        Self {
-            abilities: Vec::new(),
-            base_rotation: 0.0,
-            building: -1,
-            controller: SavedController::Other,
-            elevation: 0.0,
-            flag: 0.0,
-            health: 0.0,
-            is_shooting: false,
-            lifetime: 0.0,
-            mine_tile: -1,
-            payloads: PayloadSeq::default(),
-            plans: VecDeque::new(),
-            rotation: 0.0,
-            shield: 0.0,
-            spawned_by_core: false,
-            stack: None,
-            statuses: Vec::new(),
-            team: 0,
-            time: 0.0,
-            type_ref: None,
-            update_building: true,
-            vel: Vec2::ZERO,
-            x: 0.0,
-            y: 0.0,
-        }
-    }
-}
-// Temporary controller fields exist until type (late in Java's sorted schema) is read.
-// Entity references bind at their read boundary, before the controller is restored.
-enum SavedController {
-    Other,
-    Discarded(AIController),
-    Player(Option<crate::entities::entity_pool::EntityHandle>),
-    Logic(AIController, i32),
-    Command {
-        base: AIController,
-        target: Option<Vec2>,
-        attack: Option<CommandTarget>,
-        read_attack_target: i32,
-        command: Option<ContentId>,
-        queue: Vec<CommandPosition>,
-        stances: Vec<ContentId>,
-    },
-}
 impl EntityReader<'_> {
     pub fn read_unit(
         &mut self,
@@ -610,33 +571,67 @@ impl EntityReader<'_> {
         class: u8,
         id: EntityId,
     ) -> io::Result<(Unit, Option<ControllerState>)> {
-        let resupply_time = self.world.rng.random_max(10.0);
+        self.read_generated_unit(input, class, id, None)
+    }
+
+    pub(super) fn read_generated_unit(
+        &mut self,
+        input: &mut dyn Read,
+        class: u8,
+        fresh_id: EntityId,
+        saved_id: Option<EntityId>,
+    ) -> io::Result<(Unit, Option<ControllerState>)> {
+        // EntityMapping invokes the generated constructor before reading any
+        // fields. Nested payloads therefore see the original allocation order.
+        let mut unit = Unit::new_generated_blank(
+            fresh_id,
+            class,
+            class_kind(class)?,
+            self.registry.unit_builtin_reference(crate::content::unit_types::UnitTypes::ALPHA),
+            self.world,
+        );
+        if let Some(id) = saved_id {
+            crate::entities::entity_group::check_next_id(id);
+            unit.set_id(id);
+        }
         let mut input = Reads::new(input);
         let revision = input.read_i16()?;
-        let mut value = UnitFields::default();
+        let mut controller = None;
         for field in entity_schema::fields(class, revision)? {
             match field {
                 Field::Abilities => {
-                    for _ in 0..type_io::array_length(input.read_i8()? as i32)? {
-                        value.abilities.push(input.read_f32()?);
+                    let len = type_io::array_length(input.read_i8()? as i32)?;
+                    for _ in 0..len {
+                        let ability = AbilityRef::new(Ability::EmptyData(EmptyDataAbility::default()));
+                        ability.data().data.set(input.read_f32()?);
+                        unit.abilities.push(ability);
                     }
                 }
                 Field::Ammo | Field::Armor => {
                     input.read_f32()?;
                 }
-                Field::BaseRotation => value.base_rotation = input.read_f32()?,
-                Field::Building => value.building = input.read_i32()?,
-                Field::Controller => value.controller = self.read_controller(&mut input, id)?,
+                Field::BaseRotation => unit.base_rotation = input.read_f32()?,
+                Field::Building => {
+                    let building = self.world.current_build_ref(input.read_i32()?);
+                    if class == 49 {
+                        unit.target_dummy_building = building;
+                    } else {
+                        unit.tether_building = building;
+                    }
+                }
+                Field::Controller => controller = self.read_controller(&mut input, &mut unit)?,
                 Field::Deactivated => {
                     input.read_bool()?;
                 }
-                Field::Elevation => value.elevation = input.read_f32()?,
-                Field::Flag => value.flag = input.read_f64()?,
-                Field::Health => value.health = input.read_f32()?,
-                Field::IsShooting => value.is_shooting = input.read_bool()?,
-                Field::Lifetime => value.lifetime = input.read_f32()?,
-                Field::MineTile => value.mine_tile = input.read_i32()?,
-                // Fresh generated entities have no mounts before UnitComp.afterRead/setType.
+                Field::Elevation => unit.elevation = input.read_f32()?,
+                Field::Flag => unit.flag = input.read_f64()?,
+                Field::Health => unit.health_comp.health = input.read_f32()?,
+                Field::IsShooting => unit.is_shooting = input.read_bool()?,
+                Field::Lifetime => unit.lifetime = input.read_f32()?,
+                Field::MineTile => {
+                    unit.mine_tile = self.world.tile_at(input.read_i32()?).map(|tile| tile.pos());
+                }
+                // A new generated entity has no mounts until UnitComp.setType.
                 Field::Mounts => {
                     for _ in 0..input.read_i8()? {
                         input.read_u8()?;
@@ -645,93 +640,55 @@ impl EntityReader<'_> {
                     }
                 }
                 Field::Payloads => {
-                    for _ in 0..type_io::array_length(input.read_i32()?)? {
+                    for _ in 0..input.read_i32()? {
                         if let Some(payload) = self.read_payload(&mut input)? {
-                            value.payloads.push(payload);
+                            unit.payloads.push(payload);
                         }
                     }
                 }
                 Field::Plans => {
-                    let len = input.read_i32()?;
-                    for _ in 0..len {
-                        let plan = match self.read_plan(&mut input)? {
-                            Some(plan) => plan.into(),
-                            None => BuildPlanRef::null(),
-                        };
-                        value.plans.push_back(plan);
-                    }
+                    let plans = type_io::read_plans_queue(
+                        &mut input,
+                        self.world,
+                        self.units,
+                        self.header,
+                        self.registry,
+                        &|key| self.lifecycle.tech_node(
+                            &self.world.blocks, &self.world.team_entries,
+                            &self.world.items, &self.world.liquids, self.units, key,
+                        ),
+                    )?;
+                    unit.plans = plans.unwrap_or_else(crate::entities::units::BuildPlanQueue::null);
                 }
-                Field::Rotation => value.rotation = input.read_f32()?,
-                Field::Shield => value.shield = input.read_f32()?,
-                Field::SpawnedByCore => value.spawned_by_core = input.read_bool()?,
+                Field::Rotation => unit.rotation = input.read_f32()?,
+                Field::Shield => unit.shield_comp.shield = input.read_f32()?,
+                Field::SpawnedByCore => unit.spawned_by_core = input.read_bool()?,
                 Field::Stack => {
-                    let item = self.map(ContentType::Item, input.read_i16()?)
-                        .map(|id| self.registry.item_reference(id));
-                    value.stack = Some((item, input.read_i32()?));
+                    type_io::read_items_into(&mut input, &unit.stack, |id| {
+                        self.map(ContentType::Item, id).map(|id| self.registry.item_reference(id))
+                    })?;
                 }
                 Field::Statuses => {
-                    for _ in 0..type_io::array_length(input.read_i32()?)? {
-                        value.statuses.push(self.read_status(&mut input)?);
+                    for _ in 0..input.read_i32()? {
+                        unit.statuses.push(self.read_status(&mut input)?);
                     }
                 }
-                Field::Team => value.team = input.read_u8()?,
-                Field::Time => value.time = input.read_f32()?,
+                Field::Team => unit.team = input.read_u8()?,
+                Field::Time => unit.time = input.read_f32()?,
                 Field::Type => {
-                    value.type_ref = self.map(ContentType::Unit, input.read_i16()?)
+                    unit.type_ref = self.map(ContentType::Unit, input.read_i16()?)
                         .map(|id| self.units.unit_type_ref(id));
                 }
-                Field::UpdateBuilding => value.update_building = input.read_bool()?,
-                Field::Vel => value.vel = type_io::read_vec2(&mut input)?,
-                Field::X => value.x = input.read_f32()?,
-                Field::Y => value.y = input.read_f32()?,
+                Field::UpdateBuilding => unit.update_building = input.read_bool()?,
+                Field::Vel => unit.vel = type_io::read_vec2(&mut input)?,
+                Field::X => unit.x = input.read_f32()?,
+                Field::Y => unit.y = input.read_f32()?,
             }
         }
-        let type_ref = value.type_ref.unwrap();
-        let def = self.units.resolve_unit_type(&type_ref);
-        let mut unit = Unit::new_loaded(id, def, value.team, class_kind(class)?, &self.registry.item_builtin_reference(crate::content::Items::COPPER));
-        unit.generated_class = Some(class);
-        unit.resupply_time = resupply_time;
-        unit.base_rotation = value.base_rotation;
-        unit.elevation = value.elevation;
-        unit.flag = value.flag;
-        unit.health_comp.health = value.health;
-        unit.is_shooting = value.is_shooting;
-        unit.lifetime = value.lifetime;
-        unit.mine_tile = self
-            .world
-            .tiles
-            .getp(value.mine_tile)
-            .map(|tile| tile.pos());
-        unit.payloads = value.payloads;
-        unit.plans = value.plans;
-        unit.rotation = value.rotation;
-        unit.shield_comp.shield = value.shield;
-        unit.spawned_by_core = value.spawned_by_core;
-        if let Some((item, amount)) = value.stack { unit.stack.set(item, amount); }
-        unit.statuses = value.statuses;
-        unit.time = value.time;
-        unit.update_building = value.update_building;
-        unit.vel = value.vel;
-        unit.x = value.x;
-        unit.y = value.y;
-        for (ability, data) in unit.abilities.iter().zip(value.abilities) {
-            ability.data().data.set(data);
-        }
-        if class == 49 {
-            unit.target_dummy_building = self
-                .world
-                .build_at(value.building)
-                .map(|build| build.object_ref());
-        }
-        if class == 36 {
-            unit.tether_building = self
-                .world
-                .build_at(value.building)
-                .map(|build| build.object_ref());
-        }
-        unit.after_read(def);
+        let type_ref = unit.type_ref().clone();
+        unit.after_read(self.units.resolve_unit_type(&type_ref));
         unit.rule_health_multiplier = self.units.rules.borrow().unit_health(unit.team);
-        self.restore_controller(unit, &type_ref, value.controller)
+        self.restore_controller(unit, &type_ref, controller)
     }
     pub fn read_payload(&mut self, input: &mut dyn Read) -> io::Result<Option<PayloadRef>> {
         let mut input = Reads::new(input);
@@ -762,118 +719,114 @@ impl EntityReader<'_> {
     fn read_controller(
         &mut self,
         input: &mut Reads<&mut dyn Read>,
-        id: EntityId,
-    ) -> io::Result<SavedController> {
+        unit: &mut Unit,
+    ) -> io::Result<Option<ControllerState>> {
+        // TypeIO constructs the AI while reading this field. AIController.unit
+        // is assigned in UnitComp.afterRead, after reading the later type field.
+        let id = unit.id;
+        let time = self.time;
+        let new_base = |world: &mut World| {
+            let mut base = AIController::new(id, time, &mut world.rng);
+            base.unit_id = None;
+            base
+        };
         Ok(match input.read_u8()? {
-            0 => SavedController::Player(self.lifecycle.player_controller(input.read_i32()?)),
+            0 => {
+                if let Some(player) = self.lifecycle.player_controller(input.read_i32()?) {
+                    unit.controller = UnitControllerKind::Player(player);
+                }
+                None
+            }
             1 => {
                 input.read_i32()?;
-                SavedController::Other
+                None
             }
             3 => {
                 let position = input.read_i32()?;
-                SavedController::Logic(AIController::new(id, self.time, &mut self.world.rng), position)
+                let mut ai = LogicAI::new(new_base(self.world));
+                ai.controller = self.world.current_build_ref(position);
+                unit.controller = UnitControllerKind::Logic(ai.controller.clone());
+                Some(ControllerState::Logic(ai))
             }
-            5 => SavedController::Discarded(AIController::new(id, self.time, &mut self.world.rng)),
+            5 => {
+                unit.controller = UnitControllerKind::Factory(ControllerFactory::Assembler);
+                Some(ControllerState::Assembler(AssemblerAI::new(new_base(self.world))))
+            }
             tag @ (4 | 6 | 7 | 8 | 9) => {
-                let base = AIController::new(id, self.time, &mut self.world.rng);
+                let mut ai = CommandAI::new_uninitialized(new_base(self.world));
                 let has_attack = input.read_bool()?;
-                let has_pos = input.read_bool()?;
-                let target = if has_pos {
-                    Some(type_io::read_vec2(input)?)
-                } else {
-                    None
-                };
-                let mut read_attack_target = -1;
-                let attack = if has_attack {
-                    if input.read_u8()? == 1 {
-                        self.world
-                            .build_at(input.read_i32()?)
-                            .map(|build| CommandTarget::Building(build.reference.clone()))
+                if input.read_bool()? {
+                    ai.target_pos = Some(type_io::read_vec2(input)?);
+                }
+                ai.setup_last_pos();
+                if has_attack {
+                    ai.attack_target = if input.read_u8()? == 1 {
+                        self.world.current_build_ref(input.read_i32()?).map(CommandTarget::Building)
                     } else {
-                        read_attack_target = input.read_i32()?;
-                        self.units
-                            .unit_ref(read_attack_target)
-                            .map(CommandTarget::Unit)
-                    }
-                } else {
-                    None
-                };
-                let command = if tag >= 6 {
-                    let id = input.read_i8()?;
-                    Some(
-                        self.map(ContentType::UnitCommand, id as i16)
-                            .unwrap_or(UnitCommand::MOVE),
-                    )
-                } else {
-                    None
-                };
-                let mut queue = Vec::new();
+                        ai.read_attack_target = input.read_i32()?;
+                        self.units.unit_ref(ai.read_attack_target).map(CommandTarget::Unit)
+                    };
+                }
+                if tag >= 6 {
+                    let command = input.read_i8()?;
+                    ai.command = Some(self.map(ContentType::UnitCommand, command as i16)
+                        .unwrap_or(UnitCommand::MOVE));
+                }
                 if tag >= 7 {
                     for _ in 0..input.read_u8()? {
-                        match input.read_u8()? {
-                            0 => {
-                                if let Some(build) = self.world.build_at(input.read_i32()?) {
-                                    queue.push(CommandPosition::Target(CommandTarget::Building(
-                                        build.reference.clone(),
-                                    )));
-                                }
-                            }
-                            1 => {
-                                if let Some(unit) = self.units.unit_ref(input.read_i32()?) {
-                                    queue.push(CommandPosition::Target(CommandTarget::Unit(unit)));
-                                }
-                            }
-                            2 => queue.push(CommandPosition::Position(type_io::read_vec2(input)?)),
-                            _ => {}
+                        let entry = match input.read_u8()? {
+                            0 => self.world.current_build_ref(input.read_i32()?)
+                                .map(|build| CommandPosition::Target(CommandTarget::Building(build))),
+                            1 => self.units.unit_ref(input.read_i32()?)
+                                .map(|unit| CommandPosition::Target(CommandTarget::Unit(unit))),
+                            2 => Some(CommandPosition::Position(type_io::read_vec2(input)?)),
+                            _ => None,
+                        };
+                        if let Some(entry) = entry {
+                            ai.command_queue.push(entry);
                         }
                     }
                 }
-                let count = if tag == 8 {
-                    1
-                } else if tag == 9 {
-                    input.read_u8()?
-                } else {
-                    0
+                let count = match tag {
+                    8 => 1,
+                    9 => input.read_u8()?,
+                    _ => 0,
                 };
-                let mut stances = Vec::new();
                 for _ in 0..count {
+                    use crate::ai::unit_stance::UnitStance;
                     let id = input.read_u8()?;
-                    stances.push(
-                        if id == 255 || id as usize >= self.registry.count(ContentType::UnitStance)
-                        {
-                            0
-                        } else {
-                            self.map(ContentType::UnitStance, id as i16).unwrap_or(0)
-                        },
-                    );
+                    let stance = if id == 255 || id as usize >= self.registry.count(ContentType::UnitStance) {
+                        UnitStance::STOP
+                    } else {
+                        self.map(ContentType::UnitStance, id as i16).unwrap()
+                    };
+                    ai.set_stance(&self.world.unit_stances.all[stance as usize]);
                 }
-                SavedController::Command {
-                    base,
-                    target,
-                    attack,
-                    read_attack_target,
-                    command,
-                    queue,
-                    stances,
-                }
+                unit.controller = UnitControllerKind::Command;
+                Some(ControllerState::Command(ai))
             }
-            _ => SavedController::Discarded(AIController::new(id, self.time, &mut self.world.rng)),
+            _ => {
+                unit.controller = UnitControllerKind::Ground;
+                Some(ControllerState::Ground(GroundAI::new(new_base(self.world))))
+            }
         })
     }
     fn restore_controller(
         &mut self,
         mut unit: Unit,
         type_ref: &crate::ctype::ContentRef,
-        saved: SavedController,
+        saved: Option<ControllerState>,
     ) -> io::Result<(Unit, Option<ControllerState>)> {
-        if let SavedController::Player(Some(player)) = &saved {
-            // TypeIO captured Groups.player's original object while reading the field.
-            unit.controller = UnitControllerKind::Player(player.clone());
-            self.lifecycle.bind_player_unit(self.world, self.units, self.combat, player, &mut unit)?;
+        if let UnitControllerKind::Player(player) = &unit.controller {
+            let player = player.clone();
+            self.lifecycle.bind_player_unit(self.world, self.units, self.combat, &player, &mut unit)?;
             // UnitChangeEvent may synchronously change the controller or UnitType.
             let reference = unit.unit_ref();
             let controller = self.units.take_controller_ref_with_detached(self.world, &reference, Some(&mut unit));
+            // afterRead leaves an AI in control even when Player.unit changed
+            // the unit's team and marked it local while firing UnitChangeEvent.
+            unit.local = false;
+            unit.rule_health_multiplier = self.lifecycle.rules().borrow().unit_health(unit.team);
             if matches!(controller.as_deref(), Some(ControllerState::Command(_) | ControllerState::Logic(_))) {
                 return Ok((unit, controller.map(|controller| *controller)));
             }
@@ -885,97 +838,22 @@ impl EntityReader<'_> {
             return Ok((unit, Some(controller)));
         }
         let def = self.units.resolve_unit_type(type_ref);
-        // UnitComp.afterRead resets non-keepState controllers to the type's normal factory.
-        unit.controller =
-            crate::entities::units::unit_controller::assign_kind(def, unit.team, &self.lifecycle.rules().borrow());
+        let rules = self.lifecycle.rules().borrow();
         let mut controller = match saved {
-            SavedController::Command {
-                base,
-                target,
-                attack,
-                read_attack_target,
-                command,
-                queue,
-                stances,
-            } => {
-                let mut ai = CommandAI::new(base, def);
-                ai.target_pos = target;
-                ai.setup_last_pos();
-                ai.command = command;
-                ai.command_queue = queue;
-                ai.init(def);
-                ai.attack_target = attack;
-                ai.read_attack_target = read_attack_target;
-                for id in stances {
-                    ai.set_stance(&self.world.unit_stances.all[id as usize]);
-                }
-                unit.controller = UnitControllerKind::Command;
-                Some(ControllerState::Command(ai))
-            }
-            SavedController::Logic(base, pos) => {
-                let mut ai = crate::ai::types::LogicAI::new(base);
-                ai.controller = self.world.build_at(pos).map(|build| build.object_ref());
-                unit.controller = UnitControllerKind::Logic(ai.controller.clone());
-                Some(ControllerState::Logic(ai))
-            }
-            SavedController::Discarded(_base) => Some(
-                crate::ai::types::AiRuntime::loaded_controller(
-                    &mut unit,
-                    def,
-                    &self.lifecycle.rules().borrow(),
-                    self.time,
-                    &mut self.world.rng,
-                )
-                .map_err(|error| io::Error::new(io::ErrorKind::Unsupported, error.to_string()))?,
-            ),
-            SavedController::Player(_) | SavedController::Other => {
-                // A missing Player or removed formation leaves controller null. setType
-                // first installs its factory; afterRead only keeps keepState controllers.
-                let controller = crate::ai::types::AiRuntime::loaded_controller(
-                    &mut unit,
-                    def,
-                    &self.lifecycle.rules().borrow(),
-                    self.time,
-                    &mut self.world.rng,
-                )
-                .map_err(|error| io::Error::new(io::ErrorKind::Unsupported, error.to_string()))?;
-                if matches!(
-                    controller,
-                    ControllerState::Command(_) | ControllerState::Logic(_)
-                ) {
-                    Some(controller)
-                } else {
-                    Some(
-                        crate::ai::types::AiRuntime::loaded_controller(
-                            &mut unit,
-                            def,
-                            &self.lifecycle.rules().borrow(),
-                            self.time,
-                            &mut self.world.rng,
-                        )
-                        .map_err(|error| {
-                            io::Error::new(io::ErrorKind::Unsupported, error.to_string())
-                        })?,
-                    )
-                }
-            }
+            Some(controller) => controller,
+            // A removed formation or missing Player leaves the field null,
+            // so setType creates the normal controller before the reset below.
+            None => crate::ai::types::AiRuntime::loaded_controller(
+                &mut unit, def, &rules, self.time, &mut self.world.rng,
+            ).map_err(io::Error::other)?,
         };
-        // UnitComp.afterRead binds the decoded controller to this Unit object
-        // before either live-group installation or payload retention. Keeping
-        // only its numeric ID loses CommandAI/LogicAI ownership on lookup.
-        if let Some(controller) = &mut controller {
-            controller.bind_sync_unit(&unit, def, &self.lifecycle.rules().borrow());
+        controller.bind_sync_unit(&unit, def, &rules);
+        if !matches!(controller, ControllerState::Command(_) | ControllerState::Logic(_)) {
+            controller = crate::ai::types::AiRuntime::loaded_controller(
+                &mut unit, def, &rules, self.time, &mut self.world.rng,
+            ).map_err(io::Error::other)?;
         }
-        Ok((unit, controller))
-    }
-    fn read_plan(&self, input: &mut Reads<&mut dyn Read>) -> io::Result<Option<BuildPlan>> {
-        type_io::read_plan(
-            input, self.world, self.units, self.header, self.registry,
-            &|key| self.lifecycle.tech_node(
-                &self.world.blocks, &self.world.team_entries, &self.world.items,
-                &self.world.liquids, self.units, key,
-            ),
-        )
+        Ok((unit, Some(controller)))
     }
     pub fn read_status(&self, input: &mut Reads<&mut dyn Read>) -> io::Result<StatusEntryRef> {
         let effect = self.map(ContentType::Status, input.read_i16()?)

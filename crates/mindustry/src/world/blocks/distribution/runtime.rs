@@ -3,7 +3,7 @@ use crate::world::ItemContext;
 // Runtime ownership and dispatch for the translated distribution subclasses.
 
 #[path = "transport_update_refs.rs"]
-mod transport_update_refs;
+pub(crate) mod transport_update_refs;
 
 use super::mass_driver::{MassDriver, MassDriverBuild};
 use super::{BufferedItemBridge, BufferedItemBridgeBuild, ItemBridge, ItemBridgeBuild};
@@ -39,6 +39,7 @@ use crate::world::blocks::{
 };
 use crate::{
     ContentId, TeamId, TilePosition,
+    arc::math::Mathf,
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess},
     world::{Block, Building, BuildingRef, Definition, edges, meta::BlockGroup},
@@ -695,10 +696,13 @@ impl LogisticsBlock {
 
 impl World {
     pub fn finish_logistics_read_for(&mut self, reference: &crate::world::BuildingRef) {
-        if matches!(self.logistics.states.get_ref(reference), Some(LogisticsState::Duct(_))) {
+        if matches!(self.logistics.states.get_ref(reference), Some(LogisticsState::Duct(_) | LogisticsState::StackConveyor(_))) {
             let current = world_power_building(self, reference).items.as_ref().unwrap().first(&self.items);
-            let Some(LogisticsState::Duct(state)) = self.logistics.states.get_ref_mut(reference) else { unreachable!() };
-            state.current = current;
+            match self.logistics.states.get_ref_mut(reference).unwrap() {
+                LogisticsState::Duct(state) => state.current = current,
+                LogisticsState::StackConveyor(state) => state.last_item = current,
+                _ => unreachable!(),
+            }
         }
         if self.logistics.clear_items_after_read.remove(&reference.object_id()) {
             world_power_building_mut(self, reference).items.as_mut().unwrap().clear();
@@ -904,17 +908,7 @@ impl World {
         });
         if let Some(attribute) = attribute {
             let block = self.resolve_block(&building.block);
-            let offset = -(block.size - 1) / 2;
-            let mut sum = 0.0;
-            for dx in 0..block.size {
-                for dy in 0..block.size {
-                    let tile = self.tiles.getn(building.tile_x() + offset + dx, building.tile_y() + offset + dy);
-                    let deep = self.floor(&tile.floor).is_some_and(|floor| floor.is_deep());
-                    if !(!block.floating && !block.placeable_liquid && deep) {
-                        sum += self.resolve_block(&tile.floor).attributes.get(attribute);
-                    }
-                }
-            }
+            let sum = crate::world::blocks::production::runtime::attribute_sum(self, building, block, Some(attribute));
             let LogisticsState::ThermalGenerator(state) = super::state_refs::state_mut(self, access, reference, None, None).unwrap() else { unreachable!() };
             state.sum = sum;
         }
@@ -1040,12 +1034,48 @@ impl World {
                 let config = definition.borrow();
                 let LogisticsBlock::SolarGenerator(config) = &*config else { unreachable!() };
                 let LogisticsState::SolarGenerator(state) = self.logistics.states.get_ref_mut(&receiver).unwrap() else { unreachable!() };
-                config.update(state, enabled, &self.logistics.power_environment);
+                config.update_in_frame(state, enabled, frame.state);
             }
             LogisticsBlockKind::PowerDiode => PowerDiode::update(self, position),
             _ => {}
         }
         Ok(())
+    }
+
+    fn accept_flow_liquid(
+        &mut self,
+        destination: TilePosition,
+        source: TilePosition,
+        liquid: &crate::ctype::ContentRef,
+    ) -> bool {
+        // Conduit.acceptLiquid wakes before checking liquid type or direction.
+        if LiquidWorldView::is_conduit(self, destination) {
+            self.build_at_mut(destination).unwrap().no_sleep();
+        }
+        LiquidWorldView::accept_liquid(self, destination, source, liquid)
+    }
+
+    fn flow_destination(
+        &mut self,
+        destination: TilePosition,
+        source: TilePosition,
+        liquid: &crate::ctype::ContentRef,
+    ) -> TilePosition {
+        if !LiquidWorldView::is_liquid_junction(self, destination)
+            || !self.build_at(destination).unwrap().enabled
+        {
+            return destination;
+        }
+        let direction = (LiquidWorldView::relative_direction(self, source, destination) + 4) % 4;
+        let Some(next) = LiquidWorldView::nearby(self, destination, direction) else {
+            return destination;
+        };
+        if !self.accept_flow_liquid(next, destination, liquid)
+            && !LiquidWorldView::is_liquid_junction(self, next)
+        {
+            return destination;
+        }
+        self.flow_destination(next, destination, liquid)
     }
 
     pub fn transfer_liquid(
@@ -1057,10 +1087,11 @@ impl World {
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> f32 {
         let next = self.build_at(destination).unwrap();
-        let flow = (self.resolve_block(&next.block).liquid_capacity
-            - next.liquids.as_ref().unwrap().get(liquid))
-        .min(amount);
-        if LiquidWorldView::accept_liquid(self, destination, source, liquid) {
+        let flow = Mathf::min(
+            self.resolve_block(&next.block).liquid_capacity - next.liquids.as_ref().unwrap().get(liquid),
+            amount,
+        );
+        if self.accept_flow_liquid(destination, source, liquid) {
             if !ProductionRuntime::handle_incineration(self, destination, true, frame) {
                 let id = self.build_at(destination).unwrap().id;
                 let building = self.buildings.get_mut(&id).unwrap();
@@ -1070,7 +1101,6 @@ impl World {
                     building.handle_liquid(liquid, flow);
                 }
             }
-            self.build_at_mut(destination).unwrap().no_sleep();
             self.build_at_mut(source)
                 .unwrap()
                 .liquids
@@ -1090,7 +1120,7 @@ impl World {
         liquid: &crate::ctype::ContentRef,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> f32 {
-        let destination = LiquidWorldView::liquid_destination(self, destination, source, liquid);
+        let destination = self.flow_destination(destination, source, liquid);
         let a = self.build_at(source).unwrap();
         let b = self.build_at(destination).unwrap();
         let ab = self.resolve_block(&a.block);
@@ -1099,12 +1129,11 @@ impl World {
         if b.team == a.team && bb.has_liquids && amount > 0.0 {
             let other_fraction = b.liquids.as_ref().unwrap().get(liquid) / bb.liquid_capacity;
             let fraction = amount / ab.liquid_capacity * ab.liquid_pressure;
-            let flow = ((fraction - other_fraction).clamp(0.0, 1.0) * ab.liquid_capacity)
-                .min(amount)
-                .min(bb.liquid_capacity - b.liquids.as_ref().unwrap().get(liquid));
+            let flow = Mathf::min(Mathf::clamp(fraction - other_fraction) * ab.liquid_capacity, amount);
+            let flow = Mathf::min(flow, bb.liquid_capacity - b.liquids.as_ref().unwrap().get(liquid));
             if flow > 0.0
                 && other_fraction <= fraction
-                && LiquidWorldView::accept_liquid(self, destination, source, liquid)
+                && self.accept_flow_liquid(destination, source, liquid)
             {
                 if !ProductionRuntime::handle_incineration(self, destination, true, frame) {
                     let id = self.build_at(destination).unwrap().id;
@@ -1115,7 +1144,6 @@ impl World {
                         building.handle_liquid(liquid, flow);
                     }
                 }
-                self.build_at_mut(destination).unwrap().no_sleep();
                 self.build_at_mut(source)
                     .unwrap()
                     .liquids
@@ -1123,7 +1151,10 @@ impl World {
                     .unwrap()
                     .remove(liquid, flow);
                 return flow;
-            } else if !bb.consumes_liquid(liquid)
+            }
+            let b = self.build_at(destination).unwrap();
+            let bb = self.resolve_block(&b.block);
+            if !bb.consumes_liquid(liquid)
                 && b.liquids.as_ref().unwrap().current_amount() / bb.liquid_capacity > 0.1
                 && fraction > 0.1
             {
@@ -1178,7 +1209,8 @@ impl super::TransportWorldView for World {
         }
     }
     fn nearby(&self, position: TilePosition, direction: i32) -> Option<TilePosition> {
-        World::nearby(self, position, direction).map(|b| b.tile)
+        let tile = super::nearby_tile(self, self.build_at(position)?, direction)?;
+        self.build_at(tile.pos()).map(|b| b.tile)
     }
     fn facing_direction(&self, source: TilePosition, destination: TilePosition) -> i32 {
         let a = self.build_at(source).unwrap();
@@ -1205,7 +1237,7 @@ impl LiquidWorldView for World {
         self.resolve_block(reference)
     }
     fn nearby(&self, position: TilePosition, direction: i32) -> Option<TilePosition> {
-        World::nearby(self, position, direction).map(|b| b.tile)
+        super::TransportWorldView::nearby(self, position, direction)
     }
     fn relative_direction(&self, source: TilePosition, destination: TilePosition) -> i32 {
         let a = self.build_at(source).unwrap();
@@ -1310,14 +1342,7 @@ impl LiquidWorld for World {
     }
     fn move_liquid_forward(&mut self, position: TilePosition, leaks: bool, liquid: &crate::ctype::ContentRef, frame: &mut UnitFrameContext<'_, '_>) {
         let b = self.build_at(position).unwrap();
-        let direction = b.rotation;
-        let (dx, dy) = match direction.rem_euclid(4) {
-            0 => (1, 0),
-            1 => (0, 1),
-            2 => (-1, 0),
-            _ => (0, -1),
-        };
-        let Some(next) = self.tile(b.tile_x() + dx, b.tile_y() + dy) else {
+        let Some(next) = super::nearby_tile(self, b, b.rotation) else {
             return;
         };
         if let Some(id) = next.build_id() {
@@ -1344,7 +1369,11 @@ impl LiquidWorld for World {
     }
     fn flow_timer(&mut self, position: TilePosition, interval: f32) -> bool {
         let time = self.time;
-        let index = self.resolve_block(&self.build_at(position).unwrap().block).timers as usize - 1;
+        let index = match self.logistics.states.get(&position) {
+            Some(LogisticsState::DirectionLiquidBridge(_)) => DirectionLiquidBridge::TIMER_FLOW,
+            Some(LogisticsState::Conduit(_)) => crate::world::blocks::liquid::conduit::TIMER_FLOW,
+            _ => unreachable!("flow timer belongs to a conduit or directional liquid bridge"),
+        };
         self.build_at_mut(position)
             .unwrap()
             .timer(index, interval, time)
@@ -1423,6 +1452,9 @@ pub(crate) fn power_production_of(world: &World, building: &Building) -> f32 {
 
 pub(crate) fn requested_power_of(world: &World, building: &Building) -> f32 {
     if let Some(requested) = crate::world::blocks::power::runtime::crafter_requested_power(world, building) {
+        return requested;
+    }
+    if let Some(requested) = crate::world::blocks::power::runtime::defense_requested_power(world, building) {
         return requested;
     }
     if matches!(world.defense.blocks.get(&building.block.object_id()).map(Definition::borrow).as_deref(), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(_))) {

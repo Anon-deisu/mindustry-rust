@@ -21,7 +21,8 @@ use std::collections::BTreeSet;
 
 /// Builds the source's type rows in content-ID order. Commands follow each
 /// distinct type's declared command order; stances follow selected-unit order.
-/// Active toggles are the union of the actual selected CommandAI states.
+/// PlacementFragment sets individual command bits, but Arc's Bits.set(Bits)
+/// copies the last selected CommandAI's stance bits over the previous ones.
 pub fn build_command_panel_view(
     selection: &CommandSelection,
     world: &World,
@@ -31,7 +32,7 @@ pub fn build_command_panel_view(
     let selected = selection.borrow();
     let mut types: Vec<(ContentRef, usize)> = Vec::new();
     let mut active_commands = BTreeSet::new();
-    let mut active_stances = BTreeSet::new();
+    let mut active_stances = None;
     let mut used_stances = BTreeSet::new();
     let mut stance_ids = Vec::new();
     let mut stances_out = Vec::new();
@@ -49,11 +50,7 @@ pub fn build_command_panel_view(
             (UnitControllerKind::Command, Some(ControllerState::Command(ai))) => {
                 let id = ai.current_command();
                 active_commands.insert(id);
-                for stance in &world.unit_stances.all {
-                    if ai.stances.get(stance.id()) {
-                        active_stances.insert(stance.id());
-                    }
-                }
+                active_stances = Some(&ai.stances);
                 Some(&world.unit_commands[id as usize])
             }
             _ => None,
@@ -108,7 +105,7 @@ pub fn build_command_panel_view(
                 id,
                 icon: stance.get_icon(&world.items),
                 tooltip: stance.localized(bundle, &world.items),
-                checked: active_stances.contains(&id),
+                checked: active_stances.is_some_and(|stances| stances.get(id)),
                 enabled: true,
                 keybind: stance.keybind,
             }

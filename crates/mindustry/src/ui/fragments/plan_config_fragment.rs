@@ -10,7 +10,7 @@ use crate::{
     },
     core::World,
     ctype::{ContentKey, ContentValue, UnlockContext},
-    entities::{UnitWorld, units::BuildPlanRef},
+    entities::{UnitWorld, units::{BuildPlanQueue, BuildPlanRef}},
     graphics::draw::DrawList,
     io::type_io::Object,
     ui::{
@@ -270,7 +270,7 @@ impl PlanConfigFragment {
         unlocks: &impl UnlockContext,
         context: &PlanConfigurationContext<'_>,
         select_plans: &[BuildPlanRef],
-        unit_plans: Option<&VecDeque<BuildPlanRef>>,
+        unit_plans: Option<&BuildPlanQueue>,
         player_dead: bool,
         scale: f32,
         margins: [f32; 2],

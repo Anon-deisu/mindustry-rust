@@ -62,9 +62,7 @@ pub struct LogicRuntime {
     pub net_client: bool,
     pub rules: RulesRef,
     pub delta: f32,
-    pub unit_cache: HashMap<(crate::TeamId, ContentId), Vec<crate::entities::unit_ref::UnitRef>>,
     pub unit_timeouts: HashMap<EntityId, f32>,
-    pub item_transfers: Vec<crate::logic::unit_control::LogicItemTransfer>,
     pub emoji_codes: HashMap<(u8, ContentId), u16>,
     pub displays: Vec<EntityId>,
 }
@@ -84,9 +82,7 @@ impl Default for LogicRuntime {
             net_client: false,
             rules: RulesRef::new(Rules::default()),
             delta: 1.0,
-            unit_cache: HashMap::new(),
             unit_timeouts: HashMap::new(),
-            item_transfers: Vec::new(),
             emoji_codes: HashMap::new(),
             displays: Vec::new(),
         }
@@ -226,69 +222,63 @@ impl LogicRuntime {
         self.states.insert(id, state);
     }
     pub fn read_state<R: std::io::Read>(
-        &mut self,
-        building: &mut crate::world::Building,
-        block: &Block,
+        world: &mut World,
+        id: EntityId,
         input: &mut crate::io::data::Reads<R>,
         revision: i8,
-        tech_node: &dyn Fn(crate::ctype::ContentKey) -> std::io::Result<Option<crate::content::TechNodeRef>>,
+        rules: &Rules,
+        registry: &ContentRegistry,
+        content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
+        tech_node: &dyn Fn(&World, crate::ctype::ContentKey) -> std::io::Result<Option<crate::content::TechNodeRef>>,
     ) -> std::io::Result<bool> {
+        let building = world.buildings[&id].clone();
+        let block = world.blocks.resolve(&building.block);
+        let privileged = block.privileged;
         if block.subclass.as_deref() == Some("SwitchBlock") {
-            super::SwitchBlock::read_saved(building, input, revision as u8)?;
+            super::SwitchBlock::read_saved(world.buildings.get_mut(&id).unwrap(), input, revision as u8)?;
             return Ok(true);
         }
-        if !self.definitions.contains_key(&block.reference().object_id()) {
+        let Some(definition) = world.processors.definitions.get(&building.block.object_id()).cloned() else {
             return Ok(false);
+        };
+        if !world.processors.states.contains_key(&id) {
+            world.processors.created(&building.object_ref(), &building.block, privileged);
         }
-        if !self.states.contains_key(&building.id) {
-            self.created(&building.object_ref(), &building.block, block.privileged);
-        }
-        self.states.get_mut(&building.id).unwrap().read_saved(
-            &self.definitions[&block.reference().object_id()].borrow(),
-            block,
+        let mut state = world.processors.states.remove(&id).unwrap();
+        let result = state.read_saved(
+            &definition.borrow(),
+            &building,
+            world,
+            rules,
             input,
             revision as u8,
-            tech_node,
-        )?;
-        Ok(true)
+            registry,
+            content,
+            &|key| tech_node(world, key),
+        );
+        world.processors.states.insert(id, state);
+        result.map(|()| true)
     }
     pub fn after_read_all(
         &mut self,
         world: &World,
         rules: &RulesRef,
-        content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
+        _content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
         unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> std::io::Result<()> {
         self.rules = rules.clone();
-        let reference = |kind, id| content(kind, id).and_then(|id| match kind {
-            ContentType::Item => Some(self.registry.item_reference(id)),
-            ContentType::Liquid => Some(self.registry.liquid_reference(id)),
-            ContentType::Status => Some(self.registry.status_reference(id)),
-            ContentType::Block => Some(world.block_ref(id)),
-            ContentType::Weather => Some(self.registry.weather_reference(id)),
-            ContentType::Unit => Some(self.registry.unit_reference(id)),
-            _ => None,
-        });
         for (&id, state) in &mut self.states {
             let base = &world.buildings[&id];
-            match state {
-                LogicState::Memory(memory) => memory.finish_read(
-                    content,
-                    &reference,
-                    &|pos| world.build_at(pos).map(crate::world::Building::object_ref),
+            state
+                .finish_read(
+                    &self.definitions[&base.block.object_id()].borrow(),
+                    base,
+                    world,
+                    &rules.borrow(),
+                    &self.globals,
                     unit_exists,
-                ),
-                LogicState::Processor(processor) => {
-                    let definition_guard = self.definitions[&base.block.object_id()].borrow();
-                    let LogicDefinition::Processor(def) = &*definition_guard else {
-                        unreachable!()
-                    };
-                    processor
-                        .finish_read(def, base, world, &rules.borrow(), &self.globals, content, &reference, unit_exists)
-                        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-                }
-                _ => {}
-            }
+                )
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         }
         Ok(())
     }
@@ -478,15 +468,6 @@ impl LogicRuntime {
     }
     pub fn begin_update(&mut self, world: &World, _units: &UnitWorld, state: &GameState) {
         self.rules = state.rules.clone();
-        self.unit_cache.clear();
-        for team in 0..256 {
-            if let Some(data) = state.teams.get(team as u8) {
-                for (kind, sequence) in &data.units_by_type {
-                    self.unit_cache
-                        .insert((team as u8, *kind), sequence.clone());
-                }
-            }
-        }
         for base in world.buildings.values() {
             if self.definitions.contains_key(&base.block.object_id()) && !self.states.contains_key(&base.id) {
                 self.created(&base.object_ref(), &base.block, world.resolve_block(&base.block).privileged);
@@ -604,7 +585,10 @@ impl LogicRuntime {
             if !(disable_world_processors && processor.executor.privileged)
                 && enabled && processor.executor.initialized()
             {
-                processor.accumulator = processor.accumulator.min((max_instruction_scale * processor.ipt) as f32);
+                let limit = max_instruction_scale.wrapping_mul(processor.ipt) as f32;
+                if processor.accumulator > limit {
+                    processor.accumulator = limit;
+                }
                 while processor.accumulator >= 1.0 {
                     processor.executor.run_once(&mut host, delta)?;
                     if let Some(rate) = processor.executor.rate_change.take() { processor.ipt = rate; }
@@ -1468,7 +1452,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         );
     }
     fn instruction_rate(&self, amount: i32, _access: LogicAccess) -> Option<i32> {
-        Some(amount.clamp(1, self.current.as_ref()?.max_instruction_rate))
+        Some(crate::arc::math::Mathf::clamp_int(amount, 1, self.current.as_ref()?.max_instruction_rate))
     }
     fn unit_bind(
         &mut self,
@@ -1481,7 +1465,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             self.world,
             self.units,
             self.runtime,
-            &self.frame.state.rules.borrow(),
+            self.frame.state,
             kind,
             binds,
             output,
@@ -1978,8 +1962,27 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         property: &LogicObject,
         output: &mut LVar,
         access: LogicAccess,
-    ) {
+    ) -> Result<(), LogicExecutionError> {
         match target {
+            LogicObject::Building(reference) if matches!(property, LogicObject::Access(
+                LAccess::Controlled | LAccess::CameraX | LAccess::CameraY
+                    | LAccess::CameraWidth | LAccess::CameraHeight
+            )) => {
+                let unit = crate::core::runtime_context::RuntimePlayerUnitResolver::new()
+                    .control_block_unit_ref(
+                        self.world, self.units, reference, &self.frame.state.rules.borrow(), None, None,
+                    )?;
+                match unit {
+                    Some(unit) if matches!(property, LogicObject::Access(LAccess::Controlled)) => {
+                        let controlled = self.units.resolve_ref(self.world, &unit, None).is_player();
+                        output.setnum(if controlled { GlobalVars::CTRL_PLAYER as f64 } else { 0.0 });
+                    }
+                    Some(unit) => crate::logic::unit_sense::sense(
+                        self.units, &unit, property, output, self.world, self.frame,
+                    ),
+                    None => output.setnum(0.0),
+                }
+            }
             LogicObject::Building(reference) => self.sense_building(reference, property, output, access),
             LogicObject::Block(reference) => {
                 let block = self.world.resolve_block(reference);
@@ -1995,15 +1998,15 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                         }).unwrap_or(0)
                     };
                     output.setnum(amount as f64);
-                    return;
+                    return Ok(());
                 }
                 let LogicObject::Access(sensor) = property else {
                     output.setnum(f64::NAN);
-                    return;
+                    return Ok(());
                 };
                 if *sensor == LAccess::Name {
                     output.setobj(Some(LogicObject::string(&block.name)));
-                    return;
+                    return Ok(());
                 }
                 output.setnum(match sensor {
                     LAccess::Color => block.map_color.to_double_bits(),
@@ -2031,8 +2034,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 property,
                 output,
                 self.world,
-                &self.frame.state.rules.borrow(),
-                self.globals,
+                self.frame,
             ),
             LogicObject::Team(id) => {
                 sense_content(&Team::all()[*id as usize], property, output, self.globals)
@@ -2054,6 +2056,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             }
             _ => output.setobj(None),
         }
+        Ok(())
     }
 }
 impl WorldLogicHost<'_, '_, '_> {
@@ -2098,7 +2101,9 @@ impl WorldLogicHost<'_, '_, '_> {
             None => self.world.defense.turrets.states.get(&base.id),
         };
         use crate::world::blocks::defense::{runtime::DefenseRuntime, turrets::runtime::TurretRuntime};
-        use crate::world::blocks::payloads::{PayloadContent, runtime::{PayloadDefinition, PayloadState}};
+        use crate::world::blocks::payloads::{
+            PayloadContent, PayloadExtraState, runtime::{PayloadDefinition, PayloadState},
+        };
         let payload_definition = self.world.payloads.definitions.get(&base.block.object_id()).map(|definition| definition.borrow());
         let unit_payload = match (
             payload_definition.as_deref(),
@@ -2113,7 +2118,20 @@ impl WorldLogicHost<'_, '_, '_> {
             Some((_, state)) => state.get_payloads(),
             None => turret_state.and_then(TurretRuntime::get_payloads_state),
         };
-        if let Some(state @ (PayloadState::Conveyor(_) | PayloadState::Router(_))) = payload_state {
+        if let Some(state) = payload_state {
+            if let PayloadState::Extra(extra @ PayloadExtraState::Deconstructor(_)) = state {
+                let content = match property {
+                    LogicObject::Block(block) => Some(PayloadContent::Block(block.clone())),
+                    LogicObject::UnitType(unit) => Some(PayloadContent::Unit(unit.clone())),
+                    _ => None,
+                };
+                if let Some(value) = content.as_ref().and_then(|content| {
+                    extra.sense_content(content, self.world, self.units)
+                }) {
+                    output.setnum(value);
+                    return;
+                }
+            }
             let matches = state.payload().is_some_and(|payload| match property {
                 LogicObject::Block(block) => payload.building_ref().is_some_and(|build| {
                     self.world.resolve_building_ref(self.units, &build, None).block == *block
@@ -2135,9 +2153,13 @@ impl WorldLogicHost<'_, '_, '_> {
             return;
         }
         if let LogicObject::UnitType(reference) = property {
-            output.setnum(payload_sequence.map_or(f64::NAN, |payloads| {
-                payloads.get(&PayloadContent::Unit(reference.clone())) as f64
-            }));
+            output.setnum(match logistics_state {
+                Some(LogisticsState::Core(_)) => self.frame.state.teams.get(base.team)
+                    .map_or(0.0, |team| team.count_type(reference.id()) as f64),
+                _ => payload_sequence.map_or(f64::NAN, |payloads| {
+                    payloads.get(&PayloadContent::Unit(reference.clone())) as f64
+                }),
+            });
             return;
         }
         if let LogicObject::Item(item) = property {
@@ -2156,6 +2178,21 @@ impl WorldLogicHost<'_, '_, '_> {
             output.setobj(None);
             return;
         };
+        let construction = match payload {
+            Some(payload) => payload.construction.as_deref(),
+            None => self.world.construction.states.get(&base.id),
+        };
+        if let Some(state) = construction {
+            match access {
+                LAccess::Progress => output.setnum(state.sensed_progress()),
+                LAccess::Breaking => output.setnum(state.sensed_breaking()),
+                LAccess::Building => output.setobj(Some(LogicObject::Block(state.current.clone()))),
+                _ => {}
+            }
+            if matches!(access, LAccess::Progress | LAccess::Breaking | LAccess::Building) {
+                return;
+            }
+        }
         if *access == LAccess::Heat && self.world.production.blocks.get(&base.block.object_id())
             .is_some_and(|definition| matches!(&*definition.borrow(),
                 crate::world::blocks::production::ProductionBlock::HeatCrafter(_)
@@ -2230,6 +2267,21 @@ impl WorldLogicHost<'_, '_, '_> {
         }
         if let Some(state) = payload_state {
             match access {
+                LAccess::Progress => {
+                    let progress = match (state, payload_definition.as_deref()) {
+                        (PayloadState::Producer(state), Some(
+                            PayloadDefinition::Constructor(_) | PayloadDefinition::SingleBlockProducer(_),
+                        )) => Some(state.progress),
+                        (PayloadState::Extra(state), Some(PayloadDefinition::Extra(definition))) => {
+                            state.progress(definition)
+                        }
+                        _ => None,
+                    };
+                    if let Some(progress) = progress {
+                        output.setnum(progress as f64);
+                        return;
+                    }
+                }
                 LAccess::PayloadCount => {
                     output.setnum(
                         payload_sequence.map_or(0.0, |payloads| payloads.total() as f64)
@@ -2261,8 +2313,7 @@ impl WorldLogicHost<'_, '_, '_> {
         if let Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state)) = defense_state {
             if matches!(access, LAccess::BuildX | LAccess::BuildY | LAccess::Building | LAccess::Breaking) {
                 crate::logic::unit_sense::sense(
-                    self.units, &state.unit, property, output, self.world,
-                    &self.frame.state.rules.borrow(), self.globals,
+                    self.units, &state.unit, property, output, self.world, self.frame,
                 );
                 return;
             }
@@ -2280,14 +2331,6 @@ impl WorldLogicHost<'_, '_, '_> {
                 return;
             }
             match access {
-                LAccess::Controlled => {
-                    output.setnum(if turret.controlled() {
-                        GlobalVars::CTRL_PLAYER as f64
-                    } else {
-                        0.0
-                    });
-                    return;
-                }
                 LAccess::Range => {
                     output.setnum(
                         (turret.range(
@@ -2311,12 +2354,18 @@ impl WorldLogicHost<'_, '_, '_> {
                 return;
             }
             LAccess::FirstItem => {
-                // ConveyorBuild.senseObject reads the item closest to the exit.
-                let first = match logistics_state {
-                    Some(LogisticsState::Conveyor(belt)) if belt.len > 0 => belt.first_item(),
+                use crate::world::blocks::production::runtime::ProductionState;
+                let first = match (production_state, logistics_state) {
+                    (Some(ProductionState::Drill { dominant_item, .. }
+                        | ProductionState::BurstDrill { dominant_item, .. }), _) => dominant_item.clone(),
+                    (_, Some(LogisticsState::Conveyor(belt))) if belt.len > 0 => belt.first_item(),
                     _ => base.items.as_ref().and_then(|items| items.first(&self.world.items)),
                 };
                 output.setobj(first.map(LogicObject::Item));
+                return;
+            }
+            LAccess::MaxUnits if matches!(logistics_state, Some(LogisticsState::Core(_))) => {
+                output.setnum(self.units.unit_payload_cap(self.frame.state, base.team) as f64);
                 return;
             }
             LAccess::Config => {
@@ -2326,6 +2375,21 @@ impl WorldLogicHost<'_, '_, '_> {
                         PayloadContent::Unit(reference) => LogicObject::UnitType(reference.clone()),
                         PayloadContent::Other(key) => LogicObject::Content { kind: key.content_type as u8, id: key.id },
                     }),
+                    Some(PayloadState::Extra(PayloadExtraState::Source(source))) => {
+                        source.config().as_ref().map(|content| match content {
+                            PayloadContent::Block(block) => LogicObject::Block(block.clone()),
+                            PayloadContent::Unit(reference) => LogicObject::UnitType(reference.clone()),
+                            PayloadContent::Other(key) => LogicObject::Content {
+                                kind: key.content_type as u8,
+                                id: key.id,
+                            },
+                        })
+                    }
+                    Some(PayloadState::Producer(state))
+                        if matches!(payload_definition.as_deref(), Some(PayloadDefinition::Constructor(_))) =>
+                    {
+                        state.recipe.clone().map(LogicObject::Block)
+                    }
                     // Block.configSenseable exposes content selections, including a cleared null.
                     _ if self.world.cargo.definitions.contains_key(&base.block.object_id()) => {
                         use crate::world::blocks::units::CargoState;
@@ -2412,6 +2476,12 @@ impl WorldLogicHost<'_, '_, '_> {
                 Some(LogisticsState::Conveyor(belt)) => belt.progress(),
                 Some(LogisticsState::Duct(duct)) => duct.progress as f64,
                 Some(LogisticsState::MassDriver(driver)) => driver.progress() as f64,
+                Some(LogisticsState::LaunchPad(state)) => {
+                    let definition = self.world.logistics.definitions[&base.block.object_id()].borrow();
+                    let crate::world::blocks::distribution::runtime::LogisticsBlock::LaunchPad(config) = &*definition
+                    else { unreachable!() };
+                    state.progress(config) as f64
+                }
                 _ => f64::NAN,
             },
             LAccess::LiquidCapacity => {
@@ -2440,11 +2510,6 @@ impl WorldLogicHost<'_, '_, '_> {
             LAccess::PayloadCount => {
                 payload_sequence.map_or(0.0, |payloads| payloads.total() as f64)
             }
-            LAccess::Controlled
-            | LAccess::CameraX
-            | LAccess::CameraY
-            | LAccess::CameraWidth
-            | LAccess::CameraHeight => 0.0,
             LAccess::MemoryCapacity => self.runtime.memory_capacity(&base.block),
             LAccess::BufferSize => match logic_state {
                 Some(LogicState::Message(message)) => message.message.len() as f64,
@@ -2500,6 +2565,10 @@ fn sense_content(
     output: &mut LVar,
     globals: &GlobalVars,
 ) {
+    if let Some(key) = property.content_key() {
+        output.setnum(content.sense_content(key.content_type as u8, key.id));
+        return;
+    }
     let LogicObject::Access(access) = property else {
         output.setobj(None);
         return;

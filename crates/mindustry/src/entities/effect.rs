@@ -445,6 +445,8 @@ pub struct EffectSystem {
     next_effect: i32,
     /// Alias of the application's actual Mathf/global RNG, never a second stream.
     random: crate::arc::math::Rand,
+    /// Pending patch constructors share the World and native audio declaration graph.
+    declared_sounds: crate::modding::declared_sounds::DeclaredSounds,
     creation: BTreeMap<i32, EffectCreation>,
 }
 
@@ -487,7 +489,11 @@ impl EffectSystem {
                 .find(|state| state.identity.ptr_eq(handle)))
             .unwrap()
     }
-    pub fn new(draw_entities: crate::entities::draw_group::DrawGroup, random: crate::arc::math::Rand) -> Self {
+    pub fn new(
+        draw_entities: crate::entities::draw_group::DrawGroup,
+        random: crate::arc::math::Rand,
+        declared_sounds: crate::modding::declared_sounds::DeclaredSounds,
+    ) -> Self {
         Self {
             logic_fx: crate::logic::logic_fx::LogicFxRef::default(),
             definitions: BTreeMap::new(),
@@ -500,6 +506,7 @@ impl EffectSystem {
             overflow: Vec::new(),
             next_effect: 0,
             random,
+            declared_sounds,
             creation: BTreeMap::new(),
         }
     }
@@ -606,6 +613,18 @@ impl EffectSystem {
     }
     pub fn find(&self, name: &str) -> Option<&Effect> {
         self.names.get(name).map(|id| &self.definitions[id])
+    }
+    /// Resolve a typed inline Effect constructor on its first live use.
+    pub fn find_or_register(&mut self, name: &str, headless: bool) -> Option<&Effect> {
+        if self.names.contains_key(name) {
+            return self.find(name);
+        }
+        let sounds = self.declared_sounds.clone();
+        crate::modding::patch_fields::register_inline_effect(self, name, &sounds, headless).ok()?;
+        self.find(name)
+    }
+    pub(crate) fn register_alias(&mut self, name: &str, id: i32) {
+        self.names.insert(name.to_owned(), id);
     }
     pub fn create(
         &mut self,

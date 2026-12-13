@@ -48,6 +48,36 @@ pub enum NativeTextDispatch {
 }
 
 impl super::Application {
+    pub(super) fn clear_native_pointer_focus(&mut self) {
+        let metrics = self.native.as_ref().unwrap().renderer.font_metrics();
+        let chat_active = self.native_chat_input_ready();
+        let player_list_active = self.ui.player_list_input_available();
+        let chat_target = chat_active
+            && self.ui.chat.captures_pointer(&UiInput::PointerDown, self.input.pointer);
+        let player_list_target = player_list_active && self.ui.players.text_field_contains(self.input.pointer);
+        if chat_target {
+            self.ui.players.clear_focus(metrics);
+        } else if player_list_target {
+            self.ui.chat.clear_focus(metrics);
+        } else {
+            if chat_active {
+                self.ui.chat.clear_focus_if_outside(self.input.pointer, metrics);
+            } else {
+                self.ui.chat.clear_focus(metrics);
+            }
+            if player_list_active {
+                self.ui.players.clear_focus_if_outside(self.input.pointer, metrics);
+            } else {
+                self.ui.players.clear_focus(metrics);
+            }
+        }
+    }
+    pub(super) fn clear_native_overlay_focus(&mut self) {
+        let metrics = self.native.as_ref().unwrap().renderer.font_metrics();
+        self.ui.chat.clear_focus(metrics);
+        self.ui.players.clear_focus(metrics);
+    }
+
     pub(super) fn sync_native_text_focus(&mut self) {
         let focused = self.native_text_field_id();
         if focused != self.native_text_focused_field {
@@ -56,12 +86,13 @@ impl super::Application {
                 self.ui.controls.cancel_native_repeat(old);
                 self.ui.players.cancel_native_repeat(old);
                 self.ui.database.cancel_native_repeat(old);
+                self.ui.hud.editor_blocks.cancel_native_repeat(old);
                 self.ui.mod_browser.cancel_native_repeat(old);
                 self.ui.wave_info.cancel_native_repeat(old);
                 self.ui.logic_dialog.cancel_native_repeat(old);
                 self.ui.message_config.cancel_native_repeat(old);
                 self.ui.settings.cancel_native_repeat(old);
-                self.ui.editor.cancel_character_repeat(old);
+                self.ui.editor.cancel_native_repeat(old);
                 self.ui.editor.locales.cancel_native_repeat(old);
                 self.ui.editor.sector_generate.cancel_native_repeat(old);
                 self.ui.editor_maps.cancel_native_repeat(old);
@@ -131,22 +162,29 @@ impl super::Application {
         if ui.editor.shown && ui.editor.locales.active() { return ui.editor.locales.focused_text_field_id(); }
         if ui.editor.shown && ui.editor.info_rules.shown { return ui.editor.info_rules.focused_text_field_id(); }
         if ui.editor.shown && ui.custom.play.custom_rules.shown { return ui.custom.play.custom_rules.focused_text_field_id(); }
-        if ui.players.shown && !ui.traces.shown && !ui.admins.shown && !ui.bans.shown {
+        if self.native_chat_input_ready()
+            && let Some(field) = ui.chat.focused_text_field_id()
+        { return Some(field); }
+        if ui.player_list_input_available() {
             return ui.players.focused_text_field_id();
         }
-        if ui.editor_scene_active() { return ui.editor.character_field_id(); }
+        if ui.editor_scene_active() || (ui.editor.shown && ui.editor.color_picker.shown) {
+            return ui.editor.focused_text_field_id();
+        }
         if ui.editor.shown || (ui.minimapfrag.shown() && !ui.chat.shown)
         { return None; }
         if ui.game_rules.shown { return ui.game_rules.focused_text_field_id(); }
         if ui.custom.play.custom_rules.has_content_child() { return ui.custom.play.custom_rules.focused_text_field_id(); }
         if ui.mods.shown { return ui.mods.focused_text_field_id(); }
-        if self.native_chat_input_ready() { return ui.chat.focused_text_field_id(); }
         if ui.traces.shown || ui.admins.shown || ui.bans.shown {
             return None;
         }
         if ui.host.shown { return ui.host.focused_text_field_id(); }
         if ui.join.shown { return ui.join.focused_text_field_id(); }
         if ui.paused_dialog.shown || ui.about.shown { return None; }
+        if self.logic.state.is_editor() && ui.hud.shown() && !ui.has_dialog() {
+            return ui.hud.editor_blocks.focused_text_field_id();
+        }
         if ui.custom.play.custom_rules.shown { return ui.custom.play.custom_rules.focused_text_field_id(); }
         if !ui.custom.play.shown { return ui.custom.list.focused_text_field_id(); }
         None
@@ -170,7 +208,8 @@ impl super::Application {
             && !ui.planet_dialog.loadouts.shown && !ui.planet_dialog.campaign_rules.shown
             && !ui.schematics.shown && !ui.wave_info.shown && !ui.editor_maps.shown()
             && !ui.editor.shown && !ui.game_rules.shown && !ui.custom.play.custom_rules.shown
-            && !ui.mods.shown && !ui.traces.shown && !ui.players.shown
+            && !ui.mods.shown && !ui.traces.shown
+            && (!ui.players.shown || ui.player_list_binding_available())
     }
 
     pub(super) fn text_modifiers(&self) -> TextModifiers {

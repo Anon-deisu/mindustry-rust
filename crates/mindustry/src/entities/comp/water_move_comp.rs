@@ -86,31 +86,14 @@ impl WaterMoveComp {
     }
 
     pub fn floor_speed_multiplier(&self, unit: &Unit, world: &World) -> f32 {
-        let air = world.block_ref(Blocks::AIR);
-        let floor_ref = if unit.is_flying() {
-            air
-        } else {
-            world
-                .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == air)
-                .map_or_else(|| air.clone(), |tile| tile.floor.clone())
-        };
-        (if world.floor(&floor_ref).unwrap().shallow {
-            1.0
-        } else {
-            1.3
-        }) * unit.speed_multiplier
+        unit.water_floor_speed_multiplier(world)
     }
 
     pub fn on_solid(&self, unit: &Unit, world: &World) -> bool {
-        world.tile(unit.tile_x(), unit.tile_y()).is_none_or(|tile| {
-            world.solid(tile.x as i32, tile.y as i32) || !world.floor(&tile.floor).unwrap().is_liquid
-        })
+        unit.on_water_solid(world)
     }
 
     pub fn on_liquid(&self, unit: &Unit, world: &World) -> bool {
-        world
-            .tile_world(unit.x, unit.y)
-            .is_some_and(|tile| world.floor(&tile.floor).unwrap().is_liquid)
+        unit.on_liquid(world)
     }
 }

@@ -159,6 +159,7 @@ struct Application {
     ui_actions: ui_actions::NativeUiState,
     mod_catalog: mod_catalog::NativeModCatalog,
     network_state: native_network::NativeNetworkState,
+    preview_locks: native_network::MapPreviewLocks,
     native_campaign: native_campaign::NativeCampaignState,
     net: mindustry::net::Net,
     net_client: mindustry::core::net_client::NetClient,
@@ -423,10 +424,14 @@ impl Application {
             Some(&ui.bundle), &serpulo_items,
         );
         let mut audio = if config.audio {
-            Some(NativeAudio::new_with_tree(
+            let mut audio = NativeAudio::new_with_tree(
                 &config.assets, std::rc::Rc::clone(&file_tree), !mods.ordered_mods().is_empty(),
                 &logic.declared_sounds,
-            )?)
+            )?;
+            if !loading.startup.mobile {
+                audio.set_sfx_volume(ui.settings.settings.get_int("sfxvol"));
+            }
+            Some(audio)
         } else {
             None
         };
@@ -450,6 +455,10 @@ impl Application {
             ui.settings.settings.get_int("color-0") as u32,
         );
         let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
+        let preview_locks = native_network::MapPreviewLocks::default();
+        if !loading.startup.mobile {
+            preview_locks.register(&simulation_events);
+        }
         let input_controller = NativeInputController::new(loading.startup.mobile, ui_scale, &simulation_events);
         ui.hud.cutscene = input_controller.handler().cutscene.clone();
         let native_minimap = native_minimap::NativeMinimapState::default();
@@ -578,6 +587,12 @@ impl Application {
             &mut waves, &mut loader.registry, Some(&mut ui.bundle),
             &mut logic.combat, &mut logic.effects, &logic.declared_sounds, false,
         )?));
+        drop(campaign);
+        logic.world.unit_stances.load_after_mods(
+            &mut loader.registry,
+            &logic.world.items,
+        )?;
+        logic.world.processors.register_blocks(&logic.world.blocks, &loader.registry);
         loading.stage_settings("research", &mut ui.settings.settings).await?;
         {
             let mut context = mindustry::content::runtime_context::RuntimeTechContext {
@@ -589,6 +604,72 @@ impl Application {
             mod_messages.extend(mod_load_messages(mods.finish_research(
                 &mut tech_tree, &mut context, &loader.registry,
             )));
+        }
+        {
+            let size = loading.display.inner_size();
+            let cursor = camera.world_point(input.pointer, size.width, size.height);
+            let script_mouse_world = (cursor[0], cursor[1]);
+            let effect_viewport = camera.view(size.width, size.height);
+            let script_tree = std::cell::RefCell::new(&mut tech_tree);
+            let declared_sounds = logic.declared_sounds.clone();
+            let mut sound_host = crate::native_audio_host::NativeSoundHost::new(
+                &mut audio, &mut sound, &declared_sounds, &disabled_music,
+            );
+            startup_renderer.with_marker_resources(|resources| {
+                let mut services = mindustry::core::runtime_context::RuntimeServices {
+                    script_events: script_events.clone(),
+                    script_tech_tree: &script_tree,
+                    script_mouse_world,
+                    sound: Some(&mut sound_host),
+                    marker_textures: resources.marker_textures,
+                    marker_graphics: Some(resources.marker_graphics),
+                    logic_text: mindustry::logic::message_runtime::LogicText {
+                        bundle: &ui.bundle, icons: resources.icons,
+                        system_language: ui.system_locale.split('_').next().unwrap(),
+                        mobile: ui.menu.platform.mobile,
+                    },
+                    announcements: Some(ui.announcements.clone()),
+                    placement: Some(ui.placement.categories_handle()),
+                    announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
+                        bundle: &ui.bundle, layout: resources.layout, icons: resources.icons,
+                    }),
+                    events: simulation_events.clone(),
+                    net: &mut net,
+                    net_server: &mut net_server,
+                    net_client: Some(&mut net_client),
+                    planets: &mut planets.all,
+                    presets: &sector_presets.all,
+                    universe: &mut universe,
+                    schematics: Some(&mut schematics),
+                    schematic_errors: Some(&mut ui.error_message),
+                    registry: &loader.registry,
+                    settings: &mut ui.settings.settings,
+                    service: None,
+                    achievement: mindustry::service::AchievementContext {
+                        console_shown: ui.console.shown(), username: &os_username,
+                    },
+                    regions: Some(resources.regions),
+                    blocks: Some(&mut blocks),
+                    fog_renderer: Some(&mut fog_renderer),
+                    minimap: Some(resources.minimap),
+                    player_units: &mut player_units,
+                    local_player_id: Some(local_player_id),
+                    command_selection: Some(input_controller.handler().command_units.clone()),
+                    cutscene: Some(input_controller.handler().cutscene.clone()),
+                    headless: false,
+                    effect_viewport: Some(effect_viewport),
+                };
+                mindustry::modding::console_event_host::fire_simulation_event(
+                    &mut logic,
+                    &mut services,
+                    &mut mindustry::game::event_type::ModContentLoadEvent::new(),
+                )
+            })?;
+            if let Some(scripts) = &mut scripts {
+                for log in scripts.take_logs()? {
+                    eprintln!("[{}] {}: {}", log.level, log.source, log.message);
+                }
+            }
         }
         loading.stage_settings("maps", &mut ui.settings.settings).await?;
         let mut maps = Vec::new();
@@ -669,6 +750,7 @@ impl Application {
             ui_actions: ui_actions::NativeUiState::default(),
             mod_catalog: mod_catalog::NativeModCatalog::default(),
             network_state,
+            preview_locks,
             native_campaign: native_campaign::NativeCampaignState::default(),
             net,
             net_client,
@@ -724,6 +806,68 @@ impl Application {
 
         Ok(application)
     }
+    fn fire_loading_event<E: 'static>(
+        &mut self,
+        renderer: &mut Renderer,
+        size: crate::client_surface::SurfaceSize,
+        event: &mut E,
+    ) -> std::io::Result<()> {
+        let cursor = self.camera.world_point(self.input.pointer, size.width, size.height);
+        let effect_viewport = self.camera.view(size.width, size.height);
+        let script_tree = std::cell::RefCell::new(&mut self.tech_tree);
+        let declared_sounds = self.logic.declared_sounds.clone();
+        let mut sound = crate::native_audio_host::NativeSoundHost::new(
+            &mut self.audio, &mut self.sound, &declared_sounds, &self.disabled_music,
+        );
+        renderer.with_marker_resources(|resources| {
+            let mut services = mindustry::core::runtime_context::RuntimeServices {
+                script_events: self.script_events.clone(),
+                script_tech_tree: &script_tree,
+                script_mouse_world: (cursor[0], cursor[1]),
+                sound: Some(&mut sound),
+                marker_textures: resources.marker_textures,
+                marker_graphics: Some(resources.marker_graphics),
+                logic_text: mindustry::logic::message_runtime::LogicText {
+                    bundle: &self.ui.bundle, icons: resources.icons,
+                    system_language: self.ui.system_locale.split('_').next().unwrap(),
+                    mobile: self.ui.menu.platform.mobile,
+                },
+                announcements: Some(self.ui.announcements.clone()),
+                placement: Some(self.ui.placement.categories_handle()),
+                announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
+                    bundle: &self.ui.bundle, layout: resources.layout, icons: resources.icons,
+                }),
+                events: self.simulation_events.clone(),
+                net: &mut self.net,
+                net_server: &mut self.net_server,
+                net_client: Some(&mut self.net_client),
+                planets: &mut self.planets.all,
+                presets: &self.sector_presets.all,
+                universe: &mut self.universe,
+                schematics: Some(&mut self.schematics),
+                schematic_errors: Some(&mut self.ui.error_message),
+                registry: &self.content,
+                settings: &mut self.ui.settings.settings,
+                service: self.service.as_mut(),
+                achievement: mindustry::service::AchievementContext {
+                    console_shown: self.ui.console.shown(), username: &self.os_username,
+                },
+                regions: Some(resources.regions),
+                blocks: Some(&mut self.blocks),
+                fog_renderer: Some(&mut self.fog_renderer),
+                minimap: Some(resources.minimap),
+                player_units: &mut self.player_units,
+                local_player_id: Some(self.local_player_id),
+                command_selection: Some(self.input_controller.handler().command_units.clone()),
+                cutscene: Some(self.input_controller.handler().cutscene.clone()),
+                headless: false,
+                effect_viewport: Some(effect_viewport),
+            };
+            mindustry::modding::console_event_host::fire_simulation_event(
+                &mut self.logic, &mut services, event,
+            )
+        })
+    }
     async fn create_window(&mut self, loading: &mut startup_launcher::StartupLoader) -> Result<(), Box<dyn Error>> {
         let display = loading.display.clone();
         let window = &display;
@@ -745,76 +889,7 @@ impl Application {
             self.ui.settings.settings.get_bool_or("linear", true),
         )? {
             let mut event = mindustry::game::event_type::AtlasPackEvent::new(packer.clone());
-            let size = window.inner_size();
-            let cursor = self.camera.world_point(self.input.pointer, size.width, size.height);
-            let effect_viewport = self.camera.view(size.width, size.height);
-            let script_tree = std::cell::RefCell::new(&mut self.tech_tree);
-            let declared_sounds = self.logic.declared_sounds.clone();
-            let mut sound = crate::native_audio_host::NativeSoundHost::new(
-                &mut self.audio, &mut self.sound, &declared_sounds, &self.disabled_music,
-            );
-            renderer.with_marker_resources(|resources| {
-                let mut services = mindustry::core::runtime_context::RuntimeServices {
-                    script_events: self.script_events.clone(),
-                    script_tech_tree: &script_tree,
-                    script_mouse_world: (cursor[0], cursor[1]),
-                    sound: Some(&mut sound),
-                    marker_textures: resources.marker_textures,
-                    marker_graphics: Some(resources.marker_graphics),
-                    logic_text: mindustry::logic::message_runtime::LogicText {
-                        bundle: &self.ui.bundle, icons: resources.icons,
-                        system_language: self.ui.system_locale.split('_').next().unwrap(),
-                        mobile: self.ui.menu.platform.mobile,
-                    },
-                    announcements: Some(self.ui.announcements.clone()),
-                    placement: Some(self.ui.placement.categories_handle()),
-                    announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
-                        bundle: &self.ui.bundle, layout: resources.layout, icons: resources.icons,
-                    }),
-                    events: self.simulation_events.clone(),
-                    net: &mut self.net,
-                    net_server: &mut self.net_server,
-                    net_client: Some(&mut self.net_client),
-                    planets: &mut self.planets.all,
-                    presets: &self.sector_presets.all,
-                    universe: &mut self.universe,
-                    schematics: Some(&mut self.schematics),
-                    schematic_errors: Some(&mut self.ui.error_message),
-                    registry: &self.content,
-                    settings: &mut self.ui.settings.settings,
-                    service: self.service.as_mut(),
-                    achievement: mindustry::service::AchievementContext {
-                        console_shown: self.ui.console.shown(), username: &self.os_username,
-                    },
-                    regions: Some(resources.regions),
-                    blocks: Some(&mut self.blocks),
-                    fog_renderer: Some(&mut self.fog_renderer),
-                    minimap: Some(resources.minimap),
-                    player_units: &mut self.player_units,
-                    local_player_id: Some(self.local_player_id),
-                    command_selection: Some(self.input_controller.handler().command_units.clone()),
-                    cutscene: Some(self.input_controller.handler().cutscene.clone()),
-                    headless: false,
-                    effect_viewport: Some(effect_viewport),
-                };
-                let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                    event_owners: mindustry::core::simulation_events::EventOwners::default(),
-                    weather: &mut self.logic.weather,
-                    state: &mut self.logic.state,
-                    paths: &mut self.logic.pathfinder,
-                    fog: &mut self.logic.fog,
-                    players: &mut self.logic.players,
-                    effects: &mut self.logic.effects,
-                    spawner: &mut self.logic.spawner,
-                    unit_physics: &mut self.logic.physics,
-                    services: &mut services,
-                    detached_turrets: Vec::new(),
-                };
-                frame.fire_combat_event(
-                    &mut self.logic.world, &mut self.logic.units, &mut self.logic.combat,
-                    &mut event, None, None, None,
-                )
-            })?;
+            self.fire_loading_event(&mut renderer, window.inner_size(), &mut event)?;
             packer.borrow_mut().dispose();
             renderer.finish_mod_atlas_pixels();
         }
@@ -865,6 +940,14 @@ impl Application {
                 eprintln!("Error reading logic ID mapping: {error}");
             }
         }
+        if initial_content_load {
+            self.logic.world.unit_stances.init_all();
+            self.fire_loading_event(
+                &mut renderer,
+                window.inner_size(),
+                &mut mindustry::game::event_type::ContentInitEvent::new(),
+            )?;
+        }
         loading.stage_settings("saves", &mut self.ui.settings.settings).await?;
         let save_report = self.saves.load_slots(
             &self.content,
@@ -876,6 +959,7 @@ impl Application {
             &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal },
         )?;
         loading.save_slots = Some(self.saves.get_save_slots().len());
+        self.native_campaign.had_serpulo_remaps |= save_report.had_serpulo_remaps;
         for (path, error) in save_report.failures {
             eprintln!("[Saves] {}: {error}", path.display());
         }
@@ -909,7 +993,7 @@ impl Application {
         self.logic.world.blocks.for_each_active_mut(|block| {
             block.load_unlock_settings(&self.ui.settings.settings);
             block.load_icon(&renderer);
-            if block.is_floor() && block.minfo.source_file.is_some() {
+            if block.is_floor() {
                 environment.load_floor(block, &renderer);
             } else if block.minfo.source_file.is_some() {
                 environment.load_tiled_wall(block, &renderer);
@@ -971,14 +1055,16 @@ impl Application {
                     value, &mut **effects.borrow_mut(), sounds, warnings, false,
                 )
             };
+            let planet_name = self.planets.all[self.logic.state.rules.borrow().planet as usize].name.clone();
             let mut patch_context = mindustry::modding::data_patcher::PatchContext {
                 world: &mut self.logic.world, units: Some(&mut self.logic.units),
-                combat: Some(&mut self.logic.combat), registry: &mut self.content,
+                combat: Some(&mut self.logic.combat), planets: &mut self.planets,
+                sector_presets: &mut self.sector_presets, registry: &mut self.content,
                 weather: &weather, effects: &effects, waves: &mut self.waves,
                 headless: false, editor: self.logic.state.rules.borrow().editor,
-                planet: Some(self.planets.all[self.logic.state.rules.borrow().planet as usize].name.as_str()),
-                block_post_init: &mut |block, items| {
-                    block.post_init(items, &self.planets.all, mindustry::content::Planets::SUN);
+                planet: Some(&planet_name),
+                block_post_init: &mut |block, items, planets| {
+                    block.post_init(items, &planets.all, mindustry::content::Planets::SUN);
                 },
                 effect_reader: &effect_reader,
                 sounds: self.logic.declared_sounds.clone(),
@@ -1197,7 +1283,8 @@ impl Application {
         } else if self.ui.config.is_shown() && self.ui.config.has_config_mouse(point) {
             self.ui.config.has_scroll_focus(point)
         } else {
-            self.ui.hud.shown() && self.ui.placement.has_scroll_focus(point)
+            self.ui.hud.shown() && (self.ui.placement.has_scroll_focus(point)
+                || self.ui.hud.editor_blocks.has_scroll_focus(point))
         }
     }
     fn pointer_scroll(&mut self, delta: MouseScrollDelta, event_loop: &ClientControl) {
@@ -1241,6 +1328,9 @@ impl Application {
             &mut self.ui.settings.settings,
         );
         if consumed {
+            if *event == UiInput::PointerDown {
+                self.clear_native_overlay_focus();
+            }
             // Preserve ownership through this frame even if a later event
             // moves the pointer outside the panel before input polling.
             self.performance_overlay_input_captured = true;
@@ -1544,6 +1634,9 @@ impl Application {
         self.ui_input_unhandled(event, event_loop);
     }
     fn ui_input_unhandled(&mut self, event: UiInput, event_loop: &ClientControl) {
+        if event == UiInput::PointerDown {
+            self.clear_native_pointer_focus();
+        }
         if let Err(error) = self.sync_native_modal_pause() { self.fail(event_loop, error); return; }
         if self.input_native_console(&event) {
             if event == UiInput::PointerDown { self.mark_mobile_ui_consumed(); }
@@ -1780,6 +1873,23 @@ impl Application {
                 self.play_scene_click(pointer_up, &actions);
                 self.dispatch_ui_actions(actions, event_loop);
                 return;
+            }
+            if self.logic.state.is_editor() && self.ui.hud.shown() && self.input_controller.as_desktop().is_some() {
+                let renderer = &self.native.as_ref().unwrap().renderer;
+                match self.ui.hud.editor_blocks.input(
+                    &event, self.input.pointer, &self.logic, &mut self.input_controller.handler_mut().block,
+                    &mut self.ui.settings.settings, renderer.font_metrics(), renderer,
+                    &mut actions, &mut self.ui.button_clicked,
+                ) {
+                    Ok(Some(added)) => {
+                        if let Some(audio) = &mut self.audio {
+                            let (volume, pitch) = if added { (0.6, 2.0) } else { (0.35, 0.67) };
+                            audio.play_sound(audio.sound_id("uiFavorite"), volume, pitch, 0.0, false, true);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => { self.ui.show_error_message(error.to_string()); return; }
+                }
             }
             self.refresh_native_command_panel();
             if self.ui.hud.shown() {
@@ -2048,25 +2158,11 @@ impl Application {
         // Maps' ClientLoadEvent listener sorts again with the preview teams.
         self.ui.custom.list.maps.sort_by(mindustry::maps::Map::compare_to);
         self.with_simulation(|logic, services| {
-            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                event_owners: mindustry::core::simulation_events::EventOwners::default(),
-                detached_turrets: Vec::new(),
-                weather: &mut logic.weather,
-                state: &mut logic.state,
-                paths: &mut logic.pathfinder,
-                fog: &mut logic.fog,
-                players: &mut logic.players,
-                effects: &mut logic.effects,
-                spawner: &mut logic.spawner,
-                unit_physics: &mut logic.physics,
-                services,
-            };
-            frame.fire_combat_event(
-                &mut logic.world, &mut logic.units, &mut logic.combat,
-                &mut mindustry::game::event_type::ClientLoadEvent::new(),
-                None, None, None,
+            mindustry::modding::console_event_host::fire_simulation_event(
+                logic, services, &mut mindustry::game::event_type::ClientLoadEvent::new(),
             )
         })?;
+        self.script_events.finish_client_load();
         self.logic.world.app_tasks.post(mindustry::entities::application_tasks::ApplicationTask::FinishLaunch {
             remaining_posts: 4,
             path: self.launch_id_file.clone(),
@@ -2377,7 +2473,6 @@ impl Application {
         rules: mindustry::game::Rules,
         playtesting: bool,
     ) -> Result<(), Box<dyn Error>> {
-        self.visual_effects.reset();
         self.ui.inventory.force_hide();
         self.load_custom_map(map, rules, playtesting)?;
         self.fog_renderer.world_loaded();
@@ -2542,7 +2637,9 @@ impl Application {
         let grid_active = hud_shown && !keyboard_captured && !modal && !command_mode;
         let minimap_has_mouse = self.native_minimap_has_mouse();
         let desktop_hint_has_mouse = self.native_desktop_hint_has_mouse();
-        let (mouse_captured, info) = {
+        let (mouse_captured, info, pick) = {
+            let can_pick_with_dialog = !self.ui.has_dialog()
+                || self.ui.players.shown && self.ui.player_list_binding_available();
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
                 network_client: self.logic.network_client,
@@ -2569,7 +2666,23 @@ impl Application {
                 sun_id: mindustry::content::Planets::SUN,
             };
             self.ui.placement.rebuild(&context);
-            let grid_changed = self.ui.placement.grid_update(
+            let pick = if hud_shown && !overlay_captured
+                && can_pick_with_dialog
+                && !command_mode
+                && self.input.tap(&self.bindings, mindustry::input::Binding::Pick)
+            {
+                self.ui.placement.update_pick(&context, self.local_player_id, cursor)?
+            } else {
+                None
+            };
+            if let Some(pick) = &pick {
+                let handler = self.input_controller.handler_mut();
+                handler.block = Some(pick.block.clone());
+                if let Some(rotation) = pick.rotation {
+                    handler.rotation = rotation;
+                }
+            }
+            let grid_changed = pick.is_some() || self.ui.placement.grid_update(
                 &self.input,
                 &self.bindings,
                 std::time::SystemTime::now()
@@ -2600,8 +2713,11 @@ impl Application {
             } else {
                 None
             };
-            (captured, info)
+            (captured, info, pick)
         };
+        if let Some(pick) = pick {
+            self.logic.world.resolve_block_mut(&pick.block).last_config = pick.config;
+        }
         if let Some(value) = info {
             self.show_placement_info(&value)?;
         }
@@ -3065,7 +3181,12 @@ impl Application {
             self.campaign_objective_description().map(str::to_owned);
         PerfCounter::Ui.end_part();
         self.sync_audio_listener();
-        self.visual_effects.consume(&mut self.logic, &mut self.audio);
+        self.visual_effects.consume(
+            &mut self.logic,
+            &mut self.audio,
+            &self.input_controller.handler().cutscene,
+            mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y),
+        );
         self.update_audio(delta);
         PerfCounter::Ui.begin_part();
         self.update_native_wave_binding()?;
@@ -3080,7 +3201,7 @@ impl Application {
             self.logic.players.player_mut(self.local_player_id).typing = false;
             self.sync_native_text_focus();
         }
-        self.update_editor_input()?;
+        self.update_editor_input(delta)?;
         self.ui.effects.update(self.logic.time.delta, delta, self.input.pointer);
         self.ui.update_canvas(&self.logic, delta * 60.0);
         self.ui.update_logic_dialog(&self.logic, delta * 60.0);
@@ -3114,6 +3235,7 @@ impl Application {
             return Ok(());
         }
         PerfCounter::Render.begin_part();
+        self.preview_locks.check(&self.net, &self.logic.state);
         if !self.logic.state.is_menu() {
             let cutscene = &self.input_controller.handler().cutscene;
             cutscene.prepare_shake(
@@ -3955,6 +4077,7 @@ impl Application {
                 if self.native_text_focus() || self.ui.logic_dialog.shown {
                     self.ui_input(UiInput::TextField(mindustry::arc::scene::ui::text_field::TextFieldInput::NativeFocusLost),event_loop);
                 }
+                self.clear_native_overlay_focus();
                 self.native_text_modifiers=ModifiersState::empty();
                 self.input.release_all();
             }

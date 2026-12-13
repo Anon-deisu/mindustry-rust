@@ -336,15 +336,20 @@ pub fn read_payload(
         let liquids = &reader.world.liquids;
         let units = &*reader.units;
         let lifecycle = &*reader.lifecycle;
-        state.read_saved(&definition, block, &mut input, revision as u8, &|key| {
-            let Some(id) = header.map_id(registry, key.content_type, key.id) else {
-                return Ok(None);
-            };
-            lifecycle.tech_node(
-                blocks, team_entries, items, liquids, units,
-                crate::ctype::ContentKey { id, ..key },
-            )
-        })?;
+        state.read_saved(
+            &definition, &payload.build, reader.world, &lifecycle.rules().borrow(),
+            &mut input, revision as u8, registry,
+            &|kind, id| header.map_id(registry, kind, id),
+            &|key| {
+                let Some(id) = header.map_id(registry, key.content_type, key.id) else {
+                    return Ok(None);
+                };
+                lifecycle.tech_node(
+                    blocks, team_entries, items, liquids, units,
+                    crate::ctype::ContentKey { id, ..key },
+                )
+            },
+        )?;
         payload.logic = Some(Box::new(state));
     } else if reader.world.blocks.resolve(&block_reference).subclass.as_deref() == Some("SwitchBlock") {
         SwitchBlock::read_saved(&mut payload.build, &mut input, revision as u8)?;
@@ -361,6 +366,9 @@ pub fn read_payload(
     }
     let reference = payload.build.object_ref();
     reader.world.retain_removed_building(payload);
+    reader.lifecycle.update_conveyor_after_read(
+        reader.world, reader.units, reader.combat, &reference, reader.delta,
+    )?;
     Ok(BuildPayload::new(reference))
 }
 
@@ -466,23 +474,22 @@ pub fn read_building_all(
             header.map_id(registry, ContentType::Item, id).map(|id| registry.item_reference(id))
         })?
     {
-        let blocks = &world.blocks;
-        let team_entries = &world.team_entries;
-        let items = &world.items;
-        let liquids = &world.liquids;
         let units = &*entities.units;
         let lifecycle = &*entities.lifecycle;
-        let handled = world.processors.read_state(
-            building,
-            blocks.resolve(&block),
+        let handled = crate::world::blocks::logic::runtime::LogicRuntime::read_state(
+            world,
+            id,
             &mut input,
             revision,
-            &|key| {
+            &lifecycle.rules().borrow(),
+            registry,
+            &|kind, id| header.map_id(registry, kind, id),
+            &|world, key| {
                 let Some(id) = header.map_id(registry, key.content_type, key.id) else {
                     return Ok(None);
                 };
                 lifecycle.tech_node(
-                    blocks, team_entries, items, liquids, units,
+                    &world.blocks, &world.team_entries, &world.items, &world.liquids, units,
                     crate::ctype::ContentKey { id, ..key },
                 )
             },
@@ -500,6 +507,7 @@ pub fn read_building_all(
                     registry,
                     header,
                     time: entities.time,
+                    delta: entities.delta,
                 };
                 let mut cursor = LivePayloadStateReader {
                     reader: &mut reader,
@@ -531,6 +539,14 @@ pub fn read_building_all(
         state.remap_item_ids(|id| header.map_id(registry, ContentType::Item, id));
     }
     world.finish_logistics_read_for(&reference);
+    if matches!(
+        world.logistics.states.get_ref(&reference),
+        Some(crate::world::blocks::distribution::runtime::LogisticsState::Conveyor(_))
+    ) {
+        entities.lifecycle.update_conveyor_after_read(
+            world, entities.units, entities.combat, &reference, entities.delta,
+        )?;
+    }
 
     Ok(())
 }

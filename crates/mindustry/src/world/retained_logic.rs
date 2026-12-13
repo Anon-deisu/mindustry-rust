@@ -34,7 +34,9 @@ pub(crate) fn scan_logic(graph: &mut Graph, owner: Node, state: &LogicState) {
             }
             if let Some(pending) = &processor.pending_load {
                 for (_, value) in &pending.variables {
-                    scan_saved_value(graph, owner, value);
+                    if let crate::logic::value_io::ResolvedValue::Object(Some(object)) = value {
+                        scan_object(graph, owner, object);
+                    }
                 }
             }
         }
@@ -45,25 +47,12 @@ pub(crate) fn scan_logic(graph: &mut Graph, owner: Node, state: &LogicState) {
                     MemoryValue::Number(_) | MemoryValue::Object(None) => {}
                 }
             }
-            for (_, value) in &memory.pending_load {
-                scan_saved_value(graph, owner, value);
-            }
         }
         LogicState::Display(display) => graph.building(owner, &display.root),
         LogicState::TileableDisplay(display) => graph.building(owner, &display.display.root),
         LogicState::Canvas(_)
         | LogicState::Light(_)
         | LogicState::Message(_) => {}
-    }
-}
-
-fn scan_saved_value(
-    graph: &mut Graph,
-    owner: Node,
-    value: &crate::logic::value_io::SavedValue,
-) {
-    if let crate::logic::value_io::SavedValue::Object(object) = value {
-        super::retained_objects::scan_saved_type_io_object(graph, owner, object);
     }
 }
 

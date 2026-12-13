@@ -187,11 +187,20 @@ impl ConsumptionGroup {
     }
 }
 
-struct RequirementLink {
+#[derive(Clone)]
+pub(super) struct RequirementLink {
     bounds: Bounds,
-    content: ContentValue,
+    pub(super) content: ContentValue,
     name: String,
     tooltip: Tooltip,
+}
+
+// ClickListener.touchUp must hit the original stack actor. Two consumers
+// can display the same content, each with its own listener.
+impl PartialEq for RequirementLink {
+    fn eq(&self, other: &Self) -> bool {
+        self.tooltip.same_listener(&other.tooltip)
+    }
 }
 
 enum Predicate {
@@ -358,12 +367,16 @@ impl BuildingConsumption {
         list.color = WHITE;
     }
 
+    pub(super) fn link_at(&self, point: [f32; 2]) -> Option<&RequirementLink> {
+        self.links.iter().rev().find(|link| link.bounds.contains(point[0], point[1]))
+    }
+
     pub fn content_at(&self, point: [f32; 2]) -> Option<ContentValue> {
-        self.links.iter().rev().find(|link| link.bounds.contains(point[0], point[1])).map(|link| link.content.clone())
+        self.link_at(point).map(|link| link.content.clone())
     }
 
     pub fn tooltip_at(&self, point: [f32; 2]) -> Option<&str> {
-        self.links.iter().rev().find(|link| link.bounds.contains(point[0], point[1])).map(|link| link.name.as_str())
+        self.link_at(point).map(|link| link.name.as_str())
     }
 
     /// Each target retains the original requirement actor's listener identity.

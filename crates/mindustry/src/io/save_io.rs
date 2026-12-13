@@ -86,6 +86,26 @@ pub(crate) fn read_meta_tags<R: Read>(input: &mut Reads<R>) -> io::Result<BTreeM
     read_string_map(input)
 }
 
+/// SaveVersion.getMeta and readRules both read the same JsonIO rules tag.
+/// Arc's minimal writer can emit a numeric mode name such as 007 unquoted.
+pub(super) fn read_rules(
+    text: &str,
+    registry: &crate::content::ContentRegistry,
+    read: &super::json_io::JsonReadContext<'_>,
+) -> Result<crate::game::Rules, String> {
+    let fields = super::json_reader::parse_document_with_string_fields(
+        &text.replace("io.anuke.", ""),
+        &[
+            "modeName",
+            "mission",
+            "customBackgroundCallback",
+            "backgroundTexture",
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    crate::game::Rules::from_json(&fields.into_serde(), registry, read)
+}
+
 /// Complete metadata construction on the thread that owns canonical game data.
 /// Parsing Rules and mods is part of getMeta success, not merely reading tags.
 pub(crate) fn meta_from_tags(
@@ -94,7 +114,7 @@ pub(crate) fn meta_from_tags(
     maps: Option<&[crate::maps::Map]>,
     read: &crate::io::json_io::JsonReadContext<'_>,
 ) -> io::Result<super::SaveMeta> {
-    let rules = super::json_io::read(tags.get("rules").map_or("{}", String::as_str), registry, read)
+    let rules = read_rules(tags.get("rules").map_or("{}", String::as_str), registry, read)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let integer =
         |key| crate::arc::util::strings::parse_int(tags.get(key).map_or("", String::as_str), 0);

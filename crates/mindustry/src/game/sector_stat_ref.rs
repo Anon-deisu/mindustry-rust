@@ -29,3 +29,20 @@ impl std::fmt::Display for ExportStatRef {
 /// The four SectorInfo statistic fields retain the existing Arc ObjectMap
 /// owner and table implementation, keyed by the actual Item object identity.
 pub type SectorStatMap = RuleMap<ItemRef, ExportStatRef>;
+
+impl RuleMap<ItemRef, ExportStatRef> {
+    /// ObjectMap.get(item, ExportStat::new) shares the live moving average.
+    pub(super) fn stat_for(&self, item: &ItemRef) -> ExportStatRef {
+        if let Some(stat) = self.borrow().get(item).cloned() {
+            return stat;
+        }
+        self.borrow_mut().entry(item.clone()).or_insert_with(ExportStatRef::default).clone()
+    }
+
+    /// ObjectMap.each and Json both call entries(), advancing the same cached
+    /// cursor and Entry objects exposed to scripts.
+    pub(super) fn stat_entries(&self) -> impl Iterator<Item = (ItemRef, ExportStatRef)> + '_ {
+        let cursor = self.iterator_cursor(0);
+        std::iter::from_fn(move || self.cursor_next(&mut cursor.borrow_mut()))
+    }
+}

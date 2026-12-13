@@ -529,11 +529,12 @@ pub(crate) fn initialize_post(
     units: Option<&mut UnitWorld>,
     target: &PatchTarget,
     block_post_init: &mut super::data_patcher::BlockPostInit<'_>,
+    planets: &mut crate::content::Planets,
 ) -> Result<(), String> {
     match target {
         PatchTarget::Block(reference) => {
             let block = world.blocks.resolve_mut(reference);
-            block_post_init(block, &world.items);
+            block_post_init(block, &world.items, planets);
             if let Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Core(core)) =
                 world.logistics.definition(reference).as_deref()
             {

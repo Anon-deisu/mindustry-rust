@@ -394,7 +394,7 @@ impl InputHandler {
         world: &World,
         units: &UnitWorld,
     ) -> bool {
-        (player.x - x).powi(2) + (player.y - y).powi(2) <= Self::PLAYER_SELECT_RANGE.powi(2)
+        crate::arc::math::Mathf::within(player.x, player.y, x, y, Self::PLAYER_SELECT_RANGE)
             && !player.dead(world, units)
             && player.unit(world, units).unwrap().stack.borrow().amount > 0
             && self.block.is_none()

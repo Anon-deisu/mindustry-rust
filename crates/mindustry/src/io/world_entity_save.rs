@@ -3,61 +3,95 @@
 // Source: annotations/src/main/resources/revisions/{FireComp,PuddleComp,WeatherStateComp}
 // Source: core/src/mindustry/world/blocks/campaign/LaunchPad.java
 // Source: annotations/src/main/resources/revisions/LaunchPayloadComp/0.json
-use super::data::{Reads, Writes};
+// Source: annotations/src/main/resources/revisions/WorldLabelComp/{0,1}.json
+use super::{data::{Reads, Writes}, world_entity_sync::WORLD_LABEL_CLASS};
 use crate::{
     ContentId, EntityId,
     core::World,
     ctype::ContentType,
     entities::{
-        Fires, Puddles, WeatherWorld,
+        Decals, Fires, Puddles, WeatherWorld, WorldLabels,
         all_group::AllEntity,
-        comp::{fire_comp::Fire, puddle_comp::Puddle, weather_comp::WeatherState},
+        comp::{
+            decal_comp::Decal, fire_comp::Fire, launch_core_comp::LaunchCore,
+            puddle_comp::Puddle, weather_comp::WeatherState, world_label_comp::WorldLabel,
+        },
         entity_group,
         entity_pool::EntityHandle,
+        launch_cores::LaunchCores,
     },
     world::blocks::campaign::LaunchPayload,
 };
 use std::io::{self, Read, Write};
 
+pub(super) const DECAL_CLASS: u8 = 8;
 pub const FIRE_CLASS: u8 = 10;
+pub(super) const LAUNCH_CORE_CLASS: u8 = 11;
 pub const PUDDLE_CLASS: u8 = 13;
 pub const WEATHER_CLASS: u8 = 14;
 pub const LAUNCH_PAYLOAD_CLASS: u8 = 15;
+pub const POS_TEAM_CLASS: u8 = 28;
 
 /// SaveVersion's pending add retains Fire/Puddle handles: afterRead has already
 /// registered their original bodies in the canonical owner and tile index.
 /// Other classes stay by value until add; no second entity store is created.
 pub enum DecodedWorldEntity {
+    Decal(Decal),
     Fire(EntityHandle),
+    LaunchCore(LaunchCore),
     Puddle(EntityHandle),
     Weather(WeatherState),
     LaunchPayload(LaunchPayload),
+    WorldLabel(WorldLabel),
+    /// PosTeam has EntityComp's empty read/write body and joins Groups.all.
+    PosTeam(EntityHandle),
 }
 
 impl DecodedWorldEntity {
     pub fn id(&self) -> EntityId {
         match self {
+            Self::Decal(entity) => entity.id,
             Self::Fire(reference) | Self::Puddle(reference) => reference.id(),
+            Self::LaunchCore(entity) => entity.id,
             Self::Weather(entity) => entity.id,
             Self::LaunchPayload(entity) => entity.id,
+            Self::WorldLabel(entity) => entity.id,
+            Self::PosTeam(reference) => reference.id(),
         }
     }
 
     pub fn set_id(&mut self, id: EntityId, world: &mut World) {
         match self {
+            Self::Decal(entity) => {
+                entity.id = id;
+                entity.identity.set_id(id);
+            }
             Self::Fire(reference) => world.fires.resolve_mut(reference).set_id(id),
+            Self::LaunchCore(entity) => entity.set_id(id),
             Self::Puddle(reference) => world.puddles.resolve_mut(reference).set_id(id),
             Self::Weather(entity) => entity.set_id(id),
             Self::LaunchPayload(entity) => entity.set_id(id),
+            Self::PosTeam(reference) => reference.set_id(id),
+            Self::WorldLabel(entity) => entity.set_id(id),
         }
     }
 
     pub fn install(self, world: &mut World, weather: &mut WeatherWorld) {
         match self {
+            Self::Decal(entity) => Decals::add(world, entity),
             Self::Fire(reference) => Fires::add_retained(world, &reference),
+            Self::LaunchCore(entity) => {
+                LaunchCores::add(world, entity);
+            }
             Self::Puddle(reference) => Puddles::add_retained(world, &reference),
             Self::Weather(entity) => weather.add(world, entity),
             Self::LaunchPayload(entity) => world.add_launch_payload(entity),
+            Self::WorldLabel(entity) => {
+                WorldLabels::add(world, entity);
+            }
+            Self::PosTeam(reference) => {
+                world.all_entities.add(AllEntity::PosTeam(reference));
+            }
         }
     }
 }
@@ -74,7 +108,8 @@ pub fn world_entities(world: &World) -> Vec<(u8, EntityHandle)> {
             AllEntity::Puddle(reference) => Some((PUDDLE_CLASS, reference)),
             AllEntity::Weather(reference) => Some((WEATHER_CLASS, reference)),
             AllEntity::LaunchPayload(reference) => Some((LAUNCH_PAYLOAD_CLASS, reference)),
-            // Both definitions explicitly set serialize=false.
+            AllEntity::PosTeam(reference) => Some((POS_TEAM_CLASS, reference)),
+            // These definitions explicitly set serialize=false.
             AllEntity::Decal(_) | AllEntity::WorldLabel(_) | AllEntity::LaunchCore(_) => None,
         })
         .collect()
@@ -135,6 +170,7 @@ pub fn write_entity<W: Write>(
             output.write_f32(entity.x)?;
             output.write_f32(entity.y)
         }
+        POS_TEAM_CLASS => Ok(()),
         _ => Err(unsupported_class(class)),
     }
 }
@@ -158,6 +194,51 @@ pub fn read_entity_with_id<R: Read>(
     mapper: &mut impl FnMut(ContentType, ContentId) -> Option<ContentId>,
 ) -> io::Result<DecodedWorldEntity> {
     match class {
+        POS_TEAM_CLASS => {
+            // PosTeamDef has genio=false. EntityComp.read is empty; EntityComp
+            // still contributes the allocation ID and Groups.all membership.
+            let mut reference = EntityHandle::new(entity_group::next_id());
+            if let Some(id) = id {
+                entity_group::check_next_id(id);
+                reference.set_id(id);
+            }
+            Ok(DecodedWorldEntity::PosTeam(reference))
+        }
+        // EntityProcess only generates revisioned IO for Syncc or serializing
+        // definitions. These two providers inherit the empty EntityComp.read.
+        DECAL_CLASS | LAUNCH_CORE_CLASS => {
+            let mut entity = if class == DECAL_CLASS {
+                DecodedWorldEntity::Decal(Decal::new())
+            } else {
+                DecodedWorldEntity::LaunchCore(LaunchCore::create())
+            };
+            if let Some(id) = id {
+                entity_group::check_next_id(id);
+                entity.set_id(id, world);
+            }
+            Ok(entity)
+        }
+        WORLD_LABEL_CLASS => {
+            let mut label = WorldLabel::new();
+            if let Some(id) = id {
+                entity_group::check_next_id(id);
+                label.set_id(id);
+            }
+            let revision = input.read_i16()?;
+            if !matches!(revision, 0 | 1) {
+                return Err(unknown_revision(class, revision));
+            }
+            label.flags = input.read_i8()?;
+            label.font_size = input.read_f32()?;
+            if revision == 1 {
+                label.parent = world.sync_entities.get_by_id(input.read_i32()?).map(Into::into);
+            }
+            label.text = super::type_io::read_string(input)?;
+            label.x = input.read_f32()?;
+            label.y = input.read_f32()?;
+            label.z = input.read_f32()?;
+            Ok(DecodedWorldEntity::WorldLabel(label))
+        }
         FIRE_CLASS => {
             // EntityMapping registers Class::new, unlike gameplay's pooled create.
             let mut entity = Fire::new(&mut world.rng);

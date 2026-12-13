@@ -21,12 +21,13 @@ use crate::{
     type_::{ItemSeq, ItemStackSeqRef, Sector, SectorId},
     ui::{
         Styles, UiInput,
-        element::{Bounds, TextMetrics, WHITE, rgba},
+        element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
+        menu_builder::{PaneGesture, pane_bounds},
     },
     world::BuildingRef,
 };
-use std::{io, rc::Rc};
+use std::{io, rc::Rc, time::Instant};
 
 /// Sector.items and Sector.addItems use the current sector's rules.defaultTeam core.
 pub fn launch_core<'a>(logic: &'a Logic, sector: &Sector) -> Option<&'a BuildingRef> {
@@ -68,7 +69,6 @@ enum Hit {
     Resources,
     Launch,
     Schematic(usize),
-    Requirements,
 }
 
 const FOOTER: [(Hit, &str, &str); 4] = [
@@ -77,6 +77,82 @@ const FOOTER: [(Hit, &str, &str); 4] = [
     (Hit::Resources, "@resources", "edit"),
     (Hit::Launch, "@launch.text", "ok"),
 ];
+
+#[derive(Default)]
+pub(super) struct CampaignPane {
+    pub(super) bounds: Bounds,
+    pub(super) scroll: ScrollPane,
+    gesture: Option<PaneGesture>,
+}
+
+impl CampaignPane {
+    pub(super) fn layout(&mut self, bounds: Bounds, pref: [f32; 2]) {
+        self.bounds = bounds;
+        self.scroll.layout(bounds.width, bounds.height, pref);
+        self.scroll.prepare_draw();
+    }
+    pub(super) fn area(&self) -> Bounds {
+        pane_bounds(self.bounds, self.scroll.widget_area)
+    }
+    fn bar_width(&self) -> f32 {
+        let style = &self.scroll.style;
+        style.v_scroll.iter().chain(&style.v_knob)
+            .map(|d| d.min_width).fold(0.0, f32::max)
+    }
+    pub(super) fn widget(&self) -> Bounds {
+        let [dx, dy] = self.scroll.widget_position();
+        let [w, h] = self.scroll.widget_size;
+        Bounds::new(self.bounds.x + dx, self.bounds.y + dy, w, h)
+    }
+    pub(super) fn pointer_down(&mut self, point: [f32; 2]) -> bool {
+        if self.scroll.pointer_down(point[0] - self.bounds.x, point[1] - self.bounds.y, 0, true) {
+            return true;
+        }
+        self.scroll.gesture_touch_down();
+        self.gesture = Some(PaneGesture::new(0, point, 0, Instant::now()));
+        false
+    }
+    pub(super) fn pointer_moved(&mut self, point: [f32; 2]) -> bool {
+        if self.scroll.pointer_dragged(point[0] - self.bounds.x, point[1] - self.bounds.y, 0) {
+            return true;
+        }
+        if let Some(gesture) = &mut self.gesture {
+            if let Some([dx, dy]) = gesture.dragged(point, 0, Instant::now(), self.scroll.half_tap_square_size) {
+                self.scroll.panning = true;
+                return self.scroll.pan(dx, dy);
+            }
+        }
+        false
+    }
+    pub(super) fn pointer_up(&mut self, point: [f32; 2]) -> bool {
+        self.scroll.pointer_up(0);
+        self.gesture.take().is_some_and(|mut gesture| {
+            gesture.up(point, 0, Instant::now(), &mut self.scroll)
+        })
+    }
+    pub(super) fn draw_bar(&self, list: &mut DrawList, styles: &Styles, scale: f32, style: &str) {
+        if self.scroll.scroll[1] {
+            for (key, rect) in [
+                ("vScroll", self.scroll.v_scroll_bounds),
+                ("vScrollKnob", self.scroll.v_knob_bounds),
+            ] {
+                styles.get(style).drawable(key).unwrap().draw(
+                    list, pane_bounds(self.bounds, rect), scale, self.scroll.draw_alpha(),
+                );
+            }
+        }
+    }
+}
+
+struct LaunchLayout {
+    title: [f32; 2],
+    divider: Bounds,
+    source: [f32; 2],
+    capacity: [f32; 2],
+    missing: [f32; 2],
+    item_widths: [f32; 4],
+    item_height: f32,
+}
 
 pub struct LaunchLoadoutDialog {
     pub shown: bool,
@@ -90,6 +166,7 @@ pub struct LaunchLoadoutDialog {
     pub destination: Option<SectorId>,
     pub core: Option<ContentRef>,
     choices: Vec<SchematicHandle>,
+    checked: Option<usize>,
     available: ItemSeq,
     resources: ItemSeq,
     schematic_items: ItemSeq,
@@ -100,12 +177,15 @@ pub struct LaunchLoadoutDialog {
     scale: f32,
     pointer: [f32; 2],
     pressed: Option<Hit>,
-    scroll: f32,
+    columns: usize,
+    rows: bool,
+    window_padding: [f32; 4],
     button_padding: [f32; 4],
     footer_icon_sizes: [f32; 4],
-    requirements: ScrollPane,
-    description_scroll: f32,
-    description_height: f32,
+    main: CampaignPane,
+    requirements: CampaignPane,
+    requirements_focused: bool,
+    cells: Vec<(ContentRef, String)>,
 }
 impl Default for LaunchLoadoutDialog {
     fn default() -> Self {
@@ -121,6 +201,7 @@ impl Default for LaunchLoadoutDialog {
             destination: None,
             core: None,
             choices: Vec::new(),
+            checked: None,
             available: ItemSeq::new(0),
             resources: ItemSeq::new(0),
             schematic_items: ItemSeq::new(0),
@@ -131,18 +212,22 @@ impl Default for LaunchLoadoutDialog {
             scale: 1.0,
             pointer: [0.0; 2],
             pressed: None,
-            scroll: 0.0,
+            columns: 1,
+            rows: false,
+            window_padding: [0.0; 4],
             button_padding: [0.0; 4],
             footer_icon_sizes: [0.0; 4],
-            requirements: ScrollPane::default(),
-            description_scroll: 0.0,
-            description_height: 0.0,
+            main: CampaignPane::default(),
+            requirements: CampaignPane::default(),
+            requirements_focused: false,
+            cells: Vec::new(),
         }
     }
 }
 impl LaunchLoadoutDialog {
     pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl crate::ui::menu_builder::MenuAssetSource) {
         self.loadout.set_text_styles(styles, assets);
+        self.window_padding = assets.drawable_padding("window-empty");
         // Styles.togglet uses the same nine-patch margins in every state.
         self.button_padding = assets.drawable_padding("button");
         self.footer_icon_sizes = FOOTER.map(|(_, _, icon)| {
@@ -156,8 +241,9 @@ impl LaunchLoadoutDialog {
                 ..Default::default()
             }
         };
-        self.requirements.style.v_scroll = Some(metric("scroll"));
-        self.requirements.style.v_knob = Some(metric("scroll-knob-vertical-black"));
+        self.main.scroll.style.v_scroll = Some(metric("scroll"));
+        self.main.scroll.style.v_knob = Some(metric("scroll-knob-vertical-black"));
+        self.requirements.scroll.style = self.main.scroll.style;
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
         if self.shown { self.loadout.focused_text_field_id() } else { None }
@@ -172,7 +258,10 @@ impl LaunchLoadoutDialog {
         self.viewport = [width, height];
         self.scale = scale;
         self.loadout.resize(width, height, scale);
-        self.clamp_scroll();
+    }
+    pub(super) fn act(&mut self, delta_seconds: f32) {
+        self.main.scroll.act(delta_seconds);
+        self.requirements.scroll.act(delta_seconds);
     }
     fn allow_resources(&self, view: &CampaignView<'_>) -> bool {
         let sector = &*view.sector(self.destination.unwrap());
@@ -200,14 +289,17 @@ impl LaunchLoadoutDialog {
         self.from = Some(from);
         self.destination = Some(to);
         self.core = Some(core.clone());
-        self.scroll = 0.0;
-        self.requirements = ScrollPane {
-            style: self.requirements.style,
-            overscroll: [false; 2],
-            ..ScrollPane::default()
-        };
-        self.description_scroll = 0.0;
-        self.description_height = 0.0;
+        // The button rows and schematic table are built once per show().
+        self.rows = self.mobile && self.viewport[1] > self.viewport[0];
+        self.columns = ((self.viewport[0] / (230.0 * self.scale)) as usize).max(1);
+        for pane in [&mut self.main, &mut self.requirements] {
+            pane.scroll = ScrollPane::new(pane.scroll.style);
+            pane.gesture = None;
+        }
+        let schematics = self.allow_schematics(view);
+        self.main.scroll.disable[0] = schematics;
+        // Dialog.updateScrollFocus selects the first pane in the content table.
+        self.requirements_focused = !schematics && self.description(view).is_none();
         self.pressed = None;
         self.loadout.shown = false;
         let source = &*view.sector(from);
@@ -242,19 +334,20 @@ impl LaunchLoadoutDialog {
                 )
                 .unwrap_or_else(|| {
                     Rc::clone(
-                        &services.schematics.loadouts()[&view.logic.world.block_ref(crate::content::Blocks::CORE_SHARD)][0],
+                        &services.schematics.loadouts()
+                            .get(&view.logic.world.block_ref(crate::content::Blocks::CORE_SHARD))
+                            .unwrap()[0],
                     )
                 }),
         );
         self.choices.clear();
-        if self.allow_schematics(view) {
-            let mut cores: Vec<_> = services.schematics.loadouts().keys().cloned().collect();
-            cores.sort_unstable_by_key(|reference| view.logic.world.resolve_block(reference).id());
-            for candidate in cores {
-                if view.logic.world.resolve_block(&candidate).size > block.size {
+        if schematics {
+            let loadouts = services.schematics.loadouts();
+            for (candidate, group) in loadouts.iter() {
+                if view.logic.world.resolve_block(candidate).size > block.size {
                     continue;
                 }
-                for schematic in &services.schematics.loadouts()[&candidate] {
+                for schematic in group.unwrap() {
                     if schematic.borrow().tiles.borrow().iter().all(|tile| {
                         let tile = tile.borrow();
                         let block = view.logic.world.resolve_block(&tile.block);
@@ -266,6 +359,11 @@ impl LaunchLoadoutDialog {
                 }
             }
         }
+        // ButtonGroup checks its first child even if the saved loadout was
+        // filtered out. Only a click changes the selected schematic itself.
+        self.checked = self.choices.iter()
+            .rposition(|choice| Rc::ptr_eq(choice, self.selected.as_ref().unwrap()))
+            .or_else(|| (!self.choices.is_empty()).then_some(0));
         self.forced_resources = forced_resources.cloned();
         self.update(view, services)?;
         self.shown = true;
@@ -323,59 +421,120 @@ impl LaunchLoadoutDialog {
         self.total = self.schematic_items.copy();
         self.total.add_seq(&self.resources, &view.logic.world.items);
         self.valid = self.available.has_seq(&self.total);
-        self.clamp_scroll();
+        self.rebuild_items(view);
         Ok(())
     }
     pub fn launch_completed(&mut self) {
         self.shown = false;
     }
-    fn rows(&self) -> bool {
-        self.mobile && self.viewport[1] > self.viewport[0]
+    fn description<'a>(&self, view: &'a CampaignView<'_>) -> Option<&'a str> {
+        let id = view.sector(self.destination.unwrap()).preset?;
+        view.presets.all[id as usize].description.as_deref()
     }
-    fn columns(&self) -> usize {
-        ((self.viewport[0] / (230.0 * self.scale)) as usize).max(1)
-    }
-    fn pane(&self) -> Bounds {
-        Bounds::new(
-            8.0 * self.scale,
-            245.0 * self.scale,
-            self.viewport[0] - 16.0 * self.scale,
-            self.viewport[1] - 355.0 * self.scale,
-        )
-    }
-    fn resources_pane(&self) -> Bounds {
-        let bottom = if self.rows() { 171.0 } else { 115.0 } * self.scale;
-        Bounds::new(
-            8.0 * self.scale,
-            bottom,
-            self.viewport[0] - 16.0 * self.scale,
-            213.0 * self.scale - bottom,
-        )
-    }
-    fn clamp_scroll(&mut self) {
-        let schematics_height =
-            self.choices.len().div_ceil(self.columns()) as f32 * 208.0 * self.scale;
-        self.scroll = self
-            .scroll
-            .clamp(0.0, (schematics_height - self.pane().height).max(0.0));
-        self.description_scroll = self
-            .description_scroll
-            .clamp(0.0, (self.description_height - self.pane().height).max(0.0));
+    fn layout(&mut self, view: &CampaignView<'_>, metrics: &impl TextMetrics) -> LaunchLayout {
+        let s = self.scale;
+        let [w, h] = self.viewport;
+        let [left, right, top, bottom] = self.window_padding.map(|v| v * s);
+        let center = (w + left - right) / 2.0;
+        let line = metrics.line_height(FontKind::Default, s);
+        let title = [center, h - top - line / 2.0];
+        let divider = Bounds::new(
+            left + 4.0 * s, h - top - line - 7.0 * s, w - left - right - 8.0 * s, 3.0 * s,
+        );
+        // Dialog pads cont and buttons by 3 on each side. The invisible
+        // missing-resources label continues to occupy its row.
+        let content_top = divider.y - 7.0 * s;
+        let buttons_height = if self.rows { 140.0 } else { 70.0 };
+        let content_bottom = bottom + (buttons_height + 9.0) * s;
+        let content_width = w - left - right - 6.0 * s;
+        let schematics = self.allow_schematics(view);
+        let description = if schematics { None } else { self.description(view) };
+        let main_pad = if schematics {
+            3.0 * s
+        } else if description.is_some() {
+            10.0 * s
+        } else {
+            0.0
+        };
+        let label_row = line + 6.0 * s;
+        let labels = if schematics { 3.0 } else { 2.0 };
+        let fixed = label_row * labels + 2.0 * main_pad + 6.0 * s;
+        let space = (content_top - content_bottom - fixed).max(0.0);
+
+        let mut item_widths = [0.0_f32; 4];
+        for (index, (_, text)) in self.cells.iter().enumerate() {
+            let width = (24.0 + 2.0 + 4.0) * s + metrics.width(text, FontKind::Default, s);
+            item_widths[index % 4] = item_widths[index % 4].max(width);
+        }
+        let item_height = (24.0 * s).max(line);
+        let items_width = item_widths.iter().sum::<f32>();
+        let items_height = self.cells.len().div_ceil(4) as f32 * item_height;
+        let main_width = (content_width - 2.0 * main_pad).round();
+        let main_pref = if schematics {
+            let pitch = 208.0 * s;
+            [
+                self.columns.min(self.choices.len()) as f32 * pitch,
+                self.choices.len().div_ceil(self.columns) as f32 * pitch,
+            ]
+        } else if let Some(text) = description {
+            let mut width = main_width;
+            let mut height = metrics.wrapped_height(text, FontKind::Default, s, width);
+            if height + items_height > space {
+                width -= self.main.bar_width();
+                height = metrics.wrapped_height(text, FontKind::Default, s, width);
+            }
+            [width, height]
+        } else {
+            [0.0; 2]
+        };
+
+        // Both ScrollPanes have minHeight 0. Table weights the available
+        // height by their preferred heights. Only a description uses growY.
+        let preferred = main_pref[1] + items_height;
+        let ratio = if preferred > space { space / preferred } else { 1.0 };
+        let items_h = items_height * ratio;
+        let main_h = if description.is_some() { space - items_h } else { main_pref[1] * ratio };
+        let mut y = content_top - (space - main_h - items_h) / 2.0;
+        let source = [center, y - label_row / 2.0];
+        y -= label_row + main_pad;
+        self.main.layout(
+            Bounds::new(
+                (center - main_width / 2.0).round(), y.round() - main_h.round(),
+                main_width, main_h.round(),
+            ),
+            main_pref,
+        );
+        y -= main_h + main_pad;
+        let capacity = [center, y - label_row / 2.0];
+        if schematics {
+            y -= label_row;
+        }
+        let bar = if items_h.round() < items_height { self.requirements.bar_width() } else { 0.0 };
+        let items_w = (items_width + bar).min(content_width - 6.0 * s);
+        self.requirements.layout(
+            Bounds::new(
+                (center - items_w / 2.0).round(), (y - 3.0 * s).round() - items_h.round(),
+                items_w.round(), items_h.round(),
+            ),
+            [items_width, items_height],
+        );
+        let missing = [center, y - items_h - 6.0 * s - label_row / 2.0];
+        LaunchLayout { title, divider, source, capacity, missing, item_widths, item_height }
     }
     fn card(&self, index: usize) -> Bounds {
-        let p = self.pane();
-        let columns = self.columns();
+        let p = self.main.widget();
+        let columns = self.columns;
         // Arc Table centers the occupied columns and rows. Each button has
         // four units of padding on all sides, including the two outside edges.
         let pitch = 208.0 * self.scale;
         let width = columns.min(self.choices.len()) as f32 * pitch;
         let height = self.choices.len().div_ceil(columns) as f32 * pitch;
         let left = (p.width - width) / 2.0;
-        let top = (p.height - height).max(0.0) / 2.0;
+        let top = (p.height - height) / 2.0;
         let size = (200.0 * self.scale).round();
         Bounds::new(
             p.x + (left + (index % columns) as f32 * pitch + 4.0 * self.scale).round(),
-            p.y + p.height + self.scroll
+            p.y + p.height
                 - (top + (index / columns) as f32 * pitch + 4.0 * self.scale).round() - size,
             size,
             size,
@@ -398,6 +557,9 @@ impl LaunchLoadoutDialog {
         )
     }
     fn footer(&self, hit: Hit, allow_resources: bool) -> Bounds {
+        let s = self.scale;
+        let [left, right, _, bottom] = self.window_padding.map(|v| v * s);
+        let center = (self.viewport[0] + left - right) / 2.0;
         let count = if allow_resources { 4 } else { 2 };
         let index = match hit {
             Hit::Back => 0,
@@ -406,26 +568,27 @@ impl LaunchLoadoutDialog {
             Hit::Launch => count - 1,
             _ => unreachable!(),
         };
-        if self.rows() && hit == Hit::Launch {
-            Bounds::new(
-                self.viewport[0] / 2.0 - 162.0 * self.scale,
-                8.0 * self.scale,
-                324.0 * self.scale,
-                64.0 * self.scale,
-            )
+        // In portrait the launch button spans the first two columns.
+        let pitch = 160.0 + 6.0;
+        let launch_width = 160.0 + 160.0 + 4.0;
+        let (x, y, width) = if !self.rows {
+            ((index as f32 - count as f32 / 2.0) * pitch + 3.0, 6.0, 160.0)
+        } else if hit == Hit::Launch {
+            let offset = if allow_resources { -pitch / 2.0 } else { 0.0 };
+            (offset - launch_width / 2.0, 6.0, launch_width)
+        } else if allow_resources {
+            ((index as f32 - 1.5) * pitch + 3.0, 76.0, 160.0)
         } else {
-            Bounds::new(
-                self.viewport[0] / 2.0 - count as f32 * 82.0 * self.scale
-                    + index as f32 * 164.0 * self.scale,
-                if self.rows() {
-                    76.0 * self.scale
-                } else {
-                    8.0 * self.scale
-                },
-                160.0 * self.scale,
-                64.0 * self.scale,
-            )
-        }
+            // Only the spanning cell occupies column two. Table splits its
+            // excess in computeSize, then distributes that column in layout.
+            let extra = (launch_width + 6.0 - pitch) / 2.0;
+            let second = (extra - 6.0) / 2.0;
+            (-(160.0 + second) / 2.0, 76.0, 160.0)
+        };
+        Bounds::new(
+            (center + x * s).round(), (bottom + y * s).round(),
+            (width * s).round(), (64.0 * s).round(),
+        )
     }
     fn footer_enabled(&self, hit: Hit, settings: &Settings) -> bool {
         match hit {
@@ -445,10 +608,7 @@ impl LaunchLoadoutDialog {
                 return Some(hit);
             }
         }
-        if self.resources_pane().contains(x, y) {
-            return Some(Hit::Requirements);
-        }
-        if self.allow_schematics(view) && self.pane().contains(x, y) {
+        if self.allow_schematics(view) && self.main.area().contains(x, y) {
             return self
                 .choices
                 .iter()
@@ -465,6 +625,9 @@ impl LaunchLoadoutDialog {
         services: &mut LaunchLoadoutServices<'_>,
         metrics: &impl TextMetrics,
     ) -> io::Result<Option<LaunchLoadoutCommand>> {
+        if let UiInput::PointerMoved { x, y } = &event {
+            self.pointer = [*x, *y];
+        }
         if self.loadout.shown {
             let action =
                 self.loadout
@@ -494,27 +657,37 @@ impl LaunchLoadoutDialog {
             }
             return Ok(None);
         }
+        self.layout(view, metrics);
+        if matches!(&event, UiInput::PointerMoved { .. } | UiInput::PointerDown) {
+            let [x, y] = self.pointer;
+            if self.main.bounds.contains(x, y) {
+                self.requirements_focused = false;
+            } else if self.requirements.bounds.contains(x, y) {
+                self.requirements_focused = true;
+            }
+        }
         match event {
-            UiInput::PointerMoved { x, y } => {
-                if self.pressed == Some(Hit::Requirements) {
-                    let pane = self.resources_pane();
-                    if !self.requirements.pointer_dragged(x - pane.x, y - pane.y, 0) {
-                        self.requirements.pan(x - self.pointer[0], y - self.pointer[1]);
+            UiInput::PointerMoved { .. } => {
+                for pane in [&mut self.main, &mut self.requirements] {
+                    if pane.pointer_moved(self.pointer) {
+                        self.pressed = None;
                     }
                 }
-                self.pointer = [x, y];
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit(view, services.settings);
-                if self.pressed == Some(Hit::Requirements) {
-                    let pane = self.resources_pane();
-                    self.requirements.pointer_down(
-                        self.pointer[0] - pane.x, self.pointer[1] - pane.y, 0, true,
-                    );
+                for pane in [&mut self.main, &mut self.requirements] {
+                    if pane.bounds.contains(self.pointer[0], self.pointer[1]) && pane.pointer_down(self.pointer) {
+                        self.pressed = None;
+                    }
                 }
             }
             UiInput::PointerUp => {
-                self.requirements.pointer_up(0);
+                for pane in [&mut self.main, &mut self.requirements] {
+                    if pane.pointer_up(self.pointer) {
+                        self.pressed = None;
+                    }
+                }
                 let hit = self.hit(view, services.settings);
                 if self.pressed.take() == hit {
                     match hit {
@@ -559,6 +732,7 @@ impl LaunchLoadoutDialog {
                             );
                         }
                         Some(Hit::Schematic(index)) => {
+                            self.checked = Some(index);
                             self.selected = Some(Rc::clone(&self.choices[index]));
                             self.update(view, services)?;
                         }
@@ -575,7 +749,7 @@ impl LaunchLoadoutDialog {
                                 core,
                             }));
                         }
-                        Some(Hit::Requirements) | None => {}
+                        None => {}
                     }
                 }
             }
@@ -584,33 +758,16 @@ impl LaunchLoadoutDialog {
                 return Ok(Some(LaunchLoadoutCommand::Closed));
             }
             UiInput::Scroll { amount } => {
-                let [x, y] = self.pointer;
-                if self.resources_pane().contains(x, y) {
-                    self.requirements.wheel(0.0, amount);
-                } else if self.allow_schematics(view) && self.pane().contains(x, y) {
-                    self.scroll += amount * 40.0 * self.scale;
-                } else if self.pane().contains(x, y) {
-                    self.description_scroll += amount * 40.0 * self.scale;
-                }
-                self.clamp_scroll();
+                let pane = if self.requirements_focused { &mut self.requirements } else { &mut self.main };
+                pane.scroll.wheel(0.0, amount);
             }
             _ => {}
         }
         Ok(None)
     }
-    fn draw_requirements(
-        &mut self,
-        list: &mut DrawList,
-        view: &CampaignView<'_>,
-        allow: bool,
-        styles: &Styles,
-        metrics: &impl TextMetrics,
-    ) {
-        let s = self.scale;
-        let icon_size = 24.0 * s;
-        let row_height = icon_size.max(metrics.line_height(FontKind::Default, s));
-        let mut cells = Vec::new();
-        let mut widths = [0.0_f32; 4];
+    fn rebuild_items(&mut self, view: &CampaignView<'_>) {
+        let allow = self.allow_resources(view);
+        self.cells.clear();
         let items = &view.logic.world.items;
         self.total.each(items, |reference, amount| {
             let item = items.resolve(&reference);
@@ -631,34 +788,34 @@ impl LaunchLoadoutDialog {
             } else {
                 format!("[scarlet]{}[lightgray]/{total}", self.available.get(id).min(amount))
             };
-            // Arc Table uses the widest label in each of the four columns.
-            let column = cells.len() % 4;
-            let label_width = metrics.width(&text, FontKind::Default, s);
-            widths[column] = widths[column].max(icon_size + (2.0 + 4.0) * s + label_width);
-            cells.push((reference, text));
+            self.cells.push((reference, text));
         });
-
-        let pane = self.resources_pane();
+    }
+    fn draw_requirements(
+        &self,
+        list: &mut DrawList,
+        view: &CampaignView<'_>,
+        styles: &Styles,
+        layout: &LaunchLayout,
+    ) {
+        let s = self.scale;
+        let icon_size = 24.0 * s;
+        let row_height = layout.item_height;
+        let widths = layout.item_widths;
         let width = widths.iter().sum::<f32>();
-        let height = cells.len().div_ceil(4) as f32 * row_height;
-        let scroll = &mut self.requirements;
-        scroll.layout(pane.width, pane.height, [width, height]);
-        scroll.set_scroll(1, scroll.amount[1]);
-        scroll.update_visual_scroll();
-        scroll.prepare_draw();
-        let [dx, dy] = scroll.widget_position();
-        let left = pane.x + dx + (scroll.widget_size[0] - width) / 2.0;
-        let top = pane.y + dy + (scroll.widget_size[1] + height) / 2.0;
-        let area = scroll.widget_area;
-        list.push_clip([pane.x + area.x, pane.y + area.y, area.width, area.height]);
-        for (index, (reference, text)) in cells.into_iter().enumerate() {
+        let height = self.cells.len().div_ceil(4) as f32 * row_height;
+        let widget = self.requirements.widget();
+        let left = widget.x + (widget.width - width) / 2.0;
+        let top = widget.y + (widget.height + height) / 2.0;
+        list.push_clip(self.requirements.area().rect());
+        for (index, (reference, text)) in self.cells.iter().enumerate() {
             let x = left + widths[..(index % 4)].iter().sum::<f32>();
             let y = top - (index / 4) as f32 * row_height - row_height / 2.0;
-            let icon = items.resolve(&reference).ui_icon.as_ref().unwrap();
+            let icon = view.logic.world.items.resolve(reference).ui_icon.as_ref().unwrap();
             list.color = WHITE;
             list.sprite(&icon.name, x + icon_size / 2.0, y, icon_size, icon_size, 0.0);
             list.text(
-                text,
+                text.as_str(),
                 [x + icon_size + 2.0 * s, y],
                 s,
                 0.0,
@@ -667,13 +824,7 @@ impl LaunchLoadoutDialog {
             );
         }
         list.pop_clip();
-        if scroll.scroll[1] {
-            for (key, b) in [("vScroll", scroll.v_scroll_bounds), ("vScrollKnob", scroll.v_knob_bounds)] {
-                styles.get("defaultPane").drawable(key).unwrap().draw(
-                    list, Bounds::new(pane.x + b.x, pane.y + b.y, b.width, b.height), s, 1.0,
-                );
-            }
-        }
+        self.requirements.draw_bar(list, styles, s, "defaultPane");
     }
     pub fn draw(
         &mut self,
@@ -687,34 +838,23 @@ impl LaunchLoadoutDialog {
         if !self.shown {
             return;
         }
-        let description = view
-            .sector(self.destination.unwrap())
-            .preset
-            .and_then(|id| view.presets.all[id as usize].description.as_deref());
-        self.description_height = description.map_or(0.0, |description| {
-            metrics.wrapped_height(
-                description,
-                FontKind::Default,
-                self.scale,
-                self.pane().width - 20.0 * self.scale,
-            )
-        });
-        self.clamp_scroll();
-        styles.drawables["black9"].draw(
-            list,
-            Bounds::new(0.0, 0.0, self.viewport[0], self.viewport[1]),
-            self.scale,
-            1.0,
-        );
-        list.color = WHITE;
+        let layout = self.layout(view, metrics);
+        let dialog = styles.get("defaultDialog");
+        let bounds = Bounds::new(0.0, 0.0, self.viewport[0], self.viewport[1]);
+        dialog.drawable("stageBackground").unwrap().draw(list, bounds, self.scale, 1.0);
+        dialog.drawable("background").unwrap().draw(list, bounds, self.scale, 1.0);
+        list.color = dialog.color("titleFontColor").unwrap();
         list.text(
             view.bundle.resolve("@configure"),
-            [self.viewport[0] / 2.0, self.viewport[1] - 32.0 * self.scale],
+            layout.title,
             self.scale,
             0.0,
             align::CENTER,
             FontKind::Default,
         );
+        let [x, y, width, height] = layout.divider.rect();
+        list.rect(x, y, width, height);
+        list.color = WHITE;
         let source = &*view.sector(self.from.unwrap());
         let name = source.name(
             &view.planets.all[source.planet as usize],
@@ -722,22 +862,22 @@ impl LaunchLoadoutDialog {
         );
         list.text(
             view.bundle.format("launch.from", &[&name]),
-            [self.viewport[0] / 2.0, self.viewport[1] - 82.0 * self.scale],
+            layout.source,
             self.scale,
             0.0,
             align::CENTER,
             FontKind::Default,
         );
         if self.allow_schematics(view) {
-            list.push_clip(self.pane().rect());
+            let area = self.main.area();
+            list.push_clip(area.rect());
             for (index, schematic) in self.choices.iter().enumerate() {
                 let b = self.card(index);
-                let selected = Rc::ptr_eq(self.selected.as_ref().unwrap(), schematic);
                 let [x, y] = self.pointer;
-                let over = self.pane().contains(x, y) && b.contains(x, y);
+                let over = !self.loadout.shown && area.contains(x, y) && b.contains(x, y);
                 let state = if over && self.pressed == Some(Hit::Schematic(index)) {
                     "down"
-                } else if selected {
+                } else if self.checked == Some(index) {
                     "checked"
                 } else if over {
                     "over"
@@ -757,43 +897,39 @@ impl LaunchLoadoutDialog {
                 );
             }
             list.pop_clip();
+            self.main.draw_bar(list, styles, self.scale, "defaultPane");
             list.color = WHITE;
             list.text(
                 view.bundle
                     .format("launch.capacity", &[&self.last_capacity.to_string()]),
-                [self.viewport[0] / 2.0, 226.0 * self.scale],
+                layout.capacity,
                 self.scale,
                 0.0,
                 align::CENTER,
                 FontKind::Default,
             );
-        } else if let Some(description) = description {
-            let p = self.pane();
-            list.push_clip(p.rect());
+        } else if let Some(description) = self.description(view) {
+            let p = self.main.widget();
+            list.push_clip(self.main.area().rect());
             list.color = WHITE;
             list.text_wrapped(
                 description,
-                [
-                    self.viewport[0] / 2.0,
-                    p.y + p.height + self.description_scroll,
-                ],
-                p.width - 20.0 * self.scale,
+                [p.x + p.width / 2.0, p.y + p.height / 2.0],
+                p.width,
                 self.scale,
-                align::TOP | align::CENTER,
+                align::CENTER,
                 FontKind::Default,
             );
             list.pop_clip();
+            self.main.draw_bar(list, styles, self.scale, "defaultPane");
         }
         let allow = self.allow_resources(view);
-        self.draw_requirements(list, view, allow, styles, metrics);
+        self.draw_requirements(list, view, styles, &layout);
         if !self.valid {
-            list.color = rgba(0xff341cff);
+            list.color = WHITE;
             list.text(
                 view.bundle.resolve("@sector.missingresources"),
-                [
-                    self.viewport[0] / 2.0,
-                    if self.rows() { 154.0 } else { 98.0 } * self.scale,
-                ],
+                layout.missing,
                 self.scale,
                 0.0,
                 align::CENTER,

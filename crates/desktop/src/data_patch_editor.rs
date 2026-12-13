@@ -32,6 +32,8 @@ where
         &mut World,
         &mut UnitWorld,
         &mut CombatWorld,
+        &mut mindustry::content::Planets,
+        &mut mindustry::content::SectorPresets,
         &ContentRegistry,
         &TileRef,
         NativeTileMutation,
@@ -42,32 +44,38 @@ where
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
+        planets: &mut mindustry::content::Planets,
+        sector_presets: &mut mindustry::content::SectorPresets,
         registry: &ContentRegistry,
         tile: &TileRef,
     ) -> io::Result<()> {
-        (self.0)(world, units, combat, registry, tile, NativeTileMutation::Remove)
+        (self.0)(world, units, combat, planets, sector_presets, registry, tile, NativeTileMutation::Remove)
     }
     fn set_floor(
         &mut self,
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
+        planets: &mut mindustry::content::Planets,
+        sector_presets: &mut mindustry::content::SectorPresets,
         registry: &ContentRegistry,
         tile: &TileRef,
         floor: ContentRef,
     ) -> io::Result<()> {
-        (self.0)(world, units, combat, registry, tile, NativeTileMutation::Floor(floor))
+        (self.0)(world, units, combat, planets, sector_presets, registry, tile, NativeTileMutation::Floor(floor))
     }
     fn set_overlay(
         &mut self,
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
+        planets: &mut mindustry::content::Planets,
+        sector_presets: &mut mindustry::content::SectorPresets,
         registry: &ContentRegistry,
         tile: &TileRef,
         overlay: ContentRef,
     ) -> io::Result<()> {
-        (self.0)(world, units, combat, registry, tile, NativeTileMutation::Overlay(overlay))
+        (self.0)(world, units, combat, planets, sector_presets, registry, tile, NativeTileMutation::Overlay(overlay))
     }
 }
 
@@ -133,8 +141,6 @@ impl super::Application {
         let net = &mut self.net;
         let net_server = &mut self.net_server;
         let net_client = &mut self.net_client;
-        let planets = std::cell::RefCell::new(&mut self.planets.all);
-        let presets = &self.sector_presets.all;
         let universe = &mut self.universe;
         let schematics = &mut self.schematics;
         let schematic_errors = &mut self.ui.error_message;
@@ -158,13 +164,14 @@ impl super::Application {
             |world: &mut World,
              units: &mut UnitWorld,
              combat: &mut CombatWorld,
+             planets: &mut mindustry::content::Planets,
+             sector_presets: &mut mindustry::content::SectorPresets,
              registry: &ContentRegistry,
              tile: &TileRef,
              mutation: NativeTileMutation| renderer.borrow_mut().with_marker_resources(|resources| {
                 let logic_text = mindustry::logic::message_runtime::LogicText {
                     bundle, icons: resources.icons, system_language, mobile,
                 };
-                let mut planets = planets.borrow_mut();
                 let mut services = RuntimeServices {
                     script_events: script_events.clone(),
                     script_tech_tree: &script_tech_tree,
@@ -182,8 +189,8 @@ impl super::Application {
                     net: &mut *net,
                     net_server: &mut *net_server,
                     net_client: Some(&mut *net_client),
-                    planets: &mut **planets,
-                    presets,
+                    planets: &mut planets.all,
+                    presets: &sector_presets.all,
                     universe: &mut *universe,
                     schematics: Some(&mut *schematics),
                     schematic_errors: Some(&mut *schematic_errors),
@@ -264,6 +271,8 @@ impl super::Application {
             world: &mut self.logic.world,
             units: Some(&mut self.logic.units),
             combat: Some(&mut self.logic.combat),
+            planets: &mut self.planets,
+            sector_presets: &mut self.sector_presets,
             weather: &weather,
             effects: &effects,
             waves: &mut self.waves,
@@ -271,8 +280,8 @@ impl super::Application {
             headless: false,
             editor,
             planet: planet.as_deref(),
-            block_post_init: &mut |block, items| {
-                block.post_init(items, &planets.borrow(), mindustry::content::Planets::SUN);
+            block_post_init: &mut |block, items, planets| {
+                block.post_init(items, &planets.all, mindustry::content::Planets::SUN);
             },
             effect_reader: &effect_reader,
             sounds: self.logic.declared_sounds.clone(),

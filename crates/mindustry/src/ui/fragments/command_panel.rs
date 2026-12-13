@@ -11,6 +11,7 @@ use crate::{
     ui::{Bundle, Styles, UiInput, element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::icon_code, styles::Drawable},
 };
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
 pub struct CommandUnitTypeView {
@@ -64,6 +65,7 @@ struct Press {
 struct Listener {
     hit: Hit,
     tooltip: Tooltip,
+    press_until: Option<Instant>,
 }
 
 pub struct CommandPanel {
@@ -122,7 +124,7 @@ impl CommandPanel {
         self.listeners = entries.into_iter().map(|(hit, text, mobile)| {
             let tooltip = Tooltip::new(text);
             tooltip.set_allow_mobile(mobile);
-            Listener { hit, tooltip }
+            Listener { hit, tooltip, press_until: None }
         }).collect();
     }
 
@@ -240,6 +242,11 @@ impl CommandPanel {
                 self.pressed = self.hit_at(self.pointer, view)
                     .filter(|hit| !right || matches!(hit, Hit::Unit(_)))
                     .map(|hit| Press { hit, right });
+                // Arc ClickListener starts its visual press on touchDown.
+                if let Some(press) = &self.pressed && !matches!(press.hit, Hit::Unit(_)) {
+                    let listener = self.listeners.iter_mut().find(|entry| entry.hit == press.hit).unwrap();
+                    listener.press_until = Some(Instant::now() + Duration::from_millis(100));
+                }
             }
             UiInput::PointerUp | UiInput::PointerRightUp => {
                 let right = matches!(event, UiInput::PointerRightUp);
@@ -336,10 +343,13 @@ impl CommandPanel {
     fn draw_button(&self, list: &mut DrawList, button: &CommandButtonView, hit: Hit,
         bounds: Bounds, styles: &Styles)
     {
-        let pressed = self.pressed.as_ref().is_some_and(|press| press.hit == hit && !press.right)
-            && bounds.contains(self.pointer[0], self.pointer[1]);
+        let over = bounds.contains(self.pointer[0], self.pointer[1]);
+        let held = self.pressed.as_ref().is_some_and(|press| press.hit == hit && !press.right);
+        let pressed = (held && over) || self.listeners.iter().any(|entry| {
+            entry.hit == hit && entry.press_until.is_some_and(|until| Instant::now() < until)
+        });
         let state = if pressed { "down" } else if button.checked { "checked" }
-            else if bounds.contains(self.pointer[0], self.pointer[1]) { "over" } else { "up" };
+            else if over { "over" } else { "up" };
         styles.get("clearNoneTogglei").drawable(state).unwrap().draw(list, bounds, self.scale, 1.0);
         list.color = WHITE;
         let center = [bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0];

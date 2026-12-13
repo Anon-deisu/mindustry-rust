@@ -243,13 +243,18 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
     if super::repair_content::initialize(world, reference) {
         return Ok(());
     }
+    if super::special_turret_content::initialize(world, reference) {
+        return Ok(());
+    }
     if super::barrier_content::initialize(world, reference) {
         return Ok(());
     }
     if let Some(definition) = world.defense.blocks.get(&reference.object_id()) {
         use crate::world::blocks::defense::runtime::DefenseBlock;
-        if matches!(&*definition.borrow(), DefenseBlock::TargetDummy(_)) {
-            // TargetDummy inherits Block.init and configures int[], not UnlockableContent.
+        if matches!(&*definition.borrow(),
+            DefenseBlock::TargetDummy(_) | DefenseBlock::Shockwave(_) | DefenseBlock::ShockMine(_))
+        {
+            // All inherit Block.init. Only TargetDummy registers a configuration (int[]).
             world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
             return Ok(());
         }

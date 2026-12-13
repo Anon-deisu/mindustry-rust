@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/world/blocks/production/AttributeCrafter.java
 use super::{CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionBlock, ProductionContext};
 use crate::world::{Block, Definition};
+use crate::arc::math::Mathf;
 
 pub struct AttributeCrafter {
     pub crafter: GenericCrafter,
@@ -51,12 +52,12 @@ impl AttributeCrafterBuild {
         environment_attribute: f32,
     ) -> f32 {
         block.base_efficiency
-            + block.max_boost.min(block.boost_scale * self.attrsum)
+            + Mathf::min(block.max_boost, block.boost_scale * self.attrsum)
             + environment_attribute
     }
     pub fn output_multiplier(&self, block: &AttributeCrafter, environment_attribute: f32) -> f32 {
         block.base_efficiency
-            + block.max_boost.min(block.output_scale * self.attrsum)
+            + Mathf::min(block.max_boost, block.output_scale * self.attrsum)
             + environment_attribute
     }
     pub fn efficiency_scale(&self, block: &AttributeCrafter, environment_attribute: f32) -> f32 {

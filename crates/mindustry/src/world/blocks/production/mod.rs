@@ -79,6 +79,9 @@ pub trait ProductionContext {
         direction: i32,
     ) -> std::io::Result<()>;
     fn dump_timer(&mut self, building: &Building, interval: f32) -> bool;
+    fn dump_timer_building(&mut self, building: &mut Building, interval: f32) -> bool {
+        self.dump_timer(building, interval)
+    }
     fn was_visible(&self, building: &Building) -> bool;
     fn chance_delta(&mut self, chance: f64, delta: f32) -> bool;
     fn chance(&mut self, chance: f64) -> bool;
@@ -129,15 +132,11 @@ pub enum ProductionEffect {
 }
 
 pub(crate) fn approach(value: f32, target: f32, amount: f32) -> f32 {
-    if value < target {
-        (value + amount).min(target)
-    } else {
-        (value - amount).max(target)
-    }
+    crate::arc::math::Mathf::approach(value, target, amount)
 }
 
 pub(crate) fn lerp_delta(value: f32, target: f32, alpha: f32, delta: f32) -> f32 {
-    value + (target - value) * (alpha * delta).clamp(0.0, 1.0)
+    crate::arc::math::Mathf::lerp_delta(value, target, alpha, delta)
 }
 
 pub(crate) fn read_f32(read: &mut (impl std::io::Read + ?Sized)) -> std::io::Result<f32> {

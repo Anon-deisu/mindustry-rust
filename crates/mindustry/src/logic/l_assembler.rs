@@ -6,9 +6,12 @@ use super::{
 use crate::arc::{graphics::Color, math::Rand, util::strings};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
+    sync::{Arc, LazyLock, RwLock},
 };
+
+pub type CustomParser = Arc<dyn Fn(Vec<String>) -> Result<LStatement, ParseError> + Send + Sync>;
 
 #[derive(Debug)]
 pub enum AssembleError {
@@ -40,6 +43,11 @@ pub struct LAssembler {
     globals: HashMap<String, VarRef>,
 }
 impl LAssembler {
+    pub fn custom_parsers() -> &'static RwLock<HashMap<String, CustomParser>> {
+        static PARSERS: LazyLock<RwLock<HashMap<String, CustomParser>>> =
+            LazyLock::new(|| RwLock::new(HashMap::new()));
+        &PARSERS
+    }
     pub fn new(privileged: bool, globals: &GlobalVars) -> Self {
         let mut out = Self {
             logic_fx: globals.logic_fx.clone(),
@@ -65,14 +73,13 @@ impl LAssembler {
         globals: &GlobalVars,
         allow_logic_data: bool,
     ) -> Result<Self, AssembleError> {
-        let mut parser = LParser::new(text, privileged);
-        parser.status_names = globals
+        let mut assembler = Self::new(privileged, globals);
+        let status_names = globals
             .vars
             .keys()
             .filter_map(|s| s.strip_prefix("@status-").map(str::to_owned))
             .collect();
-        let statements = parser.parse()?;
-        let mut assembler = Self::new(privileged, globals);
+        let statements = Self::read(text, privileged, status_names)?;
         for statement in statements {
             // ClientDataStatement.build returns null before creating its variables.
             if statement.opcode == "clientdata" && !allow_logic_data {
@@ -88,6 +95,18 @@ impl LAssembler {
             .iter()
             .map(|s| format!("{}\n", s.write()))
             .collect()
+    }
+    pub fn read(
+        text: &str,
+        privileged: bool,
+        status_names: HashSet<String>,
+    ) -> Result<Vec<LStatement>, ParseError> {
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut parser = LParser::new(text, privileged);
+        parser.status_names = status_names;
+        parser.parse()
     }
     pub fn put_var(&mut self, name: &str) -> VarRef {
         if let Some(index) = self.names.get(name) {
@@ -182,7 +201,7 @@ impl LAssembler {
             )
             .to_double_bits();
         }
-        parse_decimal(symbol)
+        strings::parse_double(symbol, f64::NAN)
     }
     fn build(&mut self, s: &LStatement) -> Result<LInstruction, AssembleError> {
         let f = &s.fields;
@@ -558,145 +577,4 @@ pub fn unescape(value: &str) -> Vec<u16> {
         i += 1;
     }
     out
-}
-
-// Source: Arc/arc-core/src/arc/util/Strings.java
-/// Arc's parser deliberately differs from Java Double.parseDouble: mantissa
-/// integers must fit a long, fractional digits truncate at eighteen, and D
-/// suffixes/Infinity/NaN are not accepted numeric literals.
-pub fn parse_decimal(value: &str) -> f64 {
-    let chars: Vec<u16> = value.encode_utf16().collect();
-    let len = chars.len();
-    if len == 0 {
-        return f64::NAN;
-    }
-    let (mut sign, mut start, mut end) = (1i64, 0usize, len);
-    if matches!(chars[len - 1], 70 | 102 | 46) {
-        end -= 1;
-    }
-    if chars[0] == 43 {
-        start = 1;
-    }
-    if chars[0] == 45 {
-        start = 1;
-        sign = -1;
-    }
-    if start >= end {
-        return f64::NAN;
-    }
-    let (mut dot, mut exponent_index) = (None, None);
-    for (i, &c) in chars.iter().enumerate().take(end).skip(start) {
-        if c == 46 {
-            if dot.replace(i).is_some() {
-                return f64::NAN;
-            }
-        }
-        if c == 101 || c == 69 {
-            if exponent_index.replace(i).is_some() {
-                return f64::NAN;
-            }
-        }
-    }
-    if let (Some(dot), Some(e)) = (dot, exponent_index) {
-        if dot > e {
-            return f64::NAN;
-        }
-    }
-    let mantissa_end = exponent_index.unwrap_or(end);
-    let exponent = if let Some(e) = exponent_index {
-        let Some(value) = parse_long(&chars[e + 1..end]) else {
-            return f64::NAN;
-        };
-        if value == i64::MIN {
-            return f64::NAN;
-        }
-        value
-    } else {
-        0
-    };
-    if let Some(dot) = dot {
-        let whole = if start == dot {
-            0
-        } else {
-            let Some(value) = parse_long(&chars[start..dot]) else {
-                return f64::NAN;
-            };
-            value
-        };
-        if whole < 0 {
-            return f64::NAN;
-        }
-        let digits = mantissa_end - (dot + 1);
-        if digits == 0 {
-            return whole as f64 * 10.0_f64.powf(exponent as f64) * sign as f64;
-        }
-        let used = digits.min(18);
-        let Some(decimal) = parse_long(&chars[dot + 1..dot + 1 + used]) else {
-            return f64::NAN;
-        };
-        if decimal < 0 {
-            return f64::NAN;
-        }
-        if chars[dot + 1 + used..mantissa_end]
-            .iter()
-            .any(|c| !(48..=57).contains(c))
-        {
-            return f64::NAN;
-        }
-        let pow = 10.0_f64.powi(used as i32);
-        let p = pow as i64;
-        let mantissa = if whole <= (i64::MAX - decimal) / p {
-            (whole * p + decimal) as f64 / pow
-        } else {
-            whole as f64 + decimal as f64 / pow
-        };
-        return mantissa * 10.0_f64.powf(exponent as f64) * sign as f64;
-    }
-    let Some(whole) = parse_long(&chars[start..mantissa_end]) else {
-        return f64::NAN;
-    };
-    if whole == i64::MIN {
-        return f64::NAN;
-    }
-    if exponent_index.is_some() {
-        whole as f64 * 10.0_f64.powf(exponent as f64) * sign as f64
-    } else {
-        whole.wrapping_mul(sign) as f64
-    }
-}
-fn parse_long(chars: &[u16]) -> Option<i64> {
-    if chars.is_empty() {
-        return None;
-    }
-    let mut negative = false;
-    let mut index = 0;
-    let mut limit = -i64::MAX;
-    if chars[0] < 48 {
-        match chars[0] {
-            45 => {
-                negative = true;
-                limit = i64::MIN;
-            }
-            43 => {}
-            _ => return None,
-        }
-        if chars.len() == 1 {
-            return None;
-        }
-        index = 1;
-    }
-    let mut result = 0i64;
-    let multmin = limit / 10;
-    for &c in &chars[index..] {
-        let digit = strings::character_digit(c, 10)? as i64;
-        if result < multmin {
-            return None;
-        }
-        result *= 10;
-        if result < limit + digit {
-            return None;
-        }
-        result -= digit;
-    }
-    Some(if negative { result } else { -result })
 }

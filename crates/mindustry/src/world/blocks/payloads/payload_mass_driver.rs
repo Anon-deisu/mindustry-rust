@@ -285,31 +285,37 @@ impl PayloadDriverStateData {
                 <= block.range * block.range)
             .then_some(other.id)
     }
-    /// Returns false when the tap has been consumed; deselect is separate UI state.
+    /// Keeps the upstream tileConfig receiver as the only authority that changes the link.
     pub fn configure_tapped(
-        &mut self,
+        &self,
         building: &Building,
         other: &Building,
         other_is_driver: bool,
         block: &PayloadMassDriver,
-    ) -> (bool, bool) {
+    ) -> crate::world::blocks::distribution::mass_driver::DriverConfigureTap {
         if building.object_ref() == other.object_ref() {
             let deselect = self.link == -1;
-            self.link = -1;
-            return (false, deselect);
+            return crate::world::blocks::distribution::mass_driver::DriverConfigureTap::Configure {
+                link: -1,
+                deselect,
+            };
         }
         if self.link == other.tile {
-            self.link = -1;
-            (false, false)
+            crate::world::blocks::distribution::mass_driver::DriverConfigureTap::Configure {
+                link: -1,
+                deselect: false,
+            }
         } else if other_is_driver
             && other.team == building.team
             && (other.x - building.x).powi(2) + (other.y - building.y).powi(2)
                 <= block.range * block.range
         {
-            self.link = other.tile;
-            (false, false)
+            crate::world::blocks::distribution::mass_driver::DriverConfigureTap::Configure {
+                link: other.tile,
+                deselect: false,
+            }
         } else {
-            (true, false)
+            crate::world::blocks::distribution::mass_driver::DriverConfigureTap::Continue
         }
     }
 

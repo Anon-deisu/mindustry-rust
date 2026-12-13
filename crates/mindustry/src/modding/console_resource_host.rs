@@ -1,4 +1,4 @@
-// Sources: type/Item.java, type/Liquid.java, ctype/UnlockableContent.java,
+// Sources: type/Item.java, type/Liquid.java, type/StatusEffect.java, ctype/UnlockableContent.java,
 // ctype/Content.java, Arc Color.java and TextureRegion.java.
 use super::{
     console_content_host::{unlockable_fields, unlockable_methods},
@@ -38,6 +38,8 @@ pub enum ResourcePart {
     TeamColor(crate::TeamId),
     TeamPalette(crate::TeamId, usize),
     ItemColor(ContentRef),
+    StatusColor(ContentRef),
+    StatusApplyColor(ContentRef),
     BlockMapColor(ContentRef),
     BlockOutlineColor(ContentRef),
     BlockLightColor(ContentRef),
@@ -55,7 +57,8 @@ impl ResourcePart {
         match self {
             Self::TeamColor(id) => format!("teamColor:{id}"),
             Self::TeamPalette(id, index) => format!("teamPalette:{id}:{index}"),
-            Self::ItemColor(r) | Self::LiquidColor(r) => format!("color:{}", r.object_id()),
+            Self::ItemColor(r) | Self::LiquidColor(r) | Self::StatusColor(r) => format!("color:{}", r.object_id()),
+            Self::StatusApplyColor(r) => format!("statusApplyColor:{}", r.object_id()),
             Self::BlockMapColor(r) => format!("blockMapColor:{}", r.object_id()),
             Self::BlockOutlineColor(r) => format!("blockOutlineColor:{}", r.object_id()),
             Self::BlockLightColor(r) => format!("blockLightColor:{}", r.object_id()),
@@ -95,6 +98,8 @@ impl ResourcePart {
             Self::TeamColor(id) => crate::game::Team::get(i32::from(*id)).color,
             Self::TeamPalette(id, index) => crate::game::Team::get(i32::from(*id)).palette[*index],
             Self::ItemColor(r) => world.items.resolve(r).color,
+            Self::StatusColor(r) => runtime.logic.units.status_effects.resolve(r).color,
+            Self::StatusApplyColor(r) => runtime.logic.units.status_effects.resolve(r).apply_color,
             Self::BlockMapColor(r) => world.resolve_block(r).map_color,
             Self::BlockOutlineColor(r) => world.resolve_block(r).outline_color,
             Self::BlockLightColor(r) => world.resolve_block(r).light_color,
@@ -186,6 +191,35 @@ impl CanonicalRuntime<'_> {
             }
             _ => match value {
                 ContentValue::Block(r) => return self.block_field(r, name),
+                ContentValue::Status(r) => {
+                    let effect = self.logic.units.status_effects.resolve(r);
+                    match name {
+                        "damageMultiplier" => num(effect.damage_multiplier),
+                        "healthMultiplier" => num(effect.health_multiplier),
+                        "speedMultiplier" => num(effect.speed_multiplier),
+                        "reloadMultiplier" => num(effect.reload_multiplier),
+                        "buildSpeedMultiplier" => num(effect.build_speed_multiplier),
+                        "dragMultiplier" => num(effect.drag_multiplier),
+                        "transitionDamage" => num(effect.transition_damage),
+                        "disarm" => Bool(effect.disarm),
+                        "damage" => num(effect.damage),
+                        "intervalDamageTime" => num(effect.interval_damage_time),
+                        "intervalDamage" => num(effect.interval_damage),
+                        "intervalDamagePierce" => Bool(effect.interval_damage_pierce),
+                        "effectChance" => num(effect.effect_chance),
+                        "parentizeEffect" => Bool(effect.parentize_effect),
+                        "permanent" => Bool(effect.permanent),
+                        "reactive" => Bool(effect.reactive),
+                        "dynamic" => Bool(effect.dynamic),
+                        "show" => Bool(effect.show),
+                        "color" => ResourcePart::StatusColor(r.clone()).wrap(),
+                        "applyExtend" => Bool(effect.apply_extend),
+                        "applyColor" => ResourcePart::StatusApplyColor(r.clone()).wrap(),
+                        "parentizeApplyEffect" => Bool(effect.parentize_apply_effect),
+                        "outline" => Bool(effect.outline),
+                        _ => return Err(missing(&HostObject::Content(value.clone()), name)),
+                    }
+                }
                 ContentValue::Item(r) => {
                     let item = self.logic.world.items.resolve(r);
                     match name {
@@ -245,6 +279,8 @@ impl CanonicalRuntime<'_> {
         use HostValue::Bool;
         let content = self.content_receiver(value)?;
         Ok(match (name, args, value) {
+            ("reactsWith", [HostValue::Object(HostObject::Content(ContentValue::Status(other)))], ContentValue::Status(r)) =>
+                Bool(self.logic.units.status_effects.resolve(r).reacts_with(other)),
             ("isOnPlanet", [planet], _) => {
                 let id = match planet {
                     HostValue::Null => None,

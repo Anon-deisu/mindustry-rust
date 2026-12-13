@@ -204,9 +204,21 @@ fn number_plain(number: &Number) -> String {
 }
 
 pub fn parse_document(text: &str) -> Result<Jval, ParseError> {
+    parse_document_with_string_fields(text, &[])
+}
+
+/// Json.readValue(String.class) uses JsonValue.asString, which retains the
+/// original numeric token. Only the requested fields of the root object use it.
+pub(super) fn parse_document_with_string_fields(
+    text: &str,
+    string_fields: &[&str],
+) -> Result<Jval, ParseError> {
     let mut parser = Parser::new(text, false);
     parser.space();
-    let value = parser.value()?;
+    let value = match parser.current() {
+        Some('{') => parser.object(false, string_fields)?,
+        _ => parser.value()?,
+    };
     parser.end(value)
 }
 pub fn parse_hjson_document(text: &str) -> Result<Jval, ParseError> {
@@ -218,7 +230,7 @@ pub fn parse_hjson_document(text: &str) -> Result<Jval, ParseError> {
     }
     // Hparser's root grammar permits either a braceless object or a single value.
     let root_start = parser.index;
-    match parser.object(true).and_then(|v| parser.end(v)) {
+    match parser.object(true, &[]).and_then(|v| parser.end(v)) {
         Ok(value) => Ok(value),
         Err(object_error) => {
             parser.index = root_start;
@@ -313,13 +325,13 @@ impl Parser {
         match self.current() {
             Some('"') => Ok(Jval::String(self.string(true)?)),
             Some('\'') if self.hjson => Ok(Jval::String(self.string(true)?)),
-            Some('{') => self.object(false),
+            Some('{') => self.object(false, &[]),
             Some('[') => self.array(),
             Some(_) => self.bare_value(),
             None => Err(self.error("Unexpected end of input")),
         }
     }
-    fn object(&mut self, braceless: bool) -> Result<Jval, ParseError> {
+    fn object(&mut self, braceless: bool, string_fields: &[&str]) -> Result<Jval, ParseError> {
         if !braceless {
             self.advance();
         }
@@ -338,7 +350,14 @@ impl Parser {
                 return Err(self.error("Expected ':'"));
             }
             self.space();
-            let value = self.value()?;
+            let start = self.index;
+            let mut value = self.value()?;
+            if string_fields.contains(&key.as_str())
+                && matches!(value, Jval::Number(_) | Jval::Bool(_))
+            {
+                let raw: String = self.chars[start..self.index].iter().collect();
+                value = Jval::String(raw.trim_end().to_owned());
+            }
             object.push((key, value));
             self.space();
             if self.take(',') {

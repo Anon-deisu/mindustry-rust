@@ -141,7 +141,16 @@ impl IosHost for NativeHost {
     fn end_security_scoped_access(&mut self, url: &DocumentUrl) -> io::Result<()> {
         self.services.documents.end(url)
     }
+    fn show_document_error(&mut self, error: io::Error) {
+        self.runtime().show_native_error(error.to_string());
+    }
     fn choose_result(&mut self, _params: &FileChooserParams, files: &[PathBuf]) -> io::Result<()> {
+        // FileChooserParams.handleChooseResult skips the consumer if every
+        // coordinated read failed. Finish the pending request without a file.
+        if files.is_empty() {
+            self.services.cancel()?;
+            return Ok(());
+        }
         self.services.selected(files)
     }
     fn import_file(&mut self, file: &Path) -> io::Result<()> { self.runtime().import_file(file) }

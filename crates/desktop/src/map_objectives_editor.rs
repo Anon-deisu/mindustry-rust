@@ -8,7 +8,7 @@ impl Application {
     pub(super) fn show_map_objectives(&mut self)->io::Result<()> {
         self.ui.editor.objectives.show(&self.logic.state.rules.borrow().objectives);
         self.ui.editor.objectives.sync_pointer(self.input.pointer);
-        self.ui.editor.objectives.set_mobile(false);
+        self.ui.editor.objectives.set_mobile(self.ui.menu.platform.mobile);
         self.ui.editor.objectives.fields.logic_localization=self.ui.settings.settings.get_bool("logiclocalization");
         Ok(())
     }
@@ -49,6 +49,7 @@ impl Application {
                     eprintln!("[LogicDialog] {error}");
                 }
                 self.ui.logic_dialog.in_editor=true;
+                self.ui.logic_dialog.set_pointer(self.input.pointer);
             }
             MapObjectivesCommand::Text(command)=>{return Ok(Some(mindustry::ui::UiAction::TextFieldCommand(command)));}
         }

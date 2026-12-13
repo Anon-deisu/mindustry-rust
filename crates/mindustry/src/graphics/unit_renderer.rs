@@ -438,7 +438,7 @@ impl UnitRenderer {
                                 rotation: 0.0,
                             })
                         }
-                        WeaponTargetRef::Bullet(_) | WeaponTargetRef::Position { .. } => None,
+                        WeaponTargetRef::Bullet(_) | WeaponTargetRef::Position(_) => None,
                         })
                     } else {
                         None

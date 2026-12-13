@@ -59,10 +59,10 @@ impl WeaponTargetRef {
                     valid: bullet.added,
                 }
             }
-            Self::Position { team, x_bits, y_bits } => WeaponTarget {
+            Self::Position(reference) => WeaponTarget {
                 reference: self.clone(),
-                team: *team,
-                position: Vec2::new(f32::from_bits(*x_bits), f32::from_bits(*y_bits)),
+                team: reference.team(),
+                position: reference.position(),
                 delta: Vec2::ZERO,
                 hit_size: 0.0,
                 priority: 0.0,
@@ -87,7 +87,7 @@ impl WeaponTargetRef {
             }
             Self::Building(reference) => world.resolve_building_ref_with_detached(units, reference, &[], detached.as_slice(), &[]).added,
             Self::Bullet(reference) => combat.captured_bullet_ref(reference).added,
-            Self::Position { .. } => false,
+            Self::Position(_) => false,
         }
     }
 }

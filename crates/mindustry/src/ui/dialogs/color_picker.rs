@@ -235,14 +235,14 @@ impl ColorPicker {
         None
     }
 
-    pub(super) fn focused_text_field_id(&self) -> Option<u64> {
+    pub(crate) fn focused_text_field_id(&self) -> Option<u64> {
         self.hex_editor
             .as_ref()
             .filter(|field| self.shown && field.focused())
             .map(TextField::instance_id)
     }
 
-    pub(super) fn cancel_native_repeat(&mut self, field_id: u64) {
+    pub(crate) fn cancel_native_repeat(&mut self, field_id: u64) {
         if let Some(field) = &mut self.hex_editor {
             field.cancel_native_repeat(field_id);
         }
@@ -264,7 +264,7 @@ impl ColorPicker {
     }
 
     /// The rules and logic dialogs own native keyboard focus and clipboard dispatch.
-    pub(super) fn input_with_text(
+    pub(crate) fn input_with_text(
         &mut self,
         event: UiInput,
         style: &TextFieldStyle,
@@ -448,7 +448,7 @@ impl ColorPicker {
         }
     }
 
-    pub(super) fn draw_with_text(
+    pub(crate) fn draw_with_text(
         &mut self,
         list: &mut DrawList,
         bundle: &Bundle,

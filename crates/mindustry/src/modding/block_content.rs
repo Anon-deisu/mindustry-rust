@@ -94,8 +94,12 @@ pub(crate) fn resolve_class(
         "RepairTower" => Ok(BlockClass::RepairTower),
         "RepairTurret" => Ok(BlockClass::RepairTurret),
         "TargetDummy" => Ok(BlockClass::TargetDummy),
+        "ShockwaveTower" => Ok(BlockClass::ShockwaveTower),
+        "ShockMine" => Ok(BlockClass::ShockMine),
         "UnitBlock" => Ok(BlockClass::UnitBlock),
         "BuildTurret" => Ok(BlockClass::BuildTurret),
+        "PointDefenseTurret" => Ok(BlockClass::PointDefenseTurret),
+        "TractorBeamTurret" => Ok(BlockClass::TractorBeamTurret),
         "UnitFactory" => Ok(BlockClass::UnitFactory),
         "Reconstructor" => Ok(BlockClass::Reconstructor),
         "StorageBlock" => Ok(BlockClass::StorageBlock),
@@ -253,6 +257,21 @@ pub(crate) fn install(
     if class == BlockClass::TargetDummy {
         return super::dummy_content::construct(world, id, name, registry);
     }
+    if matches!(class, BlockClass::ShockwaveTower | BlockClass::ShockMine) {
+        use crate::world::blocks::defense::{
+            runtime::DefenseBlock, shock_mine::ShockMine, shockwave_tower::ShockwaveTower,
+        };
+        let mut block = crate::world::Block::new(id, name);
+        let (subclass, definition) = if class == BlockClass::ShockwaveTower {
+            ("ShockwaveTower", DefenseBlock::Shockwave(ShockwaveTower::new(&mut block)))
+        } else {
+            ("ShockMine", DefenseBlock::ShockMine(ShockMine::new(&mut block)))
+        };
+        block.subclass = Some(subclass.into());
+        let reference = world.blocks.declare(block, class);
+        world.defense.register(&reference, definition);
+        return reference;
+    }
     if class == BlockClass::RepairTower {
         use crate::world::blocks::{defense::runtime::DefenseBlock, units::repair_tower::RepairTower};
         let mut block = crate::world::Block::new(id, name);
@@ -288,6 +307,12 @@ pub(crate) fn install(
         let reference = world.blocks.declare(block, class);
         world.defense.register(&reference, DefenseBlock::BuildTurret(turret));
         return reference;
+    }
+    if class == BlockClass::PointDefenseTurret {
+        return super::special_turret_content::construct_point(world, id, name);
+    }
+    if class == BlockClass::TractorBeamTurret {
+        return super::special_turret_content::construct_tractor(world, id, name, registry);
     }
     if class == BlockClass::UnitFactory {
         return super::unit_factory_content::construct(world, id, name);

@@ -98,17 +98,9 @@ impl<'a, 'units> TransferView<'a, 'units> {
             .map(|reference| self.capture(&reference))
     }
     pub fn nearby_key(&self, key: RefKey, direction: i32) -> Option<RefKey> {
-        let building = self.building(key);
-        let size = self.world.resolve_block(&building.block).size;
-        let (dx, dy) = match direction.rem_euclid(4) {
-            0 => (size / 2 + 1, 0),
-            1 => (0, size / 2 + 1),
-            2 => (-(size + 1) / 2, 0),
-            _ => (0, -(size + 1) / 2),
-        };
-        self.world
-            .tile(building.tile_x() + dx, building.tile_y() + dy)
-            .and_then(|tile| tile.build.as_ref())
+        super::nearby_tile(self.world, self.building(key), direction)?
+            .build
+            .as_ref()
             .map(|reference| self.capture(reference))
     }
     pub fn relative_direction(&self, source: RefKey, destination: RefKey) -> i32 {
@@ -669,7 +661,7 @@ pub fn handle_item_ref(
             }
         }
         ItemHandler::State => {
-            let (facing, relative, source_tile) = {
+            let (direction, source_tile) = {
                 let view = TransferView::new(
                     world,
                     access,
@@ -677,11 +669,16 @@ pub fn handle_item_ref(
                     detached_building.as_deref(),
                 );
                 let from = view.capture(source);
-                (
-                    view.facing_direction(from, view.capture(destination)),
-                    view.relative_direction(from, view.capture(destination)),
-                    view.building(from).tile,
-                )
+                let to = view.capture(destination);
+                let direction = match view.state(to).unwrap() {
+                    LogisticsState::Conveyor(_) => Some(view.facing_direction(from, to)),
+                    LogisticsState::Duct(_) => Some(super::relative_to_edge(&view, to, from)),
+                    LogisticsState::DuctJunction(_) | LogisticsState::Junction(_) => {
+                        Some(view.relative_direction(from, to))
+                    }
+                    _ => None,
+                };
+                (direction, view.building(from).tile)
             };
             let time = world.time;
             let timers = world.timers.clone();
@@ -703,13 +700,13 @@ pub fn handle_item_ref(
                             });
                         }
                         LogisticsState::Conveyor(state) => {
-                            state.handle_item_building(building, facing, item)
+                            state.handle_item_building(building, direction.unwrap(), item)
                         }
                         LogisticsState::Router(state) => {
                             state.handle_item_building(building, source_tile, item)
                         }
                         LogisticsState::Duct(state) => {
-                            state.handle_item_building(building, facing, item)
+                            state.handle_item_from_edge(building, direction.unwrap(), item)
                         }
                         LogisticsState::DuctRouter(state) => {
                             state.handle_item_building(building, item)
@@ -718,13 +715,13 @@ pub fn handle_item_ref(
                             state.router.handle_item_building(building, item)
                         }
                         LogisticsState::DuctJunction(state) => {
-                            state.handle_item_building(building, relative, item)
+                            state.handle_item_building(building, direction.unwrap(), item)
                         }
                         LogisticsState::OverflowDuct(state) => {
                             state.handle_item_building(building, item)
                         }
                         LogisticsState::Junction(state) => {
-                            state.handle_item_direction(relative, item, time)
+                            state.handle_item_direction(direction.unwrap(), item, time)
                         }
                         _ => building.handle_item(item),
                     }
@@ -740,14 +737,6 @@ pub fn handle_item_ref(
         )
         .handle_item(item),
     }
-    resolve_building_mut(
-        world,
-        access,
-        destination,
-        detached_unit.as_deref_mut(),
-        detached_building.as_deref_mut(),
-    )
-    .no_sleep();
     Ok(())
 }
 

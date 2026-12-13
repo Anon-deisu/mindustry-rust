@@ -2,6 +2,7 @@
 //! Map/mode selection, real map Rules customization, and play dispatch.
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
+    border_image::BorderImage,
     element::{Bounds, WHITE, rgba},
 };
 use crate::{
@@ -452,15 +453,13 @@ impl MapPlayDialog {
                 .as_ref()
                 .map(|region| (region.name.as_str(), region.width, region.height))
                 .unwrap_or(("error", 1.0, 1.0));
-            let fit = (250.0 * self.scale / width).min(250.0 * self.scale / height);
-            list.sprite(
-                name,
-                self.width / 2.0,
-                panel.y + 220.0 * self.scale,
-                width * fit,
-                height * fit,
-                0.0,
+            let image = Bounds::new(
+                self.width / 2.0 - 125.0 * self.scale,
+                panel.y + 95.0 * self.scale,
+                250.0 * self.scale,
+                250.0 * self.scale,
             );
+            BorderImage::fit(image, width, height, 3.0 * self.scale).draw(list, name);
             if Gamemode::Survival.valid(
                 self.last_map.as_ref().unwrap().spawns,
                 self.last_map.as_ref().unwrap().teams.len(),

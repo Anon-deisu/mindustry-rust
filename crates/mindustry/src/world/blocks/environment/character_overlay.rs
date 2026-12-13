@@ -40,13 +40,22 @@ impl CharacterOverlay {
     pub fn encode(character: i8, rotation: i8) -> i8 {
         ((character as u8 & 0x3f) | ((rotation as u8 & 3) << 6)) as i8
     }
+    fn character_index(c: char) -> Option<i8> {
+        // Character.toUpperCase(char) has one UTF-16 result; multi-character
+        // full-case mappings do not denote a character in this six-bit set.
+        let mut upper = c.to_uppercase();
+        let first = upper.next().unwrap();
+        if upper.next().is_some() {
+            return None;
+        }
+        Self::CHARS.find(first).map(|index| index as i8)
+    }
     pub fn char_to_data(c: char) -> i8 {
-        let upper = c.to_uppercase().next().unwrap();
-        Self::CHARS.find(upper).map_or(0, |index| index as i8)
+        Self::character_index(c).unwrap_or(0)
     }
     pub fn valid_editor_input(value: &str) -> bool {
-        value.chars().count() == 1
-            && Self::CHARS.contains(value.chars().next().unwrap().to_uppercase().next().unwrap())
+        value.encode_utf16().count() == 1
+            && Self::character_index(value.chars().next().unwrap()).is_some()
     }
     pub fn editor_input(block: &mut Block, value: char) {
         block.last_config = Some(Rc::new(Object::Integer(Self::char_to_data(value) as i32)));

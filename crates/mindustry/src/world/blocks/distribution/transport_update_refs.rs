@@ -16,7 +16,7 @@
 //! End canonical state borrows before synchronous destination callbacks.
 use super::super::{
     Duct, ItemWorldView, Junction, Router, RouterControl, TransportKind, runtime::LogisticsState,
-    state_refs, transfer_refs,
+    generic_proximity::side, state_refs, transfer_refs,
 };
 use crate::{
     core::{World, runtime_context::UnitFrameContext},
@@ -51,8 +51,8 @@ fn overflow_target(
             && transfer_refs::accept_item_ref(world, access, frame, other, source, item, None, None)
     };
     if invert {
-        let left = nearby(world, access, source, (rotation + 1) % 4);
-        let right = nearby(world, access, source, (rotation + 3) % 4);
+        let left = side(world, body, rotation + 1);
+        let right = side(world, body, rotation + 3);
         match (
             left.as_ref().is_some_and(accepts),
             right.as_ref().is_some_and(accepts),
@@ -63,7 +63,7 @@ fn overflow_target(
             (false, false) => {}
         }
     }
-    let front = nearby(world, access, source, rotation);
+    let front = side(world, body, rotation);
     if front.as_ref().is_some_and(accepts) {
         return front;
     }
@@ -312,14 +312,6 @@ pub fn routing_duct(
     Ok(())
 }
 
-fn approach(value: f32, target: f32, amount: f32) -> f32 {
-    if value < target {
-        (value + amount).min(target)
-    } else {
-        (value - amount).max(target)
-    }
-}
-
 pub fn conveyor(
     world: &mut World,
     combat: &mut CombatWorld,
@@ -335,6 +327,7 @@ pub fn conveyor(
         });
 
     use super::super::conveyor::ITEM_SPACE;
+    use crate::arc::math::Mathf;
     let sleeping =
         state_refs::with_build_state(world, access, source, None, None, |body, state| {
             let LogisticsState::Conveyor(state) = state.unwrap() else {
@@ -342,7 +335,7 @@ pub fn conveyor(
             };
             state.min_item = 1.0;
             state.mid = 0;
-            if state.len == 0 && (body.time_scale - 1.0).abs() <= 0.000001 {
+            if state.len == 0 && Mathf::equal(body.time_scale, 1.0) {
                 state.clog_heat = 0.0;
                 body.sleep(delta);
                 true
@@ -366,7 +359,7 @@ pub fn conveyor(
         else {
             unreachable!()
         };
-        1.0 - (ITEM_SPACE - next_state.min_item).max(0.0)
+        1.0 - Mathf::max(ITEM_SPACE - next_state.min_item, 0.0)
     } else {
         1.0
     };
@@ -383,7 +376,7 @@ pub fn conveyor(
             } else {
                 state.ys[i + 1]
             } - ITEM_SPACE;
-            let movement = (next_pos - state.ys[i]).max(0.0).min(moved);
+            let movement = Mathf::clamp_range(next_pos - state.ys[i], 0.0, moved);
             state.ys[i] += movement;
             if state.ys[i] > next_max {
                 state.ys[i] = next_max;
@@ -391,7 +384,7 @@ pub fn conveyor(
             if state.ys[i] > 0.5 && i > 0 {
                 state.mid = i - 1;
             }
-            state.xs[i] = approach(state.xs[i], 0.0, moved * 2.0);
+            state.xs[i] = Mathf::approach(state.xs[i], 0.0, moved * 2.0);
             (state.ys[i] >= 1.0, state.ids[i].clone(), state.next.clone())
         };
         let mut passed = false;
@@ -473,7 +466,7 @@ pub fn conveyor(
             unreachable!()
         };
         if state.min_item < ITEM_SPACE + if state.blend_bits == 1 { 0.3 } else { 0.0 } {
-            state.clog_heat = approach(state.clog_heat, 1.0, delta / 60.0);
+            state.clog_heat = Mathf::approach_delta(state.clog_heat, 1.0, 1.0 / 60.0, delta);
         } else {
             state.clog_heat = 0.0;
         }
@@ -880,10 +873,11 @@ pub fn item_bridge(
     let scaled_delta = building(world, access, source).delta(delta);
     {
         let state = bridge_state_mut(world, access, source);
-        state.time_speed = Mathf::approach(
+        state.time_speed = Mathf::approach_delta(
             state.time_speed,
             if state.was_moved { 1.0 } else { 0.0 },
-            delta / 60.0,
+            1.0 / 60.0,
+            delta,
         );
         state.time += state.time_speed * scaled_delta;
     }
@@ -941,7 +935,7 @@ pub fn item_bridge(
     let efficiency = building(world, access, source).efficiency;
     {
         let state = bridge_state_mut(world, access, source);
-        state.warmup = Mathf::approach(state.warmup, efficiency, delta / 30.0);
+        state.warmup = Mathf::approach_delta(state.warmup, efficiency, 1.0 / 30.0, delta);
     }
     if matches!(
         state_refs::state(world, access, source, None, None),
@@ -974,8 +968,7 @@ pub fn item_bridge(
         let item = buffered_state_mut(world, access, source)
             .buffer
             .poll(buffered_config().speed / scale, time)
-            .filter(|item| *item != -1)
-            .map(|item| world.items.current_ref(item));
+            .and_then(|id| world.items.active_refs().get(id as usize).cloned());
         if block_unit_world::resolve_building_mut(world, access, source, None, None).timer(
             super::super::BufferedItemBridgeBuild::TIMER_ACCEPT,
             4.0 / scale,
@@ -1101,7 +1094,7 @@ pub fn duct_bridge(
         .any()
     {
         let item = first_item(world, access, source).unwrap();
-        if let Some(other) = nearby(world, access, source, rotation).filter(|other| {
+        if let Some(other) = side(world, building(world, access, source), rotation).filter(|other| {
             building(world, access, other).team == building(world, access, source).team
                 && transfer_refs::accept_item_ref(
                     world, access, frame, other, source, &item, detached_unit.as_deref(), None,
@@ -1167,14 +1160,8 @@ pub fn directional_unloader(
     }
     let body = building(world, access, source);
     let team = body.team;
-    // Building.front() and back() use the same anchor stride on both axes.
-    let step = world.resolve_block(&body.block).size / 2 + 1;
-    let dir = crate::arc::math::geom::Geometry::d4(body.rotation);
-    let (dx, dy) = (dir.x * step, dir.y * step);
-    let front = world.tile(body.tile_x() + dx, body.tile_y() + dy)
-        .and_then(|tile| tile.build.clone());
-    let back = world.tile(body.tile_x() - dx, body.tile_y() - dy)
-        .and_then(|tile| tile.build.clone());
+    let front = side(world, body, body.rotation);
+    let back = side(world, body, body.rotation + 2);
     if let (Some(front), Some(back)) = (front, back) {
         if building(world, access, &back).items.is_some()
             && building(world, access, &front).team == team
@@ -1572,10 +1559,9 @@ pub fn duct(
     };
     if let (Some(item), true) = (current, has_next) {
         if progress >= 1.0 - 1.0 / config().speed
-            && let Some(destination) = nearby(
+            && let Some(destination) = side(
                 world,
-                access,
-                source,
+                building(world, access, source),
                 building(world, access, source).rotation,
             )
             && building(world, access, &destination).team == building(world, access, source).team
@@ -1667,10 +1653,9 @@ pub fn junction(
                 .poll(direction, config().speed / time_scale, time)
         };
         if let Some(item) = item {
-            if item == -1 {
+            let Some(item) = world.items.active_refs().get(item as usize).cloned() else {
                 continue;
-            }
-            let item = world.items.current_ref(item);
+            };
             if let Some(target) = nearby(world, access, source, direction as i32) {
                 if transfer_refs::accept_item_ref(
                     world, access, frame, &target, source, &item, None, None,

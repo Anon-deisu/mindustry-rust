@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/mod/DataPatcher.java
 use super::{
     data::{AssetRef, ContentAsset},
-    patch_fields::{Field, Stored, RequirementFieldIdentity, string},
+    patch_fields::{Field, PatchObject, Stored, RequirementFieldIdentity, string},
     patch_weapons::SharedFieldIdentity,
     patch_bullets::read::{BulletReads, Phase as BulletPhase, initialize as initialize_bullets},
 };
@@ -21,6 +21,44 @@ pub const PATCH_FORMAT_VERSION: i32 = 2;
 
 pub use crate::ctype::ContentValue as PatchTarget;
 
+impl PatchObject for crate::ai::unit_command::UnitCommand {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "icon" => Field::Text(&mut self.icon),
+            "controller" => Field::AiController(&mut self.controller),
+            "switchToMove" => Field::Bool(&mut self.switch_to_move),
+            "drawTarget" => Field::Bool(&mut self.draw_target),
+            "resetTarget" => Field::Bool(&mut self.reset_target),
+            "snapToBuilding" => Field::Bool(&mut self.snap_to_building),
+            "exactArrival" => Field::Bool(&mut self.exact_arrival),
+            "refreshOnSelect" => Field::Bool(&mut self.refresh_on_select),
+            "extraStances" => Field::ContentVec(
+                &mut self.extra_stances,
+                ContentType::UnitStance,
+            ),
+            _ => return Err(format!("Unknown UnitCommand field '{name}'")),
+        })
+    }
+}
+
+impl PatchObject for crate::ai::unit_stance::UnitStance {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "icon" => Field::Text(&mut self.icon),
+            "incompatibleCommands" => Field::ContentVec(
+                &mut self.incompatible_commands,
+                ContentType::UnitCommand,
+            ),
+            "incompatibleStances" => Field::ContentVec(
+                &mut self.incompatible_stances,
+                ContentType::UnitStance,
+            ),
+            "toggle" => Field::Bool(&mut self.toggle),
+            _ => return Err(format!("Unknown UnitStance field '{name}'")),
+        })
+    }
+}
+
 /// A synchronous host borrows application services separately from content
 /// mutation, then binds the current registry for each original Tile setter.
 pub trait PatchWorldLifecycle {
@@ -29,6 +67,8 @@ pub trait PatchWorldLifecycle {
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
+        planets: &mut crate::content::Planets,
+        sector_presets: &mut crate::content::SectorPresets,
         registry: &ContentRegistry,
         tile: &crate::world::TileRef,
     ) -> std::io::Result<()>;
@@ -37,6 +77,8 @@ pub trait PatchWorldLifecycle {
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
+        planets: &mut crate::content::Planets,
+        sector_presets: &mut crate::content::SectorPresets,
         registry: &ContentRegistry,
         tile: &crate::world::TileRef,
         floor: ContentRef,
@@ -46,6 +88,8 @@ pub trait PatchWorldLifecycle {
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
+        planets: &mut crate::content::Planets,
+        sector_presets: &mut crate::content::SectorPresets,
         registry: &ContentRegistry,
         tile: &crate::world::TileRef,
         overlay: ContentRef,
@@ -54,7 +98,11 @@ pub trait PatchWorldLifecycle {
 
 /// The host lends its original planet collection for the block's synchronous
 /// virtual postInit call, without retaining it across other patch callbacks.
-pub type BlockPostInit<'a> = dyn FnMut(&mut crate::world::Block, &crate::type_::ItemStore) + 'a;
+pub type BlockPostInit<'a> = dyn FnMut(
+    &mut crate::world::Block,
+    &crate::type_::ItemStore,
+    &mut crate::content::Planets,
+) + 'a;
 
 /// The canonical owners are borrowed, never copied into a parallel patch model.
 /// Maps can omit a unit owner only when their patches do not address unit/status content.
@@ -62,6 +110,8 @@ pub struct PatchContext<'a> {
     pub world: &'a mut World,
     pub units: Option<&'a mut UnitWorld>,
     pub combat: Option<&'a mut CombatWorld>,
+    pub planets: &'a mut crate::content::Planets,
+    pub sector_presets: &'a mut crate::content::SectorPresets,
     // The editor lifecycle and effect reader borrow these same owners during callbacks.
     pub weather: &'a std::cell::RefCell<&'a mut crate::entities::WeatherWorld>,
     pub effects: &'a std::cell::RefCell<&'a mut crate::entities::effect::EffectSystem>,
@@ -89,10 +139,50 @@ impl PatchContext<'_> {
                     .get_mut(index)
                     .ok_or("Missing concrete bullet definition")?,
             ),
-            kind => {
+            ContentType::UnitCommand => Field::Object(
+                self.world
+                    .unit_commands
+                    .get_mut(index)
+                    .ok_or("UnitCommand exists in registry but has no live definition")?,
+            ),
+            ContentType::UnitStance => Field::Object(
+                &mut **self
+                    .world
+                    .unit_stances
+                    .all
+                    .get_mut(index)
+                    .ok_or("UnitStance exists in registry but has no live definition")?,
+            ),
+            ContentType::Planet => Field::Object(
+                self.planets
+                    .all
+                    .get_mut(index)
+                    .ok_or("Planet exists in registry but has no live definition")?,
+            ),
+            ContentType::Sector => Field::Object(
+                self.sector_presets
+                    .all
+                    .get_mut(index)
+                    .ok_or("SectorPreset exists in registry but has no live definition")?,
+            ),
+            ContentType::MechUnused
+            | ContentType::EffectUnused
+            | ContentType::LoadoutUnused
+            | ContentType::TypeidUnused
+            | ContentType::Error
+            | ContentType::AmmoUnused => {
+                return Err(format!("{} has no live content definition", key.content_type.name()));
+            }
+            ContentType::Item
+            | ContentType::Block
+            | ContentType::Liquid
+            | ContentType::Status
+            | ContentType::Unit
+            | ContentType::Weather
+            | ContentType::Team => {
                 return Err(format!(
-                    "Typed patch access for {} content is not implemented",
-                    kind.name()
+                    "{} patch access requires its typed content reference",
+                    key.content_type.name()
                 ));
             }
         })
@@ -165,10 +255,9 @@ impl PatchContext<'_> {
         &mut self,
         mut target: PatchTarget,
         path: &[String],
-        mut resolved_requirement: impl FnMut(PatchTarget, Vec<String>, Stored),
-    ) -> Result<(PatchTarget, Vec<String>, Vec<PatchTarget>, bool), String> {
+        patcher: &mut DataPatcher,
+    ) -> Result<(PatchTarget, Vec<String>, bool), String> {
         let mut local = Vec::new();
-        let mut visited = Vec::new();
         let mut attribute_entry = false;
         for part in path {
             let (next, reset) = self.with_field(&target, &local, |field| {
@@ -180,12 +269,22 @@ impl PatchContext<'_> {
             // slot even when the final receiver is a stack or its content.
             // Introspection with_field calls elsewhere have no reset effects.
             if let Some(previous) = reset {
-                resolved_requirement(target.clone(), local.clone(), previous);
+                patcher.records.push(PatchRecord { content: target.clone(), path: local.clone(), previous });
             }
             if let Some(next) = next {
                 target = next;
                 local.clear();
-                visited.push(target.clone());
+                // resolve visits the receiver even when checkField stops the next step.
+                patcher.visit(&target);
+            }
+            // Block members without a typed patch field. Check only the first
+            // segment on this receiver, before either assignment or descent.
+            if local.is_empty() && matches!(&target, PatchTarget::Block(_)) && matches!(
+                part.as_str(),
+                "lastConfig" | "buildType" | "configurations" | "barMap" | "consumeBuilder"
+                    | "optionalConsumers" | "nonOptionalConsumers" | "updateConsumers"
+            ) {
+                return Err(format!("Field '{part}' cannot be edited (@NoPatch)"));
             }
             local.push(part.clone());
             // The research directive is not a reflected member. Stop at the
@@ -194,7 +293,7 @@ impl PatchContext<'_> {
                 break;
             }
         }
-        Ok((target, local, visited, attribute_entry))
+        Ok((target, local, attribute_entry))
     }
     fn after_patch(&mut self, target: &PatchTarget) -> Result<(), String> {
         if let PatchTarget::Block(reference) = target {
@@ -256,8 +355,60 @@ impl PatchContext<'_> {
         }
         let key = target.key();
         match key.content_type {
-            ContentType::Bullet => {}
-            kind => return Err(format!("afterPatch for {} is not implemented", kind.name())),
+            ContentType::Bullet => {
+                let units = self.units.as_deref().ok_or(
+                    "Bullet afterPatch requires the live UnitWorld owner",
+                )?;
+                let combat = self.combat.as_deref_mut().ok_or(
+                    "Bullet afterPatch requires the live CombatWorld owner",
+                )?;
+                let index = usize::try_from(key.id).map_err(|_| "Negative bullet ID")?;
+                let range = combat.bullet_types[index].range_with_units(
+                    &combat.bullet_types,
+                    &mut |reference| {
+                        let unit = units.resolve_unit_type(reference);
+                        Some(unit.lifetime * unit.speed)
+                    },
+                );
+                combat.bullet_types[index].range = range;
+            }
+            ContentType::UnitCommand | ContentType::UnitStance => {}
+            ContentType::Planet => {
+                let index = usize::try_from(key.id).map_err(|_| "Negative planet ID")?;
+                self.planets
+                    .all
+                    .get_mut(index)
+                    .ok_or("Planet afterPatch requires its live Planet owner")?
+                    .after_patch();
+            }
+            ContentType::Sector => {
+                let index = usize::try_from(key.id).map_err(|_| "Negative sector ID")?;
+                self.sector_presets
+                    .all
+                    .get_mut(index)
+                    .ok_or("Sector afterPatch requires its live SectorPreset owner")?
+                    .after_patch();
+            }
+            ContentType::MechUnused
+            | ContentType::EffectUnused
+            | ContentType::LoadoutUnused
+            | ContentType::TypeidUnused
+            | ContentType::Error
+            | ContentType::AmmoUnused => {
+                return Err(format!("afterPatch for {} has no live content definition", key.content_type.name()));
+            }
+            ContentType::Item
+            | ContentType::Block
+            | ContentType::Liquid
+            | ContentType::Status
+            | ContentType::Unit
+            | ContentType::Weather
+            | ContentType::Team => {
+                return Err(format!(
+                    "afterPatch for {} requires its typed content reference",
+                    key.content_type.name()
+                ));
+            }
         }
         Ok(())
     }
@@ -283,9 +434,17 @@ fn after_patch_block_consumers(
     block.item_filter = vec![false; items.len()];
     block.liquid_filter = vec![false; liquids.len()];
     let context = crate::world::consumers::ConsumerContext { items, liquids };
-    for consumer in block.consumers.clone() {
+    // Block.afterPatch iterates the builder's original ConsumerRefs.
+    for consumer in block.consume_builder.clone() {
         consumer.apply(block, context);
     }
+}
+
+fn is_no_patch_warning(error: &str) -> bool {
+    // Typed accessors return these diagnostics. An unknown field name may
+    // itself contain "@NoPatch" and must still reach report.unimplemented.
+    matches!(error, "Cannot patch @NoPatch field: legacyReadWarmup" | "BuildTurret.unitType is @NoPatch")
+        || (error.starts_with("Field '") && error.ends_with("' cannot be edited (@NoPatch)"))
 }
 
 enum ContentFailure<'a> {
@@ -390,6 +549,11 @@ impl DataPatcher {
     }
     pub fn is_patched(&self, content: &PatchTarget) -> bool {
         self.used_patches.contains(content)
+    }
+    fn visit(&mut self, content: &PatchTarget) {
+        if self.used_patches.insert(content.clone()) {
+            self.after_callbacks.push(content.clone());
+        }
     }
     pub fn added_content(&self) -> &[PatchTarget] {
         &self.added_content
@@ -629,7 +793,8 @@ impl DataPatcher {
                     Ok(())
                 }
                 _ => super::content_parser::initialize_post(
-                    context.world, context.units.as_deref_mut(), target, &mut *context.block_post_init,
+                    context.world, context.units.as_deref_mut(), target,
+                    &mut *context.block_post_init, context.planets,
                 ),
             };
             if let Err(error) = result {
@@ -811,9 +976,7 @@ impl DataPatcher {
             ContentType::Team => PatchTarget::TeamEntry(registry.team_entry_reference(id)),
             _ => PatchTarget::Other(key),
         };
-        if self.used_patches.insert(target.clone()) {
-            self.after_callbacks.push(target.clone());
-        }
+        self.visit(&target);
         if path.len() == 2 {
             let Jval::Object(values) = value else {
                 return Err(format!(
@@ -846,15 +1009,10 @@ impl DataPatcher {
         if path.last().is_some_and(String::is_empty) { return Ok(()); }
         let append = path.last().is_some_and(|part| part == "+");
         if append { path.pop(); }
-        let (target, mut path, visited, attribute_entry) =
-            context.canonical_path(target, &path, |content, path, previous| {
-                self.records.push(PatchRecord { content, path, previous });
-            }).inspect_err(|error| {
-                if !error.contains("@NoPatch") { report.unimplemented.push(error.clone()); }
+        let (target, mut path, attribute_entry) =
+            context.canonical_path(target, &path, self).inspect_err(|error| {
+                if !is_no_patch_warning(error) { report.unimplemented.push(error.clone()); }
             })?;
-        for visited in visited {
-            if self.used_patches.insert(visited.clone()) { self.after_callbacks.push(visited); }
-        }
         let key = target.key();
         if path.first().is_some_and(|name| name == "research") && !matches!(&target, PatchTarget::Other(_)) {
             let class = match &target {
@@ -870,7 +1028,7 @@ impl DataPatcher {
             Ok((field.content_target(), field.nested(), matches!(field, Field::Attributes(_)),
                 field.requirement_entry() || matches!(field, Field::CanvasColor(_))))
         }).inspect_err(|error| {
-            if !error.contains("@NoPatch") {
+            if !is_no_patch_warning(error) {
                 report.unimplemented.push(format!("{}#{}.{}: {error}", key.content_type.name(), key.id, path.join(".")));
             }
         })?;
@@ -920,7 +1078,7 @@ impl DataPatcher {
         }
         if !append && !has_constructor {
             if let (Some(next), Jval::Object(values)) = (content_target, value) {
-                if self.used_patches.insert(next.clone()) { self.after_callbacks.push(next.clone()); }
+                self.visit(&next);
                 for (name, value) in values {
                     if let Err(error) = self.assign_field(context, registry, next.clone(), name.split('.').map(str::to_owned).collect(), value, report) {
                         report.warnings.push(error);
@@ -1180,6 +1338,8 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
                     context.world,
                     context.units.as_deref_mut().unwrap(),
                     context.combat.as_deref_mut().unwrap(),
+                    context.planets,
+                    context.sector_presets,
                     context.registry,
                     &tile,
                     mapped,
@@ -1192,6 +1352,8 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
                     context.world,
                     context.units.as_deref_mut().unwrap(),
                     context.combat.as_deref_mut().unwrap(),
+                    context.planets,
+                    context.sector_presets,
                     context.registry,
                     &tile,
                     mapped,
@@ -1207,7 +1369,15 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
                         .ok_or("Editor data patch removal requires the actual UnitWorld")?;
                     let combat = context.combat.as_deref_mut()
                         .ok_or("Editor data patch removal requires the actual CombatWorld")?;
-                    host.remove_tile(context.world, units, combat, context.registry, &tile)
+                    host.remove_tile(
+                        context.world,
+                        units,
+                        combat,
+                        context.planets,
+                        context.sector_presets,
+                        context.registry,
+                        &tile,
+                    )
                         .map_err(|error| error.to_string())?;
                 } else {
                     context.world.resolve_tile_mut(&tile).update_block_reference(mapped);

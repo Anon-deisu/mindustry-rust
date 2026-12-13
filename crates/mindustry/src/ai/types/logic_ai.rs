@@ -1,11 +1,12 @@
 // Source: core/src/mindustry/ai/types/LogicAI.java
 use super::AiContext;
 use crate::{
-    EntityId,
+    EntityId, TeamId,
     ai::control_pathfinder::PathfindResult,
     arc::math::{Angles, Mathf, Vec2},
     entities::{
         comp::unit_comp::Unit,
+        entity_group,
         units::{
             BuildPlan, BuildPlanRef,
             ai_controller::{AIController, AITargeting},
@@ -13,14 +14,65 @@ use crate::{
             weapon_mount::WeaponTargetRef,
         },
     },
+    game::team::DERELICT,
     logic::LUnitControl,
     type_::UnitType,
     world::BuildingRef,
 };
-use std::collections::{HashMap, HashSet};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    hash::{Hash, Hasher},
+    rc::Rc,
+};
 
 pub const TRANSFER_DELAY: f32 = 60.0 * 1.5;
 pub const LOGIC_CONTROL_TIMEOUT: f32 = 60.0 * 10.0;
+
+// Source: core/src/mindustry/entities/comp/{PosTeamDef,EntityComp,TeamComp,PosComp}.java
+// LogicAI creates this ungrouped Teamc once. Captured targets keep the same
+// object across position changes and even after the unit changes controllers.
+#[derive(Debug)]
+struct PosTeam {
+    id: EntityId,
+    team: TeamId,
+    position: Cell<Vec2>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PosTeamRef(Rc<PosTeam>);
+impl PosTeamRef {
+    pub fn create() -> Self {
+        Self(Rc::new(PosTeam {
+            id: entity_group::next_id(),
+            team: DERELICT,
+            position: Cell::new(Vec2::ZERO),
+        }))
+    }
+    pub fn id(&self) -> EntityId {
+        self.0.id
+    }
+    pub fn team(&self) -> TeamId {
+        self.0.team
+    }
+    pub fn position(&self) -> Vec2 {
+        self.0.position.get()
+    }
+    pub fn set(&self, x: f32, y: f32) {
+        self.0.position.set(Vec2::new(x, y));
+    }
+}
+impl PartialEq for PosTeamRef {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for PosTeamRef {}
+impl Hash for PosTeamRef {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Rc::as_ptr(&self.0).hash(state);
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct LocateCache {
@@ -50,7 +102,7 @@ pub struct LogicAI {
     pub boost: bool,
     pub main_target: Option<WeaponTargetRef>,
     pub shoot: bool,
-    pub position_target: Vec2,
+    pub position_target: PosTeamRef,
     radars: HashSet<u64>,
 }
 impl LogicAI {
@@ -70,7 +122,7 @@ impl LogicAI {
             boost: false,
             main_target: None,
             shoot: false,
-            position_target: Vec2::ZERO,
+            position_target: PosTeamRef::create(),
             radars: HashSet::new(),
         }
     }
@@ -87,11 +139,7 @@ impl LogicAI {
         context: &AiContext<'_>,
     ) {
         let target = match self.aim_control {
-            LUnitControl::Target => Some(WeaponTargetRef::Position {
-                team: 0,
-                x_bits: self.position_target.x.to_bits(),
-                y_bits: self.position_target.y.to_bits(),
-            }),
+            LUnitControl::Target => Some(WeaponTargetRef::Position(self.position_target.clone())),
             LUnitControl::Targetp => self.main_target.clone(),
             _ => None,
         };
@@ -110,8 +158,6 @@ impl LogicAI {
             .then_some(Vec2::new(self.move_x, self.move_y))
     }
     /// Returns false precisely when the source resets the expired controller.
-    /// Ground pathfinding is resolved by the shared ControlPathfinder before
-    /// dispatch; this state never allocates a second path grid.
     pub fn update_movement(
         &mut self,
         unit: &mut Unit,
@@ -119,6 +165,14 @@ impl LogicAI {
         context: &AiContext<'_>,
         path: Option<PathfindResult>,
     ) -> bool {
+        if !self.begin_movement(unit, context) {
+            return false;
+        }
+        self.apply_movement(unit, definition, context, path);
+        true
+    }
+    /// Check the processor before the shared ControlPathfinder receives a request.
+    pub(super) fn begin_movement(&mut self, unit: &Unit, context: &AiContext<'_>) -> bool {
         if self.target_timer > 0.0 {
             self.target_timer -= context.delta;
         } else {
@@ -141,9 +195,18 @@ impl LogicAI {
                 })
         {
             self.control_timer -= context.delta;
+            true
         } else {
-            return false;
+            false
         }
+    }
+    pub(super) fn apply_movement(
+        &mut self,
+        unit: &mut Unit,
+        definition: &UnitType,
+        context: &AiContext<'_>,
+        path: Option<PathfindResult>,
+    ) {
         let destination = Vec2::new(self.move_x, self.move_y);
         match self.control {
             LUnitControl::Move => self.base.move_to(
@@ -284,7 +347,6 @@ impl LogicAI {
                 );
             }
         }
-        true
     }
 }
 struct LogicTargeting {

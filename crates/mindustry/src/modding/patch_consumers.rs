@@ -538,6 +538,38 @@ fn duration_multipliers(
     }
 }
 
+/// ContentParser.readFields merges ObjectFloatMap fields when their object has
+/// `add: true`; otherwise it replaces the field. Item keys use the active mod
+/// lookup and values are narrowed to Java float just like the other maps.
+fn item_multiplier_map(
+    value: &Jval,
+    registry: &ContentRegistry,
+    reader: &mut impl ConsumerFields,
+    warnings: &mut Vec<String>,
+) -> Result<(crate::type_::item::ItemMultiplierMap, bool), String> {
+    let mut merge = false;
+    let mut map_value = value.clone();
+    if let Jval::Object(entries) = value {
+        if let Some((index, (_, flag))) = entries.iter().enumerate().find(|(_, (name, _))| name == "add") {
+            if matches!(flag, Jval::Bool(true)) {
+                merge = true;
+                let mut entries = entries.clone();
+                entries.remove(index);
+                map_value = Jval::Object(entries);
+            }
+        }
+    }
+
+    let mut multipliers = std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::new()));
+    reader.assign(
+        Field::ItemMultiplierMap(&mut multipliers),
+        &map_value,
+        registry,
+        warnings,
+    )?;
+    Ok((multipliers, merge))
+}
+
 fn fields(
     consumer: &mut Consumer,
     value: &Jval,
@@ -554,15 +586,31 @@ fn fields(
                 *slot = if matches!(value, Jval::Null) {
                     None
                 } else {
-                    let mut multipliers = crate::type_::item::ItemMultiplierMap::default();
-                    reader.assign(
-                        Field::ItemMultiplierMap(&mut multipliers),
-                        value,
-                        registry,
-                        warnings,
-                    )?;
-                    Some(multipliers)
+                    let (multipliers, merge) = item_multiplier_map(value, registry, reader, warnings)?;
+                    if merge {
+                        if let Some(existing) = slot.as_ref() {
+                            existing.borrow_mut().extend(
+                                multipliers.borrow().iter().map(|(item, value)| (item.clone(), *value)),
+                            );
+                        }
+                        slot.clone()
+                    } else {
+                        Some(multipliers)
+                    }
                 };
+                continue;
+            }
+        }
+        if name == "itemMultipliers" {
+            if let Consumer::ItemList(list) = consumer {
+                let (multipliers, merge) = item_multiplier_map(value, registry, reader, warnings)?;
+                if merge {
+                    list.item_multipliers.borrow_mut().extend(
+                        multipliers.borrow().iter().map(|(item, value)| (item.clone(), *value)),
+                    );
+                } else {
+                    list.item_multipliers = multipliers;
+                }
                 continue;
             }
         }

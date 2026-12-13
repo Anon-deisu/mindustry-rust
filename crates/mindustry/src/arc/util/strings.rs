@@ -391,7 +391,8 @@ pub fn parse_double(value: &str, default: f64) -> f64 {
     if result == i64::MIN {
         default
     } else {
-        result as f64 * sign
+        // Java multiplies the integer before widening it, so "-0" is positive zero.
+        result.wrapping_mul(sign as i64) as f64
     }
 }
 

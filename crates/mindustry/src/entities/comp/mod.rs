@@ -20,6 +20,7 @@ pub mod status_comp;
 pub mod vel_comp;
 pub mod legs_comp;
 pub mod crawl_comp;
+pub mod water_crawl_comp;
 pub mod water_move_comp;
 pub mod weapons_comp;
 pub mod puddle_comp;

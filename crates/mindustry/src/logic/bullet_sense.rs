@@ -14,7 +14,7 @@ pub fn sense(
     property: &LogicObject,
     output: &mut LVar,
 ) {
-    if matches!(property, LogicObject::Block(_) | LogicObject::Content { .. }) {
+    if property.content_key().is_some() {
         output.setnum(0.0);
         return;
     }

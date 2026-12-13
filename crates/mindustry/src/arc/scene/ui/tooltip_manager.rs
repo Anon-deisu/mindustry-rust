@@ -250,8 +250,9 @@ impl TooltipManager {
         let font = style.map_or(FontKind::Default, |style| style.font);
         let margin = style.map_or(self.text_margin, |style| style.margin) * self.ui_scale;
         let text = target.tooltip.text();
-        let width = metrics.width(&text, font, self.ui_scale) + margin * 2.0;
-        let height = metrics.wrapped_height(&text, font, self.ui_scale, 0.0) + margin * 2.0;
+        let wrap_width = target.tooltip.0.wrap_width.map(|width| width * self.ui_scale);
+        let width = wrap_width.unwrap_or_else(|| metrics.width(&text, font, self.ui_scale)) + margin * 2.0;
+        let height = metrics.wrapped_height(&text, font, self.ui_scale, wrap_width.unwrap_or(0.0)) + margin * 2.0;
         let mut point = [self.pointer[0] + self.offset_x, self.pointer[1] - self.offset_y - height];
         let dist = self.edge_distance;
         if point[1] < dist { point[1] = self.pointer[1] + self.offset_y; }
@@ -335,8 +336,14 @@ impl TooltipManager {
             let label_x = margin.round();
             let label_y = margin.round();
             let label_height = (bounds.height - 2.0 * margin).round();
-            list.text(tooltip.text.borrow().as_str(), [bounds.x + label_x, bounds.y + label_y + label_height / 2.0],
-                self.ui_scale, 0.0, align::LEFT, style.map_or(FontKind::Default, |style| style.font));
+            let position = [bounds.x + label_x, bounds.y + label_y + label_height / 2.0];
+            let font = style.map_or(FontKind::Default, |style| style.font);
+            let text = tooltip.text.borrow();
+            if let Some(width) = tooltip.wrap_width {
+                list.text_wrapped(text.as_str(), position, width * self.ui_scale, self.ui_scale, align::LEFT, font);
+            } else {
+                list.text(text.as_str(), position, self.ui_scale, 0.0, align::LEFT, font);
+            }
             list.pop_transform();
         }
         list.color = previous_color;

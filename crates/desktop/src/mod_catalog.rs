@@ -1,8 +1,11 @@
 // Source: core/src/mindustry/ui/dialogs/ModBrowserDialog.java
 // Source: core/src/mindustry/ui/dialogs/ModsDialog.java
+// Source: core/src/mindustry/mod/Mods.java (importMod)
 //! HTTP workers return owned bytes; Mods, settings and GPU resources stay on the app thread.
 use mindustry::{
-    core::Version,
+    arc::files::Fi,
+    core::{Version, runtime_context::UnitFrameContext, simulation_events::EventOwners},
+    game::event_type::Trigger,
     graphics::{draw::RegionSource, unit_icons::RgbaImage},
     modding::ModListing,
     ui::dialogs::mod_browser_dialog::{BrowserRelease, ModBrowserCommand},
@@ -60,6 +63,10 @@ enum CatalogEvent {
         control: Arc<DownloadControl>,
         result: Result<DownloadResult, DownloadFailure>,
     },
+    ImportedIcon {
+        name: String,
+        file: PathBuf,
+    },
     Icon {
         repo: String,
         result: Result<RgbaImage, String>,
@@ -72,6 +79,7 @@ pub(super) struct NativeModCatalog {
     fetching: bool,
     download: Option<Arc<DownloadControl>>,
     import_control: Arc<DownloadControl>,
+    pub(super) import_errors: Vec<Box<dyn Error>>,
     pending_dependencies: Vec<Vec<String>>,
     pending_mod_updates: bool,
     update_queue: VecDeque<(String, bool)>,
@@ -85,6 +93,7 @@ impl Default for NativeModCatalog {
             fetching: false,
             download: None,
             import_control: Arc::new(DownloadControl::default()),
+            import_errors: Vec::new(),
             pending_dependencies: Vec::new(),
             pending_mod_updates: false,
             update_queue: VecDeque::new(),
@@ -294,6 +303,64 @@ impl super::Application {
         Ok(())
     }
 
+    pub(super) fn import_mod_archive(
+        &mut self,
+        file: &Path,
+        force_enable: bool,
+    ) -> Result<String, Box<dyn Error>> {
+        let name = self.mods.import_mod(file, force_enable, &mut self.ui.settings.settings)?;
+        if let Some(old) = self.ui.mods.mod_imported(&name) {
+            self.native.as_mut().unwrap().renderer.remove_generated_texture(&old.name);
+        }
+        // Mods.importMod posts the texture load and fires importMod synchronously.
+        self.mod_catalog.sender.send(CatalogEvent::ImportedIcon {
+            file: self.mods.get_mod(&name).unwrap().file.clone(),
+            name: name.clone(),
+        }).unwrap();
+        self.with_simulation(|logic, services| {
+            let mut frame = UnitFrameContext {
+                event_owners: EventOwners::default(),
+                detached_turrets: Vec::new(),
+                weather: &mut logic.weather,
+                state: &mut logic.state,
+                paths: &mut logic.pathfinder,
+                fog: &mut logic.fog,
+                players: &mut logic.players,
+                effects: &mut logic.effects,
+                spawner: &mut logic.spawner,
+                unit_physics: &mut logic.physics,
+                services,
+            };
+            frame.fire_trigger(
+                &mut logic.world,
+                &mut logic.units,
+                &mut logic.combat,
+                Trigger::ImportMod,
+            )
+        })?;
+        Ok(name)
+    }
+
+    pub(super) fn finish_mod_imports(&mut self) -> Result<(), Box<dyn Error>> {
+        self.ui.mods.imports_completed(
+            &self.mods,
+            &self.ui.settings.settings,
+            &Version::current(),
+        );
+        self.ui.mod_browser.sync_installed(&self.mods, &self.ui.settings.settings);
+        self.ui.settings.settings.force_save()?;
+        Ok(())
+    }
+
+    fn show_mod_import_error(&mut self, error: &(dyn Error + 'static)) {
+        let title = if error.to_string().to_lowercase().contains("writable dex") {
+            "@error.moddex"
+        } else {
+            ""
+        };
+        self.ui.show_exception(title, error);
+    }
+
     pub(super) fn import_github_mod(&mut self, repo: String) -> Result<(), Box<dyn Error>> {
         self.ui.settings.settings.put(
             "lastmod",
@@ -339,6 +406,13 @@ impl super::Application {
                 self.ui.mods.operation_failed(error.to_string());
                 self.ui.show_error_message(error.to_string());
             }
+        }
+        // Each failed file opened a dialog. Dismissing the top one reveals
+        // the previous exception, including in a partially successful batch.
+        if self.ui.error_message.text.is_none()
+            && let Some(error) = self.mod_catalog.import_errors.pop()
+        {
+            self.show_mod_import_error(error.as_ref());
         }
         if let Err(error) = self.poll_mod_updates() {
             self.ui.loading.hide();
@@ -449,29 +523,34 @@ impl super::Application {
                 }
                 match outcome {
                     DownloadResult::File(path) => {
-                        let name = self.mods.import_mod(
-                            &path,
-                            request.force_enable,
-                            &mut self.ui.settings.settings,
-                        )?;
+                        let name = match self.import_mod_archive(&path, request.force_enable) {
+                            Ok(name) => name,
+                            Err(error) => {
+                                self.mod_catalog.import_errors.push(error);
+                                return Ok(());
+                            }
+                        };
                         self.mods
                             .get_mod(&name)
                             .unwrap()
                             .set_repo(&mut self.ui.settings.settings, request.repo.clone());
-                        fs::remove_file(path)?;
+                        Fi::new(path).delete()?;
                         self.ui.mods.mod_downloaded(&request.repo);
-                        self.ui.settings.settings.force_save()?;
-                        self.ui.mods.operation_completed(
-                            &self.mods,
-                            &self.ui.settings.settings,
-                            &Version::current(),
-                        );
-                        self.ui
-                            .mod_browser
-                            .sync_installed(&self.mods, &self.ui.settings.settings);
+                        self.finish_mod_imports()?;
                         self.ui.mod_browser.download_finished();
                     }
                     DownloadResult::Cancelled => {}
+                }
+            }
+            CatalogEvent::ImportedIcon { name, file } => {
+                // A later file in the same selection may have replaced this mod.
+                if let Some(loaded) = self.mods.get_mod(&name).filter(|loaded| loaded.file == file) {
+                    let renderer = &mut self.native.as_mut().unwrap().renderer;
+                    renderer.load_mod_icon(loaded);
+                    let icon = format!("mod-icon:{name}");
+                    if RegionSource::has_region(renderer, &icon) {
+                        self.ui.mods.set_icon(name, RegionSource::region(renderer, &icon));
+                    }
                 }
             }
             CatalogEvent::Icon { repo, result } => match result {

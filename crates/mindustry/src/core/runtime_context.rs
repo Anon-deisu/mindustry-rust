@@ -289,7 +289,7 @@ impl UnitFrameContext<'_, '_> {
         if self.services.headless {
             return false;
         }
-        let effect = self.effects.find(name).unwrap().id;
+        let effect = self.effects.find_or_register(name, self.services.headless).unwrap().id;
         self.effects.create(
             crate::entities::effect::EffectSpawn {
                 effect,

@@ -14,7 +14,10 @@ use std::io;
 use super::update::{payload_state, with_payload_state};
 use crate::world::blocks::{
     defense::block_unit_world::{resolve_building, resolve_building_mut},
-    distribution::transfer_refs::{accept_item_ref, handle_item_ref},
+    distribution::{
+        runtime::LogisticsBlock,
+        transfer_refs::{accept_item_ref, handle_item_ref},
+    },
     liquid::transfer_refs::accept_liquid_ref,
 };
 
@@ -200,7 +203,8 @@ impl PayloadLoader {
                 .min(total);
             if accept_liquid_ref(world, access, &payload, &payload, &liquid, detached.as_deref_mut(), None) {
                 let payload = current_build_reference(world, access.world, receiver, detached.as_deref());
-                if world.resolve_block(&resolve_building(world, access, &payload, detached.as_deref(), None).block).subclass.as_deref() != Some("LiquidVoid") {
+                let block = &resolve_building(world, access, &payload, detached.as_deref(), None).block;
+                if !matches!(world.logistics.definition(block).as_deref(), Some(LogisticsBlock::LiquidVoid(_))) {
                     resolve_building_mut(world, access, &payload, detached.as_deref_mut(), None).liquids.as_mut().unwrap().add(&liquid, flow);
                 }
                 resolve_building_mut(world, access, receiver, detached.as_deref_mut(), None).liquids.as_mut().unwrap().remove(&liquid, flow);

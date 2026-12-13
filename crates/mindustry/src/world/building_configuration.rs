@@ -633,17 +633,18 @@ fn configured_base_parts_detached(
     if definition_matches(world.logistics.definitions.get(&block.object_id()), |definition| definition.power_node().is_some()) {
         if matches!(value, Object::Integer(_) | Object::Point2Array(_)) {
             let mut access = UnitCombatAccess::new(units);
+            let delta = world.simulation_delta;
             match value {
                 Object::Integer(link) => {
                     world.configure_power_link_ref(
-                        reference, *link, &mut access, combat.environment.delta,
+                        reference, *link, &mut access, delta,
                         detached.as_deref_mut(), None,
                     );
                 }
                 Object::Point2Array(offsets) => {
                     let offsets: Vec<_> = offsets.borrow().iter().map(|p| { let p = p.borrow(); [p.x, p.y] }).collect();
                     world.configure_power_offsets_ref(
-                        reference, &offsets, &mut access, combat.environment.delta,
+                        reference, &offsets, &mut access, delta,
                         detached.as_deref_mut(), None,
                     );
                 }

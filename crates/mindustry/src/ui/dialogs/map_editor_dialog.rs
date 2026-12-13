@@ -2,18 +2,22 @@
 // Source: core/src/mindustry/editor/MapView.java
 use super::{
     color_picker::ColorPicker,
-    map_generate_dialog::{GenerateCommand, MapGenerateDialog, button},
+    map_generate_dialog::{GenerateCommand, MapGenerateDialog},
 };
 use crate::{
     arc::{
         graphics::Color, math::{Mathf, Vec2, geom::Geometry},
-        scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
+        scene::ui::{
+            scroll_pane::{DrawableMetrics, ScrollPane},
+            text_field::{TextField, TextFieldCommand, TextFieldStyle},
+            tooltip::{Tooltip, TooltipTarget},
+        },
     },
     ctype::ContentRef,
     content::Blocks,
     core::World,
     core::runtime_context::UnitFrameContext,
-    editor::{EditorTool, MapEditor, editor_tool::line_tiles},
+    editor::{EditorTool, MapEditor, editor_tool::line_tiles, map_info_dialog::EditorFieldIme},
     entities::{CombatWorld, UnitCombatAccess},
     game::{Rules, RulesRef, State},
     graphics::draw::{DrawList, FontKind, align},
@@ -25,10 +29,12 @@ use crate::{
         element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::icon_code,
         grid_image::GridImage,
+        menu_builder::{MenuAssetSource, PaneGesture, pane_bounds},
+        styles::Drawable,
     },
     world::blocks::environment::{CharacterOverlay, RuneOverlay, runtime::EnvironmentBlock},
 };
-use std::{collections::HashSet, rc::Rc};
+use std::{collections::{HashMap, HashSet}, rc::Rc, time::{Duration, Instant}};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditorCommand {
@@ -84,7 +90,36 @@ enum Hit {
     Rotate,
     Center,
     Color,
-    Search,
+}
+
+/// Arc's UI gesture listeners receive the two contacts even after the scene
+/// has cancelled the world gesture detector for this touch sequence.
+#[derive(Default)]
+pub struct EditorPinch {
+    points: [Option<[f32; 2]>; 2],
+    initial: Option<f32>,
+}
+impl EditorPinch {
+    fn distance(&self) -> Option<f32> {
+        let [a, b] = self.points;
+        let (a, b) = (a?, b?);
+        Some((a[0] - b[0]).hypot(a[1] - b[1]))
+    }
+    pub fn down(&mut self, pointer: usize, point: [f32; 2]) {
+        self.points[pointer] = Some(point);
+        self.initial = self.distance();
+    }
+    pub fn drag(&mut self, pointer: usize, point: [f32; 2]) -> Option<(f32, f32)> {
+        self.points[pointer] = Some(point);
+        Some((self.initial?, self.distance()?))
+    }
+    pub fn up(&mut self, pointer: usize) -> bool {
+        self.points[pointer] = None;
+        self.initial.take().is_some()
+    }
+    pub fn cancel(&mut self) {
+        *self = Self::default();
+    }
 }
 
 pub struct MapEditorDialog {
@@ -109,8 +144,10 @@ pub struct MapEditorDialog {
     pub tool: EditorTool,
     pub color_picker: ColorPicker,
     pub zoom: f32,
+    pub pinch: EditorPinch,
     pub offset: [f32; 2],
-    desktop_view: Option<Bounds>,
+    view: Bounds,
+    mobile: bool,
     pub grid: bool,
     brush_polygons: [Vec<Vec2>; MapEditor::BRUSH_SIZES.len()],
     width: f32,
@@ -127,12 +164,17 @@ pub struct MapEditorDialog {
     tool_modes: [i32; EditorTool::ALL.len()],
     tool_popup: Option<EditorTool>,
     right_tool_press: Option<EditorTool>,
+    last_tool_tap: Option<(EditorTool, Instant)>,
     last_saved_rules: Option<RulesRef>,
     start: (i32, i32),
     last: (i32, i32),
-    search: String,
-    focused: Option<Hit>,
-    block_scroll: f32,
+    search: TextField,
+    field_ime: EditorFieldIme,
+    block_filter: String,
+    palette: ScrollPane,
+    palette_gesture: Option<PaneGesture>,
+    palette_tips: HashMap<ContentRef, Tooltip>,
+    palette_blocks: Vec<ContentRef>,
     view_scroll_focus: bool,
     shortcut_event_consumed: bool,
     color_block: Option<crate::ctype::ContentRef>,
@@ -162,8 +204,10 @@ impl MapEditorDialog {
             tool: EditorTool::Zoom,
             color_picker: ColorPicker::default(),
             zoom: 1.0,
+            pinch: EditorPinch::default(),
             offset: [0.0; 2],
-            desktop_view: None,
+            view: Bounds::default(),
+            mobile: false,
             grid: false,
             brush_polygons: std::array::from_fn(|index| {
                 let size = MapEditor::BRUSH_SIZES[index];
@@ -187,12 +231,17 @@ impl MapEditorDialog {
             tool_modes: [-1; EditorTool::ALL.len()],
             tool_popup: None,
             right_tool_press: None,
+            last_tool_tap: None,
             last_saved_rules: None,
             start: (0, 0),
             last: (0, 0),
-            search: String::new(),
-            focused: None,
-            block_scroll: 0.0,
+            search: TextField::default(),
+            field_ime: EditorFieldIme::default(),
+            block_filter: String::new(),
+            palette: ScrollPane::default(),
+            palette_gesture: None,
+            palette_tips: HashMap::new(),
+            palette_blocks: Vec::new(),
             view_scroll_focus: true,
             shortcut_event_consumed: false,
             color_block: None,
@@ -204,9 +253,14 @@ impl MapEditorDialog {
     pub fn show(&mut self) {
         self.shown = true;
         // shown(this::build) recreates the palette and its fields, but reuses MapView.
-        self.search.clear();
-        self.block_scroll = 0.0;
-        self.focused = None;
+        self.search = TextField::default();
+        self.search.max_length = 40;
+        self.field_ime = EditorFieldIme::default();
+        self.palette = ScrollPane::default();
+        self.palette.overscroll = [true, false];
+        self.palette_gesture = None;
+        self.rebuild_block_selection();
+        self.last_tool_tap = None;
         self.character_field = None;
         self.view_scroll_focus = true;
         self.menu_shown = false;
@@ -264,6 +318,18 @@ impl MapEditorDialog {
     pub fn center(&mut self) {
         self.offset = [0.0; 2];
     }
+    pub fn pinch_zoom(&mut self, initial: f32, distance: f32, primary: [f32; 2]) -> bool {
+        if self.tool != EditorTool::Zoom || !self.view.contains(primary[0], primary[1])
+            || !self.canvas_buttons.contains(&Key::MouseLeft)
+        {
+            return false;
+        }
+        self.zoom += (distance - initial) / 10000.0 / self.scale * self.zoom;
+        self.zoom = self.zoom.clamp(0.2, 20.0);
+        self.drag_pointer = Some(primary);
+        self.tap_center = None;
+        true
+    }
     fn update_scroll_focus(&mut self, world: &World) {
         // ScrollPane.enter requests scroll. MapEditorDialog returns it to the
         // view on exit, including when a dialog or a layout change moves the pane.
@@ -284,14 +350,22 @@ impl MapEditorDialog {
         self.tool_modes[self.tool as usize]
     }
     pub fn has_field_focus(&self) -> bool {
-        self.focused == Some(Hit::Search) || self.character_field_id().is_some()
+        self.focused_text_field_id().is_some()
     }
-    pub fn character_field_id(&self) -> Option<u64> {
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        if self.color_picker.shown {
+            return self.color_picker.focused_text_field_id();
+        }
+        if self.search.focused() {
+            return Some(self.search.instance_id());
+        }
         self.character_field.as_ref()
             .filter(|(block, field)| block == &self.editor.draw_block && field.focused())
             .map(|(_, field)| field.instance_id())
     }
-    pub fn cancel_character_repeat(&mut self, id: u64) {
+    pub fn cancel_native_repeat(&mut self, id: u64) {
+        self.search.cancel_native_repeat(id);
+        self.color_picker.cancel_native_repeat(id);
         if let Some((_, field)) = &mut self.character_field {
             field.cancel_native_repeat(id);
         }
@@ -306,32 +380,147 @@ impl MapEditorDialog {
             Some(EnvironmentBlock::ColoredFloor(_) | EnvironmentBlock::ColoredWall(_))
         )
     }
+    fn config_color(&self, world: &World) -> Color {
+        // ColoredFloor stores edge and blend flags in the low byte.
+        match world.resolve_block(&self.editor.draw_block).last_config.as_deref() {
+            Some(Object::Integer(color)) => rgba(*color as u32 | 0xff),
+            _ => WHITE,
+        }
+    }
+    fn palette_columns(&self) -> usize {
+        if self.mobile { 4 } else { 6 }
+    }
+
     fn palette_bounds(&self, world: &World) -> Bounds {
-        let s = self.scale;
         let config_height = if self.character_overlay(world) {
             44.0
-        } else if self.desktop_view.is_some() && self.color_config(world) {
+        } else if self.color_config(world) {
             64.0
         } else {
             0.0
         };
-        let top = self.height - (100.0 + config_height) * s;
-        if let Some(view) = self.desktop_view {
-            // The team buttons are in the tool column. The pane extends to
-            // the bottom of the remaining column, with its knob on the right.
-            Bounds::new(view.x + view.width, 0.0, 300.0 * s, top)
-        } else {
-            Bounds::new(self.width - 302.0 * s, 128.0 * s, 300.0 * s, top - 128.0 * s)
+        Bounds::new(self.view.x + self.view.width, 0.0,
+            self.palette_columns() as f32 * 50.0 * self.scale,
+            self.height - (100.0 + config_height) * self.scale)
+    }
+
+    fn layout_palette(&mut self, world: &World) {
+        let pane = self.palette_bounds(world);
+        let rows = self.palette_blocks.len().div_ceil(self.palette_columns());
+        let height = rows as f32 * 50.0 * self.scale;
+        self.palette.layout(self.width - pane.x, pane.height, [pane.width, height]);
+        self.palette.set_scroll(1, self.palette.amount[1]);
+        self.palette.prepare_draw();
+    }
+
+    pub fn rebuild_block_selection(&mut self) {
+        self.block_filter.clear();
+        self.palette.set_scroll_force(1, 0.0);
+        self.palette_tips.clear();
+        self.palette_blocks.clear();
+    }
+
+    pub fn prepare_palette(&mut self, world: &World, styles: &Styles, assets: &impl MenuAssetSource) {
+        let style = styles.get("smallPane");
+        let metric = |key| {
+            let Drawable::Atlas(name) = style.drawable(key).unwrap() else { unreachable!() };
+            let region = assets.region(name);
+            DrawableMetrics {
+                min_width: region.width * self.scale,
+                min_height: region.height * self.scale,
+                ..DrawableMetrics::default()
+            }
+        };
+        self.palette.style.v_scroll = Some(metric("vScroll"));
+        self.palette.style.v_knob = Some(metric("vScrollKnob"));
+        self.palette_blocks = self.blocks(world, assets);
+        self.layout_palette(world);
+    }
+
+    pub fn act_palette(&mut self, delta_seconds: f32, world: &World) {
+        self.layout_palette(world);
+        self.palette.act(delta_seconds);
+        self.palette.prepare_draw();
+    }
+
+    fn palette_input(&mut self, event: &UiInput, world: &World) -> bool {
+        let pane = self.palette_bounds(world);
+        let [x, y] = self.pointer;
+        match event {
+            UiInput::Scroll { amount } if !self.view_scroll_focus => self.palette.wheel(0.0, *amount),
+            UiInput::PointerDown if !self.view_scroll_focus => {
+                if self.palette.pointer_down(x - pane.x, y - pane.y, 0, true) {
+                    self.pressed = None;
+                    return true;
+                }
+                self.palette.gesture_touch_down();
+                if self.palette.scroll[1] {
+                    self.palette_gesture = Some(PaneGesture::new(0, [x, y], 0, Instant::now()));
+                }
+                false
+            }
+            UiInput::PointerMoved { .. } => {
+                if self.palette.pointer_dragged(x - pane.x, y - pane.y, 0) {
+                    return true;
+                }
+                if let Some(gesture) = &mut self.palette_gesture {
+                    if let Some([dx, dy]) = gesture.dragged(
+                        [x, y], 0, Instant::now(), self.palette.half_tap_square_size,
+                    ) {
+                        self.palette.panning = true;
+                        if self.palette.pan(dx, dy) {
+                            self.pressed = None;
+                        }
+                    }
+                }
+                false
+            }
+            UiInput::PointerUp => {
+                if let Some(mut gesture) = self.palette_gesture.take() {
+                    if gesture.up([x, y], 0, Instant::now(), &mut self.palette) {
+                        self.pressed = None;
+                    }
+                }
+                self.palette.pointer_up(0)
+            }
+            _ => false,
         }
     }
-    fn palette_scroll_limit(&self, count: usize, pane: Bounds) -> f32 {
-        let height = count.div_ceil(6) as f32 * 50.0 * self.scale;
-        (height - pane.height).max(0.0)
+
+    pub fn tooltip_targets(&mut self, world: &World) -> Vec<TooltipTarget> {
+        let pane = self.palette_bounds(world);
+        let mut targets = Vec::new();
+        for (hit, mut bounds, _) in self.controls(world) {
+            let Hit::Block(block) = hit else { continue };
+            let top = (bounds.y + bounds.height).min(pane.y + pane.height);
+            bounds.y = bounds.y.max(pane.y);
+            bounds.height = top - bounds.y;
+            let tooltip = self.palette_tips.entry(block.clone()).or_insert_with(|| {
+                Tooltip::new(world.resolve_block(&block).content.localized_name.clone())
+            });
+            targets.push(TooltipTarget { tooltip: tooltip.clone(), bounds });
+        }
+        targets
     }
+
     fn control_contains(&self, hit: &Hit, bounds: Bounds, world: &World) -> bool {
         let [x, y] = self.pointer;
         bounds.contains(x, y)
             && (!matches!(hit, Hit::Block(_)) || self.palette_bounds(world).contains(x, y))
+    }
+
+    fn prepare_search(
+        &mut self, world: &World, bundle: &Bundle, metrics: &impl TextMetrics,
+        styles: &Styles, assets: &impl MenuAssetSource,
+    ) {
+        let pane = self.palette_bounds(world);
+        let s = self.scale;
+        self.search.mobile = self.mobile;
+        self.search.scale = s;
+        self.search.message_text = Some(bundle.resolve("@players.search").to_owned());
+        self.search.style = TextFieldStyle::from_style(styles.get("defaultField"), assets, s);
+        self.search.set_bounds(Bounds::new(pane.x + 46.0 * s, self.height - 54.0 * s,
+            pane.width - 46.0 * s, 52.0 * s), metrics);
     }
     fn prepare_character_field(
         &mut self, world: &World, metrics: &impl TextMetrics, styles: &Styles,
@@ -371,37 +560,67 @@ impl MapEditorDialog {
         let pane = self.palette_bounds(world);
         let (_, field) = self.character_field.as_mut().unwrap();
         field.scale = s;
+        field.mobile = self.mobile;
         field.style = TextFieldStyle::from_style(styles.get("defaultField"), assets, s);
-        field.set_bounds(Bounds::new(pane.x + 75.0 * s, self.height - 142.0 * s,
+        field.set_bounds(Bounds::new(pane.x + (pane.width - 150.0 * s) / 2.0, self.height - 142.0 * s,
             150.0 * s, 40.0 * s), metrics);
     }
-    pub fn input_character_field(
+    pub fn input_fields(
         &mut self, event: &UiInput, pointer: [f32; 2], world: &mut World,
-        metrics: &impl TextMetrics, styles: &Styles, assets: &impl crate::ui::menu_builder::MenuAssetSource,
+        bundle: &Bundle, metrics: &impl TextMetrics, styles: &Styles, assets: &impl MenuAssetSource,
     ) -> Option<Vec<TextFieldCommand>> {
+        if self.color_picker.shown {
+            let style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.scale);
+            let (result, commands) = self.color_picker.input_with_text(event.clone(), &style, metrics);
+            if let Some(color) = result {
+                let block = self.color_block.take().unwrap();
+                world.resolve_block_mut(&block).last_config =
+                    Some(Rc::new(Object::Integer(color.rgba() as i32)));
+            }
+            return Some(commands);
+        }
+        self.prepare_search(world, bundle, metrics, styles, assets);
         self.prepare_character_field(world, metrics, styles, assets);
-        let (block, field) = self.character_field.as_mut()?;
         if matches!(event, UiInput::PointerDown) {
             self.pointer = pointer;
             let [x, y] = pointer;
-            field.input(&UiInput::PointerMoved { x, y }, metrics);
-        }
-        let response = field.input(event, metrics);
-        if matches!(event, UiInput::PointerDown) {
-            if response.handled {
-                self.focused = None;
-            } else {
-                field.set_focused(false);
+            let moved = UiInput::PointerMoved { x, y };
+            self.search.input(&moved, metrics);
+            if self.search.focused() && !self.search.bounds.contains(x, y) {
+                self.field_ime.cancel(&mut self.search, metrics);
+                self.search.set_focused(false);
+            }
+            if let Some((_, field)) = &mut self.character_field {
+                field.input(&moved, metrics);
+                if field.focused() && !field.bounds.contains(x, y) {
+                    self.field_ime.cancel(field, metrics);
+                    field.set_focused(false);
+                }
             }
         }
-        if response.changed && field.is_valid() {
-            let value = field.text().unwrap();
-            let definition = world.environment.definitions[&block.object_id()].borrow();
-            let base = world.blocks.resolve_mut(block);
-            match &*definition {
-                EnvironmentBlock::CharacterOverlay(_) => CharacterOverlay::editor_input(base, value.chars().next().unwrap()),
-                EnvironmentBlock::RuneOverlay(_) => RuneOverlay::editor_input(base, &value),
-                _ => unreachable!(),
+        let mut response = if self.search.focused() {
+            self.field_ime.input(&mut self.search, event, metrics)
+        } else {
+            self.search.input(event, metrics)
+        };
+        if response.changed {
+            self.rebuild_block_selection();
+            self.block_filter = String::from_utf16_lossy(self.search.text_utf16());
+            self.pressed = None;
+            self.prepare_palette(world, styles, assets);
+        }
+        if !response.handled {
+            let (block, field) = self.character_field.as_mut()?;
+            response = self.field_ime.input(field, event, metrics);
+            if response.changed && field.is_valid() {
+                let value = field.text().unwrap();
+                let definition = world.environment.definitions[&block.object_id()].borrow();
+                let base = world.blocks.resolve_mut(block);
+                match &*definition {
+                    EnvironmentBlock::CharacterOverlay(_) => CharacterOverlay::editor_input(base, value.chars().next().unwrap()),
+                    EnvironmentBlock::RuneOverlay(_) => RuneOverlay::editor_input(base, &value),
+                    _ => unreachable!(),
+                }
             }
         }
         if !response.handled {
@@ -415,24 +634,39 @@ impl MapEditorDialog {
             match command {
                 TextFieldCommand::Typed(_) => {}
                 TextFieldCommand::TraverseFocus { .. } => {
-                    field.set_focused(false);
-                    self.focused = Some(Hit::Search);
+                    if let Some((_, field)) = &mut self.character_field {
+                        let to_character = self.search.focused();
+                        self.search.set_focused(!to_character);
+                        field.set_focused(to_character);
+                    }
                 }
                 command => commands.push(command),
             }
         }
         Some(commands)
     }
-    pub fn draw_character_field(
-        &mut self, list: &mut DrawList, world: &World, metrics: &impl TextMetrics,
-        styles: &Styles, assets: &impl crate::ui::menu_builder::MenuAssetSource,
+
+    pub fn draw_fields(
+        &mut self, list: &mut DrawList, world: &World, bundle: &Bundle, metrics: &impl TextMetrics,
+        styles: &Styles, assets: &impl MenuAssetSource,
     ) {
+        if self.color_picker.shown {
+            let style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.scale);
+            self.color_picker.draw_with_text(list, bundle, styles, &style, metrics);
+            return;
+        }
+        self.prepare_search(world, bundle, metrics, styles, assets);
         self.prepare_character_field(world, metrics, styles, assets);
+        list.color = WHITE;
+        let bounds = self.search.bounds;
+        crate::ui::icon_draw::centered(list, icon_code("zoom").unwrap(),
+            [bounds.x - 24.0 * self.scale, bounds.y + bounds.height / 2.0]);
+        self.search.draw(list, metrics, 1.0);
         if let Some((_, field)) = &mut self.character_field {
             list.color = WHITE;
             field.draw(list, metrics, 1.0);
-            list.reset();
         }
+        list.reset();
     }
     pub fn has_child_dialog(&self) -> bool {
         self.exit_confirmation || self.menu_shown || self.generate.shown || self.sector_generate.shown
@@ -552,10 +786,15 @@ impl MapEditorDialog {
     pub fn hide_completed(&mut self) {
         self.editor.clear_op();
         self.shown = false;
+        self.search.set_focused(false);
+        self.palette_tips.clear();
+        self.palette_blocks.clear();
+        self.palette_gesture = None;
         self.character_field = None;
         self.pressed = None;
         self.drawing = false;
         self.canvas_buttons.clear();
+        self.pinch.cancel();
         self.drag_pointer = None;
         self.tap_center = None;
         if let Some(tool) = self.last_tool.take() {
@@ -590,14 +829,11 @@ impl MapEditorDialog {
         Ok(())
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32, mobile: bool) {
-        self.desktop_view = (!mobile).then(|| {
-            // MapEditorDialog.build: the separator spans 3 * 58 + 3. The
-            // six-column pane includes the 12px smallPane scroll knob.
-            // Table rounds element X and width separately.
-            let left = (3.0 * 58.0 + 3.0) * scale;
-            let right = (6.0 * 50.0 + 12.0) * scale;
-            Bounds::new(left.round(), 0.0, (width - left - right).max(0.0).round(), height)
-        });
+        self.mobile = mobile;
+        // The separator spans all three columns. Table rounds X and width separately.
+        let left = (3.0 * self.tool_size() + 3.0) * scale;
+        let right = (self.palette_columns() as f32 * 50.0 + 12.0) * scale;
+        self.view = Bounds::new(left.round(), 0.0, (width - left - right).max(0.0).round(), height);
         self.width = width;
         self.height = height;
         self.scale = scale;
@@ -615,15 +851,7 @@ impl MapEditorDialog {
         self.color_picker.resize(width, height, scale);
     }
     pub fn view_bounds(&self) -> Bounds {
-        if let Some(view) = self.desktop_view {
-            return view;
-        }
-        Bounds::new(
-            122.0 * self.scale,
-            74.0 * self.scale,
-            self.width - 430.0 * self.scale,
-            self.height - 74.0 * self.scale,
-        )
+        self.view
     }
     fn map_size(&self, view: Bounds, world: &World) -> (f32, f32) {
         let width = view.width.min(view.height) * self.zoom;
@@ -666,12 +894,10 @@ impl MapEditorDialog {
         )
     }
     fn brush_bounds(&self) -> Bounds {
-        if let Some(view) = self.desktop_view {
-            let width = 154.0 * self.scale;
-            return Bounds::new(((view.x - width) / 2.0).round(),
-                self.height - (397.0 * self.scale).round(), width.round(), (42.0 * self.scale).round());
-        }
-        Bounds::new(2.0 * self.scale, 119.0 * self.scale, 116.0 * self.scale, 42.0 * self.scale)
+        let width = (3.0 * self.tool_size() - 20.0) * self.scale;
+        Bounds::new(((self.view.x - width) / 2.0).round(),
+            self.height - ((6.0 * self.tool_size() + 49.0) * self.scale).round(),
+            width.round(), (42.0 * self.scale).round())
     }
     fn drag_brush(&mut self) {
         let bounds = self.brush_bounds();
@@ -681,9 +907,9 @@ impl MapEditorDialog {
         let last = (MapEditor::BRUSH_SIZES.len() - 1) as f32;
         self.editor.brush_size = MapEditor::BRUSH_SIZES[(fraction * last).round().clamp(0.0, last) as usize];
     }
-    fn blocks(&self, world: &World) -> Vec<ContentRef> {
+    fn blocks(&self, world: &World, assets: &impl MenuAssetSource) -> Vec<ContentRef> {
         use crate::world::{blocks::distribution::runtime::LogisticsBlock, meta::BuildVisibility};
-        let search = self.search.trim().split(' ').filter(|word| !word.is_empty())
+        let search = self.block_filter.trim().split(' ').filter(|word| !word.is_empty())
             .collect::<Vec<_>>().join(" ").to_lowercase();
         let mut blocks: Vec<_> = world
             .blocks
@@ -695,7 +921,7 @@ impl MapEditorDialog {
                         .content
                         .ui_icon
                         .as_ref()
-                        .is_some_and(|icon| icon.name != "error")
+                        .is_some_and(|icon| assets.is_found(icon))
                     && (search.is_empty()
                         || block
                             .content
@@ -711,35 +937,28 @@ impl MapEditorDialog {
         });
         blocks.into_iter().map(|block| block.reference()).collect()
     }
+    fn tool_size(&self) -> f32 {
+        if self.mobile { 50.0 } else { 58.0 }
+    }
     fn tool_cell(&self, column: i32, row: i32) -> Bounds {
-        // The spanning separator adds one pixel per column to the 58px cells.
         let s = self.scale;
-        let top = (row * 58 + if row >= 4 { 4 } else { 0 }) as f32;
-        let size = (58.0 * s).round();
-        Bounds::new(((column as f32 * 59.0 + 0.5) * s).round(),
-            self.height - (top * s).round() - size, size, size)
+        let size = self.tool_size();
+        let top = row as f32 * size + if row >= 4 { 4.0 } else { 0.0 };
+        let side = (size * s).round();
+        Bounds::new(((column as f32 * (size + 1.0) + 0.5) * s).round(),
+            self.height - (top * s).round() - side, side, side)
     }
     fn tool_bounds(&self, tool: EditorTool) -> Bounds {
-        if self.desktop_view.is_some() {
-            let (column, row) = match tool {
-                EditorTool::Zoom => (2, 0),
-                EditorTool::Pick => (2, 1),
-                EditorTool::Line => (0, 2),
-                EditorTool::Pencil => (1, 2),
-                EditorTool::Eraser => (2, 2),
-                EditorTool::Fill => (0, 3),
-                EditorTool::Spray => (1, 3),
-            };
-            return self.tool_cell(column, row);
-        }
-        let index = tool as usize;
-        let s = self.scale;
-        Bounds::new(
-            (index % 2) as f32 * 60.0 * s,
-            self.height - (index / 2 + 1) as f32 * 60.0 * s,
-            58.0 * s,
-            58.0 * s,
-        )
+        let (column, row) = match tool {
+            EditorTool::Zoom => (2, 0),
+            EditorTool::Pick => (2, 1),
+            EditorTool::Line => (0, 2),
+            EditorTool::Pencil => (1, 2),
+            EditorTool::Eraser => (2, 2),
+            EditorTool::Fill => (0, 3),
+            EditorTool::Spray => (1, 3),
+        };
+        self.tool_cell(column, row)
     }
     fn mode_bounds(&self, tool: EditorTool, index: usize) -> Bounds {
         let anchor = self.tool_bounds(tool);
@@ -786,89 +1005,50 @@ impl MapEditorDialog {
             ));
         }
         out.push((Hit::Brush, self.brush_bounds(), "@editor.brush".into()));
-        if let Some(view) = self.desktop_view {
-            for (hit, column, row, label) in [
-                (Hit::Menu, 0, 0, "@menu"),
-                (Hit::Grid, 1, 0, "@editor.grid"),
-                (Hit::Undo, 0, 1, "@editor.undo"),
-                (Hit::Redo, 1, 1, "@editor.redo"),
-                (Hit::Rotate, 2, 3, "@editor.rotate"),
-            ] {
-                out.push((hit, self.tool_cell(column, row), label.into()));
-            }
-            let brush = self.brush_bounds();
-            for (row, (hit, label)) in [
-                (Hit::Buildings, "@editor.showblocks"),
-                (Hit::Terrain, "@editor.showterrain"),
-                (Hit::Floor, "@editor.showfloor"),
-            ].into_iter().enumerate() {
-                let y = brush.y - (38.0 + 36.0 * row as f32) * s;
-                out.push((hit, Bounds::new(2.0 * s, y, view.x - 4.0 * s, 32.0 * s), label.into()));
-            }
-            out.push((Hit::Center, Bounds::new(0.0, brush.y - 162.0 * s, view.x, 50.0 * s),
+        for (hit, column, row, label) in [
+            (Hit::Menu, 0, 0, "@menu"),
+            (Hit::Grid, 1, 0, "@editor.grid"),
+            (Hit::Undo, 0, 1, "@editor.undo"),
+            (Hit::Redo, 1, 1, "@editor.redo"),
+            (Hit::Rotate, 2, 3, "@editor.rotate"),
+        ] {
+            out.push((hit, self.tool_cell(column, row), label.into()));
+        }
+        let brush = self.brush_bounds();
+        for (row, (hit, label)) in [
+            (Hit::Buildings, "@editor.showblocks"),
+            (Hit::Terrain, "@editor.showterrain"),
+            (Hit::Floor, "@editor.showfloor"),
+        ].into_iter().enumerate() {
+            let y = brush.y - (38.0 + 36.0 * row as f32) * s;
+            out.push((hit, Bounds::new(2.0 * s, y, self.view.x - 4.0 * s, 32.0 * s), label.into()));
+        }
+        if !self.mobile {
+            out.push((Hit::Center, Bounds::new(0.0, brush.y - 162.0 * s, self.view.x, 50.0 * s),
                 "@editor.center".into()));
-        } else {
-            for (index, (hit, label)) in [
-                (Hit::Menu, "@menu"),
-                (Hit::Undo, "@editor.undo"),
-                (Hit::Redo, "@editor.redo"),
-                (Hit::Grid, "@editor.grid"),
-                (Hit::Floor, "@editor.showfloor"),
-                (Hit::Terrain, "@editor.showterrain"),
-                (Hit::Buildings, "@editor.showblocks"),
-                (Hit::Rotate, "@editor.rotate"),
-            ].into_iter().enumerate() {
-                out.push((hit, Bounds::new(index as f32 * 105.0 * s,
-                    8.0 * s, 101.0 * s, 58.0 * s), label.into()));
-            }
         }
         for team in 0..6 {
-            let bounds = if self.desktop_view.is_some() {
-                self.tool_cell(team as i32 % 3, 4 + team as i32 / 3)
-            } else {
-                Bounds::new(
-                    self.width - 302.0 * s + team as f32 * 50.0 * s,
-                    74.0 * s,
-                    48.0 * s,
-                    48.0 * s,
-                )
-            };
+            let bounds = self.tool_cell(team as i32 % 3, 4 + team as i32 / 3);
             out.push((Hit::Team(team), bounds, String::new()));
         }
         let pane = self.palette_bounds(world);
-        out.push((
-            Hit::Search,
-            Bounds::new(
-                pane.x,
-                self.height - 54.0 * s,
-                pane.width,
-                52.0 * s,
-            ),
-            self.search.clone(),
-        ));
         let top = pane.y + pane.height;
-        let blocks = self.blocks(world);
-        let scroll = self.block_scroll.min(self.palette_scroll_limit(blocks.len(), pane));
-        for (index, block) in blocks.into_iter().enumerate() {
+        let columns = self.palette_columns();
+        let scroll = self.palette.visual_scroll(1);
+        for (index, block) in self.palette_blocks.iter().enumerate() {
             let bounds = Bounds::new(
-                pane.x + (index % 6) as f32 * 50.0 * s,
-                top - (index / 6 + 1) as f32 * 50.0 * s + scroll,
+                pane.x + (index % columns) as f32 * 50.0 * s,
+                top - (index / columns + 1) as f32 * 50.0 * s + scroll,
                 50.0 * s,
                 50.0 * s,
             );
-            // Arc culls whole cells outside the viewport and clips partial rows.
             if pane.height > 0.0 && bounds.y < top && bounds.y + bounds.height > pane.y {
-                out.push((Hit::Block(block), bounds, String::new()));
+                out.push((Hit::Block(block.clone()), bounds, String::new()));
             }
         }
         if self.color_config(world) {
-            // ColoredFloor.showColorEdit belongs in the configuration row,
-            // clear of the Zoom cell in the desktop tool table.
-            let bounds = if self.desktop_view.is_some() {
-                Bounds::new(pane.x + 3.0 * s, top + 3.0 * s, 250.0 * s, 58.0 * s)
-            } else {
-                Bounds::new(122.0 * s, self.height - 52.0 * s, 50.0 * s, 50.0 * s)
-            };
+            let bounds = Bounds::new(pane.x + 3.0 * s, top + 3.0 * s,
+                (250.0 * s).min(pane.width - 6.0 * s), 58.0 * s);
             out.push((Hit::Color, bounds, "@color".into()));
         }
         out
@@ -971,6 +1151,15 @@ impl MapEditorDialog {
             return Ok(commands);
         }
         let mut commands = Vec::new();
+        if !self.menu_shown {
+            if let UiInput::PointerMoved { x, y } = &event {
+                self.pointer = [*x, *y];
+                self.update_scroll_focus(world);
+            }
+            if self.palette_input(&event, world) {
+                return Ok(commands);
+            }
+        }
         match event {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
@@ -995,9 +1184,6 @@ impl MapEditorDialog {
                     if self.canvas_buttons.is_empty() {
                         return Ok(commands);
                     }
-                }
-                if !self.menu_shown {
-                    self.update_scroll_focus(world);
                 }
                 // Arc sends drags to the element that took touch focus on press.
                 let mouse_moved = over_view && self.drag_pointer.is_none()
@@ -1035,34 +1221,9 @@ impl MapEditorDialog {
                     };
                 }
             }
-            UiInput::Scroll { amount } => {
-                if !self.menu_shown && !self.view_scroll_focus {
-                    let limit = self.palette_scroll_limit(self.blocks(world).len(), self.palette_bounds(world));
-                    self.block_scroll = (self.block_scroll.min(limit) + amount * 40.0 * self.scale)
-                        .clamp(0.0, limit);
-                }
+            UiInput::KeyEscape if self.menu_shown => {
+                self.menu_shown = false;
             }
-            UiInput::KeyEscape => {
-                if self.menu_shown {
-                    self.menu_shown = false;
-                    self.focused = None;
-                }
-            }
-            UiInput::Text(text) => match self.focused.as_ref() {
-                Some(Hit::Search) => {
-                    self.search.push_str(&text);
-                    self.block_scroll = 0.0;
-                }
-                _ => {}
-            },
-            UiInput::KeyBackspace => match self.focused.as_ref() {
-                Some(Hit::Search) => {
-                    self.search.pop();
-                    self.block_scroll = 0.0;
-                }
-                _ => {}
-            },
-            UiInput::KeyEnter => self.focused = None,
             event @ (UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown) => {
                 let button = match event {
                     UiInput::PointerRightDown => Key::MouseRight,
@@ -1073,7 +1234,7 @@ impl MapEditorDialog {
                 let view = self.view_bounds();
                 let on_canvas = hit.is_none() && !self.menu_shown
                     && view.contains(self.pointer[0], self.pointer[1]);
-                if !self.menu_shown && (self.desktop_view.is_some() || on_canvas) {
+                if !self.menu_shown && (!self.mobile || on_canvas) {
                     self.drag_pointer = Some(self.pointer);
                     self.tap_center = Some(self.pointer);
                 }
@@ -1082,8 +1243,7 @@ impl MapEditorDialog {
                     if self.pressed == Some(Hit::Brush) {
                         self.drag_brush();
                     }
-                    self.focused = hit.as_ref().filter(|hit| matches!(hit, Hit::Search)).cloned();
-                } else if button == Key::MouseRight && !self.menu_shown {
+                } else if button == Key::MouseRight && !self.menu_shown && !self.mobile {
                     if let Some(Hit::Tool(tool)) = &hit {
                         if !tool.modes().is_empty() {
                             self.right_tool_press = Some(*tool);
@@ -1198,7 +1358,6 @@ impl MapEditorDialog {
                         // Source tryExit always confirms, then the menu hides.
                         self.exit_confirmation = true;
                         self.menu_shown = false;
-                        self.focused = None;
                     }
                     Some(Hit::Undo) if self.editor.can_undo() => {
                         self.editor.undo(world, combat, access, frame)?;
@@ -1211,6 +1370,15 @@ impl MapEditorDialog {
                     Some(Hit::Tool(tool)) => {
                         self.set_tool(tool);
                         self.tool_popup = None;
+                        if self.mobile && !tool.modes().is_empty() {
+                            let now = Instant::now();
+                            if self.last_tool_tap.is_some_and(|(last, time)| {
+                                last == tool && now.duration_since(time) <= Duration::from_millis(400)
+                            }) {
+                                self.tool_popup = Some(tool);
+                            }
+                            self.last_tool_tap = Some((tool, now));
+                        }
                     }
                     Some(Hit::Mode(mode)) => {
                         let tool = self.tool_popup.take().unwrap();
@@ -1228,14 +1396,9 @@ impl MapEditorDialog {
                     Some(Hit::Rotate) => self.editor.rotation = (self.editor.rotation + 1) % 4,
                     Some(Hit::Center) => self.center(),
                     Some(Hit::Color) => {
-                        let block = self.editor.draw_block.clone();
-                        let Some(Object::Integer(color)) =
-                            world.resolve_block(&block).last_config.as_deref()
-                        else {
-                            unreachable!()
-                        };
-                        self.color_block = Some(block);
-                        self.color_picker.show(rgba(*color as u32), false);
+                        self.color_block = Some(self.editor.draw_block.clone());
+                        let color = self.config_color(world);
+                        self.color_picker.show(color, false);
                     }
                     _ => {}
                 }
@@ -1468,9 +1631,10 @@ impl MapEditorDialog {
             self.draw_view_overlays(list, world, mobile);
             list.pop_clip();
         }
-        if let Some(view) = self.desktop_view {
+        {
             list.color = crate::graphics::Pal::GRAY;
-            list.rect(0.0, self.height - (236.0 * self.scale).round(), view.x, (4.0 * self.scale).round());
+            list.rect(0.0, self.height - ((4.0 * self.tool_size() + 4.0) * self.scale).round(),
+                view.x, (4.0 * self.scale).round());
             list.reset();
         }
         if self.menu_shown {
@@ -1534,26 +1698,48 @@ impl MapEditorDialog {
                 _ => false,
             };
             let over = self.control_contains(&hit, bounds, world);
-            let partial_row = bounds.y < pane.y || bounds.y + bounds.height > pane.y + pane.height;
-            if matches!(&hit, Hit::Block(_)) {
-                if partial_row {
-                    list.push_clip(pane.rect());
-                }
-                let state = if over && self.pressed.as_ref() == Some(&hit) {
-                    "down"
-                } else if checked {
-                    "checked"
-                } else if over {
-                    "over"
-                } else {
-                    "up"
+            if matches!(hit, Hit::Floor | Hit::Terrain | Hit::Buildings) {
+                let s = self.scale;
+                let state = match (checked, over) {
+                    (true, true) => "checkboxOnOver",
+                    (true, false) => "checkboxOn",
+                    (false, true) => "checkboxOver",
+                    (false, false) => "checkboxOff",
                 };
-                styles.get("clearNoneTogglei").drawable(state).unwrap()
-                    .draw(list, bounds, self.scale, 1.0);
-            } else {
-                button(list, styles, bounds, self.scale, self.pressed.as_ref() == Some(&hit), checked, over);
+                styles.get("defaultCheck").drawable(state).unwrap().draw(list,
+                    Bounds::new(bounds.x, bounds.y, 32.0 * s, 32.0 * s), s, 1.0);
+                list.color = WHITE;
+                list.push_clip(bounds.rect());
+                list.text(bundle.resolve(&label),
+                    [bounds.x + 36.0 * s, bounds.y + bounds.height / 2.0],
+                    s, 0.0, align::LEFT, FontKind::Default);
+                list.pop_clip();
+                continue;
             }
-            list.color = WHITE;
+            let partial_row = bounds.y < pane.y || bounds.y + bounds.height > pane.y + pane.height;
+            if matches!(&hit, Hit::Block(_)) && partial_row {
+                list.push_clip(pane.rect());
+            }
+            let style = match hit {
+                Hit::Tool(_) | Hit::Grid => "squareTogglei",
+                Hit::Block(_) | Hit::Team(_) => "clearNoneTogglei",
+                Hit::Menu | Hit::Undo | Hit::Redo | Hit::Rotate => "flati",
+                Hit::Color => "cleart",
+                _ => "defaultt",
+            };
+            let disabled = (hit == Hit::Undo && !self.editor.can_undo())
+                || (hit == Hit::Redo && !self.editor.can_redo());
+            let state = if over && !disabled && self.pressed.as_ref() == Some(&hit) {
+                "down"
+            } else if checked {
+                "checked"
+            } else if over && !disabled {
+                "over"
+            } else {
+                "up"
+            };
+            styles.get(style).drawable(state).unwrap().draw(list, bounds, self.scale, 1.0);
+            list.color = if disabled { Color::GRAY } else { WHITE };
             match hit {
                 Hit::Block(block) => {
                     if let Some(icon) = &world.resolve_block(&block).content.ui_icon {
@@ -1584,29 +1770,41 @@ impl MapEditorDialog {
                 Hit::Team(team) => {
                     list.color = crate::game::Team::get(team as i32).color;
                     list.rect(
-                        bounds.x + 12.0 * self.scale,
-                        bounds.y + 12.0 * self.scale,
-                        bounds.width - 24.0 * self.scale,
-                        bounds.height - 24.0 * self.scale,
+                        bounds.x + 4.0 * self.scale,
+                        bounds.y + 4.0 * self.scale,
+                        bounds.width - 8.0 * self.scale,
+                        bounds.height - 8.0 * self.scale,
                     );
                 }
-                Hit::Menu if self.desktop_view.is_some() => {
+                Hit::Menu => {
                     crate::ui::icon_draw::centered(list, icon_code("menu").unwrap(),
                         [bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0]);
                 }
-                Hit::Undo | Hit::Redo | Hit::Grid | Hit::Rotate => {
+                Hit::Rotate => {
+                    let mut transform = crate::arc::math::Mat::new();
+                    transform.set_to_translation(bounds.x + bounds.width / 2.0,
+                        bounds.y + bounds.height / 2.0).rotate(self.editor.rotation as f32 * 90.0);
+                    list.push_transform(transform);
+                    crate::ui::icon_draw::centered(list, icon_code("right").unwrap(), [0.0, 0.0]);
+                    list.pop_transform();
+                }
+                Hit::Color => {
+                    let s = self.scale;
+                    list.nine_patch("pane", [bounds.x + 4.0 * s, bounds.y + 4.0 * s,
+                        50.0 * s, 50.0 * s], s);
+                    list.color = self.config_color(world);
+                    list.rect(bounds.x + 8.0 * s, bounds.y + 8.0 * s, 42.0 * s, 42.0 * s);
+                    list.color = WHITE;
+                    list.text(bundle.resolve(&label), [bounds.x + 64.0 * s, bounds.y + bounds.height / 2.0],
+                        s, 0.0, align::LEFT, FontKind::Default);
+                }
+                Hit::Undo | Hit::Redo | Hit::Grid => {
                     let icon = match hit {
                         Hit::Undo => "undo",
                         Hit::Redo => "redo",
                         Hit::Grid => "grid",
-                        Hit::Rotate => "right",
                         _ => unreachable!(),
                     };
-                    if (hit == Hit::Undo && !self.editor.can_undo())
-                        || (hit == Hit::Redo && !self.editor.can_redo())
-                    {
-                        list.color = rgba(0x777777ff);
-                    }
                     crate::ui::icon_draw::centered(
                         list,
                         icon_code(icon).unwrap(),
@@ -1636,19 +1834,26 @@ impl MapEditorDialog {
                     }
                 }
                 _ => {
-                    if (hit == Hit::Undo && !self.editor.can_undo())
-                        || (hit == Hit::Redo && !self.editor.can_redo())
-                    {
-                        list.color = rgba(0x777777ff);
-                    }
+                    let icon = match hit {
+                        Hit::Save => "save",
+                        Hit::Info => "pencil",
+                        Hit::Generate | Hit::SectorGenerate => "terrain",
+                        Hit::Resize => "resize",
+                        Hit::Import => "download",
+                        Hit::Export => "upload",
+                        Hit::EditInGame => "right",
+                        Hit::Playtest => "play",
+                        Hit::Exit => "exit",
+                        Hit::Back => "left",
+                        _ => unreachable!(),
+                    };
+                    crate::ui::icon_draw::centered(list, icon_code(icon).unwrap(),
+                        [bounds.x + 26.0 * self.scale, bounds.y + bounds.height / 2.0]);
+                    list.push_clip(bounds.rect());
                     list.text(
-                        if matches!(hit, Hit::Search) {
-                            label.as_str()
-                        } else {
-                            bundle.resolve(&label)
-                        },
+                        bundle.resolve(&label),
                         [
-                            bounds.x + bounds.width / 2.0,
+                            bounds.x + bounds.width / 2.0 + 18.0 * self.scale,
                             bounds.y + bounds.height / 2.0,
                         ],
                         self.scale * 0.85,
@@ -1656,13 +1861,14 @@ impl MapEditorDialog {
                         align::CENTER,
                         FontKind::Default,
                     );
+                    list.pop_clip();
                 }
             }
         }
         if self.menu_shown {
             list.color = WHITE;
             list.text(
-                bundle.resolve("@editor.name"),
+                bundle.resolve("@menu"),
                 [self.width / 2.0, self.height / 2.0 + 230.0 * self.scale],
                 self.scale,
                 0.0,
@@ -1672,6 +1878,20 @@ impl MapEditorDialog {
         }
         if !self.menu_shown {
             let s = self.scale;
+            if self.palette.scroll[1] {
+                let style = styles.get("smallPane");
+                for (key, area) in [("vScroll", self.palette.v_scroll_bounds),
+                    ("vScrollKnob", self.palette.v_knob_bounds)]
+                {
+                    style.drawable(key).unwrap().draw(list, pane_bounds(pane, area), s, 1.0);
+                }
+            }
+            if self.palette_blocks.is_empty() {
+                list.color = WHITE;
+                list.text(bundle.resolve("@none.found"),
+                    [pane.x + 54.0 * s, pane.y + pane.height - 10.0 * s],
+                    s, 0.0, align::TOP | align::LEFT, FontKind::Default);
+            }
             let selected = world.resolve_block(&self.editor.draw_block);
             list.color = WHITE;
             list.push_clip(Bounds::new(pane.x, self.height - 100.0 * s,
@@ -1685,9 +1905,6 @@ impl MapEditorDialog {
         list.reset();
         if self.generate.shown {
             self.generate.draw(list, world, bundle, styles);
-        }
-        if self.color_picker.shown {
-            self.color_picker.draw(list, bundle, styles);
         }
         if self.exit_confirmation {
             self.draw_exit_confirmation(list, bundle, styles, mobile);

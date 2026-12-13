@@ -95,9 +95,7 @@ impl RouterBuild {
         item: &crate::ctype::ContentRef,
         amount: i32,
     ) -> i32 {
-        let items = building.items.as_mut().unwrap();
-        let removed = items.get(item).min(amount);
-        items.remove(item, removed);
+        let removed = building.remove_stack(item, amount);
         if removed != 0 && self.last_item.as_ref() == Some(item) {
             self.last_item = None;
         }

@@ -24,14 +24,18 @@ fn has_solidity(unit: &Unit) -> bool {
         UnitEntityKind::Legs | UnitEntityKind::Crawl => true,
     }
 }
+pub(super) fn water_solid(world: &World, x: i32, y: i32) -> bool {
+    world
+        .tile(x, y)
+        .is_none_or(|tile| world.solid(x, y) || !world.floor(&tile.floor).unwrap().is_liquid)
+}
+
 pub fn solid_for(unit: &Unit, def: &UnitType, world: &World, x: i32, y: i32) -> bool {
     if !has_solidity(unit) {
         return false;
     }
     match unit.entity_kind {
-        UnitEntityKind::WaterMove | UnitEntityKind::WaterCrawl => world
-            .tile(x, y)
-            .is_none_or(|tile| world.solid(x, y) || !world.floor(&tile.floor).unwrap().is_liquid),
+        UnitEntityKind::WaterMove | UnitEntityKind::WaterCrawl => water_solid(world, x, y),
         UnitEntityKind::Legs if def.allow_leg_step => world
             .tile(x, y)
             .is_none_or(|tile| {

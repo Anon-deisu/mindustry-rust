@@ -43,6 +43,14 @@ impl Scripts {
             .and_then(|_| context.eval(Source::from_bytes(super::console_content_host::BLOCK_IMPORTS)))
             .and_then(|_| context.eval(Source::from_bytes(super::console_host::TIME_STATE_IMPORTS)))
             .map_err(|error| script_error("global.js", error))?;
+        let aliases = boa_engine::object::builtins::JsArray::from_iter(
+            super::console_event_objects::CLASS_NAMES.iter().copied()
+                .chain(["TileFloorChangeEvent", "TileOverlayChangeEvent"])
+                .map(|name| JsValue::from(JsString::from(name))),
+            &mut context,
+        );
+        call_global(&mut context, "__importEventTypes", &[aliases.into()])
+            .map_err(|error| script_error("global.js", error))?;
         let mut scripts = Self {
             context: ScriptEngine::new(context),
             errored: false,
@@ -100,11 +108,10 @@ impl Scripts {
     }
     pub fn install_modules(&mut self, mods: &Mods) -> Result<(), ScriptError> {
         let mut records = Vec::new();
-        for loaded in mods.ordered_mods() {
+        // Installing an empty index also clears cached require() exports
+        // when skipModCode is active in an existing script context.
+        for loaded in mods.script_mods() {
             let root = loaded.root.join("scripts");
-            if !root.is_dir() {
-                continue;
-            }
             for file in mod_source::files_recursive(&root).map_err(|e| ScriptError {
                 file: root.display().to_string(),
                 message: e.to_string(),
@@ -115,14 +122,16 @@ impl Scripts {
                 {
                     continue;
                 }
-                let source = fs::read_to_string(&file).map_err(|e| ScriptError {
-                    file: file.display().to_string(),
-                    message: e.to_string(),
-                })?;
+                // Java requires a module only when requested. Keep a read error
+                // local to its require() so unrelated entry points can run.
+                let (source, read_error) = match fs::read_to_string(&file) {
+                    Ok(source) => (Some(source), None),
+                    Err(error) => (None, Some(error.to_string())),
+                };
                 records.push(serde_json::json!({
                     "mod": loaded.name,
                     "path": file.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"),
-                    "file": file.to_string_lossy(), "source": source,
+                    "file": file.to_string_lossy(), "source": source, "readError": read_error,
                 }));
             }
         }
@@ -280,7 +289,7 @@ impl Scripts {
     pub fn load_mods(&mut self, mods: &Mods) -> Result<ModLoadReport, ScriptError> {
         self.install_modules(mods)?;
         let mut report = ModLoadReport::default();
-        for loaded in mods.ordered_mods() {
+        for loaded in mods.script_mods() {
             match loaded.main_script() {
                 Ok(Some(file)) => {
                     if let Err(error) = self.run(loaded, &file) {

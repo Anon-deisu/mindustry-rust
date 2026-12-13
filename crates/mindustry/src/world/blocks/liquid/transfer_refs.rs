@@ -27,6 +27,18 @@ use crate::{
 };
 use std::io;
 
+// Building.nearby(int) and Tile.nearby(int) both step one tile from the anchor.
+fn nearby_tile<'a>(world: &'a World, building: &Building, direction: i32) -> Option<&'a Tile> {
+    let (dx, dy) = match direction {
+        0 => (1, 0),
+        1 => (0, 1),
+        2 => (-1, 0),
+        3 => (0, -1),
+        _ => return None,
+    };
+    world.tile(building.tile_x() + dx, building.tile_y() + dy)
+}
+
 impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
     fn building(&self, key: RefKey) -> &Building {
         ItemWorldView::building(self, key)
@@ -35,7 +47,8 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
         self.world.resolve_block(reference)
     }
     fn nearby(&self, key: RefKey, direction: i32) -> Option<RefKey> {
-        self.nearby_key(key, direction)
+        let tile = nearby_tile(self.world, ItemWorldView::building(self, key), direction)?;
+        tile.build.as_ref().map(|next| self.capture(next))
     }
     fn relative_direction(&self, source: RefKey, destination: RefKey) -> i32 {
         TransferView::relative_direction(self, source, destination)
@@ -177,7 +190,7 @@ pub fn liquid_destination_ref(
             return destination.clone();
         }
         let direction = (view.relative_direction(view.capture(source), receiver) + 4) % 4;
-        view.nearby_key(receiver, direction).map(|next| view.reference(next))
+        LiquidWorldView::nearby(&view, receiver, direction).map(|next| view.reference(next))
     };
     let Some(next) = next else {
         return destination.clone();
@@ -273,9 +286,10 @@ pub fn transfer_liquid_ref(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let flow = (world.resolve_block(&next.block).liquid_capacity
-        - next.liquids.as_ref().unwrap().get(liquid))
-    .min(amount);
+    let flow = Mathf::min(
+        world.resolve_block(&next.block).liquid_capacity - next.liquids.as_ref().unwrap().get(liquid),
+        amount,
+    );
     if accept_liquid_ref(
         world,
         access,
@@ -389,17 +403,19 @@ pub fn dump_liquid_ref(
             detached_building.as_deref(),
         );
         let target = building.proximity[(i + dump) % building.proximity.len()].clone();
-        let other = resolve_building(
-            world,
-            access,
-            &target,
-            detached_unit.as_deref(),
-            detached_building.as_deref(),
-        );
-        let direction = Tile::relative_float(building.x, building.y, other.x, other.y) as i32;
         i += 1;
-        if output_dir != -1 && (output_dir + building.rotation) % 4 != direction {
-            continue;
+        if output_dir != -1 {
+            let other = resolve_building(
+                world,
+                access,
+                &target,
+                detached_unit.as_deref(),
+                detached_building.as_deref(),
+            );
+            let direction = Tile::relative_float(building.x, building.y, other.x, other.y) as i32;
+            if output_dir.wrapping_add(building.rotation) % 4 != direction {
+                continue;
+            }
         }
         let target = liquid_destination_ref(
             world,
@@ -422,10 +438,12 @@ pub fn dump_liquid_ref(
             let a = ItemWorldView::building(&view, from);
             let b = ItemWorldView::building(&view, to);
             let block = world.resolve_block(&b.block);
-            let can_dump = view.bridge_state(from).is_none_or(|state| {
-                state.check_dump(&view.bridge_definition(from).unwrap(), &view, from, to)
-            });
-            if block.has_liquids && can_dump && b.liquids.is_some() {
+            if block.has_liquids
+                && view.bridge_state(from).is_none_or(|state| {
+                    state.check_dump(&view.bridge_definition(from).unwrap(), &view, from, to)
+                })
+                && b.liquids.is_some()
+            {
                 let other_fraction =
                     b.liquids.as_ref().unwrap().get(liquid) / block.liquid_capacity;
                 let capacity = world.resolve_block(&a.block).liquid_capacity;
@@ -484,17 +502,22 @@ pub fn move_liquid_ref(
             world, access, &destination,
             detached_unit.as_deref(), detached_building.as_deref(),
         );
-        let ab = world.resolve_block(&a.block);
         let bb = world.resolve_block(&b.block);
-        let amount = a.liquids.as_ref().unwrap().get(liquid);
-        if b.team != a.team || !bb.has_liquids || amount <= 0.0 {
+        if !(b.team == a.team && bb.has_liquids && a.liquids.as_ref().unwrap().get(liquid) > 0.0) {
             return Ok(0.0);
         }
+        let ab = world.resolve_block(&a.block);
         let other_fraction = b.liquids.as_ref().unwrap().get(liquid) / bb.liquid_capacity;
+        let amount = a.liquids.as_ref().unwrap().get(liquid);
         let fraction = amount / ab.liquid_capacity * ab.liquid_pressure;
-        let flow = ((fraction - other_fraction).clamp(0.0, 1.0) * ab.liquid_capacity)
-            .min(amount)
-            .min(bb.liquid_capacity - b.liquids.as_ref().unwrap().get(liquid));
+        let flow = Mathf::min(
+            Mathf::clamp(fraction - other_fraction) * ab.liquid_capacity,
+            amount,
+        );
+        let flow = Mathf::min(
+            flow,
+            bb.liquid_capacity - b.liquids.as_ref().unwrap().get(liquid),
+        );
         (other_fraction, fraction, flow)
     };
     if flow > 0.0
@@ -591,7 +614,7 @@ pub fn move_liquid_ref(
             .liquids
             .as_mut()
             .unwrap();
-            inventory.remove(liquid, inventory.get(liquid).min(0.7 * delta));
+            inventory.remove(liquid, Mathf::min(inventory.get(liquid), 0.7 * delta));
             Mathf::chance_delta(&mut world.rng, 0.2f32 as f64, delta).then_some("steam")
         } else {
             None
@@ -623,15 +646,7 @@ pub fn move_liquid_forward_ref(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    // Tile.nearby(int) only resolves the four cardinal rotations.
-    let (dx, dy) = match building.rotation {
-        0 => (1, 0),
-        1 => (0, 1),
-        2 => (-1, 0),
-        3 => (0, -1),
-        _ => return Ok(0.0),
-    };
-    let Some(next) = world.tile(building.tile_x() + dx, building.tile_y() + dy) else {
+    let Some(next) = nearby_tile(world, building, building.rotation) else {
         return Ok(0.0);
     };
     if let Some(destination) = next.build.clone() {

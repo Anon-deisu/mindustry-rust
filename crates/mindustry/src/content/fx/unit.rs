@@ -117,9 +117,12 @@ fn unit_despawn(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer
     let Some(select) = unit_data(e) else {
         return;
     };
+    let Some(unit_type) = &select.type_ref else {
+        return;
+    };
     let region = e
         .units
-        .resolve_unit_type(select.type_ref())
+        .resolve_unit_type(unit_type)
         .full_icon
         .as_ref()
         .unwrap();
@@ -259,16 +262,12 @@ fn regen_suppress_seek(
 
 // Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java, arc.
 fn line_arc(d: &mut DrawList, x: f32, y: f32, radius: f32, fraction: f32, rotation: f32) {
-    let max = (50.0 * fraction).ceil() as i32;
+    let max = Mathf::ceil(50.0 * fraction);
     let mut vector = Vec2::ZERO;
     let mut points = Vec::new();
     for i in 0..=max {
         vector.trns(i as f32 / max as f32 * fraction * 360.0 + rotation, radius);
-        points.push([x + vector.x, y + vector.y]);
+        points.push(Vec2::new(x + vector.x, y + vector.y));
     }
-    d.push(crate::graphics::draw::Primitive::Polyline {
-        points,
-        stroke: d.stroke,
-        closed: false,
-    });
+    super::positional::chain_polyline(d, &points);
 }

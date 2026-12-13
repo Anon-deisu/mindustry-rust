@@ -93,7 +93,7 @@ impl BurstDrillBuild {
         }
         let dump_interval = context.block(definition.content_ref()).dump_time as f32
             / self.drill.base.time_scale;
-        if context.dump_timer(&self.drill.base, dump_interval) {
+        if context.dump_timer_building(&mut self.drill.base, dump_interval) {
             let item = if self.drill.base.items.as_ref().unwrap().get(&item) > 0 {
                 Some(&item)
             } else {

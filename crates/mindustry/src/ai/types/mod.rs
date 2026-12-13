@@ -28,7 +28,7 @@ pub use flying_ai::FlyingAI;
 pub use flying_follow_ai::FlyingFollowAI;
 pub use ground_ai::GroundAI;
 pub use hug_ai::HugAI;
-pub use logic_ai::LogicAI;
+pub use logic_ai::{LogicAI, PosTeamRef};
 pub use miner_ai::MinerAI;
 pub use missile_ai::MissileAI;
 pub use no_ai::NoAI;
@@ -302,22 +302,21 @@ impl AiRuntime {
     ) -> &mut command_ai::CommandAI {
         if !matches!(
             self.controllers.get(&unit.id),
-            Some(ControllerState::Command(_))
+            Some(ControllerState::Command(ai)) if ai.base.bound_object.is_none_or(|id| id == unit.object_id)
         ) {
             self.controllers.insert(
                 unit.id,
-                ControllerState::Command(command_ai::CommandAI::new(
+                ControllerState::Command(command_ai::CommandAI::new_uninitialized(
                     AIController::new(unit.id, time, random),
-                    definition,
                 )),
             );
         }
         unit.controller = UnitControllerKind::Command;
-        let ControllerState::Command(controller) = self.controllers.get_mut(&unit.id).unwrap()
-        else {
+        let controller = self.controllers.get_mut(&unit.id).unwrap();
+        controller.bind_unit_object(unit, definition);
+        let ControllerState::Command(controller) = controller else {
             unreachable!()
         };
-        controller.base.bind_unit_object(unit);
         controller
     }
     pub fn logic_mut(
@@ -338,12 +337,14 @@ impl AiRuntime {
     ) -> &mut LogicAI {
         if !matches!(
             self.controllers.get(&unit.id),
-            Some(ControllerState::Logic(_))
+            Some(ControllerState::Logic(ai)) if ai.base.bound_object.is_none_or(|id| id == unit.object_id)
         ) {
             self.controllers.insert(
                 unit.id,
                 ControllerState::Logic(LogicAI::new(AIController::new(unit.id, time, random))),
             );
+            unit.mine_tile = None;
+            unit.clear_building();
         }
         unit.controller = UnitControllerKind::Logic(processor.clone());
         let ControllerState::Logic(controller) = self.controllers.get_mut(&unit.id).unwrap() else {

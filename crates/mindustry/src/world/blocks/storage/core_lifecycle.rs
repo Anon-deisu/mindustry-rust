@@ -416,13 +416,13 @@ pub fn detach_storage(
     for storage in proximity {
         if !owns_storage(world, access, core, storage, detached_unit.as_deref(), detached_building.as_deref())
             || !building(world, access, storage, detached_unit.as_deref(), detached_building.as_deref())
-                .items.as_ref().unwrap().ptr_eq(&network)
+                .items.as_ref().is_some_and(|items| items.ptr_eq(&network))
         {
             continue;
         }
         let capacity = world.resolve_block(&building(world, access, storage,
             detached_unit.as_deref(), detached_building.as_deref()).block).item_capacity;
-        let mut items = ItemModule::new(world.item_count);
+        let mut items = ItemModule::new(world.items.len());
         state_refs::with_build_state(world, access, storage,
             detached_unit.as_deref_mut(), detached_building.as_deref_mut(), |storage, state| {
                 let LogisticsState::Storage { linked_core } = state.unwrap() else { unreachable!() };
@@ -553,6 +553,7 @@ pub fn on_removed(
 ) {
     let shared = shares_items(world, access, state, core);
     let network = core.items.as_ref().unwrap().share();
+    let snapshot = network.copy();
     let total_capacity = if shared {
         core_state.storage_capacity
     } else {
@@ -560,12 +561,11 @@ pub fn on_removed(
             .filter(|storage| {
                 owns_storage(world, access, &core.reference, storage, None, Some(core))
                     && building(world, access, storage, None, Some(core))
-                        .items.as_ref().unwrap().ptr_eq(&network)
+                        .items.as_ref().is_some_and(|items| items.ptr_eq(&network))
             })
             .map(|storage| world.resolve_block(&building(world, access, storage, None, Some(core)).block).item_capacity)
             .fold(0i32, i32::wrapping_add)
     };
-    let snapshot = network.copy();
     detach_storage(
         world,
         access,
@@ -639,13 +639,7 @@ pub fn change_team(
             detached_unit.as_deref(), detached_building.as_deref())
     };
     if shared {
-        let mut items = ItemModule::new(world.item_count);
-        for item in world.items.active_refs() {
-            let amount = capacity
-                .min((snapshot.get(item) as f32 * capacity as f32 / total_capacity as f32) as i32);
-            items.set(item, amount);
-            network.remove(item, amount);
-        }
+        let mut items = ItemModule::new(world.items.len());
         world
             .resolve_building_ref_mut_with_detached(
                 units,
@@ -654,7 +648,13 @@ pub fn change_team(
                 detached_unit.as_deref_mut(),
                 None,
             )
-            .items = Some(items);
+            .items = Some(items.share());
+        for item in world.items.active_refs() {
+            let amount = capacity
+                .min((snapshot.get(item) as f32 * capacity as f32 / total_capacity as f32) as i32);
+            items.set(item, amount);
+            network.remove(item, amount);
+        }
     }
     unregister_with_detached(
         world,
@@ -785,7 +785,7 @@ pub fn after_destroyed(
             detached_unit.as_deref(),
             detached_building.as_deref(),
         ));
-        let new_core = world.buildings[&tile.building(world).unwrap()].tile;
+        let new_core = tile.building_ref(world).unwrap().clone();
         let invincibility = {
             let definition = enclosing_definition.borrow();
             let LogisticsBlock::Core(config) = &*definition else {
@@ -793,10 +793,8 @@ pub fn after_destroyed(
             };
             config.capture_invincibility
         };
-        let LogisticsState::Core(state) = world.logistics.states.get_mut(&new_core).unwrap() else {
-            unreachable!()
-        };
-        state.iframes = invincibility;
+        core_state_mut(world, access, &new_core, detached_unit, detached_building).iframes =
+            invincibility;
         if frame.services.net.server() {
             world.timers.run(
                 0.0,

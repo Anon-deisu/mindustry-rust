@@ -1,15 +1,17 @@
 // Source: core/src/mindustry/editor/WaveGraph.java
 use crate::{
-    arc::{graphics::Color, math::Mathf, structs::object_set::ObjectSet},
+    arc::{graphics::Color, math::Mathf, scene::ui::scroll_pane::ScrollPane, structs::object_set::ObjectSet},
     ctype::ContentRef,
     entities::UnitWorld,
     game::SpawnGroups,
+    input::Key,
     graphics::{
         DrawList, Pal,
         draw::{FontKind, align},
     },
     ui::{
         Bundle, Styles, UiInput,
+        dialogs::map_editor_dialog::EditorPinch,
         element::{Bounds, TextMetrics, WHITE, alpha},
         fonts::ContentIcons,
     },
@@ -63,10 +65,17 @@ enum Button {
     Mode(usize),
 }
 
-/// The graph is a reusable scene component. WaveInfoDialog owns its placement,
-/// forwards input (and pinch gestures), and calls rebuild after editing groups.
+#[derive(Clone, Copy)]
+struct GraphDrag {
+    button: Key,
+    origin: [f32; 2],
+    panning: bool,
+}
+
+/// WaveInfoDialog owns the placement and calls rebuild after editing groups.
 pub struct WaveGraph {
     pub groups: SpawnGroups,
+    pub pinch: EditorPinch,
     pub mode: WaveGraphMode,
     values: Vec<Vec<i32>>,
     used: Vec<ContentRef>,
@@ -86,7 +95,8 @@ pub struct WaveGraph {
     last_zoom: f32,
     pointer: [f32; 2],
     pressed: Option<Button>,
-    legend_scroll: f32,
+    drag: Option<GraphDrag>,
+    legend_scroll: ScrollPane,
     layout: WaveGraphLayout,
 }
 
@@ -94,6 +104,7 @@ impl Default for WaveGraph {
     fn default() -> Self {
         Self {
             groups: SpawnGroups::new(),
+            pinch: EditorPinch::default(),
             mode: WaveGraphMode::Counts,
             values: Vec::new(),
             used: Vec::new(),
@@ -113,7 +124,12 @@ impl Default for WaveGraph {
             last_zoom: -1.0,
             pointer: [0.0; 2],
             pressed: None,
-            legend_scroll: 0.0,
+            drag: None,
+            legend_scroll: ScrollPane {
+                disable: [false, true],
+                overscroll: [false; 2],
+                ..ScrollPane::default()
+            },
             layout: WaveGraphLayout::default(),
         }
     }
@@ -125,6 +141,7 @@ impl WaveGraph {
     }
     pub fn set_layout(&mut self, layout: WaveGraphLayout) {
         self.layout = layout;
+        self.layout_legend();
     }
     pub fn zoom(&self) -> f32 {
         self.zoom
@@ -149,6 +166,21 @@ impl WaveGraph {
     }
     pub fn pan(&mut self, delta_x: f32) {
         self.pan -= delta_x / self.zoom;
+    }
+    fn pan_from(&mut self, origin: [f32; 2], delta_x: f32) {
+        if self.legend_scroll.scroll[0] && self.legend_pane().contains(origin[0], origin[1]) {
+            self.legend_scroll.pan(delta_x, 0.0);
+        } else {
+            self.pan(delta_x);
+        }
+    }
+    pub fn pinch_drag(&mut self, initial_distance: f32, distance: f32, primary: [f32; 2]) -> bool {
+        let Some(drag) = &mut self.drag else { return false; };
+        drag.panning = true;
+        self.pointer = primary;
+        self.pressed = None;
+        self.pinch_zoom(initial_distance, distance);
+        true
     }
     pub fn pinch_zoom(&mut self, initial_distance: f32, distance: f32) {
         if self.last_zoom < 0.0 {
@@ -200,7 +232,12 @@ impl WaveGraph {
         // Java ObjectSet(OrderedSet) copies backing slots, not sorted orderedItems.
         self.used_copy = self.used_set.clone();
         self.legend_units = self.used.clone();
-        self.legend_scroll = 0.0;
+        // WaveGraph.rebuild replaces the colors table's buttons and scroll pane.
+        if matches!(self.pressed, Some(Button::Hide | Button::Unit(_))) {
+            self.cancel_touch_focus();
+        }
+        self.layout_legend();
+        self.set_legend_scroll(0.0);
         for unit in &self.hidden {
             self.used_set.remove(unit);
         }
@@ -269,11 +306,18 @@ impl WaveGraph {
             b.height,
         )
     }
+    fn layout_legend(&mut self) {
+        let b = self.legend_pane();
+        let s = self.layout.scale;
+        self.legend_scroll.layout(
+            b.width, b.height, [self.legend_units.len() as f32 * 84.0 * s, 32.0 * s],
+        );
+    }
     fn unit_bounds(&self, index: usize) -> Bounds {
         let b = self.legend_pane();
         let s = self.layout.scale;
         Bounds::new(
-            b.x + index as f32 * 84.0 * s - self.legend_scroll,
+            b.x + index as f32 * 84.0 * s - self.legend_scroll.amount[0],
             b.y,
             84.0 * s,
             32.0 * s,
@@ -305,22 +349,50 @@ impl WaveGraph {
     }
     /// ScrollPane forwards its actual visual horizontal offset.
     pub fn set_legend_scroll(&mut self, visual_scroll_x: f32) {
-        self.legend_scroll = visual_scroll_x;
+        self.legend_scroll.set_scroll_force(0, visual_scroll_x);
     }
     pub fn cancel_touch_focus(&mut self) {
+        self.pinch.cancel();
         self.pressed = None;
+        self.drag = None;
     }
-    /// The owner also forwards recognized pan/pinch/touchUp gestures to the
-    /// corresponding methods; raw movement is not a gesture-detector substitute.
+    // ElementGestureListener takes touch focus for every mouse button. The legend's
+    // ScrollPane handles horizontal drags that began inside its scrolling area.
     pub fn input(&mut self, input: UiInput) -> bool {
         match input {
             UiInput::PointerMoved { x, y } => {
+                let dx = x - self.pointer[0];
                 self.pointer = [x, y];
+                if let Some(mut drag) = self.drag {
+                    let half = self.legend_scroll.half_tap_square_size;
+                    if drag.panning || (x - drag.origin[0]).abs() >= half || (y - drag.origin[1]).abs() >= half {
+                        drag.panning = true;
+                        self.drag = Some(drag);
+                        self.pressed = None;
+                        self.pan_from(drag.origin, dx);
+                    }
+                }
             }
-            UiInput::PointerDown if self.wants_scroll_focus() => {
-                self.pressed = self.hit();
+            UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown
+                if self.wants_scroll_focus() => {
+                let button = match input {
+                    UiInput::PointerRightDown => Key::MouseRight,
+                    UiInput::PointerMiddleDown => Key::MouseMiddle,
+                    _ => Key::MouseLeft,
+                };
+                self.drag = Some(GraphDrag { button, origin: self.pointer, panning: false });
+                self.pressed = if button == Key::MouseLeft { self.hit() } else { None };
             }
-            UiInput::PointerUp => {
+            UiInput::PointerUp | UiInput::PointerRightUp | UiInput::PointerMiddleUp => {
+                let released = match input {
+                    UiInput::PointerRightUp => Key::MouseRight,
+                    UiInput::PointerMiddleUp => Key::MouseMiddle,
+                    _ => Key::MouseLeft,
+                };
+                if !self.drag.is_some_and(|drag| drag.button == released) {
+                    return false;
+                }
+                self.drag = None;
                 if let Some(button) = self.pressed.take() {
                     if self.hit() == Some(button) {
                         match button {

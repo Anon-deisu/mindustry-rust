@@ -17,7 +17,7 @@ use crate::{
         consumers::{RequirementArray, RequirementRef},
     },
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{collections::{BTreeMap, HashMap, HashSet}, sync::atomic::{AtomicU64, Ordering}, sync::{Mutex, OnceLock}};
 use crate::entities::pattern::{PatternRef, PatternArray, BarrelArray};
 use super::patch_weapons::{SharedField, SharedFieldIdentity};
 
@@ -1373,14 +1373,59 @@ pub(crate) fn string(value: &Jval) -> Result<String, String> {
 pub(super) fn color(value: &Jval) -> Result<Color, String> {
     Color::from_hex(&string(value)?).map_err(|error| format!("Invalid color: {error}"))
 }
-fn effect_name(value: &Jval) -> Result<String, String> {
-    let Jval::String(name) = value else {
-        return Err("Inline Effect constructor patch provider is not implemented".into());
+static NEXT_INLINE_EFFECT: AtomicU64 = AtomicU64::new(0);
+static INLINE_EFFECTS: OnceLock<Mutex<BTreeMap<String, Jval>>> = OnceLock::new();
+
+fn inline_effects() -> &'static Mutex<BTreeMap<String, Jval>> {
+    INLINE_EFFECTS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+pub(crate) fn inline_effect_source(name: &str) -> Option<Jval> {
+    inline_effects().lock().unwrap().get(name).cloned()
+}
+
+/// Resolve a pending constructor against the same Sound objects as the patch reader.
+pub(crate) fn register_inline_effect(
+    effects: &mut crate::entities::effect::EffectSystem,
+    name: &str,
+    sounds: &super::declared_sounds::DeclaredSounds,
+    headless: bool,
+) -> Result<(), String> {
+    let Some(source) = inline_effect_source(name) else { return Err(format!("Unknown Effect '{name}'")); };
+    // DeclaredSounds already holds the live Core.assets name-to-object bindings.
+    let loaded_sounds = HashSet::new();
+    let sound_context = super::declared_assets::EffectSoundContext {
+        sounds,
+        headless,
+        allow_asset_loading: false,
+        loaded_sounds: &loaded_sounds,
     };
-    if !super::patch_assets::VANILLA_EFFECTS.contains(&name.as_str()) {
-        return Err(format!("Unknown Fx field '{name}'"));
+    let mut warnings = Vec::new();
+    let registered_name = super::effect_content::read(&source, effects, &sound_context, &mut warnings, true)?;
+    for warning in warnings {
+        eprintln!("{name}: {warning}");
     }
-    Ok(name.clone())
+    let id = effects.find(&registered_name).ok_or_else(|| format!("Effect definition '{registered_name}' was not registered"))?.id;
+    effects.register_alias(name, id);
+    Ok(())
+}
+
+fn effect_name(value: &Jval) -> Result<String, String> {
+    if let Jval::String(name) = value {
+        if inline_effect_source(name).is_some() {
+            return Ok(name.clone());
+        }
+        if !super::patch_assets::VANILLA_EFFECTS.contains(&name.as_str()) {
+            return Err(format!("Unknown Fx field '{name}'"));
+        }
+        return Ok(name.clone());
+    }
+    if !matches!(value, Jval::Object(_) | Jval::Array(_)) {
+        return Err("Effect constructor requires an object, array or Fx field name".into());
+    }
+    let name = format!("@pending-effect-{}", NEXT_INLINE_EFFECT.fetch_add(1, Ordering::Relaxed));
+    inline_effects().lock().unwrap().insert(name.clone(), value.clone());
+    Ok(name)
 }
 fn attribute_id(value: &Jval, registry: &ContentRegistry) -> Result<usize, String> {
     // Jval.plain normalizes numeric names before JsonValue.asString.

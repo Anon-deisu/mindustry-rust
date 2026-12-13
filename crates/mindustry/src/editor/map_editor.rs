@@ -66,11 +66,15 @@ impl MapEditor {
         self.loading
     }
 
-    pub fn begin_edit(&mut self, world: &mut World, width: i32, height: i32, stone: ContentRef) {
+    fn reset(&mut self, stone: ContentRef) {
         self.clear_op();
         self.brush_size = 1.0;
-        self.draw_block = stone.clone();
+        self.draw_block = stone;
         self.tags.clear();
+    }
+
+    pub fn begin_edit(&mut self, world: &mut World, width: i32, height: i32, stone: ContentRef) {
+        self.reset(stone.clone());
         self.loading = true;
         world.resize(width, height);
         let air = world.block_ref(crate::content::Blocks::AIR);
@@ -89,42 +93,32 @@ impl MapEditor {
 
     pub fn begin_edit_map(
         &mut self,
-        world: &mut World,
-        source: crate::io::map_io::EditorMap,
+        _world: &mut World,
+        source: crate::io::map_io::EditorMap<'_>,
         stone: ContentRef,
-        combat: &mut CombatWorld,
-        access: &mut UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
+        _combat: &mut CombatWorld,
+        _access: &mut UnitCombatAccess<'_>,
+        _frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        self.clear_op();
-        self.brush_size = 1.0;
-        self.draw_block = stone;
-        self.tags = source.tags;
+        self.reset(stone);
         self.loading = true;
-        // MapEditor.Context creates EditorTiles. The shared reader installs its own
-        // grid, so apply the editor policy to those same tiles before endMapLoad.
-        let registry = frame.services.registry;
-        crate::io::map_io::install_stored_map(
-            world,
-            registry,
-            &source.header,
-            &source.stored,
-            source.version,
-            Some(&mut |world| {
-                for tile in world.tiles.iter_mut() {
-                    tile.kind = crate::world::TileKind::Editor;
-                }
-                Ok(())
-            }),
-            true,
-            None,
-            combat,
-            access,
-            frame,
-        )?;
+        self.tags.clone_from(&source.selected.tags);
+        if source.steam {
+            let directory = source.selected.file.parent().unwrap();
+            if directory.parent().and_then(std::path::Path::file_name) == Some(std::ffi::OsStr::new("1127400")) {
+                self.tags.insert(
+                    "steamid".into(),
+                    directory.file_name().unwrap().to_string_lossy().into_owned(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// MapEditor.load returns after the complete SaveIO load, including events.
+    pub fn finish_edit_map(&mut self, world: &World) {
         self.invalidations.resized = Some((world.width(), world.height()));
         self.loading = false;
-        Ok(())
     }
 
     /// MapEditor.beginEdit(Pixmap), including MapIO.readImage's exact RGBA palette.
@@ -140,10 +134,7 @@ impl MapEditor {
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         use crate::content::Blocks;
-        self.clear_op();
-        self.brush_size = 1.0;
-        self.draw_block = world.block_ref(Blocks::STONE);
-        self.tags.clear();
+        self.reset(world.block_ref(Blocks::STONE));
         world.resize(width, height);
         for x in 0..width {
             for y in 0..height {
@@ -437,50 +428,6 @@ impl MapEditor {
         self.add_tile_op(TileOp::get(x, y, OperationType::DataExtra, tile.extra_data));
     }
 
-    // Java's Tile.setBlock clears occupied neighbors through EditorTile.setBlock.
-    // Record those cells before the center so undo removes the footprint first
-    // and redo places the new block last, at its original center.
-    fn record_covered_blocks(
-        &mut self,
-        world: &World,
-        x: i32,
-        y: i32,
-        access: &UnitCombatAccess<'_>,
-    ) {
-        // has_overlap admits an existing multiblock only for same-size replacement.
-        // Its proxies share the old building recorded by the center setter.
-        if world.resolve_block(&world.tiles.getn(x, y).block).is_multiblock() {
-            return;
-        }
-        let block = world.resolve_block(&self.draw_block);
-        let offset = -(block.size - 1) / 2;
-        for dx in 0..block.size {
-            for dy in 0..block.size {
-                let (wx, wy) = (x + offset + dx, y + offset + dy);
-                // Tile.setBlock only clears linked cells inside the map.
-                let Some(tile) = world.tile(wx, wy) else {
-                    continue;
-                };
-                let previous = world.resolve_block(&tile.block);
-                if previous.is_air() {
-                    continue;
-                }
-                // Detaching a building in World clears tile.data, including cliff masks.
-                if block.has_building() && previous.save_data {
-                    self.record_tile_data(tile);
-                }
-                if (wx, wy) != (x, y) {
-                    let building = tile.build.as_ref().map(|reference| {
-                        world.resolve_building_ref(access.world, reference, None)
-                    });
-                    EditorTile::record_block(
-                        self, &tile.object_ref(), previous.id(), building,
-                    );
-                }
-            }
-        }
-    }
-
     /// Paints with the selected block. The content-specific `placeEnded` callback
     /// receives the same tile/rotation when a block has saveConfig enabled.
     pub fn draw_blocks(
@@ -516,7 +463,6 @@ impl MapEditor {
             x = Mathf::clamp_int(x, min, world.width() - margin);
             y = Mathf::clamp_int(y, min, world.height() - margin);
             if !self.has_overlap(world, x, y) {
-                self.record_covered_blocks(world, x, y, access);
                 let reference = self.draw_block.clone();
                 EditorTile::set_block(
                     self, world, x, y, reference, team, rotation, false, combat, access, frame,

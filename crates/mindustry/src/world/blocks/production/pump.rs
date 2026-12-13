@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/world/blocks/production/Pump.java
 use super::{BuildingLease, ProductionBlock, ProductionContext, approach};
 use crate::{
+    arc::math::Mathf,
     ctype::ContentRef,
     world::{Block, Building, Definition},
 };
@@ -102,8 +103,10 @@ impl PumpBuild {
                 let ProductionBlock::Pump(block) = &*config else { unreachable!() };
                 let capacity = context.block(definition.content_ref()).liquid_capacity;
                 (
-                    (capacity - self.base.liquids.as_ref().unwrap().get(&liquid))
-                        .min(self.amount * block.pump_amount * self.base.edelta(delta)),
+                    Mathf::min(
+                        capacity - self.base.liquids.as_ref().unwrap().get(&liquid),
+                        self.amount * block.pump_amount * self.base.edelta(delta),
+                    ),
                     block.consume_time,
                 )
             };

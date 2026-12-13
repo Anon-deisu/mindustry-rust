@@ -5,8 +5,9 @@ use crate::{
     TilePosition,
     core::World,
     entities::UnitWorld,
-    content::{ContentRegistry, Loadouts, TechNodeRef},
     ctype::{ContentKey, ContentRef, ContentValue},
+    arc::structs::object_map::ObjectMap,
+    content::{ContentRegistry, Loadouts, TechNodeRef},
     world::{
         Block, BlockStore, Building, BuildingRef,
         blocks::distribution::runtime::LogisticsBlock,
@@ -15,7 +16,6 @@ use crate::{
 };
 use std::{
     cell::RefCell,
-    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
@@ -39,8 +39,8 @@ pub struct SchematicLoadReport {
 pub struct SchematicsLibrary {
     pub directory: PathBuf,
     all: Vec<SchematicHandle>,
-    loadouts: HashMap<ContentRef, Vec<SchematicHandle>>,
-    default_loadouts: HashMap<ContentRef, SchematicHandle>,
+    loadouts: ObjectMap<ContentRef, Vec<SchematicHandle>>,
+    default_loadouts: ObjectMap<ContentRef, SchematicHandle>,
 }
 
 impl SchematicsLibrary {
@@ -48,18 +48,18 @@ impl SchematicsLibrary {
         Self {
             directory,
             all: Vec::new(),
-            loadouts: HashMap::new(),
-            default_loadouts: HashMap::new(),
+            loadouts: ObjectMap::new(),
+            default_loadouts: ObjectMap::new(),
         }
     }
     pub fn all(&self) -> &[SchematicHandle] {
         &self.all
     }
-    pub fn loadouts(&self) -> &HashMap<ContentRef, Vec<SchematicHandle>> {
+    pub fn loadouts(&self) -> &ObjectMap<ContentRef, Vec<SchematicHandle>> {
         &self.loadouts
     }
     pub fn get_loadouts(&mut self, core: &ContentRef) -> &[SchematicHandle] {
-        self.loadouts.entry(core.clone()).or_default()
+        self.loadouts.get_or_insert_with(core.clone(), Vec::new)
     }
     pub fn get_default_loadout(&self, core: &ContentRef) -> Option<&SchematicHandle> {
         self.default_loadouts.get(core)
@@ -67,7 +67,7 @@ impl SchematicsLibrary {
     pub fn is_default_loadout(&self, schematic: &SchematicHandle) -> bool {
         self.default_loadouts
             .values()
-            .any(|value| Rc::ptr_eq(value, schematic))
+            .any(|value| value.is_some_and(|value| Rc::ptr_eq(value, schematic)))
     }
     pub fn get_max_launch_size(block: &Block) -> i32 {
         block.size + 5 * 2
@@ -202,8 +202,9 @@ impl SchematicsLibrary {
         mut dispose_preview: impl FnMut(&SchematicHandle),
     ) {
         remove_identity(&mut self.all, schematic);
-        for list in self.loadouts.values_mut() {
-            remove_identity(list, schematic);
+        let mut entries = self.loadouts.entries();
+        while entries.has_next() {
+            remove_identity(entries.next_entry_mut().value.unwrap(), schematic);
         }
         if let Some(file) = &schematic.borrow().file {
             // Fi.delete is a boolean; Schematics.remove does not inspect it.
@@ -233,8 +234,9 @@ impl SchematicsLibrary {
             replacement.tags.extend(copied_tags);
             replacement.file = target.file.clone();
         }
-        for list in self.loadouts.values_mut() {
-            remove_identity(list, target);
+        let mut entries = self.loadouts.entries();
+        while entries.has_next() {
+            remove_identity(entries.next_entry_mut().value.unwrap(), target);
         }
         self.check_loadout(target, true, context);
         self.write_file(
@@ -365,12 +367,11 @@ impl SchematicsLibrary {
             return;
         }
         self.loadouts
-            .entry(core_block.clone())
-            .or_default()
+            .get_or_insert_with(core_block.clone(), Vec::new)
             .push(Rc::clone(schematic));
         if !custom {
             self.default_loadouts
-                .insert(core_block, Rc::clone(schematic));
+                .put(core_block, Rc::clone(schematic));
         }
     }
     fn sort(&mut self) {

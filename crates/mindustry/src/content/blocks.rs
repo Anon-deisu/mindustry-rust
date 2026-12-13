@@ -569,8 +569,8 @@ impl Blocks {
             b.subclass = Some("AirBlock".into());
             config.floor.needs_surface = false;
             config.floor.can_shadow = false;
-            config.floor.decoration = Some(b.reference());
-            initialize(&mut b, items, liquids);
+            // AirBlock.init deliberately skips Floor.init and Block.init.
+            config.init(&b);
             let reference = all.declare(b, BlockClass::AirBlock);
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -8094,8 +8094,8 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::LEAD), 6),
                 ItemStackRef::from_item(registry.item_reference(Items::COPPER), 6),
             ]);
-            config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
+            config.bridge.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2107:22"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -8143,8 +8143,8 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 10),
             ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.30, 0.0, false)));
-            config.init(&mut b);
             initialize(&mut b, items, liquids);
+            config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2117:25"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -9313,8 +9313,8 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 4),
                 ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 8),
             ]);
-            config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
+            config.bridge.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2375:25"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -9372,8 +9372,8 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 10),
             ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.30, 0.0, false)));
-            config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
+            config.bridge.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2387:24"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -9714,8 +9714,8 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::COPPER), 2),
                 ItemStackRef::from_item(registry.item_reference(Items::LEAD), 6),
             ]);
-            config.init(&mut b);
             initialize(&mut b, items, liquids);
+            config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2483:21"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -9759,8 +9759,8 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::LEAD), 10),
                 ItemStackRef::from_item(registry.item_reference(Items::SILICON), 3),
             ]);
-            config.init(&mut b);
             initialize(&mut b, items, liquids);
+            config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2491:26"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -9806,8 +9806,8 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::SILICON), 15),
                 ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 15),
             ]);
-            config.init(&mut b);
             initialize(&mut b, items, liquids);
+            config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2498:22"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -9878,8 +9878,8 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::LEAD), 20),
             ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 4000.0, true)));
-            config.init();
             initialize(&mut b, items, liquids);
+            config.init();
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2510:19"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -9919,8 +9919,8 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::SILICON), 30),
             ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 50000.0, true)));
-            config.init();
             initialize(&mut b, items, liquids);
+            config.init();
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2516:24"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -11628,35 +11628,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "core-shard")?;
             let mut b = Block::new(id, "core-shard");
             let mut config = CoreBlock::new(registry.unit_reference(crate::content::UnitTypes::ALPHA));
-            b.has_items = true;
-            b.solid = true;
-            b.update = false;
-            b.sync = true;
-            b.destructible = true;
-            b.separate_item_capacity = true;
-            b.group = BlockGroup::Transportation;
-            b.flags = vec![BlockFlag::Storage];
-            b.allow_resupply = true;
-            b.env_enabled = env::ANY;
-            b.draw_cached = true;
-            b.draw_dynamic = false;
-            b.solid = true;
-            b.update = true;
-            b.has_items = true;
-            b.always_allow_deposit = true;
-            b.flags = vec![BlockFlag::Core];
-            b.unit_cap_modifier = 10;
-            b.sync = false;
-            b.draw_disabled = false;
-            b.can_overdrive = false;
-            b.commandable = true;
-            b.env_enabled |= env::SPACE;
-            b.draw_cached = false;
-            b.draw_dynamic = true;
-            b.allowed_in_payloads = false;
-            b.replaceable = false;
-            b.destroy_sound = "explosionCore".into();
-            b.destroy_sound_volume = 1.6;
+            config.apply(&mut b);
             b.always_unlocked = true;
             b.health = 1100;
             b.item_capacity = 4000;
@@ -11672,9 +11644,10 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::COPPER), 1000),
                 ItemStackRef::from_item(registry.item_reference(Items::LEAD), 800),
             ]);
-            initialize(&mut b, items, liquids);
+            sort_requirements(&mut b, items);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3145:21"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             let builtin_reference = reference.clone();
             logistics
                 .definitions
@@ -11687,35 +11660,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "core-foundation")?;
             let mut b = Block::new(id, "core-foundation");
             let mut config = CoreBlock::new(registry.unit_reference(crate::content::UnitTypes::ALPHA));
-            b.has_items = true;
-            b.solid = true;
-            b.update = false;
-            b.sync = true;
-            b.destructible = true;
-            b.separate_item_capacity = true;
-            b.group = BlockGroup::Transportation;
-            b.flags = vec![BlockFlag::Storage];
-            b.allow_resupply = true;
-            b.env_enabled = env::ANY;
-            b.draw_cached = true;
-            b.draw_dynamic = false;
-            b.solid = true;
-            b.update = true;
-            b.has_items = true;
-            b.always_allow_deposit = true;
-            b.flags = vec![BlockFlag::Core];
-            b.unit_cap_modifier = 10;
-            b.sync = false;
-            b.draw_disabled = false;
-            b.can_overdrive = false;
-            b.commandable = true;
-            b.env_enabled |= env::SPACE;
-            b.draw_cached = false;
-            b.draw_dynamic = true;
-            b.allowed_in_payloads = false;
-            b.replaceable = false;
-            b.destroy_sound = "explosionCore".into();
-            b.destroy_sound_volume = 1.6;
+            config.apply(&mut b);
             b.health = 3500;
             b.item_capacity = 9000;
             b.size = 4;
@@ -11731,9 +11676,10 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::LEAD), 3000),
                 ItemStackRef::from_item(registry.item_reference(Items::SILICON), 2000),
             ]);
-            initialize(&mut b, items, liquids);
+            sort_requirements(&mut b, items);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3159:26"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             let builtin_reference = reference.clone();
             logistics
                 .definitions
@@ -11746,35 +11692,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "core-nucleus")?;
             let mut b = Block::new(id, "core-nucleus");
             let mut config = CoreBlock::new(registry.unit_reference(crate::content::UnitTypes::ALPHA));
-            b.has_items = true;
-            b.solid = true;
-            b.update = false;
-            b.sync = true;
-            b.destructible = true;
-            b.separate_item_capacity = true;
-            b.group = BlockGroup::Transportation;
-            b.flags = vec![BlockFlag::Storage];
-            b.allow_resupply = true;
-            b.env_enabled = env::ANY;
-            b.draw_cached = true;
-            b.draw_dynamic = false;
-            b.solid = true;
-            b.update = true;
-            b.has_items = true;
-            b.always_allow_deposit = true;
-            b.flags = vec![BlockFlag::Core];
-            b.unit_cap_modifier = 10;
-            b.sync = false;
-            b.draw_disabled = false;
-            b.can_overdrive = false;
-            b.commandable = true;
-            b.env_enabled |= env::SPACE;
-            b.draw_cached = false;
-            b.draw_dynamic = true;
-            b.allowed_in_payloads = false;
-            b.replaceable = false;
-            b.destroy_sound = "explosionCore".into();
-            b.destroy_sound_volume = 1.6;
+            config.apply(&mut b);
             b.health = 6000;
             b.item_capacity = 13000;
             b.size = 5;
@@ -11791,9 +11709,10 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::SILICON), 5000),
                 ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 4000),
             ]);
-            initialize(&mut b, items, liquids);
+            sort_requirements(&mut b, items);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3172:23"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             let builtin_reference = reference.clone();
             logistics
                 .definitions
@@ -11806,35 +11725,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "core-bastion")?;
             let mut b = Block::new(id, "core-bastion");
             let mut config = CoreBlock::new(registry.unit_reference(crate::content::UnitTypes::ALPHA));
-            b.has_items = true;
-            b.solid = true;
-            b.update = false;
-            b.sync = true;
-            b.destructible = true;
-            b.separate_item_capacity = true;
-            b.group = BlockGroup::Transportation;
-            b.flags = vec![BlockFlag::Storage];
-            b.allow_resupply = true;
-            b.env_enabled = env::ANY;
-            b.draw_cached = true;
-            b.draw_dynamic = false;
-            b.solid = true;
-            b.update = true;
-            b.has_items = true;
-            b.always_allow_deposit = true;
-            b.flags = vec![BlockFlag::Core];
-            b.unit_cap_modifier = 10;
-            b.sync = false;
-            b.draw_disabled = false;
-            b.can_overdrive = false;
-            b.commandable = true;
-            b.env_enabled |= env::SPACE;
-            b.draw_cached = false;
-            b.draw_dynamic = true;
-            b.allowed_in_payloads = false;
-            b.replaceable = false;
-            b.destroy_sound = "explosionCore".into();
-            b.destroy_sound_volume = 1.6;
+            config.apply(&mut b);
             b.health = 4500;
             b.item_capacity = 2000;
             b.size = 4;
@@ -11856,9 +11747,10 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::SILICON), 1000),
                 ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 800),
             ]);
-            initialize(&mut b, items, liquids);
+            sort_requirements(&mut b, items);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3185:23"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             let builtin_reference = reference.clone();
             logistics
                 .definitions
@@ -11871,35 +11763,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "core-citadel")?;
             let mut b = Block::new(id, "core-citadel");
             let mut config = CoreBlock::new(registry.unit_reference(crate::content::UnitTypes::ALPHA));
-            b.has_items = true;
-            b.solid = true;
-            b.update = false;
-            b.sync = true;
-            b.destructible = true;
-            b.separate_item_capacity = true;
-            b.group = BlockGroup::Transportation;
-            b.flags = vec![BlockFlag::Storage];
-            b.allow_resupply = true;
-            b.env_enabled = env::ANY;
-            b.draw_cached = true;
-            b.draw_dynamic = false;
-            b.solid = true;
-            b.update = true;
-            b.has_items = true;
-            b.always_allow_deposit = true;
-            b.flags = vec![BlockFlag::Core];
-            b.unit_cap_modifier = 10;
-            b.sync = false;
-            b.draw_disabled = false;
-            b.can_overdrive = false;
-            b.commandable = true;
-            b.env_enabled |= env::SPACE;
-            b.draw_cached = false;
-            b.draw_dynamic = true;
-            b.allowed_in_payloads = false;
-            b.replaceable = false;
-            b.destroy_sound = "explosionCore".into();
-            b.destroy_sound_volume = 1.6;
+            config.apply(&mut b);
             b.health = 16000;
             b.item_capacity = 3000;
             b.size = 5;
@@ -11921,9 +11785,10 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 1000),
             ]);
             b.research_cost_multipliers.insert(registry.item_reference(Items::SILICON), 0.5);
-            initialize(&mut b, items, liquids);
+            sort_requirements(&mut b, items);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3207:23"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             let builtin_reference = reference.clone();
             logistics
                 .definitions
@@ -11936,35 +11801,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "core-acropolis")?;
             let mut b = Block::new(id, "core-acropolis");
             let mut config = CoreBlock::new(registry.unit_reference(crate::content::UnitTypes::ALPHA));
-            b.has_items = true;
-            b.solid = true;
-            b.update = false;
-            b.sync = true;
-            b.destructible = true;
-            b.separate_item_capacity = true;
-            b.group = BlockGroup::Transportation;
-            b.flags = vec![BlockFlag::Storage];
-            b.allow_resupply = true;
-            b.env_enabled = env::ANY;
-            b.draw_cached = true;
-            b.draw_dynamic = false;
-            b.solid = true;
-            b.update = true;
-            b.has_items = true;
-            b.always_allow_deposit = true;
-            b.flags = vec![BlockFlag::Core];
-            b.unit_cap_modifier = 10;
-            b.sync = false;
-            b.draw_disabled = false;
-            b.can_overdrive = false;
-            b.commandable = true;
-            b.env_enabled |= env::SPACE;
-            b.draw_cached = false;
-            b.draw_dynamic = true;
-            b.allowed_in_payloads = false;
-            b.replaceable = false;
-            b.destroy_sound = "explosionCore".into();
-            b.destroy_sound_volume = 1.6;
+            config.apply(&mut b);
             b.health = 30000;
             b.item_capacity = 4000;
             b.size = 6;
@@ -11987,9 +11824,10 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 3000),
             ]);
             b.research_cost_multipliers.insert(registry.item_reference(Items::SILICON), 0.4);
-            initialize(&mut b, items, liquids);
+            sort_requirements(&mut b, items);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3225:25"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             let builtin_reference = reference.clone();
             logistics
                 .definitions
@@ -14302,8 +14140,8 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 10),
                 ItemStackRef::from_item(registry.item_reference(Items::COPPER), 10),
             ]);
-            config.init(&mut b);
             initialize(&mut b, items, liquids);
+            config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6626:27"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -14339,8 +14177,8 @@ impl Blocks {
                 ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 15),
                 ItemStackRef::from_item(registry.item_reference(Items::COPPER), 10),
             ]);
-            config.conveyor.init(&mut b);
             initialize(&mut b, items, liquids);
+            config.conveyor.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6631:25"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -14373,8 +14211,8 @@ impl Blocks {
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 10)]);
-            config.init(&mut b);
             initialize(&mut b, items, liquids);
+            config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6636:37"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -14411,8 +14249,8 @@ impl Blocks {
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 15)]);
-            config.conveyor.init(&mut b);
             initialize(&mut b, items, liquids);
+            config.conveyor.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6645:35"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -14827,8 +14665,8 @@ impl Blocks {
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::SandboxOnly;
             b.requirements = ItemStackArrayRef::from_stacks(vec![]);
-            config.node.init(&mut b);
             initialize(&mut b, items, liquids);
+            config.node.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6747:23"));
             registry.bind_block(reference.clone());
             let builtin_reference = reference.clone();
@@ -15910,12 +15748,22 @@ impl Blocks {
         world
     }
 }
-fn initialize(block: &mut Block, items: &crate::type_::ItemStore, liquids: &crate::type_::LiquidStore) {
+fn sort_requirements(block: &mut Block, items: &crate::type_::ItemStore) {
     block.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id());
-    // Sorter's installed Item configuration is an UnlockableContent handler.
-    // Other definitions that already declare logic_configurable retain it.
-    let item_configuration = block.subclass.as_deref() == Some("Sorter");
-    block.initialize_content(items, liquids, item_configuration);
+}
+fn initialize(block: &mut Block, items: &crate::type_::ItemStore, liquids: &crate::type_::LiquidStore) {
+    sort_requirements(block, items);
+    // Block.init enables logic control for config keys derived from UnlockableContent.
+    // StackRouter inherits DuctRouter's item handler. LandingPad initializes separately.
+    let unlockable_configuration = matches!(
+        block.subclass.as_deref(),
+        Some(
+            "Sorter" | "Unloader" | "DuctRouter" | "StackRouter" | "DirectionalUnloader"
+            | "UnitCargoUnloadPoint" | "UnitFactory" | "PayloadRouter" | "Constructor"
+            | "ItemSource" | "LiquidSource" | "PayloadSource"
+        )
+    );
+    block.initialize_content(items, liquids, unlockable_configuration);
 }
 impl Blocks {
     /// Registers concrete turret ammunition in the same combat definition store used by units.
@@ -19727,7 +19575,7 @@ impl Blocks {
                     let bullet_id =
                         combat.allocate_definition((ArtilleryBulletType::new(3.0, 40.0, registry)).into());
                     {
-                        let value = "block-effect-c710035fa089db4b".into();
+                        let value = "block-effect-c710035fa089db4b-2".into();
                         let BulletDefinition::Artillery(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -20107,7 +19955,7 @@ impl Blocks {
                         (ArtilleryBulletType::with_sprite(2.0, 40.0, "shell", registry)).into(),
                     );
                     {
-                        let value = "block-effect-a6255d0d3a472199".into();
+                        let value = "block-effect-a6255d0d3a472199-2".into();
                         let BulletDefinition::Artillery(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -27822,6 +27670,140 @@ impl Blocks {
     pub fn load_effects(effects: &mut crate::entities::effect::EffectSystem, liquids: &crate::type_::LiquidStore) {
         {
             let child0 = effects
+                .find("surgeCruciSmoke")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_radial(
+                "block-effect-4e03d7783ad581a4",
+                child0,
+                4,
+                90.0,
+                0.0,
+                5.0,
+                0.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("heatReactorSmoke")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_radial(
+                "block-effect-92d9c8b88fe3cf9a",
+                child0,
+                4,
+                90.0,
+                0.0,
+                7.0,
+                0.0,
+            );
+        }
+        crate::world::blocks::power::VariableReactor::register_effect(effects);
+        {
+            let shockwave = effects.find("bigShockwave").unwrap().id;
+            let smoke = effects.find("titanSmoke").unwrap().id;
+            let splat = effects.find("neoplasmSplat").unwrap().id;
+            let wrapped_smoke = effects.register_wrap(
+                "neoplasia-reactor-explode-smoke",
+                smoke,
+                liquids[Liquids::NEOPLASM as usize].color,
+                0.0,
+            );
+            effects.register_multi(
+                "neoplasia-reactor-explode",
+                vec![shockwave, wrapped_smoke, splat],
+            );
+        }
+        {
+            let consume_smoke = effects.find("neoplasiaSmoke").unwrap().id;
+            effects.register_radial(
+                "neoplasia-reactor-consume",
+                consume_smoke,
+                4,
+                90.0,
+                0.0,
+                54.0 / 4.0,
+                0.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("mineImpactWave")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_wrap(
+                "block-effect-72ad888a5f494c2c",
+                child0,
+                Pal::RED_LIGHT,
+                40.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("mineImpact")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("drillSteam")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child2 = effects
+                .find("block-effect-72ad888a5f494c2c")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi(
+                "block-effect-0631bc4e2b1b99ee",
+                vec![child0, child1, child2],
+            );
+        }
+        {
+            let child0 = effects
+                .find("dynamicSpikes")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_wrap(
+                "block-effect-f2be9bef32d18c25",
+                child0,
+                liquids[Liquids::HYDROGEN as usize].color,
+                30.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("mineImpactWave")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_wrap(
+                "block-effect-38326fd88fdeabb9",
+                child0,
+                liquids[Liquids::HYDROGEN as usize].color,
+                45.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("mineImpact")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("drillSteam")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child2 = effects
+                .find("block-effect-f2be9bef32d18c25")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child3 = effects
+                .find("block-effect-38326fd88fdeabb9")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi(
+                "block-effect-f757f19fd565a9eb",
+                vec![child0, child1, child2, child3],
+            );
+        }
+        {
+            let child0 = effects
                 .find("lancerLaserCharge")
                 .expect("Builtin and earlier compound effects load first")
                 .id;
@@ -27855,6 +27837,17 @@ impl Blocks {
         }
         {
             let child0 = effects
+                .find("flakExplosion")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("shockwaveSmaller")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi("block-effect-c710035fa089db4b-2", vec![child0, child1]);
+        }
+        {
+            let child0 = effects
                 .find("blastExplosion")
                 .expect("Builtin and earlier compound effects load first")
                 .id;
@@ -27863,6 +27856,17 @@ impl Blocks {
                 .expect("Builtin and earlier compound effects load first")
                 .id;
             effects.register_multi("block-effect-a6255d0d3a472199", vec![child0, child1]);
+        }
+        {
+            let child0 = effects
+                .find("blastExplosion")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("shockwave")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi("block-effect-a6255d0d3a472199-2", vec![child0, child1]);
         }
         {
             let child0 = effects
@@ -27999,6 +28003,7 @@ impl Blocks {
             effect.lifetime = 10.0;
             effect.register(effects, "block-effect-cc1f6602ac9534b1");
         }
+        crate::content::block_missiles::load_effects(effects);
         {
             let mut effect = crate::entities::effect::WaveEffect::new();
             effect.color_from = Pal::ACCENT;
@@ -28046,147 +28051,11 @@ impl Blocks {
                 .id;
             effects.register_multi("block-effect-9ddd1154c8eb3ed2", vec![child0, child1]);
         }
-        {
-            let child0 = effects
-                .find("surgeCruciSmoke")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_radial(
-                "block-effect-4e03d7783ad581a4",
-                child0,
-                4,
-                90.0,
-                0.0,
-                5.0,
-                0.0,
-            );
-        }
-        {
-            let child0 = effects
-                .find("heatReactorSmoke")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_radial(
-                "block-effect-92d9c8b88fe3cf9a",
-                child0,
-                4,
-                90.0,
-                0.0,
-                7.0,
-                0.0,
-            );
-        }
-        {
-            let child0 = effects
-                .find("mineImpactWave")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_wrap(
-                "block-effect-72ad888a5f494c2c",
-                child0,
-                Pal::RED_LIGHT,
-                40.0,
-            );
-        }
-        {
-            let child0 = effects
-                .find("mineImpact")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            let child1 = effects
-                .find("drillSteam")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            let child2 = effects
-                .find("block-effect-72ad888a5f494c2c")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_multi(
-                "block-effect-0631bc4e2b1b99ee",
-                vec![child0, child1, child2],
-            );
-        }
-        {
-            let child0 = effects
-                .find("dynamicSpikes")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_wrap(
-                "block-effect-f2be9bef32d18c25",
-                child0,
-                liquids[Liquids::HYDROGEN as usize].color,
-                30.0,
-            );
-        }
-        {
-            let child0 = effects
-                .find("mineImpactWave")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_wrap(
-                "block-effect-38326fd88fdeabb9",
-                child0,
-                liquids[Liquids::HYDROGEN as usize].color,
-                45.0,
-            );
-        }
-        {
-            let child0 = effects
-                .find("mineImpact")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            let child1 = effects
-                .find("drillSteam")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            let child2 = effects
-                .find("block-effect-f2be9bef32d18c25")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            let child3 = effects
-                .find("block-effect-38326fd88fdeabb9")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_multi(
-                "block-effect-f757f19fd565a9eb",
-                vec![child0, child1, child2, child3],
-            );
-        }
-        {
-            let shockwave = effects.find("bigShockwave").unwrap().id;
-            let smoke = effects.find("titanSmoke").unwrap().id;
-            let splat = effects.find("neoplasmSplat").unwrap().id;
-            let wrapped_smoke = effects.register_wrap(
-                "neoplasia-reactor-explode-smoke",
-                smoke,
-                liquids[Liquids::NEOPLASM as usize].color,
-                0.0,
-            );
-            effects.register_multi(
-                "neoplasia-reactor-explode",
-                vec![shockwave, wrapped_smoke, splat],
-            );
-            let consume_smoke = effects.find("neoplasiaSmoke").unwrap().id;
-            effects.register_radial(
-                "neoplasia-reactor-consume",
-                consume_smoke,
-                4,
-                90.0,
-                0.0,
-                54.0 / 4.0,
-                0.0,
-            );
-        }
+        crate::entities::effect::payload_transfer::register(effects, "payload-mass-driver-transfer", 11.0);
+        crate::entities::effect::payload_transfer::register(effects, "large-payload-mass-driver-transfer", 11.0);
         {
             let steam = effects.find("steamCoolSmoke").unwrap().id;
             effects.register_radial("landing-pad-cooling", steam, 4, 90.0, 0.0, 9.5, 180.0);
         }
-        crate::content::block_missiles::load_effects(effects);
-        crate::entities::effect::payload_transfer::register(
-            effects, "payload-mass-driver-transfer", 11.0,
-        );
-        crate::entities::effect::payload_transfer::register(
-            effects, "large-payload-mass-driver-transfer", 11.0,
-        );
     }
 }

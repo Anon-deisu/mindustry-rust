@@ -5,7 +5,7 @@
 // Source: core/src/mindustry/world/blocks/production/ItemIncinerator.java
 // Source: core/src/mindustry/world/blocks/production/WallCrafter.java
 use super::{
-    runtime::{drill_samples, ProductionPayloadState, ProductionState},
+    runtime::{ProductionPayloadState, ProductionState},
     ProductionBlock, ProductionRuntime,
 };
 use crate::{
@@ -345,6 +345,7 @@ impl ProductionRuntime {
                 let ProductionState::BurstDrill {
                     smooth_progress,
                     invert_time,
+                    ref dominant_item,
                     ..
                 } = *state
                 else {
@@ -368,8 +369,8 @@ impl ProductionRuntime {
                     draw.color = Color::WHITE;
                 }
                 if !carried && burst.drill.draw_mine_item {
-                    if let Some((ore, _)) = burst.drill.count_ore(drill_samples(world, building, &burst.drill)) {
-                        draw_drill_item(world, building, &ore.item, regions, draw);
+                    if let Some(item) = dominant_item {
+                        draw_drill_item(world, building, item, regions, draw);
                     }
                 }
                 for i in 0..4 {
