@@ -26,6 +26,43 @@ pub(super) fn optional_string<'de, D: serde::Deserializer<'de>>(
     }
 }
 
+/// Arc Json coerces scalar values to strings even when they are elements of a
+/// String sequence (metadata dependencies/content order use this path).
+pub(super) fn string_vec<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    let values = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    values
+        .into_iter()
+        .map(|value| match value {
+            serde_json::Value::String(value) => Ok(value),
+            serde_json::Value::Number(value) => Ok(value.to_string()),
+            serde_json::Value::Bool(value) => Ok(value.to_string()),
+            _ => Err(serde::de::Error::custom("expected scalar string sequence element")),
+        })
+        .collect()
+}
+
+pub(super) fn optional_string_vec<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    match value {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::Array(values)) => values
+            .into_iter()
+            .map(|value| match value {
+                serde_json::Value::String(value) => Ok(value),
+                serde_json::Value::Number(value) => Ok(value.to_string()),
+                serde_json::Value::Bool(value) => Ok(value.to_string()),
+                _ => Err(serde::de::Error::custom("expected scalar string sequence element")),
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some),
+        Some(_) => Err(serde::de::Error::custom("expected string sequence")),
+    }
+}
+
 pub const META_FILES: [&str; 4] = ["mod.json", "mod.hjson", "plugin.json", "plugin.hjson"];
 pub const MAX_MOD_SUBTITLE_LENGTH: usize = 40;
 const MIN_MOD_GAME_VERSION: i32 = 136;
@@ -71,13 +108,16 @@ pub struct ModMeta {
     pub main: Option<String>,
     #[serde(deserialize_with = "super::mods::optional_string")]
     pub repo: Option<String>,
+    #[serde(deserialize_with = "super::mods::string_vec")]
     pub dependencies: Vec<String>,
+    #[serde(deserialize_with = "super::mods::string_vec")]
     pub soft_dependencies: Vec<String>,
     pub hidden: bool,
     pub java: bool,
     pub ios_compatible: bool,
     pub texturescale: f32,
     pub pregenerated: bool,
+    #[serde(deserialize_with = "super::mods::optional_string_vec")]
     pub content_order: Option<Vec<String>>,
     pub legacy_compatible: bool,
 }
