@@ -592,7 +592,9 @@ fn configured_base_parts_detached(
             return Ok(());
         }
     }
-    if let (Object::Integer(team), true) = (value, frame.state.rules.borrow().core_build_and_config)
+    let core_build_and_config = frame.state.rules.borrow().core_build_and_config;
+    if let Object::Integer(team) = value
+        && core_build_and_config
         && definition_matches(world.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::Core(_)))
     {
         let next = crate::game::Team::get(*team).id;

@@ -1401,7 +1401,9 @@ pub(crate) fn register_inline_effect(
         loaded_sounds: &loaded_sounds,
     };
     let mut warnings = Vec::new();
-    let registered_name = super::effect_content::read(&source, effects, &sound_context, &mut warnings, true)?;
+    // DataPatcher's parser disables arbitrary qualified class resolution;
+    // direct typed field assignment must retain that boundary as well.
+    let registered_name = super::effect_content::read(&source, effects, &sound_context, &mut warnings, false)?;
     for warning in warnings {
         eprintln!("{name}: {warning}");
     }
