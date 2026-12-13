@@ -592,8 +592,12 @@ fn fields(
                             existing.borrow_mut().extend(
                                 multipliers.borrow().iter().map(|(item, value)| (item.clone(), *value)),
                             );
+                            slot.clone()
+                        } else {
+                            // Java's merge path falls back to assignment when
+                            // the nullable map has no existing receiver.
+                            Some(multipliers)
                         }
-                        slot.clone()
                     } else {
                         Some(multipliers)
                     }
