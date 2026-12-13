@@ -163,8 +163,17 @@ impl Player {
             .as_ref()
             .map(|reference| units.resolve_ref_mut(world, reference, None))
     }
+    pub(crate) fn unit_valid(unit: &Unit, world: &World, units: &UnitWorld) -> bool {
+        // BlockUnitComp.isValid follows the building even between proxy updates.
+        if units.network_client && unit.entity_kind == crate::type_::UnitEntityKind::Block {
+            return units.unit_block_building(&unit.reference).is_some_and(|tile| {
+                world.building_is_valid(world.resolve_building_ref(units, &tile, None))
+            });
+        }
+        unit.is_valid()
+    }
     pub fn dead(&self, world: &World, units: &UnitWorld) -> bool {
-        self.unit(world, units).is_none_or(|unit| !unit.is_valid())
+        self.unit(world, units).is_none_or(|unit| !Self::unit_valid(unit, world, units))
     }
     pub fn is_builder(&self, world: &World, units: &UnitWorld) -> bool {
         self.unit(world, units).is_some_and(|unit| {
@@ -304,38 +313,43 @@ impl Player {
         Ok(())
     }
     pub fn after_sync(
-        &mut self,
         world: &mut World,
         units: &mut UnitWorld,
-        rules: &Rules,
-    ) -> Result<(), CommandError> {
-        if self.local
-            && self.unit == self.just_switch_from
-            && self.just_switch_from.is_some()
-            && self.just_switch_to.is_some()
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        handle: &crate::entities::entity_pool::EntityHandle,
+    ) -> std::io::Result<()> {
+        let player = frame.players.resolve_handle_mut(handle);
+        if player.local
+            && player.unit == player.just_switch_from
+            && player.just_switch_from.is_some()
+            && player.just_switch_to.is_some()
         {
-            self.unit = self.just_switch_to.clone();
-            self.wrong_read_units = self.wrong_read_units.wrapping_add(1);
-            if self.wrong_read_units >= 2 {
-                self.just_switch_from = None;
-                self.wrong_read_units = 0;
+            player.unit = player.just_switch_to.clone();
+            player.wrong_read_units = player.wrong_read_units.wrapping_add(1);
+            if player.wrong_read_units >= 2 {
+                player.just_switch_from = None;
+                player.wrong_read_units = 0;
             }
         } else {
-            self.just_switch_from = None;
-            self.just_switch_to = None;
-            self.wrong_read_units = 0;
+            player.just_switch_from = None;
+            player.just_switch_to = None;
+            player.wrong_read_units = 0;
         }
 
-        let next = self.unit.clone();
-        self.unit = self.last_read_unit.clone();
-        self.set_unit(next, world, units, rules)?;
-        self.last_read_unit = self.unit.clone();
-        if let Some(reference) = &self.unit {
+        // Replay PlayerComp.unit from the previous read. Its synchronous
+        // UnitChangeEvent may itself change the current unit.
+        let next = std::mem::replace(&mut player.unit, player.last_read_unit.clone());
+        frame.set_player_unit(world, units, combat, handle, next)?;
+        let player = frame.players.resolve_handle_mut(handle);
+        player.last_read_unit = player.unit.clone();
+        if let Some(reference) = &player.unit {
             drop(units.take_controller_ref(world, reference));
             units.with_unit_type_mut(world, reference, None, |unit, definition| {
-                unit.aim(self.mouse_x, self.mouse_y, definition, true);
-                unit.control_weapons(self.shooting, self.shooting, definition);
-                unit.controller = UnitControllerKind::Player(self.reference.clone());
+                unit.aim(player.mouse_x, player.mouse_y, definition, true);
+                unit.control_weapons(player.shooting, player.shooting, definition);
+                unit.controller = UnitControllerKind::Player(player.reference.clone());
+                unit.local = player.local;
             });
         }
         Ok(())
@@ -376,6 +390,10 @@ impl Player {
         }
         if let Some(reference) = &self.unit {
             units.reset_controller_ref(world, reference, rules)?;
+            // EntityComp.isLocal follows the controller, including between snapshots.
+            if units.network_client {
+                units.resolve_ref_mut(world, reference, None).local = false;
+            }
             if let Some(command) = self.last_command {
                 let mut controller = units.take_controller_ref(world, reference).unwrap();
                 if let ControllerState::Command(controller) = controller.as_mut() {

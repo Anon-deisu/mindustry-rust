@@ -13,6 +13,11 @@ use mindustry::{
 };
 use std::io;
 
+pub(crate) fn autosave_ticks(settings: &Settings) -> f32 {
+    // Config.num() * 60 is evaluated as a Java int before Interval receives it.
+    settings.get_int("autosaveSpacing").wrapping_mul(60) as f32
+}
+
 pub struct ServerSaveEventContext;
 pub struct ServerSaveEventState<'a> {
     pub logic: &'a mut Logic,
@@ -59,7 +64,7 @@ pub fn event_bus() -> mindustry::arc::events::Events<ServerSaveEventContext> {
     >::new(|_, context, _| {
         context.autosave_count.reset(
             0,
-            context.settings.get_int("autosaveSpacing") as f32 * 60.0,
+            autosave_ticks(context.settings),
             context.logic.time.time,
         );
         Ok(())

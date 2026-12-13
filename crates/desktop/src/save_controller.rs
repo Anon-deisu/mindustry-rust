@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/game/Saves.java
+// Source: core/src/mindustry/core/Control.java (assets.update)
+// Source: Arc/arc-core/src/arc/assets/AssetLoadingTask.java (handleAsyncLoader)
 // Source: core/src/mindustry/ui/dialogs/LoadDialog.java
 // Source: core/src/mindustry/ui/dialogs/SaveDialog.java
 // Source: core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
@@ -71,10 +73,41 @@ impl NativeFilePurpose {
 pub(super) struct NativeFileQueue {
     requests: VecDeque<(FileChooserRequest, NativeFilePurpose)>,
     active: Option<(Box<dyn PendingFileDialog>, NativeFilePurpose)>,
+    previews: SavePreviewQueue,
+}
+
+type PreviewRead = std::thread::JoinHandle<image::ImageResult<image::RgbaImage>>;
+
+#[derive(Default)]
+struct SavePreviewQueue {
+    pending: VecDeque<PathBuf>,
+    reading: Option<(PathBuf, PreviewRead)>,
 }
 
 struct NativeSavePreviews<'a> {
     renderer: &'a mut crate::renderer::Renderer,
+    loads: &'a mut SavePreviewQueue,
+}
+
+impl NativeSavePreviews<'_> {
+    // Arc advances the front asset once per Control.update. A worker can only
+    // decode pixels. Texture creation and PNG deletion belong to the owner.
+    fn update_load(&mut self) {
+        if let Some((_, read)) = &self.loads.reading {
+            if !read.is_finished() {
+                return;
+            }
+            let (asset, read) = self.loads.reading.take().unwrap();
+            if let Err(error) = self.renderer.finish_save_preview(&asset, read.join().unwrap()) {
+                eprintln!("{}: {error}", asset.display());
+            }
+        } else if let Some(asset) = self.loads.pending.pop_front() {
+            // SavePreviewLoader strips only the virtual .spreview suffix.
+            let png = asset.with_extension("");
+            let read = std::thread::spawn(move || image::open(png).map(|image| image.into_rgba8()));
+            self.loads.reading = Some((asset, read));
+        }
+    }
 }
 
 impl SavePreviewBackend for NativeSavePreviews<'_> {
@@ -83,13 +116,21 @@ impl SavePreviewBackend for NativeSavePreviews<'_> {
         self.renderer.save_preview_loaded(asset_path)
     }
     fn unload(&mut self, asset_path: &Path) {
-        self.renderer.unload_save_preview(asset_path);
+        self.loads.pending.retain(|path| path != asset_path);
+        if self.loads.reading.as_ref().is_some_and(|(path, _)| path == asset_path) {
+            // Dropping the handle discards this result even if the slot name is reused.
+            self.loads.reading = None;
+        }
+        if self.loaded(asset_path) {
+            self.renderer.unload_save_preview(asset_path);
+        }
     }
     fn save_preview(&mut self, png_path: &Path) -> io::Result<()> {
         let pixmap = self
             .renderer
             .minimap_pixmap()
             .ok_or_else(|| io::Error::other("Minimap pixmap is not initialized"))?;
+        fs::create_dir_all(png_path.parent().unwrap())?;
         image::save_buffer_with_format(
             png_path,
             &pixmap.pixels,
@@ -101,9 +142,7 @@ impl SavePreviewBackend for NativeSavePreviews<'_> {
         .map_err(io::Error::other)
     }
     fn load_preview(&mut self, asset_path: &Path) {
-        if let Err(error) = self.renderer.load_save_preview(asset_path) {
-            eprintln!("{}: {error}", asset_path.display());
-        }
+        self.loads.pending.push_back(asset_path.to_owned());
     }
     fn texture(&self, asset_path: &Path) -> Option<&Self::Texture> {
         self.renderer.save_preview_region(asset_path)
@@ -715,7 +754,10 @@ impl super::Application {
             )?;
         }
         self.write_pending_save_previews();
-        Ok(())
+        self.with_save_previews(|_, previews| {
+            previews.update_load();
+            Ok(())
+        })
     }
 
     fn with_save_previews<R>(
@@ -724,6 +766,7 @@ impl super::Application {
     ) -> io::Result<R> {
         let mut previews = NativeSavePreviews {
             renderer: &mut self.native.as_mut().unwrap().renderer,
+            loads: &mut self.native_files.previews,
         };
         action(&mut self.saves, &mut previews)
     }

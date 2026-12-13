@@ -18,7 +18,7 @@ use crate::{
     ui::bundle::Bundle,
 };
 use std::{
-    cell::{OnceCell, Ref, RefCell, RefMut},
+    cell::{Cell, OnceCell, Ref, RefCell, RefMut},
     rc::Rc,
 };
 
@@ -97,6 +97,7 @@ struct Registered {
 struct RegistryData {
     engine: OnceCell<ScriptEngine>,
     menus: OnceCell<crate::ui::menus::Menus>,
+    time: Cell<crate::arc::util::Time>,
     subscriptions: RefCell<Vec<Registered>>,
 }
 /// Application-owned registry, shared by every real RuntimeServices reborrow.
@@ -104,6 +105,11 @@ struct RegistryData {
 #[derive(Clone, Default)]
 pub struct ScriptEventRegistry(Rc<RegistryData>);
 impl ScriptEventRegistry {
+    /// Event frames borrow disjoint parts of Logic. Only Logic advances Time.
+    pub(crate) fn publish_time(&self, time: crate::arc::util::Time) {
+        self.0.time.set(time);
+    }
+
     /// A synchronous native callback uses the same owning realm and retirement
     /// mechanism as a registered event listener, without a second registry.
     pub(super) fn callback_lease(&self, callback: u64) -> CallbackLease {
@@ -416,6 +422,7 @@ impl EventRuntime<'_, '_> {
                 units: context.units.world,
                 players: context.players,
                 state: context.state,
+                time: context.scripts.events.0.time.get(),
                 fog: context.fog,
                 weather: context.weather,
                 detached_units: context

@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/mod/ContentParser.java
-// Source: core/src/mindustry/world/blocks/defense/{Wall,ShieldWall}.java
+// Source: core/src/mindustry/world/blocks/defense/{Wall,ShieldWall,Thruster}.java
 use super::{
     declared_assets::DeclaredReadAssets,
     patch_fields::{Field, array, string},
@@ -12,7 +12,7 @@ use crate::{
     io::json_reader::Jval,
     world::{
         Block, BlockClass, Definition,
-        blocks::defense::{ShieldWall, Wall, runtime::DefenseBlock},
+        blocks::defense::{ShieldWall, Wall, runtime::DefenseBlock, thruster::Thruster},
     },
 };
 
@@ -21,6 +21,7 @@ pub(super) fn construct(world: &mut World, class: BlockClass, id: ContentId, nam
     let (subclass, config) = match class {
         BlockClass::Wall => ("Wall", DefenseBlock::Wall(Wall::new(&mut base))),
         BlockClass::ShieldWall => ("ShieldWall", DefenseBlock::ShieldWall(ShieldWall::new(&mut base))),
+        BlockClass::Thruster => ("Thruster", DefenseBlock::Thruster(Thruster::new(&mut base))),
         _ => unreachable!(),
     };
     base.subclass = Some(subclass.into());
@@ -39,6 +40,7 @@ pub(super) fn begin_declaration(
     let wall = match &mut *config {
         DefenseBlock::Wall(wall) => wall,
         DefenseBlock::ShieldWall(shield) => &mut shield.wall,
+        DefenseBlock::Thruster(thruster) => &mut thruster.wall,
         _ => return None,
     };
     // Built-in walls ran init before the mod pass. Reopen derived defaults
@@ -54,7 +56,7 @@ pub(super) fn begin_declaration(
     Some(handle.clone())
 }
 
-// patch_defense reads the native Wall and ShieldWall fields on this same body.
+// patch_defense reads inherited Wall fields on this same body.
 pub(super) fn read_field(
     handle: &Definition<DefenseBlock>,
     base: &mut Block,
@@ -70,13 +72,19 @@ pub(super) fn read_field(
         "breakEffect" => Field::EffectName(&mut base.break_effect),
         "placeEffect" => Field::EffectName(&mut base.place_effect),
         "destroyEffect" => Field::EffectName(&mut base.destroy_effect),
-        "autotileRegions" | "glowRegion" | "region" | "customShadowRegion" | "teamRegion"
+        "autotileRegions" | "glowRegion" | "topRegion" | "region" | "customShadowRegion" | "teamRegion"
         | "teamRegions" | "variantRegions" | "variantShadowRegions" | "uiIcon" | "fullIcon" => {
             let mut config = handle.borrow_mut();
             let wall = match &mut *config {
-                DefenseBlock::Wall(_) if name == "glowRegion" => return Ok(false),
+                DefenseBlock::Wall(_) | DefenseBlock::Thruster(_) if name == "glowRegion" => {
+                    return Ok(false);
+                }
+                DefenseBlock::Wall(_) | DefenseBlock::ShieldWall(_) if name == "topRegion" => {
+                    return Ok(false);
+                }
                 DefenseBlock::Wall(wall) => wall,
                 DefenseBlock::ShieldWall(shield) => &mut shield.wall,
+                DefenseBlock::Thruster(thruster) => &mut thruster.wall,
                 _ => unreachable!(),
             };
             // Arc reads array structure even without an atlas. Block.load,
@@ -110,6 +118,7 @@ pub(super) fn initialize(world: &mut World, reference: &ContentRef) -> bool {
     match &mut *config {
         DefenseBlock::Wall(wall) => wall.init(base),
         DefenseBlock::ShieldWall(shield) => shield.init(base),
+        DefenseBlock::Thruster(thruster) => thruster.wall.init(base),
         _ => return false,
     }
     base.initialize_content(&world.items, &world.liquids, false);

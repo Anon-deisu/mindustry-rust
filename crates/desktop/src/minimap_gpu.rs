@@ -145,14 +145,15 @@ impl Renderer {
         self.remove_generated_texture(&region.name);
     }
 
-    pub fn load_save_preview(&mut self, asset_path: &Path) -> Result<(), Box<dyn Error>> {
-        // SavePreviewLoader resolves save_slot_N.png.spreview to save_slot_N.png.
-        let path = asset_path.with_extension("");
-        let image = match image::open(&path) {
-            Ok(image) => image.into_rgba8(),
+    pub fn finish_save_preview(
+        &mut self, asset_path: &Path, decoded: image::ImageResult<image::RgbaImage>,
+    ) -> Result<(), Box<dyn Error>> {
+        let image = match decoded {
+            Ok(image) => image,
             Err(error) => {
-                // The original loader deletes a corrupt preview, then reports
-                // its actual decode error; no region is published on failure.
+                // Only the current request can delete a corrupt PNG. A cancelled
+                // read may already have been superseded by a successful save.
+                let path = asset_path.with_extension("");
                 if path.exists() { std::fs::remove_file(&path)?; }
                 return Err(error.into());
             }

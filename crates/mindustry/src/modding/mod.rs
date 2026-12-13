@@ -3,6 +3,8 @@ mod door_content;
 mod drill_content;
 mod block_content;
 mod barrier_content;
+mod repair_content;
+mod dummy_content;
 mod block_content_fields;
 pub(crate) mod crafter_content;
 mod block_content_init;

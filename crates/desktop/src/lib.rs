@@ -848,7 +848,7 @@ impl Application {
         }
         loading.stage_settings("contentinit", &mut self.ui.settings.settings).await?;
         self.mod_messages.extend(mod_load_messages(self.mods.initialize_content(
-            &mut self.logic.world, Some(&mut self.logic.units),
+            &mut self.logic.world, Some(&mut self.logic.units), &mut self.content,
         )?));
         mindustry::content::runtime_context::initialize_progression(
             &mut self.logic, &self.content, &mut self.planets,
@@ -1118,7 +1118,7 @@ impl Application {
             && self.input_controller.as_desktop().is_some();
         if overlay_handled || owned_release {
             if desktop_release {
-                self.release_building_touch_focus();
+                self.release_desktop_touch_focus();
             }
             if state == ElementState::Pressed {
                 self.performance_overlay_buttons.insert(button);
@@ -1167,7 +1167,7 @@ impl Application {
         }
         // A higher actor may have handled the up before the pressed cell.
         if desktop_release {
-            self.release_building_touch_focus();
+            self.release_desktop_touch_focus();
         }
         if let Some(key) = mouse_key(button) {
             if let Err(error) = self.native_command_pointer_button(state, key, scene_handled) {
@@ -1175,7 +1175,8 @@ impl Application {
             }
         }
     }
-    fn release_building_touch_focus(&mut self) {
+    fn release_desktop_touch_focus(&mut self) {
+        self.ui.hud.cancel_skip_touch_focus();
         self.ui.inventory.cancel_touch_focus();
         if self.ui.config.has_touch_focus() {
             self.ui.config.cancel_touch_focus();
@@ -1817,6 +1818,10 @@ impl Application {
                 && matches!(&event, UiInput::PointerDown | UiInput::PointerUp)
             {
                 self.ui.hud.sync_pointer(self.input.pointer);
+                // ClickListener.clicked plays before the disabled check in Element.clicked.
+                if pointer_up && self.ui.hud.releases_over_skip() {
+                    self.ui.button_clicked = true;
+                }
             }
             actions.extend(self.ui.placement.input(
                 event.clone(),

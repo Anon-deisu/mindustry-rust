@@ -163,28 +163,44 @@ pub fn write_player_sync(
 /// Player.readSync: consumes local-only fields without replacing local state,
 /// records interpolation targets, then executes PlayerComp.afterSync.
 pub fn read_player_sync(
-    player: &mut Player,
-    world: &mut World,
-    units: &mut UnitWorld,
+    reference: &crate::entities::entity_pool::EntityHandle,
+    logic: &mut crate::core::Logic,
     input: &mut dyn Read,
-    rules: &Rules,
     now_millis: i64,
-    resolver: &mut dyn PlayerUnitResolver,
+    services: &mut crate::core::runtime_context::RuntimeServices<'_>,
 ) -> io::Result<()> {
+    let player = logic.players.resolve_handle_mut(reference);
     begin_sync(player, now_millis);
     read_fields(
         player,
-        world,
-        units,
+        &mut logic.world,
+        &mut logic.units,
         &mut Reads::new(input),
-        rules,
-        resolver,
+        &logic.state.rules.borrow(),
+        services.player_units,
         PLAYER_REVISION,
         true,
     )?;
-    player
-        .after_sync(world, units, rules)
-        .map_err(io::Error::other)
+    let mut frame = crate::core::runtime_context::UnitFrameContext {
+        event_owners: crate::core::simulation_events::EventOwners::default(),
+        detached_turrets: Vec::new(),
+        weather: &mut logic.weather,
+        state: &mut logic.state,
+        paths: &mut logic.pathfinder,
+        fog: &mut logic.fog,
+        players: &mut logic.players,
+        effects: &mut logic.effects,
+        spawner: &mut logic.spawner,
+        unit_physics: &mut logic.physics,
+        services,
+    };
+    Player::after_sync(
+        &mut logic.world,
+        &mut logic.units,
+        &mut logic.combat,
+        &mut frame,
+        reference,
+    )
 }
 
 fn write_fields(

@@ -104,13 +104,7 @@ impl LogicRuntime {
         delta: f32,
     ) -> Result<Option<crate::logic::LExecutor>, crate::logic::LogicError> {
         let mut runtime = std::mem::take(&mut world.processors);
-        runtime.globals.update_time(
-            frame.state.tick,
-            frame.state.wave,
-            frame.state.wavetime,
-            world.width(),
-            world.height(),
-        );
+        runtime.globals.update(frame.state, world, frame.players, frame.services);
         // This facade keeps the original VarRef and Rand handles; it does not
         // snapshot their values while a world instruction changes state.
         let globals = runtime.globals.clone();
@@ -493,13 +487,6 @@ impl LogicRuntime {
                 }
             }
         }
-        self.globals.update_time(
-            state.tick,
-            state.wave,
-            state.wavetime,
-            world.width(),
-            world.height(),
-        );
         for base in world.buildings.values() {
             if self.definitions.contains_key(&base.block.object_id()) && !self.states.contains_key(&base.id) {
                 self.created(&base.object_ref(), &base.block, world.resolve_block(&base.block).privileged);
@@ -523,6 +510,7 @@ impl LogicRuntime {
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
     ) -> Result<(), LogicExecutionError> {
+        self.globals.update(frame.state, world, frame.players, frame.services);
         self.begin_update(world, units, frame.state);
         let ids: Vec<_> = self.states.keys().copied().collect();
         for id in ids {
@@ -1546,6 +1534,13 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 self.runtime, self.world, self.units, reference,
             ) {
                 light.control_color(params[0].num());
+                if !self.frame.services.headless {
+                    light.minimap_dirty = false;
+                    let building = self.world.resolve_building_ref(self.units, reference, None);
+                    self.frame.services.minimap.as_deref_mut().unwrap().update_tile(
+                        self.world, self.world.resolve_tile(building.tile_ref()), self.frame.state.is_game(),
+                    );
+                }
             }
         }
         if kind == LAccess::Enabled {
@@ -2039,6 +2034,9 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 &self.frame.state.rules.borrow(),
                 self.globals,
             ),
+            LogicObject::Team(id) => {
+                sense_content(&Team::all()[*id as usize], property, output, self.globals)
+            }
             LogicObject::Item(reference) => sense_content(
                 self.world.items.resolve(reference),
                 property,

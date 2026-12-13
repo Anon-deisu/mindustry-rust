@@ -2,6 +2,7 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java (drawSelect)
 // Source: core/src/mindustry/world/blocks/sandbox/ItemSource.java
 // Source: core/src/mindustry/world/blocks/sandbox/LiquidSource.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadRouter.java (drawSelect)
 // Source: core/src/mindustry/world/blocks/units/UnitCargoUnloadPoint.java
 // Source: core/src/mindustry/world/blocks/power/PowerNode.java
 // Source: core/src/mindustry/world/blocks/logic/LogicBlock.java (LogicBuild.drawConfigure)
@@ -15,19 +16,27 @@ use crate::{
         blocks::{
             distribution::runtime::{LogisticsBlock, LogisticsState},
             logic::{building_state, runtime::{LogicDefinition, LogicState}},
+            payloads::{PayloadContent, PayloadState},
             production::runtime::ProductionState,
             units::cargo_runtime::{CargoDefinition, CargoState},
         },
     },
 };
 
-/// BuildingComp.drawItemSelection uses fullIcon's aspect ratio at iconSmall / 4.
 fn item_selection(
     world: &World, building: &crate::world::Building, item: Option<&crate::ctype::ContentRef>,
     draw: &mut DrawList,
 ) {
     let Some(item) = item else { return; };
     let region = world.items.resolve(item).full_icon.as_ref().unwrap();
+    selection_icon(world, building, region, draw);
+}
+
+/// BuildingComp.drawItemSelection uses fullIcon's aspect ratio at iconSmall / 4.
+fn selection_icon(
+    world: &World, building: &crate::world::Building, region: &crate::graphics::draw::TextureRegion,
+    draw: &mut DrawList,
+) {
     let half = world.resolve_block(&building.block).size as f32 * crate::world::TILE_SIZE / 2.0;
     let (x, y) = (building.x - half, building.y + half);
     let height = 24.0 / 4.0;
@@ -60,6 +69,17 @@ pub fn draw_item_select(
             config.draw_select(building, draw);
             return true;
         }
+    }
+    if let Some(PayloadState::Router(state)) = world.payloads.states.get(&building.id) {
+        if let Some(sorted) = &state.sorted {
+            let icon = match sorted {
+                PayloadContent::Block(block) => world.resolve_block(block).full_icon.as_ref(),
+                PayloadContent::Unit(unit) => units.resolve_unit_type(unit).full_icon.as_ref(),
+                PayloadContent::Other(_) => unreachable!("PayloadRouter selects blocks and units"),
+            };
+            selection_icon(world, building, icon.unwrap(), draw);
+        }
+        return true;
     }
     if let Some(state) = world.production.states.get(&building.id) {
         let item = match state {

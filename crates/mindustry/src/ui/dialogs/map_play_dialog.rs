@@ -8,13 +8,20 @@ use crate::{
     game::{Gamemode, Rules, RulesRef, Waves},
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
     maps::Map,
-    type_::ItemStackSeqRef,
+    type_::{ItemStackSeqRef, weather::WeatherEntry},
 };
+
+// JsonIO.copy shares the reset Rules' sequences with the still-open dialog
+// until a paste replaces the fields on the dialog's old Rules object.
+struct ResetSequences {
+    loadout: ItemStackSeqRef,
+    weather_before_paste: Option<Vec<WeatherEntry>>,
+}
 
 pub struct MapPlayDialog {
     pub custom_rules: super::custom_rules_dialog::CustomRulesDialog,
     prepared_rules: Option<Rules>,
-    reset_loadout: Option<ItemStackSeqRef>,
+    reset_sequences: Option<ResetSequences>,
     pub shown: bool,
     pub selected_gamemode: Gamemode,
     pub last_map: Option<Map>,
@@ -33,7 +40,7 @@ impl Default for MapPlayDialog {
         Self {
             custom_rules: super::custom_rules_dialog::CustomRulesDialog::new(true),
             prepared_rules: None,
-            reset_loadout: None,
+            reset_sequences: None,
             shown: false,
             selected_gamemode: Gamemode::Survival,
             last_map: None,
@@ -51,7 +58,7 @@ impl Default for MapPlayDialog {
 impl MapPlayDialog {
     pub fn show(&mut self, map: Map, preview: Option<TextureRegion>) {
         self.prepared_rules = None;
-        self.reset_loadout = None;
+        self.reset_sequences = None;
         self.custom_rules.changed = false;
         self.custom_rules.shown = false;
         if !self.selected_gamemode.valid(map.spawns, map.teams.len()) {
@@ -105,9 +112,10 @@ impl MapPlayDialog {
         read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
         let rules = self.selection_rules(current, registry, waves, read)?;
-        // The reset provider replaces MapPlayDialog.rules. JsonIO.copy shares
-        // its Seq with the still-open CustomRulesDialog on each reset.
-        self.reset_loadout = Some(rules.loadout.clone());
+        self.reset_sequences = Some(ResetSequences {
+            loadout: rules.loadout.clone(),
+            weather_before_paste: None,
+        });
         self.custom_rules.reset_completed(&rules);
         self.prepared_rules = Some(rules);
         Ok(())
@@ -144,9 +152,15 @@ impl MapPlayDialog {
     ) -> Result<(), String> {
         self.custom_rules.clipboard_completed();
         let mut rules: crate::game::Rules = crate::io::json_io::read(text, registry, read)?;
-        let previous = self.prepared_rules.as_ref().unwrap();
+        let previous = self.prepared_rules.as_mut().unwrap();
         rules.spawns = previous.spawns.clone();
         rules.objectives = previous.objectives.clone();
+        if let Some(reset) = &mut self.reset_sequences {
+            // Weather edits before the first paste still belong to the map.
+            reset
+                .weather_before_paste
+                .get_or_insert_with(|| std::mem::take(&mut previous.weather));
+        }
         self.custom_rules.changed = true;
         self.custom_rules.show(&rules);
         self.prepared_rules = Some(rules);
@@ -294,10 +308,12 @@ impl MapPlayDialog {
                 metrics,
             );
             if !self.custom_rules.shown {
-                // LoadoutDialog edits the shared Seq in place. Paste can instead
-                // replace the field on the dialog's old Rules object.
-                if let Some(loadout) = self.reset_loadout.take() {
-                    self.prepared_rules.as_mut().unwrap().loadout = loadout;
+                if let Some(reset) = self.reset_sequences.take() {
+                    let rules = self.prepared_rules.as_mut().unwrap();
+                    rules.loadout = reset.loadout;
+                    if let Some(weather) = reset.weather_before_paste {
+                        rules.weather = weather;
+                    }
                 }
             }
             let mut actions: Vec<_> = self.custom_rules.take_text_commands()

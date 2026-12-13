@@ -286,7 +286,34 @@ impl GlobalVars {
             self.vars.get(name).cloned()
         }
     }
-    pub fn update_time(&mut self, tick: f64, wave: i32, wave_time: f32, width: i32, height: i32) {
+    pub fn update(
+        &self,
+        state: &crate::game::GameState,
+        world: &crate::core::World,
+        players: &crate::entities::PlayerWorld,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+    ) {
+        self.update_time(state.tick, state.wave, state.wavetime, world.width(), world.height());
+        self.vars["@server"].borrow_mut().numval =
+            (services.net.server() || !services.net.active()) as u8 as f64;
+        self.vars["@client"].borrow_mut().numval = services.net.client() as u8 as f64;
+
+        if let Some(id) = services.local_player_id {
+            let player = players.player(id);
+            self.vars["@clientLocale"].borrow_mut().objval = Some(LogicObject::string(&player.locale));
+            self.vars["@clientUnit"].borrow_mut().objval = player.unit.clone().map(LogicObject::Unit);
+            self.vars["@clientName"].borrow_mut().objval = player.name.as_deref().map(LogicObject::string);
+            self.vars["@clientTeam"].borrow_mut().numval = player.team as f64;
+            self.vars["@clientMobile"].borrow_mut().numval = services.logic_text.mobile as u8 as f64;
+
+            let (playing, current) = services.sound.as_deref_mut().unwrap()
+                .music_control().unwrap().logic_music_state(&state.data);
+            self.vars["@clientMusicPlaying"].borrow_mut().numval = playing as u8 as f64;
+            self.vars["@clientCurrentMusic"].borrow_mut().objval =
+                current.map(|name| LogicObject::String(name.into()));
+        }
+    }
+    pub fn update_time(&self, tick: f64, wave: i32, wave_time: f32, width: i32, height: i32) {
         for (name, value) in [
             ("@time", tick / 60.0 * 1000.0),
             ("@tick", tick),

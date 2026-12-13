@@ -142,6 +142,20 @@ impl SoundPlayback for NativeSoundHost<'_, '_> {
 
 impl MusicPlayback for NativeSoundHost<'_, '_> {
     fn control(&mut self) -> &mut SoundControl { self.control }
+    fn logic_music_state(
+        &self, data: &mindustry::modding::data_manager::DataManagerHandle,
+    ) -> (bool, Option<Vec<u16>>) {
+        self.audio.with_ref(|audio| match audio {
+            Some(audio) => {
+                let playing = self.control.is_playing(audio);
+                let name = self.control.current()
+                    .and_then(|id| audio.logic_music_name(Rc::as_ptr(data) as usize, id));
+                (playing, name)
+            }
+            // DisabledMusic owns empty Music instances without a file or voice.
+            None => (false, None),
+        })
+    }
     fn logic_find_music(&mut self, name: &[u16]) -> Option<mindustry::audio::MusicId> {
         let disabled = self.audio.disabled.clone();
         self.audio.with(|audio| match audio {

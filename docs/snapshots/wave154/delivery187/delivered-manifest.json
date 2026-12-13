@@ -1,0 +1,54 @@
+{
+  "published_baseline": "ONE185a",
+  "build_baseline": "ONE186a",
+  "direct_changed_paths": 31,
+  "published_changed_paths": 47,
+  "source_lineage_sha256": "e08291fc78aa104d489393e3d2bc7cd2feb2848e26d3b4cc3d047d5ca356423f",
+  "display_version": "release build 160.8 (Rust port)",
+  "game_version": {
+    "kind": "official",
+    "modifier": "release",
+    "number": 8,
+    "build": 160,
+    "revision": 8,
+    "distribution_label": "Rust port"
+  },
+  "network_build": 160,
+  "version_projection_sha256": "057ee4f23ed30981d0a7ae217774ca0c51706ce7de8315f013eb2e9f7e4d1c37",
+  "bundle_acceptance_sha256": "19637834d8ba5aa26a0abaddd0434acf4aba7e9c77b36aac3cd823b9c452bfa8",
+  "stages_by_snapshot": {
+    "ONE186a": {
+      "check": 0
+    },
+    "ONE187a": {
+      "check": 0,
+      "desktop": 0,
+      "server": 0
+    }
+  },
+  "snapshot": "ONE187a",
+  "executable_sha256": "7135be9050291e56d40bc83d3d05445a7fcbd3a85d39f2cba9dcca7a16c08388",
+  "executable_bytes": 76539392,
+  "embedded_archive_sha256": "0613ed2b0612cf940f25289f67a6266829d12d0d5ff2b256f11aba61a6bf8641",
+  "embedded_files_read_back": 2926,
+  "desktop_sha256": "0456a8956d3623b5eb43fc8bec276f395f31cc50bab661244cdee252b877d0bd",
+  "server_sha256": "4a19d55cd928b1cef4e99ed8053dc6b81c01802c596c4a914aab53518869f790",
+  "source_manifest_sha256": "4006e11e63f1f4f12d013348551b55c2a051d1ee1d0c811a8aa067678bdff079",
+  "source_files": 2058,
+  "wrapper_build_evidence_sha256": "39b28f39a772e57dd6a7c0a08c0a7e1ec67c76b01c808585ec3942b28eb145a6",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "executable": "Mindustry-Bundled.exe",
+  "source_archive_sha256": "9d07ca6a6fec342d5dea00f0e4c61d058d7a53df3d2e0f6720e2be7bb95d4353",
+  "source_archive_bytes": 6848393,
+  "source_archive_entries_readback": 2120,
+  "acceptance_sha256": "8e32bb92342c20b6cd0218033369455060c5e257fe42cb3bdce8e5ca2375e9a2",
+  "acceptance": "target/verification/wave154/root-release187a-acceptance.json",
+  "verified": [
+    "内置版首次解压后进入中文主菜单，显示 release build 160.8 (Rust port)。解压后的客户端与桌面构建一致。",
+    "“载入游戏”窗口显示 Maze 沙盒的地形缩略图。读入 ONE183a 的存档副本后，核心和传送带仍在原位，悬停显示传送带名称和生命值。点击右上角小地图可展开地图并看到当前视野框。"
+  ],
+  "scope_limits": [
+    "本次实测仅覆盖桌面内置版首次启动、存档预览、读档和全屏地图，未验证联机轮换、完整战役或各类模组。"
+  ],
+  "release_notes_sha256": "04dccdc1ecfc6a58302e5178d73d79b46c3c37d0197ec5bfe09e4c5a0009c648"
+}

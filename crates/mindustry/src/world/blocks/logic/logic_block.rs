@@ -204,13 +204,18 @@ pub struct LogicBuild {
 }
 pub(super) struct PreparedLogicCode {
     assembler: LAssembler,
+    processor: BuildingRef,
+    team: crate::TeamId,
+    program: Option<PreparedProgram>,
+}
+struct PreparedProgram {
     connections: Vec<Option<BuildingRef>>,
     links_var: VarRef,
     old_unit: Option<LogicObject>,
     code: String,
-    team: crate::TeamId,
 }
 pub struct LogicSavedState {
+    pub compressed: bool,
     pub variables: Vec<(String, crate::logic::value_io::SavedValue)>,
     pub waits: Vec<(usize, f32)>,
 }
@@ -286,13 +291,21 @@ impl LogicBuild {
         previous: &LExecutor,
         links: &mut [LogicLink],
     ) -> Result<PreparedLogicCode, AssembleError> {
-        let mut assembler =
-            LAssembler::assemble(
-                code,
-                world.resolve_block(&base.block).privileged,
-                globals,
-                rules.allow_logic_data,
-            )?;
+        let privileged = world.resolve_block(&base.block).privileged;
+        let assembled = LAssembler::assemble(code, privileged, globals, rules.allow_logic_data);
+        let mut assembler = match assembled {
+            Ok(assembler) => assembler,
+            // LogicBuild.updateCode skips link and unit injection on malformed input.
+            Err(AssembleError::Parse(_)) => {
+                return Ok(PreparedLogicCode {
+                    assembler: LAssembler::new(privileged, globals),
+                    processor: base.object_ref(),
+                    team: base.team,
+                    program: None,
+                });
+            }
+            Err(error) => return Err(error),
+        };
         let mut connections = Vec::new();
         for link in links {
             let target = world.build(link.x, link.y);
@@ -323,20 +336,24 @@ impl LogicBuild {
         } else {
             None
         };
+        let processor = base.object_ref();
         assembler
             .get_var("@this")
             .unwrap()
             .borrow_mut()
-            .setconst(Some(LogicObject::Building(base.object_ref())));
+            .setconst(Some(LogicObject::Building(processor.clone())));
         assembler.put_number("@thisx", World::conv(base.x) as f64);
         assembler.put_number("@thisy", World::conv(base.y) as f64);
         Ok(PreparedLogicCode {
             assembler,
-            connections,
-            links_var,
-            old_unit,
-            code: code.to_owned(),
+            processor,
             team: base.team,
+            program: Some(PreparedProgram {
+                connections,
+                links_var,
+                old_unit,
+                code: code.to_owned(),
+            }),
         })
     }
     pub(super) fn apply_code(
@@ -344,26 +361,23 @@ impl LogicBuild {
         prepared: Result<PreparedLogicCode, AssembleError>,
     ) -> Result<(), AssembleError> {
         self.link_map = LogicLinkMap::default();
-        let PreparedLogicCode {
-            assembler,
-            connections,
-            links_var,
-            old_unit,
-            code,
-            team,
-        } = prepared?;
-        let binds = std::mem::take(&mut self.executor.binds);
-        let yielded = self.executor.yield_now;
-        let processor = assembler.get_var("@this").unwrap().borrow().building();
-        self.executor = LExecutor::load(assembler, self.ipt);
-        self.executor.binds = binds;
-        self.executor.yield_now = yielded;
-        self.executor.links = connections;
-        self.executor.processor = processor;
-        self.executor.team = team;
-        self.executor.unit.borrow_mut().setconst(old_unit);
-        self.links_var = Some(links_var);
-        self.code = code;
+        let prepared = prepared?;
+        let mut executor = LExecutor::load(prepared.assembler, self.ipt);
+        executor.binds = std::mem::take(&mut self.executor.binds);
+        executor.yield_now = self.executor.yield_now;
+        executor.processor = Some(prepared.processor);
+        executor.team = prepared.team;
+        if let Some(program) = prepared.program {
+            executor.links = program.connections;
+            executor.unit.borrow_mut().setconst(program.old_unit);
+            self.links_var = Some(program.links_var);
+            self.code = program.code;
+        } else {
+            // LExecutor.load leaves the connection array and LogicBuild.linksVar intact.
+            executor.links = std::mem::take(&mut self.executor.links);
+            self.code.clear();
+        }
+        self.executor = executor;
         Ok(())
     }
     pub fn refresh_links(
@@ -563,7 +577,11 @@ impl LogicBuild {
             }
             self.accumulator = input.read_f32()?;
         }
-        self.pending_load = Some(LogicSavedState { variables, waits });
+        self.pending_load = Some(LogicSavedState {
+            compressed: revision >= 1,
+            variables,
+            waits,
+        });
         Ok(())
     }
     pub fn write_saved<W: io::Write>(
@@ -662,15 +680,26 @@ impl LogicBuild {
                 }
             }
         }
-        self.update_code(
-            &self.code.clone(),
+        let prepared = Self::prepare_code(
+            &self.code,
             false,
             definition,
             base,
             world,
             rules,
             globals,
-        )?;
+            &self.executor,
+            &mut self.links,
+        );
+        let malformed = matches!(&prepared, Ok(PreparedLogicCode { program: None, .. }));
+        self.apply_code(prepared)?;
+        if malformed {
+            // Only readCompressed runs updateCode before the deferred saved-variable pass.
+            if !pending.compressed {
+                return Ok(());
+            }
+            self.update_code("", false, definition, base, world, rules, globals)?;
+        }
         for (name, value) in pending.variables {
             let var = if name == "@unit" {
                 Some(self.executor.unit.clone())

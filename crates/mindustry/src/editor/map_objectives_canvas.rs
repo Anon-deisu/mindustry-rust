@@ -47,6 +47,13 @@ enum Hit {
     Connector(Connector),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CanvasButton {
+    Left,
+    Right,
+    Middle,
+}
+
 struct Moving {
     objective: usize,
     previous: [i32; 2],
@@ -79,8 +86,7 @@ pub struct MapObjectivesCanvas {
     mobile: bool,
     pan: [f32; 2],
     pointer: [f32; 2],
-    pressed: bool,
-    left_press: bool,
+    pressed: Option<CanvasButton>,
     pressed_hit: Option<Hit>,
     visual_pressed: Option<Instant>,
     button_visual: BTreeMap<(usize, u8), Instant>,
@@ -104,8 +110,7 @@ impl Default for MapObjectivesCanvas {
             mobile: false,
             pan: [0.0; 2],
             pointer: [0.0; 2],
-            pressed: false,
-            left_press: false,
+            pressed: None,
             pressed_hit: None,
             visual_pressed: None,
             button_visual: BTreeMap::new(),
@@ -131,6 +136,21 @@ impl MapObjectivesCanvas {
 
     pub fn set_mobile(&mut self, mobile: bool) {
         self.mobile = mobile;
+    }
+
+    pub(super) fn sync_pointer(&mut self, pointer: [f32; 2]) {
+        self.pointer = pointer;
+    }
+
+    pub(super) fn cancel_gesture(&mut self) {
+        // A hidden dialog no longer receives the physical release. The tile
+        // itself still has its committed position until Mover.touchUp.
+        self.pressed = None;
+        self.pressed_hit = None;
+        self.moving = None;
+        self.connecting = None;
+        self.visual_pressed = None;
+        self.button_visual.clear();
     }
 
     pub fn unit_size(&self) -> f32 {
@@ -435,12 +455,20 @@ impl MapObjectivesCanvas {
     }
 
     pub fn input(&mut self, input: UiInput) -> Option<CanvasCommand> {
+        // The canvas capture listeners accept every mouse button. Only the
+        // pencil/trash ClickListeners are restricted to the left button.
+        let button = match input {
+            UiInput::PointerDown | UiInput::PointerUp => Some(CanvasButton::Left),
+            UiInput::PointerRightDown | UiInput::PointerRightUp => Some(CanvasButton::Right),
+            UiInput::PointerMiddleDown | UiInput::PointerMiddleUp => Some(CanvasButton::Middle),
+            _ => None,
+        };
         match input {
             UiInput::PointerRightDown if self.is_querying() => self.stop_query(),
             UiInput::PointerMoved { x, y } => {
                 let delta = [x - self.pointer[0], y - self.pointer[1]];
                 self.pointer = [x, y];
-                if self.pressed {
+                if self.pressed.is_some() {
                     if let Some(moving) = &mut self.moving {
                         moving.position[0] += delta[0];
                         moving.position[1] += delta[1];
@@ -466,17 +494,16 @@ impl MapObjectivesCanvas {
                     }
                 }
             }
-            event @ (UiInput::PointerDown | UiInput::PointerRightDown) => {
-                if self.pressed {
+            UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown => {
+                if self.pressed.is_some() {
                     return None;
                 }
-                self.pressed = true;
-                self.left_press = matches!(event, UiInput::PointerDown);
+                self.pressed = button;
                 self.visual_pressed = Some(Instant::now() + Duration::from_millis(100));
                 self.gesture_origin = self.pointer;
                 self.panned = false;
                 self.pressed_hit = if self.is_querying() { None } else { self.hit() };
-                if self.left_press {
+                if button == Some(CanvasButton::Left) {
                     if let Some(key) = self.pressed_hit.and_then(button_key) {
                         self.button_visual
                             .insert(key, Instant::now() + Duration::from_millis(100));
@@ -499,14 +526,13 @@ impl MapObjectivesCanvas {
                     None => {}
                 }
             }
-            event @ (UiInput::PointerUp | UiInput::PointerRightUp) => {
+            UiInput::PointerUp | UiInput::PointerRightUp | UiInput::PointerMiddleUp => {
                 // Scene.touchUp dispatches only to the matching mouse-button
                 // touch focus; releasing another button must not finish this drag.
-                if !self.pressed || self.left_press != matches!(event, UiInput::PointerUp) {
+                if self.pressed != button {
                     return None;
                 }
-                let was_pressed = self.pressed;
-                self.pressed = false;
+                self.pressed = None;
                 if let Some(connector) = self.connecting.take() {
                     if let Some(target) = self.connector_target(connector) {
                         let (child, parent) = if connector.find_parent {
@@ -538,7 +564,7 @@ impl MapObjectivesCanvas {
                     objective.editor_x = x;
                     objective.editor_y = y;
                     tile.position = [x as f32 * unit, y as f32 * unit];
-                } else if self.is_querying() && was_pressed && !self.panned {
+                } else if self.is_querying() && !self.panned {
                     self.query_position = self.query_at_pointer();
                     if !self.mobile {
                         self.place_query();
@@ -549,8 +575,7 @@ impl MapObjectivesCanvas {
                 let pressed = self.pressed_hit.take();
                 let released_hit = pressed.and_then(|_| self.hit());
                 self.release_detached_tiles();
-                if self.left_press && matches!(event, UiInput::PointerUp) && pressed == released_hit
-                {
+                if button == Some(CanvasButton::Left) && pressed == released_hit {
                     return match released_hit {
                         Some(Hit::Edit(index)) => Some(CanvasCommand::Edit(
                             self.tile_objects[&index].objective.clone(),
@@ -645,7 +670,7 @@ impl MapObjectivesCanvas {
             } else {
                 self.query_at_pointer()
             };
-            list.color = if self.pressed
+            list.color = if self.pressed.is_some()
                 || self
                     .visual_pressed
                     .is_some_and(|until| until > Instant::now())
@@ -780,9 +805,8 @@ impl MapObjectivesCanvas {
                 .button_visual
                 .contains_key(&button_key(button_hit).unwrap());
             let state = if visual
-                || (self.left_press
+                || (self.pressed == Some(CanvasButton::Left)
                     && self.pressed_hit == Some(button_hit)
-                    && self.pressed
                     && hit == Some(button_hit))
             {
                 "down"

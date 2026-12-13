@@ -47,6 +47,7 @@ pub(super) fn read_field(
         LogisticsBlock::ThermalGenerator(config) => &mut config.generator,
         LogisticsBlock::VariableReactor(config) => &mut config.generator,
         LogisticsBlock::ImpactReactor(config) => &mut config.generator,
+        LogisticsBlock::NuclearReactor(config) => &mut config.generator,
         LogisticsBlock::ConsumeGenerator(config) => match name {
             "itemDurationMultipliers" => {
                 read_multipliers(&mut config.item_duration_multipliers, value, registry)?;

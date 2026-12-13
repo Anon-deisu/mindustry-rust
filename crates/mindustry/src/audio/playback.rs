@@ -16,6 +16,9 @@ pub struct SoundListener {
 
 pub trait MusicPlayback {
     fn control(&mut self) -> &mut super::SoundControl;
+    fn logic_music_state(
+        &self, data: &crate::modding::data_manager::DataManagerHandle,
+    ) -> (bool, Option<Vec<u16>>);
     fn logic_find_music(&mut self, name: &[u16]) -> Option<super::MusicId>;
     fn logic_music(&mut self, random: &mut Rand, music: Option<super::MusicId>,
         interrupt: bool, music_volume_percent: i32, rule_music_volume: f32);

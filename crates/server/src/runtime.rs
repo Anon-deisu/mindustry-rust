@@ -246,7 +246,7 @@ impl ServerRuntime {
             &logic.declared_sounds,
             true,
         )?;
-        let initialized = mods.initialize_content(&mut logic.world, Some(&mut logic.units))?;
+        let initialized = mods.initialize_content(&mut logic.world, Some(&mut logic.units), &mut loader.registry)?;
         content_report.failures.extend(initialized.failures);
         content_report.warnings.extend(initialized.warnings);
         initial_messages.extend(report_mod_load(content_report));

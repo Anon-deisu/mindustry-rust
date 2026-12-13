@@ -18,6 +18,7 @@ pub(super) fn read_fields(
     mut floor_status: Option<super::floor_content::StatusReader<'_, '_>>,
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
+    super::repair_content::begin_declaration(world, reference);
     if let Some((_, value @ Jval::Object(_))) = fields.iter().find(|(name, _)| name == "consumes") {
         warnings.extend(super::patch_consumers::read_declared_with_assets(
             world.resolve_block_mut(reference),
@@ -64,7 +65,7 @@ pub(super) fn read_fields(
         )? {
             continue;
         }
-        if matches!(name.as_str(), "lightsRegion" | "timerUse")
+        if matches!(name.as_str(), "lightsRegion" | "topRegion" | "timerUse" | "timerFuel")
             && super::reactor_content::read_field(world, reference, &name, value, registry, assets.headless)?
         {
             continue;
@@ -400,6 +401,7 @@ fn assign_declared(
                 Field::I32(target).assign(value, registry)
             }
         }
+        field @ Field::MassDriverBoltRef(_) => assets.assign_bullet(field, value, registry, warnings),
         field @ Field::ContentRefVec(_, ContentType::Block) => {
             // Constructor.filter is a Seq<Block>: read the whole add array
             // before extending the existing sequence, retaining order and repeats.
@@ -566,7 +568,8 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
     }
     if world.defense.blocks.get(&reference.object_id()).is_some_and(|definition| {
         use crate::world::blocks::defense::runtime::DefenseBlock;
-        matches!(&*definition.borrow(), DefenseBlock::Wall(_) | DefenseBlock::ShieldWall(_))
+        matches!(&*definition.borrow(),
+            DefenseBlock::Wall(_) | DefenseBlock::ShieldWall(_) | DefenseBlock::Thruster(_))
     }) {
         // patch_defense handles typed assignments. Only unknown names warn.
         return false;
@@ -574,7 +577,9 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
     if world.defense.blocks.get(&reference.object_id()).is_some_and(|definition| {
         use crate::world::blocks::defense::runtime::DefenseBlock;
         matches!(&*definition.borrow(),
-            DefenseBlock::RepairTower(_) | DefenseBlock::Overdrive(_) | DefenseBlock::Radar(_)
+            DefenseBlock::BuildTurret(_) | DefenseBlock::RepairTurret(_) | DefenseBlock::RepairTower(_)
+            | DefenseBlock::TargetDummy(_)
+            | DefenseBlock::Overdrive(_) | DefenseBlock::Radar(_)
             | DefenseBlock::Force(_) | DefenseBlock::BaseShield(_))
     }) {
         // The typed defense reader reports conversion errors. Only unknown names warn.
@@ -639,6 +644,7 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
             LogisticsBlock::DirectionalUnloader(_) => matches!(
                 name, "speed" | "allowCoreUnload" | "centerRegion" | "topRegion" | "arrowRegion"
             ),
+            LogisticsBlock::MassDriver(_) => name == "baseRegion",
             LogisticsBlock::Router(_) => name == "speed",
             LogisticsBlock::Junction(_) => ["speed", "capacity", "displayedSpeed"].contains(&name),
             LogisticsBlock::Duct(_) => matches!(name, "speed" | "armored" | "bridgeReplacement"
@@ -668,7 +674,7 @@ fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
             LogisticsBlock::PowerGenerator(_) => false,
             LogisticsBlock::SolarGenerator(_) => matches!(name, "drawer" | "generationType"),
             LogisticsBlock::ThermalGenerator(_) | LogisticsBlock::ConsumeGenerator(_) => false,
-            LogisticsBlock::VariableReactor(_) | LogisticsBlock::ImpactReactor(_) => false,
+            LogisticsBlock::VariableReactor(_) | LogisticsBlock::ImpactReactor(_) | LogisticsBlock::NuclearReactor(_) => false,
             // Other concrete readers keep their own explicit field errors.
             _ => true,
         }

@@ -3,13 +3,14 @@
 // Source: core/src/mindustry/world/blocks/distribution/Junction.java
 // Source: core/src/mindustry/world/blocks/distribution/Sorter.java
 // Source: core/src/mindustry/world/blocks/distribution/OverflowGate.java
+// Source: core/src/mindustry/world/blocks/distribution/MassDriver.java
 use crate::{
     ContentId,
     core::World,
     ctype::ContentRef,
     world::{
         Block, BlockClass,
-        blocks::distribution::{Junction, OverflowGate, Router, Sorter, runtime::LogisticsBlock},
+        blocks::distribution::{Junction, MassDriver, OverflowGate, Router, Sorter, runtime::LogisticsBlock},
     },
 };
 
@@ -91,6 +92,10 @@ pub(crate) fn construct(
             let (name, definition) = super::sandbox_content::construct(class);
             (name, Some(definition))
         }
+        BlockClass::MassDriver => (
+            "MassDriver",
+            Some(LogisticsBlock::MassDriver(MassDriver::with_defaults(registry))),
+        ),
         BlockClass::ItemBridge => (
             "ItemBridge",
             Some(LogisticsBlock::ItemBridge(Default::default())),
@@ -130,7 +135,7 @@ pub(crate) fn construct(
             let (name, definition) = super::energy_content::construct(class);
             (name, Some(definition))
         }
-        BlockClass::VariableReactor | BlockClass::ImpactReactor => {
+        BlockClass::VariableReactor | BlockClass::ImpactReactor | BlockClass::NuclearReactor => {
             let (name, definition) = super::reactor_content::construct(class, &mut base, registry);
             (name, Some(definition))
         }
@@ -235,11 +240,19 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
         world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
         return Ok(());
     }
+    if super::repair_content::initialize(world, reference) {
+        return Ok(());
+    }
     if super::barrier_content::initialize(world, reference) {
         return Ok(());
     }
     if let Some(definition) = world.defense.blocks.get(&reference.object_id()) {
         use crate::world::blocks::defense::runtime::DefenseBlock;
+        if matches!(&*definition.borrow(), DefenseBlock::TargetDummy(_)) {
+            // TargetDummy inherits Block.init and configures int[], not UnlockableContent.
+            world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
+            return Ok(());
+        }
         if matches!(&*definition.borrow(), DefenseBlock::Overdrive(_) | DefenseBlock::Radar(_)) {
             // Both inherit Block.init and register no configuration handlers.
             world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
@@ -331,8 +344,8 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             LogisticsBlock::Battery(_) => BlockClass::Battery,
             LogisticsBlock::PowerGenerator(_) => BlockClass::PowerGenerator,
             LogisticsBlock::SolarGenerator(_) => BlockClass::SolarGenerator,
-            LogisticsBlock::VariableReactor(_) | LogisticsBlock::ImpactReactor(_) => {
-                // Both inherit Block.init, including no-type overrides of built-in blocks.
+            LogisticsBlock::VariableReactor(_) | LogisticsBlock::ImpactReactor(_) | LogisticsBlock::NuclearReactor(_) => {
+                // Reactors inherit Block.init, including no-type overrides of built-in blocks.
                 world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
                 return Ok(());
             }
@@ -368,6 +381,7 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             LogisticsBlock::DuctRouter(_) => BlockClass::DuctRouter,
             LogisticsBlock::DuctJunction(_) => BlockClass::DuctJunction,
             LogisticsBlock::OverflowDuct(_) => BlockClass::OverflowDuct,
+            LogisticsBlock::MassDriver(_) => BlockClass::MassDriver,
             LogisticsBlock::Router(_) => BlockClass::Router,
             LogisticsBlock::Junction(_) => BlockClass::Junction,
             LogisticsBlock::Sorter(_) => BlockClass::Sorter,
@@ -456,7 +470,8 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
     // concrete subclasses need their own original virtual init path.
     if !matches!(
         class,
-        BlockClass::Block | BlockClass::Router | BlockClass::Junction | BlockClass::Sorter | BlockClass::OverflowGate
+        BlockClass::Block | BlockClass::Router | BlockClass::Junction | BlockClass::Sorter
+        | BlockClass::OverflowGate | BlockClass::MassDriver
     ) {
         return Err(format!(
             "Block class '{class:?}' does not yet have a declaration init adapter"

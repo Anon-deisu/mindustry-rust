@@ -34,9 +34,14 @@ impl DesktopInput {
         }
         if let Some(reference) = &self.handler.spectating {
             let unit = units.resolve_ref(world, reference, None);
-            if !unit.is_valid() || unit.team != player.team { self.handler.spectating = None; }
+            if !Player::unit_valid(unit, world, units) || unit.team != player.team {
+                self.handler.spectating = None;
+            }
         }
         self.sync_player_unit(player);
+        if units.network_client && player.dead(world, units) {
+            self.handler.dropping_item = false;
+        }
         // InputHandler.update and DesktopInput.update each query the predicates.
         if self.handler.locked(renderer_is_cutscene) { self.handler.block = None; }
         let locked = self.handler.locked(renderer_is_cutscene);

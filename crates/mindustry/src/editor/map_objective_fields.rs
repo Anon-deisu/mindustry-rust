@@ -621,6 +621,10 @@ fn set(objective: &mut MapObjective, path: &Path, value: Value) {
 }
 
 impl MapObjectiveFieldEditor {
+    pub(super) fn sync_pointer(&mut self, pointer: [f32; 2]) {
+        self.frame.pointer = pointer;
+    }
+
     pub fn show(&mut self, _objective: &MapObjective, _metrics: &impl TextMetrics) {
         self.shown = true;
         self.page = Page::Fields;

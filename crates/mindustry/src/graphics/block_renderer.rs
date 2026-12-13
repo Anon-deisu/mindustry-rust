@@ -595,13 +595,8 @@ impl BlockRenderer {
                 }
                 let building = world.resolve_building_ref(units, reference, None);
                 let block = world.resolve_block(&building.block);
-                if building.health < building.max_health
-                    && world.defense.draws_cracks(building).unwrap_or(block.draw_cracks)
-                    && !world.production.draws_own_cracks(&building.block)
-                {
-                    draw.z = Layer::BLOCK_CRACKS;
-                    Self::draw_cracks(building, block, regions, draw);
-                }
+                Self::draw_world_cracks(world, building, block, regions, draw);
+                draw.z = Layer::BLOCK;
                 if building.team != player_team && block.draw_team_overlay {
                     Self::draw_team(building, block, regions, draw);
                     draw.z = Layer::BLOCK;
@@ -620,10 +615,7 @@ impl BlockRenderer {
                 }
                 let building = world.resolve_building_ref(units, &reference, None);
                 let block = world.resolve_block(&building.block);
-                if building.health < building.max_health {
-                    draw.z = Layer::BLOCK_CRACKS;
-                    Self::draw_cracks(building, block, regions, draw);
-                }
+                Self::draw_world_cracks(world, building, block, regions, draw);
             }
         }
         if draw_status && self.lod.l2 {
@@ -984,16 +976,38 @@ impl BlockRenderer {
         );
         draw.color = Color::WHITE;
     }
+    fn draw_world_cracks(
+        world: &World,
+        building: &Building,
+        block: &Block,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
+        use crate::world::blocks::distribution::runtime::LogisticsBlock;
+
+        if building.damaged()
+            && world.defense.draws_cracks(building).unwrap_or(block.draw_cracks)
+            && !world.production.draws_own_cracks(&building.block)
+        {
+            draw.z = if matches!(
+                world.logistics.definition(&building.block).as_deref(),
+                Some(LogisticsBlock::StackConveyor(_))
+            ) {
+                // Above the cached belt, below the moving stack.
+                Layer::BLOCK - 0.15
+            } else {
+                Layer::BLOCK_CRACKS
+            };
+            Self::draw_cracks(building, block, regions, draw);
+        }
+    }
     pub fn draw_cracks(
         building: &Building,
         block: &Block,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        if !block.draw_cracks
-            || building.health >= building.max_health
-            || block.size > Self::MAX_CRACK_SIZE
-        {
+        if !block.draw_cracks || !building.damaged() || block.size > Self::MAX_CRACK_SIZE {
             return;
         }
         let health = building.health / building.max_health;

@@ -17,6 +17,7 @@ use std::io;
 #[derive(Clone, Debug, PartialEq)]
 pub enum MapObjectivesCommand {
     Closed,
+    ReadMenuClipboard,
     Copy(String),
     CopyOne(String),
     PasteAll,
@@ -62,6 +63,13 @@ impl MapObjectivesDialog {
         self.fields.resize(width,height,scale);
     }
     pub fn set_mobile(&mut self, mobile:bool) { self.mobile=mobile; self.canvas.set_mobile(mobile); }
+    pub fn sync_pointer(&mut self, pointer: [f32; 2]) {
+        self.frame.pointer = pointer;
+        self.canvas.sync_pointer(pointer);
+        if self.fields.shown {
+            self.fields.sync_pointer(pointer);
+        }
+    }
     pub fn show(&mut self, objectives:&MapObjectives) {
         // Seq.set copies membership, never the MapObjective bodies.
         self.canvas.rebuild(objectives.all().to_vec());
@@ -73,6 +81,7 @@ impl MapObjectivesDialog {
         self.clipboard_available=text.is_some_and(|text| text.starts_with('['));
     }
     pub fn commit_hidden(&mut self) {
+        self.canvas.cancel_gesture();
         self.commit_target.take().unwrap().set_all(self.canvas.objectives.clone());
         self.field_target=None; self.logic_target=None; self.fields.shown=false;
     }
@@ -87,7 +96,6 @@ impl MapObjectivesDialog {
         if let Some(code)=code { self.fields.accept_logic(&mut target.borrow_mut(),code); }
     }
     pub fn receive_clipboard_all(&mut self,text:&str,registry:&ContentRegistry, read: &crate::io::json_io::JsonReadContext<'_>)->io::Result<()> {
-        self.page=Page::Canvas;
         let value=crate::io::json_reader::parse(text).map_err(io::Error::other)?;
         let objectives=MapObjectives::from_json(&value,registry,read).map_err(io::Error::other)?;
         self.canvas.rebuild(objectives.into_all());
@@ -262,6 +270,15 @@ impl MapObjectivesDialog {
     }
     pub fn input(&mut self,event:UiInput,bundle:&Bundle,metrics:&impl TextMetrics,context:&DatabaseContext<'_>, textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>)
         ->io::Result<Vec<MapObjectivesCommand>> {
+        if let UiInput::PointerMoved { x, y } = event {
+            // Arc samples Core.input.mouse() even when a child dialog owns
+            // input. Keep the position, but do not drag the canvas underneath.
+            if self.fields.shown || self.page != Page::Canvas {
+                self.sync_pointer([x, y]);
+            } else {
+                self.frame.pointer = [x, y];
+            }
+        }
         if self.fields.shown {
             let target=self.field_target.as_ref().unwrap().clone();
             let commands=self.fields.input(event,&mut target.borrow_mut(),bundle,metrics,context);
@@ -276,7 +293,6 @@ impl MapObjectivesDialog {
             }
             return Ok(out);
         }
-        if let UiInput::PointerMoved{x,y}=event { self.frame.pointer=[x,y]; }
         if self.page!=Page::Add { self.add_scroll_drag=None; }
         if let Some((start_y,start_scroll))=self.add_scroll_drag {
             match event {
@@ -325,6 +341,8 @@ impl MapObjectivesDialog {
             }
         }
         if event==UiInput::KeyEscape {
+            self.pressed=None;
+            self.add_scroll_drag=None;
             if self.page!=Page::Canvas {
                 self.page=if self.page==Page::ConfirmClear {Page::Menu}else{Page::Canvas};
                 return Ok(Vec::new());
@@ -337,6 +355,9 @@ impl MapObjectivesDialog {
         let hit=self.buttons().into_iter().find(|(hit,r,_,enabled)|*enabled && r.contains(self.frame.pointer[0],self.frame.pointer[1]) && (!matches!(hit,Hit::Type(_)) || self.add_pane().contains(self.frame.pointer[0],self.frame.pointer[1]))).map(|(hit,_,_,_)|hit);
         match event {
             UiInput::PointerDown if hit.is_some()=>{ self.pressed=hit;return Ok(Vec::new()); }
+            UiInput::PointerRightDown | UiInput::PointerMiddleDown if hit.is_some() => {
+                return Ok(Vec::new());
+            }
             UiInput::PointerUp if self.pressed.is_some()=>{
                 let pressed=self.pressed.take();
                 if hit==pressed { return self.activate(hit.unwrap(),context.registry, &context.logic.world.blocks, &|reference| context.logic.world.resolve_building_ref(&context.logic.units, reference, None).tile, &crate::io::json_io::JsonReadContext { building: &|position| context.logic.world.current_build_ref(position), marker_textures: textures, unit_internal: &|reference| context.logic.units.resolve_unit_type(reference).internal }); }
@@ -346,10 +367,14 @@ impl MapObjectivesDialog {
         }
         if self.page==Page::Canvas {
             self.canvas.layout(bundle,metrics);
-            if let Some(command)=self.canvas.input(event) {
+            // Mover still receives its release over the footer, but Arc's
+            // ClickListener checks Scene.hit before firing pencil or trash.
+            if let Some(command)=self.canvas.input(event).filter(|_| hit.is_none()) {
                 match command {
                     CanvasCommand::Edit(target)=>{
-                        self.fields.show(&target.borrow(),metrics);self.field_target=Some(target);
+                        self.fields.show(&target.borrow(),metrics);
+                        self.fields.sync_pointer(self.frame.pointer);
+                        self.field_target=Some(target);
                     }
                     CanvasCommand::Delete(index)=>self.canvas.delete(index),
                 }
@@ -361,12 +386,16 @@ impl MapObjectivesDialog {
         Ok(match hit {
             Hit::Back=>{self.shown=false;vec![MapObjectivesCommand::Closed]}
             Hit::Add=>{self.add_scroll=0.;self.page=Page::Add;Vec::new()}
-            Hit::Menu=>{self.page=Page::Menu;Vec::new()}
+            Hit::Menu=>{
+                // The source captures Paste's disabled state when building the menu.
+                self.page=Page::Menu;
+                vec![MapObjectivesCommand::ReadMenuClipboard]
+            }
             Hit::Copy=>{
                 let json=MapObjectives::from_refs(self.canvas.objectives.clone()).to_json(registry, blocks, position).map_err(io::Error::other)?;
                 self.page=Page::Canvas;vec![MapObjectivesCommand::Copy(json.to_string())]
             }
-            Hit::Paste=>vec![MapObjectivesCommand::PasteAll],
+            Hit::Paste=>{self.page=Page::Canvas;vec![MapObjectivesCommand::PasteAll]}
             Hit::Clear=>{self.page=Page::ConfirmClear;Vec::new()}
             Hit::Cancel=>{self.page=if self.page==Page::ConfirmClear {Page::Menu}else{Page::Canvas};Vec::new()}
             Hit::Confirm=>{self.canvas.rebuild(Vec::new());self.page=Page::Canvas;Vec::new()}

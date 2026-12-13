@@ -7,6 +7,7 @@ use std::{error::Error, io};
 impl Application {
     pub(super) fn show_map_objectives(&mut self)->io::Result<()> {
         self.ui.editor.objectives.show(&self.logic.state.rules.borrow().objectives);
+        self.ui.editor.objectives.sync_pointer(self.input.pointer);
         self.ui.editor.objectives.set_mobile(false);
         self.ui.editor.objectives.fields.logic_localization=self.ui.settings.settings.get_bool("logiclocalization");
         Ok(())
@@ -15,7 +16,12 @@ impl Application {
         match command {
             MapObjectivesCommand::Closed=>{
                 self.ui.editor.objectives.commit_hidden();
+                self.ui.editor.sync_view_pointer(self.input.pointer, &self.logic.world);
                 self.ui.editor.saved=false;
+            }
+            MapObjectivesCommand::ReadMenuClipboard => {
+                let text = self.clipboard_text()?;
+                self.ui.editor.objectives.set_clipboard_available(text.as_deref());
             }
             MapObjectivesCommand::Copy(text)=>{self.ui.show_info_fade("@copied");self.copy_text(&text)?;}
             MapObjectivesCommand::CopyOne(text)=>{self.copy_text(&text)?;}

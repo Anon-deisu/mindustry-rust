@@ -101,6 +101,7 @@ impl ControlsDialog {
         self.search_field.set_text("", metrics);
         self.search_field.set_focused(true);
         self.scroll = 0.0;
+        self.scrollbar_drag = None;
         self.capture = None;
         self.restore_search_focus = false;
         self.error = None;
@@ -109,6 +110,11 @@ impl ControlsDialog {
 
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
+    }
+
+    // Opening the dialog or returning from an overlay need not move the cursor.
+    pub fn sync_pointer(&mut self, pointer: [f32; 2]) {
+        self.frame.pointer = pointer;
     }
 
     /// While true, native input forwards actual key codes rather than text/navigation shortcuts.
@@ -356,6 +362,8 @@ impl ControlsDialog {
         if key == Key::Scroll && !capture.axis {
             return Vec::new();
         }
+        // Each axis step opens a new dialog. A held Back/Unbind belongs to the old one.
+        self.frame.pressed = None;
         let value = if capture.axis && !key.is_axis() {
             if let Some(min) = capture.min {
                 BindingValue::Axis(min, key)
@@ -428,6 +436,10 @@ impl ControlsDialog {
             self.search_field.scale = self.frame.scale;
             self.search_field.mobile = self.android;
             self.search_field.set_bounds(bounds, metrics);
+            if input == UiInput::PointerDown {
+                let [x, y] = self.frame.pointer;
+                self.search_field.input(&UiInput::PointerMoved { x, y }, metrics);
+            }
             let response = self.search_field.input(&input, metrics);
             for command in response.commands {
                 match command {
@@ -446,6 +458,11 @@ impl ControlsDialog {
                 self.search = self.search_field.text()
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                 self.scroll = 0.0;
+                // rebuildBinds clears the old buttons, even when a new row reuses an ID.
+                if matches!(self.frame.pressed, Some(2..)) {
+                    self.frame.pressed = None;
+                }
+                self.scrollbar_drag = None;
             }
         }
         actions.extend(
@@ -629,7 +646,7 @@ impl ControlsDialog {
                         FontKind::Default,
                     );
                     let value = bindings.get(*binding);
-                    list.color = if value == BindingValue::Key(Key::Unset) {
+                    list.color = if !binding.is_axis() && value == BindingValue::Key(Key::Unset) {
                         rgba(0x3f3f3fff)
                     } else {
                         rgba(0xffd37fff)

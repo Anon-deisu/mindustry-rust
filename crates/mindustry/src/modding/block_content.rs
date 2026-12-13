@@ -75,6 +75,7 @@ pub(crate) fn resolve_class(
         "TallBlock" => Ok(BlockClass::TallBlock),
         "Wall" => Ok(BlockClass::Wall),
         "ShieldWall" => Ok(BlockClass::ShieldWall),
+        "Thruster" => Ok(BlockClass::Thruster),
         "GenericCrafter" => Ok(BlockClass::GenericCrafter),
         "AttributeCrafter" => Ok(BlockClass::AttributeCrafter),
         "HeatCrafter" => Ok(BlockClass::HeatCrafter),
@@ -91,7 +92,10 @@ pub(crate) fn resolve_class(
         "ForceProjector" => Ok(BlockClass::ForceProjector),
         "BaseShield" => Ok(BlockClass::BaseShield),
         "RepairTower" => Ok(BlockClass::RepairTower),
+        "RepairTurret" => Ok(BlockClass::RepairTurret),
+        "TargetDummy" => Ok(BlockClass::TargetDummy),
         "UnitBlock" => Ok(BlockClass::UnitBlock),
+        "BuildTurret" => Ok(BlockClass::BuildTurret),
         "UnitFactory" => Ok(BlockClass::UnitFactory),
         "Reconstructor" => Ok(BlockClass::Reconstructor),
         "StorageBlock" => Ok(BlockClass::StorageBlock),
@@ -135,6 +139,7 @@ pub(crate) fn resolve_class(
         "BlockProducer" => Err("Cannot instantiate abstract class BlockProducer".into()),
         "PayloadConveyor" => Ok(BlockClass::PayloadConveyor),
         "PayloadRouter" => Ok(BlockClass::PayloadRouter),
+        "PayloadMassDriver" => Ok(BlockClass::PayloadMassDriver),
         "PayloadLoader" => Ok(BlockClass::PayloadLoader),
         "PayloadUnloader" => Ok(BlockClass::PayloadUnloader),
         "PayloadDeconstructor" => Ok(BlockClass::PayloadDeconstructor),
@@ -148,6 +153,7 @@ pub(crate) fn resolve_class(
         "LiquidSource" => Ok(BlockClass::LiquidSource),
         "ItemVoid" => Ok(BlockClass::ItemVoid),
         "LiquidVoid" => Ok(BlockClass::LiquidVoid),
+        "MassDriver" if allow_patching => Ok(BlockClass::MassDriver),
         "ItemBridge" => Ok(BlockClass::ItemBridge),
         "BufferedItemBridge" => Ok(BlockClass::BufferedItemBridge),
         "LiquidBridge" => Ok(BlockClass::LiquidBridge),
@@ -169,6 +175,7 @@ pub(crate) fn resolve_class(
         "ConsumeGenerator" => Ok(BlockClass::ConsumeGenerator),
         "VariableReactor" => Ok(BlockClass::VariableReactor),
         "ImpactReactor" => Ok(BlockClass::ImpactReactor),
+        "NuclearReactor" => Ok(BlockClass::NuclearReactor),
         "LongPowerNode" => Ok(BlockClass::LongPowerNode),
         "HeaterGenerator" => Ok(BlockClass::HeaterGenerator),
         "LaunchPad" => Ok(BlockClass::LaunchPad),
@@ -218,7 +225,7 @@ pub(crate) fn install(
     if matches!(class, BlockClass::Door | BlockClass::AutoDoor) {
         return super::door_content::construct(world, class, id, name);
     }
-    if matches!(class, BlockClass::Wall | BlockClass::ShieldWall) {
+    if matches!(class, BlockClass::Wall | BlockClass::ShieldWall | BlockClass::Thruster) {
         return super::wall_content::construct(world, class, id, name);
     }
     if matches!(class, BlockClass::MendProjector | BlockClass::RegenProjector) {
@@ -239,6 +246,12 @@ pub(crate) fn install(
     }
     if matches!(class, BlockClass::ForceProjector | BlockClass::BaseShield) {
         return super::barrier_content::construct(world, class, id, name);
+    }
+    if class == BlockClass::RepairTurret {
+        return super::repair_content::construct(world, id, name);
+    }
+    if class == BlockClass::TargetDummy {
+        return super::dummy_content::construct(world, id, name, registry);
     }
     if class == BlockClass::RepairTower {
         use crate::world::blocks::{defense::runtime::DefenseBlock, units::repair_tower::RepairTower};
@@ -267,6 +280,15 @@ pub(crate) fn install(
     if matches!(class, BlockClass::GenericCrafter | BlockClass::AttributeCrafter | BlockClass::HeatCrafter) {
         return super::crafter_content::construct(world, class, id, name);
     }
+    if class == BlockClass::BuildTurret {
+        use crate::world::blocks::defense::{build_turret::BuildTurret, runtime::DefenseBlock};
+        let mut block = crate::world::Block::new(id, name);
+        let turret = BuildTurret::new(&mut block);
+        block.subclass = Some("BuildTurret".into());
+        let reference = world.blocks.declare(block, class);
+        world.defense.register(&reference, DefenseBlock::BuildTurret(turret));
+        return reference;
+    }
     if class == BlockClass::UnitFactory {
         return super::unit_factory_content::construct(world, id, name);
     }
@@ -281,7 +303,7 @@ pub(crate) fn install(
     }
     if matches!(class, BlockClass::PayloadBlock | BlockClass::Constructor | BlockClass::SingleBlockProducer
         | BlockClass::UnitBlock
-        | BlockClass::PayloadConveyor | BlockClass::PayloadRouter
+        | BlockClass::PayloadConveyor | BlockClass::PayloadRouter | BlockClass::PayloadMassDriver
         | BlockClass::PayloadLoader | BlockClass::PayloadUnloader | BlockClass::PayloadDeconstructor
         | BlockClass::PayloadSource | BlockClass::PayloadVoid)
     {

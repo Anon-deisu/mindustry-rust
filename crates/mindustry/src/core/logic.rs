@@ -714,6 +714,16 @@ impl Logic {
         if let Some(player) = services.local_player_id {
             self.player_team = self.players.player(player).team;
         }
+        // Arc Application.defaultUpdate publishes this frame's delta before Logic.update.
+        let raw_delta = delta_seconds * 60.0;
+        let delta = if raw_delta.is_nan() || raw_delta.is_infinite() {
+            1.0
+        } else {
+            crate::arc::math::Mathf::clamp_range(raw_delta, 0.0001, 4.0)
+        };
+        self.time.update_global(delta_seconds, delta);
+        self.world.time = self.time.time;
+        services.script_events.publish_time(self.time);
         // Original Trigger.update listeners execute before the game-state gate.
         UnitFrameContext {
             event_owners: crate::core::simulation_events::EventOwners::default(),
@@ -724,14 +734,6 @@ impl Logic {
             unit_physics: &mut self.physics, services,
         }.fire_trigger(&mut self.world, &mut self.units, &mut self.combat, Trigger::Update)?;
         services.universe.update_global(services.planets, self.network_client);
-        let raw_delta = delta_seconds * 60.0;
-        let delta = if raw_delta.is_nan() || raw_delta.is_infinite() {
-            1.0
-        } else {
-            crate::arc::math::Mathf::clamp_range(raw_delta, 0.0001, 4.0)
-        };
-        self.time.update_global(delta_seconds, delta);
-        self.world.time = self.time.time;
         if self.state.is_playing() {
             let mut context = UnitPhysicsContext {
                 units: &mut self.units,
@@ -807,6 +809,7 @@ impl Logic {
             }
             self.time.update();
             self.world.time = self.time.time;
+            services.script_events.publish_time(self.time);
             self.combat
                 .set_environment_state(&self.state, delta, self.network_client);
             self.units.rules = self.state.rules.clone();
@@ -814,6 +817,7 @@ impl Logic {
                 delta, services,
                 capture_save.as_mut().map(|host| &mut **host as &mut dyn super::campaign_capture::CampaignControlHost),
             )?;
+            self.world.processors.globals.update(&self.state, &self.world, &self.players, services);
             self.dispatch_unit_statistics();
             self.sync_runtime_rules();
             if !self.network_client && !self.state.is_editor() {

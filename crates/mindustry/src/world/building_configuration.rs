@@ -11,7 +11,7 @@ use crate::{
     world::{
         blocks::{
             distribution::runtime::{LogisticsBlock, LogisticsState},
-            logic::runtime::LogicRuntime,
+            logic::runtime::{LogicRuntime, LogicState},
             payloads::{PayloadContent, runtime::{PayloadDefinition, PayloadState}},
             power::PowerNode,
             units::{CargoDefinition, CargoState},
@@ -573,7 +573,20 @@ fn configured_base_parts_detached(
         detached.as_deref_mut(),
         |target, world, _units, _detached| match target {
             BuildingRefTarget::Live(id) => {
-                LogicRuntime::configure(id, value, world, &frame.state.rules.borrow(), frame.state.playtesting_map.is_some())
+                let handled = LogicRuntime::configure(
+                    id, value, world, &frame.state.rules.borrow(), frame.state.playtesting_map.is_some(),
+                )?;
+                // LightBuild.configured refreshes the tile, not the building cache.
+                if !frame.services.headless
+                    && let Some(LogicState::Light(light)) = world.processors.states.get_mut(&id)
+                    && std::mem::take(&mut light.minimap_dirty)
+                {
+                    let tile = world.resolve_tile(world.buildings[&id].tile_ref());
+                    frame.services.minimap.as_deref_mut().unwrap().update_tile(
+                        world, tile, frame.state.is_game(),
+                    );
+                }
+                Ok(handled)
             }
             BuildingRefTarget::Payload(payload) => {
                 LogicRuntime::configure_payload(payload, value, world, &frame.state.rules.borrow(), frame.state.playtesting_map.is_some())

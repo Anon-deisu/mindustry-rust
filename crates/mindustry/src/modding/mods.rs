@@ -1022,7 +1022,7 @@ impl Mods {
         headless: bool,
     ) -> io::Result<ModLoadReport> {
         let mut report = self.prepare_content_with_bundle(world, units.as_deref_mut(), weather, waves, registry, bundle, combat, effects, sounds, headless)?;
-        let initialized = self.initialize_content(world, units)?;
+        let initialized = self.initialize_content(world, units, registry)?;
         report.failures.extend(initialized.failures);
         report.warnings.extend(initialized.warnings);
         Ok(report)
@@ -1071,11 +1071,6 @@ impl Mods {
         // Built-in unit and turret constructors already allocated their anonymous bullets.
         registry.bind_bullets((registry.count(ContentType::Bullet)..combat.bullet_types.len())
             .map(|id| id as crate::ContentId));
-        let mut assets = super::declared_assets::DeclaredReadAssets {
-            bullets: Some(super::patch_bullets::read::BulletReads::new(combat, super::patch_bullets::read::Phase::Mod)),
-            effect: &effect_reader, sounds, headless, allow_asset_loading: true,
-            loaded_sounds: &loaded_sounds,
-        };
         let (runs, warnings) = self.content_load_runs()?;
         let mut report = ModLoadReport {
             warnings,
@@ -1114,6 +1109,18 @@ impl Mods {
                 });
             match result {
                 Ok(content) => {
+                    if let super::data_patcher::PatchTarget::Block(reference) = &content.target {
+                        // A no-type override keeps the original driver's bullet.
+                        let object_id = reference.object_id();
+                        if world.blocks.class(reference) == crate::world::BlockClass::MassDriver
+                            && !world.logistics.mass_driver_bullets.contains_key(&object_id)
+                        {
+                            crate::world::blocks::distribution::mass_driver_runtime::register(
+                                world, combat, reference,
+                            );
+                            registry.bind_bullets([world.logistics.mass_driver_bullets[&object_id]]);
+                        }
+                    }
                     report.warnings.extend(content.warnings.iter().map(|warning| format!("{}: {warning}", run.file.display())));
                     pending.push((run, content));
                 },
@@ -1126,6 +1133,13 @@ impl Mods {
                 }
             }
         }
+        // Constructor bullets, including each new MassDriverBolt, precede all
+        // deferred reads. BulletReads takes its first ID from this final length.
+        let mut assets = super::declared_assets::DeclaredReadAssets {
+            bullets: Some(super::patch_bullets::read::BulletReads::new(combat, super::patch_bullets::read::Phase::Mod)),
+            effect: &effect_reader, sounds, headless, allow_asset_loading: true,
+            loaded_sounds: &loaded_sounds,
+        };
         let mut initialized = Vec::new();
         let mut changed_factories = HashSet::new();
         for (run, mut content) in pending {
@@ -1245,6 +1259,7 @@ impl Mods {
         &mut self,
         world: &mut crate::core::World,
         mut units: Option<&mut crate::entities::UnitWorld>,
+        registry: &mut crate::content::ContentRegistry,
     ) -> io::Result<ModLoadReport> {
         let mut pending: Vec<_> = std::mem::take(&mut self.pending_initialization)
             .into_iter()
@@ -1279,8 +1294,9 @@ impl Mods {
                 | super::data_patcher::PatchTarget::Status(_)
                 | super::data_patcher::PatchTarget::Other(_) => None,
             }).collect();
+        let unit_count = registry.count(ContentType::Unit);
         for (run, target) in pending {
-            if let Err(message) = super::content_parser::initialize_init(world, units.as_deref_mut(), &target) {
+            if let Err(message) = super::content_parser::initialize_init(world, units.as_deref_mut(), &target, registry) {
                 if let Some(run) = run {
                     self.content_error(&run, Some(target.key()), message.clone());
                     report.failures.push(ModLoadFailure { file: run.file, message });
@@ -1288,6 +1304,10 @@ impl Mods {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, message));
                 }
             }
+        }
+        if registry.count(ContentType::Unit) != unit_count {
+            // Keep the loader view current without exposing internal builders as logic globals.
+            world.processors.registry = registry.clone();
         }
         // Built-in content currently constructs its consumer views earlier.
         // Reapply those existing consumers at the final-content init boundary:

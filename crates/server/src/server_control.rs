@@ -4,6 +4,7 @@ use crate::{
     config,
     maps::ShuffleMode,
     runtime::ServerRuntime,
+    save_hooks::autosave_ticks,
     socket_input::SocketInput,
 };
 use mindustry::{
@@ -62,6 +63,12 @@ struct NextGame {
     ready: Rc<Cell<bool>>,
 }
 
+#[derive(Clone)]
+struct ManualSave {
+    file: PathBuf,
+    options: SaveOptions,
+}
+
 pub struct ServerControl {
     pub runtime: ServerRuntime,
     pub handler: mindustry::arc::util::command_handler::CommandHandler<&'static str>,
@@ -70,6 +77,8 @@ pub struct ServerControl {
     pub in_game_over_wait: bool,
     suggested: Option<String>,
     next_game: Option<NextGame>,
+    pending_saves: Vec<ManualSave>,
+    ready_save: Rc<Cell<Option<ManualSave>>>,
     update_auto_paused: Rc<Cell<bool>>,
     next_settings_save: Instant,
     socket: Option<SocketInput>,
@@ -93,6 +102,8 @@ impl ServerControl {
             in_game_over_wait: false,
             suggested: None,
             next_game: None,
+            pending_saves: Vec::new(),
+            ready_save: Rc::new(Cell::new(None)),
             update_auto_paused: Rc::new(Cell::new(false)),
             next_settings_save: Instant::now() + Duration::from_secs(60),
             socket: None,
@@ -735,9 +746,9 @@ impl ServerControl {
                         .join(format!("saves/{}.msav", args[0]))
                 } else {
                     // Preserve the source's min(Fi::lastModified), including its oldest-save selection.
-                    let mut files = self.autosaves()?;
-                    files.sort_by_key(|(_, modified)| *modified);
-                    files.first().ok_or_else(|| io::Error::other("No auto-saves found! Type `config autosave true` to enable auto-saves."))?.0.clone()
+                    self.autosaves()?.into_iter()
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .ok_or_else(|| io::Error::other("No auto-saves found! Type `config autosave true` to enable auto-saves."))?.0
                 };
                 self.runtime.load_save(&file)?;
                 self.runtime.logic.state.rules.borrow_mut().sector = None;
@@ -757,8 +768,7 @@ impl ServerControl {
                     }),
                     ..SaveOptions::default()
                 };
-                self.runtime.save_game(&file, &options)?;
-                output.push(format!("Saved to {}.", file.display()));
+                self.pending_saves.push(ManualSave { file, options });
             }
             "saves" => {
                 for entry in fs::read_dir(self.runtime.data_directory.join("saves"))? {
@@ -1186,7 +1196,7 @@ impl ServerControl {
         }
         Ok(())
     }
-    fn autosaves(&self) -> io::Result<Vec<(PathBuf, std::time::SystemTime)>> {
+    fn autosaves(&self) -> io::Result<Vec<(PathBuf, f32)>> {
         let mut result = Vec::new();
         for file in crate::runtime::files_recursive(&self.runtime.data_directory.join("saves"))? {
             if file
@@ -1195,8 +1205,9 @@ impl ServerControl {
                 .to_string_lossy()
                 .starts_with("auto_")
             {
-                let modified = file.metadata()?.modified()?;
-                result.push((file, modified));
+                // Seq.sort and Seq.min both use Floatf on Fi.lastModified() milliseconds.
+                let modified = chrono::DateTime::<chrono::Utc>::from(file.metadata()?.modified()?);
+                result.push((file, modified.timestamp_millis() as f32));
             }
         }
         Ok(result)
@@ -1296,6 +1307,10 @@ impl ServerControl {
             self.runtime.with_runtime_services(|logic, services| {
                 logic.run_app_task(task, services, None)
             })?;
+            if let Some(save) = self.ready_save.take() {
+                self.runtime.save_game(&save.file, &save.options)?;
+                self.log(&format!("Saved to {}.", save.file.display()))?;
+            }
             if self.runtime.net_server.client_commands.vote_timer_ready() {
                 self.runtime.net_server.update_client_commands(
                     &mut self.runtime.network,
@@ -1321,6 +1336,14 @@ impl ServerControl {
                 self.handle_command(&command)?;
             }
         }
+        // Console and startup commands arrive before the drain, socket commands after it.
+        // In Arc all three post their save from inside the current application batch.
+        for save in self.pending_saves.drain(..) {
+            let ready = Rc::clone(&self.ready_save);
+            queue.post(ApplicationTask::Runnable(Rc::new(move || {
+                ready.set(Some(save.clone()));
+            })));
+        }
         // Discovery reads the live map and Groups.player when the request arrives.
         if self.runtime.network.server() {
             self.runtime
@@ -1335,19 +1358,11 @@ impl ServerControl {
         if self.runtime.logic.state.is_playing()
             && self.runtime.settings.get_bool("autosave")
             && self.runtime.autosave_count.get_first(
-                self.runtime.settings.get_int("autosaveSpacing") as f32 * 60.0,
+                autosave_ticks(&self.runtime.settings),
                 self.runtime.logic.time.time,
             )
         {
             let max = self.runtime.settings.get_int("autosaveAmount");
-            if max < 1 {
-                return Err(io::Error::other("autosaveAmount must be positive"));
-            }
-            let mut files = self.autosaves()?;
-            files.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
-            for (path, _) in files.into_iter().skip(max as usize - 1) {
-                fs::remove_file(path)?;
-            }
             let name = self
                 .runtime
                 .logic
@@ -1359,6 +1374,13 @@ impl ServerControl {
                 .to_string_lossy()
                 .replace(' ', "_");
             let stamp = chrono::Local::now().format("%m-%d-%Y_%H-%M-%S");
+            let mut files = self.autosaves()?;
+            files.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let keep = usize::try_from(max.wrapping_sub(1)).map_err(io::Error::other)?;
+            for (path, _) in files.into_iter().skip(keep) {
+                // ServerControl ignores Fi.delete()'s boolean result.
+                let _ = fs::remove_file(path);
+            }
             let saved = self.runtime.save_game(
                 &self
                     .runtime

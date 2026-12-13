@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/mod/ContentParser.java
 // Source: core/src/mindustry/world/blocks/payloads/{PayloadConveyor,PayloadRouter}.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadMassDriver.java
 // Source: core/src/mindustry/world/blocks/payloads/{PayloadBlock,PayloadSource,PayloadVoid}.java
 // Source: core/src/mindustry/world/blocks/payloads/{PayloadLoader,PayloadUnloader,PayloadDeconstructor}.java
 // Source: core/src/mindustry/world/blocks/payloads/{BlockProducer,Constructor}.java
@@ -19,6 +20,7 @@ use crate::{
             BlockProducer, Constructor,
             PayloadBlock, PayloadConveyor, PayloadDefinition, PayloadExtraDefinition,
             PayloadLoader, PayloadUnloader, payload_deconstructor::PayloadDeconstructor,
+            payload_mass_driver::PayloadMassDriver,
             PayloadRouter, PayloadVoid, payload_source::PayloadSource,
         },
     },
@@ -50,6 +52,12 @@ pub(super) fn construct(
         ),
         BlockClass::PayloadRouter => (
             "PayloadRouter", PayloadDefinition::Router(PayloadRouter::new(&mut block)),
+        ),
+        BlockClass::PayloadMassDriver => (
+            "PayloadMassDriver",
+            PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(
+                PayloadMassDriver::new(&mut block),
+            )),
         ),
         BlockClass::PayloadLoader => (
             "PayloadLoader", PayloadDefinition::Loader(PayloadLoader::new(&mut block)),
@@ -91,6 +99,7 @@ pub(super) fn definition(world: &World, reference: &ContentRef) -> Option<Defini
                 | PayloadDefinition::SingleBlockProducer(_)
                 | PayloadDefinition::Conveyor(_)
                 | PayloadDefinition::Router(_)
+                | PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(_))
                 | PayloadDefinition::Loader(_)
                 | PayloadDefinition::Unloader(_)
                 | PayloadDefinition::Extra(PayloadExtraDefinition::Deconstructor(_))
@@ -120,6 +129,26 @@ pub(super) fn field<'a>(definition: &'a mut PayloadDefinition, name: &str) -> Op
         PayloadDefinition::Router(router) => match name {
             "invert" => Some(Field::Bool(&mut router.invert)),
             _ => conveyor_field(&mut router.conveyor, name),
+        },
+        PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(driver)) => match name {
+            "range" => Some(Field::F32(&mut driver.range)),
+            "rotateSpeed" => Some(Field::F32(&mut driver.rotate_speed)),
+            "length" => Some(Field::F32(&mut driver.length)),
+            "knockback" => Some(Field::F32(&mut driver.knockback)),
+            "reload" => Some(Field::F32(&mut driver.reload)),
+            "chargeTime" => Some(Field::F32(&mut driver.charge_time)),
+            "maxPayloadSize" => Some(Field::F32(&mut driver.max_payload_size)),
+            "grabWidth" => Some(Field::F32(&mut driver.grab_width)),
+            "grabHeight" => Some(Field::F32(&mut driver.grab_height)),
+            "shootEffect" => Some(Field::EffectName(&mut driver.shoot_effect)),
+            "smokeEffect" => Some(Field::EffectName(&mut driver.smoke_effect)),
+            "receiveEffect" => Some(Field::EffectName(&mut driver.receive_effect)),
+            "shootSound" => Some(Field::SoundName(&mut driver.shoot_sound)),
+            "receiveSound" => Some(Field::SoundName(&mut driver.receive_sound)),
+            "shootSoundVolume" => Some(Field::F32(&mut driver.shoot_sound_volume)),
+            "shake" => Some(Field::F32(&mut driver.shake)),
+            "transferEffect" => Some(Field::EffectName(&mut driver.transfer_effect)),
+            _ => payload_field(&mut driver.payload, name),
         },
         PayloadDefinition::Loader(loader) => loader_field(loader, name),
         PayloadDefinition::Unloader(unloader) => match name {
@@ -206,11 +235,11 @@ pub(super) fn initialize(world: &mut World, reference: &ContentRef) -> bool {
         loader.init(block);
     }
     block.initialize_content(&world.items, &world.liquids, content_config);
-    // PayloadConveyor.init expands the clip only after super.init(), using
-    // the final declared size. PayloadRouter inherits the same override.
+    // Conveyors and drivers expand the clip after super.init() using the final size and range.
     match &mut *definition {
         PayloadDefinition::Conveyor(conveyor) => conveyor.init(block),
         PayloadDefinition::Router(router) => router.conveyor.init(block),
+        PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(driver)) => driver.init(block),
         _ => {}
     }
     true

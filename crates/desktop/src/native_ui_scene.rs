@@ -263,6 +263,7 @@ impl Application {
             return Ok(Some(self.input_restart_dialog(event)));
         }
         if self.ui.controls.shown {
+            self.ui.controls.sync_pointer(self.input.pointer);
             return Ok(Some((
                 self.ui.input_controls(
                     event, &self.bindings, self.native.as_ref().unwrap().renderer.font_metrics(),
@@ -540,8 +541,9 @@ impl Application {
                 return Ok(Some((Vec::new(), Vec::new())));
             }
             if self.ui.editor.objectives.shown {
-                let clipboard = self.clipboard_text().map_err(|error| io::Error::other(error.to_string()))?;
-                self.ui.editor.objectives.set_clipboard_available(clipboard.as_deref());
+                if !matches!(&event, UiInput::PointerMoved { .. }) {
+                    self.ui.editor.objectives.sync_pointer(self.input.pointer);
+                }
                 let visibility = super::visibility(&self.logic);
                 let context = mindustry::ui::dialogs::database_context::DatabaseContext {
                     logic: &self.logic, planets: &self.planets, presets: &self.sector_presets,
@@ -1507,7 +1509,16 @@ impl Application {
             },
         );
         if let Some(text) = announcement {
-            self.ui.show_info_fade(text);
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            self.ui.announcements.announce(
+                text,
+                2.0,
+                mindustry::ui::announcements::AnnouncementText {
+                    bundle: &self.ui.bundle,
+                    layout: renderer.font_metrics(),
+                    icons: renderer.content_icons(),
+                },
+            );
         }
         let size = self.native.as_ref().unwrap().surface.inner_size();
         let scene = self.planet_renderer.begin_scene(
@@ -1714,23 +1725,28 @@ impl Application {
                 &self.logic, self.local_player_id, cursor, scene_has_mouse, self.input_controller.handler().block.as_ref(),
             );
         }
-        let objectives = mindustry::game::objective_text::hud_objective_texts(
-            &mut self.logic,
-            &self.content,
-            &self.ui.bundle,
-            self.native.as_ref().unwrap().renderer.content_icons(),
-            mindustry::type_::MapLocales::current_locale(
-                self.ui.settings.settings.get_string_or("locale", "default"),
-                self.ui.system_locale.split('_').next().unwrap(),
-            ),
-            |key| match key.content_type {
-                ContentType::Planet => &self.planets.all[key.id as usize].localized_name,
-                ContentType::Sector => &self.sector_presets.all[key.id as usize].localized_name,
-                _ => unreachable!(
-                    "Map objective content must name canonical UnlockableContent: {key:?}"
+        // Arc only acts the visible waves table. Timer text can change its own template.
+        let objectives = if self.ui.hud.shown() && !self.logic.state.is_editor() {
+            mindustry::game::objective_text::hud_objective_texts(
+                &mut self.logic,
+                &self.content,
+                &self.ui.bundle,
+                self.native.as_ref().unwrap().renderer.content_icons(),
+                mindustry::type_::MapLocales::current_locale(
+                    self.ui.settings.settings.get_string_or("locale", "default"),
+                    self.ui.system_locale.split('_').next().unwrap(),
                 ),
-            },
-        );
+                |key| match key.content_type {
+                    ContentType::Planet => &self.planets.all[key.id as usize].localized_name,
+                    ContentType::Sector => &self.sector_presets.all[key.id as usize].localized_name,
+                    _ => unreachable!(
+                        "Map objective content must name canonical UnlockableContent: {key:?}"
+                    ),
+                },
+            )
+        } else {
+            Vec::new()
+        };
         if let Some(desktop) = self.input_controller.as_desktop_mut() {
             desktop.draw_build_hint(
                 &self.logic, self.local_player_id, &self.bindings, &self.ui.settings.settings,

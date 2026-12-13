@@ -552,22 +552,30 @@ pub(crate) fn initialize_init(
     world: &mut World,
     units: Option<&mut UnitWorld>,
     target: &PatchTarget,
+    registry: &mut ContentRegistry,
 ) -> Result<(), String> {
     let key = match target {
         PatchTarget::Block(reference) => {
-            if world.defense.blocks.get(&reference.object_id()).is_some_and(|definition| {
-                matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(_))
-            }) {
-                let definition = world.defense.blocks[&reference.object_id()].clone();
-                let mut definition = definition.borrow_mut();
-                let crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config) = &mut *definition else { unreachable!() };
+            use crate::world::blocks::defense::runtime::DefenseBlock;
+            if let Some(DefenseBlock::BuildTurret(config)) = world.defense.blocks
+                .get(&reference.object_id()).map(|definition| definition.borrow_mut()).as_deref_mut()
+            {
+                let units = units.ok_or("BuildTurret requires the canonical UnitWorld")?;
                 let block = world.blocks.resolve_mut(reference);
                 config.base.init(block);
                 block.initialize_content(&world.items, &world.liquids, false);
-                if config.elevation < 0.0 { config.elevation = block.size as f32 / 2.0; }
-                let units = units.unwrap();
-                let unit = units.resolve_unit_type_mut(config.unit_type.as_ref().unwrap());
-                config.after_patch(unit);
+                if let Some(unit) = &config.unit_type {
+                    // Blocks::load_turrets already bound the built-in tower's unit.
+                    if config.elevation < 0.0 { config.elevation = block.size as f32 / 2.0; }
+                    config.after_patch(units.resolve_unit_type_mut(unit));
+                } else {
+                    // BuildTurret.init runs after declarations and before the UnitType init pass.
+                    let id = registry.register(ContentType::Unit, &format!("turret-unit-{}", block.name))
+                        .map_err(|error| error.to_string())?;
+                    let unit = config.init_after_block(block, id);
+                    registry.bind_unit(units.unit_types.declare(unit));
+                    units.content_unit_count = registry.count(ContentType::Unit);
+                }
                 return Ok(());
             }
             return super::block_content_init::initialize(world, reference);

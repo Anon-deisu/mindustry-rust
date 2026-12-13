@@ -286,15 +286,7 @@ pub fn read_sync_entity(
             None => (logic.players.create_pending(id), true, !used),
             _ => unreachable!("Existing non-Player entities keep their actual class"),
         };
-        let result = player_serialization::read_player_sync(
-            logic.players.resolve_handle_mut(&reference),
-            &mut logic.world,
-            &mut logic.units,
-            input,
-            &logic.state.rules.borrow(),
-            now,
-            services.player_units,
-        );
+        let result = player_serialization::read_player_sync(&reference, logic, input, now, services);
         if let Err(error) = result {
             if created {
                 logic.players.retain_pending(&reference);

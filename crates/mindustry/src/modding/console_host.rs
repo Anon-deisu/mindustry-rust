@@ -13,6 +13,18 @@ use crate::{
     world::{BuildingRef, TileRef, modules::ItemModule},
 };
 
+// global.js imports arc.util and mindustry.core before a live runtime is bound.
+pub(super) const TIME_STATE_IMPORTS: &str = r#"
+(() => {
+    const core = Packages.mindustry.core ??= Object.create(null);
+    for (const [name, pkg] of [["Time", Packages.arc.util], ["GameState", core]]) {
+        const property = {enumerable: true, get: () => globalThis.__hostRoot(name)};
+        Object.defineProperty(pkg, name, property);
+        Object.defineProperty(globalThis, name, property);
+    }
+})();
+"#;
+
 #[derive(Clone, Debug)]
 pub enum HostObject {
     Vars,
@@ -26,6 +38,9 @@ pub enum HostObject {
     Input,
     World,
     Units,
+    TimeClass,
+    GameStateClass,
+    StateClass,
     State,
     Settings,
     Bundle,
@@ -233,7 +248,9 @@ impl HostObject {
             Self::Input => "arc.Input",
             Self::World => "mindustry.core.World",
             Self::Units => "mindustry.entities.Units",
-            Self::State => "mindustry.core.GameState",
+            Self::TimeClass => "arc.util.Time",
+            Self::GameStateClass | Self::State => "mindustry.core.GameState",
+            Self::StateClass => "mindustry.core.GameState.State",
             Self::Settings => "arc.Settings",
             Self::Bundle => "arc.util.I18NBundle",
             Self::Net => "mindustry.net.Net",
@@ -308,7 +325,15 @@ impl HostObject {
                 "player", "world", "state", "content", "net", "tilesize", "headless", "logicVars",
             ],
             Self::Core => &["input", "settings", "bundle"],
-            Self::State => &["wave", "wavetime", "tick", "gameOver", "enemies", "rules", "teams"],
+            Self::TimeClass => &[
+                "time", "delta", "globalTime", "toSeconds", "toMinutes", "toHours", "nanosPerMilli",
+            ],
+            Self::GameStateClass => &["State"],
+            Self::StateClass => &["paused", "playing", "menu"],
+            Self::State => &[
+                "wave", "wavetime", "tick", "updateId", "gameOver", "afterGameOver", "won",
+                "serverTps", "enemies", "rules", "teams",
+            ],
             Self::Groups => &["unit", "player"],
             Self::TeamClass => &[
                 "derelict",
@@ -487,7 +512,11 @@ impl HostObject {
                 "toTile",
             ],
             Self::Units => &["__closestCandidates", "__targetable", "__inFogTo"],
-            Self::State => &["isMenu", "isPlaying", "isPaused", "isCampaign", "getSector"],
+            Self::TimeClass => &["getInternalTime", "millis"],
+            Self::State => &[
+                "isMenu", "isPlaying", "isPaused", "isGame", "isEditor", "isCampaign",
+                "hasSector", "hasSpawns", "getSector", "getState", "is",
+            ],
             Self::Settings => &[
                 "getBool",
                 "getInt",
@@ -608,6 +637,7 @@ pub(super) struct RuntimeParts<'a> {
     pub units: &'a mut crate::entities::UnitWorld,
     pub players: &'a mut crate::entities::PlayerWorld,
     pub state: &'a mut crate::game::GameState,
+    pub time: crate::arc::util::Time,
     pub fog: &'a mut crate::game::FogControl,
     pub weather: &'a mut crate::entities::WeatherWorld,
     pub detached_units: Vec<&'a mut crate::entities::Unit>,
@@ -699,6 +729,7 @@ impl ConsoleRuntime<'_, '_> {
                 units: &mut self.logic.units,
                 players: &mut self.logic.players,
                 state: &mut self.logic.state,
+                time: self.logic.time,
                 fog: &mut self.logic.fog,
                 weather: &mut self.logic.weather,
                 detached_units: Vec::new(),
@@ -943,6 +974,8 @@ impl HostRuntime for CanonicalRuntime<'_> {
             "FileType" => HostObject::FileTypeClass,
             "ItemStack" => HostObject::ItemStackClass,
             "Vars" => HostObject::Vars,
+            "Time" => HostObject::TimeClass,
+            "GameState" => HostObject::GameStateClass,
             "Menus" => HostObject::Menus,
             "Call" => HostObject::Call,
             "Sounds" => HostObject::SoundsClass,
@@ -1171,13 +1204,37 @@ impl HostRuntime for CanonicalRuntime<'_> {
                     _ => return Err(missing(receiver, name)),
                 }
             }
+            TimeClass => {
+                use crate::arc::util::time;
+                match name {
+                    "time" => n(self.logic.time.time),
+                    "delta" => n(self.logic.time.delta),
+                    "globalTime" => n(self.logic.time.global_time),
+                    "toSeconds" => n(time::TO_SECONDS),
+                    "toMinutes" => n(time::TO_MINUTES),
+                    "toHours" => n(time::TO_HOURS),
+                    "nanosPerMilli" => n(time::NANOS_PER_MILLI as f64),
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            GameStateClass if name == "State" => object(StateClass),
+            StateClass => object(GameStateValue(match name {
+                "paused" => crate::game::State::Paused,
+                "playing" => crate::game::State::Playing,
+                "menu" => crate::game::State::Menu,
+                _ => return Err(missing(receiver, name)),
+            })),
             State => {
                 let v = &self.logic.state;
                 match name {
                     "wave" => n(v.wave),
                     "wavetime" => n(v.wavetime),
                     "tick" => n(v.tick),
+                    "updateId" => n(v.update_id as f64),
                     "gameOver" => b(v.game_over),
+                    "afterGameOver" => b(v.after_game_over),
+                    "won" => b(v.won),
+                    "serverTps" => n(v.server_tps),
                     "enemies" => n(v.enemies),
                     "teams" => object(Teams),
                     "rules" => object(EventField(
@@ -1575,11 +1632,31 @@ impl HostRuntime for CanonicalRuntime<'_> {
             Items(module) => self.items_call(module, name, args),
             Units => self.units_call(name, args),
             UnitGroup | PlayerGroup => self.group_call(receiver, name, args),
+            TimeClass => {
+                if !args.is_empty() {
+                    return Err(error(format!("Time.{name} expects no arguments")));
+                }
+                Ok(match name {
+                    "getInternalTime" => n(self.logic.time.internal_time()),
+                    "millis" => n(crate::arc::util::Time::millis() as f64),
+                    _ => return Err(missing(receiver, name)),
+                })
+            }
             State => Ok(match name {
                 "isMenu" => b(self.logic.state.is_menu()),
                 "isPlaying" => b(self.logic.state.is_playing()),
                 "isPaused" => b(self.logic.state.is_paused()),
+                "isGame" => b(self.logic.state.is_game()),
+                "isEditor" => b(self.logic.state.is_editor()),
                 "isCampaign" => b(self.logic.state.is_campaign()),
+                "hasSector" => b(self.logic.state.has_sector()),
+                "hasSpawns" => b(self.logic.state.has_spawns()),
+                "getState" => object(GameStateValue(self.logic.state.get_state())),
+                "is" => match args {
+                    [HostValue::Object(GameStateValue(value))] => b(self.logic.state.is(*value)),
+                    [HostValue::Null] => b(false),
+                    _ => return Err(error("GameState.is expects a GameState.State")),
+                },
                 "getSector" => {
                     if !args.is_empty() {
                         return Err(error("GameState.getSector expects no arguments"));
@@ -1789,7 +1866,8 @@ impl CanonicalRuntime<'_> {
             }
             ContentType(kind) => kind.name().into(),
             Trigger(trigger) => trigger.name().into(),
-            Vars | Menus | Call | Core | Units | Groups | TeamClass | ContentTypeClass | ContentConstants(_)
+            Vars | Menus | Call | Core | Units | TimeClass | GameStateClass | StateClass
+            | Groups | TeamClass | ContentTypeClass | ContentConstants(_)
             | TechTree | Events | TriggerClass | EventTypeClass | EventClass(_)
             | ItemStackClass => format!("class {}", receiver.class_name()),
             // Java Object.toString: class name and this object's runtime-specific

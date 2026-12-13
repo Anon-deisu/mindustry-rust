@@ -30,6 +30,7 @@ pub trait SaveBackend {
 pub trait SavePreviewBackend {
     type Texture;
     fn loaded(&self, asset_path: &Path) -> bool;
+    /// Cancel any outstanding request and release the texture if it is loaded.
     fn unload(&mut self, asset_path: &Path);
     fn save_preview(&mut self, png_path: &Path) -> io::Result<()>;
     fn load_preview(&mut self, asset_path: &Path);
@@ -130,12 +131,14 @@ impl SaveSlot {
             return None;
         }
         let asset = self.load_preview_file(directory);
-        if !self.requested_preview && !backend.loaded(&asset) {
+        if backend.loaded(&asset) {
+            return backend.texture(&asset);
+        }
+        if !self.requested_preview {
             backend.load_preview(&asset);
             self.requested_preview = true;
         }
-        // Desktop publishes the region during load_preview. A queued load still returns None.
-        backend.texture(&asset)
+        None
     }
     pub fn play_time(&self, current: Option<i32>, total_playtime: i64) -> String {
         let millis = if current == Some(self.id) {
@@ -682,9 +685,7 @@ impl Saves {
         if self.current == Some(id) {
             self.current = None;
         }
-        if previews.loaded(&asset) {
-            previews.unload(&asset);
-        }
+        previews.unload(&asset);
         Ok(())
     }
     pub fn delete_all(&mut self, previews: &mut impl SavePreviewBackend) -> io::Result<()> {
@@ -704,9 +705,7 @@ impl Saves {
         for id in std::mem::take(&mut self.preview_queue) {
             let slot = self.slot(id);
             let asset = slot.load_preview_file(&self.preview_directory);
-            if previews.loaded(&asset) {
-                previews.unload(&asset);
-            }
+            previews.unload(&asset);
             match previews.save_preview(&slot.preview_file(&self.preview_directory)) {
                 Ok(()) => self.slot_mut(id).requested_preview = false,
                 Err(error) => {

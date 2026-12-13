@@ -1087,14 +1087,19 @@ impl super::Application {
                 NativeUiFileRequest::EditorImport => self.schedule_editor_load(EditorLoadTask::File(files[0].clone())),
                 NativeUiFileRequest::EditorImageImport => self.schedule_editor_load(EditorLoadTask::Image(files[0].clone())),
                 NativeUiFileRequest::EditorExport => {
-                    let mut map = self
+                    use mindustry::{game::saves::SaveBackend, io::SaveOptions};
+                    let map = self
                         .ui
                         .editor
                         .editor
                         .create_map(&self.logic.world, files[0].clone());
-                    self.with_save_runtime(|runtime| {
-                        mindustry::maps::maps::write_map(runtime, &mut map, true)
-                    })?;
+                    // MapIO.writeMap exports the live fog state. Only Maps.saveMap resets it.
+                    let options = SaveOptions {
+                        embed_assets: true,
+                        extra_tags: Some(map.tags.into_iter().collect()),
+                    };
+                    std::fs::create_dir_all(map.file.parent().unwrap())?;
+                    self.with_save_runtime(|runtime| runtime.write(&map.file, &options))?;
                 }
                 NativeUiFileRequest::EditorImageExport => {
                     use image::ImageEncoder;

@@ -1046,6 +1046,20 @@ impl NativeAudio {
             }
         }
     }
+    pub(crate) fn logic_music_name(&self, owner: usize, id: MusicId) -> Option<Vec<u16>> {
+        let catalog = self.music.borrow();
+        let file = catalog.tracks[&id].file.as_ref()?;
+        if let Some(name) = self.patch_audio_name(owner, file) {
+            return Some(name.encode_utf16().collect());
+        }
+        // Arc Fi.nameWithoutExtension strips the final dot and suffix.
+        let mut name = mindustry::core::file_tree::os_str_utf16(file.file_name().unwrap());
+        if let Some(dot) = name.iter().rposition(|&unit| unit == b'.' as u16) {
+            name.truncate(dot);
+        }
+        Some(name)
+    }
+
     pub fn patch_audio_name(&self, owner: usize, file: &Path) -> Option<&str> {
         self.patch_audio
             .get(&owner)?

@@ -2,7 +2,7 @@
 use crate::{
     arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle},
     graphics::draw::{DrawList, FontKind, align},
-    input::{Binding, InputState, KeyBindings},
+    input::{Binding, BindingValue, InputState, Key, KeyBindings},
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
@@ -63,6 +63,7 @@ pub struct ChatFragment {
     history_pos: usize,
     last_frame_had_focus: bool,
     scroll_pos: usize,
+    wheel_remainder: f32,
     fade_time: f32,
     send_at: Option<Instant>,
     field_pressed: bool,
@@ -91,6 +92,7 @@ impl Default for ChatFragment {
             history_pos: 0,
             last_frame_had_focus: false,
             scroll_pos: 0,
+            wheel_remainder: 0.0,
             fade_time: 0.0,
             send_at: None,
             field_pressed: false,
@@ -212,6 +214,7 @@ impl ChatFragment {
         self.shown = false;
         self.field.set_focused(false);
         self.field_pressed = false;
+        self.wheel_remainder = 0.0;
         self.send_at = None;
     }
     pub fn hide(&mut self) {
@@ -340,6 +343,20 @@ impl ChatFragment {
     pub fn send_failed(&mut self, error: String) {
         self.error = Some(error);
     }
+    fn scroll_delta(&mut self, input: &InputState, bindings: &KeyBindings) -> f32 {
+        let delta = input.axis(bindings, Binding::ChatScroll);
+        if self.mobile || bindings.get(Binding::ChatScroll) != BindingValue::Key(Key::Scroll) {
+            return delta;
+        }
+        // SdlInput receives integer wheel lines. Quantize the winit delta before
+        // adding it to the position so partial downward steps don't round up.
+        if delta * self.wheel_remainder < 0.0 {
+            self.wheel_remainder = 0.0;
+        }
+        let lines = self.wheel_remainder + delta;
+        self.wheel_remainder = lines.fract();
+        lines.trunc()
+    }
     /// ChatFragment.update polls each binding once, separately from TextField events.
     pub fn update_bindings(
         &mut self,
@@ -376,7 +393,7 @@ impl ChatFragment {
                 self.apply_field_text(metrics);
                 self.next_mode();
             }
-            self.scroll_pos = (self.scroll_pos as f32 + input.axis(bindings, Binding::ChatScroll))
+            self.scroll_pos = (self.scroll_pos as f32 + self.scroll_delta(input, bindings))
                 .clamp(0.0, self.messages.len().saturating_sub(MESSAGES_SHOWN) as f32) as usize;
             if self.replace_field_text {
                 self.prepare(metrics);

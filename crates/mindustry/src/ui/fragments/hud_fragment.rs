@@ -2,7 +2,7 @@
 //! Wave status, skip-wave controls, pause banner, status text, and the original player side bars.
 //! Placement, minimap, mobile toolbar, and campaign notification actors are separate pending parts.
 use crate::{
-    arc::graphics::Color,
+    arc::{graphics::Color, util::Time},
     core::Logic,
     game::Team,
     graphics::{
@@ -144,7 +144,8 @@ pub struct HudFragment {
     scale: f32,
     delta: f32,
     pointer: [f32; 2],
-    pressed: bool,
+    skip_focus: bool,
+    skip_visual_until: i64,
     pressed_team: Option<crate::TeamId>,
     health: SideBar,
     shields: SideBar,
@@ -167,7 +168,8 @@ impl Default for HudFragment {
             scale: 1.0,
             delta: 1.0,
             pointer: [0.0, 0.0],
-            pressed: false,
+            skip_focus: false,
+            skip_visual_until: 0,
             pressed_team: None,
             health: SideBar::new(true, true, Pal::HEALTH),
             shields: SideBar::new(true, false, Pal::ACCENT),
@@ -355,6 +357,12 @@ impl HudFragment {
             && (self.core_info.attack_hit(point) || self.editor_team_at(point, logic).is_some()
                 || (!logic.state.is_editor() && self.skip_bounds().contains(point[0], point[1])))
     }
+    pub fn releases_over_skip(&self) -> bool {
+        self.skip_focus && self.skip_bounds().contains(self.pointer[0], self.pointer[1])
+    }
+    pub fn cancel_skip_touch_focus(&mut self) {
+        self.skip_focus = false;
+    }
     pub fn sync_pointer(&mut self, point: [f32; 2]) {
         self.pointer = point;
     }
@@ -365,25 +373,26 @@ impl HudFragment {
             UiInput::PointerDown => {
                 self.core_info.pointer_down(self.pointer);
                 self.pressed_team = self.editor_team_at(self.pointer, logic);
-                self.pressed = !logic.state.is_editor() && self.skip_bounds().contains(self.pointer[0], self.pointer[1])
+                self.skip_focus = !logic.state.is_editor()
+                    && self.skip_bounds().contains(self.pointer[0], self.pointer[1]);
+                if self.skip_focus && !self.mobile {
+                    // Arc ClickListener keeps a fast press visible for 100 ms from touchDown.
+                    self.skip_visual_until = Time::millis() + 100;
+                }
             }
             UiInput::PointerUp => {
                 let pressed_team = self.pressed_team.take();
                 if let Some(core) = self.core_info.pointer_up(self.pointer) {
                     return vec![UiAction::PanToCore(core)];
                 }
-                let pressed = std::mem::take(&mut self.pressed);
+                let skip_clicked = self.releases_over_skip();
+                self.skip_focus = false;
                 if let Some(team) = pressed_team {
                     if self.editor_team_at(self.pointer, logic) == Some(team) {
                         return vec![UiAction::SetPlayerTeamEditor(team)];
                     }
                 }
-                if pressed
-                    && self.can_skip_wave(logic)
-                    && self
-                        .skip_bounds()
-                        .contains(self.pointer[0], self.pointer[1])
-                {
+                if skip_clicked && self.can_skip_wave(logic) {
                     return vec![if logic.network_client && self.player_admin {
                         UiAction::RequestAdminWave
                     } else {
@@ -415,20 +424,31 @@ impl HudFragment {
         if !logic.state.is_editor() {
             let enabled = self.can_skip_wave(logic);
             let status = self.status_text(logic, bundle, objective_texts);
+            // Arc Label.setText looks up the entire supplied string, after joining objectives.
+            let status = status
+                .strip_prefix(['@', '$'])
+                .and_then(|key| bundle.get(key))
+                .unwrap_or(&status);
             // makeStatusTable: 4 left margin, 120 player stack, 4 gap, 8 label padding.
             // wavepane.9 leaves 12 on the right. Disabled skip allows a negative label pad.
             let label_x = (4.0 + 120.0 + 4.0 + 8.0) * self.scale;
             let pad_right = if enabled { 8.0 } else { -42.0 };
             let label_width = (289.0 - 12.0 - pad_right) * self.scale - label_x;
-            let text_height = metrics.wrapped_height(&status, FontKind::Default, self.scale, label_width);
+            let text_height = metrics.wrapped_height(status, FontKind::Default, self.scale, label_width);
             self.wave_height = 4.0 + (text_height / self.scale + 16.0).max(80.0);
             let skip = self.skip_bounds();
             // The skip button is sent to the back so its disabled background cannot tint the text.
+            let over = skip.contains(self.pointer[0], self.pointer[1]);
+            let down = if self.mobile {
+                self.skip_focus
+            } else {
+                (self.skip_focus && over) || Time::millis() < self.skip_visual_until
+            };
             let region = if !enabled {
                 "button-right-disabled"
-            } else if self.pressed {
+            } else if down {
                 "button-right-down"
-            } else if skip.contains(self.pointer[0], self.pointer[1]) {
+            } else if over {
                 "button-right-over"
             } else {
                 "button-right"

@@ -610,7 +610,7 @@ impl DataPatcher {
                 PatchTarget::Status(r) if context.units.as_deref().unwrap()
                     .status_effects.resolve(r).minfo.asset.is_none() => Ok(()),
                 _ => super::content_parser::initialize_init(
-                    context.world, context.units.as_deref_mut(), target,
+                    context.world, context.units.as_deref_mut(), target, context.registry,
                 ),
             };
             if let Err(error) = result {
