@@ -262,15 +262,7 @@ pub(super) fn read_fields(
                 let Jval::Array(values) = value else {
                     return Err("Block flags require an array".into());
                 };
-                let mut flags = Vec::new();
-                for value in values {
-                    let flag = flag(&string(value)?)?;
-                    if !flags.contains(&flag) {
-                        flags.push(flag);
-                    }
-                }
-                flags.sort_by_key(|flag| *flag as u8);
-                block.flags = flags;
+                block.flags = parse_flags(values)?;
             }
             "databaseTabs" => {
                 let add = if let Jval::Object(children) = value {
@@ -566,6 +558,18 @@ pub(super) fn visibility(name: &str) -> Result<BuildVisibility, String> {
         _ => return Err(format!("Unknown BuildVisibility: '{name}'")),
     })
 }
+pub(super) fn parse_flags(values: &[Jval]) -> Result<Vec<BlockFlag>, String> {
+    let mut flags = Vec::new();
+    for value in values {
+        let flag = flag(&string(value)?)?;
+        if !flags.contains(&flag) {
+            flags.push(flag);
+        }
+    }
+    flags.sort_by_key(|flag| *flag as u8);
+    Ok(flags)
+}
+
 fn flag(name: &str) -> Result<BlockFlag, String> {
     Ok(match name {
         "core" => BlockFlag::Core,

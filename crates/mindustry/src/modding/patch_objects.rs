@@ -370,6 +370,7 @@ impl PatchObject for Block {
             "group" => Field::BlockGroup(&mut self.group),
             "buildVisibility" => Field::BuildVisibility(&mut self.build_visibility),
             "forceTeam" => Field::OptionalTeam(&mut self.force_team),
+            "flags" => Field::BlockFlags(&mut self.flags),
             "subclass" => Field::OptionalText(&mut self.subclass),
             "requirements" => Field::ItemStackArray(&mut self.requirements),
             "researchCostMultipliers" => {

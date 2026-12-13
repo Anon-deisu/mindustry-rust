@@ -138,6 +138,11 @@ impl DeclaredReadAssets<'_> {
                 *target = self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?;
             }
             Field::NullableSoundName(target) => {
+                // ContentParser's Sound parser turns JSON null into Sounds.none
+                // through the same failed static-name / asset lookup as the
+                // literal name "null"; configureSound is not @Nullable.
+                let null_name = Jval::String("null".into());
+                let value = if matches!(value, Jval::Null) { &null_name } else { value };
                 *target = Some(self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?);
             }
             Field::BlockDestroySound(target, choices) => {

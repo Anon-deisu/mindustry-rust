@@ -5,6 +5,7 @@
 use crate::{
     ContentId,
     arc::graphics::Color,
+    arc::math::geom::Rect,
     content::ContentRegistry,
     ctype::{ContentKey, ContentRef, ContentType, UnlockableContent},
     io::json_reader::Jval,
@@ -15,7 +16,7 @@ use crate::{
     world::{
         blocks::{Attributes, payloads::PayloadContent, defense::turrets::TurretCoolant},
         consumers::{RequirementArray, RequirementRef},
-        meta::{BlockGroup, BuildVisibility},
+        meta::{BlockFlag, BlockGroup, BuildVisibility},
     },
 };
 use std::{collections::{BTreeMap, HashMap, HashSet}, sync::atomic::{AtomicU64, Ordering}, sync::{Mutex, OnceLock}};
@@ -40,6 +41,9 @@ pub(crate) enum Field<'a> {
     BuildVisibility(&'a mut BuildVisibility),
     Team(&'a mut crate::TeamId),
     OptionalTeam(&'a mut Option<crate::TeamId>),
+    BlockFlags(&'a mut Vec<BlockFlag>),
+    BlockFlagArray(&'a mut Vec<Option<BlockFlag>>),
+    OptionalBlockFlag(&'a mut Option<BlockFlag>),
     Usize(&'a mut usize),
     AttributeId(&'a mut usize),
     OptionalAttributeId(&'a mut Option<usize>),
@@ -95,6 +99,7 @@ pub(crate) enum Field<'a> {
     CanvasPalette(&'a mut Vec<u32>),
     CanvasColor(&'a mut u32),
     BoolVec(&'a mut Vec<bool>),
+    RectArray(&'a mut Vec<Rect>),
     ItemStackArray(&'a mut ItemStackArrayRef),
     ItemStackObject(&'a mut Option<ItemStackRef>),
     StackItem(&'a mut Option<ContentRef>),
@@ -140,6 +145,9 @@ pub(crate) enum Stored {
     BuildVisibility(BuildVisibility),
     Team(crate::TeamId),
     OptionalTeam(Option<crate::TeamId>),
+    BlockFlags(Vec<BlockFlag>),
+    BlockFlagArray(Vec<Option<BlockFlag>>),
+    OptionalBlockFlag(Option<BlockFlag>),
     Usize(usize),
     OptionalUsize(Option<usize>),
     Bool(bool),
@@ -180,6 +188,7 @@ pub(crate) enum Stored {
     I32Vec(Vec<i32>),
     CanvasPalette(Vec<u32>),
     BoolVec(Vec<bool>),
+    RectArray(Vec<Rect>),
     ItemStackArray(ItemStackArrayRef),
     ItemStackObject(Option<ItemStackRef>),
     StackItem(Option<ContentRef>),
@@ -420,6 +429,14 @@ impl<'a> Field<'a> {
                 let index = index(name, values.len())?;
                 Ok(Self::Color(&mut values[index]))
             }
+            Self::RectArray(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Object(&mut values[index]))
+            }
+            Self::BlockFlagArray(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::OptionalBlockFlag(&mut values[index]))
+            }
             Self::OptionalColor(color) => color
                 .as_mut()
                 .ok_or("Cannot resolve field on null Color")?
@@ -575,6 +592,8 @@ impl<'a> Field<'a> {
             Self::Object(_)
                 | Self::Color(_)
                 | Self::Colors(_)
+                | Self::RectArray(_)
+                | Self::BlockFlagArray(_)
                 | Self::OptionalColor(Some(_))
                 | Self::Weapons(_)
                 | Self::WeaponRef(_)
@@ -628,6 +647,7 @@ impl<'a> Field<'a> {
             Self::BuildVisibility(v) => Stored::BuildVisibility(**v),
             Self::Team(v) => Stored::Team(**v),
             Self::OptionalTeam(v) => Stored::OptionalTeam(**v),
+            Self::BlockFlags(v) => Stored::BlockFlags((**v).clone()),
             Self::Usize(v) | Self::AttributeId(v) => Stored::Usize(**v),
             Self::OptionalAttributeId(v) => Stored::OptionalUsize(**v),
             Self::Bool(v) => Stored::Bool(**v),
@@ -645,6 +665,9 @@ impl<'a> Field<'a> {
             Self::OptionalText(v) => Stored::OptionalText((**v).clone()),
             Self::Color(v) => Stored::Color(**v),
             Self::Colors(v) => Stored::Colors((**v).clone()),
+            Self::RectArray(v) => Stored::RectArray((**v).clone()),
+            Self::BlockFlagArray(v) => Stored::BlockFlagArray((**v).clone()),
+            Self::OptionalBlockFlag(v) => Stored::OptionalBlockFlag(**v),
             Self::OptionalColor(v) => Stored::OptionalColor(**v),
             Self::Block(v) => Stored::Block((**v).clone()),
             Self::OptionalBlock(v) | Self::FloorBase(v) => Stored::OptionalBlock((**v).clone()),
@@ -678,6 +701,7 @@ impl<'a> Field<'a> {
             Self::CanvasPalette(v) => Stored::CanvasPalette((**v).clone()),
             Self::CanvasColor(v) => Stored::I32(**v as i32),
             Self::BoolVec(v) => Stored::BoolVec((**v).clone()),
+            Self::RectArray(v) => Stored::RectArray((**v).clone()),
             Self::ItemStackArray(v) => Stored::ItemStackArray((**v).clone()),
             Self::ItemStackObject(v) => Stored::ItemStackObject((**v).clone()),
             Self::StackItem(v) => Stored::StackItem((**v).clone()),
@@ -734,6 +758,7 @@ impl<'a> Field<'a> {
             (Self::BuildVisibility(v), Stored::BuildVisibility(p)) => *v = p,
             (Self::Team(v), Stored::Team(p)) => *v = p,
             (Self::OptionalTeam(v), Stored::OptionalTeam(p)) => *v = p,
+            (Self::BlockFlags(v), Stored::BlockFlags(p)) => *v = p,
             (Self::Usize(v) | Self::AttributeId(v), Stored::Usize(p)) => *v = p,
             (Self::OptionalAttributeId(v), Stored::OptionalUsize(p)) => *v = p,
             (Self::Bool(v), Stored::Bool(p)) => *v = p,
@@ -861,6 +886,12 @@ impl<'a> Field<'a> {
                 } else {
                     Some(parse_team(value)?)
                 };
+            }
+            Self::BlockFlags(v) => {
+                let Jval::Array(values) = value else {
+                    return Err("Block flags require an array".into());
+                };
+                *v = super::block_content_fields::parse_flags(values)?;
             }
             Self::Usize(v) => {
                 *v = usize::try_from(integer(value)?)
@@ -1176,6 +1207,12 @@ impl<'a> Field<'a> {
         };
         match self {
             Self::ContentRefSet(target, kind) => target.extend(values.iter().map(|value| resource_ref(value, kind, registry)).collect::<Result<Vec<_>, _>>()?),
+            Self::BlockFlags(target) => {
+                let added = super::block_content_fields::parse_flags(values)?;
+                target.extend(added);
+                target.sort_by_key(|flag| *flag as u8);
+                target.dedup();
+            }
             Self::ContentSet(target, kind) => target.extend(
                 values
                     .iter()
