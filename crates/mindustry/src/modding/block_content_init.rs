@@ -187,7 +187,11 @@ pub(crate) fn construct(
     (base, logistics)
 }
 
-pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<(), String> {
+pub(crate) fn initialize(
+    world: &mut World,
+    reference: &ContentRef,
+    bullets: Option<&[crate::entities::bullet::BulletDefinition]>,
+) -> Result<(), String> {
     if super::ground_content::initialize(world, reference) {
         return Ok(());
     }
@@ -248,6 +252,9 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
         return Ok(());
     }
     if super::special_turret_content::initialize(world, reference) {
+        return Ok(());
+    }
+    if super::special_turret_content::initialize_standard(world, reference, bullets) {
         return Ok(());
     }
     if super::barrier_content::initialize(world, reference) {
@@ -479,4 +486,11 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
     }
     world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, configuration);
     Ok(())
+}
+
+pub(crate) fn finalize_turrets(
+    world: &mut World,
+    bullets: &[crate::entities::bullet::BulletDefinition],
+) {
+    super::special_turret_content::finalize_standard(world, bullets);
 }

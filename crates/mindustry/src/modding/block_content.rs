@@ -98,6 +98,13 @@ pub(crate) fn resolve_class(
         "ShockMine" => Ok(BlockClass::ShockMine),
         "UnitBlock" => Ok(BlockClass::UnitBlock),
         "BuildTurret" => Ok(BlockClass::BuildTurret),
+        "ItemTurret" => Ok(BlockClass::ItemTurret),
+        "PowerTurret" => Ok(BlockClass::PowerTurret),
+        "LiquidTurret" => Ok(BlockClass::LiquidTurret),
+        "ContinuousTurret" => Ok(BlockClass::ContinuousTurret),
+        "ContinuousLiquidTurret" => Ok(BlockClass::ContinuousLiquidTurret),
+        "LaserTurret" => Ok(BlockClass::LaserTurret),
+        "PayloadAmmoTurret" => Ok(BlockClass::PayloadAmmoTurret),
         "PointDefenseTurret" => Ok(BlockClass::PointDefenseTurret),
         "TractorBeamTurret" => Ok(BlockClass::TractorBeamTurret),
         "UnitFactory" => Ok(BlockClass::UnitFactory),
@@ -307,6 +314,9 @@ pub(crate) fn install(
         block.subclass = Some("BuildTurret".into());
         let reference = world.blocks.declare(block, class);
         world.defense.register(&reference, DefenseBlock::BuildTurret(turret));
+        return reference;
+    }
+    if let Some(reference) = super::special_turret_content::construct_standard(world, class, id, name) {
         return reference;
     }
     if class == BlockClass::PointDefenseTurret {

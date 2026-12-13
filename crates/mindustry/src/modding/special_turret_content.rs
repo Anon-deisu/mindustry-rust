@@ -9,10 +9,127 @@ use crate::{
     io::json_reader::Jval,
     world::{
         Block, BlockClass,
-        blocks::defense::turrets::{PointDefenseTurret, TractorBeamTurret},
+        blocks::defense::turrets::{
+            ContinuousLiquidTurret, ContinuousTurret, ItemTurret, LaserTurret, LiquidTurret,
+            PayloadAmmoTurret, PointDefenseTurret, PowerTurret, TractorBeamTurret, TurretDefinition,
+        },
         meta::BlockFlag,
     },
 };
+
+pub(super) fn construct_standard(
+    world: &mut World,
+    class: BlockClass,
+    id: ContentId,
+    name: &str,
+) -> Option<ContentRef> {
+    let mut block = Block::new(id, name);
+    let (subclass, definition) = match class {
+        BlockClass::ItemTurret => ("ItemTurret", TurretDefinition::Item(ItemTurret::new(&mut block))),
+        BlockClass::PowerTurret => ("PowerTurret", TurretDefinition::Power(PowerTurret::new(&mut block))),
+        BlockClass::LiquidTurret => ("LiquidTurret", TurretDefinition::Liquid(LiquidTurret::new(&mut block))),
+        BlockClass::ContinuousTurret => (
+            "ContinuousTurret",
+            TurretDefinition::Continuous(ContinuousTurret::new(&mut block)),
+        ),
+        BlockClass::ContinuousLiquidTurret => (
+            "ContinuousLiquidTurret",
+            TurretDefinition::ContinuousLiquid(ContinuousLiquidTurret::new(&mut block)),
+        ),
+        BlockClass::LaserTurret => ("LaserTurret", TurretDefinition::Laser(LaserTurret::new(&mut block))),
+        BlockClass::PayloadAmmoTurret => (
+            "PayloadAmmoTurret",
+            TurretDefinition::PayloadAmmo(PayloadAmmoTurret::new(&mut block)),
+        ),
+        _ => return None,
+    };
+    block.subclass = Some(subclass.into());
+    let reference = world.blocks.declare(block, class);
+    world.defense.turrets.register(&reference, definition);
+    Some(reference)
+}
+
+pub(super) fn initialize_standard(
+    world: &mut World,
+    reference: &ContentRef,
+    bullets: Option<&[crate::entities::bullet::BulletDefinition]>,
+) -> bool {
+    let Some(definition) = world.defense.turrets.blocks.get(&reference.object_id()) else {
+        return false;
+    };
+    let block = world.blocks.resolve_mut(reference);
+    let mut initialized = false;
+    match &mut *definition.borrow_mut() {
+        TurretDefinition::Item(config) => if let Some(bullets) = bullets {
+            config.init(block, bullets)
+        } else {
+            config.turret.init(block)
+        },
+        TurretDefinition::Power(config) => if let Some(bullets) = bullets {
+            config.init(block, bullets)
+        } else {
+            config.turret.init(block)
+        },
+        TurretDefinition::Liquid(config) => if let Some(bullets) = bullets {
+            config.init(block, bullets)
+        } else {
+            config.turret.init(block)
+        },
+        TurretDefinition::Continuous(config) => if let Some(bullets) = bullets {
+            config.init(block, bullets)
+        } else {
+            config.turret.init(block)
+        },
+        TurretDefinition::ContinuousLiquid(config) => if let Some(bullets) = bullets {
+            config.init(block, bullets)
+        } else {
+            config.continuous.turret.init(block)
+        },
+        TurretDefinition::Laser(config) => if let Some(bullets) = bullets {
+            config.init(block, bullets, |block| {
+                block.initialize_content(&world.items, &world.liquids, false);
+                initialized = true;
+            })
+        } else {
+            config.power.turret.init(block)
+        },
+        TurretDefinition::PayloadAmmo(config) => if let Some(bullets) = bullets {
+            config.init(block, bullets)
+        } else {
+            config.turret.init(block)
+        },
+        TurretDefinition::Base(_) => return false,
+    }
+    if !initialized {
+        block.initialize_content(&world.items, &world.liquids, false);
+    }
+    true
+}
+
+pub(super) fn finalize_standard(world: &mut World, bullets: &[crate::entities::bullet::BulletDefinition]) {
+    let references: Vec<_> = world
+        .defense
+        .turrets
+        .blocks
+        .values()
+        .map(|definition| definition.content_ref().clone())
+        .filter(|reference| {
+            matches!(
+                world.blocks.class(reference),
+                BlockClass::ItemTurret
+                    | BlockClass::PowerTurret
+                    | BlockClass::LiquidTurret
+                    | BlockClass::ContinuousTurret
+                    | BlockClass::ContinuousLiquidTurret
+                    | BlockClass::LaserTurret
+                    | BlockClass::PayloadAmmoTurret
+            )
+        })
+        .collect();
+    for reference in references {
+        initialize_standard(world, &reference, Some(bullets));
+    }
+}
 
 pub(super) fn construct_point(world: &mut World, id: ContentId, name: &str) -> ContentRef {
     let mut block = Block::new(id, name);

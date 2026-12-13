@@ -9,6 +9,7 @@ mod dummy_content;
 mod block_content_fields;
 pub(crate) mod crafter_content;
 mod block_content_init;
+pub(crate) use block_content_init::finalize_turrets;
 mod floor_content;
 mod environment_content;
 mod ground_content;

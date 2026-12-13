@@ -1341,7 +1341,7 @@ impl Mods {
             }).collect();
         let unit_count = registry.count(ContentType::Unit);
         for (run, target) in pending {
-            if let Err(message) = super::content_parser::initialize_init(world, units.as_deref_mut(), &target, registry) {
+            if let Err(message) = super::content_parser::initialize_init(world, units.as_deref_mut(), None, &target, registry) {
                 if let Some(run) = run {
                     self.content_error(&run, Some(target.key()), message.clone());
                     report.failures.push(ModLoadFailure { file: run.file, message });

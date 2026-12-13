@@ -552,6 +552,7 @@ pub(crate) fn initialize_post(
 pub(crate) fn initialize_init(
     world: &mut World,
     units: Option<&mut UnitWorld>,
+    bullets: Option<&[crate::entities::bullet::BulletDefinition]>,
     target: &PatchTarget,
     registry: &mut ContentRegistry,
 ) -> Result<(), String> {
@@ -579,7 +580,7 @@ pub(crate) fn initialize_init(
                 }
                 return Ok(());
             }
-            return super::block_content_init::initialize(world, reference);
+            return super::block_content_init::initialize(world, reference, bullets);
         }
         PatchTarget::Unit(reference) => reference.key(),
         PatchTarget::TeamEntry(_) => return Ok(()),

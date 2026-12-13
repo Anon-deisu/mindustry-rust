@@ -130,6 +130,7 @@ impl Logic {
         unit_content_count: usize,
         registry: &crate::content::ContentRegistry,
     ) -> Self {
+        crate::modding::finalize_turrets(&mut world, &combat.bullet_types);
         let mut state = GameState::default();
         world
             .block_indexer
