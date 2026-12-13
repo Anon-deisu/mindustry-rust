@@ -9,12 +9,13 @@ use crate::{
     ctype::{ContentKey, ContentRef, ContentType, UnlockableContent},
     io::json_reader::Jval,
     type_::{
-        ControllerFactory, ControllerSelection, ItemStack, ItemStackRef, ItemStackArrayRef, LiquidStack, UnitEngine, UnitEntityKind,
+        Category, ControllerFactory, ControllerSelection, ItemStack, ItemStackRef, ItemStackArrayRef, LiquidStack, UnitEngine, UnitEntityKind,
         Weapon, weapon_array::WeaponArray, weapon_ref::{WeaponRef, WeaponColorRef},
     },
     world::{
         blocks::{Attributes, payloads::PayloadContent, defense::turrets::TurretCoolant},
         consumers::{RequirementArray, RequirementRef},
+        meta::{BlockGroup, BuildVisibility},
     },
 };
 use std::{collections::{BTreeMap, HashMap, HashSet}, sync::atomic::{AtomicU64, Ordering}, sync::{Mutex, OnceLock}};
@@ -34,7 +35,11 @@ pub(crate) enum Field<'a> {
     I32(&'a mut i32),
     CacheLayer(&'a mut i32),
     BuildingCacheLayer(&'a mut crate::graphics::building_cache_layer::BuildingCacheLayer),
+    Category(&'a mut Category),
+    BlockGroup(&'a mut BlockGroup),
+    BuildVisibility(&'a mut BuildVisibility),
     Team(&'a mut crate::TeamId),
+    OptionalTeam(&'a mut Option<crate::TeamId>),
     Usize(&'a mut usize),
     AttributeId(&'a mut usize),
     OptionalAttributeId(&'a mut Option<usize>),
@@ -130,7 +135,11 @@ pub(crate) enum Stored {
     F64(f64),
     I32(i32),
     BuildingCacheLayer(crate::graphics::building_cache_layer::BuildingCacheLayer),
+    Category(Category),
+    BlockGroup(BlockGroup),
+    BuildVisibility(BuildVisibility),
     Team(crate::TeamId),
+    OptionalTeam(Option<crate::TeamId>),
     Usize(usize),
     OptionalUsize(Option<usize>),
     Bool(bool),
@@ -614,7 +623,11 @@ impl<'a> Field<'a> {
             Self::F64(v) => Stored::F64(**v),
             Self::I32(v) | Self::CacheLayer(v) => Stored::I32(**v),
             Self::BuildingCacheLayer(v) => Stored::BuildingCacheLayer(**v),
+            Self::Category(v) => Stored::Category(**v),
+            Self::BlockGroup(v) => Stored::BlockGroup(**v),
+            Self::BuildVisibility(v) => Stored::BuildVisibility(**v),
             Self::Team(v) => Stored::Team(**v),
+            Self::OptionalTeam(v) => Stored::OptionalTeam(**v),
             Self::Usize(v) | Self::AttributeId(v) => Stored::Usize(**v),
             Self::OptionalAttributeId(v) => Stored::OptionalUsize(**v),
             Self::Bool(v) => Stored::Bool(**v),
@@ -716,7 +729,11 @@ impl<'a> Field<'a> {
             (Self::F64(v), Stored::F64(p)) => *v = p,
             (Self::I32(v) | Self::CacheLayer(v), Stored::I32(p)) => *v = p,
             (Self::BuildingCacheLayer(v), Stored::BuildingCacheLayer(p)) => *v = p,
+            (Self::Category(v), Stored::Category(p)) => *v = p,
+            (Self::BlockGroup(v), Stored::BlockGroup(p)) => *v = p,
+            (Self::BuildVisibility(v), Stored::BuildVisibility(p)) => *v = p,
             (Self::Team(v), Stored::Team(p)) => *v = p,
+            (Self::OptionalTeam(v), Stored::OptionalTeam(p)) => *v = p,
             (Self::Usize(v) | Self::AttributeId(v), Stored::Usize(p)) => *v = p,
             (Self::OptionalAttributeId(v), Stored::OptionalUsize(p)) => *v = p,
             (Self::Bool(v), Stored::Bool(p)) => *v = p,
@@ -834,7 +851,17 @@ impl<'a> Field<'a> {
             Self::I32(v) => *v = integer(value)?,
             Self::CacheLayer(v) => *v = super::floor_content::cache_layer(&string(value)?)?,
             Self::BuildingCacheLayer(v) => *v = super::prop_content::building_cache_layer(&string(value)?)?,
+            Self::Category(v) => *v = super::block_content_fields::category(&string(value)?)?,
+            Self::BlockGroup(v) => *v = super::block_content_fields::group(&string(value)?)?,
+            Self::BuildVisibility(v) => *v = super::block_content_fields::visibility(&string(value)?)?,
             Self::Team(v) => *v = parse_team(value)?,
+            Self::OptionalTeam(v) => {
+                *v = if matches!(value, Jval::Null) {
+                    None
+                } else {
+                    Some(parse_team(value)?)
+                };
+            }
             Self::Usize(v) => {
                 *v = usize::try_from(integer(value)?)
                     .map_err(|_| "Negative integer cannot be represented by this typed capacity")?;

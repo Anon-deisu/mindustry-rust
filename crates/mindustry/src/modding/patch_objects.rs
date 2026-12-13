@@ -366,6 +366,10 @@ impl PatchObject for Block {
             "outlineColor" => Field::Color(&mut self.outline_color),
             "cacheLayer" => Field::CacheLayer(&mut self.cache_layer),
             "buildingCacheLayer" => Field::BuildingCacheLayer(&mut self.building_cache_layer),
+            "category" => Field::Category(&mut self.category),
+            "group" => Field::BlockGroup(&mut self.group),
+            "buildVisibility" => Field::BuildVisibility(&mut self.build_visibility),
+            "forceTeam" => Field::OptionalTeam(&mut self.force_team),
             "subclass" => Field::OptionalText(&mut self.subclass),
             "requirements" => Field::ItemStackArray(&mut self.requirements),
             "researchCostMultipliers" => {

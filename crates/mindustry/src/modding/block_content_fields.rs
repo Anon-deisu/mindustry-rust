@@ -254,10 +254,7 @@ pub(super) fn read_fields(
             )?,
             "category" => {
                 let text = string(value)?;
-                block.category = Category::ALL
-                    .into_iter()
-                    .find(|v| v.name() == text)
-                    .ok_or_else(|| format!("Unknown Category: '{text}'"))?;
+                block.category = category(&text)?;
             }
             "group" => block.group = group(&string(value)?)?,
             "buildVisibility" => block.build_visibility = visibility(&string(value)?)?,
@@ -528,7 +525,14 @@ pub(super) fn env_bits(name: &str) -> Result<i32, String> {
     })
 }
 
-fn group(name: &str) -> Result<BlockGroup, String> {
+pub(super) fn category(name: &str) -> Result<Category, String> {
+    Category::ALL
+        .into_iter()
+        .find(|value| value.name() == name)
+        .ok_or_else(|| format!("Unknown Category: '{name}'"))
+}
+
+pub(super) fn group(name: &str) -> Result<BlockGroup, String> {
     Ok(match name {
         "none" => BlockGroup::None,
         "walls" => BlockGroup::Walls,
@@ -545,7 +549,7 @@ fn group(name: &str) -> Result<BlockGroup, String> {
         _ => return Err(format!("Unknown BlockGroup: '{name}'")),
     })
 }
-fn visibility(name: &str) -> Result<BuildVisibility, String> {
+pub(super) fn visibility(name: &str) -> Result<BuildVisibility, String> {
     Ok(match name {
         "hidden" => BuildVisibility::Hidden,
         "shown" => BuildVisibility::Shown,
