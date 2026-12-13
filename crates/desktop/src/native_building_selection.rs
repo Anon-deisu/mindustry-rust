@@ -223,7 +223,7 @@ impl Application {
                 let logic_icon = logic_icon_name.as_ref()
                     .map(|name| native.renderer.large_icon_region(name));
                 building_selection::draw_item_select(
-                    &self.logic.world, &self.logic.units, &self.logic.state, &reference,
+                    &self.logic.world, &self.logic.units, &self.logic.combat, &self.logic.state, &reference,
                     &self.ui.bundle, self.ui.settings.settings.get_bool("pixelate"), self.ui_scale,
                     &native.renderer,
                     logic_icon.as_ref(),

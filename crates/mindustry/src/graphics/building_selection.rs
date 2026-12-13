@@ -62,6 +62,7 @@ fn selection_icon(
 pub fn draw_item_select(
     world: &World,
     units: &UnitWorld,
+    combat: &crate::entities::CombatWorld,
     game: &GameState,
     reference: &BuildingRef,
     bundle: &Bundle,
@@ -392,6 +393,20 @@ pub fn draw_item_select(
             let _ = config;
             return true;
         }
+    }
+    if let Some(definition) = world.defense.turrets.blocks.get(&object_id) {
+        let definition = definition.borrow();
+        if let Some(range) = world.defense.turrets.range(building, &combat.bullet_types) {
+            let team_color = crate::game::Team::get(building.team as i32).color;
+            Drawf::dash_circle(draw, building.x, building.y, range, team_color);
+            if definition.draw_min_range {
+                if let Some(state) = world.defense.turrets.states.get(&building.id) {
+                    let min_range = state.min_range(&definition, building, &combat.bullet_types);
+                    Drawf::dash_circle(draw, building.x, building.y, min_range, team_color);
+                }
+            }
+        }
+        return true;
     }
     if let Some(PayloadState::Router(state)) = world.payloads.states.get(&building.id) {
         if let Some(sorted) = &state.sorted {
