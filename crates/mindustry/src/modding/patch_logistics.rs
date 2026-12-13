@@ -349,6 +349,7 @@ impl BlockPatch for LogisticsBlock {
             Self::ItemVoid(v) => v.block_field(canonical, name),
             Self::LiquidSource(v) => v.block_field(canonical, name),
             Self::LiquidVoid(v) => v.block_field(canonical, name),
+            Self::DirectionBridge(v) => v.block_field(canonical, name),
             Self::DuctBridge(v) => v.block_field(canonical, name),
             Self::DirectionLiquidBridge(v) => v.block_field(canonical, name),
             Self::ItemBridge(v) => v.block_field(canonical, name),

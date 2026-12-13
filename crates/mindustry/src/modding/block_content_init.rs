@@ -10,7 +10,7 @@ use crate::{
     ctype::ContentRef,
     world::{
         Block, BlockClass,
-        blocks::distribution::{Junction, MassDriver, OverflowGate, Router, Sorter, runtime::LogisticsBlock},
+        blocks::distribution::{DirectionBridge, Junction, MassDriver, OverflowGate, Router, Sorter, runtime::LogisticsBlock},
     },
 };
 
@@ -111,6 +111,10 @@ pub(crate) fn construct(
         BlockClass::DuctBridge => (
             "DuctBridge",
             Some(LogisticsBlock::DuctBridge(Default::default())),
+        ),
+        BlockClass::DirectionBridge => (
+            "DirectionBridge",
+            Some(LogisticsBlock::DirectionBridge(DirectionBridge::default())),
         ),
         BlockClass::DirectionLiquidBridge => (
             "DirectionLiquidBridge",
@@ -323,7 +327,9 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             let base = world.blocks.resolve_mut(reference);
             if matches!(
                 &*bridge,
-                LogisticsBlock::DuctBridge(_) | LogisticsBlock::DirectionLiquidBridge(_)
+                LogisticsBlock::DirectionBridge(_)
+                    | LogisticsBlock::DuctBridge(_)
+                    | LogisticsBlock::DirectionLiquidBridge(_)
             ) {
                 bridge.init(base);
                 base.initialize_content(&world.items, &world.liquids, false);

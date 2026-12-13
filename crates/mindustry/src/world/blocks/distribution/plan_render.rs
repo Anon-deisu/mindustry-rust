@@ -150,7 +150,9 @@ impl LogisticsRuntime {
                 );
                 Self::draw_plan_config(world, plan, regions, draw);
             }
-            LogisticsBlock::DuctBridge(_) | LogisticsBlock::DirectionLiquidBridge(_) => {
+            LogisticsBlock::DirectionBridge(_)
+            | LogisticsBlock::DuctBridge(_)
+            | LogisticsBlock::DirectionLiquidBridge(_) => {
                 sprite(regions, draw, &block.name, x, y, 0.0);
                 sprite(
                     regions,
@@ -311,6 +313,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::NuclearReactor(_)
                 | LogisticsBlock::ImpactReactor(_)
                 | LogisticsBlock::VariableReactor(_)
+                | LogisticsBlock::DirectionBridge(_)
                 | LogisticsBlock::DuctBridge(_)
                 | LogisticsBlock::DirectionLiquidBridge(_)
                 | LogisticsBlock::ItemBridge(_)
@@ -399,6 +402,19 @@ impl LogisticsRuntime {
                     plans,
                     regions,
                     draw,
+                    bridge_opacity,
+                );
+            }
+            Some(LogisticsBlock::DirectionBridge(config)) => {
+                direction_bridge_top(
+                    world,
+                    block,
+                    config,
+                    plan,
+                    plans,
+                    regions,
+                    draw,
+                    lod,
                     bridge_opacity,
                 );
             }

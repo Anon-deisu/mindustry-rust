@@ -96,7 +96,7 @@ impl LogisticsState {
             | Self::Sorter(_) => false,
             Self::Core(state) => state.accept_item(build.items.as_ref().unwrap().get(item), _item_context.rules.core_incinerates),
             // Carried bridges have no valid link; pickup clears ItemBridge.link.
-            Self::DuctBridge(_) | Self::ItemBridge(_) | Self::BufferedItemBridge(_) | Self::LiquidBridge(_) => false,
+            Self::DirectionBridge(_) | Self::DuctBridge(_) | Self::ItemBridge(_) | Self::BufferedItemBridge(_) | Self::LiquidBridge(_) => false,
             // These classes do not override Building.acceptItem.
             Self::DirectionLiquidBridge(_)
             | Self::Conduit(_)
@@ -209,6 +209,7 @@ impl LogisticsState {
             | Self::LandingPad(_)
             | Self::Accelerator(_)
             | Self::MassDriver(_)
+            | Self::DirectionBridge(_)
             | Self::DuctBridge(_)
             | Self::DirectionLiquidBridge(_)
             | Self::ItemBridge(_)
@@ -260,7 +261,7 @@ impl LogisticsState {
                 liquids.current() == liquid || liquids.current_amount() < 0.2
             }
             // PayloadLoader calls with source == this, whose carried tile has no bridge link.
-            Self::ItemBridge(_) | Self::BufferedItemBridge(_) | Self::LiquidBridge(_) | Self::DirectionLiquidBridge(_) => false,
+            Self::ItemBridge(_) | Self::BufferedItemBridge(_) | Self::LiquidBridge(_) | Self::DirectionBridge(_) | Self::DirectionLiquidBridge(_) => false,
             // No acceptLiquid override exists on these subclasses.
             Self::ItemSource(_)
             | Self::ItemVoid(_)
@@ -351,6 +352,7 @@ impl LogisticsState {
             | Self::LandingPad(_)
             | Self::Accelerator(_)
             | Self::MassDriver(_)
+            | Self::DirectionBridge(_)
             | Self::DuctBridge(_)
             | Self::DirectionLiquidBridge(_)
             | Self::ItemBridge(_)

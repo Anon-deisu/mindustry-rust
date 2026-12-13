@@ -295,22 +295,33 @@ pub fn read_input_call(
                     type_io::read_vec2(input)?,
                 ))),
             },
-            RpcId::SetUnitCommand => InputCall::SetUnitCommand {
-                unit_ids: type_io::read_ints(input)?,
-                command: world
-                    .unit_commands
-                    .get(input.read_i16()? as usize)
-                    .map(|command| command.id()),
-            },
-            RpcId::SetUnitStance => InputCall::SetUnitStance {
-                unit_ids: type_io::read_ints(input)?,
-                stance: world
-                    .unit_stances
-                    .all
-                    .get(input.read_i16()? as usize)
-                    .map(|stance| stance.id()),
-                enable: input.read_bool()?,
-            },
+            RpcId::SetUnitCommand => {
+                let unit_ids = type_io::read_ints(input)?;
+                let command_id = input.read_u8()?;
+                InputCall::SetUnitCommand {
+                    unit_ids,
+                command: (command_id != u8::MAX)
+                    .then(|| world.unit_commands.get(command_id as usize).map(|command| command.id()))
+                    .flatten(),
+                }
+            }
+            RpcId::SetUnitStance => {
+                let unit_ids = type_io::read_ints(input)?;
+                let stance_id = input.read_u8()?;
+                InputCall::SetUnitStance {
+                    unit_ids,
+                    // TypeIO.readStance maps null and unknown IDs to the stop stance.
+                    stance: Some(
+                        world
+                            .unit_stances
+                            .all
+                            .get(stance_id as usize)
+                            .map(|stance| stance.id())
+                            .unwrap_or(crate::ai::unit_stance::UnitStance::STOP),
+                    ),
+                    enable: input.read_bool()?,
+                }
+            }
             RpcId::DeletePlans => InputCall::DeletePlans {
                 positions: type_io::read_ints(input)?,
             },
@@ -706,7 +717,7 @@ fn encode_call_detached(
             }
             InputCall::SetUnitCommand { unit_ids, command } => {
                 type_io::write_ints(output, unit_ids)?;
-                type_io::write_content_id(output, *command)
+                output.write_u8(command.map_or(u8::MAX, |command| command as u8))
             }
             InputCall::SetUnitStance {
                 unit_ids,
@@ -714,7 +725,7 @@ fn encode_call_detached(
                 enable,
             } => {
                 type_io::write_ints(output, unit_ids)?;
-                type_io::write_content_id(output, *stance)?;
+                output.write_u8(stance.map_or(u8::MAX, |stance| stance as u8))?;
                 output.write_bool(*enable)
             }
             InputCall::DeletePlans { positions } => type_io::write_ints(output, positions),

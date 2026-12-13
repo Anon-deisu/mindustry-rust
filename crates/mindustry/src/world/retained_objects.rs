@@ -1073,6 +1073,7 @@ fn scan_logistics(
         | LogisticsState::StackConveyor(_)
         | LogisticsState::LaunchPad(_)
         | LogisticsState::Accelerator(_)
+        | LogisticsState::DirectionBridge(_)
         | LogisticsState::DuctBridge(_)
         | LogisticsState::DirectionLiquidBridge(_)
         | LogisticsState::ItemBridge(_)

@@ -44,6 +44,7 @@ impl DirectionBridge {
     }
     pub fn state(world: &World, position: TilePosition) -> Option<&DirectionBridgeBuild> {
         match world.logistics.states.get(&position)? {
+            LogisticsState::DirectionBridge(state) => Some(state),
             LogisticsState::DuctBridge(state) => Some(&state.bridge),
             LogisticsState::DirectionLiquidBridge(state) => Some(state),
             _ => None,
@@ -54,6 +55,7 @@ impl DirectionBridge {
         position: TilePosition,
     ) -> Option<&mut DirectionBridgeBuild> {
         match world.logistics.states.get_mut(&position)? {
+            LogisticsState::DirectionBridge(state) => Some(state),
             LogisticsState::DuctBridge(state) => Some(&mut state.bridge),
             LogisticsState::DirectionLiquidBridge(state) => Some(state),
             _ => None,
@@ -63,6 +65,7 @@ impl DirectionBridge {
         let b = world.build_at(position)?;
         let definition = world.logistics.definition(&b.block)?;
         std::cell::Ref::filter_map(definition, |definition| match definition {
+            LogisticsBlock::DirectionBridge(config) => Some(config),
             LogisticsBlock::DuctBridge(config) => Some(&config.bridge),
             LogisticsBlock::DirectionLiquidBridge(config) => Some(&config.bridge),
             _ => None,

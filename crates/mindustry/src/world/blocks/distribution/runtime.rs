@@ -13,7 +13,7 @@ use super::{
     JunctionBuild, OverflowDuct, OverflowDuctBuild, OverflowGate, OverflowGateBuild, Router,
     RouterBuild, Sorter, SorterBuild, TransportKind,
 };
-use super::{DirectionBridgeBuild, DirectionLiquidBridge, DuctBridge, DuctBridgeBuild};
+use super::{DirectionBridge, DirectionBridgeBuild, DirectionLiquidBridge, DuctBridge, DuctBridgeBuild};
 use super::{DirectionalUnloader, DirectionalUnloaderBuild};
 use super::{StackConveyor, StackConveyorBuild};
 use super::{StackRouter, StackRouterBuild};
@@ -59,6 +59,7 @@ pub enum LogisticsBlock {
     LaunchPad(LaunchPad),
     LandingPad(LandingPad),
     Accelerator(Accelerator),
+    DirectionBridge(DirectionBridge),
     DuctBridge(DuctBridge),
     DirectionLiquidBridge(DirectionLiquidBridge),
     ItemBridge(ItemBridge),
@@ -111,6 +112,7 @@ pub(crate) enum LogisticsBlockKind {
     LaunchPad,
     LandingPad,
     Accelerator,
+    DirectionBridge,
     DuctBridge,
     DirectionLiquidBridge,
     ItemBridge,
@@ -156,7 +158,7 @@ impl LogisticsBlockKind {
     pub(crate) fn is_bridge(self) -> bool {
         matches!(
             self,
-            Self::DuctBridge | Self::DirectionLiquidBridge
+            Self::DirectionBridge | Self::DuctBridge | Self::DirectionLiquidBridge
                 | Self::ItemBridge | Self::BufferedItemBridge | Self::LiquidBridge
         )
     }
@@ -173,6 +175,7 @@ impl LogisticsBlockKind {
         detached_unit: Option<&mut Unit>,
     ) -> io::Result<()> {
         match self {
+            Self::DirectionBridge => Ok(()),
             Self::DuctBridge => transport_update_refs::duct_bridge(
                 world, combat, access, frame, receiver, definition, delta, detached_unit,
             ),
@@ -207,6 +210,7 @@ pub enum LogisticsState {
     LaunchPad(LaunchPadBuild),
     LandingPad(LandingPadBuild),
     Accelerator(AcceleratorBuild),
+    DirectionBridge(DirectionBridgeBuild),
     DuctBridge(DuctBridgeBuild),
     DirectionLiquidBridge(DirectionBridgeBuild),
     ItemBridge(ItemBridgeBuild),
@@ -401,6 +405,7 @@ impl LogisticsBlock {
             Self::LaunchPad(..) => LogisticsBlockKind::LaunchPad,
             Self::LandingPad(..) => LogisticsBlockKind::LandingPad,
             Self::Accelerator(..) => LogisticsBlockKind::Accelerator,
+            Self::DirectionBridge(..) => LogisticsBlockKind::DirectionBridge,
             Self::DuctBridge(..) => LogisticsBlockKind::DuctBridge,
             Self::DirectionLiquidBridge(..) => LogisticsBlockKind::DirectionLiquidBridge,
             Self::ItemBridge(..) => LogisticsBlockKind::ItemBridge,
@@ -459,6 +464,7 @@ impl LogisticsBlock {
             Self::LaunchPad(config) => config.apply(block),
             Self::LandingPad(config) => config.apply(block),
             Self::Accelerator(config) => config.apply(block),
+            Self::DirectionBridge(config) => config.apply(block),
             Self::DuctBridge(config) => config.apply(block),
             Self::DirectionLiquidBridge(config) => config.apply(block),
             Self::ItemBridge(config) => config.apply(block),
@@ -610,6 +616,9 @@ impl LogisticsBlock {
             Self::LaunchPad(_) => LogisticsState::LaunchPad(LaunchPadBuild::default()),
             Self::LandingPad(_) => LogisticsState::LandingPad(LandingPadBuild::new(random)),
             Self::Accelerator(_) => LogisticsState::Accelerator(AcceleratorBuild::default()),
+            Self::DirectionBridge(_) => {
+                LogisticsState::DirectionBridge(DirectionBridgeBuild::default())
+            }
             Self::DuctBridge(_) => LogisticsState::DuctBridge(DuctBridgeBuild::default()),
             Self::DirectionLiquidBridge(_) => {
                 LogisticsState::DirectionLiquidBridge(DirectionBridgeBuild::default())
@@ -673,6 +682,7 @@ impl LogisticsBlock {
         match self {
             Self::BeamNode(config) => config.init(block),
             Self::LandingPad(config) => config.init(block),
+            Self::DirectionBridge(config) => config.init(block),
             Self::DuctBridge(config) => config.bridge.init(block),
             Self::DirectionLiquidBridge(config) => config.bridge.init(block),
             Self::ItemBridge(config) => config.init(block),

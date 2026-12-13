@@ -21,6 +21,9 @@ pub use crate::type_::weather::particle_weather::WeatherNoiseTexture as NoiseTex
 pub struct NoiseEffect<B = Effect> {
     pub base: B,
     pub noise_path: String,
+    /// Optional exact standalone-asset key supplied by an inline `tex` field.
+    /// The renderer resolves it against its currently loaded noise textures.
+    pub tex_path: Option<String>,
     pub color: Option<Color>,
     pub noise_scl: f32,
     pub opacity: f32,
@@ -41,6 +44,7 @@ impl Default for NoiseEffect {
         Self {
             base: Effect::new("", 50.0, f32::MAX, render_noise),
             noise_path: "sprites/distortAlpha.png".into(),
+            tex_path: None,
             color: None,
             noise_scl: 1000.0,
             opacity: 0.3,
@@ -67,6 +71,7 @@ impl NoiseEffect {
         let Self {
             base: mut effect,
             noise_path,
+            tex_path,
             color,
             noise_scl,
             opacity,
@@ -86,6 +91,7 @@ impl NoiseEffect {
         effect.definition_data = Some(Rc::new(RefCell::new(NoiseEffect {
             base: (),
             noise_path,
+            tex_path,
             color,
             noise_scl,
             opacity,
@@ -111,7 +117,8 @@ impl NoiseEffect {
 impl<B> NoiseEffect<B> {
     pub fn render(&mut self, e: &EffectContainer<'_>, draw: &mut DrawList) {
         if self.tex.is_none() {
-            self.tex = e.assets.noise_texture(&self.noise_path);
+            let path = self.tex_path.as_deref().unwrap_or(&self.noise_path);
+            self.tex = e.assets.noise_texture(path);
         }
         let Some(texture) = self.tex.as_ref() else { return; };
         let mut color = self.color.unwrap_or(e.color);

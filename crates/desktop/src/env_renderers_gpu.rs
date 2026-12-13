@@ -148,6 +148,9 @@ impl EnvironmentGpu {
         self.effect_view.unwrap()
     }
 
+    /// Resolve the exact key from the standalone texture cache. NoiseEffect's
+    /// explicit `tex` path uses this same get-if-loaded path as its `noisePath`;
+    /// an absent key remains absent instead of receiving a generated substitute.
     pub(super) fn noise_texture(&self, path: &str) -> Option<Rc<WeatherNoiseTexture>> {
         self.textures.get(path).map(|entry| Rc::clone(&entry.noise_ref))
     }

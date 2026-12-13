@@ -894,6 +894,7 @@ impl InputHandler {
                 LogisticsBlock::LiquidBridge(config) => Some(config.bridge.range),
                 LogisticsBlock::DuctBridge(config) => Some(config.bridge.range),
                 LogisticsBlock::DirectionLiquidBridge(config) => Some(config.bridge.range),
+                LogisticsBlock::DirectionBridge(config) => Some(config.range),
                 _ => None,
             }
         });

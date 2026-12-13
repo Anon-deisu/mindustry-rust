@@ -64,6 +64,13 @@ impl LogisticsRuntime {
             graphics::{Pal, drawf::line_poly},
             world::blocks::construction_lifecycle::{bridge_link_valid, bridge_state},
         };
+        if let (Some(config), Some(state)) = (
+            super::DirectionBridge::definition(world, build.tile),
+            super::DirectionBridge::state(world, build.tile),
+        ) {
+            draw_direction_bridge_selection(world, units, build, config.range, state, draw);
+            return true;
+        }
         let Some(state) = bridge_state(world, &build.reference) else { return false };
         let tile = world.resolve_tile(build.tile_ref());
         let block = world.resolve_block(&tile.block);
@@ -175,6 +182,22 @@ impl LogisticsRuntime {
                 );
             }
             (
+                LogisticsBlock::DirectionBridge(config),
+                LogisticsState::DirectionBridge(_),
+            ) => {
+                return draw_direction_bridge(
+                    world,
+                    build,
+                    config,
+                    None,
+                    regions,
+                    draw,
+                    lod,
+                    bridge_opacity,
+                    phase,
+                );
+            }
+            (
                 LogisticsBlock::DirectionLiquidBridge(config),
                 LogisticsState::DirectionLiquidBridge(_),
             ) => {
@@ -277,6 +300,86 @@ impl LogisticsRuntime {
         draw.reset();
         true
     }
+}
+
+/// DirectionBridgeBuild.drawSelect calls drawPlace(..., line=false), then
+/// outlines each occupied incoming bridge from its own output end.
+fn draw_direction_bridge_selection(
+    world: &World,
+    units: &crate::entities::UnitWorld,
+    build: &Building,
+    range: i32,
+    state: &super::DirectionBridgeBuild,
+    draw: &mut DrawList,
+) {
+    use crate::{
+        graphics::{Drawf, Pal},
+        world::blocks::autotiler::direction,
+    };
+
+    let x = build.tile_x() as f32 * TILE_SIZE;
+    let y = build.tile_y() as f32 * TILE_SIZE;
+    let [dx, dy] = direction(build.rotation);
+    let output = (1..=range).find_map(|distance| {
+        world
+            .build(build.tile_x() + dx * distance, build.tile_y() + dy * distance)
+            .filter(|other| other.block == build.block && other.team == build.team)
+            .map(|other| (distance, other.tile))
+    });
+    if let Some((distance, tile)) = output {
+        Drawf::dash_line_auto(
+            draw,
+            Pal::PLACING,
+            x + dx as f32 * (TILE_SIZE / 2.0 + 2.0),
+            y + dy as f32 * (TILE_SIZE / 2.0 + 2.0),
+            x + dx as f32 * distance as f32 * TILE_SIZE,
+            y + dy as f32 * distance as f32 * TILE_SIZE,
+        );
+        let found = world.build_at(tile).unwrap();
+        Drawf::square(
+            draw,
+            found.x,
+            found.y,
+            2.0,
+            45.0,
+            Pal::ACCENT,
+            Pal::GRAY,
+            1.0,
+        );
+    }
+
+    for dir in 0..4 {
+        if dir == build.rotation {
+            continue;
+        }
+        let [dx, dy] = direction(dir);
+        let Some(incoming) = state.occupied[((dir + 2) % 4) as usize].as_ref() else {
+            continue;
+        };
+        let found = world.resolve_building_ref(units, incoming, None);
+        let length = (found.tile_x() - build.tile_x())
+            .abs()
+            .max((found.tile_y() - build.tile_y()).abs());
+        Drawf::dash_line_auto(
+            draw,
+            Pal::PLACE,
+            found.x - dx as f32 * (TILE_SIZE / 2.0 + 2.0),
+            found.y - dy as f32 * (TILE_SIZE / 2.0 + 2.0),
+            found.x - dx as f32 * length as f32 * TILE_SIZE,
+            found.y - dy as f32 * length as f32 * TILE_SIZE,
+        );
+        Drawf::square(
+            draw,
+            found.x,
+            found.y,
+            2.0,
+            45.0,
+            Pal::PLACE,
+            Pal::GRAY,
+            1.0,
+        );
+    }
+    draw.reset();
 }
 
 fn draw_direction_bridge(

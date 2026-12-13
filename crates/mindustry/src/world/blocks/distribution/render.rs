@@ -552,7 +552,7 @@ impl LogisticsRuntime {
                     block.name.clone()
                 }]
             }
-            LogisticsBlock::DuctBridge(_) => {
+            LogisticsBlock::DirectionBridge(_) | LogisticsBlock::DuctBridge(_) => {
                 vec![block.name.clone(), format!("{}-dir", block.name)]
             }
             LogisticsBlock::DirectionLiquidBridge(_) => vec![

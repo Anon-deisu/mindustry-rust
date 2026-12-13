@@ -507,7 +507,12 @@ impl MassDriverBuild {
         }
         if self.link_valid(config, world, building.tile) {
             let target = world.build_at(self.link).unwrap();
-            Drawf::circles(draw, target.x, target.y, radius, Pal::PLACE);
+            let target_size = world.resolve_block(&target.block).size;
+            let target_radius = (target_size as f32 / 2.0 + 1.0)
+                * crate::world::TILE_SIZE
+                + sin
+                - 2.0;
+            Drawf::circles(draw, target.x, target.y, target_radius, Pal::PLACE);
             Drawf::arrow(
                 draw,
                 building.x,

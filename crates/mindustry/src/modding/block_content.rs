@@ -163,6 +163,7 @@ pub(crate) fn resolve_class(
         "LiquidBridge" => Ok(BlockClass::LiquidBridge),
         "DuctBridge" => Ok(BlockClass::DuctBridge),
         "DirectionLiquidBridge" => Ok(BlockClass::DirectionLiquidBridge),
+        "DirectionBridge" => Ok(BlockClass::DirectionBridge),
         "LiquidJunction" => Ok(BlockClass::LiquidJunction),
         "PowerSource" => Ok(BlockClass::PowerSource),
         "PowerVoid" => Ok(BlockClass::PowerVoid),

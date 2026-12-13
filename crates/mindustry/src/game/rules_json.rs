@@ -169,18 +169,17 @@ impl Rules {
             "planet".into(),
             name(registry, ContentType::Planet, self.planet)?.into(),
         );
-        object.insert(
-            "sector".into(),
-            match self.sector {
-                Some(sector) => format!(
+        if let Some(sector) = self.sector {
+            object.insert(
+                "sector".into(),
+                format!(
                     "{}-{}",
                     name(registry, ContentType::Planet, sector.planet)?,
                     sector.id
                 )
                 .into(),
-                None => Value::Null,
-            },
-        );
+            );
+        }
         object.insert(
             "spawns".into(),
             if self.spawns.is_null() {

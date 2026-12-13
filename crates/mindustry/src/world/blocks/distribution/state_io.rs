@@ -91,6 +91,7 @@ impl LogisticsState {
             | Self::PowerDiode
             | Self::Battery
             | Self::DuctBridge(_)
+            | Self::DirectionBridge(_)
             | Self::DirectionLiquidBridge(_) => {}
         }
         Ok(self.revision())
@@ -157,6 +158,7 @@ impl LogisticsState {
             | Self::PowerDiode
             | Self::Battery
             | Self::DuctBridge(_)
+            | Self::DirectionBridge(_)
             | Self::DirectionLiquidBridge(_) => {}
         }
         Ok(())
