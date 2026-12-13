@@ -646,9 +646,7 @@ impl Mods {
         force_enable: bool,
         settings: &mut Settings,
     ) -> Result<String, String> {
-        if file.is_dir() {
-            return Err("Importing mod folders is not supported".into());
-        }
+        let source_is_directory = file.is_dir();
         fs::create_dir_all(&self.directory).map_err(|e| e.to_string())?;
         let base = file
             .file_stem()
@@ -662,7 +660,22 @@ impl Mods {
             count += 1;
         }
         let result = (|| {
-            fs::copy(file, &destination).map_err(|e| e.to_string())?;
+            if source_is_directory {
+                let source_name = file
+                    .file_name()
+                    .ok_or("Invalid mod folder: missing directory name")?;
+                let copied_root = destination.join(source_name);
+                for source in super::mod_source::files_recursive(file).map_err(|e| e.to_string())? {
+                    let relative = source
+                        .strip_prefix(file)
+                        .map_err(|e| e.to_string())?;
+                    let target = copied_root.join(relative);
+                    fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
+                    fs::copy(source, target).map_err(|e| e.to_string())?;
+                }
+            } else {
+                fs::copy(file, &destination).map_err(|e| e.to_string())?;
+            }
             let candidate = self.discover(&destination)?.ok_or("Invalid file: No mod.json found.")?;
             self.load_mod(candidate, true, ModState::Enabled, settings)
         })();
@@ -670,8 +683,12 @@ impl Mods {
             Ok(loaded) => loaded,
             Err(error) => {
                 if destination.exists() {
-                    fs::remove_file(&destination)
-                        .map_err(|e| format!("{error}. Failed to delete {}: {e}", destination.display()))?;
+                    let cleanup = if destination.is_dir() {
+                        fs::remove_dir_all(&destination)
+                    } else {
+                        fs::remove_file(&destination)
+                    };
+                    cleanup.map_err(|e| format!("{error}. Failed to delete {}: {e}", destination.display()))?;
                 }
                 return Err(error);
             }

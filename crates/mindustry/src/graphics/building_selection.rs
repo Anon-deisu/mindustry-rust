@@ -316,6 +316,16 @@ pub fn draw_item_select(
             config.draw_select(building, draw);
             return true;
         }
+        if let crate::world::blocks::defense::runtime::DefenseBlock::Shockwave(config) = &*config
+        {
+            let crate::world::blocks::defense::runtime::DefenseState::Shockwave(state) =
+                &world.defense.states[&building.id]
+            else {
+                unreachable!()
+            };
+            state.draw_select(building, config, draw);
+            return true;
+        }
         if let crate::world::blocks::defense::runtime::DefenseBlock::TargetDummy(config) = &*config
         {
             let crate::world::blocks::defense::runtime::DefenseState::TargetDummy(state) =

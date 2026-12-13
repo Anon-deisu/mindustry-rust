@@ -174,6 +174,7 @@ impl LogisticsRuntime {
                     build,
                     &config.bridge,
                     None,
+                    None,
                     regions,
                     draw,
                     lod,
@@ -183,13 +184,14 @@ impl LogisticsRuntime {
             }
             (
                 LogisticsBlock::DirectionBridge(config),
-                LogisticsState::DirectionBridge(_),
+                LogisticsState::DirectionBridge(state),
             ) => {
                 return draw_direction_bridge(
                     world,
                     build,
                     config,
                     None,
+                    Some(state),
                     regions,
                     draw,
                     lod,
@@ -206,6 +208,7 @@ impl LogisticsRuntime {
                     build,
                     &config.bridge,
                     Some(config),
+                    None,
                     regions,
                     draw,
                     lod,
@@ -387,6 +390,7 @@ fn draw_direction_bridge(
     build: &Building,
     config: &super::direction_bridge::DirectionBridge,
     liquid_config: Option<&super::direction_liquid_bridge::DirectionLiquidBridge>,
+    occupied: Option<&super::DirectionBridgeBuild>,
     regions: &impl RegionSource,
     draw: &mut DrawList,
     lod: &Lod,
@@ -487,6 +491,45 @@ fn draw_direction_bridge(
             }
         }
         draw.reset();
+    }
+    if let Some(state) = occupied {
+            use crate::graphics::{Drawf, Pal};
+            use crate::world::blocks::autotiler::direction;
+
+            let mut place = Pal::PLACE;
+            place.a *= opacity;
+            let mut gray = Pal::GRAY;
+            gray.a *= opacity;
+            for dir in 0..4 {
+                if dir == build.rotation {
+                    continue;
+                }
+                let [dx, dy] = direction(dir);
+                let Some(incoming) = state.occupied[((dir + 2) % 4) as usize].as_ref() else {
+                    continue;
+                };
+                let Some(found) = world
+                    .buildings
+                    .values()
+                    .find(|candidate| candidate.reference == *incoming)
+                    .or_else(|| world.building_owned_state(incoming).map(|state| &state.build))
+                else {
+                    continue;
+                };
+                let length = (found.tile_x() - build.tile_x())
+                    .abs()
+                    .max((found.tile_y() - build.tile_y()).abs());
+                Drawf::dash_line_auto(
+                    draw,
+                    place,
+                    found.x - dx as f32 * (TILE_SIZE / 2.0 + 2.0),
+                    found.y - dy as f32 * (TILE_SIZE / 2.0 + 2.0),
+                    found.x - dx as f32 * length as f32 * TILE_SIZE,
+                    found.y - dy as f32 * length as f32 * TILE_SIZE,
+                );
+                Drawf::square(draw, found.x, found.y, 2.0, 45.0, place, gray, 1.0);
+            }
+            draw.reset();
     }
     true
 }
