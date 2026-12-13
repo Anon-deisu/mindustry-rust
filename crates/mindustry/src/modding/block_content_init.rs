@@ -309,7 +309,8 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
     // initializer. Read the actual subtype owner, not the mutable subclass name
     // or an equality test against its distinct anonymous class identity.
     let class = if let Some(definition) = world.logistics.definitions.get(&reference.object_id()) {
-        if matches!(&*definition.borrow(), LogisticsBlock::ThermalGenerator(_) | LogisticsBlock::ConsumeGenerator(_)) {
+        if matches!(&*definition.borrow(), LogisticsBlock::ThermalGenerator(_)
+            | LogisticsBlock::ConsumeGenerator(_) | LogisticsBlock::HeaterGenerator(_)) {
             super::energy_content::initialize(
                 world.blocks.resolve_mut(reference), &mut definition.borrow_mut(), &world.items, &world.liquids,
             );
@@ -333,7 +334,6 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             return Ok(());
         }
         match &*definition.borrow() {
-            LogisticsBlock::HeaterGenerator(_) => BlockClass::HeaterGenerator,
             LogisticsBlock::LaunchPad(_) => BlockClass::LaunchPad,
             LogisticsBlock::LandingPad(_) => BlockClass::LandingPad,
             LogisticsBlock::Accelerator(_) => BlockClass::Accelerator,
@@ -401,17 +401,6 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
     };
     if matches!(class, BlockClass::LaunchPad | BlockClass::LandingPad | BlockClass::Accelerator) {
         crate::world::blocks::campaign::content_init::initialize(world, reference);
-        return Ok(());
-    }
-    if class == BlockClass::HeaterGenerator {
-        let definition = world.logistics.definitions[&reference.object_id()].clone();
-        let mut definition = definition.borrow_mut();
-        let LogisticsBlock::HeaterGenerator(config) = &mut *definition else { unreachable!() };
-        let base = world.blocks.resolve_mut(reference);
-        // ConsumeGenerator.init sets outputs, consumer duration maps and light
-        // before invoking the inherited Block.init.
-        config.init(base);
-        base.initialize_content(&world.items, &world.liquids, false);
         return Ok(());
     }
     if matches!(class, BlockClass::PowerBlock | BlockClass::PowerGenerator) {

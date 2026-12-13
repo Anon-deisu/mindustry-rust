@@ -12,7 +12,7 @@ use crate::{
         blocks::{
             distribution::runtime::{LogisticsBlock, LogisticsState},
             logic::runtime::{LogicRuntime, LogicState},
-            payloads::{PayloadContent, runtime::{PayloadDefinition, PayloadState}},
+            payloads::{BuildingOwnedState, PayloadContent, runtime::{PayloadDefinition, PayloadState}},
             power::PowerNode,
             units::{CargoDefinition, CargoState},
         },
@@ -201,84 +201,15 @@ impl World {
         Ok(())
     }
 
-    /// Reads the source Building.config() value, including the recursive-copy
-    /// behavior used when a Building object is supplied as a configuration.
+    /// Reads the same Building.config() override used by strong-reference copies.
     pub fn building_configuration(&self, id: EntityId) -> Result<Object, String> {
-        let building = &self.buildings[&id];
-        let (block, position) = (building.block.clone(), building.tile);
-        if definition_matches(self.cargo.definitions.get(&block.object_id()), |definition| matches!(definition, CargoDefinition::UnloadPoint(_))) {
-            return Ok(cargo_configuration(self, &building.object_ref()));
-        }
-        if let Some(definition) = self.payloads.definitions.get(&block.object_id()).cloned() {
-            let definition = definition.borrow();
-            if let PayloadDefinition::Units(definition) = &*definition {
-                let PayloadState::Units(state) = &self.payloads.states[&id] else {
-                    unreachable!("unit block owns its unit production state");
-                };
-                return Ok(definition.configuration(state));
-            }
-        }
-
-        if let Some(state) = self.logistics.states.get(&position) {
-            if let LogisticsState::LiquidSource(state)=state {return Ok(state.source.clone().map_or(Object::Null,Object::Liquid));}
-            let item = match state {
-                LogisticsState::ItemSource(state) => Some(state.output_item.clone()),
-                LogisticsState::Sorter(state) => Some(state.sort_item.clone()),
-                LogisticsState::DuctRouter(state) => Some(state.sort_item.clone()),
-                LogisticsState::StackRouter(state) => Some(state.router.sort_item.clone()),
-                LogisticsState::Unloader(state) => Some(state.sort_item.clone()),
-                LogisticsState::DirectionalUnloader(state) => Some(state.unload_item.clone()),
-                _ => None,
-            };
-            if let Some(item) = item {
-                return Ok(item.map_or(Object::Null, |item| {
-                    Object::Item(item)
-                }));
-            }
-        }
-        if definition_matches(self.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::ItemBridge(_)
-                    | LogisticsBlock::BufferedItemBridge(_)
-                    | LogisticsBlock::LiquidBridge(_))) {
-            let offset = self
-                .item_bridge_offset(position)
-                .ok_or_else(|| unavailable(self, &block, "bridge configuration state"))?;
-            return Ok(Object::Point2(Point2::new(offset[0], offset[1]).into()));
-        }
-        if PowerNode::definition(self, position).is_some() {
-            return Ok(Object::Point2Array(
-                self.power_link_offsets(position)
-                    .into_iter()
-                    .map(|offset| Point2::new(offset[0], offset[1]).into())
-                    .collect(),
-            ));
-        }
-        if definition_matches(self.payloads.definitions.get(&block.object_id()), |definition| matches!(definition, PayloadDefinition::Router(_))) {
-            let PayloadState::Router(state) = &self.payloads.states[&id] else {
-                unreachable!()
-            };
-            return Ok(state
-                .sorted
-                .as_ref()
-                .map_or(Object::Null, payload_content_object));
-        }
-        if definition_matches(self.payloads.definitions.get(&block.object_id()), |definition| matches!(definition, PayloadDefinition::Constructor(_))) {
-            let PayloadState::Producer(state) = &self.payloads.states[&id] else {
-                unreachable!()
-            };
-            return Ok(state
-                .recipe
-                .as_ref()
-                .map_or(Object::Null, |block| Object::Block(block.clone())));
-        }
         if let Some(value) =
             LogicRuntime::configuration(self, id).map_err(|error| error.to_string())?
         {
             return Ok(value);
         }
-        if has_configuration(self.resolve_block(&block).subclass.as_deref()) {
-            return Err(unavailable(self, &block, "Building.config override"));
-        }
-        Ok(Object::Null)
+        configuration_for_building(self, &self.buildings[&id], None)
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -341,6 +272,16 @@ pub fn configuration_for_reference_detached(
     let parts = world.building_ref_parts(units);
     let payload = world.building_owned_state(reference);
     let building = parts.resolve(reference, detached_buildings, detached_units, &[]);
+    configuration_for_building(world, building, payload)
+}
+
+// Live schematic capture and strong-reference reads use the same subclass state.
+fn configuration_for_building(
+    world: &World,
+    building: &Building,
+    payload: Option<&BuildingOwnedState>,
+) -> io::Result<Object> {
+    let reference = &building.reference;
     if definition_matches(world.cargo.definitions.get(&building.block.object_id()), |definition| matches!(definition, CargoDefinition::UnloadPoint(_))) {
         return Ok(cargo_configuration(world, reference));
     }
@@ -353,7 +294,7 @@ pub fn configuration_for_reference_detached(
         if let LogisticsState::LiquidSource(state)=state {return Ok(state.source.clone().map_or(Object::Null,Object::Liquid));}
         let item = match state {
             LogisticsState::ItemSource(state) => Some(state.output_item.clone()),
-                LogisticsState::Sorter(state) => Some(state.sort_item.clone()),
+            LogisticsState::Sorter(state) => Some(state.sort_item.clone()),
             LogisticsState::DuctRouter(state) => Some(state.sort_item.clone()),
             LogisticsState::StackRouter(state) => Some(state.router.sort_item.clone()),
             LogisticsState::Unloader(state) => Some(state.sort_item.clone()),
@@ -724,7 +665,8 @@ fn configure_logistics_reference(
         Object::Integer(link) => Some(*link),
         Object::Point2(point) => {
             let point = point.borrow();
-            Some(((building.tile_x() + point.x) << 16) | ((building.tile_y() + point.y) & 0xffff))
+            Some((building.tile_x().wrapping_add(point.x) << 16)
+                | (building.tile_y().wrapping_add(point.y) & 0xffff))
         }
         _ => None,
     };

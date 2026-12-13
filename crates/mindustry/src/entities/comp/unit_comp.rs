@@ -683,8 +683,8 @@ impl Unit {
     pub fn moving(&self) -> bool {
         !self.vel.is_zero_margin(0.01)
     }
-    pub fn can_shoot(&self) -> bool {
-        !self.disarmed
+    pub fn can_shoot(&self, def: &UnitType) -> bool {
+        !self.disarmed && !(def.can_boost && self.is_flying())
     }
     pub fn within(&self, x: f32, y: f32, radius: f32) -> bool {
         Mathf::dst2(self.x, self.y, x, y) < radius * radius

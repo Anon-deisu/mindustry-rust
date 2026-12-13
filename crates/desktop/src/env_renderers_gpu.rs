@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/type/weather/ParticleWeather.java (noise asset lifecycle)
+// Source: core/src/mindustry/entities/effect/NoiseEffect.java
 // Source: core/src/mindustry/graphics/EnvRenderers.java
 // Source: core/src/mindustry/ClientLauncher.java (schematic background)
 // Source: core/src/mindustry/graphics/Shaders.java (SurfaceShader)
@@ -18,11 +19,11 @@ use mindustry::{
 };
 use std::{collections::{HashMap, hash_map::Entry}, error::Error, path::Path, rc::Rc};
 
-/// One standalone texture allocation. Weather fields retain the same resource
-/// metadata handle after ParticleWeather first binds its nullable noise field.
+/// One standalone texture allocation. Weather and effect definitions retain
+/// the same metadata handle when they first bind their nullable texture fields.
 struct EnvironmentTexture {
     texture: Texture,
-    weather_ref: Option<Rc<WeatherNoiseTexture>>,
+    noise_ref: Rc<WeatherNoiseTexture>,
 }
 
 pub(super) struct EnvironmentGpu {
@@ -30,6 +31,7 @@ pub(super) struct EnvironmentGpu {
     textures: HashMap<String, EnvironmentTexture>,
     rays_region: TextureRegion,
     distortion_region: TextureRegion,
+    effect_view: Option<WeatherView>,
     program: glow::Program,
     vao: glow::VertexArray,
     vertices: glow::Buffer,
@@ -77,7 +79,12 @@ impl EnvironmentGpu {
                 }
                 gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, min_filter as i32);
             }
-            textures.insert(path.into(), EnvironmentTexture { texture, weather_ref: None });
+            let noise_ref = Rc::new(WeatherNoiseTexture {
+                path: path.into(),
+                width: texture.width as f32,
+                height: texture.height as f32,
+            });
+            textures.insert(path.into(), EnvironmentTexture { texture, noise_ref });
         }
         let rays = textures["sprites/rays.png"].texture.clone();
         let rays_region =
@@ -122,6 +129,7 @@ impl EnvironmentGpu {
                 textures,
                 rays_region,
                 distortion_region,
+                effect_view: None,
                 program,
                 vao,
                 vertices,
@@ -134,6 +142,14 @@ impl EnvironmentGpu {
 
     pub(super) fn texture(&self, path: &str) -> Texture {
         self.textures[path].texture.clone()
+    }
+
+    pub(super) fn noise_view(&self) -> WeatherView {
+        self.effect_view.unwrap()
+    }
+
+    pub(super) fn noise_texture(&self, path: &str) -> Option<Rc<WeatherNoiseTexture>> {
+        self.textures.get(path).map(|entry| Rc::clone(&entry.noise_ref))
     }
 
     // ParticleWeather.load requests this original standalone asset. Existing
@@ -149,7 +165,12 @@ impl EnvironmentGpu {
             let texture = unsafe {
                 super::upload(gl, image.width(), image.height(), image.as_raw())?
             };
-            entry.insert(EnvironmentTexture { texture, weather_ref: None });
+            let noise_ref = Rc::new(WeatherNoiseTexture {
+                path: path.into(),
+                width: texture.width as f32,
+                height: texture.height as f32,
+            });
+            entry.insert(EnvironmentTexture { texture, noise_ref });
         }
         Ok(())
     }
@@ -171,16 +192,7 @@ impl EnvironmentGpu {
             gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
             gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
         }
-        if let Some(reference) = &entry.weather_ref {
-            return Rc::clone(reference);
-        }
-        let reference = Rc::new(WeatherNoiseTexture {
-            path: path.into(),
-            width: entry.texture.width as f32,
-            height: entry.texture.height as f32,
-        });
-        entry.weather_ref = Some(Rc::clone(&reference));
-        reference
+        Rc::clone(&entry.noise_ref)
     }
 
     /// Draw.blit uses the currently bound framebuffer and viewport. In
@@ -253,6 +265,7 @@ impl Renderer {
     ) {
         let particle = RegionSource::region(self, "particle");
         let environment = &mut self.environment;
+        environment.effect_view = Some(view);
         environment.renderers.draw(
             env,
             fog,

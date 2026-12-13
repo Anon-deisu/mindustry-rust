@@ -83,4 +83,10 @@ impl EffectRenderAssets for Renderer {
     fn cancel_icon(&self) -> TextureRegion {
         self.icon_region("cancel")
     }
+    fn noise_view(&self) -> mindustry::type_::weather::render::WeatherView {
+        self.environment.noise_view()
+    }
+    fn noise_texture(&self, path: &str) -> Option<std::rc::Rc<mindustry::entities::effect::noise_effect::NoiseTexture>> {
+        self.environment.noise_texture(path)
+    }
 }

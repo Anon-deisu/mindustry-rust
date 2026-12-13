@@ -41,7 +41,7 @@ impl WeaponRef {
                 _ => {},
             }
         let bullet = &combat.bullet_types[weapon.bullet as usize];
-        let can = unit.can_shoot();
+        let can = unit.can_shoot(unit_type);
         let last_reload = mount.reload;
         mount.reload = (mount.reload - delta * unit.reload_multiplier).max(0.0);
         mount.recoil = Mathf::approach_delta(

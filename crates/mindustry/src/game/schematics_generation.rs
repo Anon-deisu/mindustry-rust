@@ -98,8 +98,9 @@ impl Schematics {
             &mut World,
             EntityId,
             &Object,
-            &UnitCombatAccess<'_>,
-            &UnitFrameContext<'_, '_>,
+            &mut CombatWorld,
+            &mut UnitCombatAccess<'_>,
+            &mut UnitFrameContext<'_, '_>,
         ) -> Result<(), E>,
     ) -> Result<(), E> {
         let (ox, oy, tiles) = {
@@ -145,7 +146,7 @@ impl Schematics {
             )?;
             if let Some(building) = building {
                 let config = reference.borrow().config.clone();
-                configure(world, building, &config, access, frame)?;
+                configure(world, building, &config, combat, access, frame)?;
             }
         }
         Ok(())
@@ -165,8 +166,9 @@ impl Schematics {
             &mut World,
             EntityId,
             &Object,
-            &UnitCombatAccess<'_>,
-            &UnitFrameContext<'_, '_>,
+            &mut CombatWorld,
+            &mut UnitCombatAccess<'_>,
+            &mut UnitFrameContext<'_, '_>,
         ) -> Result<(), E>,
     ) -> Result<(), E> {
         let source_tiles = schematic.borrow().tiles.clone();
@@ -230,7 +232,7 @@ impl Schematics {
                 frame,
             )? {
                 let config = reference.borrow().config.clone();
-                configure(world, building, &config, access, frame)?;
+                configure(world, building, &config, combat, access, frame)?;
             }
         }
         Ok(())
@@ -249,8 +251,9 @@ impl Schematics {
             &mut World,
             EntityId,
             &Object,
-            &UnitCombatAccess<'_>,
-            &UnitFrameContext<'_, '_>,
+            &mut CombatWorld,
+            &mut UnitCombatAccess<'_>,
+            &mut UnitFrameContext<'_, '_>,
         ) -> Result<(), E>,
     ) -> Result<(), E> {
         let team = frame.state.rules.borrow().default_team;

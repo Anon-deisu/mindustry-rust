@@ -70,8 +70,9 @@ pub type ConfigureCallback<'a, E> = dyn FnMut(
         &mut World,
         EntityId,
         &Object,
-        &UnitCombatAccess<'_>,
-        &UnitFrameContext<'_, '_>,
+        &mut CombatWorld,
+        &mut UnitCombatAccess<'_>,
+        &mut UnitFrameContext<'_, '_>,
     ) -> Result<(), E>
     + 'a;
 
@@ -170,8 +171,8 @@ impl BaseGenerator {
                 y,
                 team,
                 false,
-                |world, building, config, access, frame| {
-                    (callbacks.configure)(world, building, config, access, frame)
+                |world, building, config, combat, access, frame| {
+                    (callbacks.configure)(world, building, config, combat, access, frame)
                 },
             )?;
             let building = world
@@ -579,8 +580,8 @@ impl BaseGenerator {
             place_y,
             team,
             false,
-            |world, building, config, access, frame| {
-                (callbacks.configure)(world, building, config, access, frame)
+            |world, building, config, combat, access, frame| {
+                (callbacks.configure)(world, building, config, combat, access, frame)
             },
         )?;
         if let Some(ContentValue::Item(item)) = &part.required

@@ -273,7 +273,7 @@ impl StatusFrame<'_, '_, '_> {
         let definition = self.units.status_effects.resolve(effect);
         if !headless && definition.effect != "none"
             && Mathf::chance_delta(&mut self.world.rng, definition.effect_chance as f64, delta)
-            && !self.unit().hidden_in_fog {
+            && !self.unit().in_fog_to_player(self.frame) {
             let hit_size = self.units.resolve_unit_type(self.unit().type_ref()).hit_size;
             let length = self.world.rng.random(-hit_size / 2.0, hit_size / 2.0);
             let angle = self.world.rng.random(0.0, Mathf::PI2);

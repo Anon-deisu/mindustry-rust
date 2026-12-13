@@ -351,13 +351,14 @@ impl RepairBeamWeapon {
         base: &Weapon,
         unit: &Unit,
         mount: &mut WeaponMount,
+        def: &crate::type_::UnitType,
         target: Option<HealBeamTarget>,
         time: f32,
         regions: &impl RegionSource,
         draw: &mut DrawList,
         lod: &Lod,
     ) {
-        if !unit.can_shoot() {
+        if !unit.can_shoot(def) {
             return;
         }
         let heal = mount.heal.as_mut().unwrap();

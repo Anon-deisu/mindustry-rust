@@ -272,15 +272,20 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
         aim: Vec2,
     ) -> Option<Vec2> {
         if definition.collides_ground {
-            if let Some(building) = bullet.aim_tile.and_then(|tile| self.world.build_at(tile)) {
+            if let Some(reference) = bullet.aim_tile.and_then(|tile| self.aim_building_ref(tile)) {
+                let building = self.building_reference(&reference);
                 if building.team != bullet.team && !bullet.has_collided(building.id) {
                     return Some(Vec2::new(building.x, building.y));
                 }
             }
         }
-        if bullet.team == 0 && !definition.heals() {
+        // Healing shots pass a null viewer to Units.closestTarget and the firing team as source.
+        let viewer = (!definition.heals()).then_some(bullet.team);
+        if viewer == Some(0) {
             return None;
         }
+        let rules = self.frame.state.rules.borrow();
+        let campaign = self.frame.state.is_campaign();
         let mut target = None;
         let mut closest = 0.0;
         let mut priority = -99999.0;
@@ -301,11 +306,14 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                 if unit.team == bullet.team
                     || unit.team == 0
                     || unit.dead
-                    || !unit.added
-                    || unit.hidden_in_fog
-                    || !unit.targetable(ty, bullet.team)
                     || !unit.check_target(definition.collides_air, definition.collides_ground)
                     || bullet.has_collided(unit.id)
+                    || !unit.targetable(ty, bullet.team)
+                    || viewer.is_some_and(|team| {
+                        crate::input::command_selection_queries::unit_in_fog(
+                            unit, team, self.frame.fog, &rules, campaign,
+                        )
+                    })
                 {
                     continue;
                 }
@@ -324,19 +332,51 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
         if target.is_some() || !definition.collides_ground {
             return target;
         }
-        for building in self.world.buildings.values() {
+        let detached_building = self.detached_building.as_deref();
+        let detached_unit = self.detached.as_deref();
+        let index = BuildingIndexContext::new(self.world, self.units.world).with_detached(
+            detached_building.as_slice(), detached_unit.as_slice(), &[],
+        );
+        let range = definition.homing_range;
+        if let Some(team) = viewer {
+            let id = self.world.block_indexer.find_enemy_tile(
+                self.world,
+                &index,
+                team,
+                aim.x,
+                aim.y,
+                range,
+                rules.core_capture,
+                |building| self.world.resolve_block(&building.block).priority,
+                |building| !bullet.has_collided(building.id),
+                |building| self.frame.fog.building_is_discovered(
+                    building, viewer, self.world, &rules, campaign,
+                ),
+                None,
+            )?;
+            let building = self.captured_building(id);
+            return Some(Vec2::new(building.x, building.y));
+        }
+        // A null viewer includes damaged allies, even blocks that cannot normally be targeted.
+        for id in self.world.block_indexer.all_buildings(self.world, &index, aim.x, aim.y, range) {
+            let building = self.captured_building(id);
             let block = self.world.resolve_block(&building.block);
-            if building.dead
-                || !block.targetable
+            if (building.team == 0 && !rules.core_capture)
+                || (building.team != bullet.team && !block.targetable)
+                || (building.team == bullet.team && !building.damaged())
                 || bullet.has_collided(building.id)
-                || !(building.team != bullet.team || definition.heals() && building.damaged())
+                || !self.frame.fog.building_is_discovered(
+                    building, viewer, self.world, &rules, campaign,
+                )
             {
                 continue;
             }
-            let distance = Mathf::dst2(building.x, building.y, aim.x, aim.y);
-            if distance < definition.homing_range * definition.homing_range
-                && (target.is_none() || distance < closest || block.priority > priority)
-                && block.priority >= priority
+            let distance = Mathf::dst(building.x, building.y, aim.x, aim.y)
+                - block.size as f32 * 8.0 / 2.0;
+            if distance < range
+                && (target.is_none()
+                    || (distance < closest && block.priority >= priority)
+                    || block.priority > priority)
             {
                 target = Some(Vec2::new(building.x, building.y));
                 closest = distance;
@@ -808,23 +848,25 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                     definition.splash_damage_radius,
                     Building::damaged,
                 );
-                for id in candidates {
-                    let building = &self.world.buildings[&id];
+                let buildings: Vec<_> = candidates.into_iter()
+                    .map(|id| self.capture_building(id))
+                    .collect();
+                for reference in buildings {
+                    let building = self.building_reference(&reference);
+                    let (x, y, block) = (building.x, building.y, building.block.clone());
                     self.frame.emit_effect_data(
                         &self.world.timers,
                         &definition.heal_effect,
-                        building.x,
-                        building.y,
+                        x,
+                        y,
                         0.0,
                         definition.heal_color,
-                        Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData {
-                            block: building.block.clone(),
-                        })),
+                        Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData { block })),
                         None,
                         None,
                     );
-                    let reference = building.object_ref();
-                    let amount = definition.heal_percent / 100.0 * building.max_health
+                    let amount = definition.heal_percent / 100.0
+                        * self.building_reference(&reference).max_health
                         + definition.heal_amount;
                     self.heal_building_reference(&reference, amount)?;
                 }
@@ -841,8 +883,11 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                     definition.splash_damage_radius,
                     |building| building.team != bullet.team,
                 );
-                for id in candidates {
-                    let tile = self.captured_building(id).tile;
+                let buildings: Vec<_> = candidates.into_iter()
+                    .map(|id| self.capture_building(id))
+                    .collect();
+                for reference in buildings {
+                    let tile = self.building_reference(&reference).tile;
                     self.create_fire_at_tile(Some(tile))?;
                 }
             }

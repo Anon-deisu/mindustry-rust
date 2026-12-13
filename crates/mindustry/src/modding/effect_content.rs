@@ -1,16 +1,16 @@
 // Source: core/src/mindustry/mod/ContentParser.java (Effect class parser)
-// Source: core/src/mindustry/entities/effect/{MultiEffect,RadialEffect,WrapEffect,SeqEffect,SoundEffect}.java
+// Source: core/src/mindustry/entities/effect/{MultiEffect,NoiseEffect,RadialEffect,WrapEffect,SeqEffect,SoundEffect}.java
 use super::declared_assets::EffectSoundContext;
 use super::patch_fields::{boolean, color, integer, interpolation_value, number, string};
 use crate::{
     arc::{graphics::Color, math::Interp},
-    entities::effect::{Effect, EffectCreation, EffectSystem, ExplosionEffect, ParticleEffect, SeqEffect, SoundEffect, TriangleEffect, WaveEffect},
+    entities::effect::{Effect, EffectCreation, EffectSystem, ExplosionEffect, NoiseEffect, ParticleEffect, SeqEffect, SoundEffect, TriangleEffect, WaveEffect},
     io::json_reader::Jval,
 };
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Copy)]
-enum Class { Base, Particle, Wave, Explosion, Triangle, Radial, Multi, Wrap, Seq, Sound }
+enum Class { Base, Particle, Wave, Explosion, Triangle, Noise, Radial, Multi, Wrap, Seq, Sound }
 
 /// Constructs into the actual EffectSystem. The returned private name retains
 /// that definition; it is not an Fx symbol available to later JSON string reads.
@@ -52,6 +52,7 @@ pub(super) fn read(
         Class::Wave => WaveEffect::new().register(effects, name.clone()),
         Class::Explosion => ExplosionEffect::new().register(effects, name.clone()),
         Class::Triangle => TriangleEffect::new().register(effects, name.clone()),
+        Class::Noise => NoiseEffect::new().register(effects, name.clone()),
         Class::Multi => effects.register_multi(name.clone(), Vec::new()),
         Class::Seq => SeqEffect::new().register(effects, name.clone()),
         Class::Sound => effects.register_sound(name.clone(), SoundEffect::new()),
@@ -98,6 +99,12 @@ pub(super) fn read(
                     .downcast_mut::<ExplosionEffect>().unwrap();
                 explosion(data, &field, value, warnings)?
             }
+            Class::Noise => {
+                let base = effects.definitions.get_mut(&id).unwrap();
+                let data = base.definition_data.as_ref().unwrap()
+                    .downcast_ref::<RefCell<NoiseEffect<()>>>().unwrap();
+                noise(&mut data.borrow_mut(), &field, value, warnings)?
+            }
             Class::Radial | Class::Multi | Class::Wrap | Class::Seq | Class::Sound => {
                 wrapper(class, id, &field, value, effects, sounds, warnings, allow_class_resolution)?
             }
@@ -119,6 +126,7 @@ impl Class {
         match self {
             Self::Base => "Effect", Self::Particle => "ParticleEffect", Self::Wave => "WaveEffect",
             Self::Explosion => "ExplosionEffect", Self::Triangle => "TriangleEffect",
+            Self::Noise => "NoiseEffect",
             Self::Radial => "RadialEffect", Self::Multi => "MultiEffect", Self::Wrap => "WrapEffect",
             Self::Seq => "SeqEffect", Self::Sound => "SoundEffect",
         }
@@ -151,8 +159,7 @@ fn resolve_class(name: &str, allow_class_resolution: bool, warnings: &mut Vec<St
         Some("mindustry.entities.effect.WrapEffect") => Class::Wrap,
         Some("mindustry.entities.effect.SeqEffect") => Class::Seq,
         Some("mindustry.entities.effect.SoundEffect") => Class::Sound,
-        Some("mindustry.entities.effect.NoiseEffect") =>
-            return Err(format!("Effect class '{name}' requires its native constructor")),
+        Some("mindustry.entities.effect.NoiseEffect") => Class::Noise,
         Some(_) if mapped.is_some() || qualified.is_some() => return Err(format!("Class '{name}' is not an Effect constructor")),
         _ => {
             warnings.push(format!("No type '{name}' found, defaulting to type 'ParticleEffect'"));
@@ -234,6 +241,28 @@ fn explosion(target: &mut ExplosionEffect, name: &str, value: &Jval, warnings: &
         "sparkRad" => spark_rad: scalar, "sparkLen" => spark_len: scalar,
         "smokeSize" => smoke_size: scalar, "smokeSizeBase" => smoke_size_base: scalar,
         "smokeRad" => smoke_rad: scalar, "smokes" => smokes: count, "sparks" => sparks: count,
+    ))
+}
+fn noise(target: &mut NoiseEffect<()>, name: &str, value: &Jval, warnings: &mut Vec<String>) -> Result<bool, String> {
+    if name == "color" && matches!(value, Jval::Null) {
+        target.color = None;
+        return Ok(true);
+    }
+    if name == "tex" {
+        if matches!(value, Jval::Null) {
+            target.tex = None;
+            return Ok(true);
+        }
+        return Err("NoiseEffect.tex requires a loaded native Texture object".into());
+    }
+    Ok(fields!(target, name, value, warnings;
+        "noisePath" => noise_path: text, "color" => color: optional_tint,
+        "noiseScl" => noise_scl: scalar, "opacity" => opacity: scalar,
+        "baseSpeed" => base_speed: scalar, "intensity" => intensity: scalar,
+        "windX" => wind_x: scalar, "windY" => wind_y: scalar,
+        "layers" => layers: count, "layerSpeedMul" => layer_speed_mul: scalar,
+        "layerAlphaMul" => layer_alpha_mul: scalar, "layerSclMul" => layer_scl_mul: scalar,
+        "layerColorMul" => layer_color_mul: scalar,
     ))
 }
 fn wrapper(class: Class, id: i32, name: &str, value: &Jval, effects: &mut EffectSystem, sounds: &EffectSoundContext<'_>, warnings: &mut Vec<String>, allow_class_resolution: bool) -> Result<bool, String> {

@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/mod/ContentParser.java
-// Source: core/src/mindustry/world/blocks/power/{ThermalGenerator,ConsumeGenerator}.java
+// Source: core/src/mindustry/world/blocks/power/{ThermalGenerator,ConsumeGenerator,HeaterGenerator}.java
 use super::{
     crafter_content::read_drawer, declared_assets::DeclaredReadAssets,
     drill_content::read_multipliers, patch_fields::PatchObject,
@@ -12,7 +12,7 @@ use crate::{
     type_::{ItemStore, LiquidStore},
     world::{
         Block, BlockClass,
-        blocks::distribution::runtime::LogisticsBlock,
+        blocks::{distribution::runtime::LogisticsBlock, power::HeaterGenerator},
         consumers::{ConsumeLiquidFilter, Consumer, ConsumerRef},
     },
 };
@@ -48,7 +48,8 @@ pub(super) fn read_field(
         LogisticsBlock::VariableReactor(config) => &mut config.generator,
         LogisticsBlock::ImpactReactor(config) => &mut config.generator,
         LogisticsBlock::NuclearReactor(config) => &mut config.generator,
-        LogisticsBlock::ConsumeGenerator(config) => match name {
+        LogisticsBlock::ConsumeGenerator(config)
+        | LogisticsBlock::HeaterGenerator(HeaterGenerator { consumer: config, .. }) => match name {
             "itemDurationMultipliers" => {
                 read_multipliers(&mut config.item_duration_multipliers, value, registry)?;
                 return Ok(true);
@@ -122,6 +123,12 @@ pub(super) fn initialize(
         LogisticsBlock::ConsumeGenerator(config) => {
             // Built-ins already ran init. A no-type override may have replaced
             // their fuel. findConsumer must search the final consumeBuilder.
+            block.consumers.clear();
+            config.init(block);
+            block.initialize_content(items, liquids, false);
+        }
+        LogisticsBlock::HeaterGenerator(config) => {
+            // HeaterGenerator inherits ConsumeGenerator.init and the final fuel lookup.
             block.consumers.clear();
             config.init(block);
             block.initialize_content(items, liquids, false);

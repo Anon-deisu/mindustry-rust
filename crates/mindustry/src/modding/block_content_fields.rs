@@ -130,10 +130,11 @@ pub(super) fn read_fields(
         {
             continue;
         }
-        // LaunchPad declares its own lightColor, shadowing Block.lightColor.
-        let launch_light_color = name == "lightColor"
+        // Both subclasses declare lightColor, shadowing Block.lightColor.
+        let subclass_light_color = name == "lightColor"
             && world.logistics.definition(reference).is_some_and(|definition| {
-                matches!(&*definition, crate::world::blocks::distribution::runtime::LogisticsBlock::LaunchPad(_))
+                use crate::world::blocks::distribution::runtime::LogisticsBlock;
+                matches!(&*definition, LogisticsBlock::LaunchPad(_) | LogisticsBlock::NuclearReactor(_))
             });
         if let Some(definition) = &crafter {
             if super::crafter_content::read_field(
@@ -237,7 +238,7 @@ pub(super) fn read_fields(
                 assets,
                 &mut warnings,
             )?,
-            "lightColor" if !launch_light_color => assign_declared(
+            "lightColor" if !subclass_light_color => assign_declared(
                 Field::Color(&mut block.light_color),
                 value,
                 registry,

@@ -20,8 +20,7 @@ use crate::{
     },
     type_::{Planet, SectorId, SectorPreset, Weather, WeatherEntry},
     world::{
-        WorldParams, blocks::logic::LogicBlock,
-        building_configuration::BuildingConfigurationContext, meta::VisibilityContext,
+        WorldParams, blocks::logic::LogicBlock, meta::VisibilityContext,
     },
 };
 use std::{
@@ -294,31 +293,14 @@ impl SectorLoader {
         world: &mut World,
         id: EntityId,
         value: &Object,
-        access: &UnitCombatAccess<'_>,
-        frame: &UnitFrameContext<'_, '_>,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
-        let visibility = crate::core::logic::frame_build_visibility(world, frame);
-        let advanced_launch_pad_unlocked = crate::core::logic::advanced_launch_pad_unlocked_for(
-            world,
-            frame.state,
-            frame.services.net.client(),
-        );
-        world
-            .configure_any(
-                id,
-                value,
-                access.world,
-                &BuildingConfigurationContext {
-                    rules: &frame.state.rules.borrow(),
-                    playtesting: frame.state.playtesting_map.is_some(),
-                    unit_types: &access.unit_types,
-                    visibility: &visibility,
-                    advanced_launch_pad_unlocked,
-                    planet: frame.state.rules.borrow().sector.map(|key| key.planet),
-                    sun_id: crate::content::Planets::SUN,
-                },
-            )
-            .map_err(io::Error::other)
+        let reference = world.buildings[&id].object_ref();
+        crate::net::input_calls::building_configure_any(
+            frame, world, access.world, combat, &reference, value,
+        )
     }
 
     fn place_launch(

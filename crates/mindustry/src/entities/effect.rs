@@ -28,6 +28,8 @@ pub mod effect_state;
 pub(crate) mod lines;
 pub mod explosion_effect;
 pub use explosion_effect::ExplosionEffect;
+pub mod noise_effect;
+pub use noise_effect::NoiseEffect;
 pub mod particle_effect;
 pub use particle_effect::ParticleEffect;
 pub mod payload_transfer;
@@ -51,6 +53,10 @@ pub trait EffectRenderAssets: crate::graphics::draw::RegionSource {
     fn warning_icon(&self) -> crate::graphics::TextureRegion;
     fn cancel_icon(&self) -> crate::graphics::TextureRegion;
     fn draw_scale(&self) -> f32;
+    /// The current frame camera and Time.time used by full-camera effects.
+    fn noise_view(&self) -> crate::type_::weather::render::WeatherView;
+    /// Core.assets.getOrNull only returns an already-loaded standalone texture.
+    fn noise_texture(&self, path: &str) -> Option<Rc<noise_effect::NoiseTexture>>;
 }
 
 pub type EffectData = Rc<dyn Any>;

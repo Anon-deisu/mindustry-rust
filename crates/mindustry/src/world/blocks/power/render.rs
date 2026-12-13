@@ -57,6 +57,7 @@ impl LogisticsRuntime {
             LogisticsBlock::SolarGenerator(config) => &mut config.generator.drawer,
             LogisticsBlock::ThermalGenerator(config) => &mut config.generator.drawer,
             LogisticsBlock::ConsumeGenerator(config) => &mut config.generator.drawer,
+            LogisticsBlock::HeaterGenerator(config) => &mut config.consumer.generator.drawer,
             LogisticsBlock::VariableReactor(config) => &mut config.generator.drawer,
             LogisticsBlock::ImpactReactor(config) => &mut config.generator.drawer,
             _ => return,

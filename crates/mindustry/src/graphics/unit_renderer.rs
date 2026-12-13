@@ -414,7 +414,7 @@ impl UnitRenderer {
                 | WeaponBehavior::PointDefense(_)
                 | WeaponBehavior::PointDefenseBullet(_) => {}
                 WeaponBehavior::RepairBeam(repair) => {
-                    let target = if unit.can_shoot() && !weapon.controllable {
+                    let target = if unit.can_shoot(def) && !weapon.controllable {
                         mount.target.as_ref().and_then(|target| match target {
                         WeaponTargetRef::Unit(reference) => {
                             let target = units.resolve_ref(world, reference, Some(unit));
@@ -443,7 +443,7 @@ impl UnitRenderer {
                     } else {
                         None
                     };
-                    repair.draw(&weapon, unit, &mut mount, target, time, regions, draw, lod);
+                    repair.draw(&weapon, unit, &mut mount, def, target, time, regions, draw, lod);
                 }
                 WeaponBehavior::Mine(mine) => mine.draw(
                     &weapon,
