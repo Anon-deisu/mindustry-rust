@@ -205,6 +205,7 @@ impl PatchObject for SectorPreset {
             "outlineRadius" => Field::I32(&mut self.outline_radius),
             "outlineColor" => Field::Color(&mut self.outline_color),
             "fileName" => Field::OptionalText(&mut self.file_name),
+            "planet" => Field::OptionalContent(&mut self.planet, ContentType::Planet),
             name => return unlockable_field(&mut self.unlockable, name),
         })
     }
