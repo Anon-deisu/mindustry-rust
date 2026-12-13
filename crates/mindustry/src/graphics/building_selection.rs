@@ -772,5 +772,9 @@ pub fn draw_configure(
             return true;
         }
     }
-    false
+    // BuildingComp.drawConfigure is inherited by the ordinary configurable
+    // blocks (Core, LandingPad, UnitFactory, Constructor, PayloadRouter,
+    // Message/Canvas/Light, and the remaining selector panels).
+    draw_configure_base(world, building, draw);
+    true
 }
