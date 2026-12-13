@@ -475,16 +475,14 @@ fn configured_base_parts_detached(
     value: &Object,
     mut detached: Option<&mut crate::entities::Unit>,
 ) -> io::Result<()> {
-    if let Some(builder) = builder {
-        let player = match &units.resolve_ref(world, builder, detached.as_deref()).controller {
-            crate::entities::units::unit_controller::UnitControllerKind::Player(player) => Some(player.clone()),
-            _ => None,
-        };
-        if let Some(player) = player {
-            world
-                .resolve_building_ref_mut_with_detached(units, reference, None, detached.as_deref_mut(), None)
-                .update_last_access(frame.players.resolve_handle(&player));
-        }
+    let builder_player = builder.and_then(|builder| match &units.resolve_ref(world, builder, detached.as_deref()).controller {
+        crate::entities::units::unit_controller::UnitControllerKind::Player(player) => Some(player.clone()),
+        _ => None,
+    });
+    if let Some(player) = builder_player.as_ref() {
+        world
+            .resolve_building_ref_mut_with_detached(units, reference, None, detached.as_deref_mut(), None)
+            .update_last_access(frame.players.resolve_handle(player));
     }
     let block = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]).block.clone();
     if definition_matches(world.cargo.definitions.get(&block.object_id()), |definition| matches!(definition, CargoDefinition::UnloadPoint(_))) {
@@ -593,6 +591,27 @@ fn configured_base_parts_detached(
             }
             return Ok(());
         }
+    }
+    if let (Object::Integer(team), true) = (value, frame.state.rules.borrow().core_build_and_config)
+        && definition_matches(world.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::Core(_)))
+    {
+        let next = crate::game::Team::get(*team).id;
+        if let (Some(builder), Some(player)) = (builder, builder_player.as_ref()) {
+            units.resolve_ref_mut(world, builder, detached.as_deref_mut()).team = next;
+            frame.players.resolve_handle_mut(player).team = next;
+        }
+        crate::world::blocks::defense::block_unit_world::change_team(
+            world,
+            combat,
+            units,
+            frame,
+            reference,
+            next,
+            true,
+            detached.as_deref_mut(),
+            None,
+        )?;
+        return Ok(());
     }
     if let Object::Building(source) = value {
         let config = configuration_for_reference_detached(
