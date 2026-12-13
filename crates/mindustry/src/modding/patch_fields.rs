@@ -114,6 +114,8 @@ pub(crate) enum Field<'a> {
     RequiredLiquidEntry(&'a mut RequirementArray<LiquidStack>, usize),
     RequiredItemField(RequirementRef<ItemStack>, RequirementMember),
     RequiredLiquidField(RequirementRef<LiquidStack>, RequirementMember),
+    Abilities(&'a mut Vec<crate::entities::abilities::Ability>),
+    Ability(&'a mut crate::entities::abilities::Ability),
     Patterns(&'a mut Vec<crate::entities::pattern::Pattern>),
     Pattern(&'a mut crate::entities::pattern::Pattern),
     Weapons(&'a mut WeaponArray),
@@ -205,6 +207,8 @@ pub(crate) enum Stored {
     RequiredItemAmount(RequirementRef<ItemStack>, i32),
     RequiredLiquidContent(RequirementRef<LiquidStack>, ContentRef),
     RequiredLiquidAmount(RequirementRef<LiquidStack>, f32),
+    Abilities(Vec<crate::entities::abilities::Ability>),
+    Ability(crate::entities::abilities::Ability),
     Patterns(Vec<crate::entities::pattern::Pattern>),
     Pattern(crate::entities::pattern::Pattern),
     Weapons(WeaponArray),
@@ -458,6 +462,11 @@ impl<'a> Field<'a> {
             }
             Self::TurretCoolant(None) => Err("Cannot resolve field on null turret coolant".into()),
             Self::Shared(field) => Ok(Self::Shared(field.child(name, registry)?)),
+            Self::Abilities(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Ability(&mut values[index]))
+            }
+            Self::Ability(value) => ability_field(value, name),
             Self::Patterns(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Pattern(&mut values[index]))
@@ -590,6 +599,8 @@ impl<'a> Field<'a> {
         matches!(
             self,
             Self::Object(_)
+                | Self::Abilities(_)
+                | Self::Ability(_)
                 | Self::Color(_)
                 | Self::Colors(_)
                 | Self::RectArray(_)
@@ -717,6 +728,8 @@ impl<'a> Field<'a> {
             Self::RequiredItemField(stack, RequirementMember::Amount) => Stored::RequiredItemAmount(stack.clone(), stack.borrow().amount),
             Self::RequiredLiquidField(stack, RequirementMember::Content) => Stored::RequiredLiquidContent(stack.clone(), stack.borrow().liquid.clone()),
             Self::RequiredLiquidField(stack, RequirementMember::Amount) => Stored::RequiredLiquidAmount(stack.clone(), stack.borrow().amount),
+            Self::Abilities(v) => Stored::Abilities((**v).clone()),
+            Self::Ability(v) => Stored::Ability((**v).clone()),
             Self::Weapons(v) => Stored::Weapons((**v).clone()),
             Self::WeaponRef(v) => Stored::WeaponRef((**v).clone()),
             Self::PatternRef(v) => Stored::PatternRef((**v).clone()),
@@ -835,6 +848,8 @@ impl<'a> Field<'a> {
             (Self::LiquidStacks(v), Stored::LiquidStacks(p)) => *v = p,
             (Self::RequiredItems(v), Stored::RequiredItems(p)) => *v = p,
             (Self::RequiredLiquids(v), Stored::RequiredLiquids(p)) => *v = p,
+            (Self::Abilities(v), Stored::Abilities(p)) => *v = p,
+            (Self::Ability(v), Stored::Ability(p)) => *v = p,
             (Self::Weapons(v), Stored::Weapons(p)) => *v = p,
             (Self::WeaponRef(v), Stored::WeaponRef(p)) => *v = p,
             (Self::PatternRef(v), Stored::PatternRef(p)) => *v = p,
@@ -958,6 +973,8 @@ impl<'a> Field<'a> {
             Self::Color(v) => *v = color(value)?,
             Self::Colors(v) => *v = array(value)?.iter().map(color).collect::<Result<_, _>>()?,
             Self::RectArray(v) => *v = array(value)?.iter().map(rect).collect::<Result<_, _>>()?,
+            Self::Abilities(v) => *v = array(value)?.iter().map(|value| ability(value, registry)).collect::<Result<_, _>>()?,
+            Self::Ability(v) => *v = ability(value, registry)?,
             Self::OptionalColor(v) => {
                 *v = if matches!(value, Jval::Null) {
                     None
@@ -1214,6 +1231,9 @@ impl<'a> Field<'a> {
         };
         match self {
             Self::ContentRefSet(target, kind) => target.extend(values.iter().map(|value| resource_ref(value, kind, registry)).collect::<Result<Vec<_>, _>>()?),
+            Self::Abilities(target) => target.extend(
+                values.iter().map(|value| ability(value, registry)).collect::<Result<Vec<_>, _>>()?,
+            ),
             Self::BlockFlags(target) => {
                 let added = super::block_content_fields::parse_flags(values)?;
                 target.extend(added);
@@ -1655,6 +1675,327 @@ fn liquid_stack(value: &Jval, registry: &ContentRegistry) -> Result<LiquidStack,
 fn weapon(value: &Jval, registry: &ContentRegistry) -> Result<WeaponRef, String> {
     weapon_with(value, registry, &mut |field, value| field.assign(value, registry))
 }
+fn ability(value: &Jval, registry: &ContentRegistry) -> Result<crate::entities::abilities::Ability, String> {
+    ability_with(value, registry, &mut |field, value| field.assign(value, registry))
+}
+pub(crate) fn ability_with_assets(
+    value: &Jval,
+    registry: &ContentRegistry,
+    assets: &mut super::declared_assets::DeclaredReadAssets<'_>,
+    warnings: &mut Vec<String>,
+) -> Result<crate::entities::abilities::Ability, String> {
+    ability_with(value, registry, &mut |field, value| {
+        if field.bullet_field() {
+            assets.assign_bullet(field, value, registry, warnings)
+        } else {
+            assets.assign(field, value, registry, warnings)
+        }
+    })
+}
+fn ability_with(
+    value: &Jval,
+    registry: &ContentRegistry,
+    assign: &mut impl for<'field> FnMut(Field<'field>, &Jval) -> Result<(), String>,
+) -> Result<crate::entities::abilities::Ability, String> {
+    use crate::entities::abilities::{
+        Ability, ArmorPlateAbility, EmptyDataAbility, EnergyFieldAbility, ForceFieldAbility,
+        LiquidExplodeAbility, LiquidRegenAbility, MoveEffectAbility, MoveLightningAbility,
+        RegenAbility, RepairFieldAbility, ShieldArcAbility, ShieldRegenFieldAbility,
+        SpawnDeathAbility, StatusFieldAbility, SuppressionFieldAbility, UnitSpawnAbility,
+    };
+
+    let Jval::Object(fields) = value else {
+        return Err("Ability constructor requires an object".into());
+    };
+    let name = fields
+        .iter()
+        .find(|(name, _)| name == "type")
+        .map(|(_, value)| string(value))
+        .transpose()?
+        .ok_or("Ability constructor requires a 'type' string")?;
+    let mut chars = name.chars();
+    let class = chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    });
+    let mut ability = match class.as_str() {
+        "ArmorPlateAbility" => Ability::ArmorPlate(ArmorPlateAbility::default()),
+        "EmptyDataAbility" => Ability::EmptyData(EmptyDataAbility::default()),
+        "EnergyFieldAbility" => Ability::EnergyField(EnergyFieldAbility::with_defaults(registry)),
+        "ForceFieldAbility" => Ability::ForceField(ForceFieldAbility::default()),
+        "LiquidExplodeAbility" => Ability::LiquidExplode(LiquidExplodeAbility::new(
+            registry.liquid_builtin_reference(crate::content::Liquids::WATER),
+        )),
+        "LiquidRegenAbility" => Ability::LiquidRegen(LiquidRegenAbility::default()),
+        "MoveEffectAbility" => Ability::MoveEffect(MoveEffectAbility::default()),
+        "MoveLightningAbility" => Ability::MoveLightning(MoveLightningAbility::default()),
+        "RegenAbility" => Ability::Regen(RegenAbility::default()),
+        "RepairFieldAbility" => Ability::RepairField(RepairFieldAbility::default()),
+        "ShieldArcAbility" => Ability::ShieldArc(ShieldArcAbility::default()),
+        "ShieldRegenFieldAbility" => Ability::ShieldRegenField(ShieldRegenFieldAbility::default()),
+        "SpawnDeathAbility" => Ability::SpawnDeath(SpawnDeathAbility::default()),
+        "StatusFieldAbility" => Ability::StatusField(StatusFieldAbility::default()),
+        "SuppressionFieldAbility" => Ability::SuppressionField(SuppressionFieldAbility::default()),
+        "UnitSpawnAbility" => Ability::UnitSpawn(UnitSpawnAbility::default()),
+        _ => return Err(format!("Unsupported Ability class '{name}'")),
+    };
+    for (name, value) in fields {
+        if name != "type" {
+            assign(ability_field(&mut ability, name)?, value)?;
+        }
+    }
+    Ok(ability)
+}
+fn ability_field<'a>(
+    ability: &'a mut crate::entities::abilities::Ability,
+    name: &str,
+) -> Result<Field<'a>, String> {
+    use crate::entities::abilities::Ability;
+
+    match name {
+        "display" => return Ok(Field::Bool(&mut ability.data_mut().display)),
+        "data" => return Ok(Field::F32Cell(&ability.data().data)),
+        _ => {}
+    }
+    Ok(match ability {
+        Ability::ArmorPlate(value) => match name {
+            "plateRegion" | "shineRegion" => return Err(format!(
+                "Ability TextureRegion field '{name}' requires an atlas-backed region resolver"
+            )),
+            "plateSuffix" => Field::Text(&mut value.plate_suffix),
+            "shineSuffix" => Field::Text(&mut value.shine_suffix),
+            "color" => Field::OptionalColor(&mut value.color),
+            "shineSpeed" => Field::F32(&mut value.shine_speed),
+            "z" => Field::F32(&mut value.z),
+            "drawPlate" => Field::Bool(&mut value.draw_plate),
+            "drawShine" => Field::Bool(&mut value.draw_shine),
+            "healthMultiplier" => Field::F32(&mut value.health_multiplier),
+            _ => return Err(format!("Unknown ArmorPlateAbility field '{name}'")),
+        },
+        Ability::EmptyData(_) => return Err(format!("Unknown EmptyDataAbility field '{name}'")),
+        Ability::EnergyField(value) => match name {
+            "damage" => Field::F32(&mut value.damage),
+            "reload" => Field::F32(&mut value.reload),
+            "range" => Field::F32(&mut value.range),
+            "healEffect" => Field::EffectName(&mut value.heal_effect),
+            "hitEffect" => Field::EffectName(&mut value.hit_effect),
+            "damageEffect" => Field::EffectName(&mut value.damage_effect),
+            "status" => Field::OptionalContentRef(&mut value.status, ContentType::Status),
+            "shootSound" => Field::SoundName(&mut value.shoot_sound),
+            "statusDuration" => Field::F32(&mut value.status_duration),
+            "x" => Field::F32(&mut value.x),
+            "y" => Field::F32(&mut value.y),
+            "targetGround" => Field::Bool(&mut value.target_ground),
+            "targetAir" => Field::Bool(&mut value.target_air),
+            "hitBuildings" => Field::Bool(&mut value.hit_buildings),
+            "hitUnits" => Field::Bool(&mut value.hit_units),
+            "maxTargets" => Field::I32(&mut value.max_targets),
+            "healPercent" => Field::F32(&mut value.heal_percent),
+            "sameTypeHealMult" => Field::F32(&mut value.same_type_heal_mult),
+            "displayHeal" => Field::Bool(&mut value.display_heal),
+            "layer" => Field::F32(&mut value.layer),
+            "blinkScl" => Field::F32(&mut value.blink_scl),
+            "blinkSize" => Field::F32(&mut value.blink_size),
+            "effectRadius" => Field::F32(&mut value.effect_radius),
+            "sectorRad" => Field::F32(&mut value.sector_rad),
+            "rotateSpeed" => Field::F32(&mut value.rotate_speed),
+            "sectors" => Field::I32(&mut value.sectors),
+            "color" => Field::Color(&mut value.color),
+            "useAmmo" => Field::Bool(&mut value.use_ammo),
+            _ => return Err(format!("Unknown EnergyFieldAbility field '{name}'")),
+        },
+        Ability::ForceField(value) => match name {
+            "radius" => Field::F32(&mut value.radius),
+            "regen" => Field::F32(&mut value.regen),
+            "max" => Field::F32(&mut value.max),
+            "cooldown" => Field::F32(&mut value.cooldown),
+            "sides" => Field::I32(&mut value.sides),
+            "rotation" => Field::F32(&mut value.rotation),
+            "breakSound" => Field::SoundName(&mut value.break_sound),
+            "hitSound" => Field::SoundName(&mut value.hit_sound),
+            "hitSoundVolume" => Field::F32(&mut value.hit_sound_volume),
+            _ => return Err(format!("Unknown ForceFieldAbility field '{name}'")),
+        },
+        Ability::LiquidExplode(value) => match name {
+            "liquid" => Field::OptionalContentRef(&mut value.liquid, ContentType::Liquid),
+            "amount" => Field::F32(&mut value.amount),
+            "radAmountScale" => Field::F32(&mut value.rad_amount_scale),
+            "radScale" => Field::F32(&mut value.rad_scale),
+            "noiseMag" => Field::F32(&mut value.noise_mag),
+            "noiseScl" => Field::F32(&mut value.noise_scl),
+            _ => return Err(format!("Unknown LiquidExplodeAbility field '{name}'")),
+        },
+        Ability::LiquidRegen(value) => match name {
+            "liquid" => Field::OptionalContentRef(&mut value.liquid, ContentType::Liquid),
+            "slurpSpeed" => Field::F32(&mut value.slurp_speed),
+            "regenPerSlurp" => Field::F32(&mut value.regen_per_slurp),
+            "slurpEffectChance" => Field::F32(&mut value.slurp_effect_chance),
+            "slurpEffect" => Field::EffectName(&mut value.slurp_effect),
+            _ => return Err(format!("Unknown LiquidRegenAbility field '{name}'")),
+        },
+        Ability::MoveEffect(value) => match name {
+            "minVelocity" => Field::F32(&mut value.min_velocity),
+            "interval" => Field::F32(&mut value.interval),
+            "chance" => Field::F32(&mut value.chance),
+            "amount" => Field::I32(&mut value.amount),
+            "x" => Field::F32(&mut value.x),
+            "y" => Field::F32(&mut value.y),
+            "rotation" => Field::F32(&mut value.rotation),
+            "rangeX" => Field::F32(&mut value.range_x),
+            "rangeY" => Field::F32(&mut value.range_y),
+            "rangeLengthMin" => Field::F32(&mut value.range_length_min),
+            "rangeLengthMax" => Field::F32(&mut value.range_length_max),
+            "rotateEffect" => Field::Bool(&mut value.rotate_effect),
+            "effectParam" => Field::F32(&mut value.effect_param),
+            "teamColor" => Field::Bool(&mut value.team_color),
+            "parentizeEffects" => Field::Bool(&mut value.parentize_effects),
+            "color" => Field::Color(&mut value.color),
+            "effect" => Field::EffectName(&mut value.effect),
+            _ => return Err(format!("Unknown MoveEffectAbility field '{name}'")),
+        },
+        Ability::MoveLightning(value) => match name {
+            "damage" => Field::F32(&mut value.damage),
+            "chance" => Field::F32(&mut value.chance),
+            "length" => Field::I32(&mut value.length),
+            "minSpeed" => Field::F32(&mut value.min_speed),
+            "maxSpeed" => Field::F32(&mut value.max_speed),
+            "color" => Field::Color(&mut value.color),
+            "y" => Field::F32(&mut value.y),
+            "x" => Field::F32(&mut value.x),
+            "alternate" => Field::Bool(&mut value.alternate),
+            "heatRegion" => Field::Text(&mut value.heat_region),
+            "bullet" => Field::OptionalContent(&mut value.bullet, ContentType::Bullet),
+            "bulletAngle" => Field::F32(&mut value.bullet_angle),
+            "bulletSpread" => Field::F32(&mut value.bullet_spread),
+            "shootEffect" => Field::EffectName(&mut value.shoot_effect),
+            "parentizeEffects" => Field::Bool(&mut value.parentize_effects),
+            "shootSound" => Field::SoundName(&mut value.shoot_sound),
+            _ => return Err(format!("Unknown MoveLightningAbility field '{name}'")),
+        },
+        Ability::Regen(value) => match name {
+            "percentAmount" => Field::F32(&mut value.percent_amount),
+            "amount" => Field::F32(&mut value.amount),
+            _ => return Err(format!("Unknown RegenAbility field '{name}'")),
+        },
+        Ability::RepairField(value) => match name {
+            "amount" => Field::F32(&mut value.amount),
+            "reload" => Field::F32(&mut value.reload),
+            "range" => Field::F32(&mut value.range),
+            "healPercent" => Field::F32(&mut value.heal_percent),
+            "healEffect" => Field::EffectName(&mut value.heal_effect),
+            "activeEffect" => Field::EffectName(&mut value.active_effect),
+            "sound" => Field::SoundName(&mut value.sound),
+            "soundVolume" => Field::F32(&mut value.sound_volume),
+            "parentizeEffects" => Field::Bool(&mut value.parentize_effects),
+            "sameTypeHealMult" => Field::F32(&mut value.same_type_heal_mult),
+            "maxTargets" => Field::I32(&mut value.max_targets),
+            "smartHeal" => Field::Bool(&mut value.smart_heal),
+            "smartHealPercent" => Field::F32(&mut value.smart_heal_percent),
+            "smartHealStrength" => Field::F32(&mut value.smart_heal_strength),
+            "smartDowntime" => Field::F32(&mut value.smart_downtime),
+            "smartInterval" => Field::F32(&mut value.smart_interval),
+            "randDesync" => Field::F32(&mut value.rand_desync),
+            _ => return Err(format!("Unknown RepairFieldAbility field '{name}'")),
+        },
+        Ability::ShieldArc(value) => match name {
+            "radius" => Field::F32(&mut value.radius),
+            "regen" => Field::F32(&mut value.regen),
+            "max" => Field::F32(&mut value.max),
+            "cooldown" => Field::F32(&mut value.cooldown),
+            "angle" => Field::F32(&mut value.angle),
+            "angleOffset" => Field::F32(&mut value.angle_offset),
+            "x" => Field::F32(&mut value.x),
+            "y" => Field::F32(&mut value.y),
+            "whenShooting" => Field::Bool(&mut value.when_shooting),
+            "width" => Field::F32(&mut value.width),
+            "chanceDeflect" => Field::F32(&mut value.chance_deflect),
+            "reflectBuildingDamage" => Field::F32(&mut value.reflect_building_damage),
+            "reflectVel" => Field::F32(&mut value.reflect_vel),
+            "reflectTime" => Field::F32(&mut value.reflect_time),
+            "deflectSound" => Field::SoundName(&mut value.deflect_sound),
+            "breakSound" => Field::SoundName(&mut value.break_sound),
+            "hitSound" => Field::SoundName(&mut value.hit_sound),
+            "hitSoundVolume" => Field::F32(&mut value.hit_sound_volume),
+            "missileUnitMultiplier" => Field::F32(&mut value.missile_unit_multiplier),
+            "drawArc" => Field::Bool(&mut value.draw_arc),
+            "region" => Field::OptionalText(&mut value.region),
+            "color" => Field::OptionalColor(&mut value.color),
+            "offsetRegion" => Field::Bool(&mut value.offset_region),
+            "pushUnits" => Field::Bool(&mut value.push_units),
+            "pushDiffLayer" => Field::Bool(&mut value.push_diff_layer),
+            "pushEffect" => Field::EffectName(&mut value.push_effect),
+            _ => return Err(format!("Unknown ShieldArcAbility field '{name}'")),
+        },
+        Ability::ShieldRegenField(value) => match name {
+            "amount" => Field::F32(&mut value.amount),
+            "max" => Field::F32(&mut value.max),
+            "reload" => Field::F32(&mut value.reload),
+            "range" => Field::F32(&mut value.range),
+            "applyEffect" => Field::EffectName(&mut value.apply_effect),
+            "activeEffect" => Field::EffectName(&mut value.active_effect),
+            "sound" => Field::SoundName(&mut value.sound),
+            "soundVolume" => Field::F32(&mut value.sound_volume),
+            "parentizeEffects" => Field::Bool(&mut value.parentize_effects),
+            _ => return Err(format!("Unknown ShieldRegenFieldAbility field '{name}'")),
+        },
+        Ability::SpawnDeath(value) => match name {
+            "unit" => Field::OptionalUnit(&mut value.unit),
+            "amount" => Field::I32(&mut value.amount),
+            "randAmount" => Field::I32(&mut value.rand_amount),
+            "spread" => Field::F32(&mut value.spread),
+            "faceOutwards" => Field::Bool(&mut value.face_outwards),
+            _ => return Err(format!("Unknown SpawnDeathAbility field '{name}'")),
+        },
+        Ability::StatusField(value) => match name {
+            "effect" => Field::OptionalContentRef(&mut value.effect, ContentType::Status),
+            "duration" => Field::F32(&mut value.duration),
+            "reload" => Field::F32(&mut value.reload),
+            "range" => Field::F32(&mut value.range),
+            "onShoot" => Field::Bool(&mut value.on_shoot),
+            "applyEffect" => Field::EffectName(&mut value.apply_effect),
+            "activeEffect" => Field::EffectName(&mut value.active_effect),
+            "effectX" => Field::F32(&mut value.effect_x),
+            "effectY" => Field::F32(&mut value.effect_y),
+            "parentizeEffects" => Field::Bool(&mut value.parentize_effects),
+            "effectSizeParam" => Field::Bool(&mut value.effect_size_param),
+            "color" => Field::Color(&mut value.color),
+            _ => return Err(format!("Unknown StatusFieldAbility field '{name}'")),
+        },
+        Ability::SuppressionField(value) => match name {
+            "reload" => Field::F32(&mut value.reload),
+            "maxDelay" => Field::F32(&mut value.max_delay),
+            "range" => Field::F32(&mut value.range),
+            "orbRadius" => Field::F32(&mut value.orb_radius),
+            "orbMidScl" => Field::F32(&mut value.orb_mid_scl),
+            "orbSinScl" => Field::F32(&mut value.orb_sin_scl),
+            "orbSinMag" => Field::F32(&mut value.orb_sin_mag),
+            "color" => Field::Color(&mut value.color),
+            "layer" => Field::F32(&mut value.layer),
+            "x" => Field::F32(&mut value.x),
+            "y" => Field::F32(&mut value.y),
+            "particles" => Field::I32(&mut value.particles),
+            "particleSize" => Field::F32(&mut value.particle_size),
+            "particleLen" => Field::F32(&mut value.particle_len),
+            "rotateScl" => Field::F32(&mut value.rotate_scl),
+            "particleLife" => Field::F32(&mut value.particle_life),
+            "active" => Field::Bool(&mut value.active),
+            "particleInterp" => Field::Interp(&mut value.particle_interp),
+            "particleColor" => Field::Color(&mut value.particle_color),
+            "effectColor" => Field::Color(&mut value.effect_color),
+            "applyParticleChance" => Field::F32(&mut value.apply_particle_chance),
+            _ => return Err(format!("Unknown SuppressionFieldAbility field '{name}'")),
+        },
+        Ability::UnitSpawn(value) => match name {
+            "unit" => Field::OptionalUnit(&mut value.unit),
+            "spawnTime" => Field::F32(&mut value.spawn_time),
+            "spawnX" => Field::F32(&mut value.spawn_x),
+            "spawnY" => Field::F32(&mut value.spawn_y),
+            "spawnEffect" => Field::EffectName(&mut value.spawn_effect),
+            "parentizeEffects" => Field::Bool(&mut value.parentize_effects),
+            _ => return Err(format!("Unknown UnitSpawnAbility field '{name}'")),
+        },
+    })
+}
+
 pub(crate) fn weapon_with_assets(
     value: &Jval, registry: &ContentRegistry,
     assets: &mut super::declared_assets::DeclaredReadAssets<'_>, warnings: &mut Vec<String>,
