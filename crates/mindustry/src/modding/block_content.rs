@@ -164,7 +164,7 @@ pub(crate) fn resolve_class(
         "LiquidSource" => Ok(BlockClass::LiquidSource),
         "ItemVoid" => Ok(BlockClass::ItemVoid),
         "LiquidVoid" => Ok(BlockClass::LiquidVoid),
-        "MassDriver" if allow_patching => Ok(BlockClass::MassDriver),
+        "MassDriver" => Ok(BlockClass::MassDriver),
         "ItemBridge" => Ok(BlockClass::ItemBridge),
         "BufferedItemBridge" => Ok(BlockClass::BufferedItemBridge),
         "LiquidBridge" => Ok(BlockClass::LiquidBridge),
