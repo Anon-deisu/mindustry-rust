@@ -1,0 +1,33 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 262.5
+36 left down
+37 left up
+55 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/objective/planet-before-selection.png
+65 move 675 525
+66 left down
+67 left up
+80 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/objective/sector-selected.png
+95 move 675 1006.5
+96 left down
+97 left up
+230 trace objective-loaded
+280 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/objective/loaded.png
+290 key escape down
+291 key escape up
+305 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/objective/pause-objective-button.png
+305 trace objective-parent-paused
+315 move 502.5 303.75
+316 left down
+317 left up
+335 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/objective/objective-text.png
+335 trace objective-open
+350 key escape down
+351 key escape up
+370 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/objective/objective-closed-parent-paused.png
+370 trace objective-closed
+390 key escape down
+391 key escape up
+420 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/objective/resumed.png
+420 trace objective-resumed

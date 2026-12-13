@@ -1,0 +1,90 @@
+{
+  "snapshot": "ONE167a",
+  "status": "PASS_BUILD_AND_VERSION_MENU_ONLY",
+  "accepted_utc": "2026-12-12T16:25:02.102140+00:00",
+  "upstream_release": "Mindustry v8 Build 160.8",
+  "upstream_commit": "19a0f40d44514f4802a8b79770456e7e32e34da0",
+  "arc_commit": "7445105cd2683daf5b9ac7033ebb07265d3e814d",
+  "manifest_sha256": "b03aa918eb465fa89df8861717ba849c17299c2af5ff650a944dfb80892f27db",
+  "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "source_files": 2021,
+  "changed_paths": 17,
+  "selected_packages": [
+    "version_release167",
+    "patch_object_fields167",
+    "consume_liquid_base167",
+    "patch_turret_coolant167",
+    "dns_srv167",
+    "java_name_regex167"
+  ],
+  "checks": {
+    "workspace_check_exit0": true,
+    "desktop_build_exit0": true,
+    "server_build_exit0": true,
+    "all_builds_same_2021_file_source_hashes": true,
+    "root_source_drift": true,
+    "version_projection_matches_release": true,
+    "hidden_desktop_launch_exit0": true,
+    "menu_screenshot_visually_shows_expected_version": true,
+    "isolated_profile": true,
+    "full_gameplay_acceptance": false
+  },
+  "observed_menu_text": "release build 160.8 (Rust port)",
+  "version_fields": {
+    "kind": "official",
+    "modifier": "release",
+    "number": 8,
+    "build": 160,
+    "revision": 8,
+    "distribution_label": "Rust port"
+  },
+  "wire_build": 160,
+  "artifacts": {
+    "desktop": {
+      "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin167\\mindustry-desktop.exe",
+      "sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342"
+    },
+    "server": {
+      "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin167\\mindustry-server.exe",
+      "sha256": "bb00480dee34880cee9eb030bb18177b062b78a78937413d28228759274d835c"
+    },
+    "menu_capture": "target/verification/wave154/version_acceptance167/runtime/menu.png"
+  },
+  "compile_repair": {
+    "file": "crates/mindustry/src/modding/declared_assets.rs",
+    "before_sha256": "0158b098ec583c32748105d6303578437421b4f2bb3a10002dea36748796f4b0",
+    "after_sha256": "d5c9615bc52b4c33efec695b579cc538777238088e5672f29eb594f4ec84acb6",
+    "workspace_check_errors_before_repair": 13,
+    "rebuild_after_repair": {
+      "workspace_check": 0,
+      "desktop": 0,
+      "server": 0
+    }
+  },
+  "evidence_sha256": {
+    "receipt167.json": "47fdc7fea3333476bccab1674d22752b5642ec0f507b0e4312ba7312cdf999e2",
+    "manifest167.json": "b03aa918eb465fa89df8861717ba849c17299c2af5ff650a944dfb80892f27db",
+    "ONE167a-final.json": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+    "ONE167a-freeze.json": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+    "compile-fixes167.patch": "5447e659cd92d39d54cde6cad1558c75f8e947f86bbc38323af6935aa28494e2",
+    "compile-repair167.json": "ba7b6e8eb86831fd72e743cd8dae57f3e624c00ad5b6280a74bdeb98e54cee87",
+    "workspace_check.json": "ffa44fddf2f5190f124c2686f8e057841d5f60c2d6a7d1f63c8a9f95efc8688e",
+    "desktop_build.json": "578b057131893af2dcc4348684cb10e1405ec59dd2918bc71dbff2d2e0021393",
+    "server_build.json": "ef60843fa5dcc1566deeb22982a09dddbba035a30d10ce66657cd0f1def8cce5",
+    "version_projection.json": "057ee4f23ed30981d0a7ae217774ca0c51706ce7de8315f013eb2e9f7e4d1c37",
+    "desktop_executable": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342",
+    "server_executable": "bb00480dee34880cee9eb030bb18177b062b78a78937413d28228759274d835c",
+    "menu_capture.png": "f11b8d7e8c0bc2820e63d7d4e8e80fecfc577e079e2551c7c845900e37e665a0",
+    "runtime_run.json": "5d2db3cf8b737924f4da374d732f8d57a3cf5bfb3c2f3bb38adb7dfad42e98bb",
+    "runtime_manifest.json": "19fc48e0f4430fdc8dceeefe1d8f2d0e1b77f2f567563b15132217106d5b3ec1",
+    "runtime_stderr.log": "2d05174b219e984be66b6605e1ed631c3c34eb57d7c01284f2ac62346a49797c",
+    "runtime_stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "scope_limits": [
+    "Version was visually verified on the actual ONE167a desktop menu.",
+    "Coolant and dynamic BulletType paths are compile-verified; no runtime content-patch round trip was run.",
+    "DNS and Java regex changes were compiled; no live network/server compatibility session was run.",
+    "No full gameplay, campaign, multiplayer, mod matrix or server-hosting parity is claimed.",
+    "Not installed or published."
+  ]
+}

@@ -1,0 +1,22 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 262.5
+36 left down
+37 left up
+55 capture target/verification/native115c-planet-choice.png
+55 trace campaign-choice
+65 move 435 375
+66 left down
+67 left up
+75 move 675 990
+76 left down
+77 left up
+95 capture target/verification/native115c-planet-sector-selected.png
+110 move 1197 1006.5
+111 left down
+112 left up
+130 capture target/verification/native115c-planet-research.png
+130 trace campaign-research
+145 key escape down
+146 key escape up

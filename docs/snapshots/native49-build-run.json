@@ -1,0 +1,42 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot49-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native49-build-data",
+    "--hidden",
+    "--frames",
+    "410",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native49-build-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native49-build.events",
+    "--map",
+    "D:\\MDT\\mindustryrust\\target\\assets\\maps\\default\\maze.msav"
+  ],
+  "start_utc": "2026-12-03T08:45:08.521988+00:00",
+  "source_snapshot": "diagnostic49-src",
+  "exe_sha256": "e2daf7ee643041838753dc613b504e199c12064326cdd16d6d77c8b50dc36abf",
+  "map_sha256": "a7b4443a153c1e0100ec0ab23d2536272f9dfa864fea3c340110f329523b51fb",
+  "input_sha256": "dbf29c6bec018e0db72af211732d180c0d6421ad7d16be63927b1fe23f207534",
+  "seed": "Runtime system-time seed; chosen seed not logged",
+  "requested_logical_size": "900x700",
+  "audio": true,
+  "pid": 63012,
+  "exit_code": 0,
+  "end_utc": "2026-12-03T08:45:25.871921+00:00",
+  "captures": {
+    "target\\verification\\native49-build-built.png": "56d6dca04171890a2d32a0f0526f402feff377abc873c8353f76d7d53d54eecd",
+    "target\\verification\\native49-build-demolished.png": "6354a2d4ebd45e3fec93e33d2ad955655d7f685b566c312938e32b1f35804a9b",
+    "target\\verification\\native49-build-final.png": "c9c9b2d4d951a6ede244a032052b5b0adc66b8134666f6155799336ebc5befce"
+  }
+}

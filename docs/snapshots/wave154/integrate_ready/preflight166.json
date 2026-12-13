@@ -1,0 +1,199 @@
+{
+  "status": "FROZEN_FOR_SERIAL_OFFLINE_BUILDS",
+  "prior_manifest_sha256": "12c143164b93c0bef143b059d8e42e5adb5c63dd048fbaabadf852ed4eabbace",
+  "selected": [
+    {
+      "package": "map_browser165",
+      "manifest_sha256": "4c15e89146db59a07cb97039cef114530070c3df988adc7e90c79d8d54eb0a19",
+      "patch_sha256": "1e385e1fa2f5419be62cada5ac5e324fd80243cfbfd18cffb4bcb6bc9f952317",
+      "handoff_sha256": "5732d8d5081011a7823d408fdfb0683a8e9515ca0b413360249ddce66de6fe90",
+      "source_manifest_sha256": "73b080ec42e71e844f33e5847134bdaf0d87ec3061e194ec0a534a5cdcc344eb",
+      "paths": [
+        "crates/desktop/src/native_ui_scene.rs",
+        "crates/mindustry/src/ui/dialogs/custom_game_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/map_list_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/map_play_dialog.rs"
+      ]
+    },
+    {
+      "package": "sector_warning166",
+      "manifest_sha256": "324ce0d8127ea7e09d8401f56812755674ed38ea31cca348a4392b84a96add29",
+      "patch_sha256": "48b28bf5c7fdaba6fa19427bae71caea5e0312e29e2cad6f3a6d734970e57968",
+      "handoff_sha256": "301c3dd7d49810b8cae56ff9e80dc83d9a517adf79d8c1302a4774f468746858",
+      "source_manifest_sha256": "12c143164b93c0bef143b059d8e42e5adb5c63dd048fbaabadf852ed4eabbace",
+      "paths": [
+        "crates/desktop/src/native_ui_scene.rs",
+        "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+        "crates/mindustry/src/ui/mod.rs"
+      ]
+    }
+  ],
+  "audit": [
+    {
+      "package": "map_browser165",
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "source_base_sha256": "22bbda926d28b1e09cff9e72c0d7055a661ce0ff1108e598dbd699525b0fd9de",
+      "before_sha256": "6e93a1634f2a82f6e887068827e510edd34bc06efa66002253a8953d95734093",
+      "overlay_sha256": "4d92ccfd2db446e307edebed656ae9f1fa0fae1cff8f1ca4314b25c382236f78",
+      "after_sha256": "3bde08fc5bd2c2693c3ee39ea9bb43cd406fad5141c9ceb8484d7c6a0c11575f",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              141,
+              140
+            ],
+            "current_lines": [
+              141,
+              140
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "44980fa3a5bc247346e1a2125468aa40dae7e58c15e6ce93b904ac1d78d409b2"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true,
+        "alternate_order_same_result": true
+      }
+    },
+    {
+      "package": "map_browser165",
+      "path": "crates/mindustry/src/ui/dialogs/custom_game_dialog.rs",
+      "source_base_sha256": "91bc448c41bf071132d31f2d944a83283bae1cdc1941b781961e17d5c7767bbe",
+      "before_sha256": "91bc448c41bf071132d31f2d944a83283bae1cdc1941b781961e17d5c7767bbe",
+      "overlay_sha256": "db24351e086f01b93d0b92bdb627c243746c2bbb587d8dec760039d562647cbd",
+      "after_sha256": "db24351e086f01b93d0b92bdb627c243746c2bbb587d8dec760039d562647cbd",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "map_browser165",
+      "path": "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs",
+      "source_base_sha256": "7498d9c50d030b2062c84ea0b80108c88ae75a95696250e67863fb2c324ef821",
+      "before_sha256": "7498d9c50d030b2062c84ea0b80108c88ae75a95696250e67863fb2c324ef821",
+      "overlay_sha256": "3b7f9f8173dfe33623daedef14a6b4996ab421dd9215ffb9f60818b5f1a15d96",
+      "after_sha256": "3b7f9f8173dfe33623daedef14a6b4996ab421dd9215ffb9f60818b5f1a15d96",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "map_browser165",
+      "path": "crates/mindustry/src/ui/dialogs/map_list_dialog.rs",
+      "source_base_sha256": "a68b611689a5f1102fef697afc9ff832fbc133604ec5258804d0e8f92dd72c4b",
+      "before_sha256": "a68b611689a5f1102fef697afc9ff832fbc133604ec5258804d0e8f92dd72c4b",
+      "overlay_sha256": "b2e4d9656931f410065dd147fb9e8e3bb95b1d542f0573f841eaf2599bb6cb8f",
+      "after_sha256": "b2e4d9656931f410065dd147fb9e8e3bb95b1d542f0573f841eaf2599bb6cb8f",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "map_browser165",
+      "path": "crates/mindustry/src/ui/dialogs/map_play_dialog.rs",
+      "source_base_sha256": "9934d027cdf35d5e142c637a1dd3b201094b2b919150adf46ba4e4fc922d30c2",
+      "before_sha256": "9934d027cdf35d5e142c637a1dd3b201094b2b919150adf46ba4e4fc922d30c2",
+      "overlay_sha256": "4fb06e2965f14e389a741fbcbc06cbbe5995c4691455752042af791bfb84d7a7",
+      "after_sha256": "4fb06e2965f14e389a741fbcbc06cbbe5995c4691455752042af791bfb84d7a7",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "sector_warning166",
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "source_base_sha256": "6e93a1634f2a82f6e887068827e510edd34bc06efa66002253a8953d95734093",
+      "before_sha256": "3bde08fc5bd2c2693c3ee39ea9bb43cd406fad5141c9ceb8484d7c6a0c11575f",
+      "overlay_sha256": "cdb6d4a263634dfbad347f1a3eec46869658c1a880ff39353d1fed58f748584c",
+      "after_sha256": "16800f6a57494b5bfc208d817a8d2cfb490dc4117ac8f46f92286125629e47e1",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              380,
+              379
+            ],
+            "current_lines": [
+              383,
+              382
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "d9e52b128cdea5e8d8eebce7530f7a8b1cf33a57f3a7540e4e2c0a6443c968ff"
+          },
+          {
+            "base_lines": [
+              388,
+              388
+            ],
+            "current_lines": [
+              391,
+              391
+            ],
+            "old_sha256_lf": "a15b43a06beac4695d8e9280565648f3d081060459e020ff2bf8e54d25ab7ff3",
+            "new_sha256_lf": "ed84054cdde12551f37d41e193b00cef535bdd2fb82fb4d444436c4991606c87"
+          },
+          {
+            "base_lines": [
+              901,
+              900
+            ],
+            "current_lines": [
+              904,
+              903
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "84bcf9c6b9d70950ae08957e5a8c6b2705520230e32f77187ce867fe1bae61a7"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true,
+        "alternate_order_same_result": true
+      }
+    },
+    {
+      "package": "sector_warning166",
+      "path": "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+      "source_base_sha256": "010d534621dd02b5175e3d0c6c961a2d6b31bfc8941d999174d9add5adf9ff85",
+      "before_sha256": "010d534621dd02b5175e3d0c6c961a2d6b31bfc8941d999174d9add5adf9ff85",
+      "overlay_sha256": "175f169545c9e952093c3438c4bb5dbe019a44783c86905dcfdd00ef347e1d0a",
+      "after_sha256": "175f169545c9e952093c3438c4bb5dbe019a44783c86905dcfdd00ef347e1d0a",
+      "proof": {
+        "direct": true
+      }
+    },
+    {
+      "package": "sector_warning166",
+      "path": "crates/mindustry/src/ui/mod.rs",
+      "source_base_sha256": "cbd3f58e6fcd2af98f7122d8f92bfe3f2a3672b0a97b3928f9da66e52fe26cbc",
+      "before_sha256": "cbd3f58e6fcd2af98f7122d8f92bfe3f2a3672b0a97b3928f9da66e52fe26cbc",
+      "overlay_sha256": "25609c5f89e5d161b1a7d6d6d547f20ee3d5c20dd520dbb5ccb136efd6a7c4df",
+      "after_sha256": "25609c5f89e5d161b1a7d6d6d547f20ee3d5c20dd520dbb5ccb136efd6a7c4df",
+      "proof": {
+        "direct": true
+      }
+    }
+  ],
+  "changed_paths": [
+    "crates/desktop/src/native_ui_scene.rs",
+    "crates/mindustry/src/ui/dialogs/custom_game_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_list_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_play_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+    "crates/mindustry/src/ui/mod.rs"
+  ],
+  "patch_sha256": "5d31cd050d20ad5bc224481d6350fb7d5ae13ccc87d14a283bf6f4604de6e486",
+  "pending": [],
+  "required_before_freeze": [],
+  "excluded": {},
+  "preserved": {
+    "pointer_sync": true,
+    "shared_layout_and_draw_metrics": true,
+    "resource_rows_unchanged": true,
+    "font_source_unchanged": true,
+    "prior_source_verified": true
+  },
+  "cargo_at_freeze": false
+}

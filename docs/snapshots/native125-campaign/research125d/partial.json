@@ -1,0 +1,15 @@
+{
+  "status": "PARTIAL_ROUTE_DID_NOT_LOAD_SECTOR_NO_UNLOCK_ACCEPTANCE",
+  "pid": 6152,
+  "exit_code": 0,
+  "cause": "Existing campaign PlanetDialog did not automatically select GroundZero. Play click was ineffective; actual traces stayed Menu and research showed0 copper.",
+  "verified": "Actual mechanical-drill node at476,570 and cost10copper confirmed by details frame.",
+  "not_accepted": [
+    "Research purchase",
+    "Unlock HUD",
+    "Copper mining"
+  ],
+  "next_action": "Click actual GroundZero hex675,525 before Play in a new isolated run.",
+  "user_settings_unchanged": true,
+  "run_sha256": "42b29ff560ebadae88679f9318ea16a5ed4fda45af928772ce8d98e0ab4243cc"
+}

@@ -1,0 +1,32 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 472.5
+36 left down
+37 left up
+45 text Maze
+55 move 351 390
+56 left down
+57 left up
+70 move 712.5 222
+71 left down
+72 left up
+85 move 840 927
+86 left down
+87 left up
+190 trace router-sandbox-player
+230 move 1237.5 787.5
+231 left down
+232 left up
+240 move 937.5 723
+241 left down
+242 left up
+245 trace router-first-conveyor
+250 key left down
+251 key left up
+255 trace router-last-mod-selection
+270 move 771 525
+271 left down
+273 left up
+350 trace router-built
+350 capture target/verification/native82-router-build.png

@@ -1,0 +1,22 @@
+{
+  "executable": "Mindustry.exe",
+  "launcher": "Play-Mindustry.cmd",
+  "snapshot": "snapshot89a",
+  "base_source_commit": "a6fb437c2666e75ffa4b1f0d81179d919ea4e7f7",
+  "source_manifest": "target/verification/snapshot89a-src.json",
+  "sha256": "e8444789d43b617ea835fa61b172a6d70032f6aaaf037d0933f49807e696e069",
+  "assets": "target/assets",
+  "verification": [
+    "target/verification/build89a-exit.txt",
+    "target/verification/next89a-transport-item-run.json",
+    "target/verification/next89a-transport-liquid-run.json",
+    "target/verification/native89-save-run.json",
+    "target/verification/native89-liquid-run.json"
+  ],
+  "verified_scope": "89a: actual 7 typed Mod classes, forward requirements, 2-conveyor movement into Void5.5/s, north liquid conduit/armored/junction/router chain326.37u/s, clear source->rate0 with original trace residuals; 7 published CPU atlas crops exact after normal bleed. 89 save/reset/load and vanilla liquid evidence separately dated. 89a adds only readonly BlockTrace to89 gameplay. Not full gameplay/UI acceptance.",
+  "performance_feature": "OS sampler and menu setting were verified in base44a; same source retained",
+  "visual_fidelity": "Pending visual inspection",
+  "previous_sha256": "d8863e4921cd79641b53c69ffeeb53697da38751e88331011bbb6257505cf5fe",
+  "updated_utc": "2026-12-03T12:05:24.387939+00:00",
+  "replacement_policy": "Replace only after successful build, native startup and previously working basic build interaction; otherwise retain verified artifact."
+}

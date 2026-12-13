@@ -1,0 +1,19 @@
+{
+  "command": "cargo check --workspace --offline --locked --message-format=json",
+  "exit_code": 101,
+  "errors": {
+    "desktop": 11,
+    "server": 2
+  },
+  "source_manifest_sha256_local": "cd0a977803d610cef3b05db8498d92e2ba7c3a13424359cb179091ab0b698cd4",
+  "source_manifest": "docs/snapshots/diagnostic43-source.json",
+  "log_sha256": {
+    "diagnostic43-check.jsonl": "338eeeadfcd24e56075e4571c3d5a68cb827a46a45397926f36592899c0a3e54",
+    "diagnostic43-check.stderr.log": "a92d2d86c5dfedb3ec4a1bbdd02037631bbd2308d6e3af513d982b1ace94917e",
+    "diagnostic43-check.log": "a4201828915d54c6ef68f51594ecedc7aa7d57dee1d529a8b9c04ec748e7803c",
+    "check43-diagnostics.json": "9a327e1e968c9fae4ceff0c0b64a66a47122003047074332713d5005759aa347",
+    "diagnostic43-exit.txt": "bdc830287616dae1818ced3e7c186e1387155900ad30d5983ec02da1519c4a95"
+  },
+  "runtime_verified": false,
+  "tests_run": false
+}

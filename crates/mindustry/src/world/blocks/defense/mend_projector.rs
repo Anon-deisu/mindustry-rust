@@ -1,12 +1,12 @@
 // Source: core/src/mindustry/world/blocks/defense/MendProjector.java
 use super::{lerp_delta, read_f32};
 use crate::{
-    ContentId, EntityId,
+    EntityId,
     arc::{
         graphics::Color,
         math::{Mathf, Rand},
     },
-    graphics::draw::{DrawList, Primitive, TextureRegion},
+    graphics::draw::{DrawList, Primitive, RegionSource, TextureRegion},
     world::{
         Block, Building,
         meta::{BlockFlag, BlockGroup, env},
@@ -14,23 +14,23 @@ use crate::{
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct MendProjector {
-    pub block: Block,
     pub timer_use: i32,
     pub base_color: Color,
     pub phase_color: Color,
+    pub(crate) declared_top_regions: Vec<String>,
     pub reload: f32,
     pub range: f32,
     pub heal_percent: f32,
     pub phase_boost: f32,
     pub phase_range_boost: f32,
     pub use_time: f32,
+    pub mend_sound: String,
     pub mend_sound_volume: f32,
 }
 impl MendProjector {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         let timer_use = block.timers;
         block.timers += 1;
         block.solid = true;
@@ -46,17 +46,26 @@ impl MendProjector {
         block.draw_cached = true;
         let base_color = Color::rgba8888(0x84f491ff);
         Self {
-            block,
             timer_use,
             base_color,
             phase_color: base_color,
+            declared_top_regions: Vec::new(),
             reload: 250.0,
             range: 60.0,
             heal_percent: 12.0,
             phase_boost: 12.0,
             phase_range_boost: 50.0,
             use_time: 400.0,
+            mend_sound: "healWave".into(),
             mend_sound_volume: 0.5,
+        }
+    }
+    pub(super) fn load_regions(&mut self, atlas: &dyn RegionSource) {
+        // The draw paths already resolve @Load("@-top") against the live atlas.
+        for name in self.declared_top_regions.drain(..) {
+            if !atlas.is_found(&atlas.region(&name)) {
+                eprintln!("Sprite not found: '{name}'");
+            }
         }
     }
     pub fn outputs_items(&self) -> bool {
@@ -68,7 +77,7 @@ impl MendProjector {
 }
 
 pub trait MendContext {
-    fn check_suppression(&mut self, building: &Building) -> bool;
+    fn check_suppression(&mut self, building: &Building, delta: f32) -> bool;
     fn timer(&mut self, building: &mut Building, timer: i32, interval: f32) -> bool;
     fn time(&self) -> f32;
     fn consume(&mut self, building: &mut Building);
@@ -76,9 +85,10 @@ pub trait MendContext {
     fn building(&self, id: EntityId) -> &Building;
     fn is_heal_suppressed(&self, id: EntityId) -> bool;
     fn heal(&mut self, id: EntityId, amount: f32);
+    fn health_changed(&mut self, building: &Building);
     fn recently_healed(&mut self, id: EntityId);
-    fn heal_effect(&mut self, id: EntityId, color: Color);
-    fn mend_sound(&mut self, building: &Building, volume: f32);
+    fn heal_effect(&mut self, owner: &Building, id: EntityId, color: Color);
+    fn mend_sound(&mut self, building: &Building, sound: &str, volume: f32);
 }
 
 pub struct MendBuild {
@@ -109,11 +119,11 @@ impl MendBuild {
     }
     pub fn update_tile(
         &mut self,
-        block: &MendProjector,
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
         delta: f32,
         context: &mut impl MendContext,
     ) {
-        let can_heal = !context.check_suppression(&self.base);
+        let can_heal = !context.check_suppression(&self.base, delta);
         self.smooth_efficiency =
             lerp_delta(self.smooth_efficiency, self.base.efficiency, 0.08, delta);
         self.heat = lerp_delta(
@@ -128,51 +138,88 @@ impl MendBuild {
         );
         self.charge += self.heat * self.base.delta(delta);
         self.phase_heat = lerp_delta(self.phase_heat, self.base.optional_efficiency, 0.1, delta);
-        let use_interval = block.use_time / self.base.time_scale;
         if self.base.optional_efficiency > 0.0
-            && context.timer(&mut self.base, block.timer_use, use_interval)
+            && {
+                let (timer, interval) =
+                    definition.with_mend(|config| (config.timer_use, config.use_time));
+                let interval = interval / self.base.time_scale;
+                context.timer(&mut self.base, timer, interval)
+            }
             && can_heal
         {
             context.consume(&mut self.base);
         }
-        if self.charge >= block.reload && can_heal {
-            let range = self.real_range(block);
+        if self.charge >= definition.with_mend(|config| config.reload) && can_heal {
+            let range = definition.with_mend(|config| self.real_range(config));
             self.charge = 0.0;
             let mut any = false;
             for id in context.nearby_buildings(&self.base, range) {
                 if id == self.base.id {
                     if self.base.damaged() && can_heal {
+                        let (heal_percent, phase_boost) = definition
+                            .with_mend(|config| (config.heal_percent, config.phase_boost));
                         let amount = self.base.max_health
-                            * (block.heal_percent + self.phase_heat * block.phase_boost)
+                            * (heal_percent + self.phase_heat * phase_boost)
                             / 100.0
                             * self.base.efficiency;
                         self.base.heal(amount);
+                        context.health_changed(&self.base);
                         self.base.last_heal_time = context.time();
-                        context.heal_effect(id, block.base_color);
+                        context.heal_effect(&self.base, id, definition.with_mend(|config| config.base_color));
                         any = true;
                     }
                     continue;
                 }
                 let other = context.building(id);
                 if other.health < other.max_health && !context.is_heal_suppressed(id) {
+                    let (heal_percent, phase_boost) = definition
+                        .with_mend(|config| (config.heal_percent, config.phase_boost));
                     let amount = other.max_health
-                        * (block.heal_percent + self.phase_heat * block.phase_boost)
+                        * (heal_percent + self.phase_heat * phase_boost)
                         / 100.0
                         * self.base.efficiency;
                     context.heal(id, amount);
                     context.recently_healed(id);
-                    context.heal_effect(id, block.base_color);
+                    context.heal_effect(&self.base, id, definition.with_mend(|config| config.base_color));
                     any = true;
                 }
             }
             if any {
-                context.mend_sound(&self.base, block.mend_sound_volume);
+                let (sound, volume) = definition
+                    .with_mend(|config| (config.mend_sound.clone(), config.mend_sound_volume));
+                context.mend_sound(&self.base, &sound, volume);
             }
         }
     }
     pub fn draw(
         &self,
         block: &MendProjector,
+        base: &Block,
+        top: &TextureRegion,
+        time: f32,
+        lod_alpha: f32,
+        lod_enabled: bool,
+        draw: &mut DrawList,
+    ) {
+        Self::draw_fields(
+            &self.base,
+            block,
+            base,
+            self.heat,
+            self.phase_heat,
+            top,
+            time,
+            lod_alpha,
+            lod_enabled,
+            draw,
+        );
+    }
+    pub fn draw_fields(
+        building: &Building,
+        block: &MendProjector,
+        base: &Block,
+        heat: f32,
+        phase_heat: f32,
         top: &TextureRegion,
         time: f32,
         lod_alpha: f32,
@@ -184,22 +231,22 @@ impl MendBuild {
         }
         let f = 1.0 - (time / 100.0) % 1.0;
         let mut color = block.base_color;
-        color.lerp(block.phase_color, self.phase_heat);
+        color.lerp(block.phase_color, phase_heat);
         draw.color = color;
         draw.color.a =
-            self.heat * Mathf::absin(time, 50.0 / std::f32::consts::TAU, 1.0) * 0.5 * lod_alpha;
+            heat * Mathf::absin(time, 50.0 / std::f32::consts::TAU, 1.0) * 0.5 * lod_alpha;
         draw.sprite(
             &top.name,
-            self.base.x,
-            self.base.y,
+            building.x,
+            building.y,
             top.width * top.scale,
             top.height * top.scale,
             0.0,
         );
         draw.color.a = lod_alpha;
         let radius =
-            (1.0 + (1.0 - f) * block.block.size as f32 * 4.0).min(block.block.size as f32 * 4.0);
-        let (x, y) = (self.base.x, self.base.y);
+            (1.0 + (1.0 - f) * base.size as f32 * 4.0).min(base.size as f32 * 4.0);
+        let (x, y) = (building.x, building.y);
         draw.push(Primitive::Polyline {
             points: vec![
                 [x - radius, y - radius],
@@ -207,7 +254,7 @@ impl MendBuild {
                 [x + radius, y + radius],
                 [x - radius, y + radius],
             ],
-            stroke: (2.0 * f + 0.2) * self.heat,
+            stroke: (2.0 * f + 0.2) * heat,
             closed: true,
         });
         draw.reset();

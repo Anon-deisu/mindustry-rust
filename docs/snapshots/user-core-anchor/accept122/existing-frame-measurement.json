@@ -1,0 +1,290 @@
+{
+  "purpose": "Re-evaluate existing 115t real WASD captures; original OCR missed the visible copper icon and 200 label.",
+  "coordinates": "PNG physical pixels, x right, y down",
+  "core_patch_xywh": [
+    632,
+    480,
+    24,
+    20
+  ],
+  "inventory_icon_patch_xywh": [
+    746,
+    503,
+    30,
+    22
+  ],
+  "runs": [
+    {
+      "directory": "target/verification/user-core-anchor/native115t-core-visible",
+      "pid": 2432,
+      "exit_code": 0,
+      "executable_sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
+      "captures": [
+        {
+          "label": "before",
+          "sha256": "b3609afe15b7fcc8695ca8e125427dc9e311748057c7d71b17f2803b8f85766f",
+          "size": [
+            1350,
+            1050
+          ],
+          "core": {
+            "best_translations_px": [
+              [
+                0,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 1440,
+            "total_rgb_channels": 1440
+          },
+          "inventory": {
+            "best_translations_px": [
+              [
+                0,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 1980,
+            "total_rgb_channels": 1980
+          },
+          "relative_displacement_px": [
+            0,
+            0
+          ]
+        },
+        {
+          "label": "moving",
+          "sha256": "6f5000625edeaebd2527c9789719312e994427dfd0269f3aea77ec31765cc347",
+          "size": [
+            1350,
+            1050
+          ],
+          "core": {
+            "best_translations_px": [
+              [
+                -3,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 1010,
+            "total_rgb_channels": 1440
+          },
+          "inventory": {
+            "best_translations_px": [
+              [
+                -3,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 1548,
+            "total_rgb_channels": 1980
+          },
+          "relative_displacement_px": [
+            0,
+            0
+          ]
+        },
+        {
+          "label": "after",
+          "sha256": "4bfc06a7a693e522538aacc3a30316785da22d02f593a7746f7b40251c0a0d3c",
+          "size": [
+            1350,
+            1050
+          ],
+          "core": {
+            "best_translations_px": [
+              [
+                -240,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 996,
+            "total_rgb_channels": 1440
+          },
+          "inventory": {
+            "best_translations_px": [
+              [
+                -240,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 1502,
+            "total_rgb_channels": 1980
+          },
+          "relative_displacement_px": [
+            0,
+            0
+          ]
+        },
+        {
+          "label": "returned",
+          "sha256": "a7973552016f9710369cfe85ac0434a6736ffcd9b40d34464d7fb866e837f331",
+          "size": [
+            1350,
+            1050
+          ],
+          "core": {
+            "best_translations_px": [
+              [
+                -261,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 1026,
+            "total_rgb_channels": 1440
+          },
+          "inventory": {
+            "best_translations_px": [
+              [
+                -261,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 1654,
+            "total_rgb_channels": 1980
+          },
+          "relative_displacement_px": [
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "directory": "target/verification/user-core-anchor/native115t-core-edge",
+      "pid": 16228,
+      "exit_code": 0,
+      "executable_sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
+      "captures": [
+        {
+          "label": "before",
+          "sha256": "fb366e85df392de4684e757182ab0a2dc10d3e8134a3d79b132eff0141c3f2d7",
+          "size": [
+            1350,
+            1050
+          ],
+          "core": {
+            "best_translations_px": [
+              [
+                0,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 1440,
+            "total_rgb_channels": 1440
+          },
+          "inventory": {
+            "best_translations_px": [
+              [
+                0,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 1980,
+            "total_rgb_channels": 1980
+          },
+          "relative_displacement_px": [
+            0,
+            0
+          ]
+        },
+        {
+          "label": "moving",
+          "sha256": "d4501160a8df44b8870bcef297e819ffd6a03c8160beaf6301b720a6abec0e5f",
+          "size": [
+            1350,
+            1050
+          ],
+          "core": {
+            "best_translations_px": [
+              [
+                -3,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 993,
+            "total_rgb_channels": 1440
+          },
+          "inventory": {
+            "best_translations_px": [
+              [
+                -3,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 1508,
+            "total_rgb_channels": 1980
+          },
+          "relative_displacement_px": [
+            0,
+            0
+          ]
+        },
+        {
+          "label": "after",
+          "sha256": "20c30a44bcbf68a0f26db1e26c8c8462b0d0e6595e759a6a4a8301996daf6372",
+          "size": [
+            1350,
+            1050
+          ],
+          "core": {
+            "best_translations_px": [
+              [
+                -241,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 1015,
+            "total_rgb_channels": 1440
+          },
+          "inventory": {
+            "best_translations_px": [
+              [
+                -241,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 1629,
+            "total_rgb_channels": 1980
+          },
+          "relative_displacement_px": [
+            0,
+            0
+          ]
+        },
+        {
+          "label": "returned",
+          "sha256": "9dd1a42e6af2165fd8c605149763869a9cb4a984dff2e0e1e8dfd8008315ea91",
+          "size": [
+            1350,
+            1050
+          ],
+          "core": {
+            "best_translations_px": [
+              [
+                -261,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 993,
+            "total_rgb_channels": 1440
+          },
+          "inventory": {
+            "best_translations_px": [
+              [
+                -261,
+                0
+              ]
+            ],
+            "equal_rgb_channels": 1502,
+            "total_rgb_channels": 1980
+          },
+          "relative_displacement_px": [
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,102 @@
+{
+  "published_baseline": "ONE166a",
+  "build_baseline": "ONE166a",
+  "direct_changed_paths": 17,
+  "published_changed_paths": 17,
+  "source_lineage_sha256": "fa4e5c2b2103028095a3dab598e45936389afcb795387c2fdc1b11bf13c602c5",
+  "display_version": "release build 160.8 (Rust port)",
+  "game_version": {
+    "kind": "official",
+    "modifier": "release",
+    "number": 8,
+    "build": 160,
+    "revision": 8,
+    "distribution_label": "Rust port"
+  },
+  "network_build": 160,
+  "version_projection_sha256": "057ee4f23ed30981d0a7ae217774ca0c51706ce7de8315f013eb2e9f7e4d1c37",
+  "menu_acceptance_sha256": "2038dd0b3a31c5f7845ae09c7b1674bc4d6e6e697db986f8e94f746f4d6010c5",
+  "bundle_acceptance_sha256": "0b5adabe6288482f4c933248bea797dae238a2ce35ec29a59edbf703d70ad01d",
+  "network_acceptance_sha256": "d8c75f8ad99ca66789a1bdd822b09a1a3834bf9e444ab2ed4a7b4d18db6bfa11",
+  "scope_evidence_sha256": {
+    "root-native167a-acceptance.json": "2038dd0b3a31c5f7845ae09c7b1674bc4d6e6e697db986f8e94f746f4d6010c5",
+    "root-bundle167a-acceptance.json": "0b5adabe6288482f4c933248bea797dae238a2ce35ec29a59edbf703d70ad01d",
+    "root-network167a-acceptance.json": "d8c75f8ad99ca66789a1bdd822b09a1a3834bf9e444ab2ed4a7b4d18db6bfa11",
+    "root-patch167a-acceptance.json": "32a0f4db7586c6e98130751bd46efe83de4a8200db82738f1ee097bc9af8636c"
+  },
+  "public_evidence_sha256": {
+    "root-native167a-acceptance.json": "2038dd0b3a31c5f7845ae09c7b1674bc4d6e6e697db986f8e94f746f4d6010c5",
+    "root-bundle167a-acceptance.json": "0b5adabe6288482f4c933248bea797dae238a2ce35ec29a59edbf703d70ad01d",
+    "root-network167a-acceptance.json": "e3385b027352544aba0aa35060342849d2a67e64df3dadc794b77f45f6cd6ecf",
+    "root-patch167a-acceptance.json": "2dd6a0229bc2711d1901f5f57ab4101f5c3e185bd06b4a0340eb0d97ce1dc791"
+  },
+  "snapshot": "ONE167a",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "executable_sha256": "54bffaec3f0da995859e033e69a513d339a8bcfffdae7f85904a419759baa25c",
+  "executable_bytes": 75997696,
+  "embedded_archive_offset": 197018,
+  "embedded_archive_sha256": "e9952203c4fc9d75c023d87f2fb073cbe8f8b353dde59e1b6e87b59b1b7d6058",
+  "embedded_payload_matches_exact_bytes": true,
+  "embedded_files_read_back": 2926,
+  "desktop_sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342",
+  "server_sha256": "bb00480dee34880cee9eb030bb18177b062b78a78937413d28228759274d835c",
+  "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "source_files": 2021,
+  "source_zip_base_sha256": "393d31be33e9f7bae1bbede0285a33c8f6406d79c034c4e1b8e27a8df34a0a8a",
+  "source_zip_entries_read_back": 2090,
+  "wrapper_build_evidence_sha256": "ea8b3dcbe9742b5353346c4faff9689ab292e76eb3241a94d3258f5628124931",
+  "unchanged_wrapper_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "default_index_accessed": false,
+  "root_source_accessed": false,
+  "prior_delivery_files_unchanged": 411,
+  "game_rebuilt_by_delivery": false,
+  "delivery_native_executions": 0,
+  "scope_limits": [
+    "库存数字来自客户端画面和记录，官方服务端确认了在线人数和地图。本次未覆盖公网、多客户端、Rust 服务端托管、域名解析和名称规则。",
+    "冷却液用量核对了图鉴。实际扣液、动态子弹类型、更多模组组合与完整战役仍待验证。"
+  ],
+  "executable": "Mindustry-Bundled.exe",
+  "source_archive_sha256": "de78e8276142d86ed3a744e717a13636ac5488ecb953dbdf18cfe23598dace98",
+  "source_archive_bytes": 6958031,
+  "source_archive_entries_readback": 2100,
+  "acceptance_sha256": "598979e07f20f05bff8dbcf6fe4d6b60946f3f3524d80670d98dc6e467ea416d",
+  "acceptance": "target/verification/wave154/root-release167a-acceptance.json",
+  "verified": [
+    "桌面版和内置资源版在独立目录启动，英文及中文主菜单均显示 160.8。内置资源版首次解压出的程序与桌面版一致。",
+    "Rust 客户端通过加入游戏进入本机官方 v160.8 服务端的 Maze 地图。取出 30 铜后，核心库存从 200 降至 170，归还后恢复为 200。",
+    "同一进程内，建造塔图鉴从每秒 6 单位水变成每秒 12 单位水和 18 单位冷冻液。退出补丁地图后，图鉴恢复为每秒 6 单位水。"
+  ],
+  "release_zh": {
+    "subject": "将版本修正为 160.8，补齐模组和地图补丁读取，改进服务器列表与名称规则",
+    "version_scope": "ONE167a 基于上次公开版 ONE166a，新增 1 个源码文件，修改 16 个源码文件。",
+    "changes": [
+      "主菜单显示 release build 160.8 (Rust port)。游戏版本保留 build=160，修订号改为 revision=8。联机协议仍使用编号 160。",
+      "模组和地图补丁支持读取动态 BulletType 定义及冷却液配置。修改已有配置或替换整个对象时，补丁会记录原值，供卸载时恢复。",
+      "修正桌面服务器列表读取 DNS SRV 应答时对压缩域名和记录长度的处理。直接连接的流程保持不变。",
+      "服务端的 name-ban 规则支持更多 Java 正则写法，修正含中文等 Unicode 字符的名称匹配。添加不支持的表达式时会报告错误。"
+    ],
+    "impact": [
+      "玩家可以在主菜单确认修订号。模组最低版本检查会将 160.8 和 160 区分开来。",
+      "地图和模组作者可以在内容定义中使用新增的对象字段。",
+      "服务器管理员需要留意旧名称规则。当前只支持部分 Java 正则语法，含有环视或反向引用等不支持语法的已保存规则可能导致配置加载失败。"
+    ],
+    "build_repair": [
+      "首次工作区检查报告 13 个错误。在 crates/mindustry/src/modding/declared_assets.rs 中补上 DeclaredReadAssets 缺少的 bullets 字段后，工作区检查、桌面版和服务端构建均通过，三阶段使用同一份含 2,021 个文件的源码快照。"
+    ],
+    "verified": [
+      "桌面版和内置资源版在独立目录启动，英文及中文主菜单均显示 160.8。内置资源版首次解压出的程序与桌面版一致。",
+      "Rust 客户端通过加入游戏进入本机官方 v160.8 服务端的 Maze 地图。取出 30 铜后，核心库存从 200 降至 170，归还后恢复为 200。",
+      "同一进程内，建造塔图鉴从每秒 6 单位水变成每秒 12 单位水和 18 单位冷冻液。退出补丁地图后，图鉴恢复为每秒 6 单位水。"
+    ],
+    "scope_limits": [
+      "库存数字来自客户端画面和记录，官方服务端确认了在线人数和地图。本次未覆盖公网、多客户端、Rust 服务端托管、域名解析和名称规则。",
+      "冷却液用量核对了图鉴。实际扣液、动态子弹类型、更多模组组合与完整战役仍待验证。"
+    ]
+  },
+  "root_visual_approval_scope": "中英文菜单、Maze 核心取还铜、建造塔冷却液声明以及加载和退出补丁地图后的图鉴。"
+}

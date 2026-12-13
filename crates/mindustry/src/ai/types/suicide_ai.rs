@@ -5,7 +5,7 @@ use crate::{
     core::World,
     entities::{
         comp::unit_comp::Unit,
-        units::{ai_controller::AIController, weapon_mount::WeaponTargetId},
+        units::{ai_controller::AIController, weapon_mount::WeaponTargetRef},
     },
     type_::UnitType,
     world::blocks::distribution::runtime::LogisticsBlock,
@@ -21,7 +21,14 @@ impl SuicideAI {
         Self { base }
     }
     pub fn update_unit(&mut self, unit: &mut Unit, definition: &UnitType, context: &AiContext<'_>) {
-        if context.invalid(self.base.target, unit.team, unit.x, unit.y, f32::MAX) {
+        if context.invalid_with_detached(
+            self.base.target.as_ref(),
+            unit.team,
+            unit.x,
+            unit.y,
+            f32::MAX,
+            Some(unit),
+        ) {
             self.base.target = None;
         }
         if self.base.retarget(context.time) {
@@ -33,15 +40,20 @@ impl SuicideAI {
                 |target, _| target.check_target(definition.target_air, definition.target_ground),
                 |building| {
                     definition.target_ground
-                        && !matches!(
-                            context.world.logistics.definitions.get(&building.block),
-                            Some(
-                                LogisticsBlock::Conveyor(_)
-                                    | LogisticsBlock::ArmoredConveyor(_)
-                                    | LogisticsBlock::Conduit(_)
-                                    | LogisticsBlock::ArmoredConduit(_)
-                            )
-                        )
+                        && !context
+                            .world
+                            .logistics
+                            .definitions
+                            .get(&building.block.object_id())
+                            .is_some_and(|definition| {
+                                matches!(
+                                    &*definition.borrow(),
+                                    LogisticsBlock::Conveyor(_)
+                                        | LogisticsBlock::ArmoredConveyor(_)
+                                        | LogisticsBlock::Conduit(_)
+                                        | LogisticsBlock::ArmoredConduit(_)
+                                )
+                            })
                 },
             );
         }
@@ -50,26 +62,35 @@ impl SuicideAI {
         let mut shoot = false;
         let mut move_to_target = false;
         if self.base.target.is_none() {
-            self.base.target = core.map(|core| WeaponTargetId::Building(core.id));
+            self.base.target = core.map(|core| WeaponTargetRef::Building(core.object_ref()));
         }
-        if !context.invalid(
-            self.base.target,
+        if !context.invalid_with_detached(
+            self.base.target.as_ref(),
             unit.team,
             unit.x,
             unit.y,
             definition.max_range,
+            Some(unit),
         ) && !definition.weapons.is_empty()
         {
-            let target = context.target(self.base.target.unwrap()).unwrap();
+            let target =
+                context.target_with_detached(self.base.target.as_ref().unwrap(), Some(unit));
             rotate = true;
             shoot = unit.within(
                 target.position.x,
                 target.position.y,
-                context.combat.bullet_types[definition.weapons[0].bullet as usize].range
+                context.combat.bullet_types[definition.weapons.get(0).read(|weapon| weapon.bullet) as usize].range
                     + target.hit_size / 2.0,
             );
-            let obstacle = if let WeaponTargetId::Building(id) = target.id {
-                let block = context.world.block(context.world.buildings[&id].block);
+            let obstacle = if let WeaponTargetRef::Building(reference) = &target.reference {
+                let building = context.world.resolve_building_ref_with_detached(
+                    context.units,
+                    reference,
+                    &[],
+                    &[unit],
+                    &[],
+                );
+                let block = context.world.resolve_block(&building.block);
                 !block.flags.contains(&BlockFlag::Core)
                     && matches!(
                         block.group,
@@ -89,13 +110,26 @@ impl SuicideAI {
                         // Every source loop branch returns on its first d4c point (east).
                         let tile = context.world.tile(x + 1, y);
                         if tile.is_some_and(|tile| {
-                            tile.build.map(WeaponTargetId::Building) == Some(target.id)
+                            matches!(&target.reference, WeaponTargetRef::Building(reference)
+                                if tile.build.as_ref() == Some(reference))
                         }) {
                             return false;
                         }
                         if tile
-                            .and_then(|tile| tile.build)
-                            .is_some_and(|id| context.world.buildings[&id].team != unit.team)
+                            .and_then(|tile| tile.build.as_ref())
+                            .is_some_and(|reference| {
+                                context
+                                    .world
+                                    .resolve_building_ref_with_detached(
+                                        context.units,
+                                        reference,
+                                        &[],
+                                        &[unit],
+                                        &[],
+                                    )
+                                    .team
+                                    != unit.team
+                            })
                         {
                             blocked_by_block = true;
                             true
@@ -120,15 +154,15 @@ impl SuicideAI {
         }
         if !move_to_target {
             let do_move = !(core.is_none()
-                && context.state.rules.waves
-                && unit.team == context.state.rules.default_team
+                && context.state.rules.borrow().waves
+                && unit.team == context.state.rules.borrow().default_team
                 && context
                     .closest_spawner(unit.x, unit.y)
                     .is_some_and(|spawn| {
                         unit.within(
                             spawn.x,
                             spawn.y,
-                            context.state.rules.drop_zone_radius + 120.0,
+                            context.state.rules.borrow().drop_zone_radius + 120.0,
                         )
                     }));
             if do_move {

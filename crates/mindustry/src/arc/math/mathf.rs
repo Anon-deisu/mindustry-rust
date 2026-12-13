@@ -44,6 +44,11 @@ impl Mathf {
     pub const DEG_RAD: f32 = DEG_RAD;
     pub const RAD_DEG: f32 = RAD_DEG;
     pub const FLOAT_ROUNDING_ERROR: f32 = FLOAT_ROUNDING_ERROR;
+    /// Arc Mathf.random(int,int), unlike Rand.random(int,int), always draws
+    /// even when both endpoints are equal.
+    pub fn random_int(rand: &mut Rand, start: i32, end: i32) -> i32 {
+        start.wrapping_add(rand.next_int_bound(end.wrapping_sub(start).wrapping_add(1)))
+    }
     pub fn sin(radians: f32) -> f32 {
         table()[((radians * RAD_TO_INDEX) as i32 & SIN_MASK) as usize]
     }
@@ -234,22 +239,34 @@ impl Mathf {
     pub fn clamp(value: f32) -> f32 {
         Self::clamp_range(value, 0.0, 1.0)
     }
-    pub fn clamp_range(value: f32, min: f32, max: f32) -> f32 {
-        if value.is_nan() || min.is_nan() || max.is_nan() {
-            f32::NAN
-        } else {
-            value.min(max).max(min)
+    /// Java Math.min(float, float), including NaN operand identity and -0.0.
+    pub fn min(a: f32, b: f32) -> f32 {
+        if a.is_nan() {
+            return a;
         }
+        if a == 0.0 && b == 0.0 && b.to_bits() == (-0.0f32).to_bits() {
+            return b;
+        }
+        if a <= b { a } else { b }
+    }
+    /// Java Math.max(float, float), including NaN operand identity and +0.0.
+    pub fn max(a: f32, b: f32) -> f32 {
+        if a.is_nan() {
+            return a;
+        }
+        if a == 0.0 && b == 0.0 && a.to_bits() == (-0.0f32).to_bits() {
+            return b;
+        }
+        if a >= b { a } else { b }
+    }
+    pub fn clamp_range(value: f32, min: f32, max: f32) -> f32 {
+        Self::max(Self::min(value, max), min)
     }
     pub fn clamp_int(value: i32, min: i32, max: i32) -> i32 {
         value.min(max).max(min)
     }
     pub fn max_zero(value: f32) -> f32 {
-        if value.is_nan() {
-            value
-        } else {
-            value.max(0.0)
-        }
+        Self::max(value, 0.0)
     }
     pub fn approach(from: f32, to: f32, speed: f32) -> f32 {
         from + Self::clamp_range(to - from, -speed, speed)

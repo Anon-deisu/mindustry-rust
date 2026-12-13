@@ -1,0 +1,158 @@
+{
+  "created_utc": "2026-12-05T06:12:43.096719+00:00",
+  "accepted": true,
+  "scope": "One original112840-frame build/save/demolish/reset/load/post-load-demolish baseline on the same fixed114c EXE, independently dated from the accepted580-frame campaign route.",
+  "source_snapshot": "diagnostic114c-src",
+  "source_manifest_sha256": "3150a7eb0f214615e4868ac848f9d42e9d6bdc8807c94910611b1e01027ecea5",
+  "executable_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+  "check_exit_code": 0,
+  "build_exit_code": 0,
+  "build_evidence_sha256": "9f8005e82822add1fc8b7c4c1f454304ce3c6883d9822f162976defd6a49fcda",
+  "source_verification": "native114c-campaign-preparation.json",
+  "source_verification_sha256": "7b7f5f9d1657abe459623153ef2b09fc9aafe34db173ca1786912d27dfe240fb",
+  "game_process_count": 1,
+  "run_record": "native114c-save-run.json",
+  "run_record_sha256": "5f2f03e127073177a6f1a9616f83fce62e3fe5c10b0f0424f7222238a3c83b80",
+  "pid": 52100,
+  "start_utc": "2026-12-05T06:09:44.251249+00:00",
+  "end_utc": "2026-12-05T06:10:16.887618+00:00",
+  "exit_code": 0,
+  "termination": "natural_exit",
+  "requested_frames": 840,
+  "input_sha256": "242bae3005cdd305e8f0fa06b11bc0c746bf58854120333db81d2ae4c2f10b75",
+  "input_source": "native112-save.events",
+  "input_actions_preserved": true,
+  "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr_sha256": "0146b6467184ef551ce0ffa2ca4da54cd9bc1534732e30e03ad015f5462c5680",
+  "panic_or_gl_error_lines": [],
+  "captures": {
+    "native114c-save-final.png": "0ba02cd4863262309009e35b0c970cb42ecffc28b16496f6c2becbaf60f1684a",
+    "native114c-save-loaded.png": "6a3d8894b6fa80e65e1f92b9e949626639ae7058de96ac6049f264d73bffebc8",
+    "native114c-save-reset.png": "bd64c85d353146a0cda1555cfd58bdfe797914814055983517b052af6c071377",
+    "native114c-save-saved.png": "5ea574bbb600275e0b1b3276fcbae6c23038d18f353b461d1847185d033577d1"
+  },
+  "viewed_captures": [
+    "native114c-save-saved.png",
+    "native114c-save-loaded.png",
+    "native114c-save-final.png"
+  ],
+  "actual_state_checks": {
+    "build-finish": {
+      "passed": true,
+      "copper": 165,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "duo",
+          1,
+          250.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"build-finish\" frame=230 tick=460.5038845650852 player=Some(237) selected=Some(ContentRef { key: ContentKey { content_type: Block, id: 349 }, identity: ContentIdentity { object_id: 446 } }) carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[(358, 0, None)] wave=1 enemies=0 bullets=0 units=[(237, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "saved": {
+      "passed": true,
+      "copper": 165,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "duo",
+          1,
+          250.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"saved\" frame=340 tick=478.4777486436069 player=Some(237) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[(358, 0, None)] wave=1 enemies=0 bullets=0 units=[(237, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "demolished": {
+      "passed": true,
+      "copper": 183,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"demolished\" frame=490 tick=770.545635830611 player=Some(237) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(237, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "loaded": {
+      "passed": true,
+      "copper": 165,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "duo",
+          1,
+          250.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"loaded\" frame=670 tick=609.0660615563393 player=Some(237) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[(364, 0, None)] wave=1 enemies=0 bullets=0 units=[(237, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "post-load-demolished": {
+      "passed": true,
+      "copper": 183,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"post-load-demolished\" frame=820 tick=909.2399790287018 player=Some(237) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(237, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "reset": {
+      "passed": true,
+      "empty_world": true,
+      "trace": "[InputTrace] label=\"reset\" frame=550 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]"
+    }
+  },
+  "actual_save_files": {
+    "native114c-save-profile\\saves\\0.msav": "1571a50161d3d6fb523e41a49874fc4b5f4b8a934af8b3c94c0695e2b1cdd834",
+    "native114c-save-profile\\saves\\0.msav-backup.msav": "46add25647b15057a4f4ffa5c95cf5cddb6192b4f35b03936576b08af07daf47"
+  },
+  "actual_save_metadata": "native114c-save-metadata.json",
+  "actual_save_metadata_sha256": "b42c1d55c82a7998f52661b18100e1c1021b0d0bc2145a03e872e69e92198cad",
+  "root_exe_unchanged": true,
+  "root_exe_sha256": "2fd61ce60784c0d183456e0d21ae2f0909319b0fe040f0eb95c339033623f72f",
+  "operations": {
+    "source_modified": false,
+    "cargo_or_tests_run_by_runner": false,
+    "git_used": false,
+    "root_executable_replaced": false,
+    "game_state_injected": false,
+    "repeat_attempts": 0
+  },
+  "visual_observations": [
+    "Actual saved-world pause screen viewed.",
+    "Loaded capture shows restored Duo and core.",
+    "Final capture shows core preserved and Duo removed after actual post-load demolition."
+  ]
+}

@@ -23,14 +23,14 @@ pub struct LaserBulletType {
     pub lightning_angle_rand: f32,
     pub large_hit: bool,
 }
-impl Default for LaserBulletType {
-    fn default() -> Self {
-        Self::new(1.0)
+impl LaserBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(1.0, registry)
     }
 }
 impl LaserBulletType {
-    pub fn new(damage: f32) -> Self {
-        let mut base = BulletType::new(0.0, damage);
+    pub fn new(damage: f32, registry: &crate::content::ContentRegistry) -> Self {
+        let mut base = BulletType::new(0.0, damage, registry);
         base.hit_effect = "hitLaserBlast".into();
         base.hit_color = Color::WHITE;
         base.despawn_effect = "none".into();

@@ -1,0 +1,39 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic136a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native136-liquid\\water-gas\\profile",
+    "--locale",
+    "en",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "560",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native136-liquid\\water-gas\\input.events"
+  ],
+  "exe_sha256": "66a3106e049cd76891500c81f7984080ba6ebf72621cbc1bd3c948d269dbb701",
+  "source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "input_sha256": "bb0868a6014ea305da6b5bde31134b66b1f9ad207893ac94e15012bb197a4682",
+  "started_utc": "2026-12-07T15:10:28.931372+00:00",
+  "input_method": "existing hidden input-script only; no OS input, clipboard, or IME changes",
+  "pid": 15840,
+  "exit_code": 0,
+  "ended_utc": "2026-12-07T15:10:42.890183+00:00",
+  "captures": {
+    "gas-later.png": "4941a160ec7b19d788f001431e27671c8d5cae2a8ab1acb36b96b9981dbfb4e8",
+    "gas.png": "a577a0b8a2386e8421c1963b4b55cc7aa9994850b4a44b0431354b306fb9f521",
+    "source-config.png": "d2b32c102a78cb4aad407bfd878dffc3607422939061d01b28253e86f062ca99",
+    "source-preview.png": "0256d43a5a8bd141585573967bc6b1c29f6936401cc34b984109f578af853936",
+    "water-config.png": "1ad0b26fbc04db73fbf821fe7dd6ca334eedc22f973cb2240599a4e65b9cff8e",
+    "water-later.png": "4163f689c60f0fc055c6a90e7cd47d1272a25d228a49e0675a7c03af1fc89969",
+    "water.png": "1372d46102baead17b40a647877c639b262da272278eb6f49b8ce00e28df1a07"
+  }
+}

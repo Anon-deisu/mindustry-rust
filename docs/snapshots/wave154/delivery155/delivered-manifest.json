@@ -1,0 +1,48 @@
+{
+  "snapshot": "ONE155a",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "executable_sha256": "d409d179eb09a7c02942f48840dd7b45cbbd243057027d8aff26b0256bcc4f52",
+  "executable_bytes": 75770368,
+  "embedded_archive_offset": 197018,
+  "embedded_archive_sha256": "939a7641c9c6eba06e7be021a43433976170000ef5c981bd25c5bc64b2d49362",
+  "embedded_payload_matches_exact_bytes": true,
+  "embedded_files_read_back": 2926,
+  "desktop_sha256": "0368427dcfb7f3c23bfe875fbccef50655d7dbfdac904374257983e372fd56a5",
+  "server_sha256": "3b6b0612f00c549918562fbff44eb4787ce1ee7524c298d214ec4a82f9127601",
+  "source_manifest_sha256": "92e79428d9e8d88ed4f371484f060fdf6e1174c7e75cd9337c667a087294988a",
+  "source_files": 2015,
+  "source_zip_base_sha256": "5758581ce234580684e48240a09a4faab328e554840686c50c4471fab1da6f51",
+  "source_zip_entries_read_back": 2081,
+  "wrapper_build_evidence_sha256": "3cccf7a6a84b5af15359e8409e6615ba4ae865bab976ef344bc22190455e9dbd",
+  "unchanged_wrapper_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "default_index_unchanged": true,
+  "root_source_files_unchanged": 1766,
+  "prior_delivery_receipts_unchanged": 91,
+  "game_rebuilt_by_delivery": false,
+  "delivery_native_executions": 0,
+  "scope_limits": [
+    "The full source port and visual parity remain incomplete.",
+    "The Java server check covered admission and world transfer. Extended synchronization and the Rust server runtime still need verification.",
+    "The menu sample showed 1,048.8 MiB of private commit. Startup memory remains open.",
+    "Mobile targets are deferred. OS file drop, focus transitions, native chooser behavior and every gameplay path have not been validated.",
+    "Snapshots 156 and later are outside this release."
+  ],
+  "executable": "Mindustry-Bundled.exe",
+  "source_archive_sha256": "ab2fa9a84f8dde9ed4d205c7f00da835ed3955045a86441947a5314c852a2d7b",
+  "source_archive_bytes": 6981805,
+  "source_archive_entries_readback": 2092,
+  "acceptance_sha256": "fdcad283f7f57b2789f903b6ede527ae296440d486c6ca331e6017bf9c38598f",
+  "acceptance": "target/verification/wave154/root-native155a-acceptance.json",
+  "verified": [
+    "First click Join and Back returned normally. Controls search, cursor edit and reopen reset worked.",
+    "Loaded the archived Serpulo campaign save, opened the planet screen and returned to the same player and core.",
+    "Joined a local official Java build 160 Maze game. The server reported one player and the client stayed in Playing through frame 540.",
+    "A fresh isolated extraction of the bundled executable launched the matching Rust game and rendered the Chinese menu."
+  ],
+  "root_visual_approval_scope": "Direct review of Join, Controls, campaign, planet, Maze world and Chinese bundle startup captures."
+}

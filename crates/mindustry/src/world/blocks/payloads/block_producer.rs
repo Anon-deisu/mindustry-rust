@@ -1,19 +1,23 @@
 // Source: core/src/mindustry/world/blocks/payloads/BlockProducer.java
 use super::PayloadBlock;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     game::Rules,
-    type_::ItemStack,
+    type_::{ItemStackRef, ItemStackArrayRef},
     world::{Block, Building},
 };
 #[derive(Clone, Debug)]
 pub struct BlockProducer {
     pub payload: PayloadBlock,
     pub build_speed: f32,
+    // The constructor's original ObjectMap<Block, ItemStack[]> belongs to this
+    // BlockProducer definition, not to each produced-building instance.
+    requirements_cache: Rc<RefCell<HashMap<ContentRef, ItemStackArrayRef>>>,
 }
 impl BlockProducer {
-    pub fn new(mut payload: PayloadBlock) -> Self {
-        let block = &mut payload.block;
+    pub fn new(block: &mut Block) -> Self {
+        let payload = PayloadBlock::new(block);
         block.size = 3;
         block.update = true;
         block.outputs_payload = true;
@@ -24,31 +28,57 @@ impl BlockProducer {
         block.accepts_unit_payloads = false;
         block.rotate = true;
         block.region_rotated1 = 1;
+        block.add_consumer(crate::world::consumers::Consumer::ItemDynamic(
+            crate::world::consumers::ConsumeItemDynamic::building(),
+        ));
         Self {
             payload,
             build_speed: 0.4,
+            requirements_cache: Rc::new(RefCell::new(HashMap::new())),
         }
     }
-    pub fn requirements(recipe: Option<&Block>, rules: &Rules) -> Vec<ItemStack> {
-        recipe.map_or_else(Vec::new, |block| {
-            block
-                .requirements
-                .iter()
-                .map(|stack| {
-                    ItemStack::new(
-                        stack.item,
-                        (stack.amount as f32 * rules.build_cost_multiplier).ceil() as i32,
-                    )
-                })
-                .collect()
-        })
+    pub fn requirements(&self, recipe: Option<&Block>, rules: &Rules) -> ItemStackArrayRef {
+        let Some(block) = recipe else { return ItemStackArrayRef::empty(); };
+        let array = {
+            let mut cache = self.requirements_cache.borrow_mut();
+            let array = cache.entry(block.reference()).or_insert_with(|| {
+                ItemStackRef::copy_all(&block.requirements, &crate::content::Items::copper_reference())
+            });
+            if array.len() != block.requirements.len() {
+                *array = ItemStackRef::copy_all(&block.requirements, &crate::content::Items::copper_reference());
+            }
+            array.clone()
+        };
+        // ItemStack.copy is intentional only on cache creation/length change.
+        // Later calls mutate the same stack objects retained by ReqImage closures.
+        for (target, source) in array.iter().zip(&block.requirements) {
+            let item = source.borrow().item.clone();
+            target.borrow_mut().item = item;
+            let amount = crate::arc::math::Mathf::ceil(source.amount() as f32 * rules.build_cost_multiplier);
+            target.borrow_mut().amount = amount;
+        }
+        array
     }
-    pub fn get_maximum_accepted(recipe: Option<&Block>, item: ContentId) -> i32 {
+    pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&ContentRef)) {
+        for reference in self.requirements_cache.borrow().keys() {
+            visitor(reference);
+        }
+    }
+    pub(crate) fn requirements_cache_allocation_id(&self) -> usize {
+        Rc::as_ptr(&self.requirements_cache) as usize
+    }
+    pub(crate) fn requirements_cache_reference_count(&self) -> usize {
+        Rc::strong_count(&self.requirements_cache)
+    }
+    pub(crate) fn requirements_cache(&self) -> std::cell::Ref<'_, HashMap<ContentRef, ItemStackArrayRef>> {
+        self.requirements_cache.borrow()
+    }
+    pub fn get_maximum_accepted(recipe: Option<&Block>, item: &ContentRef) -> i32 {
         recipe
-            .and_then(|block| block.requirements.iter().find(|stack| stack.item == item))
-            .map_or(0, |stack| stack.amount * 2)
+            .and_then(|block| block.requirements.iter().find(|stack| stack.borrow().item.as_ref() == Some(item)))
+            .map_or(0, |stack| stack.amount() * 2)
     }
-    pub fn accept_item(recipe: Option<&Block>, building: &Building, item: ContentId) -> bool {
+    pub fn accept_item(recipe: Option<&Block>, building: &Building, item: &ContentRef) -> bool {
         building.items.as_ref().unwrap().get(item) < Self::get_maximum_accepted(recipe, item)
     }
 }
@@ -57,7 +87,7 @@ pub struct BlockProducerState {
     pub progress: f32,
     pub time: f32,
     pub heat: f32,
-    pub recipe: Option<ContentId>,
+    pub recipe: Option<ContentRef>,
 }
 impl Default for BlockProducerState {
     fn default() -> Self {

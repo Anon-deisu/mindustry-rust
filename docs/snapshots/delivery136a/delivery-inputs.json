@@ -1,0 +1,100 @@
+{
+  "status": "AUTHORIZED_FOR_SINGLE136A_DELIVERY",
+  "snapshot": "diagnostic136a",
+  "user_facing_version": "release build 160 (Rust port)",
+  "game_version": {
+    "kind": "official",
+    "modifier": "release",
+    "number": 8,
+    "build": 160,
+    "revision": 0,
+    "distribution_label": "Rust port"
+  },
+  "game_version_source": "target/verification/diagnostic136a-src/crates/mindustry/src/core/version.rs::Version::current",
+  "snapshot_number_is_not_game_build": true,
+  "source_snapshot": "target/verification/diagnostic136a-src",
+  "source_manifest": "target/verification/diagnostic136a-src.json",
+  "source_files": 1955,
+  "source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "desktop": "target/verification/diagnostic136a-bin/Mindustry.exe",
+  "desktop_sha256": "66a3106e049cd76891500c81f7984080ba6ebf72621cbc1bd3c948d269dbb701",
+  "server": "target/verification/diagnostic136a-bin/mindustry-server.exe",
+  "server_sha256": "bc05e7c14b2f29e2ecf1e7c44d543c5defd2fdd1a7086756dc4ffd3d01780045",
+  "build_evidence": {
+    "check136a": {
+      "evidence": "target\\verification\\check136a-evidence.json",
+      "sha256": "6ae11c7e430fb7b695402ce44c159671f427632c721cf1b49a5a532ab6cbc7f5",
+      "exit_code": 0
+    },
+    "build136a": {
+      "evidence": "target\\verification\\build136a-evidence.json",
+      "sha256": "c199b5bc197781c8e48a148b424f60aab3ae5034a60477741313b70eb29c266b",
+      "exit_code": 0
+    },
+    "build136a-server": {
+      "evidence": "target\\verification\\build136a-server-evidence.json",
+      "sha256": "c8cc8b996a82a4b46147fd06ad89ff71352acc954fc11fd7650813c4fb358755",
+      "exit_code": 0
+    }
+  },
+  "source_delta_from134c": {
+    "added": [
+      "crates/mindustry/src/graphics/fluid_generator.rs",
+      "crates/mindustry/src/modding/console_fi_callbacks.rs",
+      "crates/mindustry/src/modding/console_fi_collections.rs"
+    ],
+    "modified": [
+      "crates/desktop/src/capture_save.rs",
+      "crates/desktop/src/editor_maps.rs",
+      "crates/desktop/src/main.rs",
+      "crates/desktop/src/mod_catalog.rs",
+      "crates/desktop/src/native_builder_plan.rs",
+      "crates/desktop/src/native_network.rs",
+      "crates/desktop/src/native_text.rs",
+      "crates/desktop/src/native_ui_scene.rs",
+      "crates/desktop/src/renderer.rs",
+      "crates/desktop/src/save_controller.rs",
+      "crates/desktop/src/startup_launcher.rs",
+      "crates/desktop/src/ui_actions.rs",
+      "crates/mindustry/src/core/version.rs",
+      "crates/mindustry/src/graphics/mod.rs",
+      "crates/mindustry/src/modding/console_event_host.rs",
+      "crates/mindustry/src/modding/console_fi_host.rs",
+      "crates/mindustry/src/modding/console_host.rs",
+      "crates/mindustry/src/modding/mod.rs",
+      "crates/mindustry/src/modding/script_host.rs",
+      "crates/mindustry/src/modding/scripts_bootstrap.js",
+      "crates/mindustry/src/ui/dialogs/host_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/join_dialog.rs",
+      "crates/mindustry/src/ui/mod.rs",
+      "crates/server/src/crash_handler.rs",
+      "crates/server/src/runtime.rs"
+    ],
+    "removed": []
+  },
+  "vendor_changes_from134c": [],
+  "manifest_comparison_only": true,
+  "previous_delivery": "target/verification/delivery134c/completion.json",
+  "previous_commit": "bdaf3eb1fce9af79639ea9f32870eceae418c339",
+  "previous_tree": "e85cae66c3b3af9019fa1bf39529495bc53db894",
+  "expected_root_acceptance": "target/verification/root-native136a-acceptance.json",
+  "native_scope_to_bind_from_root": [
+    "placement ghost and liquid-source visuals",
+    "real desktop-to-headless build160 admission and Duo construction observed at both ends",
+    "seven real Fi API operations"
+  ],
+  "priority": "Deliver136a user fixes without waiting for137 or including its changes.",
+  "asset_reuse": "target/assets",
+  "prior_bundle_composition": "target/verification/delivery134c/bundle-staging/composition-verification.json",
+  "prior_license_review": "target/verification/delivery126c/license-review/review.json",
+  "root_output": "Mindustry.exe",
+  "bundle_output": "dist/Mindustry-Bundled.exe",
+  "source_zip_output": "dist/Mindustry-Bundled-Source.zip",
+  "remote": "https://github.com/Anon-deisu/mindustry-rust",
+  "non_force_publish": true,
+  "install_publish_authorized": true,
+  "wrapper_or_zip_built": false,
+  "assets_or_fixed_source_copied": false,
+  "root_dist_or_git_modified": false,
+  "root_acceptance_sha256": "bc04da7c427c89a199b3892643f7593da2eee611d5f9e7bbcb2ca4051e9fec73"
+}

@@ -1,0 +1,38 @@
+{
+  "status": "READY_SOURCE_CAUSAL_SIZE_FIX",
+  "created_utc": "2026-12-05T13:52:26.792963+00:00",
+  "base_snapshot": "diagnostic115t-src",
+  "base_manifest_sha256": "37347e1ecaf4e322f1382895944e159795a11dbace68a9024cad8f31bfaa8b38",
+  "files": [
+    {
+      "path": "crates/mindustry/src/world/blocks/distribution/render.rs",
+      "base_sha256": "88a630187246a19a847d736763f31ab301390eb5fa0a86acc3fb5b858829e50d",
+      "overlay_sha256": "90547915abe9fe9ec0e942dc8fbda40208f41decebc03139930da019733ce8fd"
+    }
+  ],
+  "patch": "patch/conveyor-item-size.patch",
+  "patch_sha256": "f9af96331ab12d4084d37e85b9c718b090e8dbb2b7393482333aeb0a3af22bfa",
+  "cause": "Vars.itemSize is 5 world units; Conveyor/ArmoredConveyor, Duct and DuctJunction actual runtime draw paths used 4, rendering at 80 percent of original width/height.",
+  "fix": "Use one ITEM_DRAW_SIZE=5 world-unit constant in all three actual renderer branches.",
+  "source_evidence": [
+    "reference/Mindustry/core/src/mindustry/Vars.java:115",
+    "reference/Mindustry/core/src/mindustry/world/blocks/distribution/Conveyor.java:176",
+    "reference/Mindustry/core/src/mindustry/world/blocks/distribution/Duct.java:172",
+    "reference/Mindustry/core/src/mindustry/world/blocks/distribution/DuctJunction.java:84"
+  ],
+  "unchanged": [
+    "StackConveyor original 5-times-fill size formula",
+    "item fullIcon selection and identity",
+    "item motion, item ordering and layers",
+    "DrawList sprite/world projection",
+    "atlas/DPI/global scale",
+    "all live and fixed source files"
+  ],
+  "validation": {
+    "rustfmt_stdout_parse_exit": 0,
+    "reverse_byte_restoration": true,
+    "source_base_unchanged": true,
+    "native_and_build_not_run": true
+  },
+  "delivery_scope": "Source correction only; native visual acceptance is pending."
+}

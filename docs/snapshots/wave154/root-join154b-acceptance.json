@@ -1,0 +1,30 @@
+{
+  "snapshot": "ONE154b",
+  "status": "PASS_SCOPED_JOIN_OPEN_AND_RETURN",
+  "accepted_utc": "2026-12-10T04:12:02.939863+00:00",
+  "exe_sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
+  "source_manifest_sha256": "ecf5358b3a00ed48a68ae4702ac95800ff2715fd4e4a5995000a540b3376d51c",
+  "run_sha256": "8b081007583fd52b881ca6a02d66d35a3c79091788f2326a615ed576113df571",
+  "evidence": {
+    "join.png": "ee2d3853ec192108bf0babdf543b7b4dc6c60879a434ed1870c0cd9a9d42b39b",
+    "returned.png": "d7699763bb6f56d38ce90451f91044f502e99547d8cb5c357fcf98db3355521a",
+    "stderr.log": "8fccfda7bc956668faca8b7ee839581a876d7c044aa38dc3e2e2f936f944cc85",
+    "input.events": "c6347aa10128432949e3442e24139a3175229fa282cee193767e47a10ed6ff8d"
+  },
+  "root_visual_observations": [
+    "Join dialog visible: player name, local/remote/community server headings, Back and Add Server buttons",
+    "Community endpoint connection-reset errors are shown in dialog, process continues",
+    "Back returns to main menu; Join dialog absent"
+  ],
+  "natural_exit": 0,
+  "frames": 240,
+  "launch_count": 1,
+  "scope": "First-click Join crash regression on archived isolated settings. No server connection/world-sync acceptance.",
+  "memory_observation": {
+    "source": "rendered performance overlay",
+    "join_private_mib": 1108.6,
+    "returned_private_mib": 1103.2,
+    "attribution": "unresolved"
+  },
+  "replacement_authorized": false
+}

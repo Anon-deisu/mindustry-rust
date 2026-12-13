@@ -1,0 +1,1351 @@
+   Compiling freetype-sys v0.23.0 (D:\MDT\mindustryrust\target\verification\snapshot81c-src\crates\native\freetype-sys)
+warning: unused import: `WobbleProp`
+ --> crates\mindustry\src\content\blocks.rs:8:89
+  |
+8 |     ShallowLiquid, SpawnBlock, StaticTree, StaticWall, SteamVent, TallBlock, TreeBlock, WobbleProp,
+  |                                                                                         ^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `ConsumeItemExplosive`, `ConsumeLiquidFlammable`, and `DuctJunction`
+  --> crates\mindustry\src\content\blocks.rs:54:29
+   |
+54 |                 DuctBridge, DuctJunction, DuctRouter, ItemBridge, Junction, MassDriver,
+   |                             ^^^^^^^^^^^^
+...
+66 |             ConsumeCoolant, ConsumeItemExplosive, ConsumeItemFlammable, ConsumeItemRadioactive,
+   |                             ^^^^^^^^^^^^^^^^^^^^
+67 |             ConsumeItems, ConsumeLiquid, ConsumeLiquidFlammable, ConsumeLiquids, ConsumePower,
+   |                                          ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `BTreeSet`
+  --> crates\mindustry\src\core\world.rs:15:34
+   |
+15 | use std::collections::{BTreeMap, BTreeSet};
+   |                                  ^^^^^^^^
+
+warning: unused import: `GameState`
+  --> crates\mindustry\src\entities\player_world.rs:16:12
+   |
+16 |     game::{GameState, Rules},
+   |            ^^^^^^^^^
+
+warning: unused import: `ConstructEvent`
+   --> crates\mindustry\src\world\build.rs:425:46
+    |
+425 |         use super::blocks::construct_block::{ConstructEvent, ConstructRuntime};
+    |                                              ^^^^^^^^^^^^^^
+
+warning: unused import: `damage`
+  --> crates\mindustry\src\world\blocks\defense\runtime.rs:19:9
+   |
+19 |         damage,
+   |         ^^^^^^
+
+warning: unused import: `crate::world::blocks::liquid::LiquidWorld`
+ --> crates\mindustry\src\world\blocks\distribution\bridge_runtime.rs:7:5
+  |
+7 | use crate::world::blocks::liquid::LiquidWorld;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `ContentId`
+ --> crates\mindustry\src\world\blocks\distribution\bridge_runtime.rs:8:13
+  |
+8 | use crate::{ContentId, TilePosition, core::World, world::Building};
+  |             ^^^^^^^^^
+
+warning: unused import: `OverflowGateBuild`
+  --> crates\mindustry\src\world\blocks\distribution\runtime.rs:13:67
+   |
+13 |     JunctionBuild, OverflowDuct, OverflowDuctBuild, OverflowGate, OverflowGateBuild, Router,
+   |                                                                   ^^^^^^^^^^^^^^^^^
+
+warning: unused import: `EntityId`
+  --> crates\mindustry\src\world\blocks\payloads\update_ref.rs:22:16
+   |
+22 |     ContentId, EntityId,
+   |                ^^^^^^^^
+
+warning: unreachable call
+  --> crates\mindustry\src\modding\patch_logistics.rs:41:17
+   |
+41 |                   Ok(match name {
+   |  _________________^^_-
+   | |                 |
+   | |                 unreachable call
+42 | |                     $( $name => Field::$variant(&mut self.$field $(, $kind)?), )*
+43 | |                     _ => return canonical.field(name),
+44 | |                 })
+   | |_________________- any code following this `match` expression is unreachable, as all arms diverge
+...
+67 |   root_fields!(ItemVoid,);
+   |   ----------------------- in this macro invocation
+   |
+   = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+   = note: this warning originates in the macro `root_fields` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: unreachable call
+  --> crates\mindustry\src\modding\patch_logistics.rs:41:17
+   |
+41 |                   Ok(match name {
+   |  _________________^^_-
+   | |                 |
+   | |                 unreachable call
+42 | |                     $( $name => Field::$variant(&mut self.$field $(, $kind)?), )*
+43 | |                     _ => return canonical.field(name),
+44 | |                 })
+   | |_________________- any code following this `match` expression is unreachable, as all arms diverge
+...
+68 |   root_fields!(LiquidSource,);
+   |   --------------------------- in this macro invocation
+   |
+   = note: this warning originates in the macro `root_fields` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: unreachable call
+  --> crates\mindustry\src\modding\patch_logistics.rs:41:17
+   |
+41 |                   Ok(match name {
+   |  _________________^^_-
+   | |                 |
+   | |                 unreachable call
+42 | |                     $( $name => Field::$variant(&mut self.$field $(, $kind)?), )*
+43 | |                     _ => return canonical.field(name),
+44 | |                 })
+   | |_________________- any code following this `match` expression is unreachable, as all arms diverge
+...
+69 |   root_fields!(LiquidVoid,);
+   |   ------------------------- in this macro invocation
+   |
+   = note: this warning originates in the macro `root_fields` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: unreachable call
+  --> crates\mindustry\src\modding\patch_logistics.rs:41:17
+   |
+41 |                   Ok(match name {
+   |  _________________^^_-
+   | |                 |
+   | |                 unreachable call
+42 | |                     $( $name => Field::$variant(&mut self.$field $(, $kind)?), )*
+43 | |                     _ => return canonical.field(name),
+44 | |                 })
+   | |_________________- any code following this `match` expression is unreachable, as all arms diverge
+...
+70 |   root_fields!(crate::world::blocks::sandbox::PowerVoid,);
+   |   ------------------------------------------------------- in this macro invocation
+   |
+   = note: this warning originates in the macro `root_fields` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: unreachable call
+   --> crates\mindustry\src\modding\patch_logistics.rs:53:17
+    |
+ 53 |                   Ok(match name {
+    |  _________________^^_-
+    | |                 |
+    | |                 unreachable call
+ 54 | |                     $( $name => Field::$variant(&mut self.$field $(, $kind)?), )*
+ 55 | |                     _ => return self.$parent.block_field(canonical, name),
+ 56 | |                 })
+    | |_________________- any code following this `match` expression is unreachable, as all arms diverge
+...
+218 |   inherited_fields!(LiquidBridge, bridge,);
+    |   ---------------------------------------- in this macro invocation
+    |
+    = note: this warning originates in the macro `inherited_fields` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: unreachable call
+   --> crates\mindustry\src\modding\patch_logistics.rs:53:17
+    |
+ 53 |                   Ok(match name {
+    |  _________________^^_-
+    | |                 |
+    | |                 unreachable call
+ 54 | |                     $( $name => Field::$variant(&mut self.$field $(, $kind)?), )*
+ 55 | |                     _ => return self.$parent.block_field(canonical, name),
+ 56 | |                 })
+    | |_________________- any code following this `match` expression is unreachable, as all arms diverge
+...
+296 |   inherited_fields!(SolarGenerator, generator,);
+    |   --------------------------------------------- in this macro invocation
+    |
+    = note: this warning originates in the macro `inherited_fields` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: unused import: `Interpolation`
+  --> crates\mindustry\src\world\blocks\campaign\accelerator_runtime.rs:12:30
+   |
+12 |             interp::{Interp, Interpolation},
+   |                              ^^^^^^^^^^^^^
+
+warning: unused import: `Interpolation`
+ --> crates\mindustry\src\world\blocks\campaign\landing_pad.rs:8:30
+  |
+8 |             interp::{Interp, Interpolation},
+  |                              ^^^^^^^^^^^^^
+
+warning: unused import: `Interpolation`
+ --> crates\mindustry\src\world\blocks\distribution\stack_conveyor.rs:9:30
+  |
+9 |             interp::{Interp, Interpolation},
+  |                              ^^^^^^^^^^^^^
+
+warning: unused import: `Interpolation`
+ --> crates\mindustry\src\world\blocks\campaign\accelerator.rs:8:30
+  |
+8 |             interp::{Interp, Interpolation},
+  |                              ^^^^^^^^^^^^^
+
+warning: unused import: `Interpolation`
+ --> crates\mindustry\src\entities\effect\particle_effect.rs:8:30
+  |
+8 |             interp::{Interp, Interpolation},
+  |                              ^^^^^^^^^^^^^
+
+warning: unused import: `Interpolation`
+ --> crates\mindustry\src\entities\effect\triangle_effect.rs:8:30
+  |
+8 |             interp::{Interp, Interpolation},
+  |                              ^^^^^^^^^^^^^
+
+warning: unused import: `Interpolation`
+ --> crates\mindustry\src\entities\effect\wave_effect.rs:8:30
+  |
+8 |             interp::{Interp, Interpolation},
+  |                              ^^^^^^^^^^^^^
+
+warning: unused import: `interp::Interpolation`
+ --> crates\mindustry\src\ui\dialogs\campaign_complete_dialog.rs:6:30
+  |
+6 |     arc::math::{Interp, Mat, interp::Interpolation},
+  |                              ^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `Interpolation`
+  --> crates\mindustry\src\world\blocks\campaign\landing_runtime.rs:12:30
+   |
+12 |             interp::{Interp, Interpolation},
+   |                              ^^^^^^^^^^^^^
+
+warning: unused import: `AbilityWorld`
+ --> crates\mindustry\src\entities\abilities\energy_field_ability.rs:4:39
+  |
+4 | use super::{AbilityData, AbilityUnit, AbilityWorld, ShieldEffectData, StatusFieldWorld};
+  |                                       ^^^^^^^^^^^^
+
+warning: unused import: `Interpolation`
+ --> crates\mindustry\src\graphics\launch_renderer.rs:9:30
+  |
+9 |             interp::{Interp, Interpolation},
+  |                              ^^^^^^^^^^^^^
+
+warning: unused import: `interp::Interpolation`
+ --> crates\mindustry\src\ui\dialogs\restart_dialog.rs:6:30
+  |
+6 |     arc::math::{Interp, Mat, interp::Interpolation},
+  |                              ^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `Interpolation`
+ --> crates\mindustry\src\world\blocks\campaign\launch_pad.rs:8:30
+  |
+8 |             interp::{Interp, Interpolation},
+  |                              ^^^^^^^^^^^^^
+
+warning: unused import: `ItemWorldView`
+  --> crates\mindustry\src\world\blocks\distribution\runtime.rs:12:53
+   |
+12 |     DuctJunctionBuild, DuctRouter, DuctRouterBuild, ItemWorldView, Junction,
+   |                                                     ^^^^^^^^^^^^^
+
+warning: unused import: `AbilityWorld`
+ --> crates\mindustry\src\entities\abilities\move_lightning_ability.rs:2:39
+  |
+2 | use super::{AbilityData, AbilityUnit, AbilityWorld, MoveEffectUnit, StatusFieldWorld};
+  |                                       ^^^^^^^^^^^^
+
+warning: variable does not need to be mutable
+    --> crates\mindustry\src\content\blocks.rs:7221:17
+     |
+7221 |             let mut config = Sorter::default();
+     |                 ----^^^^^^
+     |                 |
+     |                 help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> crates\mindustry\src\content\blocks.rs:7284:17
+     |
+7284 |             let mut config = Router::default();
+     |                 ----^^^^^^
+     |                 |
+     |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> crates\mindustry\src\content\blocks.rs:7311:17
+     |
+7311 |             let mut config = Router::default();
+     |                 ----^^^^^^
+     |                 |
+     |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> crates\mindustry\src\content\blocks.rs:7342:17
+     |
+7342 |             let mut config = OverflowGate::default();
+     |                 ----^^^^^^
+     |                 |
+     |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> crates\mindustry\src\content\blocks.rs:7996:17
+     |
+7996 |             let mut config = Conduit::default();
+     |                 ----^^^^^^
+     |                 |
+     |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> crates\mindustry\src\content\blocks.rs:8031:17
+     |
+8031 |             let mut config = Conduit::default();
+     |                 ----^^^^^^
+     |                 |
+     |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> crates\mindustry\src\content\blocks.rs:8111:17
+     |
+8111 |             let mut config = LiquidRouter::default();
+     |                 ----^^^^^^
+     |                 |
+     |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> crates\mindustry\src\content\blocks.rs:8145:17
+     |
+8145 |             let mut config = LiquidRouter::default();
+     |                 ----^^^^^^
+     |                 |
+     |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> crates\mindustry\src\content\blocks.rs:8177:17
+     |
+8177 |             let mut config = LiquidRouter::default();
+     |                 ----^^^^^^
+     |                 |
+     |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> crates\mindustry\src\content\blocks.rs:8738:17
+     |
+8738 |             let mut config = PowerDiode::default();
+     |                 ----^^^^^^
+     |                 |
+     |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:10769:17
+      |
+10769 |             let mut config = StorageBlock::default();
+      |                 ----^^^^^^
+      |                 |
+      |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:10800:17
+      |
+10800 |             let mut config = StorageBlock::default();
+      |                 ----^^^^^^
+      |                 |
+      |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:13794:17
+      |
+13794 |             let mut config = MessageBlock::default();
+      |                 ----^^^^^^
+      |                 |
+      |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:14134:17
+      |
+14134 |             let mut config = MessageBlock::default();
+      |                 ----^^^^^^
+      |                 |
+      |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:14217:17
+      |
+14217 |             let mut config = MessageBlock::default();
+      |                 ----^^^^^^
+      |                 |
+      |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:14753:21
+      |
+14753 |                 let mut shoot = ShootAlternate::new(3.5);
+      |                     ----^^^^^
+      |                     |
+      |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:17493:25
+      |
+17493 |                     let mut part: DrawPart = part.into();
+      |                         ----^^^^
+      |                         |
+      |                         help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:17500:25
+      |
+17500 |                     let mut part: DrawPart = part.into();
+      |                         ----^^^^
+      |                         |
+      |                         help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:17911:21
+      |
+17911 |                 let mut shoot = ShootAlternate::new(4.0);
+      |                     ----^^^^^
+      |                     |
+      |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:17940:21
+      |
+17940 |                 let mut shoot = ShootSpread::new(3, 20.0);
+      |                     ----^^^^^
+      |                     |
+      |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:20243:21
+      |
+20243 |                 let mut shoot = ShootAlternate::new(8.0);
+      |                     ----^^^^^
+      |                     |
+      |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:21665:21
+      |
+21665 |                 let mut shoot = ShootSpread::new(15, 4.0);
+      |                     ----^^^^^
+      |                     |
+      |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:21687:25
+      |
+21687 |                     let mut part: DrawPart = part.into();
+      |                         ----^^^^
+      |                         |
+      |                         help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:25732:21
+      |
+25732 |                 let mut shoot = ShootMulti::new(
+      |                     ----^^^^^
+      |                     |
+      |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+     --> crates\mindustry\src\content\blocks.rs:26328:21
+      |
+26328 |                 let mut shoot = ShootSummon::new(0.0, 0.0, circle_rad, 20.0);
+      |                     ----^^^^^
+      |                     |
+      |                     help: remove this `mut`
+
+warning: unused variable: `halo_progress`
+     --> crates\mindustry\src\content\blocks.rs:25752:17
+      |
+25752 |             let halo_progress: PartProgress = PartProgress::Warmup.delay(0.5);
+      |                 ^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_halo_progress`
+      |
+      = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `halo_y`
+     --> crates\mindustry\src\content\blocks.rs:25753:17
+      |
+25753 |             let halo_y: f32 = -15.0;
+      |                 ^^^^^^ help: if this is intentional, prefix it with an underscore: `_halo_y`
+
+warning: unused variable: `halo_rot_speed`
+     --> crates\mindustry\src\content\blocks.rs:25754:17
+      |
+25754 |             let halo_rot_speed: f32 = 1.0;
+      |                 ^^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_halo_rot_speed`
+
+warning: unused variable: `halo_progress`
+     --> crates\mindustry\src\content\blocks.rs:25792:17
+      |
+25792 |             let halo_progress: PartProgress = PartProgress::Warmup;
+      |                 ^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_halo_progress`
+
+warning: unused variable: `heat_col`
+     --> crates\mindustry\src\content\blocks.rs:25794:17
+      |
+25794 |             let heat_col: Color = Color::PURPLE;
+      |                 ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_heat_col`
+
+warning: unused variable: `halo_y`
+     --> crates\mindustry\src\content\blocks.rs:25795:17
+      |
+25795 |             let halo_y: f32 = -15.0;
+      |                 ^^^^^^ help: if this is intentional, prefix it with an underscore: `_halo_y`
+
+warning: unused variable: `halo_rot_speed`
+     --> crates\mindustry\src\content\blocks.rs:25796:17
+      |
+25796 |             let halo_rot_speed: f32 = 1.5;
+      |                 ^^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_halo_rot_speed`
+
+warning: unused variable: `circle_progress`
+     --> crates\mindustry\src\content\blocks.rs:25797:17
+      |
+25797 |             let circle_progress: PartProgress = PartProgress::Warmup.delay(0.9);
+      |                 ^^^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_circle_progress`
+
+warning: unused variable: `circle_rot_speed`
+     --> crates\mindustry\src\content\blocks.rs:25801:17
+      |
+25801 |             let circle_rot_speed: f32 = 3.5;
+      |                 ^^^^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_circle_rot_speed`
+
+warning: unused variable: `circle_stroke`
+     --> crates\mindustry\src\content\blocks.rs:25802:17
+      |
+25802 |             let circle_stroke: f32 = 1.6;
+      |                 ^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_circle_stroke`
+
+warning: variable does not need to be mutable
+  --> crates\mindustry\src\content\turret_drawers.rs:62:21
+   |
+62 |                 let mut part: DrawPart = part.into();
+   |                     ----^^^^
+   |                     |
+   |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+  --> crates\mindustry\src\content\turret_drawers.rs:77:21
+   |
+77 |                 let mut part: DrawPart = part.into();
+   |                     ----^^^^
+   |                     |
+   |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:204:21
+    |
+204 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:312:21
+    |
+312 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:323:21
+    |
+323 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:361:21
+    |
+361 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:376:21
+    |
+376 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:392:21
+    |
+392 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:409:21
+    |
+409 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:426:21
+    |
+426 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:444:21
+    |
+444 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:461:21
+    |
+461 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:609:21
+    |
+609 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:624:21
+    |
+624 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:639:21
+    |
+639 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:654:21
+    |
+654 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:672:21
+    |
+672 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:680:21
+    |
+680 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:686:21
+    |
+686 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:697:21
+    |
+697 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:708:21
+    |
+708 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:716:21
+    |
+716 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:730:21
+    |
+730 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:745:21
+    |
+745 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:762:21
+    |
+762 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:778:21
+    |
+778 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:795:21
+    |
+795 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:814:21
+    |
+814 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\content\turret_drawers.rs:832:21
+    |
+832 |                 let mut part: DrawPart = part.into();
+    |                     ----^^^^
+    |                     |
+    |                     help: remove this `mut`
+
+warning: unused variable: `id`
+   --> crates\mindustry\src\core\world.rs:651:13
+    |
+651 |         let id = if self.blocks[block_id as usize].has_building() {
+    |             ^^ help: if this is intentional, prefix it with an underscore: `_id`
+
+warning: unused variable: `position`
+    --> crates\mindustry\src\core\world.rs:1195:13
+     |
+1195 |         let position = building.tile;
+     |             ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_position`
+
+warning: unused variable: `world`
+    --> crates\mindustry\src\editor\wave_info_dialog.rs:1043:9
+     |
+1043 |         world: &World,
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_world`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\entities\fires.rs:237:35
+    |
+237 |     pub fn add(world: &mut World, mut fire: Fire) {
+    |                                   ----^^^^
+    |                                   |
+    |                                   help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\mindustry\src\io\entity_sync.rs:488:13
+    |
+488 |         let mut player = logic.players.player_mut(player);
+    |             ----^^^^^^
+    |             |
+    |             help: remove this `mut`
+
+warning: unused variable: `weather`
+   --> crates\mindustry\src\io\world_entity_save.rs:173:5
+    |
+173 |     weather: &mut WeatherWorld,
+    |     ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_weather`
+
+warning: unused variable: `environment`
+   --> crates\mindustry\src\maps\generators\base_generator.rs:429:9
+    |
+429 |         environment: &GenerationEnvironment<'_>,
+    |         ^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_environment`
+
+warning: unused variable: `unit_type`
+   --> crates\mindustry\src\type_\weapon.rs:932:9
+    |
+932 |         unit_type: &UnitType,
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_unit_type`
+
+warning: unused variable: `builder`
+   --> crates\mindustry\src\world\build.rs:440:13
+    |
+440 |         let builder = actor.as_ref().map(|a| a.id);
+    |             ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_builder`
+
+warning: unused variable: `position`
+   --> crates\mindustry\src\world\build.rs:505:13
+    |
+505 |         let position = original_tile.pos();
+    |             ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_position`
+
+warning: unused variable: `id`
+    --> crates\mindustry\src\world\blocks\defense\block_unit_world.rs:1368:20
+     |
+1368 |     let (previous, id, position, has_power) = (
+     |                    ^^ help: if this is intentional, prefix it with an underscore: `_id`
+
+warning: unused variable: `position`
+    --> crates\mindustry\src\world\blocks\defense\block_unit_world.rs:1368:24
+     |
+1368 |     let (previous, id, position, has_power) = (
+     |                        ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_position`
+
+warning: unused variable: `random`
+    --> crates\mindustry\src\world\blocks\defense\runtime.rs:2184:9
+     |
+2184 |         random: &mut crate::arc::math::Rand,
+     |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_random`
+
+warning: unused variable: `position`
+  --> crates\mindustry\src\world\blocks\power\reactor_runtime.rs:48:13
+   |
+48 |         let position = building.tile;
+   |             ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_position`
+
+warning: unused variable: `world`
+   --> crates\mindustry\src\world\blocks\units\runtime.rs:479:9
+    |
+479 |         world: &World,
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_world`
+
+warning: field `0` is never read
+   --> crates\mindustry\src\io\entity_save.rs:458:12
+    |
+458 |     Player(EntityId),
+    |     ------ ^^^^^^^^
+    |     |
+    |     field in this variant
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+    |
+458 -     Player(EntityId),
+458 +     Player(()),
+    |
+
+warning: associated function `draw_distribution` is never used
+  --> crates\mindustry\src\world\blocks\distribution\render.rs:77:19
+   |
+76 | impl LogisticsRuntime {
+   | --------------------- associated function in this implementation
+77 |     pub(crate) fn draw_distribution(
+   |                   ^^^^^^^^^^^^^^^^^
+
+warning: associated function `draw_liquid` is never used
+  --> crates\mindustry\src\world\blocks\liquid\render.rs:25:19
+   |
+24 | impl LogisticsRuntime {
+   | --------------------- associated function in this implementation
+25 |     pub(crate) fn draw_liquid(
+   |                   ^^^^^^^^^^^
+
+warning: methods `check_payload_accept` and `check_payload_accept_ref` are never used
+    --> crates\mindustry\src\world\blocks\payloads\runtime.rs:992:19
+     |
+ 596 | impl World {
+     | ---------- methods in this implementation
+...
+ 992 |     pub(crate) fn check_payload_accept(
+     |                   ^^^^^^^^^^^^^^^^^^^^
+...
+1009 |     pub(crate) fn check_payload_accept_ref(
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated function `move_out` is never used
+   --> crates\mindustry\src\world\blocks\payloads\update.rs:165:19
+    |
+ 49 | impl PayloadRuntime {
+    | ------------------- associated function in this implementation
+...
+165 |     pub(crate) fn move_out(
+    |                   ^^^^^^^^
+
+warning: function `assembler_state` is never used
+   --> crates\mindustry\src\world\blocks\units\unit_assembler_module.rs:109:15
+    |
+109 | pub(super) fn assembler_state<'a>(
+    |               ^^^^^^^^^^^^^^^
+
+warning: calls to `std::mem::drop` with a reference instead of an owned value does nothing
+   --> crates\mindustry\src\io\network_io.rs:259:5
+    |
+259 |     drop(player);
+    |     ^^^^^------^
+    |          |
+    |          argument has type `&mut Player`
+    |
+    = note: `#[warn(dropping_references)]` on by default
+help: use `let _ = ...` to ignore the expression or result
+    |
+259 -     drop(player);
+259 +     let _ = player;
+    |
+
+warning: `mindustry` (lib) generated 117 warnings (run `cargo fix --lib -p mindustry` to apply 89 suggestions)
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:133:5
+    |
+129 | #[derive(Debug, Hash, PartialEq, Eq)]
+    |                       --------- in this derive macro expansion
+...
+133 |     pub finalizer: FT_Generic_Finalizer,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+    = note: `#[warn(unpredictable_function_pointer_comparisons)]` on by default
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:805:5
+    |
+796 | #[derive(Debug, Hash, PartialEq, Eq)]
+    |                       --------- in this derive macro expansion
+...
+805 |     pub read: FT_Stream_IoFunc,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:806:5
+    |
+796 | #[derive(Debug, Hash, PartialEq, Eq)]
+    |                       --------- in this derive macro expansion
+...
+806 |     pub close: FT_Stream_CloseFunc,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:818:5
+    |
+814 | #[derive(Debug, Hash, PartialEq, Eq)]
+    |                       --------- in this derive macro expansion
+...
+818 |     pub alloc: FT_Alloc_Func,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:819:5
+    |
+814 | #[derive(Debug, Hash, PartialEq, Eq)]
+    |                       --------- in this derive macro expansion
+...
+819 |     pub free: FT_Free_Func,
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:820:5
+    |
+814 | #[derive(Debug, Hash, PartialEq, Eq)]
+    |                       --------- in this derive macro expansion
+...
+820 |     pub realloc: FT_Realloc_Func,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:882:5
+    |
+880 | #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+    |                                    --------- in this derive macro expansion
+881 | pub struct FT_Outline_Funcs {
+882 |     pub move_to: FT_Outline_MoveToFunc,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:883:5
+    |
+880 | #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+    |                                    --------- in this derive macro expansion
+...
+883 |     pub line_to: FT_Outline_LineToFunc,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:884:5
+    |
+880 | #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+    |                                    --------- in this derive macro expansion
+...
+884 |     pub conic_to: FT_Outline_ConicToFunc,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:885:5
+    |
+880 | #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+    |                                    --------- in this derive macro expansion
+...
+885 |     pub cubic_to: FT_Outline_CubicToFunc,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:897:5
+    |
+891 | #[derive(Debug, Hash, PartialEq, Eq)]
+    |                       --------- in this derive macro expansion
+...
+897 |     pub gray_spans: FT_SpanFunc,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:898:5
+    |
+891 | #[derive(Debug, Hash, PartialEq, Eq)]
+    |                       --------- in this derive macro expansion
+...
+898 |     pub black_spans: FT_SpanFunc,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:899:5
+    |
+891 | #[derive(Debug, Hash, PartialEq, Eq)]
+    |                       --------- in this derive macro expansion
+...
+899 |     pub bit_test: FT_Raster_BitTest_Func,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+   --> crates\native\freetype-sys\src\lib.rs:900:5
+    |
+891 | #[derive(Debug, Hash, PartialEq, Eq)]
+    |                       --------- in this derive macro expansion
+...
+900 |     pub bit_set: FT_Raster_BitSet_Func,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the address of the same function can vary between different codegen units
+    = note: furthermore, different functions could have the same address after being merged together
+    = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+
+   Compiling freetype-rs v0.38.0
+warning: `freetype-sys` (lib) generated 14 warnings
+   Compiling mindustry-desktop v0.1.0 (D:\MDT\mindustryrust\target\verification\snapshot81c-src\crates\desktop)
+warning: unused import: `Blocks`
+ --> crates\desktop\src\campaign_context.rs:9:9
+  |
+9 |         Blocks, ContentRegistry, Planets, SectorPresets, TechTree,
+  |         ^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Interpolation`
+  --> crates\desktop\src\launch_render.rs:10:30
+   |
+10 |             interp::{Interp, Interpolation},
+   |                              ^^^^^^^^^^^^^
+
+warning: fields `file_tree`, `serpulo_items`, `erekir_items`, and `erekir_only_items` are never read
+   --> crates\desktop\src\main.rs:126:5
+    |
+ 91 | struct Application {
+    |        ----------- fields in this struct
+...
+126 |     file_tree: std::rc::Rc<mindustry::core::FileTree>,
+    |     ^^^^^^^^^
+...
+136 |     serpulo_items: Vec<mindustry::ContentId>,
+    |     ^^^^^^^^^^^^^
+137 |     erekir_items: Vec<mindustry::ContentId>,
+    |     ^^^^^^^^^^^^
+138 |     erekir_only_items: Vec<mindustry::ContentId>,
+    |     ^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `outputless_audio` is never used
+   --> crates\desktop\src\asset_runtime.rs:146:12
+    |
+126 | impl NativeAssetState {
+    | --------------------- method in this implementation
+...
+146 |     pub fn outputless_audio(&mut self, owner: &DataManagerHandle) -> &mut OutputlessPatchAudio {
+    |            ^^^^^^^^^^^^^^^^
+
+warning: methods `sound_from_registry` and `registered_sound_id` are never used
+   --> crates\desktop\src\audio_backend.rs:268:12
+    |
+239 | impl OutputlessPatchAudio {
+    | ------------------------- methods in this implementation
+...
+268 |     pub fn sound_from_registry(&self, id: i32) -> SoundId {
+    |            ^^^^^^^^^^^^^^^^^^^
+...
+272 |     pub fn registered_sound_id(&self, sound: SoundId) -> i32 {
+    |            ^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `new` and `update` are never used
+   --> crates\desktop\src\audio_backend.rs:496:8
+    |
+495 | impl BuildingAmbientSnapshot {
+    | ---------------------------- associated items in this implementation
+496 |     fn new(x: f32, y: f32, volume: f32, sound: SoundId) -> Self {
+    |        ^^^
+...
+505 |     fn update(&self, x: f32, y: f32, volume: f32, sound: SoundId) {
+    |        ^^^^^^
+
+warning: fields `ambient_sources`, `ambient_thread`, and `ambient_output` are never read
+   --> crates\desktop\src\audio_backend.rs:602:5
+    |
+568 | pub struct NativeAudio {
+    |            ----------- fields in this struct
+...
+602 |     ambient_sources: BTreeMap<mindustry::EntityId, Arc<BuildingAmbientSnapshot>>,
+    |     ^^^^^^^^^^^^^^^
+603 |     ambient_thread: Option<AmbientThread>,
+    |     ^^^^^^^^^^^^^^
+604 |     ambient_output: Vec<SoundData>,
+    |     ^^^^^^^^^^^^^^
+
+warning: multiple associated items are never used
+   --> crates\desktop\src\audio_backend.rs:767:12
+    |
+607 | impl NativeAudio {
+    | ---------------- associated items in this implementation
+...
+767 |     pub fn patch_audio_name(&self, owner: usize, file: &Path) -> Option<&str> {
+    |            ^^^^^^^^^^^^^^^^
+...
+775 |     pub fn new(assets: &Path) -> AudioResult<Self> {
+    |            ^^^
+...
+923 |     pub fn registered_sound_id(&self, sound: SoundId) -> i32 {
+    |            ^^^^^^^^^^^^^^^^^^^
+...
+929 |     pub fn music_count(&self) -> usize {
+    |            ^^^^^^^^^^^
+...
+933 |     pub fn music_position(&self, music: MusicId) -> f32 {
+    |            ^^^^^^^^^^^^^^
+...
+939 |     pub fn sound_count(&self) -> usize {
+    |            ^^^^^^^^^^^
+...
+942 |     pub fn active_voice_count(&self) -> usize {
+    |            ^^^^^^^^^^^^^^^^^^
+...
+960 |     pub fn sync_world_ambient(
+    |            ^^^^^^^^^^^^^^^^^^
+
+warning: fields `x`, `y`, `intensity`, and `duration` are never read
+  --> crates\desktop\src\effects.rs:71:9
+   |
+70 | pub struct CameraShake {
+   |            ----------- fields in this struct
+71 |     pub x: f32,
+   |         ^
+72 |     pub y: f32,
+   |         ^
+73 |     pub intensity: f32,
+   |         ^^^^^^^^^
+74 |     pub duration: f32,
+   |         ^^^^^^^^
+   |
+   = note: `CameraShake` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: method `composite_minimap` is never used
+   --> crates\desktop\src\fog_gpu.rs:224:12
+    |
+ 32 | impl FogGpu {
+    | ----------- method in this implementation
+...
+224 |     pub fn composite_minimap(
+    |            ^^^^^^^^^^^^^^^^^
+
+warning: method `glyph_layout_metrics` is never used
+   --> crates\desktop\src\font.rs:504:12
+    |
+254 | impl Fonts {
+    | ---------- method in this implementation
+...
+504 |     pub fn glyph_layout_metrics(
+    |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: method `draw_overlay` is never used
+   --> crates\desktop\src\launch_render.rs:141:19
+    |
+119 | impl NativeLaunchState {
+    | ---------------------- method in this implementation
+...
+141 |     pub(super) fn draw_overlay(&self, draw: &mut DrawList, width: f32, height: f32) {
+    |                   ^^^^^^^^^^^^
+
+warning: methods `show_landing` and `draw_native_launch_overlay` are never used
+   --> crates\desktop\src\launch_render.rs:161:19
+    |
+155 | impl super::Application {
+    | ----------------------- methods in this implementation
+...
+161 |     pub(super) fn show_landing(&mut self, source: BuildingRef) -> io::Result<()> {
+    |                   ^^^^^^^^^^^^
+...
+482 |     pub(super) fn draw_native_launch_overlay(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `backwards` is never read
+  --> crates\desktop\src\native_text.rs:45:21
+   |
+45 |     TraverseFocus { backwards: bool },
+   |     -------------   ^^^^^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `NativeTextDispatch` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: field `0` is never read
+  --> crates\desktop\src\native_text.rs:46:11
+   |
+46 |     Typed(u16),
+   |     ----- ^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `NativeTextDispatch` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+46 -     Typed(u16),
+46 +     Typed(()),
+   |
+
+warning: methods `glyph_min_size`, `draw`, `replace_patch_region`, and `set_error_region` are never used
+    --> crates\desktop\src\renderer.rs:280:12
+     |
+ 186 | impl Renderer {
+     | ------------- methods in this implementation
+...
+ 280 |     pub fn glyph_min_size(&self, character: char, font: FontKind) -> f32 {
+     |            ^^^^^^^^^^^^^^
+...
+ 533 |     pub fn draw(
+     |            ^^^^
+...
+ 845 |     pub fn replace_patch_region(
+     |            ^^^^^^^^^^^^^^^^^^^^
+...
+1137 |     pub fn set_error_region(&mut self, name: &str) -> bool {
+     |            ^^^^^^^^^^^^^^^^
+
+warning: methods `set_mobile_schematic_cache`, `has_schematic_preview`, and `save_schematic_preview` are never used
+   --> crates\desktop\src\schematic_gpu.rs:273:12
+    |
+236 | impl Renderer {
+    | ------------- methods in this implementation
+...
+273 |     pub fn set_mobile_schematic_cache(&mut self, mobile: bool) {
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+276 |     pub fn has_schematic_preview(&self, schematic: &SchematicHandle) -> bool {
+    |            ^^^^^^^^^^^^^^^^^^^^^
+...
+411 |     pub fn save_schematic_preview(
+    |            ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `minimap_texture`, `prepare_minimap_entities`, `draw_minimap_texture`, and `draw_minimap_entities` are never used
+  --> crates\desktop\src\minimap_gpu.rs:19:12
+   |
+17 | impl Renderer {
+   | ------------- methods in this implementation
+18 |     pub fn minimap_pixmap(&self) -> Option<&RgbaImage> { self.minimap.get_pixmap() }
+19 |     pub fn minimap_texture(&self) -> Option<TextureRegion> {
+   |            ^^^^^^^^^^^^^^^
+...
+25 |     pub fn prepare_minimap_entities(
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+84 |     pub fn draw_minimap_texture(&mut self, region: MinimapRegion, bounds: [f32; 4], transform: &Mat, color: Color) -> Result<(), Box...
+   |            ^^^^^^^^^^^^^^^^^^^^
+...
+98 |     pub fn draw_minimap_entities(&mut self, frame: &MinimapFrame, size: [u32; 2], outer: Option<&Mat>) -> Result<(), Box<dyn Error>> {
+   |            ^^^^^^^^^^^^^^^^^^^^^
+
+warning: `mindustry-desktop` (bin "mindustry-desktop") generated 18 warnings (run `cargo fix --bin "mindustry-desktop" -p mindustry-desktop` to apply 1 suggestion)
+    Finished `dev` profile [optimized + debuginfo] target(s) in 27.66s

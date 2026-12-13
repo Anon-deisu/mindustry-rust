@@ -1,0 +1,28 @@
+{
+  "status": "READY_SOURCE_SINGLE_CAUSAL_FIX",
+  "base_snapshot": "diagnostic115s-src",
+  "base_manifest_sha256": "a29029c04be9d0370cff281d712cbc2caed751d15caca21bc76bf523a4a11c99",
+  "files": [
+    {
+      "path": "crates/desktop/src/ui_actions.rs",
+      "base_sha256": "8d689b54efe15cc26813d1f3616a9d71e9b3e5c80ae828036c172cc34a7fbe20",
+      "overlay_sha256": "f531df8b1e271e2860a0e6f2aecb2df4344b05c3281c7ab9a77d3ee58f9ceb26"
+    }
+  ],
+  "patch": "patch/join-first-click.patch",
+  "patch_sha256": "4e57b1f03ff1dac076051f9b211b9ee2e04bb84caca61b7251fb7eebdaeb5054",
+  "actual_failure": {
+    "run": "native115s-join-after-drag/run.json",
+    "exit_code": 101,
+    "panic": "bundle.rs:205 Localized scene text key is present in the bundle",
+    "cause": "refresh_community_servers synchronously resolves invented servers.global.refreshing key absent from official bundles"
+  },
+  "source_semantics": "JoinDialog.java refreshCommunity clears global before refreshing cached/fetched groups. Clear community_status rather than fabricate a loading localization. HTTP refresh, default community setting and network errors unchanged.",
+  "validation": {
+    "rustfmt_stdout_parse_exit": 0,
+    "one_exact_line_changed": true,
+    "reverse_byte_restoration": true,
+    "fixed_source_unchanged": true,
+    "cargo_native_tests_git_run": false
+  }
+}

@@ -1,0 +1,33 @@
+﻿{
+    "status":  "ACCEPTED_TARGETED_JAVA160_CONSTRUCTION_CHAIN",
+    "reviewed":  "2026-12-08T02:14:57.9408133+08:00",
+    "snapshot":  "diagnostic138a",
+    "acceptance":  "target\\verification\\native138-java160\\recheck138a\\acceptance.json",
+    "acceptance_sha256":  "b8112ec601a6c9881cf41c05acf354e9092fbb17968a4f7cab6c05a7b6e6f82a",
+    "run_sha256":  "c3abb3a2b46924b0dbefaf1bbbeeb70213070257fd4e7c33aef1d2659b3aac6a",
+    "evidence":  [
+                     {
+                         "sha256":  "1337b8c590cdeed229256c4dab473921f1e5ecad8340bdd9d282653af61aa357",
+                         "path":  "target\\verification\\native138-java160\\recheck138a\\input.events"
+                     },
+                     {
+                         "sha256":  "6e3451189406e96e2f3bfec61b600567fe63a805adf426acd0cccfc4afd2d212",
+                         "path":  "target\\verification\\native138-java160\\recheck138a\\client-stderr.log"
+                     },
+                     {
+                         "sha256":  "d5f628e6b9db2d9d19073cc031001b661cf5aaae790c711a2b0318160a7c257b",
+                         "path":  "target\\verification\\native138-java160\\recheck138a\\server-stdout.log"
+                     },
+                     {
+                         "sha256":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                         "path":  "target\\verification\\native138-java160\\recheck138a\\server-stderr.log"
+                     }
+                 ],
+    "root_review":  "Read real Rust client frame850 Duo tile115,84 HP250 and frame950 absent, Java corresponding duo then air with one connected player, both exit0; client Playing through both",
+    "visual_review":  false,
+    "publish_authorized":  false,
+    "remaining138":  [
+                         "Bloom/build-beam necessary rendering acceptance"
+                     ],
+    "does_not_claim":  "full multiplayer/protocol parity"
+}

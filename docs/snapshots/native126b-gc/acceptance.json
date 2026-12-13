@@ -1,0 +1,50 @@
+{
+  "status": "NORMAL126B_GC_RULES_THIRD_CONSOLE_REPRO_ACCEPTED",
+  "accepted_utc": "2026-12-06T13:17:49.972083+00:00",
+  "source_manifest_sha256": "4c1f10c5663af1796cf2ea68339cc4a2caf74a71a902c2399b075ca9ada7135f",
+  "desktop_sha256": "e7a7d21b6cb480c5bcdef36355a59c4ca05e9e3f7c2784c351ae78c342cba9fa",
+  "native": {
+    "pid": 16700,
+    "frames": 610,
+    "exit_code": 0,
+    "run_sha256": "0f0e37111a9cc653e616010fab6933e6aa9e5da8e114d776159b8944165e6f6a"
+  },
+  "same_original_actions_verified": true,
+  "initial_profile_settings_sha256": "ee1a2cd51eb3115dee03b00b8ce2cf5498fdd368fa6a81ecf79a4bcf377ba43a",
+  "actual_console_outputs": [
+    "RULES_BEFORE waves=true",
+    "RULES_APPLIED waves=false",
+    "RULES_RESTORED waves=true"
+  ],
+  "observation": "Directly viewed rules-restored.png containing all three actualConsole results. UI checkboxchanged Rules; Consolecommands onlyread. Firstfailed126aroute anddiagnostic126trace retainedseparately.",
+  "memory": {
+    "method": "Read-onlyWindows GetProcessMemoryInfo every250ms;processpeakcounters retained",
+    "sample_count": 65,
+    "max_sampled_private_bytes": 1172938752,
+    "max_recorded_peak_working_set_bytes": 764907520,
+    "last_sample_private_bytes": 1107558400,
+    "last_sample_working_set_bytes": 709423104,
+    "max_sampled_private_mib": 1118.6,
+    "last_sample_private_mib": 1056.25
+  },
+  "verified": [
+    "Sameprofileinitialsettingsandinputsequence reachesthirdConsolegetternormally.",
+    "ActualRules true->false->true results visible;gamecontinuestofinal590traceandnormal610frameexit.",
+    "Former8GiBallocationabortnotreproduced;normalbuildcontainsnodiagnosticallocator.",
+    "Originalusersettingsandcurrentdeliveryunchanged."
+  ],
+  "scope_limits": [
+    "One exactpreviousfailuresequence;not anunboundedmemory/stresstest orallGCobjecttypes acceptance.",
+    "Editor/SavePlanetStats/network andother126bnewfeatures notrerunhere;theirrecordsremainseparate."
+  ],
+  "evidence": {
+    "target\\verification\\native126b-gc\\run.json": "0f0e37111a9cc653e616010fab6933e6aa9e5da8e114d776159b8944165e6f6a",
+    "target\\verification\\native126b-gc\\input.events": "adf4cbcf1cb0346f75e476be8a6ff83f891d9b6a635da65b9f60140c5989da79",
+    "target\\verification\\native126b-gc\\prepared.json": "12855cd626911fae49b7f08bbe2618ae84b2b92fbec35923fbe93a0ebb76acbb",
+    "target\\verification\\native126b-gc\\stderr.log": "b2a09f182503d03974aca99b388767422bcd0d583a56783fd657067c7eb421da",
+    "target\\verification\\native126b-gc\\rules-before.png": "b8743cb40e2641e061983bc3ba289c02b9e1627db27c72596a52ddd90fc00b9e",
+    "target\\verification\\native126b-gc\\rules-applied.png": "c8d94ae26c4181dec2b794878b4e5281c09e004863f3b5e7006d5d294af12b03",
+    "target\\verification\\native126b-gc\\rules-restored.png": "d5f760b31caf41067d775527afa4ef2e1da0529a1d5103e8963094574598d92d"
+  },
+  "window_released_to": "/root/command_native127"
+}

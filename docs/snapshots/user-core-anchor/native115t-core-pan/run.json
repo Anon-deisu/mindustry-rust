@@ -1,0 +1,38 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115t-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-core-anchor\\native115t-core-pan\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--map",
+    "D:\\MDT\\mindustryrust\\target\\assets\\maps\\default\\maze.msav",
+    "--frames",
+    "320",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-core-anchor\\native115t-core-pan\\input.events"
+  ],
+  "exe_sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
+  "start_utc": "2026-12-05T12:39:20.256764+00:00",
+  "source_manifest_sha256": "37347e1ecaf4e322f1382895944e159795a11dbace68a9024cad8f31bfaa8b38",
+  "input_sha256": "2b2e24650a440414034ba061bde0e798bd23100c91a642fadf4934225cd49d00",
+  "pid": 12192,
+  "exit_code": 0,
+  "end_utc": "2026-12-05T12:39:35.671280+00:00",
+  "termination": "natural_exit",
+  "captures": {
+    "after.png": "66f34f94dad68d99f94fca2b73e0593c09a2fc330064560de340c9617e1de1a8",
+    "before.png": "165f5ef136aad3812dccb021e5e1deeafe07afff14fd8f8087966a4e127e7176",
+    "moving-early.png": "5ae6d3c6caac68d95387aab414d0087417fac6d400cbb517eede6c119f747c05",
+    "moving.png": "b0072af8d3545c51ebb0edf64d08a9de5ec89af4b81cc60915ef81cd7ce00ff5",
+    "returning.png": "2982792e7a68298fa10115bfed186dad117765e72ab2a8be83dcf6e30dfb5407"
+  }
+}

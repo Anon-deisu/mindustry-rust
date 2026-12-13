@@ -1,0 +1,43 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic141b-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native141\\loadout146\\verified\\profile",
+    "--locale",
+    "en",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "460",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native141\\loadout146\\verified\\input.events"
+  ],
+  "exe_sha256": "9941ae4adebd5e3a82f2fbfc342b92ca642cb9f554c11224cfb2f714b74697ca",
+  "input_sha256": "cb3f39acc060228fb4c13cbe11b168ef4b60666106a82018cf024cd601406a21",
+  "started_utc": "2026-12-08T05:07:21.434832+00:00",
+  "capture_targets_checked_isolated": true,
+  "pid": 24940,
+  "exit_code": 0,
+  "ended_utc": "2026-12-08T05:07:34.814488+00:00",
+  "captures": {
+    "amount-accepted.png": "abe16812b7bee675791ceb6d55091cdf5dcdc50d78d80d60563acfd0223252f8",
+    "amount-initial.png": "c9bb4bf8dd645e75e4e0cf0f91e4ebb2b121b5e947b49b1a1497500de59b377a",
+    "amount-insert.png": "3b17f487f4bac7a706a41ceb07f1a48f085abf53b6bdfb24986266041acbdfce",
+    "amount-reopened.png": "11c4a571bd7ce62ac4b76e111cd2dd28317f6abd348c1081d25cb564d83d71b6",
+    "amount-replace.png": "2bad8cb26b5da7cb8c71e564985def610602858c43f913f857ae8cc227136245",
+    "configure-search.png": "c0dcc8091470d7b337108f9a893d100d0d48fdf20ed97babcaa8751c2f10e56e",
+    "loadout-cancelled.png": "ec8ded0063e827e8c7ec281366b8bf6e067ce4c7b7d575cd18fcacdc284ea725",
+    "loadout.png": "a371fc1abb070573fb191f0aefe2c708520db0459e256a0f48c27e1c65a40385",
+    "map-info.png": "0970b1dc1247081808606c205f0657de786e782bd7c713ae4c05e75ad212d1fe",
+    "rules-after-loadout.png": "35a4295c6d4074e324c8f56d5dda66cfb0faf7f31481cca36f14c55eb4c2b0e3",
+    "rules.png": "750b1ed5fa3b7d8b9993834d26c175b032fec3229a612037732ae9c2714092a5"
+  },
+  "stderr_sha256": "6ef17fb91de0870d35b65857f4722de65bc7aba026eaa74667dd839ab10c175e"
+}

@@ -1,32 +1,27 @@
 // Source: core/src/mindustry/game/Schematic.java
-use crate::{ContentId, io::type_io::Object, type_::ItemSeq, world::Block};
+use super::{SchematicMap, SchematicSeq};
+use crate::arc::files::Fi;
+use crate::{ctype::ContentRef, io::type_io::Object, type_::{ItemSeq, ItemStore}, world::BlockStore};
 use std::{
     collections::HashMap,
+    cell::RefCell,
+    rc::Rc,
     io,
-    path::{Path, PathBuf},
+    path::Path,
 };
+
+pub type StileRef = Rc<RefCell<Stile>>;
 
 #[derive(Clone, Debug)]
 pub struct Stile {
-    pub block: ContentId,
+    pub block: ContentRef,
     pub x: i16,
     pub y: i16,
     pub config: Object,
     pub rotation: i8,
 }
-impl Default for Stile {
-    fn default() -> Self {
-        Self {
-            block: 0,
-            x: 0,
-            y: 0,
-            config: Object::Null,
-            rotation: 0,
-        }
-    }
-}
 impl Stile {
-    pub fn new(block: ContentId, x: i32, y: i32, config: Object, rotation: i8) -> Self {
+    pub fn new(block: ContentRef, x: i32, y: i32, config: Object, rotation: i8) -> Self {
         Self {
             block,
             x: x as i16,
@@ -46,19 +41,30 @@ impl Stile {
 
 #[derive(Clone, Debug)]
 pub struct Schematic {
-    pub tiles: Vec<Stile>,
-    pub labels: Vec<String>,
-    pub tags: HashMap<String, String>,
+    pub tiles: SchematicSeq<StileRef>,
+    pub labels: SchematicSeq<String>,
+    pub tags: SchematicMap,
     pub width: i32,
     pub height: i32,
-    pub file: Option<PathBuf>,
+    pub file: Option<Fi>,
     pub mod_name: Option<String>,
 }
 impl Schematic {
     pub fn new(tiles: Vec<Stile>, tags: HashMap<String, String>, width: i32, height: i32) -> Self {
+        Self::from_shared(
+            tiles.into_iter().map(|tile| Rc::new(RefCell::new(tile))).collect(),
+            tags.into(),
+            width,
+            height,
+        )
+    }
+    /// The Java constructor retains the supplied Seq and StringMap objects.
+    pub fn from_shared(
+        tiles: SchematicSeq<StileRef>, tags: SchematicMap, width: i32, height: i32,
+    ) -> Self {
         Self {
             tiles,
-            labels: Vec::new(),
+            labels: SchematicSeq::new(),
             tags,
             width,
             height,
@@ -67,53 +73,52 @@ impl Schematic {
         }
     }
     /// `production` returns PowerGenerator.getDisplayedPowerProduction, or 0 for other blocks.
-    pub fn power_production(&self, mut production: impl FnMut(ContentId) -> f32) -> f32 {
+    pub fn power_production(&self, mut production: impl FnMut(&ContentRef) -> f32) -> f32 {
         self.tiles
+            .borrow()
             .iter()
-            .fold(0.0, |sum, tile| sum + production(tile.block))
+            .fold(0.0, |sum, tile| sum + production(&tile.borrow().block))
     }
-    pub fn power_consumption(&self, blocks: &[Block]) -> f32 {
-        self.tiles.iter().fold(0.0, |sum, tile| {
-            sum + blocks[tile.block as usize]
+    pub fn power_consumption(&self, blocks: &BlockStore) -> f32 {
+        self.tiles.borrow().iter().fold(0.0, |sum, tile| {
+            let tile = tile.borrow();
+            sum + blocks
+                .resolve(&tile.block)
                 .cons_power
                 .as_ref()
-                .map_or(0.0, |power| power.usage)
+                .map_or(0.0, |power| power.power().usage)
         })
     }
-    pub fn requirements(&self, blocks: &[Block], item_count: usize) -> ItemSeq {
-        let mut requirements = ItemSeq::new(item_count);
-        for tile in &self.tiles {
-            requirements.add_stacks(&blocks[tile.block as usize].requirements);
+    pub fn requirements(&self, blocks: &BlockStore, items: &ItemStore) -> ItemSeq {
+        let mut requirements = ItemSeq::new(items.len());
+        for tile in self.tiles.borrow().iter() {
+            let tile = tile.borrow();
+            requirements.add_stacks(&blocks.resolve(&tile.block).requirements, |item| items.resolve(item).id());
         }
         requirements
     }
-    pub fn has_core(&self, is_core: impl Fn(ContentId) -> bool) -> bool {
-        self.tiles.iter().any(|tile| is_core(tile.block))
+    pub fn has_core(&self, is_core: impl Fn(&ContentRef) -> bool) -> bool {
+        self.tiles.borrow().iter().any(|tile| is_core(&tile.borrow().block))
     }
     pub fn find_core(
         &self,
-        is_core: impl Fn(ContentId) -> bool,
-    ) -> Result<ContentId, &'static str> {
+        is_core: impl Fn(&ContentRef) -> bool,
+    ) -> Result<ContentRef, &'static str> {
         self.tiles
+            .borrow()
             .iter()
-            .find(|tile| is_core(tile.block))
-            .map(|tile| tile.block)
+            .find(|tile| is_core(&tile.borrow().block))
+            .map(|tile| tile.borrow().block.clone())
             .ok_or("Schematic is missing a core!")
     }
-    pub fn name(&self) -> &str {
-        self.tags
-            .get("name")
-            .map(String::as_str)
-            .unwrap_or("unknown")
+    pub fn name(&self) -> String {
+        self.tags.borrow().get("name").cloned().unwrap_or_else(|| "unknown".into())
     }
-    pub fn description(&self) -> &str {
-        self.tags
-            .get("description")
-            .map(String::as_str)
-            .unwrap_or("")
+    pub fn description(&self) -> String {
+        self.tags.borrow().get("description").cloned().unwrap_or_default()
     }
-    pub fn steam_id(&self) -> Option<&str> {
-        self.tags.get("steamid").map(String::as_str)
+    pub fn steam_id(&self) -> Option<String> {
+        self.tags.borrow().get("steamid").cloned()
     }
     pub fn add_steam_id(
         &mut self,
@@ -130,26 +135,22 @@ impl Schematic {
         self.tags.remove("steamid");
         save(self)
     }
-    pub fn steam_title(&self) -> &str {
+    pub fn steam_title(&self) -> String {
         self.name()
     }
-    pub fn steam_description(&self) -> &str {
+    pub fn steam_description(&self) -> String {
         self.description()
     }
     pub fn steam_tag(&self) -> &'static str {
         "schematic"
     }
-    pub fn create_steam_folder(&self, id: &str, temporary_directory: &Path) -> io::Result<PathBuf> {
-        let target = temporary_directory
-            .join(format!("schematic_{id}"))
-            .join("schematic.msch");
-        std::fs::create_dir_all(target.parent().unwrap())?;
-        std::fs::copy(
-            self.file
-                .as_ref()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Schematic has no file"))?,
-            &target,
-        )?;
+    pub fn create_steam_folder(&self, id: &str, temporary_directory: &Path) -> io::Result<Fi> {
+        let target = Fi::new(temporary_directory)
+            .child(&format!("schematic_{id}"))
+            .child("schematic.msch");
+        self.file.as_ref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Schematic has no file"))?
+            .copy_to(&target)?;
         Ok(target)
     }
     pub fn create_steam_preview(
@@ -157,8 +158,8 @@ impl Schematic {
         id: &str,
         temporary_directory: &Path,
         save_preview: impl FnOnce(&Self, &Path) -> io::Result<()>,
-    ) -> io::Result<PathBuf> {
-        let target = temporary_directory.join(format!("schematic_preview_{id}.png"));
+    ) -> io::Result<Fi> {
+        let target = Fi::new(temporary_directory).child(&format!("schematic_preview_{id}.png"));
         save_preview(self, &target)?;
         Ok(target)
     }

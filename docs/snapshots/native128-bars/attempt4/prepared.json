@@ -1,0 +1,16 @@
+{
+  "status": "PREPARED_NOT_RUN",
+  "profile_source": "D:\\MDT\\mindustryrust\\target\\verification\\native127-command\\native126c\\profile\\settings.bin",
+  "source_settings_sha256": "20554a43e5074c2932c3476fbb361360815164d95c198de669281a5bcc951f4c",
+  "purpose": "Real AirFactory plan clear/restore, silicon and power production; actual reconstructor payload output; idle assembler bars after normal all-environment rule selection. Save this genuine built scene through normal pause UI for the next incremental native run.",
+  "frames": 3520,
+  "source_profile_modified": false,
+  "candidate": "diagnostic128a",
+  "new_tests": false,
+  "input_events_sha256": "e7932fc2117f624f632db672bd9c8bbc0007beec5d69d6e95c01dffe5f3dca34",
+  "preceding_partials": [
+    "../partial.json",
+    "../attempt2/partial.json",
+    "../attempt3/partial.json"
+  ]
+}

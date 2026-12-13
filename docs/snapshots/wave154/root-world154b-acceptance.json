@@ -1,0 +1,32 @@
+{
+  "status": "PASS_SCOPED_SAVED_WORLD_PLANET_RETURN",
+  "snapshot": "ONE154b",
+  "accepted_utc": "2026-12-10T04:14:15.104593+00:00",
+  "exe_sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
+  "source_manifest_sha256": "ecf5358b3a00ed48a68ae4702ac95800ff2715fd4e4a5995000a540b3376d51c",
+  "run_sha256": "5ea166d68d3945aa27e14eeaaf5c916470b0d762db502518df385ed60dcedade",
+  "evidence": {
+    "world.png": "637ab1db74a500b62d705f0e29780dcefa9aef237613343c09941ab676dfdc9b",
+    "planet.png": "a82f5e734e4e42a7a57a0bf67c437e6bcc85d58b97ad7e1e650767558d152b6a",
+    "returned.png": "4f9631d27e6e5ac4eac2694ff4f33106170e03e88ad0c389074df988e5dd700e",
+    "stderr.log": "e52ce15ac414a7950bc7c80a5c8882ce6c80afb997bc36b8c9632e9a510c215e",
+    "input.events": "1ce9a4833b4b123428f20ee9cde3a57e69087548b0ac96903ff1a2f9b8779624"
+  },
+  "ui_traces": [
+    "[UiTrace] label=\"menu\" frame=10 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[UiTrace] label=\"world\" frame=230 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[UiTrace] label=\"planet\" frame=270 state=Paused menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true",
+    "[UiTrace] label=\"returned\" frame=330 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+  ],
+  "natural_exit": 0,
+  "frames": 360,
+  "launch_count": 1,
+  "root_visual_observations": [
+    "Saved tutorial world renders player/core, terrain, ore, minimap and HUD",
+    "Planet dialog renders Serpulo globe, sector selection, back and tech-tree controls",
+    "Return restores world HUD and tutorial scene"
+  ],
+  "scope": "Existing saved campaign enters, pauses for planet UI, resumes and exits naturally. Not combat, full campaign, overall visual parity or multiplayer acceptance.",
+  "canonical_profile_access": false,
+  "replacement_authorized": false
+}

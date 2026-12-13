@@ -1,10 +1,9 @@
 // Source: core/src/mindustry/mod/data/ContentAsset.java
 use super::{DataAsset, DataAssetType};
 use crate::{
-    ContentId,
     ctype::ContentType,
     io::data::{Reads, Writes},
-    modding::data_asset_cache::DataAssetCache,
+    modding::{data_asset_cache::DataAssetCache, data_patcher::PatchTarget},
 };
 use std::{
     cmp::Ordering,
@@ -19,7 +18,7 @@ pub struct ContentAsset {
     pub content_type: ContentType,
     pub data: String,
     pub warnings: Vec<String>,
-    pub content: Option<ContentId>,
+    pub content: Option<PatchTarget>,
     pub errored: bool,
 }
 

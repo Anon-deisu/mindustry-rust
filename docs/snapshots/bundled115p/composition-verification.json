@@ -1,0 +1,41 @@
+{
+  "verified_utc": "2026-12-05T07:52:13.056456+00:00",
+  "candidate": "target/verification/bundled115p/candidate/Mindustry-Bundled.exe",
+  "bytes": 73588224,
+  "sha256": "f52de33a62e40c7f0b212d512da2ccac4be18dabe776426a7c1c31f4a271308e",
+  "embedded_game_sha256": "d00f58593a9ab2406b045132e8ef97ae009c23126cff2223ca105e99ca767f98",
+  "source_manifest_sha256": "9a715c9d4f6dfe5588563574e8ff44acb6c95f77b29754d5f7e377d3f9293add",
+  "source_file_count": 1791,
+  "source_zip_sha256": "b1f08c59b999c843d14a189ab0964d40eb7bd10d52180bd70609dd1fc7beaf7a",
+  "source_zip_bytes": 5854750,
+  "build_evidence_sha256": "84a3a7a74735bb17e9460b99368579a111fb6cab1f748c7d2f6521aa3c4eaf37",
+  "package_integrity_sha256": "563c8e61deac67be4b13d106f7bb98e059278348a5f45edbe6d013d90254e9c2",
+  "embedded_files_verified": 2923,
+  "unchanged_bootstrap_sources": {
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "only_changed_generated_constants": [
+    "BUNDLE_ID",
+    "GAME_SHA256"
+  ],
+  "unchanged_log_tag": "[Bundled114c]",
+  "assets_same_paths_lengths_and_hashes": true,
+  "asset_files_compared": 2881,
+  "official_asset_files_verified": 2874,
+  "historical_bootstrap_native_acceptance": {
+    "record": "target/verification/bundled114c-native-acceptance.json",
+    "sha256": "f75d378cd181847f5e0b2ed8c994619310b788754da8030ae8cdd19c3b893173",
+    "start_utc": "2026-12-05T06:31:42.428461+00:00",
+    "end_utc": "2026-12-05T06:31:48.570913+00:00",
+    "bootstrap_pid": 27948,
+    "child_pid": 940,
+    "note": "Original114c evidence retained at its actual date, not represented as a new115p wrapper run."
+  },
+  "current_bundle_native_executions": 0,
+  "root_authority": "Root accepted actual115p GPU performance main scenario and authorized unchanged-bootstrap/assets composition; final metadata awaits native owner short-reopen result.",
+  "dist_changed": false,
+  "current_dist_sha256": "78744410f114a240386a328ff0b0ff02cd60b1c24008f757341107811c77a7ed"
+}

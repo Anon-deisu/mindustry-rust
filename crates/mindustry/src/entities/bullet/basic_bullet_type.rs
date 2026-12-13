@@ -22,18 +22,18 @@ pub struct BasicBulletType {
     pub back_region: String,
     pub front_region: String,
 }
-impl Default for BasicBulletType {
-    fn default() -> Self {
-        Self::new(1.0, 1.0)
+impl BasicBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(1.0, 1.0, registry)
     }
 }
 impl BasicBulletType {
-    pub fn new(speed: f32, damage: f32) -> Self {
-        Self::with_sprite(speed, damage, "bullet")
+    pub fn new(speed: f32, damage: f32, registry: &crate::content::ContentRegistry) -> Self {
+        Self::with_sprite(speed, damage, "bullet", registry)
     }
-    pub fn with_sprite(speed: f32, damage: f32, sprite: impl Into<String>) -> Self {
+    pub fn with_sprite(speed: f32, damage: f32, sprite: impl Into<String>, registry: &crate::content::ContentRegistry) -> Self {
         Self {
-            base: BulletType::new(speed, damage),
+            base: BulletType::new(speed, damage, registry),
             back_color: Pal::BULLET_YELLOW_BACK,
             front_color: Pal::BULLET_YELLOW,
             mix_color_from: Color::new(1.0, 1.0, 1.0, 0.0),

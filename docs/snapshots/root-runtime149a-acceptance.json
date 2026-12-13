@@ -1,0 +1,16 @@
+﻿{
+    "status":  "ACCEPTED_TARGETED_NORMALIZED_RUNTIME_AND_SOUND_OBJECT_CONSOLE",
+    "snapshot":  "diagnostic149a",
+    "reviewed":  "2026-12-08T14:06:03.4931984+08:00",
+    "acceptance":  "target/verification/native149/runtime/acceptance.json",
+    "acceptance_sha256":  "ce0b311e38f0c02df8fc5a39cc6cc23ae655464d4e26e67abe7e5325ebcf20c8",
+    "root_review":  "Read Menu-\u003ePlaying-\u003ePlanet-\u003ePlaying trace and separately rendered result line below expression echo; Sound registry/reference/default Switch assertions and canonical restoration",
+    "evidence_hashes_verified":  true,
+    "direct_visual_parity":  false,
+    "excludes":  [
+                     "audible UI bus/spatial runtime",
+                     "nullable assignments",
+                     "actual mobile hosts"
+                 ],
+    "publish_authorized":  false
+}

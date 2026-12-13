@@ -1,0 +1,143 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+190 move 200 600
+191 left down
+195 move 1120 180
+196 left up
+220 move 938 1013
+221 left down
+222 left up
+250 move 394 301
+251 left down
+252 left up
+270 capture D:\MDT\mindustryrust\target\verification\native133-text\metadata\metadata-open.png
+280 move 1000 454
+281 left down
+282 left up
+290 key right down
+291 key right up
+292 key right down
+293 key right up
+294 key right down
+295 key right up
+296 key right down
+297 key right up
+298 key right down
+299 key right up
+300 key right down
+301 key right up
+302 key right down
+303 key right up
+304 key right down
+305 key right up
+306 key right down
+307 key right up
+308 key right down
+309 key right up
+310 key right down
+311 key right up
+312 key right down
+313 key right up
+314 key right down
+315 key right up
+316 key right down
+317 key right up
+318 key right down
+319 key right up
+320 key right down
+321 key right up
+322 key right down
+323 key right up
+324 key right down
+325 key right up
+326 key right down
+327 key right up
+328 key right down
+329 key right up
+330 key right down
+331 key right up
+332 key right down
+333 key right up
+334 key right down
+335 key right up
+336 key right down
+337 key right up
+338 key right down
+339 key right up
+340 key shift down
+341 key left down
+342 key left up
+343 key left down
+344 key left up
+345 key left down
+346 key left up
+347 key left down
+348 key left up
+349 key left down
+350 key left up
+351 key left down
+352 key left up
+353 key left down
+354 key left up
+355 key left down
+356 key left up
+357 key left down
+358 key left up
+359 key left down
+360 key left up
+361 key left down
+362 key left up
+363 key left down
+364 key left up
+365 key left down
+366 key left up
+367 key left down
+368 key left up
+369 key left down
+370 key left up
+371 key left down
+372 key left up
+373 key left down
+374 key left up
+375 key left down
+376 key left up
+377 key left down
+378 key left up
+379 key left down
+380 key left up
+381 key left down
+382 key left up
+383 key left down
+384 key left up
+385 key left down
+386 key left up
+387 key left down
+388 key left up
+389 key left down
+390 key left up
+391 key shift up
+393 text abc
+396 key left down
+397 key left up
+399 text X
+406 capture D:\MDT\mindustryrust\target\verification\native133-text\metadata\name-middle.png
+421 move 600 590
+422 left down
+423 left up
+431 text first
+436 key enter down
+437 key enter up
+441 text last
+456 capture D:\MDT\mindustryrust\target\verification\native133-text\metadata\description.png
+461 trace metadata-description
+466 move 830 990
+467 left down
+468 left up
+481 capture D:\MDT\mindustryrust\target\verification\native133-text\metadata\cancel-library.png

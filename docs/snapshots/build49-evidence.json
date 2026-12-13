@@ -1,0 +1,11 @@
+{
+  "source_manifest": "diagnostic49-src.json",
+  "manifest_sha256": "413fc385e29d245340df4abb676a0a17d5e8954a13504ff2d276c59b050727b0",
+  "snapshot_hash_mismatches": [],
+  "workspace_check_exit": 0,
+  "desktop_build_exit": 0,
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\snapshot49-bin\\Mindustry.exe",
+  "exe_sha256": "e2daf7ee643041838753dc613b504e199c12064326cdd16d6d77c8b50dc36abf",
+  "root_exe_replaced": false,
+  "runtime_verified": false
+}

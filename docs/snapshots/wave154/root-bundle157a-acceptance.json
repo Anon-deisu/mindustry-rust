@@ -1,0 +1,43 @@
+{
+  "snapshot": "ONE157a",
+  "status": "PASS_SCOPED_BUNDLED_STARTUP_AND_FOCUSED_TEXT",
+  "accepted_utc": "2026-12-12T08:50:10.033631+00:00",
+  "desktop_sha256": "06e8355cf5fba539e00cd7677d39dc0af175c8b0b8916d8b3dacbb3b2badca7a",
+  "source_manifest_sha256": "57496d7fc73b8ffff05d0f905cf90d2ef12107ce07283fdeb6833df9d8f51cde",
+  "bundle_sha256": "17b207956c62a265196e049ad5abf10f46c46b1e0dc640f935a22babc8edde2f",
+  "extracted_game_sha256": "06e8355cf5fba539e00cd7677d39dc0af175c8b0b8916d8b3dacbb3b2badca7a",
+  "frames": 138,
+  "launch_count": 1,
+  "exit_code": 0,
+  "assets_override": false,
+  "canonical_profile_access": false,
+  "child": 6800,
+  "evidence": {
+    "edited.png": "f559d17b37ec6b61f6489ebcca4c24e44112cf5349d8601fd5c47608d2b48043",
+    "input.events": "3ca4d6d8dfc1876337b458793e97f67abae038cb47cf445f88c5dd6651b227bd",
+    "memory-menu.json": "9e43b9894424ada92e5ad05318363565f505d4617d11fc575799c51fcdc112e2",
+    "menu.png": "c0e5bc6e4638ffc808fb15710332a932cf95a9a34c6800e197bf19c67cf88b9e",
+    "returned.png": "e5a78d97f96f2979404a8aa7740ab42c909f56806acfb570cb7d2606827c2663",
+    "run.json": "cb069ba6d2c297c17c908e1b612b87b52d818c807f0deda18baefd9bcb374282",
+    "stderr.log": "107ad8539bba997c03f702a9b69bd6e9b36f55e84108ec6759cf8298a759a8c3",
+    "stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "root_visual_observation": "Title and build 160 on startup, Rebind Keys search aZb after Left and Shift with text input, and a return to the main menu.",
+  "prior_memory_sha256": "10ab90be63d3922f162e9705367b8d8c9d966c1acf97c1064a5e3834ed267b9a",
+  "memory_bytes": {
+    "private_commit_bytes": {
+      "155": 1099743232,
+      "157": 1092628480,
+      "diff": -7114752
+    },
+    "working_set_bytes": {
+      "155": 633606144,
+      "157": 672256000,
+      "diff": 38649856
+    }
+  },
+  "limits": [
+    "Two different builds observed once each with the same saved settings at frame 10. These numbers include activity outside audio storage. The previous run used loose assets.",
+    "Startup exceeds 1 GiB private commit. No claim of acoustic quality, TextArea vertical caret coverage or OS drop handling."
+  ]
+}

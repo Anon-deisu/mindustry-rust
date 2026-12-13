@@ -1,0 +1,73 @@
+20 move 307.5 262.5
+21 left down
+23 left up
+40 move 652.5 577.5
+41 left down
+43 left up
+65 move 675 350
+66 left down
+68 left up
+200 move 100 650
+201 left down
+204 move 100 150
+206 left up
+210 trace loaded-quasars
+215 capture D:/MDT/mindustryrust/target/verification/native127-command/native126c/loaded.png
+220 key f8 down
+221 key f8 up
+230 text "BEFORE "+[297,298,299,300,301].map(id=>{const u=Groups.unit.getByID(id);return id+":"+u.elevation.toFixed(3)+":"+u.isFlying();}).join("|")
+235 key enter down
+236 key enter up
+260 capture D:/MDT/mindustryrust/target/verification/native127-command/native126c/before-result.png
+270 key f8 down
+271 key f8 up
+285 key shift down
+295 capture D:/MDT/mindustryrust/target/verification/native127-command/native126c/command-no-selection.png
+305 move 740 250
+306 left down
+311 move 845 365
+316 move 950 480
+318 left up
+330 trace selected-quasars
+335 capture D:/MDT/mindustryrust/target/verification/native127-command/native126c/selected-command-panel.png
+345 move 1309.5 1012.5
+346 left down
+348 left up
+385 move 100 500
+425 capture D:/MDT/mindustryrust/target/verification/native127-command/native126c/boost-on-panel.png
+430 trace boost-on-world
+440 key shift up
+450 key f8 down
+451 key f8 up
+460 text "BOOST "+[297,298,299,300,301].map(id=>{const u=Groups.unit.getByID(id);return id+":"+u.elevation.toFixed(3)+":"+u.isFlying();}).join("|")
+465 key enter down
+466 key enter up
+490 capture D:/MDT/mindustryrust/target/verification/native127-command/native126c/boost-result.png
+500 key f8 down
+501 key f8 up
+520 key shift down
+535 capture D:/MDT/mindustryrust/target/verification/native127-command/native126c/selection-retained.png
+545 move 1309.5 1012.5
+546 left down
+548 left up
+585 move 100 500
+615 capture D:/MDT/mindustryrust/target/verification/native127-command/native126c/boost-off-panel.png
+620 trace boost-off-world
+625 key shift up
+640 key f8 down
+641 key f8 up
+650 text "RESTORED "+[297,298,299,300,301].map(id=>{const u=Groups.unit.getByID(id);return id+":"+u.elevation.toFixed(3)+":"+u.isFlying();}).join("|")
+655 key enter down
+656 key enter up
+680 capture D:/MDT/mindustryrust/target/verification/native127-command/native126c/restored-result.png
+690 key f8 down
+691 key f8 up
+710 key shift down
+720 capture D:/MDT/mindustryrust/target/verification/native127-command/native126c/before-type-remove.png
+730 move 927 832.5
+731 right down
+733 right up
+750 capture D:/MDT/mindustryrust/target/verification/native127-command/native126c/after-type-remove.png
+765 key shift up
+780 capture D:/MDT/mindustryrust/target/verification/native127-command/native126c/building-pane-restored.png
+790 trace final-state

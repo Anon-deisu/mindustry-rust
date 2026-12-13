@@ -1,0 +1,85 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 472.5
+36 left down
+37 left up
+50 text Maze
+55 capture D:/MDT/mindustryrust/target/verification/native117e-delivery/search.png
+65 move 351 390
+66 left down
+67 left up
+80 move 712.5 222
+81 left down
+82 left up
+85 capture D:/MDT/mindustryrust/target/verification/native117e-delivery/sandbox-selected.png
+95 move 840 927
+96 left down
+97 left up
+230 trace sandbox-player
+240 key 3 down
+241 key 3 up
+243 key 1 down
+244 key 1 up
+247 move 803 525
+248 scroll -1
+255 move 803 525
+256 left down
+257 left up
+320 trace conveyor-built
+325 right down
+326 right up
+350 key 3 down
+351 key 3 up
+353 key 1 down
+354 key 1 up
+356 key 6 down
+357 key 6 up
+360 trace source-selected
+370 move 771 525
+371 left down
+372 left up
+435 trace source-built
+440 right down
+441 right up
+450 move 771 525
+451 left down
+452 left up
+465 capture D:/MDT/mindustryrust/target/verification/native117e-delivery/source-config.png
+480 move 681 575
+481 left down
+482 left up
+485 move 100 500
+525 trace copper-on-conveyor
+530 capture D:/MDT/mindustryrust/target/verification/native117e-delivery/copper-conveyor.png
+550 capture D:/MDT/mindustryrust/target/verification/native117e-delivery/copper-conveyor-later.png
+560 move 1230 110
+561 left down
+562 left up
+575 capture D:/MDT/mindustryrust/target/verification/native117e-delivery/full-minimap.png
+580 move 675 500
+581 scroll 2
+595 capture D:/MDT/mindustryrust/target/verification/native117e-delivery/minimap-zoom.png
+605 move 675 990
+606 left down
+607 left up
+620 capture D:/MDT/mindustryrust/target/verification/native117e-delivery/world-return.png
+630 key escape down
+631 key escape up
+645 move 847.5 401.25
+646 left down
+647 left up
+660 move 675 693
+661 left down
+662 left up
+675 capture D:/MDT/mindustryrust/target/verification/native117e-delivery/developer-settings.png
+680 move 675 303
+681 left down
+682 left up
+695 capture D:/MDT/mindustryrust/target/verification/native117e-delivery/performance-enabled-settings.png
+700 key escape down
+701 key escape up
+710 key escape down
+711 key escape up
+740 capture D:/MDT/mindustryrust/target/verification/native117e-delivery/performance-final.png
+740 trace final-state

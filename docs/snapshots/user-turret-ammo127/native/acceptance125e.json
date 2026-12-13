@@ -1,0 +1,88 @@
+{
+  "status": "PASS_REAL_EMPTY_FULL_AND_CONSUMED_ITEM_TURRET_AMMO_BAR",
+  "accepted_utc": "2026-12-06T12:34:29.032570+00:00",
+  "candidate": "diagnostic125e",
+  "desktop_sha256": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "source_manifest_sha256": "7a302b191ba992118affb4cc73233f7bb48104443186ac2596548d7151c8f021",
+  "native_pid": 12520,
+  "native_exit_code": 0,
+  "frames": 960,
+  "interaction": "Real main-menu Maze sandbox; place Salvo; hover empty; build/configure adjacent copper ItemSource; hover full; click source twice to clear real configuration; Ctrl-control Salvo; fire four bullets; return to core and hover consumed turret. No world edits or injected contents.",
+  "verified": [
+    "Empty Salvo (totalAmmo0) shows localized stat.ammo label and empty bar.",
+    "Copper source supplies actual totalAmmo30/maxAmmo30 and the orange bar fills.",
+    "Real same-source click clear leaves item_source=(None,...); supply stops before firing.",
+    "At frame745 three live bullets/27ammo; after completed burst totalAmmo26; controlled and normal hover show reduced orange fill.",
+    "The full to26/30 bar reduction is57physical pixels; expected56.8pixels, difference0.2pixel from rasterization.",
+    "The label is original fixed stat.ammo, not a numeric ammo counter.",
+    "Original user settings hash unchanged;960frames exited naturally0."
+  ],
+  "samples": [
+    {
+      "label": "empty-ammo-hover",
+      "frame": 355,
+      "turret_total_ammo": 0,
+      "live_bullets": 0
+    },
+    {
+      "label": "full-ammo-hover",
+      "frame": 580,
+      "turret_total_ammo": 30,
+      "live_bullets": 0
+    },
+    {
+      "label": "copper-source-cleared",
+      "frame": 640,
+      "turret_total_ammo": 30,
+      "live_bullets": 0
+    },
+    {
+      "label": "shooting",
+      "frame": 745,
+      "turret_total_ammo": 27,
+      "live_bullets": 3
+    },
+    {
+      "label": "consumed-ammo-controlled-hover",
+      "frame": 815,
+      "turret_total_ammo": 26,
+      "live_bullets": 0
+    },
+    {
+      "label": "consumed-ammo-hover",
+      "frame": 930,
+      "turret_total_ammo": 26,
+      "live_bullets": 0
+    }
+  ],
+  "pixel_measurement": {
+    "nominal_bar_width_physical_px": 426,
+    "full_fill_rightmost_top_pixel_x": 1335,
+    "after_shooting_rightmost_top_pixel_x": 1278,
+    "observed_fill_reduction_px": 57,
+    "expected_fill_reduction_px": 56.8,
+    "absolute_raster_error_px": 0.20000000000000284,
+    "empty_orange_pixels_in_sampled_rows": 0
+  },
+  "user_settings_before": "ba0ded9aa35a16e0b3673218de4dd78c38dc33ced9bcc949a3d164f73ff73953",
+  "user_settings_after": "ba0ded9aa35a16e0b3673218de4dd78c38dc33ced9bcc949a3d164f73ff73953",
+  "scope_limits": [
+    "Native coverage is Salvo as representative of the generic ItemTurret bar path; other turret types were not individually rerun.",
+    "No broad gameplay completion or unrelated OOM regression claim."
+  ],
+  "evidence": {
+    "target\\verification\\user-turret-ammo127\\native\\native125e\\run.json": "64e4bad0cea0ad6486ceb6603c3569e32ca84da25e3401ae87b818ef7bd09b62",
+    "target\\verification\\user-turret-ammo127\\native\\native125e\\stderr.log": "cba8d297926c726b6af041fc439bf0649730feb38dde78101131de3f2c867ca8",
+    "target\\verification\\user-turret-ammo127\\native\\native125e\\input.events": "417510ff3d42e5c4acb5a0785902977ac6f17f4c08e55af8b0b2aeb79860a7f6",
+    "target\\verification\\user-turret-ammo127\\native\\native125e\\empty-ammo-hover.png": "8e988fe5abc57d9b343219eda3b5eb7cf1a19f238956c74de5561bfd2340842a",
+    "target\\verification\\user-turret-ammo127\\native\\native125e\\full-ammo-hover.png": "0dfc2f679c10ffa34d398fdaffacce9099820d167df7a6776c20c379a5f2d556",
+    "target\\verification\\user-turret-ammo127\\native\\native125e\\consumed-ammo-hover.png": "41a33dd01c5d093775731f938e514f9d1d6c64b7b46140f494583b4a7e12eeaa",
+    "target\\verification\\user-turret-ammo127\\native\\native125e\\consumed-ammo-controlled-hover.png": "668ee084a1925b9f841d4c4807f0a12e4294400a2c19ad05cd11e40464d3bd64",
+    "target\\verification\\user-turret-ammo127\\native\\ammo-three-states.png": "31e6859bac00875f3e693d94d55e3f6c87adcb1e16b05084afd5951a55ccc9ad",
+    "target\\verification\\user-turret-ammo127\\native\\pixel-measurement125e.json": "adf1978eb0d8711f607f2048219207b229867c9ea87faf2fdf1d780a1a149544",
+    "target\\verification\\user-turret-ammo127\\native\\selected-traces125e.log": "cbf934ab9115d79962f193c0bb3f932bbba76829c52ec31abe00054abd03c928"
+  },
+  "window_released": true,
+  "production_source_written": false,
+  "tests_added_or_run": false
+}

@@ -16,6 +16,9 @@ use crate::{
     world::{Building, TILE_SIZE},
 };
 
+// Source: core/src/mindustry/Vars.java itemSize, in world units.
+const ITEM_DRAW_SIZE: f32 = 5.0;
+
 pub(crate) fn sprite(
     regions: &impl RegionSource,
     draw: &mut DrawList,
@@ -36,10 +39,10 @@ pub(crate) fn sprite(
 }
 pub(crate) fn item_icon(
     world: &World,
-    item: ContentId,
+    item: &crate::ctype::ContentRef,
     regions: &impl RegionSource,
 ) -> TextureRegion {
-    let content = &world.items[item as usize].unlockable;
+    let content = &world.items.resolve(item).unlockable;
     if let Some(icon) = &content.full_icon {
         return icon.clone();
     }
@@ -59,40 +62,112 @@ pub(crate) fn sliced(
     rotation: f32,
     bottom: bool,
 ) {
-    let width = region.width / 2.0;
+    // botHalf sets the right edge to the midpoint before moving the left
+    // edge to the original end. Only the UVs reverse, not the draw bounds.
+    let start = if bottom { region.width } else { 0.0 };
+    let width = (region.width / 2.0).floor() - start;
     draw.sprite_slice(
         &region.name,
-        [
-            if bottom { region.width } else { 0.0 },
-            0.0,
-            width,
-            region.height,
-        ],
+        [start, 0.0, width, region.height],
         [x, y],
-        [width * region.scale, region.height * region.scale],
+        [width.abs() * region.scale, region.height * region.scale],
         rotation,
     );
 }
 impl LogisticsRuntime {
+    /// Campaign subclasses override Building.drawLight independently of draw.
+    pub fn draw_campaign_light(world: &World, building: &Building, draw: &mut DrawList) -> bool {
+        let Some(definition) = world.logistics.definition(&building.block) else {
+            return false;
+        };
+        let block = world.resolve_block(&building.block);
+        match &*definition {
+            LogisticsBlock::LandingPad(_) => {
+                let LogisticsState::LandingPad(state) =
+                    world.logistics.states.get_ref(&building.reference).unwrap()
+                else {
+                    unreachable!();
+                };
+                state.draw_light(block, building, draw);
+                true
+            }
+            LogisticsBlock::Accelerator(_) => {
+                let LogisticsState::Accelerator(state) =
+                    world.logistics.states.get_ref(&building.reference).unwrap()
+                else {
+                    unreachable!();
+                };
+                state.draw_light(block, building, draw);
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn draw_distribution(
         world: &World,
         building: &Building,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) -> bool {
-        let Some(definition) = world.logistics.definitions.get(&building.block) else {
+        let Some(definition) = world.logistics.definition(&building.block) else {
             return false;
         };
-        let state = &world.logistics.states[&building.tile];
-        let block = world.block(building.block);
+        let state = world.logistics.states.get_ref(&building.object_ref()).unwrap();
+        draw.z = Layer::BLOCK;
+        Self::draw_distribution_state(
+            world,
+            building,
+            &definition,
+            state,
+            regions,
+            draw,
+            super::payload_render::PayloadDrawPhase::Complete,
+        )
+    }
+    pub(crate) fn draw_distribution_state(
+        world: &World,
+        building: &Building,
+        definition: &LogisticsBlock,
+        state: &LogisticsState,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        phase: super::payload_render::PayloadDrawPhase,
+    ) -> bool {
+        let block = world.resolve_block(&building.block);
         let rotation = building.rotation;
         match (definition, state) {
+            (LogisticsBlock::MassDriver(config), LogisticsState::MassDriver(state)) => {
+                state.draw(config, block, building, regions, draw);
+                true
+            }
+            (LogisticsBlock::StackConveyor(config), LogisticsState::StackConveyor(state)) => {
+                if phase.cached() {
+                    state.draw_cached(world, building, regions, draw);
+                }
+                if phase.dynamic() {
+                    state.draw(config, world, building, regions, draw);
+                }
+                true
+            }
+            (LogisticsBlock::LaunchPad(config), LogisticsState::LaunchPad(state)) => {
+                state.draw(
+                    config,
+                    block,
+                    building,
+                    &world.liquids,
+                    world.time,
+                    regions,
+                    draw,
+                );
+                true
+            }
             (LogisticsBlock::Unloader(_), LogisticsState::Unloader(state)) => {
                 draw.z = Layer::BLOCK;
                 sprite(regions, draw, &block.name, building.x, building.y, 0.0);
                 draw.color = state
-                    .sort_item
-                    .map_or(Color::CLEAR, |item| world.items[item as usize].color);
+                    .sort_item.as_ref()
+                    .map_or(Color::CLEAR, |item| world.items.resolve(item).color);
                 let center = format!("{}-center", block.name);
                 sprite(
                     regions,
@@ -123,8 +198,8 @@ impl LogisticsRuntime {
                     building.y,
                     rotation as f32 * 90.0,
                 );
-                if let Some(item) = state.unload_item {
-                    draw.color = world.items[item as usize].color;
+                if let Some(item) = &state.unload_item {
+                    draw.color = world.items.resolve(item).color;
                     let center = format!("{}-center", block.name);
                     sprite(
                         regions,
@@ -192,7 +267,7 @@ impl LogisticsRuntime {
                     rotation as f32 * 90.0,
                 );
                 for i in 0..state.len {
-                    if state.ids[i] < 0 {
+                    if state.ids[i].is_none() {
                         continue;
                     }
                     let angle = rotation as f32 * 90.0;
@@ -205,13 +280,16 @@ impl LogisticsRuntime {
                         + cos * state.xs[i] * TILE_SIZE / 2.0;
                     draw.z = Layer::BLOCK - 0.1
                         + (ix / world.unit_width() + iy / world.unit_height()) * 0.01;
-                    let icon = item_icon(world, state.ids[i], regions);
-                    draw.sprite(icon.name, ix, iy, 4.0, 4.0, 0.0);
+                    let icon = item_icon(world, state.ids[i].as_ref().unwrap(), regions);
+                    draw.sprite(icon.name, ix, iy, ITEM_DRAW_SIZE, ITEM_DRAW_SIZE, 0.0);
                 }
                 true
             }
             (LogisticsBlock::Duct(config), LogisticsState::Duct(state)) => {
                 for under in [true, false] {
+                    if (under && !phase.cached()) || (!under && !phase.dynamic()) {
+                        continue;
+                    }
                     draw.z = Layer::BLOCK_UNDER + 0.2;
                     for i in 0..4 {
                         if state.blending & (1 << i) != 0 {
@@ -234,7 +312,7 @@ impl LogisticsRuntime {
                         }
                     }
                     if !under {
-                        if let Some(item) = state.current {
+                        if let Some(item) = &state.current {
                             draw.z = Layer::BLOCK_UNDER + 0.1;
                             let offset = state.item_offset(config, rotation, TILE_SIZE);
                             let icon = item_icon(world, item, regions);
@@ -242,8 +320,8 @@ impl LogisticsRuntime {
                                 icon.name,
                                 building.x + offset[0],
                                 building.y + offset[1],
-                                4.0,
-                                4.0,
+                                ITEM_DRAW_SIZE,
+                                ITEM_DRAW_SIZE,
                                 0.0,
                             );
                         }
@@ -300,15 +378,15 @@ impl LogisticsRuntime {
                 );
                 draw.z = Layer::BLOCK_UNDER + 0.1;
                 for i in 0..4 {
-                    if let Some(item) = state.item_data[i] {
+                    if let Some(item) = &state.item_data[i] {
                         let offset = state.item_offset(config, i, TILE_SIZE);
                         let icon = item_icon(world, item, regions);
                         draw.sprite(
                             icon.name,
                             building.x + offset[0],
                             building.y + offset[1],
-                            4.0,
-                            4.0,
+                            ITEM_DRAW_SIZE,
+                            ITEM_DRAW_SIZE,
                             0.0,
                         );
                     }
@@ -337,8 +415,8 @@ impl LogisticsRuntime {
             (LogisticsBlock::DuctRouter(_), LogisticsState::DuctRouter(state)) => {
                 draw.z = Layer::BLOCK;
                 sprite(regions, draw, &block.name, building.x, building.y, 0.0);
-                if let Some(item) = state.sort_item {
-                    draw.color = world.items[item as usize].color;
+                if let Some(item) = &state.sort_item {
+                    draw.color = world.items.resolve(item).color;
                     sprite(regions, draw, "center", building.x, building.y, 0.0);
                     draw.color = Color::WHITE;
                 } else {
@@ -356,21 +434,27 @@ impl LogisticsRuntime {
             (LogisticsBlock::StackRouter(config), LogisticsState::StackRouter(state)) => {
                 // drawCached invokes the DuctRouter parent; the dynamic layer
                 // adds only the power glow. Both feed the same sorted DrawList.
-                draw.z = Layer::BLOCK;
-                sprite(regions, draw, &block.name, building.x, building.y, 0.0);
-                if let Some(item) = state.router.sort_item {
-                    draw.color = world.items[item as usize].color;
-                    sprite(regions, draw, "center", building.x, building.y, 0.0);
-                    draw.color = Color::WHITE;
-                } else {
-                    sprite(
-                        regions,
-                        draw,
-                        &format!("{}-top", block.name),
-                        building.x,
-                        building.y,
-                        rotation as f32 * 90.0,
-                    );
+                if phase.cached() {
+                    draw.z = Layer::BLOCK;
+                    let base = super::StackRouter::base_region(block);
+                    sprite(regions, draw, &base, building.x, building.y, 0.0);
+                    if let Some(item) = &state.router.sort_item {
+                        draw.color = world.items.resolve(item).color;
+                        sprite(regions, draw, "center", building.x, building.y, 0.0);
+                        draw.color = Color::WHITE;
+                    } else {
+                        sprite(
+                            regions,
+                            draw,
+                            &format!("{}-top", block.name),
+                            building.x,
+                            building.y,
+                            rotation as f32 * 90.0,
+                        );
+                    }
+                }
+                if !phase.dynamic() {
+                    return true;
                 }
                 let requested = format!("{}-glow", block.name);
                 let glow = if regions.has_region(&requested) {
@@ -413,10 +497,16 @@ impl LogisticsRuntime {
                 );
                 true
             }
+            (LogisticsBlock::ItemSource(_), LogisticsState::ItemSource(state)) => {
+                draw.z = Layer::BLOCK;
+                state.draw_underlay(building, &world.items, regions, draw);
+                sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                true
+            }
             (LogisticsBlock::Sorter(_), LogisticsState::Sorter(state)) => {
                 draw.z = Layer::BLOCK;
-                if let Some(item) = state.sort_item {
-                    draw.color = world.items[item as usize].color;
+                if let Some(item) = &state.sort_item {
+                    draw.color = world.items.resolve(item).color;
                     let r = TILE_SIZE / 2.0 - 0.00001;
                     draw.rect(building.x - r, building.y - r, r * 2.0, r * 2.0);
                     draw.color = Color::WHITE;
@@ -443,13 +533,26 @@ impl LogisticsRuntime {
     }
     pub fn generated_icons(
         world: &World,
-        id: ContentId,
+        reference: &crate::ctype::ContentRef,
         regions: &impl RegionSource,
     ) -> Option<Vec<TextureRegion>> {
-        let config = world.logistics.definitions.get(&id)?;
-        let block = world.block(id);
-        let names = match config {
-            LogisticsBlock::DuctBridge(_) => {
+        let config = world.logistics.definition(reference)?;
+        let block = world.resolve_block(reference);
+        let names = match &*config {
+            LogisticsBlock::MassDriver(_) => {
+                vec![format!("{}-base", block.name), block.name.clone()]
+            }
+            // StackConveyor inherits Block.icons. Its numbered states are drawn in-world.
+            LogisticsBlock::StackConveyor(_) => return None,
+            LogisticsBlock::LaunchPad(_) => {
+                let preview = format!("{}-preview", block.name);
+                vec![if regions.has_region(&preview) {
+                    preview
+                } else {
+                    block.name.clone()
+                }]
+            }
+            LogisticsBlock::DirectionBridge(_) | LogisticsBlock::DuctBridge(_) => {
                 vec![block.name.clone(), format!("{}-dir", block.name)]
             }
             LogisticsBlock::DirectionLiquidBridge(_) => vec![
@@ -466,20 +569,29 @@ impl LogisticsRuntime {
                 vec![format!("{}-0-0", block.name)]
             }
             LogisticsBlock::Duct(_) => vec!["duct-bottom".into(), format!("{}-top-0", block.name)],
-            LogisticsBlock::DuctRouter(_)
-            | LogisticsBlock::StackRouter(_)
-            | LogisticsBlock::OverflowDuct(_) => {
+            LogisticsBlock::StackRouter(_) => vec![
+                super::StackRouter::base_region(block).into_owned(),
+                format!("{}-top", block.name),
+            ],
+            LogisticsBlock::DuctRouter(_) | LogisticsBlock::OverflowDuct(_) => {
                 vec![block.name.clone(), format!("{}-top", block.name)]
             }
             LogisticsBlock::Conduit(_) | LogisticsBlock::ArmoredConduit(_) => {
                 vec!["conduit-bottom".into(), format!("{}-top-0", block.name)]
             }
+            LogisticsBlock::LiquidBlock => {
+                vec![format!("{}-bottom", block.name), format!("{}-top", block.name)]
+            }
             LogisticsBlock::LiquidRouter(_) => {
                 vec![format!("{}-bottom", block.name), block.name.clone()]
             }
-            LogisticsBlock::Sorter(_) => vec!["source-bottom".into(), block.name.clone()],
+            LogisticsBlock::LiquidSource(_) => vec!["source-bottom".into(), block.name.clone()],
+            LogisticsBlock::Sorter(_) | LogisticsBlock::ItemSource(_) => vec!["source-bottom".into(), block.name.clone()],
             LogisticsBlock::Battery(config) => {
                 return Some(config.drawer.as_ref().unwrap().final_icons(block, regions));
+            }
+            LogisticsBlock::PowerGenerator(config) => {
+                return Some(config.drawer.final_icons(block, regions));
             }
             LogisticsBlock::SolarGenerator(config) => {
                 return Some(config.generator.drawer.final_icons(block, regions));
@@ -488,6 +600,18 @@ impl LogisticsRuntime {
                 return Some(config.generator.drawer.final_icons(block, regions));
             }
             LogisticsBlock::ConsumeGenerator(config) => {
+                return Some(config.generator.drawer.final_icons(block, regions));
+            }
+            LogisticsBlock::HeaterGenerator(config) => {
+                return Some(config.consumer.generator.drawer.final_icons(block, regions));
+            }
+            LogisticsBlock::NuclearReactor(config) => {
+                return Some(config.generator.drawer.final_icons(block, regions));
+            }
+            LogisticsBlock::ImpactReactor(config) => {
+                return Some(config.generator.drawer.final_icons(block, regions));
+            }
+            LogisticsBlock::VariableReactor(config) => {
                 return Some(config.generator.drawer.final_icons(block, regions));
             }
             _ => return None,

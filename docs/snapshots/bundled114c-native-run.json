@@ -1,0 +1,48 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\bundled114c\\candidate\\Mindustry-Bundled.exe",
+    "--hidden",
+    "--frames",
+    "5",
+    "--locale",
+    "zh_CN",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\bundled114c-native-menu.png"
+  ],
+  "cwd": "D:\\MDT\\mindustryrust\\target\\verification\\bundled114c-native-isolated",
+  "cwd_initial_files": [],
+  "environment_overrides": {
+    "LOCALAPPDATA": "D:\\MDT\\mindustryrust\\target\\verification\\bundled114c-native-isolated\\local",
+    "APPDATA": "D:\\MDT\\mindustryrust\\target\\verification\\bundled114c-native-isolated\\roaming"
+  },
+  "environment_scope": "child process only; system environment unchanged",
+  "bootstrap_sha256": "78d107358a5ac17fec080d759b4673d59edbafd9d0ed07c2d659a1e53347949e",
+  "bootstrap_bytes": 73457152,
+  "build_evidence_sha256": "8a5c78189c646e5bbb8e0814ff0a367bb8da2d642ca48933fa3757e4bbf22d05",
+  "build_exit_sha256": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+  "bundle_index_sha256": "3f62ef8898827c27ae4bada42f5732efdf14047fb455237823573b025f98e494",
+  "child_game_expected_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+  "source_manifest_sha256": "3150a7eb0f214615e4868ac848f9d42e9d6bdc8807c94910611b1e01027ecea5",
+  "runner_sha256": "06049f9aeabbcd672813bb5aed5d702133eb8ae2f638aa248020e962255fdf8f",
+  "start_utc": "2026-12-05T06:31:42.428461+00:00",
+  "root_exe_sha256_before": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+  "dist112_sha256_before": "f9470e0983af978b4725521f8f14bb0e0b3b2668569e975ef67e48f1fd2ffd71",
+  "user_supplied_assets_or_data_dir": false,
+  "termination": "natural_exit",
+  "bootstrap_pid": 27948,
+  "bootstrap_exit_code": 0,
+  "end_utc": "2026-12-05T06:31:48.570913+00:00",
+  "child_log_lines": [
+    "[Bundled114c] bundle=9277e4890957f1b6d8c4c4cdc503814bb417d406e2643bb1a719e4e848fa7c9e cache=D:\\MDT\\mindustryrust\\target\\verification\\bundled114c-native-isolated\\local\\MindustryRust\\BundledCache extraction=installed",
+    "[Bundled114c] embedded_game_sha256=f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8 default_data=D:\\MDT\\mindustryrust\\target\\verification\\bundled114c-native-isolated\\roaming\\MindustryRust\\user-data user_arguments=[\"--hidden\", \"--frames\", \"5\", \"--locale\", \"zh_CN\", \"--capture\", \"D:\\\\MDT\\\\mindustryrust\\\\target\\\\verification\\\\bundled114c-native-menu.png\"]",
+    "[Bundled114c] game_pid=940 game=D:\\MDT\\mindustryrust\\target\\verification\\bundled114c-native-isolated\\local\\MindustryRust\\BundledCache\\runtime/Mindustry.exe",
+    "[Bundled114c] game_exit=0"
+  ],
+  "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr_sha256": "4f167335e981c6d00c35d66d12520ee2addb37db80c3ac5a4cec710dd9192b77",
+  "captures": {
+    "bundled114c-native-menu.png": "26b147ea37ff12fdcbb96193467a23dd5e6ef5f334dcd532ab677e9798f525e2"
+  },
+  "root_exe_sha256_after": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+  "dist112_sha256_after": "f9470e0983af978b4725521f8f14bb0e0b3b2668569e975ef67e48f1fd2ffd71"
+}

@@ -1,0 +1,41 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot102-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native102-save-data",
+    "--hidden",
+    "--frames",
+    "840",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native102-save-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native102-save.events",
+    "--map",
+    "D:\\MDT\\mindustryrust\\target\\assets\\maps\\default\\maze.msav"
+  ],
+  "exe_sha256": "90d86983cd6595611c4cb342c9ae5029c1c4de83684ae159c74d253a0f90393e",
+  "source_snapshot": "diagnostic102-src",
+  "source_manifest_sha256": "a202df45067efbf0cd6e833157caf83839520c66e60dc4111b31fd41729e71fc",
+  "input_sha256": "ac873f3a48fe8bb397aa3bdec98fb2f4fcd891884ab1d8d19d414a28279eb093",
+  "start_utc": "2026-12-04T11:45:20.472462+00:00",
+  "pid": 25672,
+  "exit_code": 0,
+  "end_utc": "2026-12-04T11:45:52.680613+00:00",
+  "stderr_sha256": "12d2fe776b2074bbcd6c57f22fb934d488ef571a857022fee64c903a535bffc5",
+  "captures": {
+    "native102-save-final.png": "6398b9ae03f0a9493d191673417f0e01084e338c91e9c3de21768164af832a7c",
+    "native102-save-loaded.png": "b3f579d5a058316362752504938d74be65f0373e033a5a55db616b44d48b1235",
+    "native102-save-reset.png": "0a73dd2d0d82695b815e16f0a23148dd6ff2e3270cd8e8544745275d12951e34",
+    "native102-save-saved.png": "82b3e0c3ebac6a24b33586b0452472a1a567051a6b1386495dfc97db0addc641"
+  }
+}

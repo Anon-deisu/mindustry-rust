@@ -1,23 +1,38 @@
 // Source: core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
+// Source: Arc/arc-core/src/arc/scene/ui/ProgressBar.java (setValue)
+// Source: Arc/arc-core/src/arc/scene/ui/Slider.java (touchUp)
 //! Settings categories, all built-in preferences, pointer-driven controls, and Arc persistence.
 //! The data archive methods preserve the original layout; their file chooser and campaign reset UI
-//! and full text-cursor/selection handling remain separate work.
+//! use the shared Arc TextField/TextArea and native command routing.
 
 use crate::{
-    arc::settings::{SettingValue, Settings},
+    arc::{
+        scene::ui::{
+            scroll_pane::ScrollPane,
+            text_area::TextArea,
+            text_field::{
+                TextField, TextFieldCommand, TextFieldFocusTarget, TextFieldStyle, next_focus,
+            },
+        },
+        settings::{SettingValue, Settings},
+        util::floating_decimal::float_to_java_string,
+    },
     graphics::draw::{DrawList, FontKind, align},
     ui::{
         Bundle, Styles, UiAction, UiInput,
-        element::{Bounds, WHITE, rgba},
+        element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::icon_code,
+        menu_builder::MenuAssetSource,
     },
 };
 use std::{
     cell::RefCell,
+    collections::BTreeMap,
     fs,
     io::{self, Cursor},
     path::Path,
     rc::Rc,
+    string::FromUtf16Error,
 };
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -61,13 +76,19 @@ impl ValueFormat {
             Self::Percent => format!("{value}%"),
             Self::Seconds => bundle.format("setting.seconds", &[&value.to_string()]),
             Self::Pixels => format!("{value}px"),
-            Self::QuarterMultiplier => format!("{}x", value as f32 / 4.0),
+            Self::QuarterMultiplier => format!("{}x", float_to_java_string(value as f32 / 4.0)),
             Self::BloomPercent => format!("{}%", value * 25),
             Self::Multiplier => format!("{value}x"),
             Self::Fps if value > 240 => bundle.resolve("@setting.fpscap.none").to_owned(),
             Self::Fps => bundle.format("setting.fpscap.text", &[&value.to_string()]),
         }
     }
+}
+
+fn slider_value(value: f32, min: i32, max: i32, step: i32) -> i32 {
+    let step = step as f32;
+    let rounded = ((value / step) as f64 + 0.5).floor() as i32;
+    (rounded as f32 * step).clamp(min as f32, max as f32) as i32
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +130,14 @@ impl std::fmt::Debug for Setting {
 
 impl Setting {
     pub fn title<'a>(&'a self, bundle: &'a Bundle) -> &'a str {
+        // User-requested developer feature; not part of the upstream bundle.
+        if self.name == "process-performance-stats" {
+            return if bundle.locale().starts_with("zh") {
+                "进程性能统计"
+            } else {
+                "Process performance statistics"
+            };
+        }
         let windows = format!("setting.{}.name.windows", self.name);
         if cfg!(target_os = "windows") {
             if let Some(title) = bundle.get(&windows) {
@@ -120,6 +149,13 @@ impl Setting {
             .unwrap_or(&self.name)
     }
     pub fn description<'a>(&self, bundle: &'a Bundle) -> Option<&'a str> {
+        if self.name == "process-performance-stats" {
+            return Some(if bundle.locale().starts_with("zh") {
+                "每秒独立采样当前游戏进程的 CPU、内存、线程数和进程 I/O；不依赖游戏帧率，暂停时仍可统计。同时显示实时渲染 FPS；拖动标题移动，滚轮或 − / + 调整大小。关闭后停止采样。"
+            } else {
+                "Independently samples this game process once per second: CPU, memory, threads and process I/O. Sampling continues while paused, without relying on game FPS. Also shows live render FPS; drag the title to move, and use the wheel or − / + to resize. Disabling stops sampling."
+            });
+        }
         bundle.get(&format!("setting.{}.description", self.name))
     }
 }
@@ -251,6 +287,31 @@ enum Hit {
     Reset,
 }
 
+enum SettingTextWidget {
+    Field(TextField),
+    Area(TextArea),
+}
+impl SettingTextWidget {
+    fn field(&self) -> &TextField {
+        match self {
+            Self::Field(field) => field,
+            Self::Area(area) => area,
+        }
+    }
+    fn field_mut(&mut self) -> &mut TextField {
+        match self {
+            Self::Field(field) => field,
+            Self::Area(area) => area,
+        }
+    }
+}
+
+struct SettingRow {
+    bottom: f32,
+    height: f32,
+    slider_label: Option<(String, f32)>,
+}
+
 pub struct SettingsMenuDialog {
     pub shown: bool,
     pub settings: Settings,
@@ -265,15 +326,21 @@ pub struct SettingsMenuDialog {
     width: f32,
     height: f32,
     scale: f32,
-    scroll: f32,
-    pointer: [f32; 2],
+    scroll: ScrollPane,
+    rows: Vec<SettingRow>,
+    pub(in crate::ui) pointer: [f32; 2],
     pressed: Option<Hit>,
     dragging: Option<usize>,
     focused_text: Option<usize>,
+    text_widgets: BTreeMap<usize, SettingTextWidget>,
     last_ui_scale: i32,
 }
 
 impl SettingsMenuDialog {
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        for widget in self.text_widgets.values_mut() { widget.field_mut().cancel_native_repeat(field_id); }
+    }
+
     pub fn new(_bundle: &Bundle) -> Self {
         let mut result = Self {
             shown: false,
@@ -289,11 +356,13 @@ impl SettingsMenuDialog {
             width: 0.0,
             height: 0.0,
             scale: 1.0,
-            scroll: 0.0,
+            scroll: ScrollPane::default(),
+            rows: Vec::new(),
             pointer: [0.0, 0.0],
             pressed: None,
             dragging: None,
             focused_text: None,
+            text_widgets: BTreeMap::new(),
             last_ui_scale: 100,
         };
         result.add_settings();
@@ -424,6 +493,8 @@ impl SettingsMenuDialog {
         for name in ["console", "drawhitboxes", "showperformance"] {
             self.dev.check_pref(name, false);
         }
+        // User-requested OS-level statistics, independent of game performance counters.
+        self.dev.check_pref("process-performance-stats", false);
         if !self.platform.ios {
             self.dev.check_pref("modcrashdisable", true);
         }
@@ -446,7 +517,7 @@ impl SettingsMenuDialog {
                 let SettingValue::Int(value) = value else {
                     panic!("SliderSetting requires an integer")
                 };
-                let value = ((value as f32 / step as f32).round() as i32 * step).clamp(min, max);
+                let value = slider_value(value as f32, min, max, step);
                 changes.extend(self.change(&item.name, SettingValue::Int(value)));
             } else {
                 changes.push(SettingsChange {
@@ -484,14 +555,18 @@ impl SettingsMenuDialog {
         self.width = width;
         self.height = height;
         self.scale = scale;
-        self.scroll = self.scroll.min(self.max_scroll());
+    }
+    pub(in crate::ui) fn act(&mut self, delta: f32) {
+        if self.shown {
+            self.scroll.act(delta);
+        }
     }
     fn back_to_menu(&mut self) {
         self.page = Page::Menu;
-        self.scroll = 0.0;
         self.pressed = None;
         self.dragging = None;
         self.focused_text = None;
+        self.text_widgets.clear();
     }
     fn back(&mut self) {
         if self.page == Page::Menu {
@@ -563,60 +638,76 @@ impl SettingsMenuDialog {
             64.0 * self.scale,
         )
     }
-    fn row_height(&self, setting: &Setting) -> f32 {
-        (match setting.kind {
-            SettingKind::Check => 52.0,
-            SettingKind::Slider { .. } => 54.0,
-            SettingKind::Text { multiline: false } => 76.0,
-            SettingKind::Text { multiline: true } => 160.0,
-        }) * self.scale
-    }
-    fn content_height(&self) -> f32 {
-        match self.page {
-            Page::Menu => self.menu_entries().len() as f32 * 60.0 * self.scale,
-            Page::Category(index) => {
-                self.table(index)
-                    .settings
-                    .iter()
-                    .map(|setting| self.row_height(setting))
-                    .sum::<f32>()
-                    + 70.0 * self.scale
+    // SliderSetting stacks the slider and its wrapped outline label. Both
+    // input and draw need the new cell sizes before locating any following row.
+    fn layout(
+        &mut self, bundle: &Bundle, metrics: &impl TextMetrics, assets: &impl MenuAssetSource,
+    ) {
+        let pane = self.pane();
+        let s = self.scale;
+        let height = match self.page {
+            Page::Menu => self.menu_entries().len() as f32 * 60.0 * s,
+            Page::Category(category) => {
+                let slider_height = assets.region("slider-knob").height
+                    .max(assets.region("slider-back").height) * s;
+                let mut bottom = 0.0;
+                let settings = &self.table(category).settings;
+                let mut rows = Vec::with_capacity(settings.len());
+                for setting in settings {
+                    let mut slider_label = None;
+                    let height = match setting.kind {
+                        SettingKind::Check => {
+                            bottom += 7.0 * s;
+                            45.0 * s
+                        }
+                        SettingKind::Text { multiline: false } => 76.0 * s,
+                        SettingKind::Text { multiline: true } => 160.0 * s,
+                        SettingKind::Slider { format, .. } => {
+                            bottom += 4.0 * s;
+                            let value = format.format(self.settings.get_int(&setting.name), bundle);
+                            let font = FontKind::Outline;
+                            let width = (pane.width - (33.0 * 2.0 + 10.0) * s
+                                - metrics.width(&value, font, s)).max(0.0);
+                            let title_height = metrics.wrapped_height(setting.title(bundle), font, s, width);
+                            slider_label = Some((value, width));
+                            slider_height.max(title_height + 6.0 * s)
+                        }
+                    };
+                    bottom += height;
+                    rows.push(SettingRow { bottom, height, slider_label });
+                }
+                self.rows = rows;
+                bottom + 66.0 * s
             }
-        }
+        };
+        // prefs.margin(14) surrounds both the menu and the selected table.
+        self.scroll.layout(pane.width, pane.height, [pane.width, height + 28.0 * s]);
+        self.prepare_text(metrics);
     }
-    fn max_scroll(&self) -> f32 {
-        (self.content_height() - self.pane().height).max(0.0)
+    fn content_top(&self) -> f32 {
+        self.pane().y + self.scroll.widget_position()[1] + self.scroll.widget_size[1]
+            - 14.0 * self.scale
     }
     fn row_bounds(&self, index: usize) -> Bounds {
         let pane = self.pane();
         match self.page {
             Page::Menu => Bounds::new(
                 (self.width - 300.0 * self.scale) / 2.0,
-                pane.y + pane.height + self.scroll - (index + 1) as f32 * 60.0 * self.scale,
+                self.content_top() - (index + 1) as f32 * 60.0 * self.scale,
                 300.0 * self.scale,
                 60.0 * self.scale,
             ),
-            Page::Category(category) => {
-                let table = self.table(category);
-                let offset: f32 = table.settings[..index]
-                    .iter()
-                    .map(|item| self.row_height(item))
-                    .sum();
-                let height = self.row_height(&table.settings[index]);
-                Bounds::new(
-                    pane.x,
-                    pane.y + pane.height + self.scroll - offset - height,
-                    pane.width,
-                    height,
-                )
+            Page::Category(_) => {
+                let row = &self.rows[index];
+                Bounds::new(pane.x, self.content_top() - row.bottom, pane.width, row.height)
             }
         }
     }
     fn reset_bounds(&self) -> Bounds {
-        let pane = self.pane();
+        let bottom = self.rows.last().map_or(0.0, |row| row.bottom);
         Bounds::new(
-            pane.x + 6.0 * self.scale,
-            pane.y + pane.height + self.scroll - self.content_height() + 6.0 * self.scale,
+            self.pane().x + 6.0 * self.scale,
+            self.content_top() - bottom - 60.0 * self.scale,
             240.0 * self.scale,
             54.0 * self.scale,
         )
@@ -688,7 +779,9 @@ impl SettingsMenuDialog {
     fn actions(changes: Vec<SettingsChange>) -> Vec<UiAction> {
         changes.into_iter().map(UiAction::SettingsChanged).collect()
     }
-    fn slide(&mut self, index: usize) -> Vec<UiAction> {
+    fn slide(
+        &mut self, index: usize, fire_unchanged: bool, assets: &impl MenuAssetSource,
+    ) -> Vec<UiAction> {
         let Page::Category(category) = self.page else {
             return Vec::new();
         };
@@ -697,49 +790,215 @@ impl SettingsMenuDialog {
             return Vec::new();
         };
         let bounds = self.row_bounds(index);
-        let position = ((self.pointer[0] - bounds.x - 16.0 * self.scale)
-            / (bounds.width - 32.0 * self.scale))
+        let [left, right, _, _] = assets.drawable_padding("slider-back");
+        let knob = assets.region("slider-knob").width;
+        let position = ((self.pointer[0] - bounds.x - (left + knob / 2.0) * self.scale)
+            / (bounds.width - (left + right + knob) * self.scale))
             .clamp(0.0, 1.0);
         let raw = min as f32 + position * (max - min) as f32;
-        let value = ((raw / step as f32).round() as i32 * step).clamp(min, max);
-        if value == self.settings.get_int(&setting.name) {
+        let value = slider_value(raw, min, max, step);
+        if !fire_unchanged && value == self.settings.get_int(&setting.name) {
             return Vec::new();
         }
         Self::actions(self.change(&setting.name, SettingValue::Int(value)))
     }
-    pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        if !matches!(self.page, Page::Category(_)) { return None; }
+        self.shown
+            .then_some(self.focused_text)
+            .flatten()
+            .and_then(|index| self.text_widgets.get(&index))
+            .filter(|widget| widget.field().focused())
+            .map(|widget| widget.field().instance_id())
+    }
+    fn text_bounds(&self, index: usize) -> Bounds {
+        let row = self.row_bounds(index);
+        Bounds::new(
+            row.x,
+            row.y + 5.0 * self.scale,
+            row.width,
+            row.height - 30.0 * self.scale,
+        )
+    }
+    fn prepare_text(&mut self, metrics: &impl TextMetrics) {
+        let Page::Category(category) = self.page else {
+            return;
+        };
+        let entries: Vec<_> = self
+            .table(category)
+            .settings
+            .iter()
+            .enumerate()
+            .filter_map(|(index, setting)| match setting.kind {
+                SettingKind::Text { multiline } => Some((
+                    index,
+                    multiline,
+                    self.settings.get_string(&setting.name).unwrap().to_owned(),
+                )),
+                _ => None,
+            })
+            .collect();
+        for (index, multiline, value) in entries {
+            let bounds = self.text_bounds(index);
+            let widget = self.text_widgets.entry(index).or_insert_with(|| {
+                if multiline {
+                    let mut area = TextArea::default();
+                    area.set_pref_rows(5.0);
+                    SettingTextWidget::Area(area)
+                } else {
+                    SettingTextWidget::Field(TextField::default())
+                }
+            });
+            let field = widget.field_mut();
+            field.scale = self.scale;
+            // Both original setting widgets read the preference in their update callback.
+            field.set_text(&value, metrics);
+            field.set_bounds(bounds, metrics);
+        }
+    }
+    fn input_text(
+        &mut self,
+        event: &UiInput,
+        metrics: &impl TextMetrics,
+    ) -> Result<Option<Vec<UiAction>>, FromUtf16Error> {
+        let Page::Category(category) = self.page else {
+            return Ok(None);
+        };
+        if let UiInput::PointerMoved { x, y } = event {
+            self.pointer = [*x, *y];
+        }
+        if matches!(event, UiInput::PointerDown) {
+            let target = self.text_widgets.iter().find_map(|(&index, widget)| {
+                (self.pane().contains(self.pointer[0], self.pointer[1])
+                    && widget
+                        .field()
+                        .bounds
+                        .contains(self.pointer[0], self.pointer[1]))
+                .then_some(index)
+            });
+            for (&index, widget) in &mut self.text_widgets {
+                widget.field_mut().set_focused(target == Some(index));
+            }
+            self.focused_text = target;
+            if target.is_some() {
+                self.pressed = None;
+            }
+        }
+        if matches!(event, UiInput::PointerMoved { .. }) {
+            for (&index, widget) in &mut self.text_widgets {
+                if Some(index) != self.focused_text {
+                    widget.field_mut().input(event, metrics);
+                }
+            }
+        }
+        let Some(index) = self.focused_text else {
+            return Ok(None);
+        };
+        let field = self.text_widgets.get_mut(&index).unwrap().field_mut();
+        if matches!(event, UiInput::PointerDown) {
+            field.input(
+                &UiInput::PointerMoved {
+                    x: self.pointer[0],
+                    y: self.pointer[1],
+                },
+                metrics,
+            );
+        }
+        let response = field.input(event, metrics);
+        let value = if response.changed {
+            Some(field.text()?)
+        } else {
+            None
+        };
+        let mut actions = Vec::new();
+        if let Some(value) = value {
+            let name = self.table(category).settings[index].name.clone();
+            actions.extend(Self::actions(
+                self.change(&name, SettingValue::String(value)),
+            ));
+        }
+        for command in response.commands {
+            match command {
+                TextFieldCommand::Typed(_) => {}
+                TextFieldCommand::TraverseFocus { backwards } => {
+                    let fields: Vec<_> = self
+                        .text_widgets
+                        .iter()
+                        .map(|(&id, widget)| {
+                            let field = widget.field();
+                            TextFieldFocusTarget {
+                                id,
+                                position: [field.bounds.x, field.bounds.y],
+                                visible: true,
+                                disabled: field.disabled,
+                                focus_traversal: field.focus_traversal,
+                            }
+                        })
+                        .collect();
+                    let current = self.text_widgets[&index].field().bounds;
+                    if let Some(next) =
+                        next_focus(index, [current.x, current.y], &fields, backwards)
+                    {
+                        self.text_widgets
+                            .get_mut(&index)
+                            .unwrap()
+                            .field_mut()
+                            .set_focused(false);
+                        let field = self.text_widgets.get_mut(&next).unwrap().field_mut();
+                        field.set_focused(true);
+                        self.focused_text = Some(next);
+                    } else {
+                        actions.push(UiAction::TextFieldCommand(
+                            TextFieldCommand::OnscreenKeyboard(false),
+                        ));
+                    }
+                }
+                command => actions.push(UiAction::TextFieldCommand(command)),
+            }
+        }
+        Ok(response.handled.then_some(actions))
+    }
+    pub fn input(
+        &mut self,
+        event: UiInput,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+        clicked: &mut bool,
+    ) -> Result<Vec<UiAction>, FromUtf16Error> {
+        self.layout(bundle, metrics, assets);
+        if let Some(actions) = self.input_text(&event, metrics)? {
+            return Ok(actions);
+        }
         match event {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
                 if let Some(index) = self.dragging {
-                    return self.slide(index);
+                    return Ok(self.slide(index, false, assets));
                 }
             }
             UiInput::KeyEscape => self.back(),
-            UiInput::Text(text) => {
-                if let (Page::Category(category), Some(index)) = (self.page, self.focused_text) {
-                    let setting = self.table(category).settings[index].clone();
-                    let SettingKind::Text { multiline } = setting.kind else {
-                        unreachable!()
-                    };
-                    let mut value = self.settings.get_string(&setting.name).unwrap().to_owned();
-                    value.extend(text.chars().filter(|character| {
-                        !character.is_control() || (multiline && *character == '\n')
-                    }));
-                    return Self::actions(self.change(&setting.name, SettingValue::String(value)));
-                }
-            }
-            UiInput::KeyBackspace => {
-                if let (Page::Category(category), Some(index)) = (self.page, self.focused_text) {
-                    let name = self.table(category).settings[index].name.clone();
-                    let mut value = self.settings.get_string(&name).unwrap().to_owned();
-                    value.pop();
-                    return Self::actions(self.change(&name, SettingValue::String(value)));
-                }
-            }
+            UiInput::KeyEnter
+            | UiInput::KeyShiftEnter
+            | UiInput::KeyUp
+            | UiInput::KeyDown
+            | UiInput::KeyLeft
+            | UiInput::KeyRight
+            | UiInput::KeyHome
+            | UiInput::KeyEnd
+            | UiInput::KeyDelete
+            | UiInput::SelectAll
+            | UiInput::KeyBindingEvent(_)
+            | UiInput::KeyTab
+            | UiInput::KeyF5
+            | UiInput::PointerRightDown
+            | UiInput::PointerRightUp
+            | UiInput::PointerMiddleDown
+            | UiInput::PointerMiddleUp => {}
+            // Focused text events were consumed by the shared widget above.
+            UiInput::Text(_) | UiInput::KeyBackspace | UiInput::TextField(_) => {}
             UiInput::Scroll { amount } => {
-                self.scroll =
-                    (self.scroll + amount * 40.0 * self.scale).clamp(0.0, self.max_scroll())
+                self.scroll.wheel(0.0, amount);
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit();
@@ -752,24 +1011,30 @@ impl SettingsMenuDialog {
                         SettingKind::Slider { .. }
                     ) {
                         self.dragging = Some(index);
-                        return self.slide(index);
+                        return Ok(self.slide(index, false, assets));
                     }
                 }
             }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
-                let dragged = self.dragging.take().is_some();
-                if !dragged && pressed == self.hit() {
+                if let Some(index) = self.dragging.take() {
+                    return Ok(self.slide(index, true, assets));
+                }
+                if pressed == self.hit() {
                     match pressed {
-                        Some(Hit::Back) => self.back(),
+                        Some(Hit::Back) => {
+                            *clicked = true;
+                            self.back();
+                        }
                         Some(Hit::Menu(index)) => {
+                            *clicked = true;
                             let (_, _, category, command) = self.menu_entries()[index];
                             if let Some(category) = category {
                                 self.page = Page::Category(category);
-                                self.scroll = 0.0;
+                                self.text_widgets.clear();
                             }
                             if let Some(command) = command {
-                                return vec![UiAction::SettingsCommand(command)];
+                                return Ok(vec![UiAction::SettingsCommand(command)]);
                             }
                         }
                         Some(Hit::Setting(index)) => {
@@ -778,41 +1043,57 @@ impl SettingsMenuDialog {
                             };
                             let setting = self.table(category).settings[index].clone();
                             if matches!(setting.kind, SettingKind::Check) {
-                                return Self::actions(self.change(
+                                *clicked = true;
+                                return Ok(Self::actions(self.change(
                                     &setting.name,
                                     SettingValue::Bool(!self.settings.get_bool(&setting.name)),
-                                ));
-                            }
-                            if matches!(setting.kind, SettingKind::Text { .. }) {
-                                self.focused_text = Some(index);
+                                )));
                             }
                         }
                         Some(Hit::Reset) => {
+                            *clicked = true;
                             let Page::Category(category) = self.page else {
                                 unreachable!()
                             };
                             let items = self.table(category).settings.clone();
                             let mut changes = Vec::new();
-                            for item in items {
+                            for item in &items {
                                 self.settings.remove(&item.name);
                                 changes.push(SettingsChange {
                                     name: item.name.clone(),
                                     value: None,
                                 });
-                                if matches!(item.kind, SettingKind::Slider { .. }) {
-                                    changes.extend(self.change(&item.name, item.default));
+                            }
+                            for item in items {
+                                if let SettingKind::Slider { min, max, step, .. } = item.kind {
+                                    let value = slider_value(
+                                        self.settings.get_int(&item.name) as f32,
+                                        min,
+                                        max,
+                                        step,
+                                    );
+                                    changes
+                                        .extend(self.change(&item.name, SettingValue::Int(value)));
                                 }
                             }
-                            return Self::actions(changes);
+                            return Ok(Self::actions(changes));
                         }
                         None => {}
                     }
                 }
             }
         }
-        Vec::new()
+        Ok(Vec::new())
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+    ) {
+        self.layout(bundle, metrics, assets);
         styles
             .get("defaultDialog")
             .drawable("stageBackground")
@@ -856,11 +1137,24 @@ impl SettingsMenuDialog {
                 }
             }
             Page::Category(category) => {
-                for (index, setting) in self.table(category).settings.iter().enumerate() {
+                let settings = self.table(category).settings.clone();
+                for (index, setting) in settings.iter().enumerate() {
                     let bounds = self.row_bounds(index);
-                    let hover = bounds.contains(self.pointer[0], self.pointer[1]);
+                    let hover = pane.contains(self.pointer[0], self.pointer[1])
+                        && bounds.contains(self.pointer[0], self.pointer[1]);
                     match setting.kind {
+                        // Source: core/src/mindustry/ui/Elems.java
                         SettingKind::Check => {
+                            let background = if self.pressed == Some(Hit::Setting(index)) {
+                                "down"
+                            } else if hover {
+                                "over"
+                            } else {
+                                "up"
+                            };
+                            styles.get("grayt").drawable(background).unwrap().draw(
+                                list, bounds, self.scale, 1.0,
+                            );
                             let checked = self.settings.get_bool(&setting.name);
                             let state = match (checked, hover) {
                                 (true, true) => "checkboxOnOver",
@@ -868,11 +1162,13 @@ impl SettingsMenuDialog {
                                 (false, true) => "checkboxOver",
                                 (false, false) => "checkboxOff",
                             };
+                            // Elems.check uses margin(10), padLeft(-4) and padRight(8).
+                            let icon_x = bounds.x + (10.0 - 4.0) * self.scale;
                             styles.get("defaultCheck").drawable(state).unwrap().draw(
                                 list,
                                 Bounds::new(
-                                    bounds.x + 2.0 * self.scale,
-                                    bounds.y + 10.0 * self.scale,
+                                    icon_x,
+                                    bounds.y + (bounds.height - 32.0 * self.scale) / 2.0,
                                     32.0 * self.scale,
                                     32.0 * self.scale,
                                 ),
@@ -882,33 +1178,19 @@ impl SettingsMenuDialog {
                             list.color = WHITE;
                             list.text(
                                 setting.title(bundle),
-                                [bounds.x + 44.0 * self.scale, bounds.y + bounds.height / 2.0],
+                                [icon_x + (32.0 + 8.0) * self.scale, bounds.y + bounds.height / 2.0],
                                 self.scale,
                                 0.0,
                                 align::LEFT,
                                 FontKind::Default,
                             );
                         }
-                        SettingKind::Slider {
-                            min, max, format, ..
-                        } => {
+                        SettingKind::Slider { min, max, .. } => {
                             let style = styles.get("defaultSlider");
-                            style.drawable("background").unwrap().draw(
-                                list,
-                                Bounds::new(
-                                    bounds.x,
-                                    bounds.y + 5.0 * self.scale,
-                                    bounds.width,
-                                    bounds.height - 10.0 * self.scale,
-                                ),
-                                self.scale,
-                                1.0,
-                            );
+                            style.drawable("background").unwrap().draw(list, bounds, self.scale, 1.0);
                             let value = self.settings.get_int(&setting.name);
                             let progress = (value - min) as f32 / (max - min) as f32;
-                            let knob_x = bounds.x
-                                + 16.0 * self.scale
-                                + progress * (bounds.width - 32.0 * self.scale);
+                            let center_y = bounds.y + bounds.height / 2.0;
                             let state = if self.dragging == Some(index) {
                                 "knobDown"
                             } else if hover {
@@ -916,32 +1198,33 @@ impl SettingsMenuDialog {
                             } else {
                                 "knob"
                             };
+                            let knob = assets.region("slider-knob");
+                            let width = knob.width * self.scale;
+                            let height = knob.height * self.scale;
                             style.drawable(state).unwrap().draw(
                                 list,
                                 Bounds::new(
-                                    knob_x - 12.0 * self.scale,
-                                    bounds.y + 6.0 * self.scale,
-                                    24.0 * self.scale,
-                                    bounds.height - 12.0 * self.scale,
+                                    bounds.x + progress * (bounds.width - width),
+                                    center_y - height / 2.0,
+                                    width,
+                                    height,
                                 ),
                                 self.scale,
                                 1.0,
                             );
+                            let (value, title_width) = self.rows[index].slider_label.as_ref().unwrap();
                             list.color = WHITE;
-                            list.text(
+                            list.text_wrapped(
                                 setting.title(bundle),
-                                [bounds.x + 33.0 * self.scale, bounds.y + bounds.height / 2.0],
+                                [bounds.x + 33.0 * self.scale, center_y],
+                                *title_width,
                                 self.scale,
-                                0.0,
                                 align::LEFT,
                                 FontKind::Outline,
                             );
                             list.text(
-                                format.format(value, bundle),
-                                [
-                                    bounds.x + bounds.width - 33.0 * self.scale,
-                                    bounds.y + bounds.height / 2.0,
-                                ],
+                                value.as_str(),
+                                [bounds.x + bounds.width - 33.0 * self.scale, center_y],
                                 self.scale,
                                 0.0,
                                 align::RIGHT,
@@ -958,14 +1241,17 @@ impl SettingsMenuDialog {
                                 align::LEFT,
                                 FontKind::Default,
                             );
-                            list.text(
-                                self.settings.get_string(&setting.name).unwrap(),
-                                [bounds.x, bounds.y + 20.0 * self.scale],
-                                self.scale,
-                                0.0,
-                                align::LEFT,
-                                FontKind::Default,
-                            );
+                            let field = self.text_widgets.get_mut(&index).unwrap().field_mut();
+                            let style =
+                                if matches!(setting.kind, SettingKind::Text { multiline: true }) {
+                                    "areaField"
+                                } else {
+                                    "defaultField"
+                                };
+                            field.style =
+                                TextFieldStyle::from_style(styles.get(style), assets, self.scale);
+                            field.prepare(metrics);
+                            field.draw(list, metrics, 1.0);
                         }
                     }
                 }
@@ -1042,13 +1328,10 @@ impl SettingsMenuDialog {
             .draw(list, bounds, self.scale, 1.0);
         list.color = WHITE;
         if let Some(icon) = icon {
-            list.text(
-                icon_code(icon).unwrap().to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(icon).unwrap(),
                 [bounds.x + 32.0 * self.scale, bounds.y + bounds.height / 2.0],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
         }
         list.text(

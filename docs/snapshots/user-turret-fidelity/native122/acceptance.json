@@ -1,0 +1,118 @@
+{
+  "status": "TWO_STOCK_IDLE_TURRETS_CONFIRMED_GENERAL_FIDELITY_REPORT_UNRESOLVED",
+  "created_utc": "2026-12-06T05:21:01.550832+00:00",
+  "source_snapshot": "target/verification/diagnostic117e-src",
+  "source_manifest_sha256": "3b0471bac877fa490286a75aea76a39d0efba1ec64eca60170e2c3e88e6251d2",
+  "executable_sha256": "bcccec9ffa7df5751bc7d962f600cd5832dc8e147e2f5e424ee6964865ed0bcb",
+  "scope": "Real menu -> official Maze -> Sandbox -> keyboard category selection -> mouse placement. No map injection, inventory injection or world mutation by verification tools.",
+  "visible_run": {
+    "pid": 51084,
+    "exit_code": 0,
+    "frames": 480,
+    "actual_result": "Salvo at (114,88) built; Duo selected at frame247 but selected Scorch at315 and no first turret built. Filenames duo-idle and duo-salvo-idle are not Duo acceptance in this run.",
+    "user_settings_before": "4453806110850486eb081340ca01bdc48440b4881b338daf457e278c1fd36cf9",
+    "user_settings_after": "4453806110850486eb081340ca01bdc48440b4881b338daf457e278c1fd36cf9"
+  },
+  "hidden_confirmation": {
+    "pid": 49220,
+    "exit_code": 0,
+    "frames": 480,
+    "reason": "Retain identical native UI input path while excluding unrelated physical mouse/key input.",
+    "actual_result": "Duo at(115,84),building406 and Salvo at(115,88),building410 exist in frame460 actual building/turret trace; framebuffer shows both.",
+    "user_settings_before": "586b871f37fa1d1d2b996c6588764c0d4b2530aba5225e264d3f0e1c60613851",
+    "user_settings_after": "586b871f37fa1d1d2b996c6588764c0d4b2530aba5225e264d3f0e1c60613851"
+  },
+  "verified_observations": [
+    "Duo framebuffer shows base, separate upper barrel shapes and central body. Its raw duo.png contains only the lower central body; the upper shapes require the configured barrel parts.",
+    "Salvo framebuffer shows base, both shaded side parts and center barrel. Its three source parts and stock preview were viewed alongside the expanded actual framebuffer crop.",
+    "Five published native atlas regions (duo-barrel-l/r,salvo-side-l/r,salvo-barrel) are pixel-identical after PNG decoding to their official raw sprite files. Atlas inspection is published CPU crop, not GPU readback; the separate actual framebuffer provides rendered evidence.",
+    "Normal automatic frame-limit exits and isolated profiles left each run's observed user settings hash unchanged."
+  ],
+  "limitations": [
+    "Idle, empty-ammo only. No shooting, recoil, heat, warmup or ammunition-specific animated part acceptance in these runs.",
+    "Two representative stock turrets do not resolve the user report about most turrets.",
+    "No mod-atlas fix acceptance; the separate load-order patch belongs to the next integration candidate.",
+    "Direct exact-RGB preview-to-framebuffer matching finds174/470 Duo and749/1808 Salvo opaque pixels. Different filtering/outline/compositing means these raw counts are not an all-pixel equivalence pass; visual part-presence acceptance is stated separately."
+  ],
+  "production_changes": [],
+  "game_runs_complete": true,
+  "native_window_owner_transferred_to": "/root/ability_native122",
+  "evidence": {
+    "target\\verification\\user-turret-fidelity\\native122\\run.json": "adab9672a1f63f7245cb4ad74e03d6f7f5fd2243a1310dc1b6ae1c9bb1c7300b",
+    "target\\verification\\user-turret-fidelity\\native122\\stderr.log": "dc62586922ac90cc4c4cb83c4fa549a3dff39553679899e2fc13b0d60a90f7ca",
+    "target\\verification\\user-turret-fidelity\\native122\\hidden-confirmation\\run.json": "b2e5ac2523e188b56f2242cfc2ed4cf284bde248cf5a41507d3e708a2c9c8d2d",
+    "target\\verification\\user-turret-fidelity\\native122\\hidden-confirmation\\stderr.log": "b0d1bd5fad7c8a7f02c3f09e1a4b86047a1b0d9af9765460b24d22e0e802cb72",
+    "target\\verification\\user-turret-fidelity\\native122\\hidden-confirmation\\input.events": "133ac3f1d0b6fee46bc86995ed767079a0857a13a842f18a361d6292062cd633",
+    "target\\verification\\user-turret-fidelity\\native122\\hidden-confirmation\\duo-salvo-idle.png": "764fe97004a39d0bccc64d677efd1bcac2774b0e7b5d3fe981d19ae1bd67840e",
+    "target\\verification\\user-turret-fidelity\\native122\\pixel-measurement.json": "09428c5fe0b4a7f264002970cedcb024e354c5334a839e9002c3e5d13171e78e",
+    "target\\verification\\user-turret-fidelity\\native122\\duo-actual-6x.png": "3476a5e0673a4c5443c3f192bb8ae3da5538552da59815ad43b8d3502df8dd62",
+    "target\\verification\\user-turret-fidelity\\native122\\salvo-actual-6x.png": "019c64741fa7de0fb1d65439b51e9ccc1fa602480f0fb7819a07c3f258b740ef"
+  },
+  "published_atlas_checks": [
+    {
+      "region": "duo-barrel-l",
+      "raw_dimensions": [
+        32,
+        32
+      ],
+      "published_dimensions": [
+        32,
+        32
+      ],
+      "decoded_pixels_identical": true,
+      "published_rgba_sha256": "cb2d2854aeef197502386c1fad0b8c9f952e49927000ac2d24014d911acfb881"
+    },
+    {
+      "region": "duo-barrel-r",
+      "raw_dimensions": [
+        32,
+        32
+      ],
+      "published_dimensions": [
+        32,
+        32
+      ],
+      "decoded_pixels_identical": true,
+      "published_rgba_sha256": "4484b224ed32c1355eb3091c142c564cfe94bf31b2f65d67b69cf4ad2d241f20"
+    },
+    {
+      "region": "salvo-side-l",
+      "raw_dimensions": [
+        64,
+        64
+      ],
+      "published_dimensions": [
+        64,
+        64
+      ],
+      "decoded_pixels_identical": true,
+      "published_rgba_sha256": "17940d9f57256f4f9123e7c733b41d5190b90f5e762059136eda5f37dd1dfe86"
+    },
+    {
+      "region": "salvo-side-r",
+      "raw_dimensions": [
+        64,
+        64
+      ],
+      "published_dimensions": [
+        64,
+        64
+      ],
+      "decoded_pixels_identical": true,
+      "published_rgba_sha256": "edf6c4b6040ba23bd9bf3b7cce9c7e3fcf985d3f7f9edbcf8562ed2ebddbaf24"
+    },
+    {
+      "region": "salvo-barrel",
+      "raw_dimensions": [
+        64,
+        64
+      ],
+      "published_dimensions": [
+        64,
+        64
+      ],
+      "decoded_pixels_identical": true,
+      "published_rgba_sha256": "573c3bd8746636de84197d85dc678e817293da6ee58537377a38912950a59328"
+    }
+  ]
+}

@@ -1,0 +1,1082 @@
+﻿[
+    {
+        "text":  "Obtain: ens",
+        "words":  [
+                      {
+                          "text":  "Obtain:",
+                          "x":  198,
+                          "y":  13,
+                          "w":  107,
+                          "h":  20
+                      },
+                      {
+                          "text":  "ens",
+                          "x":  317,
+                          "y":  14,
+                          "w":  71,
+                          "h":  19
+                      }
+                  ]
+    },
+    {
+        "text":  "Copper",
+        "words":  [
+                      {
+                          "text":  "Copper",
+                          "x":  238,
+                          "y":  43,
+                          "w":  106,
+                          "h":  24
+                      }
+                  ]
+    },
+    {
+        "text":  "\u003e (function () { const blocl\u003c = Blocl\u003cs.message; const original =",
+        "words":  [
+                      {
+                          "text":  "\u003e",
+                          "x":  10,
+                          "y":  450,
+                          "w":  11,
+                          "h":  14
+                      },
+                      {
+                          "text":  "(function",
+                          "x":  32,
+                          "y":  446,
+                          "w":  140,
+                          "h":  24
+                      },
+                      {
+                          "text":  "()",
+                          "x":  183,
+                          "y":  446,
+                          "w":  22,
+                          "h":  24
+                      },
+                      {
+                          "text":  "{",
+                          "x":  215,
+                          "y":  446,
+                          "w":  10,
+                          "h":  24
+                      },
+                      {
+                          "text":  "const",
+                          "x":  236,
+                          "y":  448,
+                          "w":  83,
+                          "h":  19
+                      },
+                      {
+                          "text":  "blocl\u003c",
+                          "x":  331,
+                          "y":  447,
+                          "w":  78,
+                          "h":  20
+                      },
+                      {
+                          "text":  "=",
+                          "x":  421,
+                          "y":  453,
+                          "w":  12,
+                          "h":  10
+                      },
+                      {
+                          "text":  "Blocl\u003cs.message;",
+                          "x":  446,
+                          "y":  447,
+                          "w":  237,
+                          "h":  26
+                      },
+                      {
+                          "text":  "const",
+                          "x":  694,
+                          "y":  448,
+                          "w":  83,
+                          "h":  19
+                      },
+                      {
+                          "text":  "original",
+                          "x":  788,
+                          "y":  447,
+                          "w":  111,
+                          "h":  26
+                      },
+                      {
+                          "text":  "=",
+                          "x":  910,
+                          "y":  453,
+                          "w":  12,
+                          "h":  9
+                      }
+                  ]
+    },
+    {
+        "text":  "blocl\u003c.configureSound;",
+        "words":  [
+                      {
+                          "text":  "blocl\u003c.configureSound;",
+                          "x":  935,
+                          "y":  447,
+                          "w":  333,
+                          "h":  26
+                      }
+                  ]
+    },
+    {
+        "text":  "const clicl\u003c = Sounds.clicl\u003c,• if (tupeof clicl\u003c \"object\" II clicl\u003c null) throw new",
+        "words":  [
+                      {
+                          "text":  "const",
+                          "x":  9,
+                          "y":  477,
+                          "w":  83,
+                          "h":  19
+                      },
+                      {
+                          "text":  "clicl\u003c",
+                          "x":  103,
+                          "y":  476,
+                          "w":  66,
+                          "h":  20
+                      },
+                      {
+                          "text":  "=",
+                          "x":  180,
+                          "y":  482,
+                          "w":  12,
+                          "h":  10
+                      },
+                      {
+                          "text":  "Sounds.clicl\u003c,•",
+                          "x":  204,
+                          "y":  476,
+                          "w":  190,
+                          "h":  23
+                      },
+                      {
+                          "text":  "if",
+                          "x":  406,
+                          "y":  476,
+                          "w":  20,
+                          "h":  20
+                      },
+                      {
+                          "text":  "(tupeof",
+                          "x":  437,
+                          "y":  475,
+                          "w":  116,
+                          "h":  27
+                      },
+                      {
+                          "text":  "clicl\u003c",
+                          "x":  564,
+                          "y":  476,
+                          "w":  65,
+                          "h":  20
+                      },
+                      {
+                          "text":  "\"object\"",
+                          "x":  688,
+                          "y":  476,
+                          "w":  111,
+                          "h":  26
+                      },
+                      {
+                          "text":  "II",
+                          "x":  811,
+                          "y":  474,
+                          "w":  11,
+                          "h":  25
+                      },
+                      {
+                          "text":  "clicl\u003c",
+                          "x":  833,
+                          "y":  476,
+                          "w":  65,
+                          "h":  20
+                      },
+                      {
+                          "text":  "null)",
+                          "x":  967,
+                          "y":  475,
+                          "w":  65,
+                          "h":  24
+                      },
+                      {
+                          "text":  "throw",
+                          "x":  1042,
+                          "y":  476,
+                          "w":  91,
+                          "h":  20
+                      },
+                      {
+                          "text":  "new",
+                          "x":  1146,
+                          "y":  482,
+                          "w":  57,
+                          "h":  14
+                      }
+                  ]
+    },
+    {
+        "text":  "must be a native Sound object\"); if (blocl\u003c.configureSound clicl\u003c)",
+        "words":  [
+                      {
+                          "text":  "must",
+                          "x":  308,
+                          "y":  506,
+                          "w":  72,
+                          "h":  19
+                      },
+                      {
+                          "text":  "be",
+                          "x":  392,
+                          "y":  505,
+                          "w":  34,
+                          "h":  20
+                      },
+                      {
+                          "text":  "a",
+                          "x":  436,
+                          "y":  511,
+                          "w":  16,
+                          "h":  14
+                      },
+                      {
+                          "text":  "native",
+                          "x":  464,
+                          "y":  505,
+                          "w":  93,
+                          "h":  20
+                      },
+                      {
+                          "text":  "Sound",
+                          "x":  567,
+                          "y":  505,
+                          "w":  93,
+                          "h":  20
+                      },
+                      {
+                          "text":  "object\");",
+                          "x":  672,
+                          "y":  504,
+                          "w":  119,
+                          "h":  27
+                      },
+                      {
+                          "text":  "if",
+                          "x":  803,
+                          "y":  505,
+                          "w":  20,
+                          "h":  20
+                      },
+                      {
+                          "text":  "(blocl\u003c.configureSound",
+                          "x":  834,
+                          "y":  504,
+                          "w":  338,
+                          "h":  27
+                      },
+                      {
+                          "text":  "clicl\u003c)",
+                          "x":  1232,
+                          "y":  504,
+                          "w":  77,
+                          "h":  24
+                      }
+                  ]
+    },
+    {
+        "text":  "throw new default configureSound must retain Sounds.clicl\u003c identity\");",
+        "words":  [
+                      {
+                          "text":  "throw",
+                          "x":  9,
+                          "y":  534,
+                          "w":  91,
+                          "h":  20
+                      },
+                      {
+                          "text":  "new",
+                          "x":  113,
+                          "y":  540,
+                          "w":  57,
+                          "h":  14
+                      },
+                      {
+                          "text":  "default",
+                          "x":  425,
+                          "y":  534,
+                          "w":  112,
+                          "h":  20
+                      },
+                      {
+                          "text":  "configureSound",
+                          "x":  548,
+                          "y":  534,
+                          "w":  239,
+                          "h":  26
+                      },
+                      {
+                          "text":  "must",
+                          "x":  800,
+                          "y":  535,
+                          "w":  72,
+                          "h":  19
+                      },
+                      {
+                          "text":  "retain",
+                          "x":  884,
+                          "y":  534,
+                          "w":  89,
+                          "h":  20
+                      },
+                      {
+                          "text":  "Sounds.clicl\u003c",
+                          "x":  984,
+                          "y":  534,
+                          "w":  184,
+                          "h":  20
+                      },
+                      {
+                          "text":  "identity\");",
+                          "x":  1179,
+                          "y":  533,
+                          "w":  146,
+                          "h":  27
+                      }
+                  ]
+    },
+    {
+        "text":  "if Sounds.none) throw new Error(\"Switch",
+        "words":  [
+                      {
+                          "text":  "if",
+                          "x":  9,
+                          "y":  563,
+                          "w":  20,
+                          "h":  20
+                      },
+                      {
+                          "text":  "Sounds.none)",
+                          "x":  647,
+                          "y":  562,
+                          "w":  201,
+                          "h":  24
+                      },
+                      {
+                          "text":  "throw",
+                          "x":  858,
+                          "y":  563,
+                          "w":  91,
+                          "h":  20
+                      },
+                      {
+                          "text":  "new",
+                          "x":  962,
+                          "y":  569,
+                          "w":  57,
+                          "h":  14
+                      },
+                      {
+                          "text":  "Error(\"Switch",
+                          "x":  1032,
+                          "y":  562,
+                          "w":  206,
+                          "h":  24
+                      }
+                  ]
+    },
+    {
+        "text":  "configureSound must retain Sounds.none identity\"); const registered =",
+        "words":  [
+                      {
+                          "text":  "configureSound",
+                          "x":  9,
+                          "y":  592,
+                          "w":  239,
+                          "h":  26
+                      },
+                      {
+                          "text":  "must",
+                          "x":  261,
+                          "y":  593,
+                          "w":  72,
+                          "h":  19
+                      },
+                      {
+                          "text":  "retain",
+                          "x":  345,
+                          "y":  592,
+                          "w":  89,
+                          "h":  20
+                      },
+                      {
+                          "text":  "Sounds.none",
+                          "x":  445,
+                          "y":  592,
+                          "w":  190,
+                          "h":  20
+                      },
+                      {
+                          "text":  "identity\");",
+                          "x":  646,
+                          "y":  591,
+                          "w":  146,
+                          "h":  27
+                      },
+                      {
+                          "text":  "const",
+                          "x":  803,
+                          "y":  593,
+                          "w":  83,
+                          "h":  19
+                      },
+                      {
+                          "text":  "registered",
+                          "x":  898,
+                          "y":  592,
+                          "w":  154,
+                          "h":  26
+                      },
+                      {
+                          "text":  "=",
+                          "x":  1065,
+                          "y":  598,
+                          "w":  12,
+                          "h":  9
+                      }
+                  ]
+    },
+    {
+        "text":  "Sounds.getSoundld(clicl\u003c); if (registered \u003c @ II Sounds.getSound(registered) clicl\u003c)",
+        "words":  [
+                      {
+                          "text":  "Sounds.getSoundld(clicl\u003c);",
+                          "x":  9,
+                          "y":  620,
+                          "w":  387,
+                          "h":  27
+                      },
+                      {
+                          "text":  "if",
+                          "x":  408,
+                          "y":  621,
+                          "w":  20,
+                          "h":  20
+                      },
+                      {
+                          "text":  "(registered",
+                          "x":  439,
+                          "y":  620,
+                          "w":  167,
+                          "h":  27
+                      },
+                      {
+                          "text":  "\u003c",
+                          "x":  618,
+                          "y":  624,
+                          "w":  12,
+                          "h":  14
+                      },
+                      {
+                          "text":  "@",
+                          "x":  642,
+                          "y":  622,
+                          "w":  22,
+                          "h":  19
+                      },
+                      {
+                          "text":  "II",
+                          "x":  676,
+                          "y":  619,
+                          "w":  11,
+                          "h":  25
+                      },
+                      {
+                          "text":  "Sounds.getSound(registered)",
+                          "x":  698,
+                          "y":  620,
+                          "w":  446,
+                          "h":  27
+                      },
+                      {
+                          "text":  "clicl\u003c)",
+                          "x":  1202,
+                          "y":  620,
+                          "w":  77,
+                          "h":  24
+                      }
+                  ]
+    },
+    {
+        "text":  "throw new registry must preserve Sound identity\"); if",
+        "words":  [
+                      {
+                          "text":  "throw",
+                          "x":  9,
+                          "y":  650,
+                          "w":  91,
+                          "h":  20
+                      },
+                      {
+                          "text":  "new",
+                          "x":  113,
+                          "y":  656,
+                          "w":  57,
+                          "h":  14
+                      },
+                      {
+                          "text":  "registry",
+                          "x":  458,
+                          "y":  650,
+                          "w":  121,
+                          "h":  26
+                      },
+                      {
+                          "text":  "must",
+                          "x":  592,
+                          "y":  651,
+                          "w":  72,
+                          "h":  19
+                      },
+                      {
+                          "text":  "preserve",
+                          "x":  676,
+                          "y":  656,
+                          "w":  132,
+                          "h":  19
+                      },
+                      {
+                          "text":  "Sound",
+                          "x":  818,
+                          "y":  650,
+                          "w":  93,
+                          "h":  20
+                      },
+                      {
+                          "text":  "identity\");",
+                          "x":  924,
+                          "y":  649,
+                          "w":  146,
+                          "h":  27
+                      },
+                      {
+                          "text":  "if",
+                          "x":  1082,
+                          "y":  650,
+                          "w":  20,
+                          "h":  20
+                      }
+                  ]
+    },
+    {
+        "text":  "(Sounds.getSound(-21H7HB3SHB) Sounds.none) throw new egistru",
+        "words":  [
+                      {
+                          "text":  "(Sounds.getSound(-21H7HB3SHB)",
+                          "x":  9,
+                          "y":  678,
+                          "w":  507,
+                          "h":  27
+                      },
+                      {
+                          "text":  "Sounds.none)",
+                          "x":  574,
+                          "y":  678,
+                          "w":  201,
+                          "h":  24
+                      },
+                      {
+                          "text":  "throw",
+                          "x":  785,
+                          "y":  679,
+                          "w":  91,
+                          "h":  20
+                      },
+                      {
+                          "text":  "new",
+                          "x":  889,
+                          "y":  685,
+                          "w":  57,
+                          "h":  14
+                      },
+                      {
+                          "text":  "egistru",
+                          "x":  1229,
+                          "y":  679,
+                          "w":  107,
+                          "h":  27
+                      }
+                  ]
+    },
+    {
+        "text":  "ID must return Sounds.none\"); tru { blocl\u003c.configureSound Sounds.explosion; i",
+        "words":  [
+                      {
+                          "text":  "ID",
+                          "x":  9,
+                          "y":  709,
+                          "w":  26,
+                          "h":  19
+                      },
+                      {
+                          "text":  "must",
+                          "x":  47,
+                          "y":  709,
+                          "w":  72,
+                          "h":  19
+                      },
+                      {
+                          "text":  "return",
+                          "x":  131,
+                          "y":  709,
+                          "w":  98,
+                          "h":  19
+                      },
+                      {
+                          "text":  "Sounds.none\");",
+                          "x":  240,
+                          "y":  707,
+                          "w":  217,
+                          "h":  24
+                      },
+                      {
+                          "text":  "tru",
+                          "x":  468,
+                          "y":  709,
+                          "w":  48,
+                          "h":  25
+                      },
+                      {
+                          "text":  "{",
+                          "x":  528,
+                          "y":  706,
+                          "w":  10,
+                          "h":  25
+                      },
+                      {
+                          "text":  "blocl\u003c.configureSound",
+                          "x":  550,
+                          "y":  708,
+                          "w":  325,
+                          "h":  26
+                      },
+                      {
+                          "text":  "Sounds.explosion;",
+                          "x":  912,
+                          "y":  708,
+                          "w":  265,
+                          "h":  25
+                      },
+                      {
+                          "text":  "i",
+                          "x":  1189,
+                          "y":  708,
+                          "w":  4,
+                          "h":  20
+                      }
+                  ]
+    },
+    {
+        "text":  "(blocl\u003c.configureSound Sounds.explosion) throw new assignmenfi•nust",
+        "words":  [
+                      {
+                          "text":  "(blocl\u003c.configureSound",
+                          "x":  9,
+                          "y":  736,
+                          "w":  338,
+                          "h":  27
+                      },
+                      {
+                          "text":  "Sounds.explosion)",
+                          "x":  407,
+                          "y":  736,
+                          "w":  270,
+                          "h":  26
+                      },
+                      {
+                          "text":  "throw",
+                          "x":  687,
+                          "y":  737,
+                          "w":  91,
+                          "h":  20
+                      },
+                      {
+                          "text":  "new",
+                          "x":  791,
+                          "y":  743,
+                          "w":  57,
+                          "h":  14
+                      },
+                      {
+                          "text":  "assignmenfi•nust",
+                          "x":  1070,
+                          "y":  737,
+                          "w":  253,
+                          "h":  26
+                      }
+                  ]
+    },
+    {
+        "text":  "retain the original object\"); blocl\u003c.configureSound = Sounds.none; if",
+        "words":  [
+                      {
+                          "text":  "retain",
+                          "x":  9,
+                          "y":  766,
+                          "w":  89,
+                          "h":  20
+                      },
+                      {
+                          "text":  "the",
+                          "x":  109,
+                          "y":  766,
+                          "w":  52,
+                          "h":  20
+                      },
+                      {
+                          "text":  "original",
+                          "x":  171,
+                          "y":  766,
+                          "w":  111,
+                          "h":  26
+                      },
+                      {
+                          "text":  "object\");",
+                          "x":  292,
+                          "y":  765,
+                          "w":  119,
+                          "h":  27
+                      },
+                      {
+                          "text":  "blocl\u003c.configureSound",
+                          "x":  423,
+                          "y":  766,
+                          "w":  325,
+                          "h":  26
+                      },
+                      {
+                          "text":  "=",
+                          "x":  761,
+                          "y":  772,
+                          "w":  12,
+                          "h":  10
+                      },
+                      {
+                          "text":  "Sounds.none;",
+                          "x":  785,
+                          "y":  766,
+                          "w":  196,
+                          "h":  23
+                      },
+                      {
+                          "text":  "if",
+                          "x":  993,
+                          "y":  766,
+                          "w":  20,
+                          "h":  20
+                      }
+                  ]
+    },
+    {
+        "text":  "(blocl\u003c.configureSound Sounds.none) throw new is a real Sound object,",
+        "words":  [
+                      {
+                          "text":  "(blocl\u003c.configureSound",
+                          "x":  9,
+                          "y":  794,
+                          "w":  338,
+                          "h":  27
+                      },
+                      {
+                          "text":  "Sounds.none)",
+                          "x":  407,
+                          "y":  794,
+                          "w":  201,
+                          "h":  24
+                      },
+                      {
+                          "text":  "throw",
+                          "x":  618,
+                          "y":  795,
+                          "w":  91,
+                          "h":  20
+                      },
+                      {
+                          "text":  "new",
+                          "x":  722,
+                          "y":  801,
+                          "w":  57,
+                          "h":  14
+                      },
+                      {
+                          "text":  "is",
+                          "x":  983,
+                          "y":  795,
+                          "w":  20,
+                          "h":  20
+                      },
+                      {
+                          "text":  "a",
+                          "x":  1014,
+                          "y":  801,
+                          "w":  16,
+                          "h":  14
+                      },
+                      {
+                          "text":  "real",
+                          "x":  1042,
+                          "y":  795,
+                          "w":  57,
+                          "h":  20
+                      },
+                      {
+                          "text":  "Sound",
+                          "x":  1109,
+                          "y":  795,
+                          "w":  93,
+                          "h":  20
+                      },
+                      {
+                          "text":  "object,",
+                          "x":  1214,
+                          "y":  795,
+                          "w":  97,
+                          "h":  26
+                      }
+                  ]
+    },
+    {
+        "text":  "not null\"); } finally { blocl\u003c.configureSound = original; } if (blocl\u003c.configureSound !==",
+        "words":  [
+                      {
+                          "text":  "not",
+                          "x":  9,
+                          "y":  825,
+                          "w":  50,
+                          "h":  19
+                      },
+                      {
+                          "text":  "null\");",
+                          "x":  71,
+                          "y":  823,
+                          "w":  81,
+                          "h":  24
+                      },
+                      {
+                          "text":  "}",
+                          "x":  162,
+                          "y":  822,
+                          "w":  11,
+                          "h":  25
+                      },
+                      {
+                          "text":  "finally",
+                          "x":  184,
+                          "y":  824,
+                          "w":  94,
+                          "h":  26
+                      },
+                      {
+                          "text":  "{",
+                          "x":  290,
+                          "y":  822,
+                          "w":  10,
+                          "h":  25
+                      },
+                      {
+                          "text":  "blocl\u003c.configureSound",
+                          "x":  312,
+                          "y":  824,
+                          "w":  325,
+                          "h":  26
+                      },
+                      {
+                          "text":  "=",
+                          "x":  650,
+                          "y":  830,
+                          "w":  12,
+                          "h":  10
+                      },
+                      {
+                          "text":  "original;",
+                          "x":  674,
+                          "y":  824,
+                          "w":  117,
+                          "h":  26
+                      },
+                      {
+                          "text":  "}",
+                          "x":  801,
+                          "y":  822,
+                          "w":  11,
+                          "h":  25
+                      },
+                      {
+                          "text":  "if",
+                          "x":  823,
+                          "y":  824,
+                          "w":  20,
+                          "h":  20
+                      },
+                      {
+                          "text":  "(blocl\u003c.configureSound",
+                          "x":  854,
+                          "y":  823,
+                          "w":  338,
+                          "h":  27
+                      },
+                      {
+                          "text":  "!==",
+                          "x":  1205,
+                          "y":  825,
+                          "w":  35,
+                          "h":  19
+                      }
+                  ]
+    },
+    {
+        "text":  "original) throw new configureSound restoration failed\"); return",
+        "words":  [
+                      {
+                          "text":  "original)",
+                          "x":  9,
+                          "y":  852,
+                          "w":  122,
+                          "h":  27
+                      },
+                      {
+                          "text":  "throw",
+                          "x":  141,
+                          "y":  853,
+                          "w":  91,
+                          "h":  20
+                      },
+                      {
+                          "text":  "new",
+                          "x":  245,
+                          "y":  859,
+                          "w":  57,
+                          "h":  14
+                      },
+                      {
+                          "text":  "configureSound",
+                          "x":  572,
+                          "y":  853,
+                          "w":  239,
+                          "h":  26
+                      },
+                      {
+                          "text":  "restoration",
+                          "x":  824,
+                          "y":  853,
+                          "w":  172,
+                          "h":  20
+                      },
+                      {
+                          "text":  "failed\");",
+                          "x":  1008,
+                          "y":  852,
+                          "w":  111,
+                          "h":  25
+                      },
+                      {
+                          "text":  "return",
+                          "x":  1131,
+                          "y":  854,
+                          "w":  98,
+                          "h":  20
+                      }
+                  ]
+    },
+    {
+        "text":  "\"SOUNDIH9_PASS identity assignment registry restoration\";",
+        "words":  [
+                      {
+                          "text":  "\"SOUNDIH9_PASS",
+                          "x":  9,
+                          "y":  883,
+                          "w":  277,
+                          "h":  24
+                      },
+                      {
+                          "text":  "identity",
+                          "x":  298,
+                          "y":  882,
+                          "w":  117,
+                          "h":  26
+                      },
+                      {
+                          "text":  "assignment",
+                          "x":  427,
+                          "y":  882,
+                          "w":  169,
+                          "h":  26
+                      },
+                      {
+                          "text":  "registry",
+                          "x":  608,
+                          "y":  882,
+                          "w":  121,
+                          "h":  26
+                      },
+                      {
+                          "text":  "restoration\";",
+                          "x":  742,
+                          "y":  882,
+                          "w":  189,
+                          "h":  24
+                      }
+                  ]
+    },
+    {
+        "text":  "SOUNDIH9 PASS identity assignment registry restoration",
+        "words":  [
+                      {
+                          "text":  "SOUNDIH9",
+                          "x":  9,
+                          "y":  929,
+                          "w":  161,
+                          "h":  19
+                      },
+                      {
+                          "text":  "PASS",
+                          "x":  192,
+                          "y":  929,
+                          "w":  84,
+                          "h":  19
+                      },
+                      {
+                          "text":  "identity",
+                          "x":  288,
+                          "y":  928,
+                          "w":  117,
+                          "h":  26
+                      },
+                      {
+                          "text":  "assignment",
+                          "x":  417,
+                          "y":  928,
+                          "w":  169,
+                          "h":  26
+                      },
+                      {
+                          "text":  "registry",
+                          "x":  598,
+                          "y":  928,
+                          "w":  121,
+                          "h":  26
+                      },
+                      {
+                          "text":  "restoration",
+                          "x":  732,
+                          "y":  928,
+                          "w":  172,
+                          "h":  21
+                      }
+                  ]
+    }
+]

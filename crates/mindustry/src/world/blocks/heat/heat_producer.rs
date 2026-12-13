@@ -1,32 +1,43 @@
 // Source: core/src/mindustry/world/blocks/heat/HeatProducer.java
 use super::HeatBlock;
+use crate::arc::math::Mathf;
 use crate::world::blocks::production::{
-    CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionContext, approach, read_f32,
+    CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionBlock, ProductionContext, read_f32,
 };
+use crate::world::{Block, Building, Definition};
 use std::io::{Read, Write};
 
-#[derive(Clone)]
 pub struct HeatProducer {
     pub crafter: GenericCrafter,
     pub heat_output: f32,
     pub warmup_rate: f32,
 }
 impl HeatProducer {
-    pub fn new(mut crafter: GenericCrafter) -> Self {
+    pub fn new(block: &mut Block) -> Self {
+        let mut crafter = GenericCrafter::new(block);
         crafter.drawer = crate::world::draw::Drawer::multi(vec![
             crate::world::draw::Drawer::default(),
             crate::world::draw::DrawHeatOutput::default().into(),
         ]);
-        crafter.block.rotate_draw = false;
-        crafter.block.rotate = true;
-        crafter.block.can_overdrive = false;
-        crafter.block.draw_arrow = true;
-        crafter.block.flags.clear();
+        block.rotate_draw = false;
+        block.rotate = true;
+        block.can_overdrive = false;
+        block.draw_arrow = true;
+        block.flags.clear();
         Self {
             crafter,
             heat_output: 10.0,
             warmup_rate: 0.15,
         }
+    }
+
+    pub(crate) fn next_heat(&self, heat: f32, building: &Building, delta: f32) -> f32 {
+        Mathf::approach_delta(
+            heat,
+            self.heat_output * building.efficiency,
+            self.warmup_rate * building.delta(delta),
+            delta,
+        )
     }
 }
 pub struct HeatProducerBuild {
@@ -44,18 +55,19 @@ impl HeatProducerBuild {
     }
     pub fn update_tile(
         &mut self,
-        block: &HeatProducer,
+        definition: &Definition<ProductionBlock>,
         delta: f32,
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         self.crafter
-            .update_tile(&block.crafter, delta, CrafterModifiers::default(), context);
+            .update_tile(definition, delta, CrafterModifiers::default(), context)?;
+        let definition = definition.borrow();
+        let ProductionBlock::HeatProducer(block) = &*definition else {
+            unreachable!()
+        };
         self.heat_output = block.heat_output;
-        self.heat = approach(
-            self.heat,
-            block.heat_output * self.crafter.base.efficiency,
-            block.warmup_rate * self.crafter.base.delta(delta) * delta,
-        );
+        self.heat = block.next_heat(self.heat, &self.crafter.base, delta);
+        Ok(())
     }
     pub fn write_state(&self, block: &HeatProducer, write: &mut impl Write) -> std::io::Result<()> {
         self.crafter.write_state(&block.crafter, write)?;

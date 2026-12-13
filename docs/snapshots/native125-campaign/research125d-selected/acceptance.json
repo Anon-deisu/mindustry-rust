@@ -1,0 +1,37 @@
+{
+  "status": "ACTUAL_RESEARCH_PURCHASE_AND_UNLOCK_HUD_ACCEPTED",
+  "created_utc": "2026-12-06T10:37:14.544989+00:00",
+  "source_manifest_sha256": "944205a453ccb421f2d1b5bf4d94df40c20b9ca5950a2144210fab17762aff7b",
+  "desktop_sha256": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "pid": 41568,
+  "frames": 800,
+  "exit_code": 0,
+  "route": "Restored a genuine pre-loss verification save, selectedGroundZero through ordinaryPlanetDialog, loaded real campaign, mined copper, openedResearch HUD, hovered actualMechanicalDrill, clicked original node to buy, closedResearch, observed newUnlock notification, usedSaveAndQuit. No unlock/stock injection or synthetic event firing.",
+  "accepted": [
+    "Actual mechanical-drill details show10/10copper, title and original description; pre-purchase stock29 becomes19 after cost10.",
+    "Research node turns gold and original build-menu MechanicalDrill appears.",
+    "Actual framebuffer560,590,630 shows mechanical-drill icon and localized unlocked label at top.",
+    "Original settings file naturally contains mechanical-drill-unlocked=true and req-mechanical-drill-copper=10 afterSaveAndQuit; real world reset toMenu."
+  ],
+  "not_accepted": [
+    "Zero-cost sector successor orClientLoad automatic unlock predicate; no stock late-sector conditions were manufactured.",
+    "Multiple-unlock aggregation,overflow9th icon,exactanimation durations,audio playback andavailable sector toast.",
+    "Fullcampaign progression beyond this one actual research purchase."
+  ],
+  "historical_partial": "research125d/partial.json retains first unchanged Menu route failure; no acceptance inferred from its exit0.",
+  "evidence": {
+    "target\\verification\\native125-campaign\\research125d-selected\\run.json": "cc9d4e27708e04d24c097b3ae0d34fb910e1e8f9b03fe9bbc66e9a709a803579",
+    "target\\verification\\native125-campaign\\research125d-selected\\input.events": "46da18ebe78c02acd447a9c963064e0f6ebd9a468c2d998efc99adf0809b43ce",
+    "target\\verification\\native125-campaign\\research125d-selected\\research-readback.json": "9171ecd147314c0f36831a4ef796ab267f2833661019b0ffa90d10addd0d60b1",
+    "target\\verification\\native125-campaign\\research125d-selected\\stderr.log": "e10155c05c65e3c2407a2a8badedd42cd6d59837ab8bdaa886c8dd1593fa9a0c",
+    "target\\verification\\native125-campaign\\research125d-selected\\mechanical-drill-details.png": "99526e381558f58547f089a58b17406f5bdf6c2467fae5ecdad4f3dcb6125783",
+    "target\\verification\\native125-campaign\\research125d-selected\\purchase-result.png": "b3233ee9eb45353c5b5457bd959d27dc8c0c57cb5b91a6706a47b2ba736d60cd",
+    "target\\verification\\native125-campaign\\research125d-selected\\unlock-toast-560.png": "6e150acf3aee8db447157deee30810cdba614e796dffabb95d78695052043646",
+    "target\\verification\\native125-campaign\\research125d-selected\\unlock-toast-590.png": "addee12ff83ead3a2e2402921ac5179829966a29f1258a5b717d3ad0a946baae",
+    "target\\verification\\native125-campaign\\research125d-selected\\unlock-toast-630.png": "02cd44408af8c69f495b6da1296f41a061f041be7d186e82edd01a113c076474",
+    "target\\verification\\native125-campaign\\research125d-selected\\after-save-quit.png": "e20a5dd33b137de71b80ad05450d803b2a268d71573a5412dd520002be895ed6"
+  },
+  "user_settings_unchanged": true,
+  "current_delivery_unchanged": true,
+  "native_window_released": true
+}

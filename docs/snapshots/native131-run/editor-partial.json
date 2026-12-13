@@ -1,0 +1,61 @@
+{
+  "status": "PARTIAL_EDITOR_CONFIRM_CANCEL_AND_SHIFT_START_OBSERVED",
+  "reviewed_utc": "2026-12-07T10:29:06.248590+00:00",
+  "candidate": "diagnostic131b",
+  "exe_sha256": "e6d7d700c5e0857a3234858c741e1c3657e4cc81d264a652a14e39e8d366fdfd",
+  "source_manifest_sha256": "45fb11b55777a58e80f1083632de1f14be300076332511b8cc1728781c6fa623",
+  "pid": 40936,
+  "exit_code": 0,
+  "input": "Existing native script opens official Maze editor; recorded real pointer/key input opens Quit, clicks Cancel, renames through MapInfo and holds Shift through Playtest click.",
+  "observed": [
+    "Editor Quit shows original Confirm, unsaved-change warning and Cancel/OK controls before any observed exit.",
+    "Clicking Cancel returns to the same visible Maze canvas and selected Pencil/brush5; Undo remains enabled. This proves visible canvas/UI retention, not exact serialized world/history identity.",
+    "Recorded Shift-hold -> Playtest click -> Shift-release enters actual core/player gameplay with Wave1 countdown3:55, consistent with the Survival quick-start branch; no mode-dialog interaction was needed.",
+    "The isolated maps directory contains one real generated v13 256x256 map. The isolated saves directory still contains only0.msav, whose SHA256 matches the prepared source save: no additional game-save file is observed."
+  ],
+  "limits": [
+    "The attempted stone patch is not visibly distinct in the reviewed edited/cancel screenshots; no exact tile-change or patch-retention claim.",
+    "Map-name input repeated text. Generated name is recorded verbatim, not accepted as a correct text-editing result.",
+    "Accepted editor exit/reset and unconditional confirmation for a saved map were not observed.",
+    "Quick-play return to editor, exact live rule values/event ordering, Attack/Sandbox priority and invalid-map paths were not verified.",
+    "No Chat/schematic TextField or Mods-update UI acceptance is implied by this editor partial."
+  ],
+  "external_interruption": {
+    "observation": "saved-editor-confirm.png is still the in-game Pause quit confirmation with the Windows system menu over it; editor-exited.png is covered by Task Manager, with the same in-game confirmation behind. Neither is an editor saved-map confirmation or a successful exit.",
+    "process": "The session later ended with exit0. Exit0 alone does not establish the unobserved UI actions or world reset."
+  },
+  "files": {
+    "generated_map": {
+      "path": "profile/maps/native131-editornative131-editornative131-editorna.msav",
+      "sha256": "e146bb90773a3600b058bd6d9f9138f0df5a8d697f0b223cbc5eb3479d4d7d91",
+      "version": 13,
+      "width": "256",
+      "height": "256",
+      "actual_name": "native131-editornative131-editornative131-editorna"
+    },
+    "game_saves": {
+      "profile/saves/0.msav": "04804de93b5026aa238afa5fa2bf790597c368131d5279fb0baf21a9a7c8c355"
+    },
+    "prepared_save_sha256": "04804de93b5026aa238afa5fa2bf790597c368131d5279fb0baf21a9a7c8c355"
+  },
+  "user_settings_unchanged": true,
+  "root_exe_unchanged": true,
+  "evidence_sha256": {
+    "run.json": "c159309c49de430566390e6b33cc05c5371be22add05573e6ef5b8cadc8abce8",
+    "prepared.json": "b02a7822c5fac329d0d951245f96af223323fa4a1559e1fa093b5e0bf2ab2829",
+    "input.events": "36e6e3d65dcd41dc9f2f579dff65f5247b727462379a452fa254b37c3e446713",
+    "actions.jsonl": "3671298aaeec9d4a8025fa782a14f2d3da0993801158198845d58adbad107ed7",
+    "screen-captures.jsonl": "5fcbe02a3451c5befdc9fe78b5dd5ff3caff14cccf4a7ce6f5bce98f29850535",
+    "stderr.log": "dbb10cd4228503c52066876804e0f3dea50d8c25eea53587677c83d57c47a6b0",
+    "editor-edited.png": "a4c4f6268e65aef6b0a438fa69e1e33e9ef68f223a73876e8d054876ee8c882c",
+    "editor-quit-confirm.png": "df4c95bd0b50bbdb753f09f978eb3c7270e6b7004b1e06138a187605ac3b8be7",
+    "editor-cancel-retained.png": "aa49c62f6bd70e07dd23116a98151043e51f69127a501452cf411adcc4d6c66f",
+    "map-name-typed.png": "ceb5d97a81befc9ac72efffb79061890512c91026ce11582e7eb8676be26e21a",
+    "shift-fast-play.png": "de2b72438b85060c7494e98964a8d3bc37235dc4af301db314ae3ec1426e98f4",
+    "saved-editor-confirm.png": "2e5a51f20b891e069db9917273c223c4b4abedac8ef391e754ab06ed5175ebef",
+    "editor-exited.png": "f907339c2c03319237a7f592ae7d452221e421aa294c091a15c5e52f7942f19f"
+  },
+  "review_only": true,
+  "new_game_build_or_test_runs": false,
+  "production_source_changes": []
+}

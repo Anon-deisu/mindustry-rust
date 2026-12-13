@@ -18,5 +18,5 @@ pub use build_visibility::{BuildVisibility, VisibilityContext};
 pub use stat::{Stat, StatRegistry};
 pub use stat_cat::{StatCat, StatCatRegistry};
 pub use stat_unit::{StatIcon, StatUnit};
-pub use stat_value::StatValue;
+pub use stat_value::{SpeedBoosterLiquids, StatValue};
 pub use stats::Stats;

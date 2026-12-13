@@ -1,0 +1,47 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+180 key 4 down
+181 key 4 up
+183 key 2 down
+184 key 2 up
+186 key 0 down
+187 key 0 up
+200 move 803 525
+220 capture D:\MDT\mindustryrust\target\verification\native136-liquid\water-gas\source-preview.png
+220 trace source-preview
+230 left down
+231 left up
+280 right down
+281 right up
+290 move 803 525
+291 left down
+292 left up
+315 capture D:\MDT\mindustryrust\target\verification\native136-liquid\water-gas\source-config.png
+315 trace source-config
+330 move 713 575
+331 left down
+332 left up
+350 move 100 500
+375 capture D:\MDT\mindustryrust\target\verification\native136-liquid\water-gas\water.png
+375 trace water
+410 capture D:\MDT\mindustryrust\target\verification\native136-liquid\water-gas\water-later.png
+420 move 803 525
+421 left down
+422 left up
+440 capture D:\MDT\mindustryrust\target\verification\native136-liquid\water-gas\water-config.png
+450 move 893 635
+451 left down
+452 left up
+470 move 100 500
+495 capture D:\MDT\mindustryrust\target\verification\native136-liquid\water-gas\gas.png
+495 trace gas
+530 capture D:\MDT\mindustryrust\target\verification\native136-liquid\water-gas\gas-later.png
+535 atlas fluid-liquid-0
+536 atlas fluid-gas-0

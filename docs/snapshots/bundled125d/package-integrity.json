@@ -1,0 +1,101 @@
+{
+  "recorded_utc": "2026-12-06T10:42:45.376280+00:00",
+  "executable": "Mindustry-Bundled.exe",
+  "executable_bytes": 75234304,
+  "executable_sha256": "891cea07ee6775542bc89d5bf97c028f9bef75f285b304a04ee16966025cc76b",
+  "embedded_archive_offset": 197018,
+  "embedded_archive_bytes": 74975450,
+  "embedded_archive_sha256": "63fedeab36d8d10935396d488b69162136b63741135b7e23d5a53ccfd85ef43d",
+  "embedded_files_verified": 2923,
+  "embedded_asset_files": 2881,
+  "embedded_asset_bytes": 65259103,
+  "official_asset_files_verified": 2874,
+  "game_snapshot": "diagnostic125d",
+  "embedded_game_sha256": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "game_source_commit": null,
+  "game_source_base_commit": "26dbd4c6005f28f8afe5da313f525e95998f949b",
+  "game_source_binding": "Complete corresponding source archive, exactly matched to the immutable 125d manifest; the base commit is not represented as the bundled final source.",
+  "game_source_manifest_sha256": "944205a453ccb421f2d1b5bf4d94df40c20b9ca5950a2144210fab17762aff7b",
+  "source_archive": "Mindustry-Bundled-Source.zip",
+  "source_archive_bytes": 6289569,
+  "source_archive_sha256": "ec322a1d2c7e9f9ddc0859729daf3ec1681c6fb29205040a751d2ae68140b5cc",
+  "game_source_files_verified": 1902,
+  "source_archive_entries_reread_verified": 1965,
+  "source_archive_complete_actual_bytes_readback": true,
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "9d76b5a5a663319c61fd88eebb1b7e2a7c52370cb0a7086a5d7b948e02402273"
+  },
+  "build_evidence": "target/verification/delivery125d/bundle-staging/build-evidence.json",
+  "native_acceptance": "Accepted according to the linked 125d root record; current wrapper not executed.",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native125d-acceptance.json",
+    "sha256": "b83c111b71a127608659bd2b6f6e77f07427149f71acb3c064c6816a6fbbfb5e",
+    "verified": [
+      "FreshGroundZero real mining, Research dialog navigation, Pause Abandon confirmation, canonical core loss, save before lossUI, delayed loss dialog and Continue to actualPlanetDialog passed.",
+      "Same actualsector save changes nocoresfalse/core-shard/sectorsLost0 to nocorestrue/air/sectorsLost1.",
+      "Separate actual research purchase spends10copper(29to19), unlocks MechanicalDrill, displays original icon notification and persists unlock/requirements afterSaveAndQuit.",
+      "125a historical native Rules iterators/callbacks,ItemSeq Json roundtrip and realUI-created Schematic shared metadata/file-save passed.",
+      "125c historical native Sector public accessors, actualUniverse light,near/Info shared references and iterator passed.",
+      "125dworkspace/desktop/server build completed0errors."
+    ],
+    "scope_limits": [
+      "No zero-cost successor automatic unlock runtime pass.",
+      "No exact synchronous observer ordering or timer numerical measurement.",
+      "SavePlanetStats pending action remains in stderr;GameOver SaveWrite actually persisted sectorsLost1.",
+      "Historical Console scopes retain their actual125a/125c versions; no fullAPI or whole-game completion claim.",
+      "Multiple-unlock aggregation,available-sector toast,and fullcampaign progression remain unverified."
+    ]
+  },
+  "game_native_execution_evidence": {
+    "native125-campaign/acceptance125d.json": {
+      "record": "target/verification/native125-campaign/acceptance125d.json",
+      "sha256": "4edc9396f0b27e6ca31f94da2912acf24ba25ee08907daab39011abf029cab97"
+    },
+    "native125-campaign/campaign125d/acceptance.json": {
+      "record": "target/verification/native125-campaign/campaign125d/acceptance.json",
+      "sha256": "b7694af6314d44f84aa5a6b655fe2bdaa10a60f7964644528d269ab051949dc7"
+    },
+    "native125-campaign/research125d-selected/acceptance.json": {
+      "record": "target/verification/native125-campaign/research125d-selected/acceptance.json",
+      "sha256": "7feeda3d73db475069af9e00894658e747a26d13a749472ce141954a422819e3"
+    },
+    "native125-prep/acceptance125a.json": {
+      "record": "target/verification/native125-prep/acceptance125a.json",
+      "sha256": "9a607f0e73eb525df1138a00d6e004e799d5d07cadf6740fb6cefa05fd64dc0b"
+    },
+    "native125-prep/acceptance125c-sector.json": {
+      "record": "target/verification/native125-prep/acceptance125c-sector.json",
+      "sha256": "dc359fde2e1f3bd04b9e6a92a68608a58d1ad31b26539b569a2522a95e22a8ab"
+    }
+  },
+  "root_artifact_record": {
+    "record": "target/verification/delivery125d/root-artifact-125d.prepared.json",
+    "sha256": "1745cd0b46bea69dd7b154e6bbc5ace8097c9c4e0c35acda7ae853b9c73368aa"
+  },
+  "historical_supplements": {
+    "historical-visual-supplement122.json": {
+      "record": "target/verification/root-visual-supplement122.json",
+      "sha256": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b"
+    },
+    "historical-visual-supplement123.json": {
+      "record": "target/verification/root-visual-supplement123.json",
+      "sha256": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4"
+    },
+    "historical-game-native-acceptance123g.json": {
+      "record": "target/verification/root-native123g-acceptance.json",
+      "sha256": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b"
+    },
+    "historical-game-native-acceptance124b.json": {
+      "record": "target/verification/root-native124b-acceptance.json",
+      "sha256": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495"
+    }
+  },
+  "versioned_native_scope": "Only the linked root acceptance and explicitly versioned evidence records are accepted; no full campaign claim.",
+  "current_wrapper_native_executions": 0,
+  "cache_policy": "one fixed managed cache; completion marker reuses same package; only obsolete previous-manifest files are removed on package update",
+  "user_data": "%APPDATA%/MindustryRust/user-data; outside resource cache; explicit --data-dir overrides through the original game parser",
+  "runtime_processes": "Rust bootstrap plus the unchanged embedded diagnostic125d game child; bootstrap waits for and returns the actual child exit code"
+}

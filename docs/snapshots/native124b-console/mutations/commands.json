@@ -1,0 +1,7 @@
+{
+  "scalar": "(()=>{const r=Vars.state.rules,o=r.buildSpeedMultiplier;r.buildSpeedMultiplier=1.25;const v=Vars.state.rules.buildSpeedMultiplier;r.buildSpeedMultiplier=o;return \"SCALAR seen=\"+v+\" restored=\"+Vars.state.rules.buildSpeedMultiplier;})()",
+  "set": "(()=>{const s=Vars.state.rules.bannedBlocks,b=Blocks.duo,o=s.contains(b);s.add(b);const v=Vars.state.rules.bannedBlocks.contains(b);if(!o)s.remove(b);return \"SET seen=\"+v+\" restored=\"+(Vars.state.rules.bannedBlocks.contains(b)===o);})()",
+  "content": "(()=>{const c=Items.copper,o=c.id;c.id=o+1000;const v=Items.copper.id;c.id=o;return \"CONTENT seen=\"+v+\" restored=\"+Items.copper.id+\" name=\"+Items.copper.name;})()",
+  "unit": "(()=>{const u=Vars.player.unit(),e=new EventType.ConfigEvent(Vars.player.core(),Vars.player,u),v=e.value,o=v.flag;v.flag=1234;const n=Vars.player.unit().flag;v.flag=o;return \"UNIT id=\"+v.id+\" seen=\"+n+\" restored=\"+(Vars.player.unit().flag===o);})()",
+  "child": "\"CHILD copper=\"+Vars.player.core().items.get(Items.copper)+\" type=\"+Vars.player.unit().type.name+\" stackItem=\"+Vars.player.unit().stack.item.name"
+}

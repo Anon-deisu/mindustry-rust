@@ -1,0 +1,177 @@
+[
+  {
+    "reason": "compiler-message",
+    "package_id": "path+file:///D:/MDT/mindustryrust/target/verification/diagnostic114a-src/crates/desktop#mindustry-desktop@0.1.0",
+    "manifest_path": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic114a-src\\crates\\desktop\\Cargo.toml",
+    "target": {
+      "kind": [
+        "bin"
+      ],
+      "crate_types": [
+        "bin"
+      ],
+      "name": "mindustry-desktop",
+      "src_path": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic114a-src\\crates\\desktop\\src\\main.rs",
+      "edition": "2024",
+      "doc": true,
+      "doctest": false,
+      "test": true
+    },
+    "message": {
+      "rendered": "error[E0308]: mismatched types\n    --> crates\\desktop\\src\\native_network.rs:2113:36\n     |\n2112 |                 mindustry::world::blocks::power::team_change::set_teams_runtime(\n     |                 --------------------------------------------------------------- arguments to this function are incorrect\n2113 |                     world, combat, access, frame, Some(&positions), team,\n     |                                    ^^^^^^ expected `&mut UnitCombatAccess<'_>`, found `&mut UnitWorld`\n     |\n     = note: expected mutable reference `&mut UnitCombatAccess<'_>`\n                found mutable reference `&mut UnitWorld`\nnote: function defined here\n    --> crates\\mindustry\\src\\world\\blocks\\power\\team_change.rs:57:8\n     |\n  57 | pub fn set_teams_runtime(\n     |        ^^^^^^^^^^^^^^^^^\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "expected mutable reference `&mut UnitCombatAccess<'_>`\n   found mutable reference `&mut UnitWorld`",
+          "rendered": null,
+          "spans": []
+        },
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "function defined here",
+          "rendered": null,
+          "spans": [
+            {
+              "byte_end": 2226,
+              "byte_start": 2209,
+              "column_end": 25,
+              "column_start": 8,
+              "expansion": null,
+              "file_name": "crates\\mindustry\\src\\world\\blocks\\power\\team_change.rs",
+              "is_primary": true,
+              "label": null,
+              "line_end": 57,
+              "line_start": 57,
+              "suggested_replacement": null,
+              "suggestion_applicability": null,
+              "text": [
+                {
+                  "highlight_end": 25,
+                  "highlight_start": 8,
+                  "text": "pub fn set_teams_runtime("
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "level": "error",
+      "message": "mismatched types",
+      "spans": [
+        {
+          "byte_end": 83248,
+          "byte_start": 83242,
+          "column_end": 42,
+          "column_start": 36,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\native_network.rs",
+          "is_primary": true,
+          "label": "expected `&mut UnitCombatAccess<'_>`, found `&mut UnitWorld`",
+          "line_end": 2113,
+          "line_start": 2113,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 42,
+              "highlight_start": 36,
+              "text": "                    world, combat, access, frame, Some(&positions), team,"
+            }
+          ]
+        },
+        {
+          "byte_end": 83204,
+          "byte_start": 83141,
+          "column_end": 80,
+          "column_start": 17,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\native_network.rs",
+          "is_primary": false,
+          "label": "arguments to this function are incorrect",
+          "line_end": 2112,
+          "line_start": 2112,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 80,
+              "highlight_start": 17,
+              "text": "                mindustry::world::blocks::power::team_change::set_teams_runtime("
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0308",
+        "explanation": "Expected type did not match the received type.\n\nErroneous code examples:\n\n```compile_fail,E0308\nfn plus_one(x: i32) -> i32 {\n    x + 1\n}\n\nplus_one(\"Not a number\");\n//       ^^^^^^^^^^^^^^ expected `i32`, found `&str`\n\nif \"Not a bool\" {\n// ^^^^^^^^^^^^ expected `bool`, found `&str`\n}\n\nlet x: f32 = \"Not a float\";\n//     ---   ^^^^^^^^^^^^^ expected `f32`, found `&str`\n//     |\n//     expected due to this\n```\n\nThis error occurs when an expression was used in a place where the compiler\nexpected an expression of a different type. It can occur in several cases, the\nmost common being when calling a function and passing an argument which has a\ndifferent type than the matching type in the function declaration.\n"
+      }
+    }
+  },
+  {
+    "reason": "compiler-message",
+    "package_id": "path+file:///D:/MDT/mindustryrust/target/verification/diagnostic114a-src/crates/desktop#mindustry-desktop@0.1.0",
+    "manifest_path": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic114a-src\\crates\\desktop\\Cargo.toml",
+    "target": {
+      "kind": [
+        "bin"
+      ],
+      "crate_types": [
+        "bin"
+      ],
+      "name": "mindustry-desktop",
+      "src_path": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic114a-src\\crates\\desktop\\src\\main.rs",
+      "edition": "2024",
+      "doc": true,
+      "doctest": false,
+      "test": true
+    },
+    "message": {
+      "rendered": "error[E0609]: no field `world` on type `&mut UnitWorld`\n    --> crates\\desktop\\src\\native_network.rs:2123:28\n     |\n2123 |                     access.world.destroy_building_unit_payload(world, frame, &building)\n     |                            ^^^^^ unknown field\n     |\n     = note: available fields are: `units`, `block_units`, `retired_units`, `retired_controllers`, `unit_group` ... and 20 others\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "available fields are: `units`, `block_units`, `retired_units`, `retired_controllers`, `unit_group` ... and 20 others",
+          "rendered": null,
+          "spans": []
+        }
+      ],
+      "level": "error",
+      "message": "no field `world` on type `&mut UnitWorld`",
+      "spans": [
+        {
+          "byte_end": 83674,
+          "byte_start": 83669,
+          "column_end": 33,
+          "column_start": 28,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\native_network.rs",
+          "is_primary": true,
+          "label": "unknown field",
+          "line_end": 2123,
+          "line_start": 2123,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 33,
+              "highlight_start": 28,
+              "text": "                    access.world.destroy_building_unit_payload(world, frame, &building)"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0609",
+        "explanation": "Attempted to access a nonexistent field in a struct.\n\nErroneous code example:\n\n```compile_fail,E0609\nstruct StructWithFields {\n    x: u32,\n}\n\nlet s = StructWithFields { x: 0 };\nprintln!(\"{}\", s.foo); // error: no field `foo` on type `StructWithFields`\n```\n\nTo fix this error, check that you didn't misspell the field's name or that the\nfield actually exists. Example:\n\n```\nstruct StructWithFields {\n    x: u32,\n}\n\nlet s = StructWithFields { x: 0 };\nprintln!(\"{}\", s.x); // ok!\n```\n"
+      }
+    }
+  }
+]

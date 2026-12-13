@@ -1,0 +1,24 @@
+{
+  "snapshot": "ONE158a",
+  "status": "PASS_SCOPED_BUNDLED_STARTUP_AND_LOCALIZED_MOD",
+  "accepted_utc": "2026-12-12T09:08:27.158516+00:00",
+  "desktop_sha256": "c4b5b187bf77b8dccc614d93287a39902e545e8aa1e127a1a5e2c70e3b000aa5",
+  "source_manifest_sha256": "c83199bf89d75facf96752c54cf6312e277896cb3823a9f25735d647433109c7",
+  "bundle_sha256": "bdac41768b684d8d4d406a1ef6c6c3c884b2d505616afa7b358a3c10edc504b2",
+  "extracted_game_sha256": "c4b5b187bf77b8dccc614d93287a39902e545e8aa1e127a1a5e2c70e3b000aa5",
+  "frames": 98,
+  "launch_count": 1,
+  "exit_code": 0,
+  "assets_override": false,
+  "canonical_profile_access": false,
+  "evidence": {
+    "all.png": "6be0b1eb8c7d94e425e67bd325029dd5a93eff3877dd2b876101a31cf1f0cdee",
+    "input.events": "90fe27a8a9b758b7e70c8d18870d440652136507677b7a64c4dcc8ba1307c5e1",
+    "menu.png": "d7caad864ae50db2b64d62626ee3b57616cbbcd9393ebd6fb05cb2dfcacc68b0",
+    "run.json": "9bd8bf3ced3ffa701b6f3f263d6b81732d8db6fda2bd0432c0eadadae17bcb88",
+    "stderr.log": "fbebbef9c0142b48fd6dda44923b4a7129e28f844a7930d1535f4e8ccb2c0a78",
+    "stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "unit.png": "0fff7634912193dde3efbb047bf5e80f8b1aab92187b1714510051bd4419f8ce"
+  },
+  "root_visual_observation": "Fresh bundle extraction opened a Chinese database with matching custom planet tab, icon and text. Courier stats matched the loose desktop run including 815 health and capacity 50."
+}

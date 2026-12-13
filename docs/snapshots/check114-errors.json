@@ -1,0 +1,864 @@
+[
+  {
+    "reason": "compiler-message",
+    "package_id": "path+file:///D:/MDT/mindustryrust/target/verification/wave114-candidate-src/crates/mindustry#0.1.0",
+    "manifest_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\Cargo.toml",
+    "target": {
+      "kind": [
+        "lib"
+      ],
+      "crate_types": [
+        "lib"
+      ],
+      "name": "mindustry",
+      "src_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\src\\lib.rs",
+      "edition": "2024",
+      "doc": true,
+      "doctest": true,
+      "test": true
+    },
+    "message": {
+      "rendered": "error[E0433]: failed to resolve: use of undeclared type `RepairBeamWeapon`\n    --> crates\\mindustry\\src\\modding\\patch_fields.rs:1269:37\n     |\n1269 |             Weapon::repair_beam(\"\", RepairBeamWeapon::default()),\n     |                                     ^^^^^^^^^^^^^^^^ use of undeclared type `RepairBeamWeapon`\n     |\nhelp: consider importing this struct through its public re-export\n     |\n   5 + use crate::type_::RepairBeamWeapon;\n     |\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "help",
+          "message": "consider importing this struct through its public re-export",
+          "rendered": null,
+          "spans": [
+            {
+              "byte_end": 267,
+              "byte_start": 267,
+              "column_end": 1,
+              "column_start": 1,
+              "expansion": null,
+              "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+              "is_primary": true,
+              "label": null,
+              "line_end": 5,
+              "line_start": 5,
+              "suggested_replacement": "use crate::type_::RepairBeamWeapon;\n",
+              "suggestion_applicability": "MaybeIncorrect",
+              "text": [
+                {
+                  "highlight_end": 1,
+                  "highlight_start": 1,
+                  "text": "use crate::{"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "level": "error",
+      "message": "failed to resolve: use of undeclared type `RepairBeamWeapon`",
+      "spans": [
+        {
+          "byte_end": 57245,
+          "byte_start": 57229,
+          "column_end": 53,
+          "column_start": 37,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": true,
+          "label": "use of undeclared type `RepairBeamWeapon`",
+          "line_end": 1269,
+          "line_start": 1269,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 53,
+              "highlight_start": 37,
+              "text": "            Weapon::repair_beam(\"\", RepairBeamWeapon::default()),"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0433",
+        "explanation": "An undeclared crate, module, or type was used.\n\nErroneous code example:\n\n```compile_fail,E0433\nlet map = HashMap::new();\n// error: failed to resolve: use of undeclared type `HashMap`\n```\n\nPlease verify you didn't misspell the type/module's name or that you didn't\nforget to import it:\n\n```\nuse std::collections::HashMap; // HashMap has been imported.\nlet map: HashMap<u32, u32> = HashMap::new(); // So it can be used!\n```\n\nIf you've expected to use a crate name:\n\n```compile_fail\nuse ferris_wheel::BigO;\n// error: failed to resolve: use of undeclared module or unlinked crate\n```\n\nMake sure the crate has been added as a dependency in `Cargo.toml`.\n\nTo use a module from your current crate, add the `crate::` prefix to the path.\n"
+      }
+    }
+  },
+  {
+    "reason": "compiler-message",
+    "package_id": "path+file:///D:/MDT/mindustryrust/target/verification/wave114-candidate-src/crates/mindustry#0.1.0",
+    "manifest_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\Cargo.toml",
+    "target": {
+      "kind": [
+        "lib"
+      ],
+      "crate_types": [
+        "lib"
+      ],
+      "name": "mindustry",
+      "src_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\src\\lib.rs",
+      "edition": "2024",
+      "doc": true,
+      "doctest": true,
+      "test": true
+    },
+    "message": {
+      "rendered": "error[E0433]: failed to resolve: use of undeclared type `PointDefenseWeapon`\n    --> crates\\mindustry\\src\\modding\\patch_fields.rs:1271:39\n     |\n1271 |             Weapon::point_defense(\"\", PointDefenseWeapon::default()),\n     |                                       ^^^^^^^^^^^^^^^^^^ use of undeclared type `PointDefenseWeapon`\n     |\nhelp: consider importing this struct through its public re-export\n     |\n   5 + use crate::type_::PointDefenseWeapon;\n     |\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "help",
+          "message": "consider importing this struct through its public re-export",
+          "rendered": null,
+          "spans": [
+            {
+              "byte_end": 267,
+              "byte_start": 267,
+              "column_end": 1,
+              "column_start": 1,
+              "expansion": null,
+              "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+              "is_primary": true,
+              "label": null,
+              "line_end": 5,
+              "line_start": 5,
+              "suggested_replacement": "use crate::type_::PointDefenseWeapon;\n",
+              "suggestion_applicability": "MaybeIncorrect",
+              "text": [
+                {
+                  "highlight_end": 1,
+                  "highlight_start": 1,
+                  "text": "use crate::{"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "level": "error",
+      "message": "failed to resolve: use of undeclared type `PointDefenseWeapon`",
+      "spans": [
+        {
+          "byte_end": 57393,
+          "byte_start": 57375,
+          "column_end": 57,
+          "column_start": 39,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": true,
+          "label": "use of undeclared type `PointDefenseWeapon`",
+          "line_end": 1271,
+          "line_start": 1271,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 57,
+              "highlight_start": 39,
+              "text": "            Weapon::point_defense(\"\", PointDefenseWeapon::default()),"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0433",
+        "explanation": "An undeclared crate, module, or type was used.\n\nErroneous code example:\n\n```compile_fail,E0433\nlet map = HashMap::new();\n// error: failed to resolve: use of undeclared type `HashMap`\n```\n\nPlease verify you didn't misspell the type/module's name or that you didn't\nforget to import it:\n\n```\nuse std::collections::HashMap; // HashMap has been imported.\nlet map: HashMap<u32, u32> = HashMap::new(); // So it can be used!\n```\n\nIf you've expected to use a crate name:\n\n```compile_fail\nuse ferris_wheel::BigO;\n// error: failed to resolve: use of undeclared module or unlinked crate\n```\n\nMake sure the crate has been added as a dependency in `Cargo.toml`.\n\nTo use a module from your current crate, add the `crate::` prefix to the path.\n"
+      }
+    }
+  },
+  {
+    "reason": "compiler-message",
+    "package_id": "path+file:///D:/MDT/mindustryrust/target/verification/wave114-candidate-src/crates/mindustry#0.1.0",
+    "manifest_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\Cargo.toml",
+    "target": {
+      "kind": [
+        "lib"
+      ],
+      "crate_types": [
+        "lib"
+      ],
+      "name": "mindustry",
+      "src_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\src\\lib.rs",
+      "edition": "2024",
+      "doc": true,
+      "doctest": true,
+      "test": true
+    },
+    "message": {
+      "rendered": "error[E0433]: failed to resolve: use of undeclared type `PointDefenseBulletWeapon`\n    --> crates\\mindustry\\src\\modding\\patch_fields.rs:1273:46\n     |\n1273 |             Weapon::point_defense_bullet(\"\", PointDefenseBulletWeapon::default()),\n     |                                              ^^^^^^^^^^^^^^^^^^^^^^^^ use of undeclared type `PointDefenseBulletWeapon`\n     |\nhelp: consider importing this struct through its public re-export\n     |\n   5 + use crate::type_::weapons::PointDefenseBulletWeapon;\n     |\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "help",
+          "message": "consider importing this struct through its public re-export",
+          "rendered": null,
+          "spans": [
+            {
+              "byte_end": 267,
+              "byte_start": 267,
+              "column_end": 1,
+              "column_start": 1,
+              "expansion": null,
+              "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+              "is_primary": true,
+              "label": null,
+              "line_end": 5,
+              "line_start": 5,
+              "suggested_replacement": "use crate::type_::weapons::PointDefenseBulletWeapon;\n",
+              "suggestion_applicability": "MaybeIncorrect",
+              "text": [
+                {
+                  "highlight_end": 1,
+                  "highlight_start": 1,
+                  "text": "use crate::{"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "level": "error",
+      "message": "failed to resolve: use of undeclared type `PointDefenseBulletWeapon`",
+      "spans": [
+        {
+          "byte_end": 57566,
+          "byte_start": 57542,
+          "column_end": 70,
+          "column_start": 46,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": true,
+          "label": "use of undeclared type `PointDefenseBulletWeapon`",
+          "line_end": 1273,
+          "line_start": 1273,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 70,
+              "highlight_start": 46,
+              "text": "            Weapon::point_defense_bullet(\"\", PointDefenseBulletWeapon::default()),"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0433",
+        "explanation": "An undeclared crate, module, or type was used.\n\nErroneous code example:\n\n```compile_fail,E0433\nlet map = HashMap::new();\n// error: failed to resolve: use of undeclared type `HashMap`\n```\n\nPlease verify you didn't misspell the type/module's name or that you didn't\nforget to import it:\n\n```\nuse std::collections::HashMap; // HashMap has been imported.\nlet map: HashMap<u32, u32> = HashMap::new(); // So it can be used!\n```\n\nIf you've expected to use a crate name:\n\n```compile_fail\nuse ferris_wheel::BigO;\n// error: failed to resolve: use of undeclared module or unlinked crate\n```\n\nMake sure the crate has been added as a dependency in `Cargo.toml`.\n\nTo use a module from your current crate, add the `crate::` prefix to the path.\n"
+      }
+    }
+  },
+  {
+    "reason": "compiler-message",
+    "package_id": "path+file:///D:/MDT/mindustryrust/target/verification/wave114-candidate-src/crates/mindustry#0.1.0",
+    "manifest_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\Cargo.toml",
+    "target": {
+      "kind": [
+        "lib"
+      ],
+      "crate_types": [
+        "lib"
+      ],
+      "name": "mindustry",
+      "src_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\src\\lib.rs",
+      "edition": "2024",
+      "doc": true,
+      "doctest": true,
+      "test": true
+    },
+    "message": {
+      "rendered": "error[E0597]: `name` does not live long enough\n   --> crates\\mindustry\\src\\modding\\patch_fields.rs:224:47\n    |\n175 | impl<'a> Field<'a> {\n    |      -- lifetime `'a` defined here\n...\n223 |                 let mut name = String::new();\n    |                     -------- binding `name` declared here\n224 |                 let warning = Self::SoundName(&mut name).assign_with_assets(\n    |                                               ^^^^^^^^^\n    |                                               |\n    |                                               borrowed value does not live long enough\n    |                                               this usage requires that `name` is borrowed for `'a`\n...\n230 |             }\n    |             - `name` dropped here while still borrowed\n\n",
+      "$message_type": "diagnostic",
+      "children": [],
+      "level": "error",
+      "message": "`name` does not live long enough",
+      "spans": [
+        {
+          "byte_end": 9679,
+          "byte_start": 9670,
+          "column_end": 56,
+          "column_start": 47,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": true,
+          "label": "borrowed value does not live long enough",
+          "line_end": 224,
+          "line_start": 224,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 56,
+              "highlight_start": 47,
+              "text": "                let warning = Self::SoundName(&mut name).assign_with_assets("
+            }
+          ]
+        },
+        {
+          "byte_end": 9918,
+          "byte_start": 9917,
+          "column_end": 14,
+          "column_start": 13,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "`name` dropped here while still borrowed",
+          "line_end": 230,
+          "line_start": 230,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 14,
+              "highlight_start": 13,
+              "text": "            }"
+            }
+          ]
+        },
+        {
+          "byte_end": 9606,
+          "byte_start": 9598,
+          "column_end": 29,
+          "column_start": 21,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "binding `name` declared here",
+          "line_end": 223,
+          "line_start": 223,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 29,
+              "highlight_start": 21,
+              "text": "                let mut name = String::new();"
+            }
+          ]
+        },
+        {
+          "byte_end": 7145,
+          "byte_start": 7143,
+          "column_end": 8,
+          "column_start": 6,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "lifetime `'a` defined here",
+          "line_end": 175,
+          "line_start": 175,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 8,
+              "highlight_start": 6,
+              "text": "impl<'a> Field<'a> {"
+            }
+          ]
+        },
+        {
+          "byte_end": 9679,
+          "byte_start": 9670,
+          "column_end": 56,
+          "column_start": 47,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": true,
+          "label": "this usage requires that `name` is borrowed for `'a`",
+          "line_end": 224,
+          "line_start": 224,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 56,
+              "highlight_start": 47,
+              "text": "                let warning = Self::SoundName(&mut name).assign_with_assets("
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0597",
+        "explanation": "This error occurs because a value was dropped while it was still borrowed.\n\nErroneous code example:\n\n```compile_fail,E0597\nstruct Foo<'a> {\n    x: Option<&'a u32>,\n}\n\nlet mut x = Foo { x: None };\n{\n    let y = 0;\n    x.x = Some(&y); // error: `y` does not live long enough\n}\nprintln!(\"{:?}\", x.x);\n```\n\nHere, `y` is dropped at the end of the inner scope, but it is borrowed by\n`x` until the `println`. To fix the previous example, just remove the scope\nso that `y` isn't dropped until after the println\n\n```\nstruct Foo<'a> {\n    x: Option<&'a u32>,\n}\n\nlet mut x = Foo { x: None };\n\nlet y = 0;\nx.x = Some(&y);\n\nprintln!(\"{:?}\", x.x);\n```\n"
+      }
+    }
+  },
+  {
+    "reason": "compiler-message",
+    "package_id": "path+file:///D:/MDT/mindustryrust/target/verification/wave114-candidate-src/crates/mindustry#0.1.0",
+    "manifest_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\Cargo.toml",
+    "target": {
+      "kind": [
+        "lib"
+      ],
+      "crate_types": [
+        "lib"
+      ],
+      "name": "mindustry",
+      "src_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\src\\lib.rs",
+      "edition": "2024",
+      "doc": true,
+      "doctest": true,
+      "test": true
+    },
+    "message": {
+      "rendered": "error[E0505]: cannot move out of `name` because it is borrowed\n   --> crates\\mindustry\\src\\modding\\patch_fields.rs:227:27\n    |\n175 | impl<'a> Field<'a> {\n    |      -- lifetime `'a` defined here\n...\n223 |                 let mut name = String::new();\n    |                     -------- binding `name` declared here\n224 |                 let warning = Self::SoundName(&mut name).assign_with_assets(\n    |                                               ---------\n    |                                               |\n    |                                               borrow of `name` occurs here\n    |                                               this usage requires that `name` is borrowed for `'a`\n...\n227 |                 *target = name;\n    |                           ^^^^ move out of `name` occurs here\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n224 |                 let warning = Self::SoundName(&mut name.clone()).assign_with_assets(\n    |                                                        ++++++++\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "help",
+          "message": "consider cloning the value if the performance cost is acceptable",
+          "rendered": null,
+          "spans": [
+            {
+              "byte_end": 9679,
+              "byte_start": 9679,
+              "column_end": 56,
+              "column_start": 56,
+              "expansion": null,
+              "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+              "is_primary": true,
+              "label": null,
+              "line_end": 224,
+              "line_start": 224,
+              "suggested_replacement": ".clone()",
+              "suggestion_applicability": "MachineApplicable",
+              "text": [
+                {
+                  "highlight_end": 56,
+                  "highlight_start": 56,
+                  "text": "                let warning = Self::SoundName(&mut name).assign_with_assets("
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "level": "error",
+      "message": "cannot move out of `name` because it is borrowed",
+      "spans": [
+        {
+          "byte_end": 9821,
+          "byte_start": 9817,
+          "column_end": 31,
+          "column_start": 27,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": true,
+          "label": "move out of `name` occurs here",
+          "line_end": 227,
+          "line_start": 227,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 31,
+              "highlight_start": 27,
+              "text": "                *target = name;"
+            }
+          ]
+        },
+        {
+          "byte_end": 9679,
+          "byte_start": 9670,
+          "column_end": 56,
+          "column_start": 47,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "borrow of `name` occurs here",
+          "line_end": 224,
+          "line_start": 224,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 56,
+              "highlight_start": 47,
+              "text": "                let warning = Self::SoundName(&mut name).assign_with_assets("
+            }
+          ]
+        },
+        {
+          "byte_end": 9606,
+          "byte_start": 9598,
+          "column_end": 29,
+          "column_start": 21,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "binding `name` declared here",
+          "line_end": 223,
+          "line_start": 223,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 29,
+              "highlight_start": 21,
+              "text": "                let mut name = String::new();"
+            }
+          ]
+        },
+        {
+          "byte_end": 7145,
+          "byte_start": 7143,
+          "column_end": 8,
+          "column_start": 6,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "lifetime `'a` defined here",
+          "line_end": 175,
+          "line_start": 175,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 8,
+              "highlight_start": 6,
+              "text": "impl<'a> Field<'a> {"
+            }
+          ]
+        },
+        {
+          "byte_end": 9679,
+          "byte_start": 9670,
+          "column_end": 56,
+          "column_start": 47,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "this usage requires that `name` is borrowed for `'a`",
+          "line_end": 224,
+          "line_start": 224,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 56,
+              "highlight_start": 47,
+              "text": "                let warning = Self::SoundName(&mut name).assign_with_assets("
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0505",
+        "explanation": "A value was moved out while it was still borrowed.\n\nErroneous code example:\n\n```compile_fail,E0505\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let _ref_to_val: &Value = &x;\n    eat(x);\n    borrow(_ref_to_val);\n}\n```\n\nHere, the function `eat` takes ownership of `x`. However,\n`x` cannot be moved because the borrow to `_ref_to_val`\nneeds to last till the function `borrow`.\nTo fix that you can do a few different things:\n\n* Try to avoid moving the variable.\n* Release borrow before move.\n* Implement the `Copy` trait on the type.\n\nExamples:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: &Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    eat(&x); // pass by reference, if it's possible\n    borrow(ref_to_val);\n}\n```\n\nOr:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    borrow(ref_to_val);\n    // ref_to_val is no longer used.\n    eat(x);\n}\n```\n\nOr:\n\n```\n#[derive(Clone, Copy)] // implement Copy trait\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let ref_to_val: &Value = &x;\n    eat(x); // it will be copied here.\n    borrow(ref_to_val);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+      }
+    }
+  },
+  {
+    "reason": "compiler-message",
+    "package_id": "path+file:///D:/MDT/mindustryrust/target/verification/wave114-candidate-src/crates/mindustry#0.1.0",
+    "manifest_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\Cargo.toml",
+    "target": {
+      "kind": [
+        "lib"
+      ],
+      "crate_types": [
+        "lib"
+      ],
+      "name": "mindustry",
+      "src_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\src\\lib.rs",
+      "edition": "2024",
+      "doc": true,
+      "doctest": true,
+      "test": true
+    },
+    "message": {
+      "rendered": "error[E0597]: `sound` does not live long enough\n   --> crates\\mindustry\\src\\modding\\patch_fields.rs:697:33\n    |\n175 | impl<'a> Field<'a> {\n    |      -- lifetime `'a` defined here\n...\n696 |                 let mut sound = String::new();\n    |                     --------- binding `sound` declared here\n697 |                 Self::SoundName(&mut sound).assign(value, registry)?;\n    |                                 ^^^^^^^^^^\n    |                                 |\n    |                                 borrowed value does not live long enough\n    |                                 this usage requires that `sound` is borrowed for `'a`\n...\n700 |             }\n    |             - `sound` dropped here while still borrowed\n\n",
+      "$message_type": "diagnostic",
+      "children": [],
+      "level": "error",
+      "message": "`sound` does not live long enough",
+      "spans": [
+        {
+          "byte_end": 33014,
+          "byte_start": 33004,
+          "column_end": 43,
+          "column_start": 33,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": true,
+          "label": "borrowed value does not live long enough",
+          "line_end": 697,
+          "line_start": 697,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 43,
+              "highlight_start": 33,
+              "text": "                Self::SoundName(&mut sound).assign(value, registry)?;"
+            }
+          ]
+        },
+        {
+          "byte_end": 33132,
+          "byte_start": 33131,
+          "column_end": 14,
+          "column_start": 13,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "`sound` dropped here while still borrowed",
+          "line_end": 700,
+          "line_start": 700,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 14,
+              "highlight_start": 13,
+              "text": "            }"
+            }
+          ]
+        },
+        {
+          "byte_end": 32954,
+          "byte_start": 32945,
+          "column_end": 30,
+          "column_start": 21,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "binding `sound` declared here",
+          "line_end": 696,
+          "line_start": 696,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 30,
+              "highlight_start": 21,
+              "text": "                let mut sound = String::new();"
+            }
+          ]
+        },
+        {
+          "byte_end": 7145,
+          "byte_start": 7143,
+          "column_end": 8,
+          "column_start": 6,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "lifetime `'a` defined here",
+          "line_end": 175,
+          "line_start": 175,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 8,
+              "highlight_start": 6,
+              "text": "impl<'a> Field<'a> {"
+            }
+          ]
+        },
+        {
+          "byte_end": 33014,
+          "byte_start": 33004,
+          "column_end": 43,
+          "column_start": 33,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": true,
+          "label": "this usage requires that `sound` is borrowed for `'a`",
+          "line_end": 697,
+          "line_start": 697,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 43,
+              "highlight_start": 33,
+              "text": "                Self::SoundName(&mut sound).assign(value, registry)?;"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0597",
+        "explanation": "This error occurs because a value was dropped while it was still borrowed.\n\nErroneous code example:\n\n```compile_fail,E0597\nstruct Foo<'a> {\n    x: Option<&'a u32>,\n}\n\nlet mut x = Foo { x: None };\n{\n    let y = 0;\n    x.x = Some(&y); // error: `y` does not live long enough\n}\nprintln!(\"{:?}\", x.x);\n```\n\nHere, `y` is dropped at the end of the inner scope, but it is borrowed by\n`x` until the `println`. To fix the previous example, just remove the scope\nso that `y` isn't dropped until after the println\n\n```\nstruct Foo<'a> {\n    x: Option<&'a u32>,\n}\n\nlet mut x = Foo { x: None };\n\nlet y = 0;\nx.x = Some(&y);\n\nprintln!(\"{:?}\", x.x);\n```\n"
+      }
+    }
+  },
+  {
+    "reason": "compiler-message",
+    "package_id": "path+file:///D:/MDT/mindustryrust/target/verification/wave114-candidate-src/crates/mindustry#0.1.0",
+    "manifest_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\Cargo.toml",
+    "target": {
+      "kind": [
+        "lib"
+      ],
+      "crate_types": [
+        "lib"
+      ],
+      "name": "mindustry",
+      "src_path": "D:\\MDT\\mindustryrust\\target\\verification\\wave114-candidate-src\\crates\\mindustry\\src\\lib.rs",
+      "edition": "2024",
+      "doc": true,
+      "doctest": true,
+      "test": true
+    },
+    "message": {
+      "rendered": "error[E0505]: cannot move out of `sound` because it is borrowed\n   --> crates\\mindustry\\src\\modding\\patch_fields.rs:698:25\n    |\n175 | impl<'a> Field<'a> {\n    |      -- lifetime `'a` defined here\n...\n696 |                 let mut sound = String::new();\n    |                     --------- binding `sound` declared here\n697 |                 Self::SoundName(&mut sound).assign(value, registry)?;\n    |                                 ----------\n    |                                 |\n    |                                 borrow of `sound` occurs here\n    |                                 this usage requires that `sound` is borrowed for `'a`\n698 |                 *name = sound;\n    |                         ^^^^^ move out of `sound` occurs here\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n697 |                 Self::SoundName(&mut sound.clone()).assign(value, registry)?;\n    |                                           ++++++++\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "help",
+          "message": "consider cloning the value if the performance cost is acceptable",
+          "rendered": null,
+          "spans": [
+            {
+              "byte_end": 33014,
+              "byte_start": 33014,
+              "column_end": 43,
+              "column_start": 43,
+              "expansion": null,
+              "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+              "is_primary": true,
+              "label": null,
+              "line_end": 697,
+              "line_start": 697,
+              "suggested_replacement": ".clone()",
+              "suggestion_applicability": "MachineApplicable",
+              "text": [
+                {
+                  "highlight_end": 43,
+                  "highlight_start": 43,
+                  "text": "                Self::SoundName(&mut sound).assign(value, registry)?;"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "level": "error",
+      "message": "cannot move out of `sound` because it is borrowed",
+      "spans": [
+        {
+          "byte_end": 33071,
+          "byte_start": 33066,
+          "column_end": 30,
+          "column_start": 25,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": true,
+          "label": "move out of `sound` occurs here",
+          "line_end": 698,
+          "line_start": 698,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 30,
+              "highlight_start": 25,
+              "text": "                *name = sound;"
+            }
+          ]
+        },
+        {
+          "byte_end": 33014,
+          "byte_start": 33004,
+          "column_end": 43,
+          "column_start": 33,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "borrow of `sound` occurs here",
+          "line_end": 697,
+          "line_start": 697,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 43,
+              "highlight_start": 33,
+              "text": "                Self::SoundName(&mut sound).assign(value, registry)?;"
+            }
+          ]
+        },
+        {
+          "byte_end": 32954,
+          "byte_start": 32945,
+          "column_end": 30,
+          "column_start": 21,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "binding `sound` declared here",
+          "line_end": 696,
+          "line_start": 696,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 30,
+              "highlight_start": 21,
+              "text": "                let mut sound = String::new();"
+            }
+          ]
+        },
+        {
+          "byte_end": 7145,
+          "byte_start": 7143,
+          "column_end": 8,
+          "column_start": 6,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "lifetime `'a` defined here",
+          "line_end": 175,
+          "line_start": 175,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 8,
+              "highlight_start": 6,
+              "text": "impl<'a> Field<'a> {"
+            }
+          ]
+        },
+        {
+          "byte_end": 33014,
+          "byte_start": 33004,
+          "column_end": 43,
+          "column_start": 33,
+          "expansion": null,
+          "file_name": "crates\\mindustry\\src\\modding\\patch_fields.rs",
+          "is_primary": false,
+          "label": "this usage requires that `sound` is borrowed for `'a`",
+          "line_end": 697,
+          "line_start": 697,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 43,
+              "highlight_start": 33,
+              "text": "                Self::SoundName(&mut sound).assign(value, registry)?;"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0505",
+        "explanation": "A value was moved out while it was still borrowed.\n\nErroneous code example:\n\n```compile_fail,E0505\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let _ref_to_val: &Value = &x;\n    eat(x);\n    borrow(_ref_to_val);\n}\n```\n\nHere, the function `eat` takes ownership of `x`. However,\n`x` cannot be moved because the borrow to `_ref_to_val`\nneeds to last till the function `borrow`.\nTo fix that you can do a few different things:\n\n* Try to avoid moving the variable.\n* Release borrow before move.\n* Implement the `Copy` trait on the type.\n\nExamples:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: &Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    eat(&x); // pass by reference, if it's possible\n    borrow(ref_to_val);\n}\n```\n\nOr:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    borrow(ref_to_val);\n    // ref_to_val is no longer used.\n    eat(x);\n}\n```\n\nOr:\n\n```\n#[derive(Clone, Copy)] // implement Copy trait\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let ref_to_val: &Value = &x;\n    eat(x); // it will be copied here.\n    borrow(ref_to_val);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+      }
+    }
+  }
+]

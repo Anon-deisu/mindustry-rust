@@ -1,0 +1,11 @@
+# Actual snapshot64a live atlas observation
+
+One actual native menu/data-mod run, PID59936, natural exit0. Fixed executable snapshot64a-bin/Mindustry.exe SHA25620b2d82b28dec54ccec51fa87fc5be1168aa5aaedd05193a00c22cf002063904. Source manifest SHA256a6b0e28aa0c33bf4da93cea763e47039d6c33807b85630e61a36fb5869dde4a9. Snapshot differs from diagnostic64 only in inspection.rs/main.rs atlas dispatch/renderer.rs immutable observation helper. Exact command/hash/input/timing evidence: native64a-mod-run.json. No Cargo, source edits, Git or root EXE change by this task.
+
+Fresh native64a-mod-data contains the five ordinary fixture inputs copied and SHA256-verified against native64-mod-fixture-manifest.json; no previous settings or launch marker were copied. Original proven UI script only changes capture/data prefix and adds frame75 atlas event. Actual UiTrace opens Database, Chinese search opens canonical port64-fixture-prism-token details at100, returns125 and closes145. No panic/errors.
+
+Actual live Renderer observation at75 finds exact RegionIdentity3551 on mod-atlas://0 with resident NativeTexture10/page4096x4096. Region UVs correspond to offset2,2 and32x32 size; original32x32, offset0, no splits/pads, scale0.25, linear true. CPU crop4096 RGBA bytes SHA256837bff1203ba62a92b826beb20e24f0f4dfe13cec56e0053fc672f79617d3164. It is read from the same published atlas crop/page metadata, not source-PNG reloading or error-region lookup. Metadata: native64a-mod-region.atlas.txt; actual encoded crop: native64a-mod-region.png.
+
+Independent standard-library PNG decoder compared actual saved crop with fixture source: both32x32;421 opaque pixels, zero opaque RGBA mismatches; all1024 alpha values identical;603 transparent pixels,238 transparent RGB differences consistent with atlas bleed. Actual decoded crop hash matches AtlasTrace. Full evidence: native64a-atlas-pixels.json. No expected synthetic image was generated.
+
+Accepted scope: genuine mod content/bundle/UI route plus actual Renderer atlas region/page residency association and correct opaque published CPU pixels. gpu_readback=false: this does not approve GPU framebuffer sampling, visual screenshot fidelity, arbitrary sprites/overrides/ninepatch/transition/outline behavior or general mod compatibility. No extra run was performed.

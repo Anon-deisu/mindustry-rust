@@ -1,15 +1,56 @@
 // Source: Arc/arc-core/src/arc/math/geom/Intersector.java
 // Original authors: badlogicgames@gmail.com, jan.stria, Nathan Sweet.
-//! Polygon containment operations. Other Intersector collision routines remain to port.
+//! Polygon containment and collision operations. Other Intersector routines remain to port.
 use super::{Rect, Vec2};
 pub struct Intersector;
 impl Intersector {
+    /// Source: Intersector.overlaps(Circle, Rect). Tangency is not overlap.
+    pub fn overlaps_circle_rectangle(x: f32, y: f32, radius: f32, rect: Rect) -> bool {
+        let mut closest_x = x;
+        let mut closest_y = y;
+        if x < rect.x {
+            closest_x = rect.x;
+        } else if x > rect.x + rect.width {
+            closest_x = rect.x + rect.width;
+        }
+        if y < rect.y {
+            closest_y = rect.y;
+        } else if y > rect.y + rect.height {
+            closest_y = rect.y + rect.height;
+        }
+        closest_x -= x;
+        closest_x *= closest_x;
+        closest_y -= y;
+        closest_y *= closest_y;
+        closest_x + closest_y < radius * radius
+    }
     /// Distance to the infinite line, not to the finite segment.
     pub fn distance_line_point(start: Vec2, end: Vec2, point: Vec2) -> f32 {
         let dx = end.x - start.x;
         let dy = end.y - start.y;
         let length = ((dx * dx + dy * dy) as f64).sqrt() as f32;
         ((point.x - start.x) * dy - (point.y - start.y) * dx).abs() / length
+    }
+    pub fn nearest_segment_point(start: Vec2, end: Vec2, point: Vec2) -> Vec2 {
+        let length2 = start.dst2(end);
+        if length2 == 0.0 {
+            return start;
+        }
+        let t = ((point.x - start.x) * (end.x - start.x) + (point.y - start.y) * (end.y - start.y))
+            / length2;
+        if t < 0.0 {
+            return start;
+        }
+        if t > 1.0 {
+            return end;
+        }
+        Vec2::new(
+            start.x + t * (end.x - start.x),
+            start.y + t * (end.y - start.y),
+        )
+    }
+    pub fn distance_segment_point(start: Vec2, end: Vec2, point: Vec2) -> f32 {
+        Self::nearest_segment_point(start, end, point).dst(point)
     }
     pub fn intersect_segments(
         a: Vec2,

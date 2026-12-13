@@ -72,21 +72,59 @@ pub fn get_meta<R: Read>(
     input: &mut Reads<R>,
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
+    read: &crate::io::json_io::JsonReadContext<'_>,
 ) -> io::Result<super::SaveMeta> {
-    let (_, tags) = read_metadata(input)?;
-    let rules = super::json_io::read(tags.get("rules").map_or("{}", String::as_str), registry)
+    meta_from_tags(read_meta_tags(input)?, registry, maps, read)
+}
+
+/// The IO-only part of SaveVersion.getMeta. Its StringMap can cross the loading
+/// worker boundary without moving runtime content or objective objects.
+pub(crate) fn read_meta_tags<R: Read>(input: &mut Reads<R>) -> io::Result<BTreeMap<String, String>> {
+    read_header(input)?;
+    read_version(input)?;
+    input.read_i32()?; // SaveVersion.getMeta deliberately ignores the metadata region length.
+    read_string_map(input)
+}
+
+/// SaveVersion.getMeta and readRules both read the same JsonIO rules tag.
+/// Arc's minimal writer can emit a numeric mode name such as 007 unquoted.
+pub(super) fn read_rules(
+    text: &str,
+    registry: &crate::content::ContentRegistry,
+    read: &super::json_io::JsonReadContext<'_>,
+) -> Result<crate::game::Rules, String> {
+    let fields = super::json_reader::parse_document_with_string_fields(
+        &text.replace("io.anuke.", ""),
+        &[
+            "modeName",
+            "mission",
+            "customBackgroundCallback",
+            "backgroundTexture",
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    crate::game::Rules::from_json(&fields.into_serde(), registry, read)
+}
+
+/// Complete metadata construction on the thread that owns canonical game data.
+/// Parsing Rules and mods is part of getMeta success, not merely reading tags.
+pub(crate) fn meta_from_tags(
+    tags: BTreeMap<String, String>,
+    registry: &crate::content::ContentRegistry,
+    maps: Option<&[crate::maps::Map]>,
+    read: &crate::io::json_io::JsonReadContext<'_>,
+) -> io::Result<super::SaveMeta> {
+    let rules = read_rules(tags.get("rules").map_or("{}", String::as_str), registry, read)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    let version = tags
-        .get("version")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let saved = tags.get("saved").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let playtime = tags
-        .get("playtime")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let build = tags.get("build").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let wave = tags.get("wave").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let integer =
+        |key| crate::arc::util::strings::parse_int(tags.get(key).map_or("", String::as_str), 0);
+    let long =
+        |key| crate::arc::util::strings::parse_long(tags.get(key).map_or("", String::as_str), 0);
+    let version = integer("version");
+    let saved = long("saved");
+    let playtime = long("playtime");
+    let build = integer("build");
+    let wave = integer("wave");
     let name = tags.get("mapname").cloned().unwrap_or_default();
     super::SaveMeta::new(
         version, saved, playtime, build, &name, wave, rules, tags, maps,
@@ -98,18 +136,20 @@ pub fn get_meta_file(
     file: &Path,
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
+    read: &crate::io::json_io::JsonReadContext<'_>,
 ) -> io::Result<super::SaveMeta> {
     get_stream(file)
-        .and_then(|mut input| get_meta(&mut input, registry, maps))
-        .or_else(|_| get_meta(&mut get_backup_stream(file)?, registry, maps))
+        .and_then(|mut input| get_meta(&mut input, registry, maps, read))
+        .or_else(|_| get_meta(&mut get_backup_stream(file)?, registry, maps, read))
 }
 
 pub fn is_save_valid(
     file: &Path,
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
+    read: &crate::io::json_io::JsonReadContext<'_>,
 ) -> bool {
-    get_meta_file(file, registry, maps).is_ok()
+    get_meta_file(file, registry, maps, read).is_ok()
 }
 
 /// Serialized regions are retained intact until their domain loaders run.
@@ -196,9 +236,15 @@ pub fn write_document<W: Write>(output: &mut Writes<W>, document: &SaveDocument)
     Ok(())
 }
 pub fn write_file(file: &Path, document: &SaveDocument) -> io::Result<()> {
-    let encoder = ZlibEncoder::new(File::create(file)?, Compression::default());
-    let mut output = Writes::new(encoder);
+    let mut output = open_output(file)?;
     write_document(&mut output, document)?;
     output.into_inner().finish()?;
     Ok(())
+}
+
+pub(crate) fn open_output(file: &Path) -> io::Result<Writes<ZlibEncoder<File>>> {
+    Ok(Writes::new(ZlibEncoder::new(
+        File::create(file)?,
+        Compression::default(),
+    )))
 }

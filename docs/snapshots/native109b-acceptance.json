@@ -1,0 +1,245 @@
+{
+  "created_utc": "2026-12-05T03:43:11.241298+00:00",
+  "accepted": true,
+  "scope": "Actual EditorMaps/NewMap/MapInfo/six Assets tabs/return/save, metadata persistence and visible icon correction; artifact publication stays with root",
+  "game_process_count": 1,
+  "source_snapshot": "snapshot109b-src",
+  "source_manifest_sha256": "c4afb422f97a6c03cf8f6e9274241ed722ebdbc823dea858e8093a12c8d6f7a4",
+  "source_files_checked": 1742,
+  "source_hash_mismatches": [],
+  "source_changes_from109a": [
+    "crates/mindustry/src/editor/map_assets_dialog.rs",
+    "crates/mindustry/src/editor/map_info_dialog.rs",
+    "crates/mindustry/src/editor/map_objective_fields.rs",
+    "crates/mindustry/src/editor/map_objectives_canvas.rs",
+    "crates/mindustry/src/editor/sector_generate_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_generate_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs"
+  ],
+  "executable_sha256": "9e6fa0e6ec963cabf1cfcfb20a70cf736227dc38b671ad5edabe296fe5c2cbed",
+  "build_evidence_sha256": "e381de80536034111d691b6b44222ae44401b6bfaa746f194f9d3eca3a1b89ad",
+  "build_exit_code": 0,
+  "build_exit_sha256": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+  "run_record": "native109b-editor-run.json",
+  "run_record_sha256": "c0e380d9b2e794a169c797e96c2fdf0ab329cdf517846209af25c01eaf73d5a6",
+  "pid": 51312,
+  "exit_code": 0,
+  "termination": "natural_exit",
+  "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr_sha256": "81471c678c0d9a8994817768a787bc8d93720b873d6b769fc8479b6b6ef2677e",
+  "panic_or_gl_error_lines": [],
+  "input_sha256": "aaa709d0206d51f68f57b317770b050c795b170660ae928334fa87e10e0c349c",
+  "input_template_preserved_except_output_trace_prefix_and_metadata_names": true,
+  "images": {
+    "native109b-editor-assets-bundle.png": "3fcba7473adbc2d39433f527a491e988ff3fe603c4257b14575ff4808560c8f4",
+    "native109b-editor-assets-content.png": "794255589ba49abc22f65aba2af3b98f178e1487ca2513055087be57cf774958",
+    "native109b-editor-assets-image.png": "f1f27bfe301c0b1844c46d0863a08abf1cc819f6d9423d25885b4b670ed59d27",
+    "native109b-editor-assets-music.png": "7854a1d771dc6f5350512e002d5ab8c61250a0763a1bdaa99039d2b1a32271a2",
+    "native109b-editor-assets-patch.png": "c61daa3cdc95f86b84904bcc34cb1cebd132da317c2fe4467f52836cce46eb4d",
+    "native109b-editor-assets-return.png": "ed415a9c9594062521f45d450d4678e367911a6798bdea773f3a175353c37e57",
+    "native109b-editor-assets-sound.png": "443e52ed63999e562888c13a9fa7b05a0fd781c5ec93fe1c395287ee1cfcab5e",
+    "native109b-editor-created.png": "b9ac1e70058e29906e42c7cd1aef3f9543e1e84c8d0cf22c4f95f2cb783c60af",
+    "native109b-editor-final.png": "6a73930326103ce703c75c3afd4fcb95b459dd9c27242d3a315cc276b23e3be8",
+    "native109b-editor-info.png": "5c4e74dfe20975b7d78316c9f969c31fd0f03c709cb70dc89b46e966f90fc407",
+    "native109b-editor-library.png": "351759342c006496abc5b23590960ce794dcff27b1066917d241461be9c4242b",
+    "native109b-editor-menu.png": "9b2c38542214ce9e4f4977a7461012c440935752fa2310149447cac29ed9652b",
+    "native109b-editor-metadata.png": "29373b6fb8e059dbb17e7a01a7c28864f81e038d8dd627bba10b112857a814d2",
+    "native109b-editor-name.png": "b0856382f4a0fc7a7d66292e1346409012abbac69bc6a943187c240596770908",
+    "native109b-editor-saved.png": "b9eb611c654fc96fb4c7615da8133a66f1e0ab47aae183ffc424a54577e8add9"
+  },
+  "metadata_file": "native109b-editor-metadata.json",
+  "metadata_file_sha256": "a83947421ea316e44755cab610e4d1c5dd4567a6a8963d727093d2e109e5ad86",
+  "metadata_parser": "native49a-metadata-read.py save(path)",
+  "metadata_parser_sha256": "c1451b1a68e61c7075818cf7755de97aa831d359ac5d439f9c452704f9eed694",
+  "actual_map": {
+    "file": "target\\verification\\native109b-editor-data\\maps\\Native109bEditor.msav",
+    "sha256": "df4e2b438cd283562558a98315c8e7b2766fc581819014a5b23383cba1a6345a",
+    "bytes": 5483,
+    "version": 13,
+    "metadata_bytes": 3250,
+    "modified_utf_bytes": {
+      "author": 16,
+      "build": 2,
+      "controlGroups": 51,
+      "controlledType": 4,
+      "description": 21,
+      "hasExternalAssets": 5,
+      "height": 3,
+      "locales": 2,
+      "mapname": 7,
+      "mods": 2,
+      "name": 16,
+      "nocores": 4,
+      "playerteam": 1,
+      "playtime": 1,
+      "rules": 2630,
+      "saved": 13,
+      "sectorPreset": 0,
+      "stats": 193,
+      "tick": 1,
+      "viewpos": 5,
+      "wave": 1,
+      "wavetime": 1,
+      "width": 3
+    },
+    "rules_team_count": 0,
+    "rules_teams": {},
+    "tags_without_rules": {
+      "author": "Native109bAuthor",
+      "build": "-1",
+      "controlGroups": "[null,null,null,null,null,null,null,null,null,null]",
+      "controlledType": "null",
+      "description": "Native109bDescription",
+      "hasExternalAssets": "false",
+      "height": "200",
+      "locales": "{}",
+      "mapname": "unknown",
+      "mods": "[]",
+      "name": "Native109bEditor",
+      "nocores": "true",
+      "playerteam": "1",
+      "playtime": "0",
+      "saved": "1796442109976",
+      "sectorPreset": "",
+      "stats": "{\"enemyUnitsDestroyed\":0,\"wavesLasted\":0,\"buildingsBuilt\":0,\"buildingsDeconstructed\":0,\"buildingsDestroyed\":0,\"unitsCreated\":0,\"coreItemCount\":{},\"placedBlockCount\":{},\"destroyedBlockCount\":{}}",
+      "tick": "0",
+      "viewpos": "(0,0)",
+      "wave": "1",
+      "wavetime": "0",
+      "width": "200"
+    }
+  },
+  "metadata_checks": {
+    "name": {
+      "expected": "Native109bEditor",
+      "actual": "Native109bEditor",
+      "passed": true
+    },
+    "description": {
+      "expected": "Native109bDescription",
+      "actual": "Native109bDescription",
+      "passed": true
+    },
+    "author": {
+      "expected": "Native109bAuthor",
+      "actual": "Native109bAuthor",
+      "passed": true
+    },
+    "width": {
+      "expected": "200",
+      "actual": "200",
+      "passed": true
+    },
+    "height": {
+      "expected": "200",
+      "actual": "200",
+      "passed": true
+    }
+  },
+  "actual_trace_lines": [
+    "[InputTrace] label=\"native109b-editor-library\" frame=45 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+    "[UiTrace] label=\"native109b-editor-library\" frame=45 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[InputTrace] label=\"native109b-editor-created\" frame=120 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+    "[UiTrace] label=\"native109b-editor-created\" frame=120 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[InputTrace] label=\"native109b-editor-assets\" frame=235 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+    "[UiTrace] label=\"native109b-editor-assets\" frame=235 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[InputTrace] label=\"native109b-editor-saved\" frame=520 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+    "[UiTrace] label=\"native109b-editor-saved\" frame=520 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+  ],
+  "trace_scope": "Generic trace flags do not expose editor child dialogs; actual captures and actual persisted map establish the route.",
+  "assets_tabs": [
+    {
+      "frame": 235,
+      "file": "native109b-editor-assets-patch.png",
+      "actual_tab": "Patch",
+      "visible_title": "补丁",
+      "image_sha256": "c61daa3cdc95f86b84904bcc34cb1cebd132da317c2fe4467f52836cce46eb4d"
+    },
+    {
+      "frame": 270,
+      "file": "native109b-editor-assets-content.png",
+      "actual_tab": "Content",
+      "visible_title": "内容",
+      "image_sha256": "794255589ba49abc22f65aba2af3b98f178e1487ca2513055087be57cf774958"
+    },
+    {
+      "frame": 305,
+      "file": "native109b-editor-assets-image.png",
+      "actual_tab": "Bundle",
+      "visible_title": "语言包",
+      "image_sha256": "f1f27bfe301c0b1844c46d0863a08abf1cc819f6d9423d25885b4b670ed59d27"
+    },
+    {
+      "frame": 340,
+      "file": "native109b-editor-assets-bundle.png",
+      "actual_tab": "Image",
+      "visible_title": "图像",
+      "image_sha256": "3fcba7473adbc2d39433f527a491e988ff3fe603c4257b14575ff4808560c8f4"
+    },
+    {
+      "frame": 375,
+      "file": "native109b-editor-assets-sound.png",
+      "actual_tab": "Sound",
+      "visible_title": "音效",
+      "image_sha256": "443e52ed63999e562888c13a9fa7b05a0fd781c5ec93fe1c395287ee1cfcab5e"
+    },
+    {
+      "frame": 410,
+      "file": "native109b-editor-assets-music.png",
+      "actual_tab": "Music",
+      "visible_title": "音乐",
+      "image_sha256": "7854a1d771dc6f5350512e002d5ab8c61250a0763a1bdaa99039d2b1a32271a2"
+    }
+  ],
+  "visual_observations": [
+    {
+      "file": "native109b-editor-library.png",
+      "frame": 45,
+      "observed": "Actual EditorMaps library, map previews and NewMap/import footer; footer icons visually aligned."
+    },
+    {
+      "file": "native109b-editor-metadata.png",
+      "frame": 205,
+      "observed": "Actual typed name/description/author; MapInfo icon/label pairs visually aligned. Lower scroll-pane clipping remains the previous layout."
+    },
+    {
+      "file": "native109b-editor-assets-content.png",
+      "frame": 270,
+      "observed": "Selected Content icon is aligned with adjacent unselected assets icons; search image is aligned with search field."
+    },
+    {
+      "file": "native109b-editor-assets-return.png",
+      "frame": 435,
+      "observed": "Actual editor canvas restored after one Escape, not MapInfo."
+    },
+    {
+      "file": "native109b-editor-saved.png",
+      "frame": 520,
+      "observed": "Actual editor shows saved notification."
+    }
+  ],
+  "created_return_images_byte_identical": false,
+  "assets_scope": "Six empty-asset tabs were traversed through real input; no asset import/edit requested or exercised.",
+  "source_route_contract": {
+    "asset_order": "modding/data/data_asset_type.rs:24-31: Patch,Content,Bundle,Image,Sound,Music",
+    "tab_changes": "editor/map_assets_dialog.rs:507-519 and 1064-1069",
+    "open_assets": "editor/map_info_dialog.rs:348-350 hides MapInfo before opening Assets",
+    "escape": "editor/map_assets_dialog.rs:914-918 closes Assets",
+    "save": "desktop/src/ui_actions.rs:543-561 prepare_save -> write_map -> saved_map -> saved notification"
+  },
+  "related_prior_evidence": {
+    "startup_and_gameplay_save": "native109a-acceptance.json",
+    "sha256": "1812fdc5f61ef2f1782db42f06834c396d3c553d84116358117b0495496d8763",
+    "not_rerun_or_relabelled109b": true
+  },
+  "operations": {
+    "fresh_isolated_profile": true,
+    "source_modified": false,
+    "cargo_or_tests_run_by_runner": false,
+    "git_used": false,
+    "root_executable_replaced": false,
+    "game_state_injected": false,
+    "repeat_attempts": 0
+  }
+}

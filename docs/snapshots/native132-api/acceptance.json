@@ -1,0 +1,55 @@
+{
+  "status": "ACCEPTED_REAL_HEADLESS_MENU_OUTGOING",
+  "snapshot": "diagnostic132a",
+  "accepted_utc": "2026-12-07T10:16:54.345572+00:00",
+  "pid": 18228,
+  "exit_code": 0,
+  "executable_sha256": "a60f2a0081640fce26838648600576cae568f530ff8a6c388de2831ee37845a2",
+  "source_manifest_sha256": "8a489122eb00d705d2047f15c652fe6df8bca3d64662b8fa36af1a16e2051a6f",
+  "run_record": "target/verification/native132-api/run.json",
+  "run_sha256": "d6a472496d307ef5324907707768c44f680af395134e28cb0a9ad956ffcbe58a",
+  "artifacts_sha256": {
+    "run.py": "4e0510ba0cefa08962c56beceabd689d871fd7e29ed632c4257b239ae9075c07",
+    "registration.js": "324ffaa185e79eed3b0eaee3ac122a5763b6b664e32a46f0f8077ee6ef616bfb",
+    "outgoing.js": "47e4b831584989f7d5281f559b2d60ebc2d091ef02eba87c8644a3b16be1b560",
+    "expected.json": "e5ebfd077a924a7e25a7e607c294edad52d265a7c589575848b03c605e0f6424",
+    "stdout.log": "3d17edce882dc7a8b09ba096bd279faa3c7e504540b2662ef21c35287e97fe9b",
+    "stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "verified": [
+    "One real localhost TCP/UDP client completes admission, receives the entire15477-byte world stream, then sends ordinary ConnectConfirm.",
+    "ConnectionEvent and ConnectPacketEvent retain the identical real NetConnectionRef; the captured target reports hasConnected=true.",
+    "Five broadcast calls and five leading-NetConnectionRef calls each deliver the exact expected full TCP frame: menu (75), followUpMenu (53), hideFollowUpMenu (56), textInput (144), textInput2 (145).",
+    "Nullable title/message/default and inner option text, nested option lengths, numeric boolean and allowEmpty boolean all match exact wire bytes.",
+    "Both textInput overloads remain distinct; explicit allowEmpty=false still sends145. No130a incoming-menu replies were rerun.",
+    "Normal server exit0 and empty stderr; no production source/API changes or visible windows."
+  ],
+  "js_result": {
+    "sent": true,
+    "packetCount": 10,
+    "targetHasConnected": true,
+    "capturedConnections": 1,
+    "packetIdentity": [
+      true
+    ]
+  },
+  "packet_matches": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+  ],
+  "scope_limits": [
+    "Single target client: proves exact receipt through broadcast and targeted branches, not exclusion of a second client.",
+    "Protocol client consumes but does not decode/render/simulate the received world. No local Menus UI, full multiplayer, offline/client no-send gate, compressed/long strings or unpaired UTF16 test.",
+    "No incoming-menu callback, headless local presentation error or all other Call API validation is included."
+  ],
+  "user_profile_modified": false,
+  "new_build_or_production_api": false
+}

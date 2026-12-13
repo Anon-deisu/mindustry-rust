@@ -1,0 +1,36 @@
+{
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_SUCCESS_READY_FOR_NATIVE",
+  "completed_utc": "2026-12-06T12:33:44.987735+00:00",
+  "source_snapshot": "target\\verification\\diagnostic125e-src",
+  "source_files": 1902,
+  "source_manifest_sha256": "7a302b191ba992118affb4cc73233f7bb48104443186ac2596548d7151c8f021",
+  "desktop": "target\\verification\\diagnostic125e-bin\\Mindustry.exe",
+  "desktop_sha256": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "server": "target\\verification\\diagnostic125e-bin\\mindustry-server.exe",
+  "server_sha256": "09cfbffd56606314583eb115c8fd4657b181191dd6957750ee776f9f83598fb9",
+  "evidence": {
+    "check125e": {
+      "evidence": "target\\verification\\check125e-evidence.json",
+      "sha256": "e602feda027634f5dab3e3b145b5b3a1b0fd41dc2b3386f16a0951e5803b21b8",
+      "exit_code": 0
+    },
+    "build125e": {
+      "evidence": "target\\verification\\build125e-evidence.json",
+      "sha256": "557e96cca6f8d7db4763db3b61afe5c34737e0fcdb95b39e11e23bc25e002a7d",
+      "exit_code": 0
+    },
+    "build125e-server": {
+      "evidence": "target\\verification\\build125e-server-evidence.json",
+      "sha256": "40af7219f3974b01444df620ad88f0099a1ddfb59fd0fc5f33ef14ab6c4cb933",
+      "exit_code": 0
+    }
+  },
+  "repair_scope": "125d + ItemTurret original ammo hover bar; one building_bars source file only. No126a or new API layer. Actual empty/full/after-shot visual acceptance pending.",
+  "no_source_changes_after_freeze": true,
+  "ran_native": false,
+  "ran_tests": false,
+  "ran_git": false,
+  "root_dist_and_user_data_untouched": true,
+  "session": 36365,
+  "session_exit_code": 0
+}

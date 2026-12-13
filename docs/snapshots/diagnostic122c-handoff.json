@@ -1,0 +1,36 @@
+{
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_SUCCESS_READY_FOR_NATIVE",
+  "completed_utc": "2026-12-06T05:37:06.070256+00:00",
+  "source_snapshot": "target\\verification\\diagnostic122c-src",
+  "source_files": 1859,
+  "source_manifest_sha256": "95f080a90a6d3860540919685c38bcc8ffa72193e0f05d506823c6203e656589",
+  "desktop": "target\\verification\\diagnostic122c-bin\\Mindustry.exe",
+  "desktop_sha256": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
+  "server": "target\\verification\\diagnostic122c-bin\\mindustry-server.exe",
+  "server_sha256": "069947040ae48b904ed4d214c58ab1ef9778a9e3b0f41f0add0b04bb9f2317af",
+  "evidence": {
+    "check122c": {
+      "evidence": "target\\verification\\check122c-evidence.json",
+      "sha256": "31d8364048f8016133c86943bc413133f4250a5947fcfc023d81e117cb0e9fd3",
+      "exit_code": 0
+    },
+    "build122c": {
+      "evidence": "target\\verification\\build122c-evidence.json",
+      "sha256": "8ccdaff11aa12b37a21e19dad1a785fa70d0b923f1cda342ef20758609082c07",
+      "exit_code": 0
+    },
+    "build122c-server": {
+      "evidence": "target\\verification\\build122c-server-evidence.json",
+      "sha256": "8ea0230ceefda87c6bbc75c82ffb2c8d6a2ef96934ec4f05c6cd1451712a6bb3",
+      "exit_code": 0
+    }
+  },
+  "repair_scope": "122b + original shield shader composition and independent Host/Menu/Schematic retained event owners and actual schematic save UI. Excludes large pending migration layers.",
+  "no_source_changes_after_freeze": true,
+  "ran_native": false,
+  "ran_tests": false,
+  "ran_git": false,
+  "root_dist_and_user_data_untouched": true,
+  "session": 43242,
+  "session_exit_code": 0
+}

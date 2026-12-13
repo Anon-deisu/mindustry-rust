@@ -18,3 +18,21 @@ pub struct Host {
     pub ping: i32,
     pub port: i32,
 }
+
+/// The Host retained by a JoinDialog card and ClientPreConnectEvent.
+/// Network discovery moves its decoded Host into this owner on the UI thread.
+#[derive(Clone, Debug)]
+pub struct HostRef(std::rc::Rc<std::cell::RefCell<Host>>);
+
+impl HostRef {
+    pub fn new(host: Host) -> Self {
+        Self(std::rc::Rc::new(std::cell::RefCell::new(host)))
+    }
+    pub fn borrow(&self) -> std::cell::Ref<'_, Host> { self.0.borrow() }
+    pub fn borrow_mut(&self) -> std::cell::RefMut<'_, Host> { self.0.borrow_mut() }
+    pub fn allocation_id(&self) -> usize { std::rc::Rc::as_ptr(&self.0) as usize }
+}
+impl PartialEq for HostRef {
+    fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.0, &other.0) }
+}
+impl Eq for HostRef {}

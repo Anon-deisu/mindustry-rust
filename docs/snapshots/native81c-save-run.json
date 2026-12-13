@@ -1,0 +1,43 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot81c-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native81c-save-data",
+    "--hidden",
+    "--frames",
+    "840",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native81c-save-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native81c-save.events",
+    "--map",
+    "D:\\MDT\\mindustryrust\\target\\assets\\maps\\default\\maze.msav"
+  ],
+  "start_utc": "2026-12-03T11:21:08.349740+00:00",
+  "source_snapshot": "snapshot81c-src",
+  "exe_sha256": "dcdc6f0e971f7bff1eee9aeb8b33b1e776954984d54cb62f19178d0e8634438b",
+  "map_sha256": "a7b4443a153c1e0100ec0ab23d2536272f9dfa864fea3c340110f329523b51fb",
+  "input_sha256": "e045e0c5c8ef7d01aedba30d26b055df6e1c0750a0be540041b136a3b65dc02a",
+  "seed": "Runtime system-time seed; chosen seed not logged",
+  "requested_logical_size": "900x700",
+  "audio": true,
+  "pid": 62324,
+  "exit_code": 0,
+  "end_utc": "2026-12-03T11:21:40.339614+00:00",
+  "captures": {
+    "target\\verification\\native81c-save-final.png": "5ed45ff6904900771d14d6b7962fe1fd6a35f60c847f7694e61cfc99d1a6ba11",
+    "target\\verification\\native81c-save-loaded.png": "ec93caa8dc0b9548bc3a828b4b6d687648da0571ae96f4274b1415811fc0d399",
+    "target\\verification\\native81c-save-reset.png": "0277447292f74759fe08075f93d94b0ab3a067d978a5678b705eac831cc65fcb",
+    "target\\verification\\native81c-save-saved.png": "cb2321db0fe12e2ee416eb9eba075ed9bf4802f142774d10bbe89a01de10b09f"
+  }
+}

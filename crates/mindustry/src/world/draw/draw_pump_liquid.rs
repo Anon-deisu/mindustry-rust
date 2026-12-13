@@ -11,14 +11,14 @@ use crate::{
 pub struct DrawPumpLiquid;
 impl DrawBehavior for DrawPumpLiquid {
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, _: &mut Rand) {
-        if let Some(id) = c.liquid_drop {
-            let liquid = &c.world.liquids[id as usize];
+        if let Some(reference) = &c.liquid_drop {
+            let liquid = c.world.liquids.resolve(reference);
             Drawf::liquid(
                 d,
                 &r.region(&format!("{}-liquid", c.block.name)),
                 c.building.x,
                 c.building.y,
-                c.building.liquids.as_ref().unwrap().get(id) / c.block.liquid_capacity,
+                c.building.liquids.as_ref().unwrap().get(reference) / c.block.liquid_capacity,
                 liquid.color,
                 0.0,
             );

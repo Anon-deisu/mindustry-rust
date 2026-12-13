@@ -1,0 +1,60 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 262.5
+36 left down
+37 left up
+55 capture D:/MDT/mindustryrust/target/verification/native125-campaign/campaign125d/campaign-choice.png
+65 move 435 375
+66 left down
+67 left up
+75 move 675 990
+76 left down
+77 left up
+95 capture D:/MDT/mindustryrust/target/verification/native125-campaign/campaign125d/sector-selected.png
+170 move 675 1006.5
+171 left down
+172 left up
+280 trace campaign-landed
+280 capture D:/MDT/mindustryrust/target/verification/native125-campaign/campaign125d/landed.png
+400 trace before-mining
+410 move 643 717
+411 left down
+412 left up
+450 trace mining-started
+450 capture D:/MDT/mindustryrust/target/verification/native125-campaign/campaign125d/mining-started.png
+550 trace mining-progress
+550 capture D:/MDT/mindustryrust/target/verification/native125-campaign/campaign125d/mining-progress.png
+610 right down
+611 right up
+620 move 1078 1014
+621 left down
+622 left up
+650 capture D:/MDT/mindustryrust/target/verification/native125-campaign/campaign125d/research.png
+650 trace research-open
+670 key escape down
+671 key escape up
+690 key escape down
+691 key escape up
+700 capture D:/MDT/mindustryrust/target/verification/native125-campaign/campaign125d/pause-before-abandon.png
+700 trace before-abandon
+710 move 847.5 303.75
+711 left down
+712 left up
+725 capture D:/MDT/mindustryrust/target/verification/native125-campaign/campaign125d/abandon-confirm.png
+735 move 802.5 589.5
+736 left down
+737 left up
+770 trace after-core-loss
+770 capture D:/MDT/mindustryrust/target/verification/native125-campaign/campaign125d/after-core-loss.png
+850 trace loss-delay
+850 capture D:/MDT/mindustryrust/target/verification/native125-campaign/campaign125d/loss-delay.png
+1530 trace loss-dialog
+1530 capture D:/MDT/mindustryrust/target/verification/native125-campaign/campaign125d/loss-dialog.png
+1650 trace before-continue
+1650 capture D:/MDT/mindustryrust/target/verification/native125-campaign/campaign125d/before-continue.png
+1700 move 675 990
+1701 left down
+1702 left up
+1770 trace after-continue
+1770 capture D:/MDT/mindustryrust/target/verification/native125-campaign/campaign125d/after-continue.png

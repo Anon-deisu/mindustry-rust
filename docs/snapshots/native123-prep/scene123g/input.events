@@ -1,0 +1,71 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+210 trace loaded-existing
+215 capture D:/MDT/mindustryrust/target/verification/native123-prep/scene123g/loaded-existing.png
+230 move 675 365
+231 left down
+232 left up
+250 capture D:/MDT/mindustryrust/target/verification/native123-prep/scene123g/payload-config.png
+260 move 675 482
+261 left down
+262 left up
+270 text 耀星
+290 capture D:/MDT/mindustryrust/target/verification/native123-prep/scene123g/quasar-filtered.png
+300 move 465 545
+301 left down
+302 left up
+310 move 100 500
+350 trace first-quasar
+355 capture D:/MDT/mindustryrust/target/verification/native123-prep/scene123g/first-quasar.png
+400 trace units-live
+410 move 795 365
+435 capture D:/MDT/mindustryrust/target/verification/native123-prep/scene123g/unit-hover.png
+460 key escape down
+461 key escape up
+465 trace before-save-paused
+470 move 502.5 498.75
+471 left down
+472 left up
+475 capture D:/MDT/mindustryrust/target/verification/native123-prep/scene123g/save-dialog.png
+475 trace save-dialog
+480 move 675 350
+481 left down
+482 left up
+485 key enter down
+486 key enter up
+550 capture D:/MDT/mindustryrust/target/verification/native123-prep/scene123g/saved.png
+550 trace saved
+555 key escape down
+556 key escape up
+570 key escape down
+571 key escape up
+580 move 675 693.75
+581 left down
+582 left up
+590 move 802.5 589.5
+591 left down
+592 left up
+625 capture D:/MDT/mindustryrust/target/verification/native123-prep/scene123g/reset-before-load.png
+625 trace reset-before-load
+635 move 307.5 262.5
+636 left down
+637 left up
+655 move 652.5 577.5
+656 left down
+657 left up
+665 trace load-dialog
+675 move 675 350
+676 left down
+677 left up
+745 capture D:/MDT/mindustryrust/target/verification/native123-prep/scene123g/loaded.png
+745 trace loaded
+760 move 795 365
+780 capture D:/MDT/mindustryrust/target/verification/native123-prep/scene123g/loaded-unit-hover.png
+810 trace final-state

@@ -1,0 +1,38 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 367.5
+36 left down
+37 left up
+60 capture D:\MDT\mindustryrust\target\verification\native138-java160/recheck138a\join-page.png
+80 move 826.5 990
+81 left down
+82 left up
+85 capture D:\MDT\mindustryrust\target\verification\native138-java160/recheck138a\address.png
+90 key enter down
+91 key enter up
+105 capture D:\MDT\mindustryrust\target\verification\native138-java160/recheck138a\remote-card.png
+125 move 500 500
+126 left down
+127 left up
+220 capture D:\MDT\mindustryrust\target\verification\native138-java160/recheck138a\join-early.png
+220 trace join-early
+500 capture D:\MDT\mindustryrust\target\verification\native138-java160/recheck138a\join-world.png
+500 trace join-world
+600 key 1 down
+601 key 1 up
+603 key 1 down
+604 key 1 up
+625 move 803 525
+626 left down
+627 left up
+800 move 1200 1000
+850 capture D:/MDT/mindustryrust/target/verification/native138-java160/recheck138a/join-built.png
+850 trace join-built
+860 move 803 525
+861 right down
+862 right up
+870 right down
+872 right up
+950 capture D:/MDT/mindustryrust/target/verification/native138-java160/recheck138a/join-final.png
+950 trace join-final

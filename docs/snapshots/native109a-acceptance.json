@@ -1,0 +1,398 @@
+{
+  "created_utc": "2026-12-05T03:36:01.561481+00:00",
+  "accepted": true,
+  "scope": "real startup/loading/menu and native102 save baseline; artifact publication remains root-owned",
+  "game_process_count": 2,
+  "source_snapshot": "snapshot109a-src",
+  "source_manifest_sha256": "a602313481b0a578a7e72243b3bc07b65e75d7a78d0a5f990d6eb65ad8ca6c8f",
+  "source_files_checked": 1742,
+  "source_hash_mismatches": [],
+  "changed_paths_against107": [
+    "crates/desktop/src/main.rs",
+    "crates/desktop/src/startup_launcher.rs"
+  ],
+  "executable_sha256": "6c45b14d08813ee0e83278211356f1b251e9fd588340ddba35267ce068d4a12e",
+  "build_evidence_sha256": "b2102fa16b795ebdaf1f29e826d537a4f1dc60346c04d1662905aaaabe1f845d",
+  "build_exit_code": 0,
+  "build_exit_sha256": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+  "preparation_sha256": "79b52e86cc6b9d3865e7ef6b64b10fde7d8fbde67fb829c7e7040370d07e88c3",
+  "runs": {
+    "native109a-startup": {
+      "record": "native109a-startup-run.json",
+      "record_sha256": "d1618fdfef317b04b7dd5ec54143d1d3046af44fa70dc74b6b792661aac1d5bb",
+      "pid": 48948,
+      "exit_code": 0,
+      "termination": "natural_exit",
+      "start_utc": "2026-12-05T03:34:01.713563+00:00",
+      "end_utc": "2026-12-05T03:34:06.757074+00:00",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "fd171de06329a21c4aafddc4208d6464735b0e636a863d9df929449a65dbcf71",
+      "images": {
+        "native109a-startup-menu.png": "8a7b38a7d4f44a4c3d88cff296e53f5fa710835f804b45474d77868a8eba778a"
+      },
+      "panic_or_stack_overflow": false,
+      "gl_error_lines": []
+    },
+    "native109a-save": {
+      "record": "native109a-save-run.json",
+      "record_sha256": "2927a174ea9e84f14d734823c6535dd9f53995a773d4f24b883fc55fae59df41",
+      "pid": 5948,
+      "exit_code": 0,
+      "termination": "natural_exit",
+      "start_utc": "2026-12-05T03:34:11.981816+00:00",
+      "end_utc": "2026-12-05T03:34:44.344489+00:00",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "f0f18ba24554b555be5e07d37a9f7409a320af0526d37515120b903629bf0c08",
+      "images": {
+        "native109a-save-final.png": "8645d32c51556c018d27055f23b6298f72c62ce054cea384b26d36b2faadd18a",
+        "native109a-save-loaded.png": "954d14f57a6275038a7c0162864c971f35898b4c94942910ded4bb322173e922",
+        "native109a-save-reset.png": "9aa1bc17c4756df1989ce96bf026406bd05ccc7738241c2c2a100a8c9b904a1b",
+        "native109a-save-saved.png": "40e5b8287c03f5a2a3a0774d7afab9f5cfda046fa731d93a367be02eab38870d"
+      },
+      "panic_or_stack_overflow": false,
+      "gl_error_lines": []
+    }
+  },
+  "startup": {
+    "passed": true,
+    "stage_image_pairs": 11,
+    "total_tasks": 31,
+    "completed_tasks": 31,
+    "stages": [
+      {
+        "metadata_file": "native109a-loading\\loading-00-settings.json",
+        "metadata_sha256": "c3f6659239577d0907846bc7ad381e91c6e23228b0380a5991f0e4e89d5a54f4",
+        "image_file": "native109a-loading\\loading-00-settings.png",
+        "image_sha256": "ea0c9e8e109b2f1ab30387f3838db8eabaa600e245c395eb12fca04137a96cac",
+        "source": "real-default-framebuffer-before-swap",
+        "stage_index": 0,
+        "stage_name": "settings",
+        "completed_tasks": 0,
+        "remaining_tasks": 31,
+        "total_tasks": 31,
+        "width": 1350,
+        "height": 1050,
+        "scale_factor": 1.5,
+        "ui_scale": 1,
+        "elapsed_ms": 43
+      },
+      {
+        "metadata_file": "native109a-loading\\loading-02-tech.json",
+        "metadata_sha256": "280d607fc7572e4d47e3c00c41c7c7bd973041422f493316d9854e3b0fce773a",
+        "image_file": "native109a-loading\\loading-02-tech.png",
+        "image_sha256": "1820d3a9daadd6cb1111983923d3062270eca1ebb29ad0e2c2d1fb1ebbe34f8e",
+        "source": "real-default-framebuffer-before-swap",
+        "stage_index": 2,
+        "stage_name": "tech",
+        "completed_tasks": 2,
+        "remaining_tasks": 29,
+        "total_tasks": 31,
+        "width": 1350,
+        "height": 1050,
+        "scale_factor": 1.5,
+        "ui_scale": 1,
+        "elapsed_ms": 196
+      },
+      {
+        "metadata_file": "native109a-loading\\loading-07-runtime.json",
+        "metadata_sha256": "9c1d1915a1c44e98dd6601769f0010a9429030959e6abe5d31d55b7270e8fd8f",
+        "image_file": "native109a-loading\\loading-07-runtime.png",
+        "image_sha256": "f78dd520656ef2f439c566f72871fe6a3107f5e5bfbbb840911e949c4faf2bfd",
+        "source": "real-default-framebuffer-before-swap",
+        "stage_index": 7,
+        "stage_name": "runtime",
+        "completed_tasks": 7,
+        "remaining_tasks": 24,
+        "total_tasks": 31,
+        "width": 1350,
+        "height": 1050,
+        "scale_factor": 1.5,
+        "ui_scale": 1,
+        "elapsed_ms": 311
+      },
+      {
+        "metadata_file": "native109a-loading\\loading-14-control.json",
+        "metadata_sha256": "b731e591df8a36a7f44bade347b34d37c0c6ba835777efbfe8f51c91fe051a05",
+        "image_file": "native109a-loading\\loading-14-control.png",
+        "image_sha256": "5b65aa5643a33dc4aa4cb63c1008443343293405c90f2d57024d00ac1ea35ff3",
+        "source": "real-default-framebuffer-before-swap",
+        "stage_index": 14,
+        "stage_name": "control",
+        "completed_tasks": 14,
+        "remaining_tasks": 17,
+        "total_tasks": 31,
+        "width": 1350,
+        "height": 1050,
+        "scale_factor": 1.5,
+        "ui_scale": 1,
+        "elapsed_ms": 2010
+      },
+      {
+        "metadata_file": "native109a-loading\\loading-15-renderer.json",
+        "metadata_sha256": "179375f598c464998e9479f753d02d0343839db28f4e85f5a5f4c35188524002",
+        "image_file": "native109a-loading\\loading-15-renderer.png",
+        "image_sha256": "1c544dc44bdf063f66bcd62fba6d12b31f77ac76dfd3f524b9c853038e086dff",
+        "source": "real-default-framebuffer-before-swap",
+        "stage_index": 15,
+        "stage_name": "renderer",
+        "completed_tasks": 15,
+        "remaining_tasks": 16,
+        "total_tasks": 31,
+        "width": 1350,
+        "height": 1050,
+        "scale_factor": 1.5,
+        "ui_scale": 1,
+        "elapsed_ms": 2570
+      },
+      {
+        "metadata_file": "native109a-loading\\loading-16-mod-atlas.json",
+        "metadata_sha256": "bb5fda6bfe897ebe2007f68ad56d8581a8602729349bf8ccbd93c1877f6eb062",
+        "image_file": "native109a-loading\\loading-16-mod-atlas.png",
+        "image_sha256": "29342c9bb6ebb1edc7d6db563ee5591f0fc541f75fa5a950aad78ff484535298",
+        "source": "real-default-framebuffer-before-swap",
+        "stage_index": 16,
+        "stage_name": "mod-atlas",
+        "completed_tasks": 16,
+        "remaining_tasks": 15,
+        "total_tasks": 31,
+        "width": 1350,
+        "height": 1050,
+        "scale_factor": 1.5,
+        "ui_scale": 1,
+        "elapsed_ms": 3084
+      },
+      {
+        "metadata_file": "native109a-loading\\loading-23-contentload.json",
+        "metadata_sha256": "dd9ed04dfc25ee84b90d321ea99ce665b8acfb62a13803fde5bf9997ec98b55c",
+        "image_file": "native109a-loading\\loading-23-contentload.png",
+        "image_sha256": "8b4b848c7b81c856c56507e0bd11955fe37d76ea318796085297ced6477cc249",
+        "source": "real-default-framebuffer-before-swap",
+        "stage_index": 23,
+        "stage_name": "contentload",
+        "completed_tasks": 23,
+        "remaining_tasks": 8,
+        "total_tasks": 31,
+        "width": 1350,
+        "height": 1050,
+        "scale_factor": 1.5,
+        "ui_scale": 1,
+        "elapsed_ms": 3705
+      },
+      {
+        "metadata_file": "native109a-loading\\loading-25-modpatches.json",
+        "metadata_sha256": "fe524aa6767350780d1eb6665898a1df042a13322043d8aea1c649b31714e13a",
+        "image_file": "native109a-loading\\loading-25-modpatches.png",
+        "image_sha256": "69f95c003064b4283cb22b5465b2166e0ba519e12f043fe4d39208184fbc7ffd",
+        "source": "real-default-framebuffer-before-swap",
+        "stage_index": 25,
+        "stage_name": "modpatches",
+        "completed_tasks": 25,
+        "remaining_tasks": 6,
+        "total_tasks": 31,
+        "width": 1350,
+        "height": 1050,
+        "scale_factor": 1.5,
+        "ui_scale": 1,
+        "elapsed_ms": 4099
+      },
+      {
+        "metadata_file": "native109a-loading\\loading-29-map-previews.json",
+        "metadata_sha256": "6d3cde3a12673047ecfa664bb9a94909396e918828d487d8eb1d967064a49d3a",
+        "image_file": "native109a-loading\\loading-29-map-previews.png",
+        "image_sha256": "fa09a1e7ee9c3e41b5bd88285bd4f679fb1cfcfd8454cc8f10481dde19652569",
+        "source": "real-default-framebuffer-before-swap",
+        "stage_index": 29,
+        "stage_name": "map-previews",
+        "completed_tasks": 29,
+        "remaining_tasks": 2,
+        "total_tasks": 31,
+        "width": 1350,
+        "height": 1050,
+        "scale_factor": 1.5,
+        "ui_scale": 1,
+        "elapsed_ms": 4216
+      },
+      {
+        "metadata_file": "native109a-loading\\loading-30-launch.json",
+        "metadata_sha256": "0308ff7c44542ff93101e22c18b39cccb765ee7ac842bee59c1115d352454f74",
+        "image_file": "native109a-loading\\loading-30-launch.png",
+        "image_sha256": "c978bf93320ed2455f15c17fb601a5f0904af6df3ed7efffd9a72b9a302d4f40",
+        "source": "real-default-framebuffer-before-swap",
+        "stage_index": 30,
+        "stage_name": "launch",
+        "completed_tasks": 30,
+        "remaining_tasks": 1,
+        "total_tasks": 31,
+        "width": 1350,
+        "height": 1050,
+        "scale_factor": 1.5,
+        "ui_scale": 1,
+        "elapsed_ms": 4488
+      },
+      {
+        "metadata_file": "native109a-loading\\loading-31-complete.json",
+        "metadata_sha256": "8f38471bc387c634add32f038b94272d2ef16b03ef6e667e9e327f9ad138eb58",
+        "image_file": "native109a-loading\\loading-31-complete.png",
+        "image_sha256": "2153e90155fe3c9e706281c7c6039b0910b963457a8876bb629eff15f93a7923",
+        "source": "real-default-framebuffer-before-swap",
+        "stage_index": 31,
+        "stage_name": "complete",
+        "completed_tasks": 31,
+        "remaining_tasks": 0,
+        "total_tasks": 31,
+        "width": 1350,
+        "height": 1050,
+        "scale_factor": 1.5,
+        "ui_scale": 1,
+        "elapsed_ms": 4549
+      }
+    ],
+    "load_duration_stderr_ms": 4551,
+    "render_contract": "startup_launcher.rs:184-190: scene.draw -> gpu.render -> capture_frame -> swap_buffers; capture observes actual default framebuffer before swap. load_renderer_gpu.rs:675-681 submits final default-framebuffer draw; startup_launcher.rs:208-216 reads RGBA, flips vertically, writes PNG.",
+    "application_frame_limit": 5,
+    "loading_counter_independent": true
+  },
+  "save": {
+    "passed": true,
+    "baseline": "native102-save.events",
+    "input_changes": "capture output prefix only",
+    "input_sha256": "f9a94a54963470157776f0212fa1b8e0a5621d62a92a689ad22bac7557817b99",
+    "actual_state_checks": {
+      "build-finish": {
+        "passed": true,
+        "copper": 165,
+        "buildings": [
+          [
+            111,
+            84,
+            "core-shard",
+            1,
+            1100.0
+          ],
+          [
+            114,
+            84,
+            "duo",
+            1,
+            250.0
+          ]
+        ],
+        "selected": "Some(ContentRef { key: ContentKey { content_type: Block, id: 349 }, identity: ContentIdentity { object_id: 446 } })",
+        "trace": "[InputTrace] label=\"build-finish\" frame=230 tick=462.19142926251516 player=Some(293) selected=Some(ContentRef { key: ContentKey { content_type: Block, id: 349 }, identity: ContentIdentity { object_id: 446 } }) carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[(428, 0, None)] wave=1 enemies=0 bullets=0 units=[(293, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+      },
+      "saved": {
+        "passed": true,
+        "copper": 165,
+        "buildings": [
+          [
+            111,
+            84,
+            "core-shard",
+            1,
+            1100.0
+          ],
+          [
+            114,
+            84,
+            "duo",
+            1,
+            250.0
+          ]
+        ],
+        "selected": "None",
+        "trace": "[InputTrace] label=\"saved\" frame=340 tick=480.1854231408797 player=Some(293) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[(428, 0, None)] wave=1 enemies=0 bullets=0 units=[(293, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+      },
+      "demolished": {
+        "passed": true,
+        "copper": 183,
+        "buildings": [
+          [
+            111,
+            84,
+            "core-shard",
+            1,
+            1100.0
+          ]
+        ],
+        "selected": "None",
+        "trace": "[InputTrace] label=\"demolished\" frame=490 tick=772.3193379691802 player=Some(293) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(293, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+      },
+      "loaded": {
+        "passed": true,
+        "copper": 165,
+        "buildings": [
+          [
+            111,
+            84,
+            "core-shard",
+            1,
+            1100.0
+          ],
+          [
+            114,
+            84,
+            "duo",
+            1,
+            250.0
+          ]
+        ],
+        "selected": "None",
+        "trace": "[InputTrace] label=\"loaded\" frame=670 tick=608.2497836947441 player=Some(293) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[(434, 0, None)] wave=1 enemies=0 bullets=0 units=[(293, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+      },
+      "post-load-demolished": {
+        "passed": true,
+        "copper": 183,
+        "buildings": [
+          [
+            111,
+            84,
+            "core-shard",
+            1,
+            1100.0
+          ]
+        ],
+        "selected": "None",
+        "trace": "[InputTrace] label=\"post-load-demolished\" frame=820 tick=908.3985359072685 player=Some(293) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(293, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+      },
+      "reset": {
+        "passed": true,
+        "empty_world": true,
+        "trace": "[InputTrace] label=\"reset\" frame=550 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]"
+      }
+    },
+    "actual_save_files": {
+      "native109a-save-profile\\saves\\0.msav": "52c735d4683b023d51586dfa861b9b4c2c3438f3c8cc605c2c6049b99f6df962",
+      "native109a-save-profile\\saves\\0.msav-backup.msav": "6e6c01cc5bef7a4cdf8f8f5568e65deb33c3db070bd6b2da9e1e87fb830ec3b0"
+    }
+  },
+  "pe_stack_headers": {
+    "107": {
+      "exe_sha256": "e38404b99b696166018acb692438ce899a138dbb1261420e6054861df0969d34",
+      "optional_header_magic": "0x20b",
+      "size_of_stack_reserve": 1048576,
+      "size_of_stack_commit": 4096
+    },
+    "109a": {
+      "exe_sha256": "6c45b14d08813ee0e83278211356f1b251e9fd588340ddba35267ce068d4a12e",
+      "optional_header_magic": "0x20b",
+      "size_of_stack_reserve": 1048576,
+      "size_of_stack_commit": 4096
+    }
+  },
+  "stack_reserve_unchanged": true,
+  "source_minimal_fix": "main.rs:175,441,514 Box Application producer; startup_launcher.rs:288,289,294 Box failure owner, future output and long-lived owner. Actual task order and capture/render/metadata logic unchanged.",
+  "visual_observations": [
+    "Viewed startup menu: Chinese menu, original logo/icons, terrain backdrop rendered at 1350x1050.",
+    "Viewed runtime and complete loading frames: actual gold tech-font scene, glow, task panel and animated chevrons; complete metadata shows 31/31.",
+    "Viewed save saved/reset/loaded: actual pause menu, reset main menu and reloaded world with core and Duo."
+  ],
+  "operations": {
+    "profiles_fresh_and_isolated": true,
+    "source_modified": false,
+    "cargo_or_tests_run_by_runner": false,
+    "git_used": false,
+    "root_executable_replaced": false,
+    "game_state_injected": false,
+    "repeat_attempts": 0
+  }
+}

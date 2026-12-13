@@ -1,0 +1,41 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot64a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native64a-locales-data",
+    "--hidden",
+    "--frames",
+    "220",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native64a-locales-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native64a-locales.events"
+  ],
+  "start_utc": "2026-12-03T10:22:25.161382+00:00",
+  "source_snapshot": "snapshot64a-src",
+  "exe_sha256": "20b2d82b28dec54ccec51fa87fc5be1168aa5aaedd05193a00c22cf002063904",
+  "map_sha256": null,
+  "input_sha256": "9b742942784e6409d57f8d48f643071e78968eb8ecc29a84a17cab16a64d13aa",
+  "seed": "Runtime system-time seed; chosen seed not logged",
+  "requested_logical_size": "900x700",
+  "audio": true,
+  "pid": 42604,
+  "exit_code": 0,
+  "end_utc": "2026-12-03T10:22:43.711366+00:00",
+  "captures": {
+    "target\\verification\\native64a-locales-added.png": "f9dd58db45d78b830a82cb4bd90e4cee5ed91ccc4dc48bb9ae33f944b7b837bd",
+    "target\\verification\\native64a-locales-final.png": "0311faad14a03b44b5c8ea46ce6f67f45e09aab56a67b695178894bcd4ef2294",
+    "target\\verification\\native64a-locales-open.png": "7e8f4194816af16a5e6317e545e3ef2d64760c31dff1ca979ce66e49d68f2a40",
+    "target\\verification\\native64a-locales-saved.png": "cc8f0f6a811add094523687ab911c8832394467b9254673a113634aaa4f725f9"
+  }
+}

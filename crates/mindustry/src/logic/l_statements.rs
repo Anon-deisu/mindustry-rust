@@ -798,24 +798,24 @@ pub fn enum_values(kind: &str) -> &'static [&'static str] {
     }
 }
 
-pub fn read(tokens: &[String]) -> LStatement {
-    let Some(spec) = STATEMENTS.iter().find(|spec| spec.opcode == tokens[0]) else {
-        return LStatement::invalid();
-    };
+/// LogicIO returns null only for unregistered opcodes. A malformed built-in
+/// becomes an InvalidStatement and cannot be claimed by a custom parser.
+pub fn read(tokens: &[String]) -> Option<LStatement> {
+    let spec = STATEMENTS.iter().find(|spec| spec.opcode == tokens[0])?;
     let mut fields: Vec<String> = spec.fields.iter().map(|f| f.2.to_owned()).collect();
     for (index, value) in tokens.iter().skip(1).take(fields.len()).enumerate() {
         let kind = spec.fields[index].0;
         fields[index] = if kind == "boolean" {
             value.eq_ignore_ascii_case("true").to_string()
         } else if kind == "int" {
-            match value.parse::<i32>() {
+            match i32::try_from(crate::arc::util::strings::parse_long(value, i64::MIN)) {
                 Ok(number) => number.to_string(),
-                Err(_) => return LStatement::invalid(),
+                Err(_) => return Some(LStatement::invalid()),
             }
         } else if kind == "String" || enum_values(kind).contains(&value.as_str()) {
             value.clone()
         } else {
-            return LStatement::invalid();
+            return Some(LStatement::invalid());
         };
     }
     if spec.opcode == "draw" {
@@ -826,9 +826,9 @@ pub fn read(tokens: &[String]) -> LStatement {
             fields[3].insert(0, '@');
         }
     }
-    LStatement {
+    Some(LStatement {
         opcode: spec.opcode.to_owned(),
         fields,
         privileged: spec.privileged,
-    }
+    })
 }

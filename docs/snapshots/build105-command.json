@@ -1,0 +1,10 @@
+[
+  "C:/Users/yuyu/.cargo/bin/cargo.exe",
+  "build",
+  "-p",
+  "mindustry-desktop",
+  "--offline",
+  "--locked",
+  "--manifest-path",
+  "D:\\MDT\\mindustryrust\\target\\verification\\snapshot105-src\\Cargo.toml"
+]

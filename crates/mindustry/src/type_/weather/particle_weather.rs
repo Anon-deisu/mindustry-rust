@@ -6,6 +6,14 @@ use crate::{
     graphics::draw::{RegionSource, TextureRegion},
 };
 
+/// One native standalone asset binding, retained after the first draw.
+#[derive(Debug)]
+pub struct WeatherNoiseTexture {
+    pub path: String,
+    pub width: f32,
+    pub height: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct ParticleWeather {
     pub particle_region: String,
@@ -37,6 +45,7 @@ pub struct ParticleWeather {
     pub noise_layer_scl_m: f32,
     pub noise_layer_color_m: f32,
     pub noise_path: String,
+    pub noise: Option<std::rc::Rc<WeatherNoiseTexture>>,
 }
 impl Default for ParticleWeather {
     fn default() -> Self {
@@ -70,12 +79,13 @@ impl Default for ParticleWeather {
             noise_layer_scl_m: 0.99,
             noise_layer_color_m: 1.0,
             noise_path: "noiseAlpha".into(),
+            noise: None,
         }
     }
 }
 impl ParticleWeather {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Weather {
-        let mut weather = Weather::new(id, name);
+    pub fn new(id: ContentId, name: impl Into<String>, registry: &crate::content::ContentRegistry) -> Weather {
+        let mut weather = Weather::new(id, name, registry);
         weather.kind = WeatherKind::Particle(Self::default());
         weather
     }
@@ -98,9 +108,10 @@ impl ParticleWeather {
     }
     pub fn wind(&self, intensity: f32, wind_vector: Vec2) -> Vec2 {
         if self.use_wind_vector {
+            let speed = self.base_speed * intensity;
             Vec2::new(
-                wind_vector.x * self.base_speed * intensity,
-                wind_vector.y * self.base_speed * intensity,
+                wind_vector.x * speed,
+                wind_vector.y * speed,
             )
         } else {
             Vec2::new(self.xspeed, self.yspeed)

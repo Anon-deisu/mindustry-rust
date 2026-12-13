@@ -1,0 +1,34 @@
+{
+  "status": "DESKTOP_CHECK_BUILD_SUCCESS_SERVER_REUSED_READY_FOR_NATIVE",
+  "completed_utc": "2026-12-07T12:01:26.574441+00:00",
+  "source_snapshot": "target\\verification\\diagnostic134c-src",
+  "source_files": 1952,
+  "source_manifest_sha256": "822929ba6701927a30f145b6bd87c66f2af9af597999f465491805ff3111a2a9",
+  "desktop": "target\\verification\\diagnostic134c-bin\\Mindustry.exe",
+  "desktop_sha256": "aababcf3a1f5aa39464a7cccabe944bfe45eb7460587d4577efe2d59aa158418",
+  "server": "target\\verification\\diagnostic134a-bin\\mindustry-server.exe",
+  "server_sha256": "1b16dda57a6ad3d3334ec6251b4714e224b16cf4df394d1a7f046ddeb6a0ebae",
+  "server_reused_from": "134a",
+  "evidence": {
+    "check134c": {
+      "evidence": "target\\verification\\check134c-evidence.json",
+      "sha256": "00bf03de78adbb38572d2a60d25385b1cf6f1de6f314f85be78a695b37755277",
+      "exit_code": 0
+    },
+    "build134c": {
+      "evidence": "target\\verification\\build134c-evidence.json",
+      "sha256": "2a4d479917dd81a02027dd66ebed3f1fc966ae5b009af47384c2a09cced4e1e7",
+      "exit_code": 0
+    }
+  },
+  "reuse_proof": "target\\verification\\build134c-reuse-proof.json",
+  "reuse_proof_sha256": "01ea8dbf13e709e439afb840b1dc686223ef4de6d173067f9256ee2ef7d762d1",
+  "repair_scope": "134b + placement-grid keyboard capture honors native_text_focus and shown Chat/Console. All non-desktop source files byte-identical to134a; its workspace check and server binary retained. Changed Chat focus native acceptance pending.",
+  "no_source_changes_after_freeze": true,
+  "ran_native": false,
+  "ran_tests": false,
+  "ran_git": false,
+  "root_dist_and_user_data_untouched": true,
+  "session": 47641,
+  "session_exit_code": 0
+}

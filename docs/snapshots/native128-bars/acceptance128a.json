@@ -1,0 +1,291 @@
+{
+  "status": "TARGETED_NATIVE_EVIDENCE_READY_FOR_ROOT_REVIEW",
+  "created_utc": "2026-12-07T08:41:20.957571+00:00",
+  "candidate": "diagnostic128a",
+  "source_manifest": "target/verification/diagnostic128a-src.json",
+  "source_manifest_sha256": "4ad40e3ac8f1a58369bc68ad5d35edc35699df3b36fd4bbfa8216373226f1aa9",
+  "executable": "target/verification/diagnostic128a-bin/Mindustry.exe",
+  "executable_sha256": "bda59bf38374d635900f1044e3b4ee873db2df56b9bb864f72499c8c1c8bfa1a",
+  "package": "target/verification/wave128/production_bars_impl/manifest.json",
+  "run": {
+    "record": "target/verification/native128-bars/attempt4/run.json",
+    "pid": 46500,
+    "exit_code": 0,
+    "configured_frame_limit": 3520,
+    "last_trace_frame": 3480,
+    "started_utc": "2026-12-07T08:30:30.930219+00:00",
+    "ended_utc": "2026-12-07T08:31:44.051666+00:00",
+    "window_owner": "/root/native128 after explicit root handoff",
+    "ordinary_ui_input_only": true,
+    "console_writes": false
+  },
+  "verified_observations": [
+    {
+      "feature": "UnitFactory plan display",
+      "evidence": [
+        "factory-default.png",
+        "factory-cleared.png",
+        "factory-restored.png",
+        "factory-progress-950.png"
+      ],
+      "observation": "Normal AirFactory initial/current Flare plan has output glyph and0/8 cap row; actual plan clear leaves cancel glyph with the progress row retained, and restoring the plan restores the output row. Existing health/power/items rows remain."
+    },
+    {
+      "feature": "UnitFactory real production progress",
+      "evidence": [
+        "factory-progress-950.png",
+        "factory-progress-1200.png"
+      ],
+      "observation": "Actual adjacent silicon ItemSource and PowerSource supply AirFactory; trace shows60silicon and correct supplier. Orange progress ink grows120physical pixels between actual frames1170 and1420 on all nine sampled scanlines. Label is localized manufacturing progress; no numerical percentage was visible/asserted.",
+      "measurement_record": "target/verification/native128-bars/attempt4/progress-measurement.json",
+      "initial_type_count_cap": "0/8",
+      "live_ticks": [
+        970.9362526535988,
+        1224.7510244846344
+      ]
+    },
+    {
+      "feature": "Real Flare production",
+      "evidence": [
+        "stderr.log"
+      ],
+      "observation": "Initial only Alpha333. Actual frame2020 trace includes newly produced Flare519,type15,team1; final frame3370 and saved-scene3480 include Flare519 and528. These traces show production, not a measured increase of the factory cap bar.",
+      "observed_unit_ids": [
+        519,
+        528
+      ],
+      "type_id": 15,
+      "team_id": 1
+    },
+    {
+      "feature": "Reconstructor empty and payload output display",
+      "evidence": [
+        "reconstructor-empty.png",
+        "payload-source-search.png",
+        "reconstructor-payload.png"
+      ],
+      "observation": "Actual AdditiveReconstructor116,89 initially shows cancel output row. Normal PayloadSource120,89 is configured through UI search forDagger; after actual transfer the output glyph/cap row appears0/8, matching theMace upgrade glyph. Inputs remain0 and progress remains empty; no reconstruction completion claimed."
+    },
+    {
+      "feature": "Assembler idle rows",
+      "evidence": [
+        "rules-planet.png",
+        "rules-all-environment.png",
+        "assembler-idle.png"
+      ],
+      "observation": "Actual UI changes planet to all environments and builds TankAssembler111,77. Hover shows inherited cyanogen row, empty manufacturing progress, and tier0Vanquish output glyph with0/8. No assembly cycle, tier change or custom plan-liquid registration claimed."
+    },
+    {
+      "feature": "Ordinary save output for continuation",
+      "evidence": [
+        "save-dialog.png",
+        "saved-scene.png",
+        "profile/saves/0.msav"
+      ],
+      "observation": "Normal Pause Save route wrote real0.msav; final UI trace has save_shown=false,save_busy=false,statePaused. Existing schema-aware read_save parsedv13/256x256 and all7main building anchors. Save has not been reloaded in this acceptance; no full subclass/entity serialization assertion.",
+      "readback_record": "target/verification/native128-bars/attempt4/save-readback.json",
+      "save_sha256": "fa13ce799cddf3708bcaee650cc7b4fc6c8a57eb8f89d9396f00f2031860a6f3",
+      "main_buildings": 7,
+      "anchors": [
+        {
+          "x": 111,
+          "y": 84,
+          "block": "core-shard",
+          "building_status": "main"
+        },
+        {
+          "x": 111,
+          "y": 89,
+          "block": "air-factory",
+          "building_status": "main"
+        },
+        {
+          "x": 109,
+          "y": 89,
+          "block": "item-source",
+          "building_status": "main"
+        },
+        {
+          "x": 113,
+          "y": 89,
+          "block": "power-source",
+          "building_status": "main"
+        },
+        {
+          "x": 116,
+          "y": 89,
+          "block": "additive-reconstructor",
+          "building_status": "main"
+        },
+        {
+          "x": 120,
+          "y": 89,
+          "block": "payload-source",
+          "building_status": "main"
+        },
+        {
+          "x": 111,
+          "y": 77,
+          "block": "tank-assembler",
+          "building_status": "main"
+        }
+      ]
+    }
+  ],
+  "explicit_scope_limits": [
+    "At factory-progress-1800 and factory-final the cursor is intercepted by aFlare and the visible hover panel is theunit,not thefactory. No factory-cap-bar increase or post-production cap interpolation was verified. Only initial0/8,actual Flare outputs,and progress-fill growth are claimed.",
+    "Nominal capture labels950/1200/1800 are inherited script labels; actual runtime frames are1170/1420/2020. Measurements use actual trace frames.",
+    "Built-in assembler plans have no nonempty liquid_req; cyanogen is the static inherited consumer. Custom plan-liquid branch is unexercised.",
+    "No carried-building provider,full assembly or reconstruction cycle,all factory plans,full unit caps,or every unit/building was tested.",
+    "Save readback checks framing/content-map/building anchors and chunk presence only,not every subclass state or entity field,and no load of thissave has run.",
+    "No logic-inspector/defense-bars acceptance is contained in thisrecord. No full game,network or mod compatibility claim.",
+    "Three prior attempts never entered theworld and are retained as navigation partials,not feature failures or successful acceptance."
+  ],
+  "preceding_navigation_partials": [
+    {
+      "path": "target/verification/native128-bars/partial.json",
+      "sha256": "672cb0dcd97bbc42d68d430d16a9091c9141c08577596354a3f0bb20a79e697e",
+      "status": "ROUTE_BLOCKED_BEFORE_GAME_ENTRY",
+      "reason": "Copied real performance overlay intercepts main-menu Play at307.5,262.5. Screenshots and trace show stateMenu; no production feature observed. Process stopped to avoid remaining irrelevant input.",
+      "next": "Drag overlay through real input before Play; keep source settings unchanged.",
+      "utc": "2026-12-07T08:27:35.999577+00:00"
+    },
+    {
+      "path": "target/verification/native128-bars/attempt2/partial.json",
+      "sha256": "10b41c721701535b48da4165ef996ab472ed371d9214c696bec31906037823ba",
+      "status": "ROUTE_BLOCKED_BEFORE_GAME_ENTRY",
+      "reason": "Overlay drag scheduled at frame2 before its first metrics sample/layout stabilized did not hit eventual title position. Remained Menu. Stopped without feature claims."
+    },
+    {
+      "path": "target/verification/native128-bars/attempt3/partial.json",
+      "sha256": "4d933260d14c09d6f5628fd825b103e60e9aedc53c208cbc6b18b1825a9ba204",
+      "status": "ROUTE_BLOCKED_BEFORE_GAME_ENTRY",
+      "reason": "Delayed real overlay drag succeeded, but earlier Play click outside actual button did not enter game. No feature claims. Following route moves overlay before using original proven button center."
+    }
+  ],
+  "immutability": {
+    "user_settings_path": "C:\\Users\\yuyu\\AppData\\Roaming\\MindustryRust\\settings.bin",
+    "user_settings_before": "d89310c6563d023ba8a7d22ce0c00f6f0a735d4b020c0b5d93fd17aae5c854d5",
+    "user_settings_after": "d89310c6563d023ba8a7d22ce0c00f6f0a735d4b020c0b5d93fd17aae5c854d5",
+    "user_settings_readback_now": "d89310c6563d023ba8a7d22ce0c00f6f0a735d4b020c0b5d93fd17aae5c854d5",
+    "user_settings_unchanged": true,
+    "root_exe_before": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+    "root_exe_after": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+    "root_exe_readback_now": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+    "root_exe_unchanged": true,
+    "only_isolated_profile_mutated_by_game": true
+  },
+  "review": {
+    "prepared_by": "/root/native128/bars_route",
+    "parent": "/root/native128",
+    "root_visual_review_reported_by_parent": [
+      "factory-cleared.png",
+      "factory-progress-950.png",
+      "factory-progress-1200.png",
+      "reconstructor-payload.png",
+      "assembler-idle.png"
+    ],
+    "root_final_acceptance_pending": true,
+    "new_native_runs_by_record_writer": 0,
+    "cargo_or_tests_run_by_record_writer": false,
+    "save_decoder_reused": "target/verification/network115p-readback.py"
+  },
+  "trace_samples": [
+    {
+      "label": "factory-default",
+      "frame": 680,
+      "tick": 470.2731409072876,
+      "input_trace": "[InputTrace] label=\"factory-default\" frame=680 tick=470.2731409072876 player=Some(333) selected=None carried=Some((888.0, 672.2979, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(333, 35, 1, 888.0, 672.2979, 150.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (111, 89, \"air-factory\", 1, 360.0)]"
+    },
+    {
+      "label": "factory-cleared",
+      "frame": 745,
+      "tick": 538.7038543820381,
+      "input_trace": "[InputTrace] label=\"factory-cleared\" frame=745 tick=538.7038543820381 player=Some(333) selected=None carried=Some((888.0, 672.2979, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(333, 35, 1, 888.0, 672.2979, 150.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (111, 89, \"air-factory\", 1, 360.0)]"
+    },
+    {
+      "label": "factory-restored",
+      "frame": 810,
+      "tick": 606.4537484645844,
+      "input_trace": "[InputTrace] label=\"factory-restored\" frame=810 tick=606.4537484645844 player=Some(333) selected=None carried=Some((888.0, 672.2979, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(333, 35, 1, 888.0, 672.2979, 150.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (111, 89, \"air-factory\", 1, 360.0)]"
+    },
+    {
+      "label": "factory-progress-950",
+      "frame": 1170,
+      "tick": 970.9362526535988,
+      "input_trace": "[InputTrace] label=\"factory-progress-950\" frame=1170 tick=970.9362526535988 player=Some(333) selected=None carried=Some((888.0, 672.2979, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(333, 35, 1, 888.0, 672.2979, 150.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (111, 89, \"air-factory\", 1, 360.0), (109, 89, \"item-source\", 1, 40.0), (113, 89, \"power-source\", 1, 40.0)]"
+    },
+    {
+      "label": "factory-progress-1200",
+      "frame": 1420,
+      "tick": 1224.7510244846344,
+      "input_trace": "[InputTrace] label=\"factory-progress-1200\" frame=1420 tick=1224.7510244846344 player=Some(333) selected=None carried=Some((888.0, 672.2979, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(333, 35, 1, 888.0, 672.2979, 150.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (111, 89, \"air-factory\", 1, 360.0), (109, 89, \"item-source\", 1, 40.0), (113, 89, \"power-source\", 1, 40.0)]"
+    },
+    {
+      "label": "factory-progress-1800",
+      "frame": 2020,
+      "tick": 1825.8076716661453,
+      "input_trace": "[InputTrace] label=\"factory-progress-1800\" frame=2020 tick=1825.8076716661453 player=Some(333) selected=None carried=Some((888.0, 672.2979, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(333, 35, 1, 888.0, 672.2979, 150.0), (519, 15, 1, 888.18054, 720.6666, 70.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (111, 89, \"air-factory\", 1, 360.0), (109, 89, \"item-source\", 1, 40.0), (113, 89, \"power-source\", 1, 40.0)]"
+    },
+    {
+      "label": "factory-final",
+      "frame": 3370,
+      "tick": 3374.8715715408325,
+      "input_trace": "[InputTrace] label=\"factory-final\" frame=3370 tick=3374.8715715408325 player=Some(333) selected=None carried=Some((888.0, 672.2979, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(333, 35, 1, 888.0, 672.2979, 150.0), (519, 15, 1, 890.3116, 712.5886, 70.0), (528, 15, 1, 885.9257, 722.94434, 70.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (111, 89, \"air-factory\", 1, 360.0), (109, 89, \"item-source\", 1, 40.0), (113, 89, \"power-source\", 1, 40.0), (116, 89, \"additive-reconstructor\", 1, 360.0), (120, 89, \"payload-source\", 1, 1000.0), (111, 77, \"tank-assembler\", 1, 2800.0)]"
+    },
+    {
+      "label": "reconstructor-empty",
+      "frame": 2600,
+      "tick": 2432.123714506626,
+      "input_trace": "[InputTrace] label=\"reconstructor-empty\" frame=2600 tick=2432.123714506626 player=Some(333) selected=None carried=Some((888.0, 672.2979, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(333, 35, 1, 888.0, 672.2979, 150.0), (519, 15, 1, 889.23236, 714.3692, 70.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (111, 89, \"air-factory\", 1, 360.0), (109, 89, \"item-source\", 1, 40.0), (113, 89, \"power-source\", 1, 40.0), (116, 89, \"additive-reconstructor\", 1, 360.0)]"
+    },
+    {
+      "label": "reconstructor-payload",
+      "frame": 2860,
+      "tick": 2714.334391415119,
+      "input_trace": "[InputTrace] label=\"reconstructor-payload\" frame=2860 tick=2714.334391415119 player=Some(333) selected=None carried=Some((888.0, 672.2979, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(333, 35, 1, 888.0, 672.2979, 150.0), (519, 15, 1, 890.7298, 714.37976, 70.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (111, 89, \"air-factory\", 1, 360.0), (109, 89, \"item-source\", 1, 40.0), (113, 89, \"power-source\", 1, 40.0), (116, 89, \"additive-reconstructor\", 1, 360.0), (120, 89, \"payload-source\", 1, 1000.0)]"
+    },
+    {
+      "label": "assembler-idle",
+      "frame": 3260,
+      "tick": 3223.6964118480682,
+      "input_trace": "[InputTrace] label=\"assembler-idle\" frame=3260 tick=3223.6964118480682 player=Some(333) selected=None carried=Some((888.0, 672.2979, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(333, 35, 1, 888.0, 672.2979, 150.0), (519, 15, 1, 890.01746, 712.63513, 70.0), (528, 15, 1, 885.6449, 722.8472, 70.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (111, 89, \"air-factory\", 1, 360.0), (109, 89, \"item-source\", 1, 40.0), (113, 89, \"power-source\", 1, 40.0), (116, 89, \"additive-reconstructor\", 1, 360.0), (120, 89, \"payload-source\", 1, 1000.0), (111, 77, \"tank-assembler\", 1, 2800.0)]"
+    },
+    {
+      "label": "saved-scene",
+      "frame": 3480,
+      "tick": 3389.481073617935,
+      "input_trace": "[InputTrace] label=\"saved-scene\" frame=3480 tick=3389.481073617935 player=Some(333) selected=None carried=Some((888.0, 672.2979, ItemStackRef(RefCell { value: ItemStackBody { item: Some(ContentRef { key: ContentKey { content_type: Item, id: 0 }, identity: ContentIdentity { object_id: 11, declaration_key: ContentKey { content_type: Item, id: 0 }, public_id: 0, declared_name: OnceLock(\"copper\") } }), amount: 0 } }))) turrets=[] wave=1 enemies=0 bullets=0 units=[(333, 35, 1, 888.0, 672.2979, 150.0), (519, 15, 1, 889.644, 712.84564, 70.0), (528, 15, 1, 885.21484, 722.864, 70.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (111, 89, \"air-factory\", 1, 360.0), (109, 89, \"item-source\", 1, 40.0), (113, 89, \"power-source\", 1, 40.0), (116, 89, \"additive-reconstructor\", 1, 360.0), (120, 89, \"payload-source\", 1, 1000.0), (111, 77, \"tank-assembler\", 1, 2800.0)]"
+    }
+  ],
+  "artifacts_sha256": {
+    "target/verification/native128-bars/attempt4/run.json": "e3ef62293fb17047a879c86b34bbd6971c7d5f4679fd1a8bfbc537cdb6f5d76d",
+    "target/verification/native128-bars/attempt4/prepared.json": "37d723385c182a98b7465e0a8ecd5dd1c36b2ae1266b7f344afeb83a1bb3f537",
+    "target/verification/native128-bars/attempt4/input.events": "e7932fc2117f624f632db672bd9c8bbc0007beec5d69d6e95c01dffe5f3dca34",
+    "target/verification/native128-bars/attempt4/stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "target/verification/native128-bars/attempt4/stderr.log": "1138c3615c5b86a3871428b9636405447570c668f4375aad1e89a3cc20bb4343",
+    "target/verification/native128-bars/attempt4/progress-measurement.json": "3ed73bc688bb76a09fc202eb6c72b4024191494ff2e25db6ce810bbd46ee15c1",
+    "target/verification/native128-bars/attempt4/save-readback.json": "9b92d9899d372773857a215834eb19c7d8e1d521e449d15432f9a68c5a269404",
+    "target/verification/native128-bars/attempt4/profile/saves/0.msav": "fa13ce799cddf3708bcaee650cc7b4fc6c8a57eb8f89d9396f00f2031860a6f3",
+    "target/verification/diagnostic128a-src.json": "4ad40e3ac8f1a58369bc68ad5d35edc35699df3b36fd4bbfa8216373226f1aa9",
+    "target/verification/diagnostic128a-bin/Mindustry.exe": "bda59bf38374d635900f1044e3b4ee873db2df56b9bb864f72499c8c1c8bfa1a",
+    "target/verification/native128-bars/attempt4/assembler-idle.png": "d172e884b8896eebe5f03201c04ff6200c5f26455f0527a50648b49504bbc32b",
+    "target/verification/native128-bars/attempt4/factory-cleared.png": "fd096075388aa5e948fc11208d066aa9929259e28a9f57f5032bf62832e3504c",
+    "target/verification/native128-bars/attempt4/factory-default.png": "40de5071ec12b74b88086faf02ad02e936e12e0005665c91c7c5d70241ceb29e",
+    "target/verification/native128-bars/attempt4/factory-final.png": "0943689485a842fcf08d42c4b0e3d5138326f5131933a64ba27d5664922d1c22",
+    "target/verification/native128-bars/attempt4/factory-progress-1200.png": "11b7b713ab17409121793b5b457020744c5bed96b43f16a398d5709df0ec87ac",
+    "target/verification/native128-bars/attempt4/factory-progress-1800.png": "1a47fe3c7d0193561ddb7b3500c03c58b2b5791c05b7a47a053bc8eee7fb8c69",
+    "target/verification/native128-bars/attempt4/factory-progress-2200.png": "f6cd6494a6470f5f4dfdf283d800473017b84b295ef9ceca11cb9b0fc7e0c008",
+    "target/verification/native128-bars/attempt4/factory-progress-950.png": "4eb8a5633429b26dd7947dd96121fc874d5ad212002c4f08ab3946c6e71f2380",
+    "target/verification/native128-bars/attempt4/factory-restored.png": "39bc24962b1a243714fb335385f67b21193311fcd5c6b90737c4047f3365b073",
+    "target/verification/native128-bars/attempt4/overlay-moved.png": "e657f85a67636aef6b227177c6cc732f740ccb8774b214337c1ac4baf70fb185",
+    "target/verification/native128-bars/attempt4/payload-source-config.png": "918417cde3369727b56e608d8e6de7e9cce68427fe1f04f99a284105669f3381",
+    "target/verification/native128-bars/attempt4/payload-source-search.png": "e3dcee45dbb1647be36a684137b6a0d41e6a0192b95c7d9b0c6304ec77eb240b",
+    "target/verification/native128-bars/attempt4/reconstructor-empty.png": "5b6eabf06c6e607a5dcff8ecea161581d8977add857cbbed42112b8124d64658",
+    "target/verification/native128-bars/attempt4/reconstructor-payload.png": "64d11e98a6ac172c809c11f131ee0219cdbc546861c75f7380d54d3cf8f8a7d2",
+    "target/verification/native128-bars/attempt4/rules-all-environment.png": "ac3d927c8f14a35e659908b13fc39db46a7020f427597de449c2b7bac2a7e988",
+    "target/verification/native128-bars/attempt4/rules-planet.png": "2f485ca8b1a35dd9209971244eddd1955919b84b84ed2fa1df1a85da4b3ee14f",
+    "target/verification/native128-bars/attempt4/save-dialog.png": "923ea403f112003c2c0b777ea78acd7f46d4bf5f1ab9df8dc4ae005c3a27106d",
+    "target/verification/native128-bars/attempt4/saved-scene.png": "5f2777699806774197fd18fe98af74be4f62d444d85426e6abc22230d4cc7f32"
+  }
+}

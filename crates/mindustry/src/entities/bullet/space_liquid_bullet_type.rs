@@ -8,9 +8,9 @@ pub struct SpaceLiquidBulletType {
     pub orb_size: f32,
 }
 
-impl Default for SpaceLiquidBulletType {
-    fn default() -> Self {
-        let mut base = BulletType::new(3.5, 0.0);
+impl SpaceLiquidBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        let mut base = BulletType::new(3.5, 0.0, registry);
         base.collides = false;
         base.lifetime = 90.0;
         base.despawn_effect = "none".into();

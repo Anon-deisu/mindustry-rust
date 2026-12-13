@@ -6,27 +6,27 @@ use super::{
 use crate::{
     arc::math::Mathf,
     graphics::draw::{DrawList, RegionSource},
-    world::Tile,
-    ContentId,
+    world::{Block, Tile},
 };
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Seaweed {
     pub prop: Prop,
 }
 impl Seaweed {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut prop = Prop::new(id, name);
-        prop.block.obstructs_light = false;
+    pub fn new(block: &mut Block) -> Self {
+        let prop = Prop::new(block);
+        block.obstructs_light = false;
         Self { prop }
     }
     pub fn draw_base(
         &self,
+        block: &Block,
         tile: &Tile,
         time: f32,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        let region = variant_region(&self.prop.block, tile, regions);
+        let region = variant_region(block, tile, regions);
         let (x, y) = (tile.worldx(), tile.worldy());
         let rotation = Mathf::random_seed_range(tile.pos() as i64, 20.0) - 45.0
             + Mathf::sin_scaled(time + x, 50.0 * 0.5, 0.5 * 3.0)

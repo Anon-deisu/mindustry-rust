@@ -1,0 +1,35 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic117e-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-turret-fidelity\\native122\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--frames",
+    "480",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-turret-fidelity\\native122\\input.events"
+  ],
+  "exe_sha256": "bcccec9ffa7df5751bc7d962f600cd5832dc8e147e2f5e424ee6964865ed0bcb",
+  "source_manifest_sha256": "3b0471bac877fa490286a75aea76a39d0efba1ec64eca60170e2c3e88e6251d2",
+  "user_settings_before": "4453806110850486eb081340ca01bdc48440b4881b338daf457e278c1fd36cf9",
+  "started_utc": "2026-12-06T05:15:06.024521+00:00",
+  "pid": 51084,
+  "exit_code": 0,
+  "user_settings_after": "4453806110850486eb081340ca01bdc48440b4881b338daf457e278c1fd36cf9",
+  "captures": {
+    "duo-idle.png": "234b7cc5652bfbb6c09f887f1ed9e5ae090df1e1c8d2ed0fd0d2628f3c079894",
+    "duo-salvo-idle.png": "262d931860e5b6250e4c0fc670b423df61d151fbe541bdab06fd363af8e67859",
+    "sandbox-selected.png": "9962fd485064dfb861e23602b88cf29ab9675f89e1cba16cbc2b85570dbf3b86",
+    "search.png": "4ec9ac713dc2909601ca2433eeebee3e67a1c7d0d633fc1145a5d163664c413f"
+  },
+  "ended_utc": "2026-12-06T05:15:28.392208+00:00"
+}

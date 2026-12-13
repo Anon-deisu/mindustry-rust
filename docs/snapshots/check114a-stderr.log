@@ -1,0 +1,6 @@
+   Compiling freetype-sys v0.23.0 (D:\MDT\mindustryrust\target\verification\diagnostic114a-src\crates\native\freetype-sys)
+    Checking mindustry v0.1.0 (D:\MDT\mindustryrust\target\verification\diagnostic114a-src\crates\mindustry)
+    Checking freetype-rs v0.38.0
+    Checking mindustry-server v0.1.0 (D:\MDT\mindustryrust\target\verification\diagnostic114a-src\crates\server)
+    Checking mindustry-desktop v0.1.0 (D:\MDT\mindustryrust\target\verification\diagnostic114a-src\crates\desktop)
+error: could not compile `mindustry-desktop` (bin "mindustry-desktop") due to 2 previous errors; 2 warnings emitted

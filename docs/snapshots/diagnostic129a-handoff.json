@@ -1,0 +1,36 @@
+{
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_SUCCESS_READY_FOR_NATIVE",
+  "completed_utc": "2026-12-07T08:59:09.553407+00:00",
+  "source_snapshot": "target\\verification\\diagnostic129a-src",
+  "source_files": 1946,
+  "source_manifest_sha256": "6242c617d65c8b68be3835713c142ca88ff0dd439f35c3acf40ab315980443fd",
+  "desktop": "target\\verification\\diagnostic129a-bin\\Mindustry.exe",
+  "desktop_sha256": "8d7a9a6914b457be74b955b1c0c67b663ab47f76fc4a526f703d8d015832c0bc",
+  "server": "target\\verification\\diagnostic129a-bin\\mindustry-server.exe",
+  "server_sha256": "efc334d8755a75f7fd45a9710b80a8701da19525bc5d7d2c0fec5683cf9868ac",
+  "evidence": {
+    "check129a": {
+      "evidence": "target\\verification\\check129a-evidence.json",
+      "sha256": "f1dc19836b69833f2caa8304dac60fb98c00665ebd28f10fd690b7b2e3ccfec3",
+      "exit_code": 0
+    },
+    "build129a": {
+      "evidence": "target\\verification\\build129a-evidence.json",
+      "sha256": "fa65e21c89285857324344a843ece514049c3f12982c36ff4dc84922a74ef16f",
+      "exit_code": 0
+    },
+    "build129a-server": {
+      "evidence": "target\\verification\\build129a-server-evidence.json",
+      "sha256": "04d95b97fed9c59219c318e1080d07e3fa196711bf5ffd54a63272d2d545a6d8",
+      "exit_code": 0
+    }
+  },
+  "repair_scope": "128b + live GlobalVars, LVar and nullable VarEntry script API bindings. Independent next-wave candidate; not128b native acceptance and not deployed.",
+  "no_source_changes_after_freeze": true,
+  "ran_native": false,
+  "ran_tests": false,
+  "ran_git": false,
+  "root_dist_and_user_data_untouched": true,
+  "session": 31756,
+  "session_exit_code": 0
+}

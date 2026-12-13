@@ -1,0 +1,22 @@
+{
+  "snapshot": "ONE167a",
+  "status": "PASS_SCOPED_BUNDLED_LAUNCH",
+  "accepted_utc": "2026-12-12T16:37:54.217759+00:00",
+  "desktop_sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342",
+  "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "bundle_sha256": "54bffaec3f0da995859e033e69a513d339a8bcfffdae7f85904a419759baa25c",
+  "extracted_game_sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342",
+  "frames": 38,
+  "launch_count": 1,
+  "exit_code": 0,
+  "assets_override": false,
+  "canonical_profile_access": false,
+  "evidence": {
+    "input.events": "2e6778afb4c286404ee3377991582b2b72b24a612f34694074a2f714befc3e12",
+    "menu.png": "b7ea326ebb6774c91071d20d92479058bd1f1a2e5cad579ba7cc09d0f5856942",
+    "stderr.log": "31eaff9e8b71677b0b09289df29478e161c7f04a2af3960cf468a46c350216f1",
+    "stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "run.json": "c9fb170b9f1916509b3ea9af681446368819247a726d1bc7bc458d2e292e539a"
+  },
+  "root_visual_observation": "首次解压后进入 1350×1050 中文主菜单，六项文字、图标及 release build 160.8 (Rust port) 正常显示。"
+}

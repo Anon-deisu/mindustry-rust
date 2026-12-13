@@ -1,0 +1,60 @@
+{
+  "verified_utc": "2026-12-06T05:42:01.693167+00:00",
+  "snapshot": "diagnostic122c",
+  "executable_sha256": "7eb3da05f47d29a68fc70cc7aa9bcf4249efd813e592a9358018e7a197a12c3f",
+  "embedded_game_sha256": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
+  "source_manifest_sha256": "95f080a90a6d3860540919685c38bcc8ffa72193e0f05d506823c6203e656589",
+  "source_file_count": 1859,
+  "source_zip_sha256": "77ff4dd971847242d1ee56c841b950a3b315463d32b30d982d4361530133487c",
+  "source_zip_entries_reread_verified": 1915,
+  "embedded_files_verified": 2923,
+  "unchanged_bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "only_changed_generated_constants": [
+    "BUNDLE_ID",
+    "GAME_SHA256"
+  ],
+  "assets_same_paths_lengths_and_hashes": true,
+  "asset_files_compared": 2881,
+  "official_asset_files_verified": 2874,
+  "root_artifact": "target/verification/delivery122c/root-artifact-122c.prepared.json",
+  "root_artifact_sha256": "fe16870c2b70a3bb03daa72b78943c3a7d2bc516856c27557749099f8ad0e3b5",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native122c-acceptance.json",
+    "sha256": "b2e35f2886f6458cb6c80307e543179445b7fd08806ecbfab1cceaad9f77ce4c"
+  },
+  "verified": [
+    "Real PayloadSource configuration creates Quasar units; live hover displays health and shield capacity.",
+    "Shield interiors now expose terrain, buildings and units with gold outlines and wave bands instead of opaque polygons;620frames exited0.",
+    "Actual main-menu Join page opened with unchanged copied user settings and community servers enabled/default;220frames exited0.",
+    "Workspace check,desktop and server builds completed with zero errors; no test suite added or run."
+  ],
+  "scope_limits": [
+    "Community server HTTP requests were closed by remote endpoints(os10054); server-list retrieval and connecting to servers were not accepted by this run.",
+    "Shield damage absorption/depletion and alternate animation/pixelator settings were not runtime-verified here.",
+    "Host/Menu/Schematic source changes compiled; this run does not verify schematic saving or listener mutation semantics.",
+    "Whole-game feature and turret animation parity remains incomplete."
+  ],
+  "historical_supplements": {
+    "historical-visual-supplement122.json": {
+      "record": "target/verification/root-visual-supplement122.json",
+      "sha256": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b"
+    },
+    "historical-turret-idle-acceptance117e.json": {
+      "record": "target/verification/user-turret-fidelity/native122/acceptance.json",
+      "sha256": "4bde4d7efd3e9af16258af1b79411f82b100b573d54cb40c5a642b6ee1a88d51"
+    }
+  },
+  "current_wrapper_native_executions": 0,
+  "historical_bootstrap_native_acceptance": {
+    "record": "target/verification/bundled114c-native-acceptance.json",
+    "sha256": "f75d378cd181847f5e0b2ed8c994619310b788754da8030ae8cdd19c3b893173",
+    "not_relabelled_122c": true
+  },
+  "staging_only": true,
+  "user_cache_or_data_touched": false
+}

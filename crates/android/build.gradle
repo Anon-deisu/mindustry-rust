@@ -1,0 +1,33 @@
+// Android plugin/SDK/Java/dx versions follow reference/Mindustry/android/build.gradle.
+// The sole compiler owner supplies built ABI libraries and the existing asset tree.
+plugins { id 'com.android.application' version '8.2.2' }
+
+android {
+    namespace 'mindustry.rust'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+    defaultConfig {
+        applicationId 'mindustry.rust'
+        minSdk 21
+        targetSdk 36
+        versionCode 1
+        versionName 'source-integration'
+    }
+    sourceSets.main {
+        manifest.srcFile 'AndroidManifest.xml'
+        java.srcDirs = ['java']
+        assets.srcDirs = [providers.gradleProperty('clientAssets').get()]
+        jniLibs.srcDirs = [providers.gradleProperty('clientNativeLibs').get()]
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildTypes {
+        debug { minifyEnabled false }
+        release { minifyEnabled false }
+    }
+}
+dependencies {
+    implementation 'com.jakewharton.android.repackaged:dalvik-dx:9.0.0_r3'
+}

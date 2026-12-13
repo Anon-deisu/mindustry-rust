@@ -1,0 +1,70 @@
+{
+  "profile": "redeclare",
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot89a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native89a-router-redeclare-data",
+    "--hidden",
+    "--frames",
+    "60",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native89a-router-redeclare.events"
+  ],
+  "cwd": "D:\\MDT\\mindustryrust",
+  "source_manifest": "snapshot89a-src.json",
+  "source_manifest_sha256": "7858aa99370e2527d50373766009191f958e7b00e17729f699abfa0276b40b27",
+  "exe_sha256": "e8444789d43b617ea835fa61b172a6d70032f6aaaf037d0933f49807e696e069",
+  "input_sha256": "0379323e414bba159795c2948465addf6eb1b769b3b88fa6daa206c22113ebe0",
+  "fixture_manifest_sha256": "e2cce2929241223ef3e166542014122a0dea0a6ce9425dc991aa72490397f05b",
+  "runner_sha256": "a891f220b243a05c85683ed562fa6d4dfac31f8afa3989ce3ce43991e833255e",
+  "fixture_files": {
+    "mods/port82-redeclare/bundles/bundle.properties": {
+      "sha256": "127b084c6ee75ae4bb4e8d3a5ca0d090dffd5e4b70530cf9c196c6b2c4722fe4",
+      "bytes": 64,
+      "source": "D:\\MDT\\mindustryrust\\target\\verification\\native82-redeclare-data\\mods\\port82-redeclare\\bundles\\bundle.properties"
+    },
+    "mods/port82-redeclare/bundles/bundle_zh_CN.properties": {
+      "sha256": "7b94ad83a392ab91473e0022f74e29c9f2a283747db79f6bae1143706d4b8f44",
+      "bytes": 61,
+      "source": "D:\\MDT\\mindustryrust\\target\\verification\\native82-redeclare-data\\mods\\port82-redeclare\\bundles\\bundle_zh_CN.properties"
+    },
+    "mods/port82-redeclare/content/blocks/router.json": {
+      "sha256": "8fc3c96ec582b4b958a5105c6e7b14f3c461c5d833963df7d98a3b5cb2da3726",
+      "bytes": 157,
+      "source": "D:\\MDT\\mindustryrust\\target\\verification\\native82-redeclare-data\\mods\\port82-redeclare\\content\\blocks\\router.json"
+    },
+    "mods/port82-redeclare/mod.json": {
+      "sha256": "5d637ff4f891055a9d9201701e524a00962296d7ecf165176476783afc687cc9",
+      "bytes": 296,
+      "source": "D:\\MDT\\mindustryrust\\target\\verification\\native82-redeclare-data\\mods\\port82-redeclare\\mod.json"
+    },
+    "mods/port82-redeclare/sprites/router.png": {
+      "sha256": "b784708acb1697931fcaec1f363b9d273aa9411e804586ebfc30f59655500715",
+      "bytes": 178,
+      "source": "D:\\MDT\\mindustryrust\\target\\verification\\native82-redeclare-data\\mods\\port82-redeclare\\sprites\\router.png"
+    }
+  },
+  "started_utc": "2026-12-03T12:15:32.233293+00:00",
+  "pid": 40840,
+  "exit_code": 0,
+  "finished_utc": "2026-12-03T12:15:38.374581+00:00",
+  "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr_sha256": "ff10d6355d4ebccdeab8d5d9d18cd2c4273a76f18c10b4c0de9ca2e2c05c91bd",
+  "fixture_readback": {
+    "mods/port82-redeclare/bundles/bundle.properties": "127b084c6ee75ae4bb4e8d3a5ca0d090dffd5e4b70530cf9c196c6b2c4722fe4",
+    "mods/port82-redeclare/bundles/bundle_zh_CN.properties": "7b94ad83a392ab91473e0022f74e29c9f2a283747db79f6bae1143706d4b8f44",
+    "mods/port82-redeclare/content/blocks/router.json": "8fc3c96ec582b4b958a5105c6e7b14f3c461c5d833963df7d98a3b5cb2da3726",
+    "mods/port82-redeclare/mod.json": "5d637ff4f891055a9d9201701e524a00962296d7ecf165176476783afc687cc9",
+    "mods/port82-redeclare/sprites/router.png": "b784708acb1697931fcaec1f363b9d273aa9411e804586ebfc30f59655500715"
+  }
+}

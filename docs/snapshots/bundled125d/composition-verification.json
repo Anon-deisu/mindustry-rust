@@ -1,0 +1,71 @@
+{
+  "verified_utc": "2026-12-06T10:42:56.029627+00:00",
+  "snapshot": "diagnostic125d",
+  "executable_sha256": "891cea07ee6775542bc89d5bf97c028f9bef75f285b304a04ee16966025cc76b",
+  "embedded_game_sha256": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "source_manifest_sha256": "944205a453ccb421f2d1b5bf4d94df40c20b9ca5950a2144210fab17762aff7b",
+  "source_file_count": 1902,
+  "source_zip_sha256": "ec322a1d2c7e9f9ddc0859729daf3ec1681c6fb29205040a751d2ae68140b5cc",
+  "source_zip_entries_reread_verified": 1965,
+  "embedded_files_verified": 2923,
+  "unchanged_bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "only_changed_generated_constants": [
+    "BUNDLE_ID",
+    "GAME_SHA256"
+  ],
+  "assets_same_paths_lengths_and_hashes": true,
+  "asset_files_compared": 2881,
+  "official_asset_files_verified": 2874,
+  "root_artifact": "target/verification/delivery125d/root-artifact-125d.prepared.json",
+  "root_artifact_sha256": "1745cd0b46bea69dd7b154e6bbc5ace8097c9c4e0c35acda7ae853b9c73368aa",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native125d-acceptance.json",
+    "sha256": "b83c111b71a127608659bd2b6f6e77f07427149f71acb3c064c6816a6fbbfb5e"
+  },
+  "verified": [
+    "FreshGroundZero real mining, Research dialog navigation, Pause Abandon confirmation, canonical core loss, save before lossUI, delayed loss dialog and Continue to actualPlanetDialog passed.",
+    "Same actualsector save changes nocoresfalse/core-shard/sectorsLost0 to nocorestrue/air/sectorsLost1.",
+    "Separate actual research purchase spends10copper(29to19), unlocks MechanicalDrill, displays original icon notification and persists unlock/requirements afterSaveAndQuit.",
+    "125a historical native Rules iterators/callbacks,ItemSeq Json roundtrip and realUI-created Schematic shared metadata/file-save passed.",
+    "125c historical native Sector public accessors, actualUniverse light,near/Info shared references and iterator passed.",
+    "125dworkspace/desktop/server build completed0errors."
+  ],
+  "scope_limits": [
+    "No zero-cost successor automatic unlock runtime pass.",
+    "No exact synchronous observer ordering or timer numerical measurement.",
+    "SavePlanetStats pending action remains in stderr;GameOver SaveWrite actually persisted sectorsLost1.",
+    "Historical Console scopes retain their actual125a/125c versions; no fullAPI or whole-game completion claim.",
+    "Multiple-unlock aggregation,available-sector toast,and fullcampaign progression remain unverified."
+  ],
+  "historical_supplements": {
+    "historical-visual-supplement122.json": {
+      "record": "target/verification/root-visual-supplement122.json",
+      "sha256": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b"
+    },
+    "historical-visual-supplement123.json": {
+      "record": "target/verification/root-visual-supplement123.json",
+      "sha256": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4"
+    },
+    "historical-game-native-acceptance123g.json": {
+      "record": "target/verification/root-native123g-acceptance.json",
+      "sha256": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b"
+    },
+    "historical-game-native-acceptance124b.json": {
+      "record": "target/verification/root-native124b-acceptance.json",
+      "sha256": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495"
+    }
+  },
+  "current_wrapper_native_executions": 0,
+  "historical_bootstrap_native_acceptance": {
+    "record": "target/verification/bundled114c-native-acceptance.json",
+    "sha256": "f75d378cd181847f5e0b2ed8c994619310b788754da8030ae8cdd19c3b893173",
+    "not_relabelled_125d": true
+  },
+  "staging_only": true,
+  "user_cache_or_data_touched": false
+}

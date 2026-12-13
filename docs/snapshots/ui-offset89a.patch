@@ -1,0 +1,1188 @@
+--- a/crates/mindustry/src/ui/dialogs/about_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/about_dialog.rs
+@@ -244,16 +244,13 @@
+                 list.color.b *= 0.8;
+                 list.rect(pane.x, y, 40.0 * self.scale, 5.0 * self.scale);
+                 list.color = WHITE;
+-                list.text(
+-                    icon_code(link.icon).unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code(link.icon).unwrap(),
+                     [
+                         pane.x + 40.0 * self.scale + (height - 5.0 * self.scale) / 2.0,
+                         y + height / 2.0,
+                     ],
+-                    self.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+                 let text_x = pane.x + height + 43.0 * self.scale;
+                 list.color = rgba(0xffd37fff);
+@@ -294,13 +291,10 @@
+                     .unwrap()
+                     .draw(list, button, self.scale, 1.0);
+                 list.color = WHITE;
+-                list.text(
+-                    icon_code("link").unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code("link").unwrap(),
+                     [button.x + button.width / 2.0, y + height / 2.0],
+-                    self.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+             }
+             list.pop_clip();
+@@ -352,13 +346,10 @@
+             .draw(list, bounds, self.scale, 1.0);
+         list.color = WHITE;
+         if let Some(icon) = icon {
+-            list.text(
+-                icon_code(icon).unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code(icon).unwrap(),
+                 [bounds.x + 30.0 * self.scale, bounds.y + bounds.height / 2.0],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+         }
+         list.text(
+--- a/crates/mindustry/src/ui/dialogs/banned_content_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/banned_content_dialog.rs
+@@ -376,13 +376,10 @@
+             FontKind::Default,
+         );
+         let clear = self.clear();
+-        list.text(
+-            icon_code("cancel").unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code("cancel").unwrap(),
+             [clear.x + 17.5 * self.scale, clear.y + 17.5 * self.scale],
+-            self.scale,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         if catalog.blocks() {
+             for category in Category::ALL {
+@@ -397,13 +394,10 @@
+                     .unwrap()
+                     .draw(list, b, self.scale, 1.0);
+                 list.color = WHITE;
+-                list.text(
+-                    icon_code(category.name()).unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code(category.name()).unwrap(),
+                     [b.x + 22.5 * self.scale, b.y + 22.5 * self.scale],
+-                    self.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+             }
+         }
+--- a/crates/mindustry/src/ui/dialogs/campaign_complete_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/campaign_complete_dialog.rs
+@@ -179,13 +179,10 @@
+             let center_x = button.x + button.width / 2.0;
+             let center_y = button.y + button.height / 2.0;
+             list.color = WHITE;
+-            list.text(
+-                icon_code(icon).unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code(icon).unwrap(),
+                 [center_x - label_width / 2.0 - 2.0 * s, center_y],
+-                s,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+             list.text(
+                 label,
+--- a/crates/mindustry/src/ui/dialogs/canvas_edit_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/canvas_edit_dialog.rs
+@@ -507,16 +507,13 @@
+             list.color = WHITE;
+             list.nine_patch("button", bounds.rect(), self.scale);
+             list.color = if checked { Pal::ACCENT } else { WHITE };
+-            list.text(
+-                icon_code(icon).unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code(icon).unwrap(),
+                 [
+                     bounds.x + bounds.width / 2.0,
+                     bounds.y + bounds.height / 2.0,
+                 ],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+         }
+         for (index, label) in ["@back", "@import", "@export"].iter().enumerate() {
+--- a/crates/mindustry/src/ui/dialogs/content_info_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/content_info_dialog.rs
+@@ -2923,7 +2923,21 @@
+                 }
+                 x += width;
+             }
+-            let mut row_height = line_height;
++            // ContentInfoDialog's title1 is one Table row: its Image and Label
++            // use the default vertical center, not a shared top text anchor.
++            let title_height = (row_index == 0).then(|| {
++                row.cells.iter().map(|cell| match cell {
++                    Cell::Image { size, .. } => size * self.scale,
++                    Cell::Text(text) => metrics.wrapped_height(
++                        text,
++                        FontKind::Default,
++                        self.scale,
++                        metrics.width(text, FontKind::Default, self.scale),
++                    ),
++                    _ => unreachable!("Content title is icon and text"),
++                }).fold(0.0_f32, f32::max)
++            });
++            let mut row_height = title_height.unwrap_or(line_height);
+             list.color = row.color;
+             for cell in row.cells {
+                 match cell {
+@@ -2996,10 +3010,10 @@
+                             row_height = row_height.max(text.lines().count() as f32 * line_height);
+                             list.text(
+                                 text,
+-                                [x, y],
++                                [x, title_height.map_or(y, |height| y - height / 2.0)],
+                                 self.scale,
+                                 0.0,
+-                                align::LEFT | align::TOP,
++                                if title_height.is_some() { align::LEFT } else { align::LEFT | align::TOP },
+                                 FontKind::Default,
+                             );
+                         }
+@@ -3016,7 +3030,7 @@
+                         list.sprite(
+                             &region.name,
+                             x + size / 2.0,
+-                            y - size / 2.0,
++                            y - title_height.unwrap_or(size) / 2.0,
+                             region.width * fit,
+                             region.height * fit,
+                             0.0,
+--- a/crates/mindustry/src/ui/dialogs/controls_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/controls_dialog.rs
+@@ -537,13 +537,10 @@
+         f.background(list, bundle, styles, "@keybind.title");
+         let search = self.search_bounds();
+         list.color = WHITE;
+-        list.text(
+-            icon_code("zoom").unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code("zoom").unwrap(),
+             [search.x - 20.0 * f.scale, search.y + search.height / 2.0],
+-            f.scale,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         f.field(list, search, &self.search, self.search_focused, true);
+         let rows = self.rows(bundle);
+--- a/crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs
+@@ -1010,13 +1010,10 @@
+             .unwrap()
+             .draw(list, search, self.scale, 1.0);
+         list.color = WHITE;
+-        list.text(
+-            icon_code("zoom").unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code("zoom").unwrap(),
+             [search.x - 25.0 * self.scale, search.y + 20.0 * self.scale],
+-            self.scale,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         list.color = if self.search_text.is_empty() {
+             crate::arc::graphics::Color::GRAY
+@@ -1308,15 +1305,10 @@
+                         align::LEFT,
+                         FontKind::Default,
+                     );
+-                    list.text(
+-                        icon_code(if open { "upOpen" } else { "downOpen" })
+-                            .unwrap()
+-                            .to_string(),
++                    crate::ui::icon_draw::centered(
++                        list,
++                        icon_code(if open { "upOpen" } else { "downOpen" }).unwrap(),
+                         [button.x + 235.0 * self.scale, button.y + 27.5 * self.scale],
+-                        self.scale,
+-                        0.0,
+-                        align::CENTER,
+-                        FontKind::Icon,
+                     );
+                 }
+                 Row::ChooseTeam(wave) => {
+--- a/crates/mindustry/src/ui/dialogs/database_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/database_dialog.rs
+@@ -415,13 +415,10 @@
+         let s = self.frame.scale;
+         let field = self.search_bounds();
+         list.color = WHITE;
+-        list.text(
+-            icon_code("zoom").unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code("zoom").unwrap(),
+             [field.x - 24.0 * s, field.y + field.height / 2.0],
+-            s,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         self.clamp_scroll();
+         let pane = self.pane();
+@@ -540,13 +537,10 @@
+                             Self::draw_content_icon(list, context, key, b);
+                         } else {
+                             list.color = Pal::GRAY;
+-                            list.text(
+-                                icon_code("lock").unwrap().to_string(),
++                            crate::ui::icon_draw::centered(
++                                list,
++                                icon_code("lock").unwrap(),
+                                 [b.x + b.width / 2.0, b.y + b.height / 2.0],
+-                                s,
+-                                0.0,
+-                                align::CENTER,
+-                                FontKind::Icon,
+                             );
+                         }
+                         if context.is_game() {
+@@ -563,13 +557,10 @@
+                             }
+                             if context.banned(key) {
+                                 list.color = rgba(0xff341c99);
+-                                list.text(
+-                                    icon_code("cancel").unwrap().to_string(),
++                                crate::ui::icon_draw::centered(
++                                    list,
++                                    icon_code("cancel").unwrap(),
+                                     [b.x + b.width / 2.0, b.y + b.height / 2.0],
+-                                    s,
+-                                    0.0,
+-                                    align::CENTER,
+-                                    FontKind::Icon,
+                                 );
+                             }
+                         }
+--- a/crates/mindustry/src/ui/dialogs/discord_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/discord_dialog.rs
+@@ -96,13 +96,10 @@
+         list.color.b *= 0.8;
+         list.rect(card.x, card.y, 40.0 * self.scale, 5.0 * self.scale);
+         list.color = WHITE;
+-        list.text(
+-            icon_code("discord").unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code("discord").unwrap(),
+             [card.x + 75.0 * self.scale, card.y + 35.0 * self.scale],
+-            self.scale,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         list.color = rgba(0xffd37fff);
+         list.text(
+@@ -135,13 +132,10 @@
+                 .unwrap()
+                 .draw(list, bounds, self.scale, 1.0);
+             list.color = WHITE;
+-            list.text(
+-                icon_code(icon).unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code(icon).unwrap(),
+                 [bounds.x + 24.0 * self.scale, bounds.y + 25.0 * self.scale],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+             list.text(
+                 bundle.resolve(text),
+--- a/crates/mindustry/src/ui/dialogs/file_chooser_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/file_chooser_dialog.rs
+@@ -420,13 +420,10 @@
+             } else {
+                 crate::arc::graphics::Color::GRAY
+             };
+-            list.text(
+-                icon_code(icon).unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code(icon).unwrap(),
+                 [bounds.x + bounds.width / 2.0, bounds.y + 30.0 * self.scale],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+         }
+         list.color = WHITE;
+@@ -482,13 +479,10 @@
+                 .unwrap()
+                 .draw(list, bounds, self.scale, 1.0);
+             list.color = WHITE;
+-            list.text(
+-                icon_code(icon).unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code(icon).unwrap(),
+                 [bounds.x + 20.0 * self.scale, bounds.y + 25.0 * self.scale],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+             list.text(
+                 name,
+--- a/crates/mindustry/src/ui/dialogs/full_text_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/full_text_dialog.rs
+@@ -116,13 +116,10 @@
+         let center_x = button.x + button.width / 2.0;
+         let center_y = button.y + button.height / 2.0;
+         list.color = WHITE;
+-        list.text(
+-            icon_code("left").unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code("left").unwrap(),
+             [center_x - label_width / 2.0 - 2.0 * s, center_y],
+-            s,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         list.text(
+             label,
+--- a/crates/mindustry/src/ui/dialogs/game_data_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/game_data_dialog.rs
+@@ -448,13 +448,10 @@
+         } else {
+             rgba(0x808080ff)
+         };
+-        list.text(
+-            icon_code(icon).unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code(icon).unwrap(),
+             [b.x + 24.0 * self.frame.scale, b.y + b.height / 2.0],
+-            self.frame.scale,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         list.text_wrapped(
+             bundle.resolve(label),
+--- a/crates/mindustry/src/ui/dialogs/icon_select_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/icon_select_dialog.rs
+@@ -295,13 +295,10 @@
+                         Icon::Regular(name) => name,
+                         _ => unreachable!(),
+                     };
+-                    list.text(
+-                        icon_code(name).unwrap().to_string(),
++                    crate::ui::icon_draw::centered(
++                        list,
++                        icon_code(name).unwrap(),
+                         [b.x + b.width / 2.0, b.y + b.height / 2.0],
+-                        self.frame.scale,
+-                        0.0,
+-                        align::CENTER,
+-                        FontKind::Icon,
+                     );
+                 }
+                 Icon::Content(key) => {
+@@ -330,16 +327,13 @@
+             true,
+         );
+         list.color = WHITE;
+-        list.text(
+-            icon_code("left").unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code("left").unwrap(),
+             [
+                 self.back().x + 32.0 * self.frame.scale,
+                 self.back().y + self.back().height / 2.0,
+             ],
+-            self.frame.scale,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         list.reset();
+     }
+--- a/crates/mindustry/src/ui/dialogs/load_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/load_dialog.rs
+@@ -633,13 +633,10 @@
+             .unwrap()
+             .draw(list, search, self.scale, 1.0);
+         list.color = WHITE;
+-        list.text(
+-            icon_code("zoom").unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code("zoom").unwrap(),
+             [search.x - 25.0 * self.scale, search.y + 25.0 * self.scale],
+-            self.scale,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         list.color = if self.search_string.is_empty() {
+             crate::arc::graphics::Color::GRAY
+@@ -665,13 +662,10 @@
+             } else {
+                 WHITE
+             };
+-            list.text(
+-                icon_code(icon).unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code(icon).unwrap(),
+                 [bounds.x + 30.0 * self.scale, bounds.y + 30.0 * self.scale],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+         }
+         list.push_clip(self.pane().rect());
+@@ -713,13 +707,10 @@
+                 } else {
+                     WHITE
+                 };
+-                list.text(
+-                    icon_code(icon).unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code(icon).unwrap(),
+                     [bounds.x + 20.0 * self.scale, bounds.y + 20.0 * self.scale],
+-                    self.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+             }
+             let image = Bounds::new(
+--- a/crates/mindustry/src/ui/dialogs/map_editor_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/map_editor_dialog.rs
+@@ -824,30 +824,24 @@
+                     {
+                         list.color = rgba(0x777777ff);
+                     }
+-                    list.text(
+-                        icon_code(icon).unwrap().to_string(),
++                    crate::ui::icon_draw::centered(
++                        list,
++                        icon_code(icon).unwrap(),
+                         [
+                             bounds.x + bounds.width / 2.0,
+                             bounds.y + bounds.height / 2.0,
+                         ],
+-                        self.scale,
+-                        0.0,
+-                        align::CENTER,
+-                        FontKind::Icon,
+                     );
+                 }
+                 Hit::Tool(tool) => {
+                     if let Some(icon) = icon_code(tool.name()) {
+-                        list.text(
+-                            icon.to_string(),
++                        crate::ui::icon_draw::centered(
++                            list,
++                            icon,
+                             [
+                                 bounds.x + bounds.width / 2.0,
+                                 bounds.y + bounds.height / 2.0,
+                             ],
+-                            self.scale,
+-                            0.0,
+-                            align::CENTER,
+-                            FontKind::Icon,
+                         );
+                     }
+                 }
+--- a/crates/mindustry/src/ui/dialogs/map_filters_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/map_filters_dialog.rs
+@@ -373,17 +373,14 @@
+                 button.bounds.y + button.bounds.height / 2.0,
+             ];
+             if let Some(icon) = button.icon {
+-                list.text(
+-                    icon_code(icon).expect("Map filter icon exists").to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code(icon).expect("Map filter icon exists"),
+                     if button.text.is_empty() {
+                         center
+                     } else {
+                         [button.bounds.x + 28.0 * self.scale, center[1]]
+                     },
+-                    self.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+             }
+             if !button.text.is_empty() {
+--- a/crates/mindustry/src/ui/dialogs/map_generate_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/map_generate_dialog.rs
+@@ -632,16 +632,13 @@
+                         Hit::Down(_) => "down",
+                         _ => unreachable!(),
+                     };
+-                    list.text(
+-                        icon_code(icon).unwrap().to_string(),
++                    crate::ui::icon_draw::centered(
++                        list,
++                        icon_code(icon).unwrap(),
+                         [
+                             bounds.x + bounds.width / 2.0,
+                             bounds.y + bounds.height / 2.0,
+                         ],
+-                        self.scale,
+-                        0.0,
+-                        align::CENTER,
+-                        FontKind::Icon,
+                     );
+                 }
+                 Hit::Block(block) => {
+@@ -711,18 +708,13 @@
+                             }
+                         }
+                         FilterOption::Toggle { value, .. } => {
+-                            list.text(
+-                                icon_code(if value { "ok" } else { "cancel" })
+-                                    .unwrap()
+-                                    .to_string(),
++                            crate::ui::icon_draw::centered(
++                                list,
++                                icon_code(if value { "ok" } else { "cancel" }).unwrap(),
+                                 [
+                                     bounds.x + bounds.width - 24.0 * self.scale,
+                                     bounds.y + bounds.height / 2.0,
+                                 ],
+-                                self.scale,
+-                                0.0,
+-                                align::CENTER,
+-                                FontKind::Icon,
+                             );
+                         }
+                     }
+--- a/crates/mindustry/src/ui/dialogs/map_list_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/map_list_dialog.rs
+@@ -361,25 +361,19 @@
+                 "imageUpColor"
+             })
+             .unwrap();
+-        list.text(
+-            icon_code("filter").unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code("filter").unwrap(),
+             [
+                 filter.x + filter.width / 2.0,
+                 filter.y + filter.height / 2.0,
+             ],
+-            self.scale,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         list.color = WHITE;
+-        list.text(
+-            icon_code("zoom").unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code("zoom").unwrap(),
+             [search.x - 25.0 * self.scale, search.y + search.height / 2.0],
+-            self.scale,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         styles
+             .get("defaultField")
+--- a/crates/mindustry/src/ui/dialogs/network_widgets.rs
++++ b/crates/mindustry/src/ui/dialogs/network_widgets.rs
+@@ -175,16 +175,13 @@
+         } else {
+             WHITE
+         };
+-        list.text(
+-            icon_code(icon).unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code(icon).unwrap(),
+             [
+                 bounds.x + bounds.width / 2.0,
+                 bounds.y + bounds.height / 2.0,
+             ],
+-            self.scale,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+     }
+     pub fn checkbox(
+--- a/crates/mindustry/src/ui/dialogs/paused_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/paused_dialog.rs
+@@ -558,13 +558,10 @@
+             };
+             let b = button.bounds;
+             if self.mobile && !self.confirming_quit {
+-                list.text(
+-                    icon_code(button.icon).unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code(button.icon).unwrap(),
+                     [b.x + b.width / 2.0, b.y + b.height * 0.65],
+-                    self.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+                 list.text_wrapped(
+                     bundle.resolve(button.text),
+@@ -575,13 +572,10 @@
+                     FontKind::Default,
+                 );
+             } else {
+-                list.text(
+-                    icon_code(button.icon).unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code(button.icon).unwrap(),
+                     [b.x + 26.0 * self.scale, b.y + b.height / 2.0],
+-                    self.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+                 list.text(
+                     bundle.resolve(button.text),
+--- a/crates/mindustry/src/ui/dialogs/planet_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/planet_dialog.rs
+@@ -1847,16 +1847,13 @@
+                 .preset
+                 .is_none_or(|id| !view.presets.all[id as usize].require_unlock)
+             {
+-                list.text(
+-                    icon_code("pencil").unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code("pencil").unwrap(),
+                     [
+                         p.x + p.width - 60.0 * self.scale,
+                         p.y + p.height - 20.0 * self.scale,
+                     ],
+-                    self.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+             }
+             if let Some(icon) = sector
+@@ -1873,18 +1870,13 @@
+                     0.0,
+                 );
+             } else {
+-                list.text(
+-                    icon_code(sector.info.icon.as_deref().unwrap_or("none"))
+-                        .unwrap()
+-                        .to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code(sector.info.icon.as_deref().unwrap_or("none")).unwrap(),
+                     [
+                         p.x + p.width - 20.0 * self.scale,
+                         p.y + p.height - 20.0 * self.scale,
+                     ],
+-                    self.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+             }
+             let lines = self.selection_lines(sector, view);
+@@ -1982,13 +1974,10 @@
+                             SectorIcon::Symbol(name) => *name,
+                             _ => "none",
+                         };
+-                        list.text(
+-                            icon_code(name).unwrap().to_string(),
++                        crate::ui::icon_draw::centered(
++                            list,
++                            icon_code(name).unwrap(),
+                             [b.x + b.width / 2.0, b.y + b.height / 2.0],
+-                            self.scale,
+-                            0.0,
+-                            align::CENTER,
+-                            FontKind::Icon,
+                         );
+                     }
+                     SectorIcon::Content(key) => {
+--- a/crates/mindustry/src/ui/dialogs/research_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/research_dialog.rs
+@@ -953,13 +953,10 @@
+                 FontKind::Default,
+             );
+             if selectable {
+-                list.text(
+-                    icon_code("info").unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code("info").unwrap(),
+                     [b.x + 24.0 * self.scale, b.y + b.height - 28.0 * self.scale],
+-                    self.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+             }
+             if unlocked {
+--- a/crates/mindustry/src/ui/dialogs/restart_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/restart_dialog.rs
+@@ -609,13 +609,10 @@
+             let x = button.x + button.width / 2.0;
+             let y = button.y + button.height / 2.0;
+             list.color = WHITE;
+-            list.text(
+-                icon_code(icon).unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code(icon).unwrap(),
+                 [x - text_width / 2.0 - 2.0 * s, y],
+-                s,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+             list.text(
+                 text,
+--- a/crates/mindustry/src/ui/dialogs/schematic_tags.rs
++++ b/crates/mindustry/src/ui/dialogs/schematic_tags.rs
+@@ -653,16 +653,13 @@
+                 } else {
+                     WHITE
+                 };
+-                list.text(
+-                    icon_code(control.icon.unwrap()).unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code(control.icon.unwrap()).unwrap(),
+                     [
+                         control.bounds.x + control.bounds.width / 2.0,
+                         control.bounds.y + control.bounds.height / 2.0,
+                     ],
+-                    ui.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+             } else if matches!(control.hit, Hit::Filter(_)) {
+                 let (tag, count) = control.label.split_once('\n').unwrap();
+--- a/crates/mindustry/src/ui/dialogs/schematics_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/schematics_dialog.rs
+@@ -204,8 +204,9 @@
+             .draw(list, bounds, self.scale, 1.0);
+         list.color = if enabled { WHITE } else { Color::GRAY };
+         if let Some(icon) = icon {
+-            list.text(
+-                icon_code(icon).unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code(icon).unwrap(),
+                 [
+                     if label.is_empty() {
+                         bounds.x + bounds.width / 2.0
+@@ -214,10 +215,6 @@
+                     },
+                     bounds.y + bounds.height / 2.0,
+                 ],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+         }
+         if !label.is_empty() {
+@@ -1197,13 +1194,10 @@
+         match &self.screen {
+             Screen::Library => {
+                 list.color = WHITE;
+-                list.text(
+-                    icon_code("zoom").unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code("zoom").unwrap(),
+                     [32.0 * s, self.ui.height - 86.0 * s],
+-                    s,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+                 self.ui.field(
+                     list,
+@@ -1390,16 +1384,13 @@
+                 } else {
+                     WHITE
+                 };
+-                list.text(
+-                    icon_code(control.icon.unwrap()).unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code(control.icon.unwrap()).unwrap(),
+                     [
+                         control.bounds.x + control.bounds.width / 2.0,
+                         control.bounds.y + control.bounds.height / 2.0,
+                     ],
+-                    s,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+             } else if matches!(control.hit, Hit::RemoveLabel(..)) {
+                 list.color = WHITE;
+@@ -1426,16 +1417,13 @@
+                 } else {
+                     WHITE
+                 };
+-                list.text(
+-                    icon_code("cancel").unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code("cancel").unwrap(),
+                     [
+                         cancel.x + cancel.width / 2.0,
+                         cancel.y + cancel.height / 2.0,
+                     ],
+-                    s,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+             } else {
+                 self.ui.button(
+@@ -1570,14 +1558,7 @@
+                     continue;
+                 }
+                 list.color = color;
+-                list.text(
+-                    icon.to_string(),
+-                    [x - 40.0 * s, y],
+-                    s,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+-                );
++                crate::ui::icon_draw::centered(list, icon, [x - 40.0 * s, y]);
+                 list.text(
+                     format!("{sign}{}", auto_fixed(amount, 2)),
+                     [x - 20.0 * s, y],
+--- a/crates/mindustry/src/ui/dialogs/sector_select_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/sector_select_dialog.rs
+@@ -184,13 +184,10 @@
+             48.0 * self.scale,
+         );
+         list.nine_patch("underline", search.rect(), self.scale);
+-        list.text(
+-            icon_code("zoom").unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code("zoom").unwrap(),
+             [search.x - 28.0 * self.scale, search.y + search.height / 2.0],
+-            self.scale,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         list.text(
+             &self.search,
+--- a/crates/mindustry/src/ui/dialogs/settings_menu_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/settings_menu_dialog.rs
+@@ -1287,13 +1287,10 @@
+             .draw(list, bounds, self.scale, 1.0);
+         list.color = WHITE;
+         if let Some(icon) = icon {
+-            list.text(
+-                icon_code(icon).unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code(icon).unwrap(),
+                 [bounds.x + 32.0 * self.scale, bounds.y + bounds.height / 2.0],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+         }
+         list.text(
+--- a/crates/mindustry/src/ui/dialogs/weather_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/weather_dialog.rs
+@@ -372,13 +372,10 @@
+                     "imageUpColor"
+                 })
+                 .unwrap();
+-            list.text(
+-                icon_code("cancel").unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code("cancel").unwrap(),
+                 [delete.x + 21.0 * self.scale, delete.y + 21.0 * self.scale],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+             for field in Field::ALL {
+                 let b = self.field(index, field);
+--- a/crates/mindustry/src/ui/fragments/hud_fragment.rs
++++ b/crates/mindustry/src/ui/fragments/hud_fragment.rs
+@@ -451,13 +451,10 @@
+             };
+             list.nine_patch(region, skip.rect(), self.scale);
+             if enabled {
+-                list.text(
+-                    icon_code("play").unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code("play").unwrap(),
+                     [skip.x + skip.width / 2.0, skip.y + skip.height / 2.0],
+-                    self.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+             }
+         }
+--- a/crates/mindustry/src/ui/fragments/menu_fragment.rs
++++ b/crates/mindustry/src/ui/fragments/menu_fragment.rs
+@@ -423,16 +423,13 @@
+             list.color = alpha(WHITE, opacity);
+             if self.platform.mobile {
+                 if let Some(glyph) = icon_code(&button.icon) {
+-                    list.text(
+-                        glyph.to_string(),
++                    crate::ui::icon_draw::centered(
++                        list,
++                        glyph,
+                         [
+                             bounds.x + bounds.width / 2.0,
+                             bounds.y + bounds.height * 0.64,
+                         ],
+-                        self.scale,
+-                        0.0,
+-                        align::CENTER,
+-                        FontKind::Icon,
+                     );
+                 }
+                 list.text(
+@@ -445,13 +442,10 @@
+                 );
+             } else {
+                 if let Some(glyph) = icon_code(&button.icon) {
+-                    list.text(
+-                        glyph.to_string(),
++                    crate::ui::icon_draw::centered(
++                        list,
++                        glyph,
+                         [bounds.x + 26.0 * self.scale, bounds.y + bounds.height / 2.0],
+-                        self.scale,
+-                        0.0,
+-                        align::CENTER,
+-                        FontKind::Icon,
+                     );
+                 }
+                 list.text(
+@@ -496,16 +490,13 @@
+                 bounds.height,
+                 0.0,
+             );
+-            list.text(
+-                icon_code("discord").unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code("discord").unwrap(),
+                 [
+                     bounds.x + bounds.width / 2.0 + 5.0 * self.scale,
+                     bounds.y + bounds.height / 2.0 - 4.5 * self.scale,
+                 ],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+         }
+         list.reset();
+--- a/crates/mindustry/src/ui/fragments/placement_fragment.rs
++++ b/crates/mindustry/src/ui/fragments/placement_fragment.rs
+@@ -719,16 +719,13 @@
+                 .unwrap()
+                 .draw(list, bounds, self.scale, 1.0);
+             list.color = WHITE;
+-            list.text(
+-                icon_code(category.name()).unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code(category.name()).unwrap(),
+                 [
+                     bounds.x + bounds.width / 2.0,
+                     bounds.y + bounds.height / 2.0,
+                 ],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+         }
+         for (index, icon) in ["paste", "book", "tree", "map"]
+@@ -755,13 +752,10 @@
+                 .unwrap()
+                 .draw(list, bounds, self.scale, 1.0);
+             list.color = WHITE;
+-            list.text(
+-                icon_code(icon).unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code(icon).unwrap(),
+                 [bounds.x + 24.0 * self.scale, bounds.y + 24.0 * self.scale],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+         }
+         if let (Some(id), Some(bounds)) = (
+@@ -875,13 +869,10 @@
+             }
+             if let Some(reason) = self.unplaceable_reason(block, context) {
+                 list.color = crate::arc::graphics::Color::SCARLET;
+-                list.text(
+-                    icon_code("cancel").unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code("cancel").unwrap(),
+                     [bounds.x + 15.0 * self.scale, bounds.y + 22.0 * self.scale],
+-                    self.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+                 list.color = WHITE;
+                 list.text_wrapped(
+--- a/crates/mindustry/src/ui/fragments/player_list_fragment.rs
++++ b/crates/mindustry/src/ui/fragments/player_list_fragment.rs
+@@ -646,13 +646,10 @@
+             list.rect(row.x, row.y - 4.0 * s, row.width, 1.0 * s);
+             if player.admin && (player.local || !self.server) {
+                 list.color = WHITE;
+-                list.text(
+-                    icon_code("admin").unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code("admin").unwrap(),
+                     [row.x + row.width - 70.0 * s, row.y + 25.0 * s],
+-                    s,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+             }
+             if self.can_manage(player) || self.can_vote(player) {
+--- /dev/null
++++ b/crates/mindustry/src/ui/icon_draw.rs
+@@ -0,0 +1,10 @@
++//! Standalone UI images use `Fonts.getGlyph`, not a font baseline.
++// Source: core/src/mindustry/ui/Fonts.java (getGlyph)
++use crate::graphics::draw::{DrawList, FontKind};
++
++/// Draws the native glyph bitmap at the center of its Image layout box.
++/// The icon font is rasterized at the UI scale already; cell size does not
++/// rescale Fonts.getGlyph's bitmap. Inline glyphs remain ordinary text.
++pub fn centered(list: &mut DrawList, character: char, center: [f32; 2]) {
++    list.glyph_drawable(character, FontKind::Icon, [center[0], center[1], 0.0, 0.0]);
++}
+--- a/crates/mindustry/src/ui/item_selection.rs
++++ b/crates/mindustry/src/ui/item_selection.rs
+@@ -326,16 +326,13 @@
+         if self.search_shown {
+             let field = self.search_field();
+             list.color = WHITE;
+-            list.text(
+-                icon_code("zoom").unwrap().to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code("zoom").unwrap(),
+                 [
+                     self.bounds.x + 18.0 * self.scale,
+                     field.y + field.height / 2.0,
+                 ],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+             styles
+                 .get("defaultField")
+--- a/crates/mindustry/src/ui/items_display.rs
++++ b/crates/mindustry/src/ui/items_display.rs
+@@ -108,18 +108,13 @@
+             align::LEFT,
+             FontKind::Default,
+         );
+-        list.text(
+-            icon_code(if self.collapsed { "upOpen" } else { "downOpen" })
+-                .unwrap()
+-                .to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code(if self.collapsed { "upOpen" } else { "downOpen" }).unwrap(),
+             [
+                 header.x + header.width - 27.0 * scale,
+                 header.y + header.height / 2.0,
+             ],
+-            scale,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         let row_height = metrics
+             .line_height(FontKind::Default, scale)
+--- a/crates/mindustry/src/ui/mod.rs
++++ b/crates/mindustry/src/ui/mod.rs
+@@ -10,6 +10,7 @@
+ pub mod format;
+ pub mod fragments;
+ pub mod grid_image;
++pub mod icon_draw;
+ pub mod int_format;
+ pub mod item_selection;
+ pub mod items_display;

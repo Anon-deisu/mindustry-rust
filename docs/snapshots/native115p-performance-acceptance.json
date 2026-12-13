@@ -1,0 +1,150 @@
+{
+  "created_utc": "2026-12-05T07:51:42.073166+00:00",
+  "accepted": true,
+  "scope": "User-requested process performance UI: true Developer enable, presentation FPS while simulation paused, title drag, plus/minus buttons, wheel resize and actual persistent geometry restoration.",
+  "source_snapshot": "diagnostic115p-src",
+  "source_manifest_sha256": "9a715c9d4f6dfe5588563574e8ff44acb6c95f77b29754d5f7e377d3f9293add",
+  "source_files_checked": 1791,
+  "source_hash_mismatches": [],
+  "executable_sha256": "d00f58593a9ab2406b045132e8ef97ae009c23126cff2223ca105e99ca767f98",
+  "check_exit_code": 0,
+  "build_exit_code": 0,
+  "build_evidence_sha256": "90b9b6eb802f4fe7b2a8aeeb81fc384f6797f1884c2a054100edf081d6fe06ce",
+  "primary_run": {
+    "record": "native115p-performance-run.json",
+    "record_sha256": "2b2157dd1bb2410016d0869eb3d8cbec009351616a64cbc32ef8418bddc060b8",
+    "pid": 34016,
+    "frames": 260,
+    "exit_code": 0,
+    "termination": "natural_exit",
+    "start_utc": "2026-12-05T07:48:15.576232+00:00",
+    "end_utc": "2026-12-05T07:48:29.031715+00:00",
+    "input_sha256": "d5a4f75aca7109601e33bcb6f297a35f531613fb058b119302a3311bd3ce51e7",
+    "fresh_profile": true,
+    "settings_preseeded": false,
+    "captures": {
+      "native115p-performance-button-plus.png": "5d0c356124d1aec40f5e481bfdc8014d431ff3398aa15cd2c580be2ad6c2f615",
+      "native115p-performance-developer-off.png": "4bec9b9064a4b2a0ddc8f997cd83d51b08ab86e837a2a12dede67cb4d5a48f60",
+      "native115p-performance-dragged.png": "46b74d8804979d193a6ba4db9803fad7ebb1c2dabe4fe92ede6b39aa2e0457f7",
+      "native115p-performance-enlarged.png": "84739f1916f40743ab650ab8b6063f4fec67bd5980ced05f140a2d6bb2beb375",
+      "native115p-performance-final.png": "1ca1b9995831cae5668356176f06574b027267f26f0063288b3784f858b1513a",
+      "native115p-performance-fps-a.png": "2e365cd1afc160f54a397c76a321437f5d071c381bf8b52b2face4edca69ea49",
+      "native115p-performance-fps-b.png": "7435c6e44b03c8b08f996b7bd3e1f7a6b44291d00ac76c214d4a85d8bef17d4d",
+      "native115p-performance-reduced.png": "4092c0337f6d569bf1b74a157d594da5afa2557f2ec1998768844f307c8a193e",
+      "native115p-performance-sampling.png": "4c11f17f74f7fa8c6f072023af76711575e7fa13ae9d32d5920923e8d53dfd64"
+    }
+  },
+  "reopen_run": {
+    "record": "native115p-performance-reopen-run.json",
+    "record_sha256": "b608b5123ff3cedb17409ca0faf17727ac2c4ba06d42b29d384be60814923638",
+    "pid": 45748,
+    "frames": 40,
+    "exit_code": 0,
+    "termination": "natural_exit",
+    "start_utc": "2026-12-05T07:49:54.961515+00:00",
+    "end_utc": "2026-12-05T07:50:00.135314+00:00",
+    "same_actual_profile": true,
+    "input_script": null,
+    "settings_manually_modified": false,
+    "captures": {
+      "native115p-performance-reopen-final.png": "b52360aa9a138ad5c7c47f1f3d411af40da0fd2d9cecb7c3b7c36a74ce9521a4"
+    }
+  },
+  "real_ui_route": "maze -> Escape Pause -> Settings -> Developer -> real process statistics checkbox -> plus -> minus -> title drag -> wheel+3 -> wheel-2 -> normal exit -> no-input reopen",
+  "paused_simulation": {
+    "tick": 36.46864222432487,
+    "trace_count": 5,
+    "all_ticks_identical": true,
+    "raw_input_trace": [
+      "[InputTrace] label=\"performance-paused-before\" frame=25 tick=36.46864222432487 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]",
+      "[InputTrace] label=\"performance-sampling-paused\" frame=65 tick=36.46864222432487 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]",
+      "[InputTrace] label=\"performance-fps-a\" frame=110 tick=36.46864222432487 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]",
+      "[InputTrace] label=\"performance-fps-b\" frame=160 tick=36.46864222432487 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]",
+      "[InputTrace] label=\"performance-scaled-paused\" frame=240 tick=36.46864222432487 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    ],
+    "raw_ui_trace": [
+      "[UiTrace] label=\"performance-paused-before\" frame=25 state=Paused menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=true ui_paused=true",
+      "[UiTrace] label=\"performance-sampling-paused\" frame=65 state=Paused menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=true pause_dialog_shown=true ui_paused=true",
+      "[UiTrace] label=\"performance-fps-a\" frame=110 state=Paused menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=true pause_dialog_shown=true ui_paused=true",
+      "[UiTrace] label=\"performance-fps-b\" frame=160 state=Paused menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=true pause_dialog_shown=true ui_paused=true",
+      "[UiTrace] label=\"performance-scaled-paused\" frame=240 state=Paused menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=true pause_dialog_shown=true ui_paused=true"
+    ]
+  },
+  "render_fps_observed": {
+    "frame65": "Sampling",
+    "frame110": 29.9,
+    "frame130": 30.0,
+    "frame160": 30.1,
+    "frame185": 29.9,
+    "frame210": 32.2,
+    "frame240": 29.9,
+    "reopen_frame40": 30.0,
+    "measurement": "Actual rendered text visually read; not inferred from inspection frame rate. Positive sampled values changed while game tick stayed constant.",
+    "clock_source": "Only successful swap_buffers calls FrameRate.presented; Instant500ms sample window in fixed frame_rate.rs."
+  },
+  "actual_geometry": {
+    "file": "native115p-performance-geometry.json",
+    "sha256": "711440e068aaa31ff694374cce055b5d4edb8234c98ad9df61667dbc841ad973",
+    "method": "Read existing PNG header RGB(19,27,36) horizontal/vertical raster spans with System.Drawing; no game state or renderer instrumentation.",
+    "button_widths_pixels": [
+      525,
+      577,
+      525
+    ],
+    "title_drag_delta_pixels": [
+      300,
+      200
+    ],
+    "wheel_widths_pixels": [
+      525,
+      682,
+      576
+    ],
+    "reopen_matches_reduced_header_exactly": true,
+    "reduced_and_reopen_header": {
+      "header_left": 296,
+      "header_top": 203,
+      "header_width": 576,
+      "header_height": 67
+    },
+    "whole_panel_text_scaling_visually_confirmed": true
+  },
+  "persisted_settings": {
+    "process-performance-stats": true,
+    "process-performance-stats-x": 0.37735849618911743,
+    "process-performance-stats-y": 0.319642037153244,
+    "process-performance-stats-scale": 1.0999999046325684
+  },
+  "settings_after_primary_sha256": "b773d35788bb18982c7956fcb5e3d9f36b41062aaee2a8049f15fd96ec58a7c5",
+  "settings_before_reopen_sha256": "b773d35788bb18982c7956fcb5e3d9f36b41062aaee2a8049f15fd96ec58a7c5",
+  "settings_after_reopen_sha256": "b773d35788bb18982c7956fcb5e3d9f36b41062aaee2a8049f15fd96ec58a7c5",
+  "settings_readback_files": {
+    "native115p-performance-settings.json": "f8e125cccc420ba557661d3d40cb2d161d6056e47cb975a0b754c95815036bef",
+    "native115p-performance-reopen-settings.json": "84a7466e08641324959a5855a14c477d4252fe45bed772aeaa4d98abdf3abfcb"
+  },
+  "root_visual_approval": {
+    "approved": true,
+    "authority": "Root explicitly viewed fps-a/fps-b/button-plus/dragged/enlarged/reduced and reopen-final, checked actual paused traces/settings, and approved complete requested feature before install.",
+    "captures": {
+      "native115p-performance-fps-a.png": "2e365cd1afc160f54a397c76a321437f5d071c381bf8b52b2face4edca69ea49",
+      "native115p-performance-fps-b.png": "7435c6e44b03c8b08f996b7bd3e1f7a6b44291d00ac76c214d4a85d8bef17d4d",
+      "native115p-performance-button-plus.png": "5d0c356124d1aec40f5e481bfdc8014d431ff3398aa15cd2c580be2ad6c2f615",
+      "native115p-performance-dragged.png": "46b74d8804979d193a6ba4db9803fad7ebb1c2dabe4fe92ede6b39aa2e0457f7",
+      "native115p-performance-enlarged.png": "84739f1916f40743ab650ab8b6063f4fec67bd5980ced05f140a2d6bb2beb375",
+      "native115p-performance-reduced.png": "4092c0337f6d569bf1b74a157d594da5afa2557f2ec1998768844f307c8a193e",
+      "native115p-performance-reopen-final.png": "b52360aa9a138ad5c7c47f1f3d411af40da0fd2d9cecb7c3b7c36a74ce9521a4"
+    }
+  },
+  "panic_or_gl_error_lines": [],
+  "prior_115c_artifact_unchanged_during_runs": true,
+  "operations": {
+    "source_modified": false,
+    "cargo_or_tests_run": false,
+    "git_used": false,
+    "state_injected": false,
+    "retry_count": 0,
+    "network_run": false,
+    "artifact_installed_by_native_owner": false
+  },
+  "scope_limit": "Desktop Windows1350x1050 actual mouse/button/wheel route. No touch/multi-monitor edge cases or exact hardware scanout FPS claim; FPS is successful presentation frequency."
+}

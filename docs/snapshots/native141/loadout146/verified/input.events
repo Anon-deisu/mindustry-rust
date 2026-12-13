@@ -1,0 +1,99 @@
+20 move 307.5 472.5
+21 left down
+22 left up
+40 text native131-editor
+65 move 351 390
+66 left down
+67 left up
+95 move 450 742.5
+96 left down
+97 left up
+120 move 1050 180
+121 left down
+122 move 1050 700
+123 left up
+150 move 75.75 994.5
+151 left down
+152 left up
+165 move 817.5 240
+166 left down
+167 left up
+180 capture D:/MDT/mindustryrust/target/verification/native141/loadout146/verified/map-info.png
+190 move 502.5 640
+191 left down
+192 left up
+205 capture D:/MDT/mindustryrust/target/verification/native141/loadout146/verified/rules.png
+215 move 450 138
+216 left down
+217 left up
+225 text Loadout
+235 capture D:/MDT/mindustryrust/target/verification/native141/loadout146/verified/configure-search.png
+235 trace configure-search
+240 move 375 328.5
+241 left down
+242 left up
+250 capture D:/MDT/mindustryrust/target/verification/native141/loadout146/verified/loadout.png
+250 trace loadout
+260 move 429 150
+261 left down
+262 left up
+270 capture D:/MDT/mindustryrust/target/verification/native141/loadout146/verified/amount-initial.png
+270 trace amount-initial
+275 key shift down
+276 key left down
+277 key left up
+278 key left down
+279 key left up
+280 key left down
+281 key left up
+282 key left down
+283 key left up
+284 key left down
+285 key left up
+286 key left down
+287 key left up
+288 key left down
+289 key left up
+290 key left down
+291 key left up
+292 key left down
+293 key left up
+294 key left down
+295 key left up
+297 key shift up
+302 text 12
+307 key left down
+308 key left up
+313 text 0
+320 capture D:/MDT/mindustryrust/target/verification/native141/loadout146/verified/amount-insert.png
+320 trace amount-insert
+325 key shift down
+326 key left down
+327 key left up
+328 key shift up
+333 text 3
+340 capture D:/MDT/mindustryrust/target/verification/native141/loadout146/verified/amount-replace.png
+340 trace amount-replace
+350 move 771 619.5
+351 left down
+352 left up
+360 capture D:/MDT/mindustryrust/target/verification/native141/loadout146/verified/amount-accepted.png
+360 trace amount-accepted
+370 move 360 990
+371 left down
+372 left up
+380 capture D:/MDT/mindustryrust/target/verification/native141/loadout146/verified/rules-after-loadout.png
+380 trace rules-after-loadout
+390 move 375 328.5
+391 left down
+392 left up
+400 move 429 150
+401 left down
+402 left up
+415 capture D:/MDT/mindustryrust/target/verification/native141/loadout146/verified/amount-reopened.png
+415 trace amount-reopened
+425 move 579 619.5
+426 left down
+427 left up
+440 capture D:/MDT/mindustryrust/target/verification/native141/loadout146/verified/loadout-cancelled.png
+440 trace loadout-cancelled

@@ -1,0 +1,41 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic123g-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native123-prep\\join123g\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "220",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native123-prep\\join123g\\input.events"
+  ],
+  "exe_sha256": "ac99ee0ce445f3d6facc41e856bc065fb128b44535d2d003254dff91745a4da4",
+  "source_manifest_sha256": "1213d34a2685642730f637c4f1fa5d29e5c8bc68b0589f6cf1577bcfa835de4e",
+  "user_settings_before": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "profile_settings_at_launch": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "started_utc": "2026-12-06T07:48:53.763328+00:00",
+  "purpose": "Actual menu placement of source/conveyor/payload source and Quasar, followed by actual Save/Quit/Load and enabling Console through developer settings",
+  "root_exe_sha256_before": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
+  "window_owner": "root/native123_prepare, authorized by root after123d workspace build",
+  "pid": 39212,
+  "exit_code": 0,
+  "user_settings_after": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "root_exe_sha256_after": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
+  "captures": {
+    "join-later.png": "59f44a9f172e38dec1b8acc315a8c72e2533b7ec2793eb8eaa61a0ce4fbf0238",
+    "join.png": "e8e677f4e83abe36756098870c54a7c01fd0c43049e636564a3d0e4501d58e40",
+    "menu.png": "99959e5ee90b772cf3c2ca002556f2c220f9a7f0897963d0baf5773c1e6b2c69",
+    "play.png": "10dfedb359e10a3d7fe80bdddd0d6d1cf23c46d9b7f78d8a77e21a369a0a9e0d"
+  },
+  "ended_utc": "2026-12-06T07:49:00.961854+00:00"
+}

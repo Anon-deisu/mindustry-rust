@@ -1,0 +1,42 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot89a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\next89-transport-item-data",
+    "--hidden",
+    "--frames",
+    "1140",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\next89-transport-item-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\next89-transport-item.events"
+  ],
+  "start_utc": "2026-12-03T11:57:38.015232+00:00",
+  "source_snapshot": "snapshot89a-src",
+  "exe_sha256": "e8444789d43b617ea835fa61b172a6d70032f6aaaf037d0933f49807e696e069",
+  "map_sha256": null,
+  "input_sha256": "fee6af02362341a5a15e951e1e0aa38636ce2529e8463c5e1beaa34969315f79",
+  "seed": "Runtime system-time seed; chosen seed not logged",
+  "requested_logical_size": "900x700",
+  "audio": true,
+  "pid": 64964,
+  "exit_code": 0,
+  "end_utc": "2026-12-03T11:58:20.245487+00:00",
+  "captures": {
+    "target/verification/next89-transport-item-armored-atlas.png": "48a71a334e66a0d35ca2d12a2f6b215a6cdd26c61c6d4dcfc7b5e629653d4b47",
+    "target/verification/next89-transport-item-conveyor-atlas.png": "e95134cc2ab8f8c5869209deb2b8e713b9b54d8664aaa439786a54bc2923470a",
+    "target/verification/next89-transport-item-final.png": "fab9b0fa4cf6e9e1a4bad639d29062e842bd7cea84123b1377c393b24b20bcc1",
+    "target/verification/next89-transport-item-flow.png": "e2304da5b765260a00aa0c008094a69ff730232873ee7816de27fa388f0d034c"
+  },
+  "capture_collection": "Actual original fixture output prefix next89-transport-; original input paths preserved."
+}

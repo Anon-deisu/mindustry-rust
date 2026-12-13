@@ -10,15 +10,14 @@ use crate::{
         geom::{Geometry, Point2},
     },
     content::Blocks,
-    core::World,
-    ctype::{ContentKey, ContentType},
-    entities::UnitWorld,
-    game::{GameState, Rules, Schematics, fog_control::FogControl},
+    core::{World, runtime_context::UnitFrameContext},
+    ctype::{ContentRef, ContentValue},
+    entities::{CombatWorld, UnitCombatAccess, UnitWorld},
+    game::{GameState, Schematics},
     io::type_io::Object,
-    type_::Sector,
+    type_::SectorId,
     world::{
         Block, TILE_SIZE,
-        build::BuildEnvironment,
         meta::{Attribute, BuildVisibility, VisibilityContext},
     },
 };
@@ -27,24 +26,10 @@ use std::rc::Rc;
 /// Non-state services used to validate a schematic placement. GameState is
 /// borrowed only for the actual placement, allowing loadouts to register cores.
 pub struct GenerationEnvironment<'a> {
-    pub units: &'a UnitWorld,
-    pub fog: &'a FogControl,
     pub visibility: &'a VisibilityContext,
     pub advanced_launch_pad_unlocked: bool,
     pub sun_id: ContentId,
     pub planet_id: ContentId,
-}
-
-impl GenerationEnvironment<'_> {
-    pub fn build_environment<'a>(&'a self, state: &'a GameState) -> BuildEnvironment<'a> {
-        BuildEnvironment {
-            state,
-            fog: self.fog,
-            visibility: self.visibility,
-            advanced_launch_pad_unlocked: self.advanced_launch_pad_unlocked,
-            sun_id: self.sun_id,
-        }
-    }
 }
 
 /// The Java overload accepts either Mathf.rand or a concrete generator Rand.
@@ -80,15 +65,20 @@ impl GenerationRandom<'_> {
 }
 
 pub type PointConfigCallback<'a, E> =
-    dyn FnMut(ContentId, &Object, &mut dyn FnMut(&mut Point2)) -> Result<Object, E> + 'a;
-pub type ConfigureCallback<'a, E> =
-    dyn FnMut(&mut World, EntityId, &Object, &Rules) -> Result<(), E> + 'a;
-pub type PlacedCallback<'a, E> = dyn FnMut(&mut World, EntityId) -> Result<(), E> + 'a;
+    dyn FnMut(&ContentRef, &Object, &mut dyn FnMut(&mut Point2)) -> Result<Object, E> + 'a;
+pub type ConfigureCallback<'a, E> = dyn FnMut(
+        &mut World,
+        EntityId,
+        &Object,
+        &mut CombatWorld,
+        &mut UnitCombatAccess<'_>,
+        &mut UnitFrameContext<'_, '_>,
+    ) -> Result<(), E>
+    + 'a;
 
 pub struct BaseGeneratorCallbacks<'a, E> {
     pub point_config: &'a mut PointConfigCallback<'a, E>,
     pub configure: &'a mut ConfigureCallback<'a, E>,
-    pub placed: &'a mut PlacedCallback<'a, E>,
 }
 
 #[derive(Default)]
@@ -109,7 +99,7 @@ impl BaseGenerator {
         size: i32,
         difficulty: f32,
         environment: &GenerationEnvironment<'_>,
-    ) -> ContentId {
+    ) -> ContentRef {
         let mut walls: Vec<_> = world
             .blocks
             .iter()
@@ -126,19 +116,21 @@ impl BaseGenerator {
         walls.sort_by(|left, right| float_compare(left.build_time, right.build_time));
         get_frac(&walls, difficulty * 0.91)
             .expect("No difficulty wall matches the active planet")
-            .id
+            .reference()
     }
 
-    pub fn generate<E>(
+    pub fn generate<E: From<std::io::Error>>(
         &mut self,
         world: &mut World,
-        state: &mut GameState,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         environment: &GenerationEnvironment<'_>,
         bases: &mut BaseRegistry,
         cores: &[(i32, i32)],
         spawn: (i32, i32),
         team: TeamId,
-        sector: &Sector,
+        sector: SectorId,
         difficulty: f32,
         darkness: &impl Fn(&World, i32, i32) -> f32,
         callbacks: &mut BaseGeneratorCallbacks<'_, E>,
@@ -149,7 +141,7 @@ impl BaseGenerator {
         if bases.cores.is_empty() {
             return Ok(());
         }
-        world.rng.set_seed(sector.key.id as i64);
+        world.rng.set_seed(sector.id as i64);
         world.rng.next_double();
 
         let base_chance = Mathf::lerp(0.7, 2.1, difficulty);
@@ -166,28 +158,32 @@ impl BaseGenerator {
         let wall_large = Self::get_difficulty_wall(world, 2, difficulty, environment);
 
         for &(x, y) in cores {
-            world.set_overlay(x, y, Blocks::AIR);
+            world.set_overlay(x, y, Blocks::AIR, access, combat, frame)?;
             let fraction = (difficulty + world.rng.range(0.4)) / 1.4;
             let part = get_frac(&bases.cores, fraction).unwrap();
             Schematics::place_loadout(
-                &part.schematic.borrow(),
+                &part.schematic,
                 world,
-                state,
+                combat,
+                access,
+                frame,
                 x,
                 y,
                 team,
                 false,
-                |world, building, config, rules| {
-                    (callbacks.configure)(world, building, config, rules)
+                |world, building, config, combat, access, frame| {
+                    (callbacks.configure)(world, building, config, combat, access, frame)
                 },
             )?;
             let building = world
                 .tiles
                 .getn(x, y)
-                .build
+                .build_id()
                 .expect("Core loadout did not place its core");
-            let capacity = world.blocks[world.buildings[&building].block as usize].item_capacity;
-            let items: Vec<_> = world.items.iter().map(|item| item.id).collect();
+            let capacity = world
+                .resolve_block(&world.buildings[&building].block)
+                .item_capacity;
+            let items = world.items.active_refs().to_vec();
             for item in items {
                 world
                     .buildings
@@ -196,7 +192,7 @@ impl BaseGenerator {
                     .items
                     .as_mut()
                     .unwrap()
-                    .add(item, capacity);
+                    .add(&item, capacity);
             }
         }
 
@@ -204,26 +200,20 @@ impl BaseGenerator {
         for _ in 0..passes {
             for &(x, y) in &coordinates {
                 let tile = world.tiles.getn(x, y);
-                if !world.block(tile.block).always_replace {
+                if !world.resolve_block(&tile.block).always_replace {
                     continue;
                 }
-                let overlay_drop = world.floors[&tile.overlay].block.item_drop;
+                let overlay_drop = world.resolve_block(&tile.overlay).item_drop.clone();
                 let drop = tile_drop(world, x, y);
-                let liquid = world.floors[&tile.floor].liquid_drop;
+                let liquid = world.floor(&tile.floor).unwrap().liquid_drop.clone();
                 if ((overlay_drop.is_some()
                     || (drop.is_some() && world.rng.chance(non_resource_chance)))
                     || (liquid.is_some() && world.rng.chance(non_resource_chance * 2.0)))
                     && world.rng.chance(resource_chance)
                 {
                     let resource = match drop {
-                        Some(id) => ContentKey {
-                            content_type: ContentType::Item,
-                            id,
-                        },
-                        None => ContentKey {
-                            content_type: ContentType::Liquid,
-                            id: liquid.unwrap(),
-                        },
+                        Some(item) => ContentValue::Item(item),
+                        None => ContentValue::Liquid(liquid.unwrap()),
                     };
                     let parts = bases.for_resource(resource);
                     if !parts.is_empty() {
@@ -231,7 +221,9 @@ impl BaseGenerator {
                         let part = Rc::clone(get_frac(parts, fraction).unwrap());
                         Self::try_place(
                             world,
-                            state,
+                            combat,
+                            access,
+                            frame,
                             environment,
                             bases,
                             &part,
@@ -252,7 +244,9 @@ impl BaseGenerator {
                     );
                     Self::try_place(
                         world,
-                        state,
+                        combat,
+                        access,
+                        frame,
                         environment,
                         bases,
                         &part,
@@ -271,13 +265,16 @@ impl BaseGenerator {
         // Small walls protect only the side facing the player spawn, and never
         // block a neighboring payload transport or payload-handling block.
         'small_walls: for &(x, y) in &coordinates {
-            if !world.block(world.tiles.getn(x, y).block).always_replace {
+            if !world
+                .resolve_block(&world.tiles.getn(x, y).block)
+                .always_replace
+            {
                 continue;
             }
             for offset in Geometry::D4 {
                 if world
                     .tile(x + offset.x, y + offset.y)
-                    .is_some_and(|tile| is_payload_block(world.block(tile.block)))
+                    .is_some_and(|tile| is_payload_block(world.resolve_block(&tile.block)))
                 {
                     continue 'small_walls;
                 }
@@ -290,12 +287,12 @@ impl BaseGenerator {
                     continue;
                 }
                 if let Some(other) = world.tile(x + offset.x, y + offset.y) {
-                    let block = world.block(other.block);
+                    let block = world.resolve_block(&other.block);
                     if tile_team(world, other.x as i32, other.y as i32) == team
                         && !is_wall(block)
                         && block.subclass.as_deref() != Some("ShockMine")
                     {
-                        world.set_block(x, y, wall, team, 0);
+                        world.set_block_ref(x, y, wall.clone(), team, 0, combat, access, frame)?;
                         break;
                     }
                 }
@@ -308,7 +305,7 @@ impl BaseGenerator {
                     let Some(tile) = world.tile(x + cx, y + cy) else {
                         continue 'large_walls;
                     };
-                    let block = world.block(tile.block);
+                    let block = world.resolve_block(&tile.block);
                     if block.size != 1 || (tile.block != wall && !block.always_replace) {
                         continue 'large_walls;
                     }
@@ -318,7 +315,7 @@ impl BaseGenerator {
                 }
             }
             if count >= 3 {
-                world.set_block(x, y, wall_large, team, 0);
+                world.set_block_ref(x, y, wall_large.clone(), team, 0, combat, access, frame)?;
             }
         }
 
@@ -333,32 +330,55 @@ impl BaseGenerator {
                     spawn,
                     |_, tile| {
                         let coordinates = (tile.x as i32, tile.y as i32);
-                        if tile_team(world, coordinates.0, coordinates.1) == state.rules.wave_team
+                        if tile_team(world, coordinates.0, coordinates.1)
+                            == frame.state.rules.borrow().wave_team
                             && !within_tiles(world, coordinates, core, 10.0 * 8.0)
                         {
                             100000.0
-                        } else if world.floors[&tile.floor].has_surface() {
+                        } else if world
+                            .floor(&tile.floor)
+                            .unwrap()
+                            .has_surface(world.resolve_block(&tile.floor))
+                        {
                             1.0
                         } else {
                             10.0
                         }
                     },
-                    |tile| !world.block(tile.block).is_static(),
+                    |tile| !world.resolve_block(&tile.block).is_static(),
                 )
                 .into_iter()
                 .map(|tile| (tile.x as i32, tile.y as i32))
                 .collect();
             for (x, y) in path {
                 if !within_tiles(world, (x, y), core, 10.0 * 8.0) {
-                    if tile_team(world, x, y) == state.rules.wave_team {
-                        world.set_block(x, y, Blocks::AIR, 0, 0);
+                    if tile_team(world, x, y) == frame.state.rules.borrow().wave_team {
+                        world.set_block_ref(
+                            x,
+                            y,
+                            world.block_ref(Blocks::AIR),
+                            0,
+                            0,
+                            combat,
+                            access,
+                            frame,
+                        )?;
                     }
                     for offset in Geometry::D8 {
                         let (nx, ny) = (x + offset.x, y + offset.y);
                         if world.tile(nx, ny).is_some()
-                            && tile_team(world, nx, ny) == state.rules.wave_team
+                            && tile_team(world, nx, ny) == frame.state.rules.borrow().wave_team
                         {
-                            world.set_block(nx, ny, Blocks::AIR, 0, 0);
+                            world.set_block_ref(
+                                nx,
+                                ny,
+                                world.block_ref(Blocks::AIR),
+                                0,
+                                0,
+                                combat,
+                                access,
+                                frame,
+                            )?;
                         }
                     }
                 }
@@ -367,40 +387,49 @@ impl BaseGenerator {
         Ok(())
     }
 
-    pub fn post_generate<E>(
+    pub fn post_generate(
         &self,
         world: &mut World,
-        state: &GameState,
-        callbacks: &mut BaseGeneratorCallbacks<'_, E>,
-    ) -> Result<(), E> {
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
         if !self.initialized {
             return Ok(());
         }
         for index in 0..world.tiles.array.len() {
-            let tile = world.tiles.geti(index);
-            let Some(id) = tile.build else {
+            let tile = world.tiles.geti(index).object_ref();
+            let Some(receiver) = world.tile_build_ref(&tile) else {
                 continue;
             };
-            let building = &world.buildings[&id];
-            if building.tile != tile.pos() || building.team != state.rules.wave_team {
+            let building = world.resolve_building_ref(access.world, &receiver, None);
+            if building.tile_ref() != &tile || building.team != frame.state.rules.borrow().wave_team {
                 continue;
             }
-            let block = world.block(tile.block);
-            if matches!(
-                block.subclass.as_deref(),
-                Some("PowerNode" | "LongPowerNode" | "PowerSource")
-            ) {
-                (callbacks.configure)(world, id, &Object::Point2Array(Vec::new()), &state.rules)?;
-                (callbacks.placed)(world, id)?;
-            } else if block.subclass.as_deref() == Some("Battery") {
-                world
-                    .buildings
-                    .get_mut(&id)
-                    .unwrap()
-                    .power
-                    .as_mut()
-                    .unwrap()
-                    .status = 1.0;
+            let block = world.resolve_tile(&tile).block.clone();
+            let definition = world.logistics.definitions.get(&block.object_id());
+            let is_node = definition.is_some_and(|definition| definition.borrow().power_node().is_some());
+            let is_battery = definition.is_some_and(|definition| matches!(
+                &*definition.borrow(),
+                crate::world::blocks::distribution::runtime::LogisticsBlock::Battery(_)
+            ));
+            if is_node {
+                crate::net::input_calls::building_configure_any(
+                    frame,
+                    world,
+                    access.world,
+                    combat,
+                    &receiver,
+                    &Object::Point2Array(Vec::new().into()),
+                )?;
+                // Java evaluates tile.build again after synchronous ConfigEvent callbacks.
+                let receiver = world.tile_build_ref(&tile).unwrap();
+                crate::world::blocks::construction_lifecycle::placed(
+                    world, combat, access, frame, &receiver, None,
+                )?;
+            } else if is_battery {
+                world.resolve_building_ref_mut(access.world, &receiver, None)
+                    .power.as_mut().unwrap().status = 1.0;
             }
         }
         Ok(())
@@ -420,9 +449,11 @@ impl BaseGenerator {
         coordinates
     }
 
-    pub fn try_place<E>(
+    pub fn try_place<E: From<std::io::Error>>(
         world: &mut World,
-        state: &GameState,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         environment: &GenerationEnvironment<'_>,
         bases: &BaseRegistry,
         part: &BasePart,
@@ -433,7 +464,15 @@ impl BaseGenerator {
         darkness: &impl Fn(&World, i32, i32) -> f32,
         callbacks: &mut BaseGeneratorCallbacks<'_, E>,
         mut position_callback: Option<
-            &mut dyn FnMut(&mut World, &mut GenerationRandom<'_>, i32, i32),
+            &mut dyn FnMut(
+                &mut World,
+                &mut GenerationRandom<'_>,
+                i32,
+                i32,
+                &mut UnitCombatAccess<'_>,
+                &mut CombatWorld,
+                &mut UnitFrameContext<'_, '_>,
+            ) -> Result<(), E>,
         >,
     ) -> Result<bool, E> {
         let rotation = random.with(world, |random| random.range_int(2));
@@ -452,78 +491,110 @@ impl BaseGenerator {
         let mut rotator = Vec2::new(part.center_x as f32, part.center_y as f32);
         rotator.rotate_around(axis, rotation as f32 * 90.0);
         let (cx, cy) = (x - rotator.x as i32, y - rotator.y as i32);
-        let result = result.borrow();
-        for tile in &result.tiles {
-            let (x, y) = (tile.x as i32 + cx, tile.y as i32 + cy);
-            if Self::is_taken(world, state, tile.block, x, y, darkness)
-                || (tile.block == Blocks::OIL_EXTRACTOR
-                    && sum_oil(world, world.block(tile.block), x, y) <= 0.001)
+        let result_tiles = result.borrow().tiles.clone();
+        let mut tile_index = 0;
+        while tile_index < result_tiles.len() {
+            let tile = result_tiles.get(tile_index);
+            tile_index += 1;
+            let (x, y) = (tile.borrow().x as i32 + cx, tile.borrow().y as i32 + cy);
+            if Self::is_taken(
+                world,
+                frame.state,
+                access.world,
+                &tile.borrow().block,
+                x,
+                y,
+                darkness,
+            ) || (tile.borrow().block == world.block_ref(Blocks::OIL_EXTRACTOR)
+                && sum_oil(world, world.resolve_block(&tile.borrow().block), x, y) <= 0.001)
             {
                 return Ok(false);
             }
         }
         if let Some(callback) = position_callback.as_mut() {
-            for tile in &result.tiles {
-                callback(world, random, tile.x as i32 + cx, tile.y as i32 + cy);
+            let mut tile_index = 0;
+        while tile_index < result_tiles.len() {
+            let tile = result_tiles.get(tile_index);
+            tile_index += 1;
+                let (x, y) = {
+                    let tile = tile.borrow();
+                    (tile.x as i32 + cx, tile.y as i32 + cy)
+                };
+                callback(world, random, x, y, access, combat, frame)?;
             }
         }
-        if let Some(ContentKey {
-            content_type: ContentType::Item,
-            id: item,
-        }) = part.required
+        if let Some(ContentValue::Item(item)) = &part.required
         {
-            for tile in &result.tiles {
-                let block = world.block(tile.block);
+            let mut tile_index = 0;
+        while tile_index < result_tiles.len() {
+            let tile = result_tiles.get(tile_index);
+            tile_index += 1;
+                let block = world.resolve_block(&tile.borrow().block);
                 if is_drill(block) {
                     let size = block.size;
                     let offset = -(size - 1) / 2;
                     for dx in 0..size {
                         for dy in 0..size {
                             let (ex, ey) = (
-                                tile.x as i32 + cx + offset + dx,
-                                tile.y as i32 + cy + offset + dy,
+                                tile.borrow().x as i32 + cx + offset + dx,
+                                tile.borrow().y as i32 + cy + offset + dy,
                             );
                             let Some(placed) = world.tile(ex, ey) else {
                                 continue;
                             };
-                            if world.floors[&placed.floor].has_surface() {
-                                set_resource(world, bases, ex, ey, item);
+                            if world
+                                .floor(&placed.floor)
+                                .unwrap()
+                                .has_surface(world.resolve_block(&placed.floor))
+                            {
+                                set_resource(world, bases, ex, ey, item, access, combat, frame)?;
                             }
                             let rx = ex + random.with(world, |random| random.range_int(1));
                             let ry = ey + random.with(world, |random| random.range_int(1));
                             let nearby = world.tiles.getc(rx, ry);
-                            let (rx, ry, floor) = (nearby.x as i32, nearby.y as i32, nearby.floor);
-                            if world.floors[&floor].has_surface() {
-                                set_resource(world, bases, rx, ry, item);
+                            let (rx, ry, floor) =
+                                (nearby.x as i32, nearby.y as i32, nearby.floor.clone());
+                            if world
+                                .floor(&floor)
+                                .unwrap()
+                                .has_surface(world.resolve_block(&floor))
+                            {
+                                set_resource(world, bases, rx, ry, item, access, combat, frame)?;
                             }
                         }
                     }
                 }
             }
         }
-        let build_environment = environment.build_environment(state);
+        let (place_x, place_y) = {
+            let schematic = result.borrow();
+            (cx + schematic.width / 2, cy + schematic.height / 2)
+        };
         Schematics::place(
             &result,
             world,
-            environment.units,
-            &build_environment,
-            cx + result.width / 2,
-            cy + result.height / 2,
+            combat,
+            access,
+            frame,
+            place_x,
+            place_y,
             team,
             false,
-            |world, building, config, rules| (callbacks.configure)(world, building, config, rules),
+            |world, building, config, combat, access, frame| {
+                (callbacks.configure)(world, building, config, combat, access, frame)
+            },
         )?;
-        if let Some(ContentKey {
-            content_type: ContentType::Item,
-            id: item,
-        }) = part.required
+        if let Some(ContentValue::Item(item)) = &part.required
         {
-            for tile in &result.tiles {
-                if is_drill(world.block(tile.block)) {
-                    let capacity = world.block(tile.block).item_capacity;
-                    if let Some(building) = world.build_mut(tile.x as i32 + cx, tile.y as i32 + cy)
+            let mut tile_index = 0;
+        while tile_index < result_tiles.len() {
+            let tile = result_tiles.get(tile_index);
+            tile_index += 1;
+                if is_drill(world.resolve_block(&tile.borrow().block)) {
+                    let capacity = world.resolve_block(&tile.borrow().block).item_capacity;
+                    if let Some(building) = world.build_mut(tile.borrow().x as i32 + cx, tile.borrow().y as i32 + cy)
                     {
-                        if building.block == tile.block {
+                        if building.block == tile.borrow().block {
                             building.items.as_mut().unwrap().add(item, capacity);
                         }
                     }
@@ -536,19 +607,21 @@ impl BaseGenerator {
     pub fn is_taken(
         world: &World,
         state: &GameState,
-        block: ContentId,
+        units: &UnitWorld,
+        block: &ContentRef,
         x: i32,
         y: i32,
         darkness: &impl Fn(&World, i32, i32) -> f32,
     ) -> bool {
-        let block = world.block(block);
+        let block = world.resolve_block(block);
         if state.teams.any_enemy_cores_within(
-            state.rules.wave_team,
+            state.rules.borrow().wave_team,
             x as f32 * TILE_SIZE + block.offset,
             y as f32 * TILE_SIZE + block.offset,
-            state.rules.enemy_core_build_radius + TILE_SIZE,
-            &state.rules,
+            state.rules.borrow().enemy_core_build_radius + TILE_SIZE,
+            &state.rules.borrow(),
             world,
+            units,
         ) {
             return true;
         }
@@ -558,7 +631,7 @@ impl BaseGenerator {
                 let (x, y) = (x + offset + dx, y + offset + dy);
                 if world
                     .tile(x, y)
-                    .is_none_or(|tile| !world.block(tile.block).always_replace)
+                    .is_none_or(|tile| !world.resolve_block(&tile.block).always_replace)
                     || darkness(world, x, y) > 0.0
                 {
                     return true;
@@ -599,20 +672,20 @@ fn float_compare(left: f32, right: f32) -> std::cmp::Ordering {
 fn tile_team(world: &World, x: i32, y: i32) -> TeamId {
     world.build(x, y).map_or(0, |building| building.team)
 }
-fn tile_drop(world: &World, x: i32, y: i32) -> Option<ContentId> {
+fn tile_drop(world: &World, x: i32, y: i32) -> Option<crate::type_::ItemRef> {
     let tile = world.tiles.getn(x, y);
-    if tile.overlay == Blocks::AIR {
-        world.floors[&tile.floor].block.item_drop
+    if tile.overlay == world.block_ref(Blocks::AIR) {
+        world.resolve_block(&tile.floor).item_drop.clone()
     } else {
-        world.floors[&tile.overlay]
-            .block
-            .item_drop
-            .or(world.floors[&tile.floor].block.item_drop)
+        world
+            .resolve_block(&tile.overlay)
+            .item_drop.clone()
+            .or_else(|| world.resolve_block(&tile.floor).item_drop.clone())
     }
 }
 fn tile_position(world: &World, coordinates: (i32, i32)) -> Vec2 {
     let tile = world.tiles.getn(coordinates.0, coordinates.1);
-    let block = world.block(tile.block);
+    let block = world.resolve_block(&tile.block);
     Vec2::new(tile.drawx(block), tile.drawy(block))
 }
 fn angle_between_tiles(world: &World, from: (i32, i32), to: (i32, i32)) -> f32 {
@@ -623,12 +696,24 @@ fn within_tiles(world: &World, from: (i32, i32), to: (i32, i32), radius: f32) ->
     let (from, to) = (tile_position(world, from), tile_position(world, to));
     Mathf::within(from.x, from.y, to.x, to.y, radius)
 }
-fn set_resource(world: &mut World, bases: &BaseRegistry, x: i32, y: i32, item: ContentId) {
-    if let Some(&ore) = bases.ores.get(&item) {
-        world.set_overlay(x, y, ore);
-    } else if let Some(&floor) = bases.ore_floors.get(&item) {
-        world.set_floor(x, y, floor);
+fn set_resource(
+    world: &mut World,
+    bases: &BaseRegistry,
+    x: i32,
+    y: i32,
+    item: &ContentRef,
+    access: &mut UnitCombatAccess<'_>,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+) -> std::io::Result<()> {
+    if let Some(ore) = bases.ores.get(item) {
+        let tile = world.tiles.getn(x, y).object_ref();
+        world.set_overlay_on_tile(&tile, ore.clone(), access, combat, frame, None)?;
+    } else if let Some(floor) = bases.ore_floors.get(item) {
+        let tile = world.tiles.getn(x, y).object_ref();
+        world.set_floor_on_tile(&tile, floor.clone(), access, combat, frame, None)?;
     }
+    Ok(())
 }
 fn sum_oil(world: &World, block: &Block, x: i32, y: i32) -> f32 {
     if world.tile(x, y).is_none() {
@@ -638,11 +723,14 @@ fn sum_oil(world: &World, block: &Block, x: i32, y: i32) -> f32 {
     for dx in 0..block.size {
         for dy in 0..block.size {
             if let Some(tile) = world.tile(x + dx + block.size_offset, y + dy + block.size_offset) {
-                let floor = &world.floors[&tile.floor];
+                let floor = world.floor(&tile.floor).unwrap();
                 if !block.floating && !block.placeable_liquid && floor.is_deep() {
                     continue;
                 }
-                sum += floor.block.attributes.get(Attribute::OIL);
+                sum += world
+                    .resolve_block(&tile.floor)
+                    .attributes
+                    .get(Attribute::OIL);
             }
         }
     }

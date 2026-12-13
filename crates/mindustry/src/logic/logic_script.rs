@@ -11,8 +11,12 @@ pub struct LogicScript {
 impl LogicScript {
     pub const DEFAULT_TIMEOUT_MS: i32 = 200;
     pub const MAX_TIMEOUT_MS: i32 = 2000;
-    pub fn new(script: String, globals: &GlobalVars) -> Result<Self, AssembleError> {
-        let assembler = LAssembler::assemble(&script, true, globals)?;
+    pub fn new(
+        script: String,
+        globals: &GlobalVars,
+        allow_logic_data: bool,
+    ) -> Result<Self, AssembleError> {
+        let assembler = LAssembler::assemble(&script, true, globals, allow_logic_data)?;
         Ok(Self {
             timeout: 0,
             executor: LExecutor::load(assembler, 0),

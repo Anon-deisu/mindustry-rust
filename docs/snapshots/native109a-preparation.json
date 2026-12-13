@@ -1,0 +1,15 @@
+{
+  "prepared_utc": "2026-12-05T03:33:27.356764+00:00",
+  "source_snapshot": "snapshot109a-src",
+  "source_manifest_sha256": "a602313481b0a578a7e72243b3bc07b65e75d7a78d0a5f990d6eb65ad8ca6c8f",
+  "profiles": {
+    "native109a-startup-profile": [],
+    "native109a-save-profile": []
+  },
+  "events_source": "native102-save.events",
+  "events_source_sha256": "ac873f3a48fe8bb397aa3bdec98fb2f4fcd891884ab1d8d19d414a28279eb093",
+  "events_sha256": "f9a94a54963470157776f0212fa1b8e0a5621d62a92a689ad22bac7557817b99",
+  "event_changes": "capture output prefix only; native102-save -> native109a-save",
+  "fresh_capture_directory": "native109a-loading",
+  "runner_sha256": "d0b0b8294fd117dcfdc397d6218a1ba51b04a5f27f091a3a7f9f68b683c81e9c"
+}

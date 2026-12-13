@@ -1,0 +1,12 @@
+{
+  "target/verification/native130-api/acceptance.json": "488d47a543329cef9f6c018a5e1e4fc382a7253154b8c082e5811301cadde90f",
+  "target/verification/native132-api/acceptance.json": "b1069f7c485127b203a64f190b84e7e81461d8ac8345546510cb9557e2cbeeea",
+  "target/verification/native131-run/editor-partial.json": "8c55afda54eddc651af0f5dcc4c322b1ba45664d0a1de432e37afa4375c8a9d2",
+  "target/verification/native133-text/search/acceptance.json": "1800d203e99f18290ea56424e3d23f185b78d35268f9f7435c01f4d76c118894",
+  "target/verification/native133-text/metadata/acceptance.json": "3ebb92906671a3fb8ef94709a0d01f1e840a09056fc94a4d0125f9daa0869a74",
+  "target/verification/native133-local/run/acceptance.json": "807ef05d0308141e2cd6648578a6dd8fd2fff3e358044266a5c4e9f870f7887e",
+  "target/verification/native133-mods/text/acceptance.json": "3d165e64628039d244bde940706f5a84a5d32c3fde1f03bdc1107289c1ad85da",
+  "target/verification/native133-editor/run/acceptance.json": "05eab56461c6661ef7c7987026041192d7822598284628db68fce57fd7afa8d0",
+  "target/verification/native134-editor/dirty/acceptance.json": "107d849dbeab14e2b6b790020b255572321575756f71b60313f739c95e421015",
+  "target/verification/native134c-chat/run/acceptance.json": "1f5be741f352d6b2f24a7b551aea2f95d2963b7f6d80c5f3a98faa23d34dd731"
+}

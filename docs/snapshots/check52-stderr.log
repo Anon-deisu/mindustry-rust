@@ -1,0 +1,8 @@
+   Compiling freetype-sys v0.23.0 (D:\MDT\mindustryrust\target\verification\diagnostic52-src\crates\native\freetype-sys)
+    Checking mindustry-android v0.1.0 (D:\MDT\mindustryrust\target\verification\diagnostic52-src\crates\android)
+    Checking mindustry-ios v0.1.0 (D:\MDT\mindustryrust\target\verification\diagnostic52-src\crates\ios)
+    Checking mindustry v0.1.0 (D:\MDT\mindustryrust\target\verification\diagnostic52-src\crates\mindustry)
+    Checking freetype-rs v0.38.0
+    Checking mindustry-server v0.1.0 (D:\MDT\mindustryrust\target\verification\diagnostic52-src\crates\server)
+    Checking mindustry-desktop v0.1.0 (D:\MDT\mindustryrust\target\verification\diagnostic52-src\crates\desktop)
+    Finished `dev` profile [optimized + debuginfo] target(s) in 24.31s

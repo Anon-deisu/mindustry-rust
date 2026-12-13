@@ -1,0 +1,52 @@
+{
+  "profile": "replace",
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot89a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native89a-router-replace-data",
+    "--hidden",
+    "--frames",
+    "60",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native89a-router-replace.events"
+  ],
+  "cwd": "D:\\MDT\\mindustryrust",
+  "source_manifest": "snapshot89a-src.json",
+  "source_manifest_sha256": "7858aa99370e2527d50373766009191f958e7b00e17729f699abfa0276b40b27",
+  "exe_sha256": "e8444789d43b617ea835fa61b172a6d70032f6aaaf037d0933f49807e696e069",
+  "input_sha256": "0379323e414bba159795c2948465addf6eb1b769b3b88fa6daa206c22113ebe0",
+  "fixture_manifest_sha256": "e2cce2929241223ef3e166542014122a0dea0a6ce9425dc991aa72490397f05b",
+  "runner_sha256": "a891f220b243a05c85683ed562fa6d4dfac31f8afa3989ce3ce43991e833255e",
+  "fixture_files": {
+    "mods/port82-replace/content/blocks/router.json": {
+      "sha256": "0ff189fdc44c4f142b0548ef3fa53cc4a53e43cd0c221fd6327f46788f18fda7",
+      "bytes": 21,
+      "source": "D:\\MDT\\mindustryrust\\target\\verification\\native82-replace-data\\mods\\port82-replace\\content\\blocks\\router.json"
+    },
+    "mods/port82-replace/mod.json": {
+      "sha256": "ae18ff3faea1908d470a2956199b5070899bc9faebe3c572ff5e11956b05137f",
+      "bytes": 296,
+      "source": "D:\\MDT\\mindustryrust\\target\\verification\\native82-replace-data\\mods\\port82-replace\\mod.json"
+    }
+  },
+  "started_utc": "2026-12-03T12:15:20.051861+00:00",
+  "pid": 54348,
+  "exit_code": 0,
+  "finished_utc": "2026-12-03T12:15:25.800055+00:00",
+  "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr_sha256": "e4ef43c08d5e4130024926835f802691dc6e2b824d7c2292066184ffef17866b",
+  "fixture_readback": {
+    "mods/port82-replace/content/blocks/router.json": "0ff189fdc44c4f142b0548ef3fa53cc4a53e43cd0c221fd6327f46788f18fda7",
+    "mods/port82-replace/mod.json": "ae18ff3faea1908d470a2956199b5070899bc9faebe3c572ff5e11956b05137f"
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "selected": [
+    "abilities",
+    "audio",
+    "bullets",
+    "campaign",
+    "damage",
+    "drawparts",
+    "editor",
+    "environment",
+    "factories",
+    "filters",
+    "fog",
+    "fonts",
+    "generators",
+    "heat",
+    "join_ui",
+    "liquids",
+    "logic",
+    "network",
+    "pathfinding",
+    "payloads",
+    "physics",
+    "production",
+    "research",
+    "save",
+    "schematics",
+    "server",
+    "settings",
+    "universe",
+    "weapons",
+    "weather"
+  ],
+  "dependencies": {
+    "heat": [
+      "production"
+    ],
+    "production": [
+      "heat"
+    ],
+    "server": [
+      "campaign"
+    ],
+    "join_ui": [
+      "network",
+      "integrator socket-success hook"
+    ]
+  },
+  "source_ready_deferred": {
+    "modding": "Requires platform desktop localization timing hook.",
+    "services": "Requires real platform GameService backend activation and periodic update hook."
+  },
+  "incomplete_domains": [
+    "android",
+    "ios",
+    "mobile_controller",
+    "mobile_host",
+    "platform",
+    "lifecycle",
+    "ui",
+    "turrets",
+    "ai",
+    "render",
+    "effects",
+    "power",
+    "logistics",
+    "arc",
+    "delivery"
+  ],
+  "followup_batch": [
+    "lifecycle_next",
+    "platform_next",
+    "mobile_controller_next",
+    "mobile_host_next",
+    "ui_next",
+    "save_next",
+    "segment_next",
+    "editor_import_next",
+    "memory_next"
+  ],
+  "no_source_patch": [
+    "inventory",
+    "unit_content"
+  ],
+  "nuances": [
+    "Schematics canonical-label sort is connected in existing controls; base_dialog_visibility helper is included once from reviewed pending work, but whole-UI visibility synchronization caller is deferred with UI.",
+    "Network effect data adapters and 12 RPC receivers are included; separate effects domain is not included.",
+    "save package retains documented legacy StoredMap RLE/old-data and deferred entity registration limitations; save_next remains separate.",
+    "Workspace check includes baseline android/ios host stubs, not native Android/iOS build or launch validation.",
+    "Old wave153 packages are not separately applied; included successor packages supersede their reviewed predecessors.",
+    "All omitted domains retain immutable diagnostic150b source; nothing is removed to force compilation."
+  ]
+}

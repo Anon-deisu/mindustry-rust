@@ -1,0 +1,50 @@
+{
+  "snapshot": "ONE167a",
+  "manifest_sha256": "b03aa918eb465fa89df8861717ba849c17299c2af5ff650a944dfb80892f27db",
+  "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "patch_sha256": "40e2e95b3ac073548cae4a476d4fd2e6f8dc340543916b94ef788ffcef2aa0cb",
+  "artifacts": {
+    "desktop": {
+      "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin167\\mindustry-desktop.exe",
+      "sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342"
+    },
+    "server": {
+      "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin167\\mindustry-server.exe",
+      "sha256": "bb00480dee34880cee9eb030bb18177b062b78a78937413d28228759274d835c"
+    }
+  },
+  "stages": {
+    "check": 0,
+    "desktop": 0,
+    "server": 0
+  },
+  "source_files": 2021,
+  "changed_paths": 17,
+  "packages": 6,
+  "compile_changes": [
+    {
+      "path": "crates/mindustry/src/modding/declared_assets.rs",
+      "before_sha256": "0158b098ec583c32748105d6303578437421b4f2bb3a10002dea36748796f4b0",
+      "after_sha256": "d5c9615bc52b4c33efec695b579cc538777238088e5672f29eb594f4ec84acb6",
+      "reason": "Workspace check found BulletReads initialization/publish callers while DeclaredReadAssets lacked the optional reader field; add that field in the isolated snapshot."
+    }
+  ],
+  "initial_failed_check": {
+    "stage": "workspace check",
+    "evidence": "167-check-20261212T235721-evidence.json",
+    "evidence_sha256": "947548c853e29b80767aaed955db1a738dce3887d373888e68879240878a5083",
+    "exit_code": 101,
+    "errors": 13,
+    "stderr": "167-check-20261212T235721-stderr.log",
+    "stderr_sha256": "e00133a251d5eba3288ab71f844254d423f46604b1bb1a68558b6b94f6f5e6ad",
+    "errors_json": "167-check-20261212T235721-errors.json",
+    "errors_json_sha256": "a62f4c50c8668702256addd9dab0da3756bfee44b6fda46ae5b72cdce0f6153b",
+    "diagnosis": "DeclaredReadAssets lacked the optional bullets field required by BulletReads callers; 12 related field/type errors followed."
+  },
+  "coolant_packages_integrated": [
+    "patch_object_fields167",
+    "consume_liquid_base167",
+    "patch_turret_coolant167"
+  ],
+  "root_source_drift": []
+}

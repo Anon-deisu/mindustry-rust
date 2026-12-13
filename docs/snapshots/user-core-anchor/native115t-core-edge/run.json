@@ -1,0 +1,985 @@
+{
+  "start_utc": "2026-12-05T13:16:37.012029+00:00",
+  "inputs": [
+    {
+      "utc": "2026-12-05T13:16:41.872305+00:00",
+      "description": "title-down",
+      "requested_count": 2,
+      "actual_count": 2,
+      "last_error": 0
+    },
+    {
+      "utc": "2026-12-05T13:16:41.960008+00:00",
+      "description": "title-up",
+      "requested_count": 1,
+      "actual_count": 1,
+      "last_error": 0
+    },
+    {
+      "utc": "2026-12-05T13:16:45.421159+00:00",
+      "client_point": [
+        650,
+        550
+      ],
+      "screen_point": [
+        851,
+        785
+      ],
+      "hit_root": 3345022,
+      "target_hwnd": 3345022
+    },
+    {
+      "utc": "2026-12-05T13:16:45.441709+00:00",
+      "description": "click-down",
+      "requested_count": 2,
+      "actual_count": 2,
+      "last_error": 0
+    },
+    {
+      "utc": "2026-12-05T13:16:45.530341+00:00",
+      "description": "click-up",
+      "requested_count": 1,
+      "actual_count": 1,
+      "last_error": 0
+    },
+    {
+      "utc": "2026-12-05T13:16:45.731978+00:00",
+      "client_point": [
+        100,
+        600
+      ],
+      "screen_point": [
+        301,
+        835
+      ],
+      "hit_root": 3345022,
+      "target_hwnd": 3345022
+    },
+    {
+      "utc": "2026-12-05T13:16:45.732975+00:00",
+      "description": "move",
+      "requested_count": 1,
+      "actual_count": 1,
+      "last_error": 0
+    },
+    {
+      "utc": "2026-12-05T13:16:46.427937+00:00",
+      "description": "d-down",
+      "requested_count": 1,
+      "actual_count": 1,
+      "last_error": 0
+    },
+    {
+      "utc": "2026-12-05T13:16:46.901102+00:00",
+      "description": "d-up",
+      "requested_count": 1,
+      "actual_count": 1,
+      "last_error": 0
+    },
+    {
+      "utc": "2026-12-05T13:16:47.218406+00:00",
+      "description": "a-down",
+      "requested_count": 1,
+      "actual_count": 1,
+      "last_error": 0
+    },
+    {
+      "utc": "2026-12-05T13:16:47.627490+00:00",
+      "description": "a-up",
+      "requested_count": 1,
+      "actual_count": 1,
+      "last_error": 0
+    }
+  ],
+  "observations": [
+    {
+      "label": "focused",
+      "utc": "2026-12-05T13:16:42.337720+00:00",
+      "data": {
+        "observer": {
+          "pid": 38508,
+          "thread_id": 27596,
+          "process_id_call": {
+            "api": "GetCurrentProcessId",
+            "return": 38508,
+            "last_error": 0
+          },
+          "thread_id_call": {
+            "api": "GetCurrentThreadId",
+            "return": 27596,
+            "last_error": 0
+          },
+          "session": {
+            "api": "ProcessIdToSessionId",
+            "return": 1,
+            "last_error": 0,
+            "session_id": 1
+          },
+          "desktop": {
+            "api": "GetThreadDesktop",
+            "return": 384,
+            "last_error": 0,
+            "object_name": {
+              "uoi": 2,
+              "size_query": {
+                "api": "GetUserObjectInformationW",
+                "return": 0,
+                "last_error": 122,
+                "bytes_required": 16
+              },
+              "read": {
+                "api": "GetUserObjectInformationW",
+                "return": 1,
+                "last_error": 0,
+                "bytes_required": 16
+              },
+              "name": "Default"
+            }
+          }
+        },
+        "game": {
+          "hwnd": 3345022,
+          "window_thread_process": {
+            "api": "GetWindowThreadProcessId",
+            "return": 36096,
+            "last_error": 0,
+            "pid": 16228
+          },
+          "pid": 16228,
+          "thread_id": 36096,
+          "session": {
+            "api": "ProcessIdToSessionId",
+            "return": 1,
+            "last_error": 0,
+            "session_id": 1
+          },
+          "desktop": {
+            "api": "GetThreadDesktop",
+            "return": 384,
+            "last_error": 0,
+            "object_name": {
+              "uoi": 2,
+              "size_query": {
+                "api": "GetUserObjectInformationW",
+                "return": 0,
+                "last_error": 122,
+                "bytes_required": 16
+              },
+              "read": {
+                "api": "GetUserObjectInformationW",
+                "return": 1,
+                "last_error": 0,
+                "bytes_required": 16
+              },
+              "name": "Default"
+            }
+          },
+          "gui_thread_info": {
+            "api": "GetGUIThreadInfo",
+            "return": 1,
+            "last_error": 0,
+            "thread_id": 36096,
+            "flags": 0,
+            "hwndActive": 3345022,
+            "hwndFocus": 3345022,
+            "hwndCapture": 0
+          },
+          "style": {
+            "api": "GetWindowLongPtrW",
+            "index": -16,
+            "return": 382664704,
+            "last_error": 0,
+            "value": 382664704,
+            "hex": "0x16cf0000"
+          },
+          "exstyle": {
+            "api": "GetWindowLongPtrW",
+            "index": -20,
+            "return": 262416,
+            "last_error": 0,
+            "value": 262416,
+            "hex": "0x00040110"
+          },
+          "is_window_visible": {
+            "api": "IsWindowVisible",
+            "return": 1,
+            "last_error": 0
+          },
+          "is_iconic": {
+            "api": "IsIconic",
+            "return": 0,
+            "last_error": 0
+          },
+          "window_rect": {
+            "api": "GetWindowRect",
+            "return": 1,
+            "last_error": 0,
+            "rect": [
+              190,
+              190,
+              1562,
+              1296
+            ]
+          },
+          "client_rect": {
+            "api": "GetClientRect",
+            "return": 1,
+            "last_error": 0,
+            "rect": [
+              0,
+              0,
+              1350,
+              1050
+            ]
+          },
+          "client_origin_screen": {
+            "api": "ClientToScreen",
+            "return": 1,
+            "last_error": 0,
+            "client_point": [
+              0,
+              0
+            ],
+            "screen_point": [
+              201,
+              235
+            ]
+          },
+          "client_bottom_right_screen": {
+            "api": "ClientToScreen",
+            "return": 1,
+            "last_error": 0,
+            "client_point": [
+              1350,
+              1050
+            ],
+            "screen_point": [
+              1551,
+              1285
+            ]
+          },
+          "dwm_cloaked": {
+            "api": "DwmGetWindowAttribute",
+            "attribute": 14,
+            "return": 0,
+            "hresult_hex": "0x00000000",
+            "value": 0
+          },
+          "dwm_extended_frame_bounds": {
+            "api": "DwmGetWindowAttribute",
+            "attribute": 9,
+            "return": 0,
+            "hresult_hex": "0x00000000",
+            "rect": [
+              199,
+              190,
+              1553,
+              1287
+            ]
+          },
+          "requested_pid": 16228,
+          "pid_matches_request": true
+        },
+        "foreground_query": {
+          "api": "GetForegroundWindow",
+          "return": 3345022,
+          "last_error": 0
+        },
+        "foreground": {
+          "hwnd": 3345022,
+          "window_thread_process": {
+            "api": "GetWindowThreadProcessId",
+            "return": 36096,
+            "last_error": 0,
+            "pid": 16228
+          },
+          "pid": 16228,
+          "thread_id": 36096,
+          "session": {
+            "api": "ProcessIdToSessionId",
+            "return": 1,
+            "last_error": 0,
+            "session_id": 1
+          },
+          "desktop": {
+            "api": "GetThreadDesktop",
+            "return": 384,
+            "last_error": 0,
+            "object_name": {
+              "uoi": 2,
+              "size_query": {
+                "api": "GetUserObjectInformationW",
+                "return": 0,
+                "last_error": 122,
+                "bytes_required": 16
+              },
+              "read": {
+                "api": "GetUserObjectInformationW",
+                "return": 1,
+                "last_error": 0,
+                "bytes_required": 16
+              },
+              "name": "Default"
+            }
+          },
+          "gui_thread_info": {
+            "api": "GetGUIThreadInfo",
+            "return": 1,
+            "last_error": 0,
+            "thread_id": 36096,
+            "flags": 0,
+            "hwndActive": 3345022,
+            "hwndFocus": 3345022,
+            "hwndCapture": 0
+          },
+          "style": {
+            "api": "GetWindowLongPtrW",
+            "index": -16,
+            "return": 382664704,
+            "last_error": 0,
+            "value": 382664704,
+            "hex": "0x16cf0000"
+          },
+          "exstyle": {
+            "api": "GetWindowLongPtrW",
+            "index": -20,
+            "return": 262416,
+            "last_error": 0,
+            "value": 262416,
+            "hex": "0x00040110"
+          },
+          "is_window_visible": {
+            "api": "IsWindowVisible",
+            "return": 1,
+            "last_error": 0
+          },
+          "is_iconic": {
+            "api": "IsIconic",
+            "return": 0,
+            "last_error": 0
+          },
+          "window_rect": {
+            "api": "GetWindowRect",
+            "return": 1,
+            "last_error": 0,
+            "rect": [
+              190,
+              190,
+              1562,
+              1296
+            ]
+          },
+          "client_rect": {
+            "api": "GetClientRect",
+            "return": 1,
+            "last_error": 0,
+            "rect": [
+              0,
+              0,
+              1350,
+              1050
+            ]
+          },
+          "client_origin_screen": {
+            "api": "ClientToScreen",
+            "return": 1,
+            "last_error": 0,
+            "client_point": [
+              0,
+              0
+            ],
+            "screen_point": [
+              201,
+              235
+            ]
+          },
+          "client_bottom_right_screen": {
+            "api": "ClientToScreen",
+            "return": 1,
+            "last_error": 0,
+            "client_point": [
+              1350,
+              1050
+            ],
+            "screen_point": [
+              1551,
+              1285
+            ]
+          },
+          "dwm_cloaked": {
+            "api": "DwmGetWindowAttribute",
+            "attribute": 14,
+            "return": 0,
+            "hresult_hex": "0x00000000",
+            "value": 0
+          },
+          "dwm_extended_frame_bounds": {
+            "api": "DwmGetWindowAttribute",
+            "attribute": 9,
+            "return": 0,
+            "hresult_hex": "0x00000000",
+            "rect": [
+              199,
+              190,
+              1553,
+              1287
+            ]
+          }
+        },
+        "observer_window_station": {
+          "api": "GetProcessWindowStation",
+          "return": 368,
+          "last_error": 0,
+          "object_name": {
+            "uoi": 2,
+            "size_query": {
+              "api": "GetUserObjectInformationW",
+              "return": 0,
+              "last_error": 122,
+              "bytes_required": 16
+            },
+            "read": {
+              "api": "GetUserObjectInformationW",
+              "return": 1,
+              "last_error": 0,
+              "bytes_required": 16
+            },
+            "name": "WinSta0"
+          }
+        },
+        "input_desktop": {
+          "api": "OpenInputDesktop",
+          "return": 572,
+          "last_error": 0,
+          "requested_access": 1,
+          "object_name": {
+            "uoi": 2,
+            "size_query": {
+              "api": "GetUserObjectInformationW",
+              "return": 0,
+              "last_error": 122,
+              "bytes_required": 16
+            },
+            "read": {
+              "api": "GetUserObjectInformationW",
+              "return": 1,
+              "last_error": 0,
+              "bytes_required": 16
+            },
+            "name": "Default"
+          },
+          "close": {
+            "api": "CloseDesktop",
+            "return": 1,
+            "last_error": 0
+          }
+        }
+      }
+    },
+    {
+      "label": "finished",
+      "utc": "2026-12-05T13:16:47.949869+00:00",
+      "data": {
+        "observer": {
+          "pid": 38508,
+          "thread_id": 27596,
+          "process_id_call": {
+            "api": "GetCurrentProcessId",
+            "return": 38508,
+            "last_error": 0
+          },
+          "thread_id_call": {
+            "api": "GetCurrentThreadId",
+            "return": 27596,
+            "last_error": 0
+          },
+          "session": {
+            "api": "ProcessIdToSessionId",
+            "return": 1,
+            "last_error": 0,
+            "session_id": 1
+          },
+          "desktop": {
+            "api": "GetThreadDesktop",
+            "return": 384,
+            "last_error": 0,
+            "object_name": {
+              "uoi": 2,
+              "size_query": {
+                "api": "GetUserObjectInformationW",
+                "return": 0,
+                "last_error": 122,
+                "bytes_required": 16
+              },
+              "read": {
+                "api": "GetUserObjectInformationW",
+                "return": 1,
+                "last_error": 0,
+                "bytes_required": 16
+              },
+              "name": "Default"
+            }
+          }
+        },
+        "game": {
+          "hwnd": 3345022,
+          "window_thread_process": {
+            "api": "GetWindowThreadProcessId",
+            "return": 36096,
+            "last_error": 0,
+            "pid": 16228
+          },
+          "pid": 16228,
+          "thread_id": 36096,
+          "session": {
+            "api": "ProcessIdToSessionId",
+            "return": 1,
+            "last_error": 0,
+            "session_id": 1
+          },
+          "desktop": {
+            "api": "GetThreadDesktop",
+            "return": 384,
+            "last_error": 0,
+            "object_name": {
+              "uoi": 2,
+              "size_query": {
+                "api": "GetUserObjectInformationW",
+                "return": 0,
+                "last_error": 122,
+                "bytes_required": 16
+              },
+              "read": {
+                "api": "GetUserObjectInformationW",
+                "return": 1,
+                "last_error": 0,
+                "bytes_required": 16
+              },
+              "name": "Default"
+            }
+          },
+          "gui_thread_info": {
+            "api": "GetGUIThreadInfo",
+            "return": 1,
+            "last_error": 0,
+            "thread_id": 36096,
+            "flags": 0,
+            "hwndActive": 3345022,
+            "hwndFocus": 3345022,
+            "hwndCapture": 0
+          },
+          "style": {
+            "api": "GetWindowLongPtrW",
+            "index": -16,
+            "return": 382664704,
+            "last_error": 0,
+            "value": 382664704,
+            "hex": "0x16cf0000"
+          },
+          "exstyle": {
+            "api": "GetWindowLongPtrW",
+            "index": -20,
+            "return": 262416,
+            "last_error": 0,
+            "value": 262416,
+            "hex": "0x00040110"
+          },
+          "is_window_visible": {
+            "api": "IsWindowVisible",
+            "return": 1,
+            "last_error": 0
+          },
+          "is_iconic": {
+            "api": "IsIconic",
+            "return": 0,
+            "last_error": 0
+          },
+          "window_rect": {
+            "api": "GetWindowRect",
+            "return": 1,
+            "last_error": 0,
+            "rect": [
+              190,
+              190,
+              1562,
+              1296
+            ]
+          },
+          "client_rect": {
+            "api": "GetClientRect",
+            "return": 1,
+            "last_error": 0,
+            "rect": [
+              0,
+              0,
+              1350,
+              1050
+            ]
+          },
+          "client_origin_screen": {
+            "api": "ClientToScreen",
+            "return": 1,
+            "last_error": 0,
+            "client_point": [
+              0,
+              0
+            ],
+            "screen_point": [
+              201,
+              235
+            ]
+          },
+          "client_bottom_right_screen": {
+            "api": "ClientToScreen",
+            "return": 1,
+            "last_error": 0,
+            "client_point": [
+              1350,
+              1050
+            ],
+            "screen_point": [
+              1551,
+              1285
+            ]
+          },
+          "dwm_cloaked": {
+            "api": "DwmGetWindowAttribute",
+            "attribute": 14,
+            "return": 0,
+            "hresult_hex": "0x00000000",
+            "value": 0
+          },
+          "dwm_extended_frame_bounds": {
+            "api": "DwmGetWindowAttribute",
+            "attribute": 9,
+            "return": 0,
+            "hresult_hex": "0x00000000",
+            "rect": [
+              199,
+              190,
+              1553,
+              1287
+            ]
+          },
+          "requested_pid": 16228,
+          "pid_matches_request": true
+        },
+        "foreground_query": {
+          "api": "GetForegroundWindow",
+          "return": 3345022,
+          "last_error": 0
+        },
+        "foreground": {
+          "hwnd": 3345022,
+          "window_thread_process": {
+            "api": "GetWindowThreadProcessId",
+            "return": 36096,
+            "last_error": 0,
+            "pid": 16228
+          },
+          "pid": 16228,
+          "thread_id": 36096,
+          "session": {
+            "api": "ProcessIdToSessionId",
+            "return": 1,
+            "last_error": 0,
+            "session_id": 1
+          },
+          "desktop": {
+            "api": "GetThreadDesktop",
+            "return": 384,
+            "last_error": 0,
+            "object_name": {
+              "uoi": 2,
+              "size_query": {
+                "api": "GetUserObjectInformationW",
+                "return": 0,
+                "last_error": 122,
+                "bytes_required": 16
+              },
+              "read": {
+                "api": "GetUserObjectInformationW",
+                "return": 1,
+                "last_error": 0,
+                "bytes_required": 16
+              },
+              "name": "Default"
+            }
+          },
+          "gui_thread_info": {
+            "api": "GetGUIThreadInfo",
+            "return": 1,
+            "last_error": 0,
+            "thread_id": 36096,
+            "flags": 0,
+            "hwndActive": 3345022,
+            "hwndFocus": 3345022,
+            "hwndCapture": 0
+          },
+          "style": {
+            "api": "GetWindowLongPtrW",
+            "index": -16,
+            "return": 382664704,
+            "last_error": 0,
+            "value": 382664704,
+            "hex": "0x16cf0000"
+          },
+          "exstyle": {
+            "api": "GetWindowLongPtrW",
+            "index": -20,
+            "return": 262416,
+            "last_error": 0,
+            "value": 262416,
+            "hex": "0x00040110"
+          },
+          "is_window_visible": {
+            "api": "IsWindowVisible",
+            "return": 1,
+            "last_error": 0
+          },
+          "is_iconic": {
+            "api": "IsIconic",
+            "return": 0,
+            "last_error": 0
+          },
+          "window_rect": {
+            "api": "GetWindowRect",
+            "return": 1,
+            "last_error": 0,
+            "rect": [
+              190,
+              190,
+              1562,
+              1296
+            ]
+          },
+          "client_rect": {
+            "api": "GetClientRect",
+            "return": 1,
+            "last_error": 0,
+            "rect": [
+              0,
+              0,
+              1350,
+              1050
+            ]
+          },
+          "client_origin_screen": {
+            "api": "ClientToScreen",
+            "return": 1,
+            "last_error": 0,
+            "client_point": [
+              0,
+              0
+            ],
+            "screen_point": [
+              201,
+              235
+            ]
+          },
+          "client_bottom_right_screen": {
+            "api": "ClientToScreen",
+            "return": 1,
+            "last_error": 0,
+            "client_point": [
+              1350,
+              1050
+            ],
+            "screen_point": [
+              1551,
+              1285
+            ]
+          },
+          "dwm_cloaked": {
+            "api": "DwmGetWindowAttribute",
+            "attribute": 14,
+            "return": 0,
+            "hresult_hex": "0x00000000",
+            "value": 0
+          },
+          "dwm_extended_frame_bounds": {
+            "api": "DwmGetWindowAttribute",
+            "attribute": 9,
+            "return": 0,
+            "hresult_hex": "0x00000000",
+            "rect": [
+              199,
+              190,
+              1553,
+              1287
+            ]
+          }
+        },
+        "observer_window_station": {
+          "api": "GetProcessWindowStation",
+          "return": 368,
+          "last_error": 0,
+          "object_name": {
+            "uoi": 2,
+            "size_query": {
+              "api": "GetUserObjectInformationW",
+              "return": 0,
+              "last_error": 122,
+              "bytes_required": 16
+            },
+            "read": {
+              "api": "GetUserObjectInformationW",
+              "return": 1,
+              "last_error": 0,
+              "bytes_required": 16
+            },
+            "name": "WinSta0"
+          }
+        },
+        "input_desktop": {
+          "api": "OpenInputDesktop",
+          "return": 632,
+          "last_error": 0,
+          "requested_access": 1,
+          "object_name": {
+            "uoi": 2,
+            "size_query": {
+              "api": "GetUserObjectInformationW",
+              "return": 0,
+              "last_error": 122,
+              "bytes_required": 16
+            },
+            "read": {
+              "api": "GetUserObjectInformationW",
+              "return": 1,
+              "last_error": 0,
+              "bytes_required": 16
+            },
+            "name": "Default"
+          },
+          "close": {
+            "api": "CloseDesktop",
+            "return": 1,
+            "last_error": 0
+          }
+        }
+      }
+    }
+  ],
+  "captures": [
+    {
+      "label": "world",
+      "capture": {
+        "hwnd": 3345022,
+        "width": 1350,
+        "height": 1050,
+        "screen_rect": {
+          "left": 201,
+          "top": 235,
+          "right": 1551,
+          "bottom": 1285
+        },
+        "file": "D:\\MDT\\mindustryrust\\target\\verification\\user-core-anchor\\native115t-core-edge\\world.png",
+        "sha256": "0154274ce4a3365ec05dca6868a13b268051fddd67414797c0ef75dd2379cb9d",
+        "bytes": 362899,
+        "utc_start": "2026-12-05T13:16:45.343477+00:00",
+        "utc_end": "2026-12-05T13:16:45.420162+00:00"
+      }
+    },
+    {
+      "label": "before",
+      "capture": {
+        "hwnd": 3345022,
+        "width": 1350,
+        "height": 1050,
+        "screen_rect": {
+          "left": 201,
+          "top": 235,
+          "right": 1551,
+          "bottom": 1285
+        },
+        "file": "D:\\MDT\\mindustryrust\\target\\verification\\user-core-anchor\\native115t-core-edge\\before.png",
+        "sha256": "fb366e85df392de4684e757182ab0a2dc10d3e8134a3d79b132eff0141c3f2d7",
+        "bytes": 361795,
+        "utc_start": "2026-12-05T13:16:46.339810+00:00",
+        "utc_end": "2026-12-05T13:16:46.425940+00:00"
+      }
+    },
+    {
+      "label": "moving",
+      "capture": {
+        "hwnd": 3345022,
+        "width": 1350,
+        "height": 1050,
+        "screen_rect": {
+          "left": 201,
+          "top": 235,
+          "right": 1551,
+          "bottom": 1285
+        },
+        "file": "D:\\MDT\\mindustryrust\\target\\verification\\user-core-anchor\\native115t-core-edge\\moving.png",
+        "sha256": "d4501160a8df44b8870bcef297e819ffd6a03c8160beaf6301b720a6abec0e5f",
+        "bytes": 357555,
+        "utc_start": "2026-12-05T13:16:46.636055+00:00",
+        "utc_end": "2026-12-05T13:16:46.697775+00:00"
+      }
+    },
+    {
+      "label": "after",
+      "capture": {
+        "hwnd": 3345022,
+        "width": 1350,
+        "height": 1050,
+        "screen_rect": {
+          "left": 201,
+          "top": 235,
+          "right": 1551,
+          "bottom": 1285
+        },
+        "file": "D:\\MDT\\mindustryrust\\target\\verification\\user-core-anchor\\native115t-core-edge\\after.png",
+        "sha256": "20c30a44bcbf68a0f26db1e26c8c8462b0d0e6595e759a6a4a8301996daf6372",
+        "bytes": 313862,
+        "utc_start": "2026-12-05T13:16:47.163790+00:00",
+        "utc_end": "2026-12-05T13:16:47.216395+00:00"
+      }
+    },
+    {
+      "label": "returned",
+      "capture": {
+        "hwnd": 3345022,
+        "width": 1350,
+        "height": 1050,
+        "screen_rect": {
+          "left": 201,
+          "top": 235,
+          "right": 1551,
+          "bottom": 1285
+        },
+        "file": "D:\\MDT\\mindustryrust\\target\\verification\\user-core-anchor\\native115t-core-edge\\returned.png",
+        "sha256": "9dd1a42e6af2165fd8c605149763869a9cb4a984dff2e0e1e8dfd8008315ea91",
+        "bytes": 304123,
+        "utc_start": "2026-12-05T13:16:47.888744+00:00",
+        "utc_end": "2026-12-05T13:16:47.948867+00:00"
+      }
+    }
+  ],
+  "exe_sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
+  "observer_per_monitor_v2_set": true,
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115t-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-core-anchor\\native115t-core-edge\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--map",
+    "D:\\MDT\\mindustryrust\\target\\assets\\maps\\default\\maze.msav"
+  ],
+  "pid": 16228,
+  "hwnd": 3345022,
+  "exit_code": 0,
+  "end_utc": "2026-12-05T13:16:48.169874+00:00",
+  "termination": "natural_close"
+}

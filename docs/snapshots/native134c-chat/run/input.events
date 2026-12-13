@@ -1,0 +1,48 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+190 move 200 600
+191 left down
+195 move 1120 180
+196 left up
+220 key escape down
+221 key escape up
+232 capture D:\MDT\mindustryrust\target\verification\native134c-chat\run\pause.png
+245 move 675 596.25
+246 left down
+247 left up
+300 capture D:\MDT\mindustryrust\target\verification\native134c-chat\run\host-dialog.png
+335 move 650 370
+336 left down
+337 left up
+370 move 678 664
+371 left down
+372 left up
+415 capture D:\MDT\mindustryrust\target\verification\native134c-chat\run\hosted-pause.png
+425 key escape down
+426 key escape up
+440 key enter down
+441 key enter up
+455 capture D:\MDT\mindustryrust\target\verification\native134c-chat\run\chat-open.png
+455 trace chat-open
+460 text abc
+480 key left down
+481 key left up
+490 text X
+510 capture D:\MDT\mindustryrust\target\verification\native134c-chat\run\chat-insert.png
+510 trace chat-insert
+520 key shift down
+521 key left down
+522 key left up
+523 key shift up
+530 text Y
+550 capture D:\MDT\mindustryrust\target\verification\native134c-chat\run\chat-replaced.png
+550 trace chat-replaced
+565 key escape down
+566 key escape up

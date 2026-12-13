@@ -1,0 +1,718 @@
+{
+  "task": "integrate_ready",
+  "status": "CHECK_AND_DESKTOP_SERVER_BUILD_PASSED_PENDING_PARENT_ACCEPTANCE",
+  "baseline": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic150b-src",
+  "snapshot": "ONE154b",
+  "source_manifest": "ONE154b-final.json",
+  "source_manifest_sha256": "ecf5358b3a00ed48a68ae4702ac95800ff2715fd4e4a5995000a540b3376d51c",
+  "files": [
+    {
+      "path": "crates/desktop/src/audio_backend.rs",
+      "base_sha256": "d61ccbec14c40cf576d0a98110fb8fbf4b25bd388875d5b53914d9ca750fd50f",
+      "overlay_sha256": "e4966a31f4f1b0522617b4424d639d735f222dfc6d34ee00d8e7b6dfb030e498"
+    },
+    {
+      "path": "crates/desktop/src/font.rs",
+      "base_sha256": "19f8f5c35bceed7df7f458a445f9564d28607af75a38b0e75772e9e7060d5c97",
+      "overlay_sha256": "08d734743c5b5e40327bdc881868cdee6c72c02343bcb0596a53000d34e17b46"
+    },
+    {
+      "path": "crates/desktop/src/lib.rs",
+      "base_sha256": "6ed134aff0a0a68b5cc7455c44c9e6f2c89d49ce393a22716b506da5c7b2459f",
+      "overlay_sha256": "669d30a0b982a8a500ec3563315866285f0984eae45193cbe473d187a8e3bf12"
+    },
+    {
+      "path": "crates/desktop/src/native_campaign.rs",
+      "base_sha256": "b8c85ad247c59f235cfbb5f261d6da85934f333edf55ec29163a7acc5225affa",
+      "overlay_sha256": "ae133a6bf18be921069865399743d10bd8029884d07b5c664be3297d47c894e2"
+    },
+    {
+      "path": "crates/desktop/src/native_network.rs",
+      "base_sha256": "4dc8a2ba98168e451e6ac6a3d3a9ed13aa6e1e4c1e6a0a9f8b457ed58ccf34cd",
+      "overlay_sha256": "a36e0c8d239398e563f1289b93259e09311b4f4f1ae218daaf639a24f7acf710"
+    },
+    {
+      "path": "crates/desktop/src/performance_overlay.rs",
+      "base_sha256": "7d18469c3da4c566856f51e9bd9306fd10c0910261f66b258f51a179fea43fcb",
+      "overlay_sha256": "30048a4663c95cf7b517ad78f64c5c728902a3be22ed508e22975132accb212f"
+    },
+    {
+      "path": "crates/mindustry/src/ai/wave_spawner.rs",
+      "base_sha256": "703f6d12838630efce0f5ec91615ef611232807eb44ae92576e1e462f23be29a",
+      "overlay_sha256": "64260ea6747f8692619a8363d166e0c4544ef35c641fc805451a048d01073745"
+    },
+    {
+      "path": "crates/mindustry/src/asyncs/unit_physics.rs",
+      "base_sha256": "cd389ee5e67455f2dfb18797a8a18b83568a689233de8616e383607525dee0ef",
+      "overlay_sha256": "f5d5a452e99b04f59b454de751d15314120dfac9c0ec9c94ea88b5064c230ef1"
+    },
+    {
+      "path": "crates/mindustry/src/content/fx/block.rs",
+      "base_sha256": "cdca528cfb8d2c80e69d807259e7c2e929267986cb8ff567dd508a14ed8af0a5",
+      "overlay_sha256": "177be7291ca09f4d842e1f4d1cd964b28ea12e0252a1b4d23444781ca5bdbca1"
+    },
+    {
+      "path": "crates/mindustry/src/content/fx/data.rs",
+      "base_sha256": "3203981648ffb5ffb69055a43b3166d349fd638c4718f74a2c1386754d677cc2",
+      "overlay_sha256": "c466dc525e0d29ba360b5e6ad2b3062cccf5e60d43adf145d3815fa499d92852"
+    },
+    {
+      "path": "crates/mindustry/src/content/fx/positional.rs",
+      "base_sha256": "dbc8fed827b2720e8aaf5010b5b0cbca56ce869bf71ddd0879623f886e75a09e",
+      "overlay_sha256": "608d55c42ed89dcfe8ed51694f30c95e572aa21dae399017f631dc2de0144a04"
+    },
+    {
+      "path": "crates/mindustry/src/core/logic.rs",
+      "base_sha256": "5f1d9bdc1a4fa22e86240fc74c0916b2b73f9772a30eb5d46c1c08f670675a5a",
+      "overlay_sha256": "a8e83d05e14f96181d61911d6d88618e787ab21b146154d0194a0c95cfcedff9"
+    },
+    {
+      "path": "crates/mindustry/src/core/simulation_events.rs",
+      "base_sha256": "1271f040f7db1a499999d47794976487c0860089cbd73b66a260115e2e1d4e88",
+      "overlay_sha256": "0cbfa2f75bd7a65c8797e289a10ed2c14944084aa1b012cd6ac951ec107ece7d"
+    },
+    {
+      "path": "crates/mindustry/src/core/world.rs",
+      "base_sha256": "b9ee852eb96748c48af640013dd84b4b92c380cc269795ca59071b6aea905f10",
+      "overlay_sha256": "a07623449bbd700ce280c6d722a3f33fd07c19e5a41503bd456ff41686bfdc57"
+    },
+    {
+      "path": "crates/mindustry/src/editor/editor_tile.rs",
+      "base_sha256": "80d1efe29407eaa9d158f85ac1c3b9997f38079730aedb7ea35a25fb5867907b",
+      "overlay_sha256": "90835f0232fdc213aebe3c452a3c26414f4b731238c08561eda99f7ce849df8d"
+    },
+    {
+      "path": "crates/mindustry/src/editor/editor_tool.rs",
+      "base_sha256": "0a7506fe4a5d09c74a1cc087c68267f5397b473382470a8527ece4bd0667e7cb",
+      "overlay_sha256": "6ca17faa28fadd382e6375f238e519ecfb87300a65339f7da7c46469b0f9d154"
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/liquid_regen_ability.rs",
+      "base_sha256": "c32e719a22149f642bf8d7e1e8e82955e3f9dad0d0a59ec9ebdee753cf7a8f66",
+      "overlay_sha256": "269bde5e5be64b4d71614514566d82ad4f7ca5a1feab5d8f41e57f6f77d0b278"
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/repair_field_ability.rs",
+      "base_sha256": "98240836fe61be197ee7a5b2d873e59dd3d7c927410b0be86ccbf88dd1e1b0d1",
+      "overlay_sha256": "bd01d580334dae36bbbe4b425dfc8ad1380d8d74f81bd0ee3f40fb6e715256a0"
+    },
+    {
+      "path": "crates/mindustry/src/entities/bullet/bullet_type.rs",
+      "base_sha256": "522314e90f32e897dd2ced0164c87b658575b22b653469fc4ac749beed672981",
+      "overlay_sha256": "cece755c83ebd6a5c7a4b59e5876d3f3484d0f70c763adfdf43beabd314074c0"
+    },
+    {
+      "path": "crates/mindustry/src/entities/combat_world.rs",
+      "base_sha256": "bebf755790865bcdb13bb4c4b1c63e2019d63583e324f856fad3d13a6487a819",
+      "overlay_sha256": "8567385df503b29143902c472b58eeb3c0f707341eb9de6652f1dae56ebd4004"
+    },
+    {
+      "path": "crates/mindustry/src/entities/combat_world/context.rs",
+      "base_sha256": "71a17a5b649fd4b59f614033b9ba53a7c382162d5cb4d364b20afba92930a7c9",
+      "overlay_sha256": "f59a1719bb30d2fba73e9f72082332c09169138c975a51c211607e90e0c83eaa"
+    },
+    {
+      "path": "crates/mindustry/src/entities/damage.rs",
+      "base_sha256": "c8f7d8841e50e155112210add0cd9866718f8ffc2ff1daeebf03db39b9e44c4e",
+      "overlay_sha256": "1497383e8f2707bc23d7d1baa8495e8d8321b4582b33a12ceb76a64503583954"
+    },
+    {
+      "path": "crates/mindustry/src/entities/effect.rs",
+      "base_sha256": "19a790193f5bcfc6f465743f5b931dcc5a8101f69b3ab05e803007061907ad54",
+      "overlay_sha256": "1d46e1c10e92c934c8fc7795ccce4f5b46525a074a5dbc3f190942c3ea589c8b"
+    },
+    {
+      "path": "crates/mindustry/src/entities/part/flare_part.rs",
+      "base_sha256": "aef858007628a496a5b9957e85288669195a4eb527157e89b5567d595c5489fd",
+      "overlay_sha256": "f6d5a6ae14acee7bfc1018effa7cebc2536a104935a987e11812d0d2413543b8"
+    },
+    {
+      "path": "crates/mindustry/src/entities/part/halo_part.rs",
+      "base_sha256": "e0953509dfe28aae6fd144579435014f11f4cf6e7909c54288c905d07140e265",
+      "overlay_sha256": "74c9a445f884be7b932266cada036e793bc891b9bd1a07f67120a6f6d81f05d2"
+    },
+    {
+      "path": "crates/mindustry/src/entities/part/hover_part.rs",
+      "base_sha256": "ea8496b06fabac147be250f7553bea3485542ff658665ce1048255a3007cef3a",
+      "overlay_sha256": "3c526c9aaed581f3aec359e81872518a3af68cf038220dcd4ec6dfc5ab7ef35f"
+    },
+    {
+      "path": "crates/mindustry/src/entities/part/shape_part.rs",
+      "base_sha256": "914e38e0f7ba4818f26dad257d84daeea642c17a789dd1519a6ecbaf6f523995",
+      "overlay_sha256": "5a0062a511772b83d53bd1702d844cb9edf45220e36999a7f3e263931b3257e2"
+    },
+    {
+      "path": "crates/mindustry/src/entities/unit_creation.rs",
+      "base_sha256": "4e7f43544f7195d2e530d4aca56113f94bf4143c71c996f47271830427df332f",
+      "overlay_sha256": "9cd06e2dcbadeada1efb75c44e1b438efa6e0fd7036a9cf3b78e9f4ddef156ba"
+    },
+    {
+      "path": "crates/mindustry/src/game/rules_json.rs",
+      "base_sha256": "3ec31b75042bd1854711ac072e7a362fe2c5a2e10dfbe3ba6a463717dd5a35b3",
+      "overlay_sha256": "c9e1b1a12c567f31bcdc8d8e04769a5b89ae9c6f6360e58d72a136792a230cb8"
+    },
+    {
+      "path": "crates/mindustry/src/game/universe.rs",
+      "base_sha256": "43d3e752aa7d11073e931e112cf8afb88783832bc07d86bca7117989761c50ac",
+      "overlay_sha256": "79895eb67473980fbbcb9a12d75ff188f3660b53f5b894fbc7efcb4ae21d2e5c"
+    },
+    {
+      "path": "crates/mindustry/src/graphics/fog_renderer.rs",
+      "base_sha256": "ba84466987ae526210f2ad2d4d7de21644f265addaca09d16911026796b06f3c",
+      "overlay_sha256": "a3e16702026eab19425b2563540d976432f37e1f67a8d373149f1bd3c6291fa9"
+    },
+    {
+      "path": "crates/mindustry/src/io/map_io.rs",
+      "base_sha256": "ba5e014bd80f16f14302e53ba82f68c88956a12a2fea2cf53ad2cb3002991f3e",
+      "overlay_sha256": "f55052f1653d100f7432512d3bd9479e61d85ef22ca671193e4f674c1c4eef95"
+    },
+    {
+      "path": "crates/mindustry/src/io/type_io.rs",
+      "base_sha256": "ea86881443200483eacd3d275b6fe21d476e880e4ffe4a9321591fb885fbda6b",
+      "overlay_sha256": "1645b5687f86f159fe5fa9f3b5ecafac53db6f65f57984bfcf292f8c322d3836"
+    },
+    {
+      "path": "crates/mindustry/src/io/world_entity_io.rs",
+      "base_sha256": "fef7beeac00e77dff459df901e3be644a8f71188c579f2f7512bc4a5ef76c248",
+      "overlay_sha256": "8312623265f55d30041468d565a159a9867d69f0ad1c60b24dd6520e7d79d398"
+    },
+    {
+      "path": "crates/mindustry/src/maps/filters/filter_option.rs",
+      "base_sha256": "231e6591fca6a4081d7f8cce4c8a69273c260c69d3d6c42c86954bca10e55952",
+      "overlay_sha256": "822b0e349efa9d411e9e137c82993dedd8e496263ae0ea410b0644f8f0853b4d"
+    },
+    {
+      "path": "crates/mindustry/src/maps/generators/basic_generator.rs",
+      "base_sha256": "c6883ac6f10531d2f4be2731b32dbe04c3e0bf3a4cf46da0e054c984cb134960",
+      "overlay_sha256": "d907a5e8cde3616b6206e6ac952425bb4c280add00ce57f6ecb5038e9ca62e5f"
+    },
+    {
+      "path": "crates/mindustry/src/maps/planet/erekir_planet_generator.rs",
+      "base_sha256": "3f3812afad2b795d5bacf5e4ac7082dc1f787634dc755da2d6c4911bb8a35db2",
+      "overlay_sha256": "f24429c5d9d1e10958df43a7a3e89a7a6ce0ba68423d782739667de80fd96d97"
+    },
+    {
+      "path": "crates/mindustry/src/modding/patch_bullets.rs",
+      "base_sha256": "ba89710f5fb2cb818608a32cb31caaa9220452517d5a2c9425c65bc94bc8e084",
+      "overlay_sha256": "64b7774a643794e396dc05a14005edbab94162d4c00a9424ebd4f5bbdf272e9f"
+    },
+    {
+      "path": "crates/mindustry/src/net/audio_calls.rs",
+      "base_sha256": null,
+      "overlay_sha256": "db3246a40c1170c47c21e41264158f285c31b91d75c26e1f81645d79065d7512"
+    },
+    {
+      "path": "crates/mindustry/src/net/effect_calls.rs",
+      "base_sha256": null,
+      "overlay_sha256": "16becb7783875360b4ed114ce8a9be72f79bd6a35ef95cf2a9b55fb2978ae175"
+    },
+    {
+      "path": "crates/mindustry/src/net/hud_calls.rs",
+      "base_sha256": null,
+      "overlay_sha256": "34476fae52a43cb61f5df2dc040cc66157ec8990fed9982cb51c722ccdde0909"
+    },
+    {
+      "path": "crates/mindustry/src/net/mod.rs",
+      "base_sha256": "eab2709b8a188a8b6ec9982001a96584469eaffc602fe9452f9648390568f628",
+      "overlay_sha256": "8a5532e948edb04861732bd8c92903b7a88605b5d2bb69bd3fa299fcaa2b7aa8"
+    },
+    {
+      "path": "crates/mindustry/src/net/rule_calls.rs",
+      "base_sha256": null,
+      "overlay_sha256": "c7c95bc7d952518a6c147a3aee0bc231a26d4471d0a2b005a5648221e75e20e7"
+    },
+    {
+      "path": "crates/mindustry/src/type_/weapons/point_defense_weapon.rs",
+      "base_sha256": "ed5f8adb73934de318441007723660a746d7e089262e22a962eee34b61876713",
+      "overlay_sha256": "f34a505bb48cfd5395e92eee9ae19b9d6831925a813e3069db914428e26b8424"
+    },
+    {
+      "path": "crates/mindustry/src/type_/weather/particle_weather.rs",
+      "base_sha256": "f4d160906fbd3aed34ba435b820c4b21581cc553099faaf6fd1a4fe9d5bad2e1",
+      "overlay_sha256": "cc4c47f765d587811270729afc97d2fe755be7c7c4232e9cfb42499d6b252c06"
+    },
+    {
+      "path": "crates/mindustry/src/type_/weather/render.rs",
+      "base_sha256": "e588be61d4e00c0d5c9eea31afb55a9ada90629963121b7b1306b8b62a80e0a4",
+      "overlay_sha256": "9fbb62b954f16b3784c918b624fe2dbc3ac0eec84e83941ccc9b688805403fd0"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/join_dialog.rs",
+      "base_sha256": "6b8d2c3cb97da52d5bf53f3af5c0e01c25c03e219a4357a980bad88f02a5aa64",
+      "overlay_sha256": "2f4cd49c2cc8b01345cfc53daa29fbf1bba49280459c81cae680213b650c77b2"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/network_widgets.rs",
+      "base_sha256": "75f8ac9082eb889428c8e1cb91b294c450da2c540db2ad500ca3eb2c784b4302",
+      "overlay_sha256": "85c2b347e6bd1a5ec9686315bbe55b3f03cd9f2856745ee926cc03e5455a9c93"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/research_dialog.rs",
+      "base_sha256": "4e2469d78ae3c521e25f24c40c3311587dd9c3302c9541985776516c38b4d52e",
+      "overlay_sha256": "2c9da5852e244a5ae894cddc5e51ff83a34574317acb3f860310cd4c13ffd679"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/schematics_dialog.rs",
+      "base_sha256": "0e649c054efcaf6e7d383cf81bfc7c115cdb313901c8da1444676a4f319cad94",
+      "overlay_sha256": "dab7a7442806bcc1202a3eee18bc98991703a73a34466428d97a0875063f1c24"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/campaign/accelerator_runtime.rs",
+      "base_sha256": "50227a614e5a354db0115e8ae2e6d71bb57f0ecaca340677562fc007e6ca1997",
+      "overlay_sha256": "735bed26e3750714f2f977520239c9dfacdccea64bcc7e30c5aac70778650428"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/environment/prop.rs",
+      "base_sha256": "1a5a350312f99dfd35b3131041aad5e7565d69ba31ca658daf41985c510f606a",
+      "overlay_sha256": "6d269ecde16383840aa7569b06fce5e4ecb9609c2be641ccf793c217d683b640"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/environment/runtime.rs",
+      "base_sha256": "c08c46330b264ccac8b183f3abb225c2453d780cca707fb95e278ae1e6714cfd",
+      "overlay_sha256": "6435a2501ec1bc14e5022fc7e79f7632cb0c3059f15c381407b15d6a82ed2cd1"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/heat/runtime.rs",
+      "base_sha256": "35d5d169a711baee7a612bca34a44d80cb6806037e1eea9f050c238797619cf0",
+      "overlay_sha256": "abe2fa520dacf4ad66bddc1c74b57ac69afd7d9727324bc6147632af43912ea1"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/liquid/update_refs.rs",
+      "base_sha256": "54f33df22d55bd69270a1c3e75ca13bf37493a3bcb9600708bc9c81e646058a0",
+      "overlay_sha256": "d09345fe5475744fb8f603b065761fc0ec0f3113dd34117d978df1cfb0ae5739"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/logic/runtime.rs",
+      "base_sha256": "49138ff02ca08ab30f032f6e9c4faa29b79a132f5da6dd5ffc94998b8e521f3c",
+      "overlay_sha256": "013c3e9a25157141856e7abbcc0c648b5fa3d4ef2ef1583be455487192d47a62"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/payloads/payload_block.rs",
+      "base_sha256": "b7b952a3eae73f5a2fe05a800c3f7765de4e51599112bf4efbdd30b6ad6bb4a4",
+      "overlay_sha256": "14859e267a9e833393255d73840ff8480cceaa1b3ae834f3ce40dac1e280f3cb"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/production/render.rs",
+      "base_sha256": "c4f43c33bd05135b81c1fa1e8be9f28870f178190db62c9a6035e9812c5a87ed",
+      "overlay_sha256": "8f0a48891d8dd7b84cbb7f4baf0116729dfba31948937ac431488a0e98173951"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/production/runtime.rs",
+      "base_sha256": "00bdc2f674e8ad3ec94254d67fb5167211b1bf1cec6719a3d3e36716b88b248c",
+      "overlay_sha256": "48ed4c760e474c7d8644e7b21c18ebcacebde67256871bb55e53463f626ba148"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/units/reconstructor.rs",
+      "base_sha256": "f23de07c8c25917600294227d33050b4dbe1d64d1a33a285293d5263cb4ea638",
+      "overlay_sha256": "f25dfc687c6dd2875a3773f6b1c36e18f0a95ee45d939f85d528c0056998c98d"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/units/runtime.rs",
+      "base_sha256": "637c3d8e8ced21d5fc2a530617a2b00a67155a97c80c5e64af4a340e81682bcf",
+      "overlay_sha256": "940434dcfc44d208c14fcb0b446c84b0ab1e3cf8ec717fb13b7f3a9654ebd2b8"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/units/sense.rs",
+      "base_sha256": "299b62eb88e5829c834881936fccb94b5d477ea654a423c3357273230730afff",
+      "overlay_sha256": "9806f066fbe0cb7cf09028af8fa6f10f6f4fec0148c75db6771b10f61b68432e"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/units/unit_assembler.rs",
+      "base_sha256": "6eb568c1575cc634b265564f2ad00fa5a9814131dcc6cddc247231cd6d75dc53",
+      "overlay_sha256": "d8f82bfa73b44816b041e61ca6cd4e5b0206af069748eda6a9edc9c83511d4bc"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/units/unit_factory.rs",
+      "base_sha256": "53145ddb8f39f395f2b1e7c4c06d0fce939861fe12d0572afbf2a01a28da372f",
+      "overlay_sha256": "c63ed59f6168658bd2e5056d7a0050d231ff9393de08c76dd89f9ee0825e3b39"
+    },
+    {
+      "path": "crates/server/src/runtime.rs",
+      "base_sha256": "c2ac3d5f6c8ad2b4202b3bebd1fc232d41492e47fec0230d3d481272d2c6241d",
+      "overlay_sha256": "491da5ff8ddce10afdd6fef46de92b8a903c30838f667a79ff5849bb95cbcaa4"
+    },
+    {
+      "path": "crates/server/src/server_control.rs",
+      "base_sha256": "8af0158e02420a0229ff523e88e1994cd787a2784c3db8454de2d7bd2e23162f",
+      "overlay_sha256": "d1fee8d50d22b100a7d124fdcac254df7a83fdbd3c0b611c11d6c5b7b80c2017"
+    }
+  ],
+  "patch": {
+    "path": "changes.patch",
+    "sha256": "ed7068af4d167e3f33155b657b86b4496af7eb3377b18da782de1e6949fc9a53"
+  },
+  "selected": [
+    {
+      "package": "abilities",
+      "manifest_sha256": "43cb5add0113452f347a6bc32f1f5727df33cb182568a986e1af33936b1b2f07",
+      "patch_sha256": "8e15e8f8f11f278fcd028c32da10b4d98607deee250601c904316488ffbb99a0"
+    },
+    {
+      "package": "audio",
+      "manifest_sha256": "b4d0c28695ce7a03e5493967dfc711e63e3ff82b158d9824090d75292a9ffceb",
+      "patch_sha256": "29a9a57b3d7902217a4315504612230cd16c07b97cde86bd72fcb70e34b70525"
+    },
+    {
+      "package": "bullets",
+      "manifest_sha256": "60f8c0a7beee728837c650aa108bda78320c1ce3672a3b6e7ce36014803e551e",
+      "patch_sha256": "6cf7a6c1bde9e7d4892b1b9acc90420adf1ceb54483b11163cd714dca48abf9c"
+    },
+    {
+      "package": "campaign",
+      "manifest_sha256": "6ba07d7972e5377599d90ade1815b2ce7d86c7f9528fe3e7a339ff7c2644fd63",
+      "patch_sha256": "88a4fc3bc9b6b281fbbccf04085caac6df79b00a5d1721050c85116090129ac6"
+    },
+    {
+      "package": "damage",
+      "manifest_sha256": "616bff04655dec47a473c04e6616912ae4a458f16dafe4bbe975f93437a28b79",
+      "patch_sha256": "d2749bd89a1349cd01989cf8d9b2afa6a221ebce8e6ea03967755e8c61148dfb"
+    },
+    {
+      "package": "drawparts",
+      "manifest_sha256": "e83fbdb49ad637c5a829b5faf1961ca3adab1f27e73ec1a3cb4df91d6a69483e",
+      "patch_sha256": "c7950625b9905d280c5436e1dbd7a7291821fce71da3f01ef138ab7502bc4fc1"
+    },
+    {
+      "package": "editor",
+      "manifest_sha256": "d6fec84c72de40d101e9e3e80c83f26bebd57a3fe8b26fd07a8e056a06f70266",
+      "patch_sha256": "4e5b60c6340938242be34fe0f8e838417889311ec37992b7f387a58c1b0cfeff"
+    },
+    {
+      "package": "environment",
+      "manifest_sha256": "9a5c792a6f2aa690443e4222e42a13bfb48e942e190a3078b4998ee62cf75ef3",
+      "patch_sha256": "ed27c3330592729b1b0c3fc7cd9b698527dbdbf8d6ed340fadafcd6ca2fad877"
+    },
+    {
+      "package": "factories",
+      "manifest_sha256": "41978ad200eead65f72fb9fe178473f9240e9d271f49bcd1ed34e5cfb71beade",
+      "patch_sha256": "fb46fc5c244fdccc16a80ce401086900adc52ad6df8ad9fce9fbf8b7a22732a6"
+    },
+    {
+      "package": "filters",
+      "manifest_sha256": "016056a40ace4eb60bdc88079e6db33d83863e946dc93cb9746dfffff5facd63",
+      "patch_sha256": "013f79e202fe42d60881cf9fb644d81bedf691837e8a733719609190dc4708e7"
+    },
+    {
+      "package": "fog",
+      "manifest_sha256": "0b1dd357b056e65adf04bb09b7f63f61f6817545856241c38748a931a4ea7c73",
+      "patch_sha256": "4aa6058c90c528420222aa7d593dcef87161877d1c18fb8a5370d4d04ed39b02"
+    },
+    {
+      "package": "fonts",
+      "manifest_sha256": "3e5dfdbe215ab89a34feb4520369f77e8507466cf1f6affc66b684ba83b5fc74",
+      "patch_sha256": "5c4a1d6f4684a3e886fd7da4aed20964ea14fdd7b981b6661b97752bf976553a"
+    },
+    {
+      "package": "generators",
+      "manifest_sha256": "3ef5b36af4dfe904a34e78fa9f46b013dd60ce3c085af80550ba8c817c6c5e0b",
+      "patch_sha256": "d8bfb77265b0b13a12edc6e427194a8bb28986cb7e0419602a994b8633c4dfc3"
+    },
+    {
+      "package": "heat",
+      "manifest_sha256": "8f37da35ddba660af77334c7ceb4ceb973420cfa192f2146880e7a0b6d7e2f76",
+      "patch_sha256": "e3c66f9e093014da60e1de16cd21bb5f0dcc954f29f3b7a2c4533e6f6354ceb3"
+    },
+    {
+      "package": "join_ui",
+      "manifest_sha256": "b1e88db63b1adc50ca162be57a47fe63b2eef11b40bf3bc8875193dd6b17a9b8",
+      "patch_sha256": "e0331f7ba23d470bbcb302516b580339727b08c3efc33e605e266f184fbbfba2"
+    },
+    {
+      "package": "liquids",
+      "manifest_sha256": "3087b2c660412e69e6cf505e9235b40d8e1b6752a627f604a886a279985f1055",
+      "patch_sha256": "114c5e4babdbb497177753c230ad39446a0067a2b7ce02a0bc6964f49285f369"
+    },
+    {
+      "package": "logic",
+      "manifest_sha256": "adc29c91ff72027d2013e10890601f2ca00a555dd8860cc6bcde547eabe993b1",
+      "patch_sha256": "5233f6b915d5ac8bc412d3e569d33183d0d7f05704ce0c7d7761d0573f80f9e3"
+    },
+    {
+      "package": "network",
+      "manifest_sha256": "569b03efcc286c1fcaf734b1329009d9f1339c2ef6e27dfd35e02d3d92a2f594",
+      "patch_sha256": "0b94df1648c497566bd13c4ebc58addafe48a156adf32dc9bfd03e97ab379157"
+    },
+    {
+      "package": "pathfinding",
+      "manifest_sha256": "f0031c9ba94fbd49fe5d46ccce7fde20d50c1d4c634e6c879438f1260c42434d",
+      "patch_sha256": "1941b338c177cdf4fd66ab84b1b020e69b730d40c6bedce84ae5ff582f5f1e04"
+    },
+    {
+      "package": "payloads",
+      "manifest_sha256": "80514c777e44b469bd2df0ae037460c7eb89360bba4c9f46dc8552bbf99513a1",
+      "patch_sha256": "b346c2129fe846b4e247b212e19b889b7d33b4decb01053fd048993e5b6b9ce1"
+    },
+    {
+      "package": "physics",
+      "manifest_sha256": "9f0896dc5544a0983af92847d33f944633fb408f9ea9b9794f3c74166faaaad7",
+      "patch_sha256": "780c38998d41b4abfc2829a94dbbf8498cd20ac397d82f2a7c9128f68ba487ae"
+    },
+    {
+      "package": "production",
+      "manifest_sha256": "ce4612612e8374bce7d35b6dee29b54aee68ee9e0dcc53b75e8dea2b3258df20",
+      "patch_sha256": "5a23209563f098f9966c156cb0dea4a7e7ac5cd74d8bc6c13f9d72793f7e67b5"
+    },
+    {
+      "package": "research",
+      "manifest_sha256": "73782f3064383919056da36cd603f0b95dd9e8c7a0aa3aa404fa9bcaea85559e",
+      "patch_sha256": "34ba18a13bbd69c0f866e44801a8c1ebc73e9f9294b699c6338cb37650c79d8c"
+    },
+    {
+      "package": "save",
+      "manifest_sha256": "1c2cb34a5e108b7d3c7b898b3e6e7753195ea7b6718397962dadef60c1988c18",
+      "patch_sha256": "b2d47a0aa948857dcd815cad4e00011912e52d200cf652c3e97801d17b0d90ca"
+    },
+    {
+      "package": "schematics",
+      "manifest_sha256": "f7aee5f2ce9be4c91d68867e778e6f719cc1049b220e3f40953f76e1a8b35881",
+      "patch_sha256": "2238ae858469aee0b124ce7fab63f8698c8c5a5614147ef3e8933df8852994ab"
+    },
+    {
+      "package": "server",
+      "manifest_sha256": "e706e671d1f9be45ae7851f98f055b4c74ebce622cc0938af6459b052eabc3f9",
+      "patch_sha256": "d19f508e0dd91ad70bbb50f2af8e6ba4fd6b52044762fa2d999d3a671ff26e18"
+    },
+    {
+      "package": "settings",
+      "manifest_sha256": "4925319ee13d82bbcfa1c396aca669336bbe62651cad41881342a028084127f9",
+      "patch_sha256": "580ede8f0e550bb95ab3a594852b657086fb300847bd303a7ebe0b66887a6926"
+    },
+    {
+      "package": "universe",
+      "manifest_sha256": "15b6d5fca3a971734275c7c208d3b1ef34ce526d77d1d4809891199750d0f9b5",
+      "patch_sha256": "0620b2f5c1a0e6a9b18b992c8d1bad86d94cb589eede0d9ca2eb1002454b8530"
+    },
+    {
+      "package": "weapons",
+      "manifest_sha256": "625df43334be730c55d8e6b5484b762546ae342900d21c068178fa1bde6e9216",
+      "patch_sha256": "776b9305f53336fadd0e6d7b236d2fd38c455195fcab95ac454b98308a8de62c"
+    },
+    {
+      "package": "weather",
+      "manifest_sha256": "065c7a6a25e3e4d26415778c3740823ee8121f49305f6b448082b6a7087d9c9b",
+      "patch_sha256": "34fd5ab4cc8186db31317b31e391d60b908df7a600a84df6df520fb813cfd9b1"
+    }
+  ],
+  "omitted": [
+    {
+      "package": "android",
+      "reason": "Not selected at freeze: incomplete or future connected batch; retain baseline implementation."
+    },
+    {
+      "package": "delivery",
+      "reason": "Not selected at freeze: incomplete or future connected batch; retain baseline implementation."
+    },
+    {
+      "package": "integrate",
+      "reason": "Superseded integrator; compiler ownership revoked."
+    },
+    {
+      "package": "inventory",
+      "reason": "Read-only audit evidence; no source changes."
+    },
+    {
+      "package": "ios",
+      "reason": "Not selected at freeze: incomplete or future connected batch; retain baseline implementation."
+    },
+    {
+      "package": "mobile_controller",
+      "reason": "Not selected at freeze: incomplete or future connected batch; retain baseline implementation."
+    },
+    {
+      "package": "modding",
+      "reason": "Excluded: required desktop localization timing hook belongs to incomplete platform batch."
+    },
+    {
+      "package": "platform",
+      "reason": "Not selected at freeze: incomplete or future connected batch; retain baseline implementation."
+    },
+    {
+      "package": "services",
+      "reason": "Excluded: required real GameService backend activation and periodic hook missing from platform."
+    },
+    {
+      "package": "turrets",
+      "reason": "Not selected at freeze: incomplete or future connected batch; retain baseline implementation."
+    },
+    {
+      "package": "ui",
+      "reason": "Not selected at freeze: incomplete or future connected batch; retain baseline implementation."
+    },
+    {
+      "package": "unit_content",
+      "reason": "No source change required in reviewed scope."
+    }
+  ],
+  "selection": {
+    "selected": [
+      "abilities",
+      "audio",
+      "bullets",
+      "campaign",
+      "damage",
+      "drawparts",
+      "editor",
+      "environment",
+      "factories",
+      "filters",
+      "fog",
+      "fonts",
+      "generators",
+      "heat",
+      "join_ui",
+      "liquids",
+      "logic",
+      "network",
+      "pathfinding",
+      "payloads",
+      "physics",
+      "production",
+      "research",
+      "save",
+      "schematics",
+      "server",
+      "settings",
+      "universe",
+      "weapons",
+      "weather"
+    ],
+    "dependencies": {
+      "heat": [
+        "production"
+      ],
+      "production": [
+        "heat"
+      ],
+      "server": [
+        "campaign"
+      ],
+      "join_ui": [
+        "network",
+        "integrator socket-success hook"
+      ]
+    },
+    "source_ready_deferred": {
+      "modding": "Requires platform desktop localization timing hook.",
+      "services": "Requires real platform GameService backend activation and periodic update hook."
+    },
+    "incomplete_domains": [
+      "android",
+      "ios",
+      "mobile_controller",
+      "mobile_host",
+      "platform",
+      "lifecycle",
+      "ui",
+      "turrets",
+      "ai",
+      "render",
+      "effects",
+      "power",
+      "logistics",
+      "arc",
+      "delivery"
+    ],
+    "followup_batch": [
+      "lifecycle_next",
+      "platform_next",
+      "mobile_controller_next",
+      "mobile_host_next",
+      "ui_next",
+      "save_next",
+      "segment_next",
+      "editor_import_next",
+      "memory_next"
+    ],
+    "no_source_patch": [
+      "inventory",
+      "unit_content"
+    ],
+    "nuances": [
+      "Schematics canonical-label sort is connected in existing controls; base_dialog_visibility helper is included once from reviewed pending work, but whole-UI visibility synchronization caller is deferred with UI.",
+      "Network effect data adapters and 12 RPC receivers are included; separate effects domain is not included.",
+      "save package retains documented legacy StoredMap RLE/old-data and deferred entity registration limitations; save_next remains separate.",
+      "Workspace check includes baseline android/ios host stubs, not native Android/iOS build or launch validation.",
+      "Old wave153 packages are not separately applied; included successor packages supersede their reviewed predecessors.",
+      "All omitted domains retain immutable diagnostic150b source; nothing is removed to force compilation."
+    ]
+  },
+  "compilation": {
+    "check": {
+      "evidence": "check-20261210T115850-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "check",
+        "--workspace",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE154b\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": []
+    },
+    "desktop": {
+      "evidence": "desktop-20261210T115854-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-desktop",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE154b\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin\\mindustry-desktop.exe",
+          "sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6"
+        }
+      ]
+    },
+    "server": {
+      "evidence": "server-20261210T120224-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-server",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE154b\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin\\mindustry-server.exe",
+          "sha256": "602fed986e89423823f03b1d7e58362ff6271e883cb70a73098e2469bc4da45f"
+        }
+      ]
+    }
+  },
+  "compile_fixes": [
+    {
+      "path": "crates/mindustry/src/ai/wave_spawner.rs",
+      "reason": "E0308: borrow canonical SpawnGroupRef at both new spawn_group_at calls.",
+      "before_sha256": "1c6f2afbe2bb0400675c88d372299020902ba028de58445665f64810d9032c9e",
+      "after_sha256": "64260ea6747f8692619a8363d166e0c4544ef35c641fc805451a048d01073745"
+    },
+    {
+      "path": "crates/desktop/src/native_network.rs",
+      "reason": "FnOnce HRTB inference: use a read closure at two String RPC decodes.",
+      "before_sha256": "5f8a45a88b27dc9d5be2d0d05d76176a3c473cb0fe557df757edd48c4c2e2071",
+      "after_sha256": "a36e0c8d239398e563f1289b93259e09311b4f4f1ae218daaf639a24f7acf710"
+    }
+  ],
+  "root_source_files_unchanged": 1766,
+  "donor_manifests_patches_unchanged": true,
+  "patch_replay_verified": true,
+  "tests_run": false,
+  "gui_run": false,
+  "release_authorized": false
+}

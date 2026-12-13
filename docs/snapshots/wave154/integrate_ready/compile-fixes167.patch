@@ -1,0 +1,10 @@
+--- a/crates/mindustry/src/modding/declared_assets.rs
++++ b/crates/mindustry/src/modding/declared_assets.rs
+@@ -30,6 +30,7 @@
+ /// Parser services borrow the actual effect owner and share the application's
+ /// sound declarations. Nested reflected constructors use the same reader.
+ pub struct DeclaredReadAssets<'a> {
++    pub(super) bullets: Option<super::patch_bullets::read::BulletReads>,
+     pub effect: &'a EffectReader<'a>,
+     pub sounds: &'a super::declared_sounds::DeclaredSounds,
+     pub headless: bool,

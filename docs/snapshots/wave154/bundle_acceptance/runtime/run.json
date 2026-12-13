@@ -1,0 +1,44 @@
+{
+  "status": "EXITED_REQUIRES_ROOT_REVIEW",
+  "snapshot": "ONE154b",
+  "bundle_sha256": "536d949bc65be33b8f3b637aef226e72cbf959c90c588af8b7924822a064194b",
+  "desktop_sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
+  "source_manifest_sha256": "ecf5358b3a00ed48a68ae4702ac95800ff2715fd4e4a5995000a540b3376d51c",
+  "build_evidence_sha256": "f35bd04db0eec0ea413b293f51d017f763b8e8b19c2ddae79e68671d32c3e148",
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\delivery_next\\candidate\\Mindustry-Bundled.exe",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\bundle_acceptance\\runtime\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "4",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\bundle_acceptance\\runtime\\input.events"
+  ],
+  "environment_override": {
+    "LOCALAPPDATA": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\bundle_acceptance\\runtime\\local",
+    "APPDATA": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\bundle_acceptance\\runtime\\roaming",
+    "RUST_BACKTRACE": "full"
+  },
+  "canonical_profile_access": false,
+  "assets_override": false,
+  "external_termination": false,
+  "started_utc": "2026-12-10T04:19:21.077776+00:00",
+  "wrapper_pid": 25980,
+  "exit_code": 0,
+  "ended_utc": "2026-12-10T04:19:27.103163+00:00",
+  "extracted_game_sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
+  "artifacts": {
+    "menu.png": "e2b37b9fef08a4135ce5106ba01b7ab7e7804a8ae517b7a57c4d4bf9eaffedc6",
+    "stderr.log": "0278250e5ed4a193600bf26fda109d5e4f35862c513462c44b0ef639282d3c05",
+    "stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}

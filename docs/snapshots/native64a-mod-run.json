@@ -1,0 +1,49 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot64a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native64a-mod-data",
+    "--hidden",
+    "--frames",
+    "160",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native64a-mod-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native64a-mod.events"
+  ],
+  "start_utc": "2026-12-03T10:19:36.813753+00:00",
+  "source_snapshot": "snapshot64a-src",
+  "exe_sha256": "20b2d82b28dec54ccec51fa87fc5be1168aa5aaedd05193a00c22cf002063904",
+  "map_sha256": null,
+  "input_sha256": "24c38cf35e417157ae19b052593c0855b99c58efe9b1c1a5b88aa0d933bc91ef",
+  "seed": "Runtime system-time seed; chosen seed not logged",
+  "requested_logical_size": "900x700",
+  "audio": true,
+  "pid": 59936,
+  "exit_code": 0,
+  "end_utc": "2026-12-03T10:19:46.207330+00:00",
+  "captures": {
+    "target\\verification\\native64a-mod-details.png": "44329aaf971d7d7be5028bfcf0da37d2555b8a45aa7b3d53acd4f13c1c46a7bf",
+    "target\\verification\\native64a-mod-filtered.png": "288a5f619f80eea455a989333732c1fe5400df259bdcc456d301845025bd6a28",
+    "target\\verification\\native64a-mod-final.png": "1d04ba38ad0834e9ca776f1f7a88ed2cfb68414f653f920773f483ff145fa5dd",
+    "target\\verification\\native64a-mod-region.png": "d69eaba5fc6883499339a032a227f234a10abd34f9b98757b583e905f2b1ba07"
+  },
+  "source_manifest_sha256": "a6b0e28aa0c33bf4da93cea763e47039d6c33807b85630e61a36fb5869dde4a9",
+  "fixture_manifest_sha256": "eda56cd08593b95e0d515674a3e81b17bd6b44df4fec54608dcd5aed46141f21",
+  "atlas_observation_metadata_sha256": "ce72330499976baa40fdfafb1a01e0d7ea760f3c8371e1f46d0656d80c34480d",
+  "source_overlay_files": [
+    "crates/desktop/src/inspection.rs",
+    "crates/desktop/src/main.rs",
+    "crates/desktop/src/renderer.rs"
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "started_utc": "2026-12-05T15:38:23.761048+00:00",
+  "completed_utc": "2026-12-05T15:38:26.599582+00:00",
+  "elapsed_seconds": 2.8439999999973224,
+  "build_exit": 0,
+  "command": [
+    "C:/Users/yuyu/.cargo/bin/cargo.exe",
+    "build",
+    "--release",
+    "--offline",
+    "--locked",
+    "--manifest-path",
+    "D:\\MDT\\mindustryrust\\target\\verification\\bundled115u\\package\\Cargo.toml"
+  ],
+  "CARGO_TARGET_DIR": "D:\\MDT\\mindustryrust\\target\\bundled112-launcher",
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "ab73944ef0b6fe0d21899ff62786914f14a83bb7c699ff1e45d2b5c3cacc4ccf"
+  },
+  "archive_sha256": "70b223ff5af9bc79fc7390edc009de9fd80da3e9d5671d9358dc9a3e17df77e3",
+  "bundle_meta_sha256": "9c7f7fa46e7daf3184665dc5dd41670be04773726bd37c6c8bf3289bdb797ce2",
+  "asset_index": "D:\\MDT\\mindustryrust\\target\\verification\\bundled115u\\package\\bundle-index.json",
+  "asset_index_sha256": "b2df01c4662b6d18a797a529491071e07363dd9cbfd2d0c7da2b5ed365ce7453",
+  "build_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "build_stderr_sha256": "3cc3a91ca8f83562cebe22b2bcbafb34f90690a03b9ac51aca7306bf46ebb101",
+  "game_snapshot": "diagnostic115u",
+  "game_sha256": "03cc44f155b0d557073f53d98ac5b66e24eeebf432a91c6349373b9f892c0455",
+  "source_commit": null,
+  "source_manifest_sha256": "90c6a3c9fee98518678b6eb3e29f6d3b525b1f25e5806bdb2a59b6a1d058a859",
+  "root_executable_changed": false,
+  "dist_executable_changed": false,
+  "native_validation": "Root-authorized unchanged-bootstrap/assets composition. Actual settings-list wheel direction accepted from framebuffer OCR; official Maze hover startup exited0. Conveyor carried-item pixels and hover preview dimensions remain pending.",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\bundled115u\\candidate\\Mindustry-Bundled.exe",
+  "executable_bytes": 73599488,
+  "executable_sha256": "ba8f02662b3a489a6a2f84a54ca951ca6351758bd945203c82db0ebef5b13020"
+}

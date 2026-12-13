@@ -1,0 +1,56 @@
+{
+  "created_utc": "2026-12-05T07:19:51.315909+00:00",
+  "accepted": true,
+  "scope": "Actual160-frame Planet/Research UI entry and Escape return, no Launch or campaign simulation.",
+  "snapshot": "diagnostic115c-src",
+  "manifest_sha256": "44d2badee7c4713972e0e227db4dfb547891a2c25f358e0485b914a7b1d373b9",
+  "executable_sha256": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
+  "run_record": "native115c-planet-run.json",
+  "run_record_sha256": "37eb85cd1c599e9661c9a2259a4f5a5e92b6fc15c18717f528e4d4252ac28de1",
+  "pid": 35068,
+  "start_utc": "2026-12-05T07:17:08.568882+00:00",
+  "end_utc": "2026-12-05T07:17:17.911050+00:00",
+  "exit_code": 0,
+  "termination": "natural_exit",
+  "frames": 160,
+  "input_sha256": "629b8491b6c03dfc8c891dc013a2b6ec16f6c9dee75983c5c893981b3130024f",
+  "input_source": "Original114c campaign frames20-146 only; no timing changes",
+  "captures": {
+    "native115c-planet-choice.png": "4590de8172f7fde6bd6940e23da819a8c5e1225f8e3b4ca27db870df05020ff4",
+    "native115c-planet-final.png": "1196cd708b11d55cd9747ab74c00208cac3ad9a88967a70db0ea9a6c2731a1cb",
+    "native115c-planet-research.png": "710b3be53926f0cfdba5a2beaa21f619ff5df39bcd1bc3fabfaf110ab5ccbdb9",
+    "native115c-planet-sector-selected.png": "34864bfe708d663aa60eeaf36bc48d4012034b60b0896e6b9a589c709a3f75ed"
+  },
+  "all_four_captures_viewed": true,
+  "root_visual_acceptance": "Root personally viewed selected-sector/research/final and accepted this narrow UI/GPU-display route.",
+  "observed_route": [
+    "Actual Serpulo/Erekir choice",
+    "Serpulo GroundZero selected",
+    "Research tree",
+    "Escape returns to original selected-sector PlanetDialog"
+  ],
+  "profile_state": "native115c-planet-profile-state.json",
+  "profile_state_sha256": "dee70d881502ddf56fe0418d53179c47f66c6481abdfdac33d6439b717340fff",
+  "actual_settings": {
+    "campaignselect": true,
+    "serpulo-last-sector_present": false
+  },
+  "settings_note": "No Launch was issued. This run has no serpulo-last-sector key; selection is evidenced by actual PNGs, not invented persisted metadata.",
+  "panic_or_gl_error_lines": [],
+  "stderr_sha256": "dd9874b61361e607aaaad4802e914d871a6b2a4e0a303d9193db0cb75cc7e12a",
+  "root_exe_unchanged": true,
+  "scope_not_claimed": [
+    "Custom UniverseDraw listener mutations",
+    "Asynchronous mesh completion ordering",
+    "Campaign Launch or simulation",
+    "Full original visual fidelity"
+  ],
+  "operations": {
+    "source_modified": false,
+    "cargo_or_tests_run": false,
+    "git_used": false,
+    "state_injected": false,
+    "artifact_installed": false,
+    "same_build_retry_count": 0
+  }
+}

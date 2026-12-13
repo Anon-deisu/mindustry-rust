@@ -1,0 +1,39 @@
+{
+  "snapshot": "diagnostic115t",
+  "executable": "Mindustry.exe",
+  "sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
+  "source_snapshot": "diagnostic115t-src",
+  "source_manifest": "target/verification/diagnostic115t-src.json",
+  "source_manifest_sha256": "37347e1ecaf4e322f1382895944e159795a11dbace68a9024cad8f31bfaa8b38",
+  "previous_snapshot": "diagnostic115s",
+  "previous_sha256": "0197ccdfb5681fdcc59c007d2eec6ac6bd22f4a7e0a43bac92e7ccdebb729724",
+  "previous_artifact_record": "target/verification/root-artifact-115s.json",
+  "launcher": "Play-Mindustry.cmd",
+  "assets": "target/assets",
+  "updated_utc": "2026-12-05T13:13:44.883460+00:00",
+  "verification": [
+    "target/verification/check115t-evidence.json",
+    "target/verification/build115t-evidence.json",
+    "target/verification/user-join-crash/native115t-join-fixed/run.json",
+    "target/verification/user-core-anchor/native115t-core-pan/run.json"
+  ],
+  "verified_scope": "Actual same user-settings copy with community servers default enabled: Play/Join click115s failed exit101 at bundle.rs205;115t ran500 frames and exited0. Official Maze fresh-profile320-frame native startup, player/core, core click and camera pan completed exit0. Core panel relative visual drift not yet verified; turret fidelity not fixed in this build.",
+  "join_fix": "Remove nonexistent servers.global.refreshing localization lookup in community refresh, matching original clear behavior; network features unchanged.",
+  "core_fix": "Reproject inventory layout using final current-frame world_view; source and compilation complete, relative visual acceptance pending.",
+  "native_runs": {
+    "join": {
+      "pid": 53640,
+      "exit_code": 0,
+      "record_sha256": "2ed15d3fe99dc2a0dcc1ae0172b02ed5e40fb8b21c942a3a91794551b83f23c2"
+    },
+    "core": {
+      "pid": 12192,
+      "exit_code": 0,
+      "record_sha256": "77c373b2ede2213b15945cdf43ade035424c6aef12ed0cd91922363924ef63df"
+    }
+  },
+  "user_settings_unchanged": true,
+  "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
+  "root_visual_approval": false,
+  "installed_root_sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5"
+}

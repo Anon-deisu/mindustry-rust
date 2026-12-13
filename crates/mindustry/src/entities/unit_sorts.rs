@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/entities/UnitSorts.java
 use super::Unit;
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::math::Mathf,
     world::{Block, Building},
 };
@@ -57,7 +57,7 @@ pub enum BuildingPriority {
     Water,
 }
 impl BuildingPriority {
-    pub fn cost(self, building: &Building, block: &Block, water: ContentId) -> f32 {
+    pub fn cost(self, building: &Building, block: &Block, water: &ContentRef) -> f32 {
         block.priority
             + if matches!(self, Self::Water)
                 && building

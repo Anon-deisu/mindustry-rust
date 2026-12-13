@@ -1,0 +1,26 @@
+{
+  "snapshot": "ONE166a",
+  "manifest_sha256": "86653fcfab9dbc10e19509dada4e91eca7c201365eb13bf4396f21b1027e5891",
+  "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+  "patch_sha256": "5d31cd050d20ad5bc224481d6350fb7d5ae13ccc87d14a283bf6f4604de6e486",
+  "artifacts": {
+    "desktop": {
+      "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin166\\mindustry-desktop.exe",
+      "sha256": "3d5617e2e950d3638ce36bec2da820434dbe04e3993f36760b0dcd11cdda8702"
+    },
+    "server": {
+      "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin166\\mindustry-server.exe",
+      "sha256": "e2ae81e413161a8e0b24e2186abecc1be17cab24c9efecee54414ebd423925e1"
+    }
+  },
+  "stages": {
+    "check": 0,
+    "desktop": 0,
+    "server": 0
+  },
+  "source_files": 2020,
+  "changed_paths": 7,
+  "packages": 2,
+  "compile_changes": [],
+  "root_source_drift": []
+}

@@ -12,3 +12,6 @@ pub mod flare_part;
 pub use flare_part::FlarePart;
 pub mod halo_part;
 pub use halo_part::HaloPart;
+
+pub mod part_ref;
+pub use part_ref::{PartRef, PartArray};

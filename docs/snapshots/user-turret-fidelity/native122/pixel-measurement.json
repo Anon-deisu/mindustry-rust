@@ -1,0 +1,101 @@
+{
+  "screenshot": "target\\verification\\user-turret-fidelity\\native122\\hidden-confirmation\\duo-salvo-idle.png",
+  "screenshot_sha256": "764fe97004a39d0bccc64d677efd1bcac2774b0e7b5d3fe981d19ae1bd67840e",
+  "matches": [
+    {
+      "asset": "target\\assets\\sprites-raw\\blocks\\turrets\\duo\\duo-preview.png",
+      "size": [
+        32,
+        32
+      ],
+      "top_left": [
+        787,
+        509
+      ],
+      "matching_opaque_pixels": 174,
+      "opaque_pixels": 470,
+      "ratio": 0.3702127659574468
+    },
+    {
+      "asset": "target\\assets\\sprites-raw\\blocks\\turrets\\salvo\\salvo-preview.png",
+      "size": [
+        64,
+        64
+      ],
+      "top_left": [
+        787,
+        349
+      ],
+      "matching_opaque_pixels": 749,
+      "opaque_pixels": 1808,
+      "ratio": 0.41426991150442477
+    }
+  ],
+  "published_atlas_checks": [
+    {
+      "region": "duo-barrel-l",
+      "raw_dimensions": [
+        32,
+        32
+      ],
+      "published_dimensions": [
+        32,
+        32
+      ],
+      "decoded_pixels_identical": true,
+      "published_rgba_sha256": "cb2d2854aeef197502386c1fad0b8c9f952e49927000ac2d24014d911acfb881"
+    },
+    {
+      "region": "duo-barrel-r",
+      "raw_dimensions": [
+        32,
+        32
+      ],
+      "published_dimensions": [
+        32,
+        32
+      ],
+      "decoded_pixels_identical": true,
+      "published_rgba_sha256": "4484b224ed32c1355eb3091c142c564cfe94bf31b2f65d67b69cf4ad2d241f20"
+    },
+    {
+      "region": "salvo-side-l",
+      "raw_dimensions": [
+        64,
+        64
+      ],
+      "published_dimensions": [
+        64,
+        64
+      ],
+      "decoded_pixels_identical": true,
+      "published_rgba_sha256": "17940d9f57256f4f9123e7c733b41d5190b90f5e762059136eda5f37dd1dfe86"
+    },
+    {
+      "region": "salvo-side-r",
+      "raw_dimensions": [
+        64,
+        64
+      ],
+      "published_dimensions": [
+        64,
+        64
+      ],
+      "decoded_pixels_identical": true,
+      "published_rgba_sha256": "edf6c4b6040ba23bd9bf3b7cce9c7e3fcf985d3f7f9edbcf8562ed2ebddbaf24"
+    },
+    {
+      "region": "salvo-barrel",
+      "raw_dimensions": [
+        64,
+        64
+      ],
+      "published_dimensions": [
+        64,
+        64
+      ],
+      "decoded_pixels_identical": true,
+      "published_rgba_sha256": "573c3bd8746636de84197d85dc678e817293da6ee58537377a38912950a59328"
+    }
+  ]
+}

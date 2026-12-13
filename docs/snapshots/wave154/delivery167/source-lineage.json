@@ -1,0 +1,139 @@
+{
+  "snapshot": "ONE167a",
+  "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "published_baseline": "ONE166a",
+  "published_parent": "0a2ccb835320b4fd459401a15a22353cf3582cb6",
+  "published_source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+  "build_baseline": "ONE166a",
+  "build_baseline_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+  "build_baseline_published": true,
+  "carried_packages": [],
+  "direct_packages": [
+    "consume_liquid_base167",
+    "dns_srv167",
+    "java_name_regex167",
+    "patch_object_fields167",
+    "patch_turret_coolant167",
+    "version_release167"
+  ],
+  "source_diff_vs_build_baseline": {
+    "added": [
+      "crates/mindustry/src/modding/patch_bullets/read.rs"
+    ],
+    "modified": [
+      "crates/desktop/src/lib.rs",
+      "crates/mindustry/src/content/registry.rs",
+      "crates/mindustry/src/core/version.rs",
+      "crates/mindustry/src/entities/combat_world.rs",
+      "crates/mindustry/src/modding/console_content_host.rs",
+      "crates/mindustry/src/modding/data_patcher.rs",
+      "crates/mindustry/src/modding/declared_assets.rs",
+      "crates/mindustry/src/modding/mods.rs",
+      "crates/mindustry/src/modding/patch_bullets.rs",
+      "crates/mindustry/src/modding/patch_consumers.rs",
+      "crates/mindustry/src/modding/patch_fields.rs",
+      "crates/mindustry/src/modding/patch_turrets.rs",
+      "crates/mindustry/src/modding/patch_weapons.rs",
+      "crates/mindustry/src/net/administration.rs",
+      "crates/mindustry/src/net/dns.rs",
+      "crates/server/src/runtime.rs"
+    ],
+    "removed": []
+  },
+  "source_diff_vs_published_parent": {
+    "added": [
+      "crates/mindustry/src/modding/patch_bullets/read.rs"
+    ],
+    "modified": [
+      "crates/desktop/src/lib.rs",
+      "crates/mindustry/src/content/registry.rs",
+      "crates/mindustry/src/core/version.rs",
+      "crates/mindustry/src/entities/combat_world.rs",
+      "crates/mindustry/src/modding/console_content_host.rs",
+      "crates/mindustry/src/modding/data_patcher.rs",
+      "crates/mindustry/src/modding/declared_assets.rs",
+      "crates/mindustry/src/modding/mods.rs",
+      "crates/mindustry/src/modding/patch_bullets.rs",
+      "crates/mindustry/src/modding/patch_consumers.rs",
+      "crates/mindustry/src/modding/patch_fields.rs",
+      "crates/mindustry/src/modding/patch_turrets.rs",
+      "crates/mindustry/src/modding/patch_weapons.rs",
+      "crates/mindustry/src/net/administration.rs",
+      "crates/mindustry/src/net/dns.rs",
+      "crates/server/src/runtime.rs"
+    ],
+    "removed": []
+  },
+  "direct_changed_paths": 17,
+  "published_changed_paths": 17,
+  "change_hashes": {
+    "crates/desktop/src/lib.rs": {
+      "ONE166a": "bbe0251240f0062fdd3050c397873c257340cc0aee75f9e3b687438c838d7a11",
+      "ONE167a": "5a43ddeb2bde3c832af769458fd8b46f288c693983bc86ef683b8da8ceb7f769"
+    },
+    "crates/mindustry/src/content/registry.rs": {
+      "ONE166a": "288082ac334dbaf2f9098c9e1de28b572901fd67ae7b66047071f4a04c4a90c4",
+      "ONE167a": "adcefa5990a3fff1abfacbfa09a9b8c90cc5d0a7643fa326ea845c3e07f249cf"
+    },
+    "crates/mindustry/src/core/version.rs": {
+      "ONE166a": "352385d494c1d30380d4256c275f1d76a65e8e93f253daa4e5a7a245a3372c05",
+      "ONE167a": "0db57d3dab93cd9187a592b09e330bb1dceba328ae23b8a0e08aac07c2300ae4"
+    },
+    "crates/mindustry/src/entities/combat_world.rs": {
+      "ONE166a": "8567385df503b29143902c472b58eeb3c0f707341eb9de6652f1dae56ebd4004",
+      "ONE167a": "fdcd0139cf8a90368d1cab1ac1dc5d5dbdb0642b6f6f8d1bef565667e6d4327f"
+    },
+    "crates/mindustry/src/modding/console_content_host.rs": {
+      "ONE166a": "55dae82498530dedcf3beb4220caffaacd7bc5ae84961ed9793fa12a0481e49f",
+      "ONE167a": "e5f8b6701bce19344c00c4bc0fdcfd3dc7eef2e605885ac4c169996171c65a4a"
+    },
+    "crates/mindustry/src/modding/data_patcher.rs": {
+      "ONE166a": "7b73fa7d7fc586d3db18624d14ef546ebfcc6733adb2db26103277e4bc4580ff",
+      "ONE167a": "7da77a2296983c2f254e5ad21234c5d8ab7aad7596bd1514b40b55719bfce567"
+    },
+    "crates/mindustry/src/modding/declared_assets.rs": {
+      "ONE166a": "7255f0b477fb06388c53e14993b2f3469097b5125fcace4596711264fbefbc46",
+      "ONE167a": "d5c9615bc52b4c33efec695b579cc538777238088e5672f29eb594f4ec84acb6"
+    },
+    "crates/mindustry/src/modding/mods.rs": {
+      "ONE166a": "596baa702be9879d4e5229154ea1962f970ab77519bc98132fafcda668452d3b",
+      "ONE167a": "47fd1098cfd8eaae03a02b1115229b37468d77b892e615b8073a3791a31c36fc"
+    },
+    "crates/mindustry/src/modding/patch_bullets.rs": {
+      "ONE166a": "64b7774a643794e396dc05a14005edbab94162d4c00a9424ebd4f5bbdf272e9f",
+      "ONE167a": "7a5a1c7390fcf41568978d32e9bd8061ddf7b2c9e9109afceb99fd044afcae1a"
+    },
+    "crates/mindustry/src/modding/patch_bullets/read.rs": {
+      "ONE166a": null,
+      "ONE167a": "ce2a9d842f5acc62c057c17872b3c309f49da7b6ed0e718b2904224824c05c01"
+    },
+    "crates/mindustry/src/modding/patch_consumers.rs": {
+      "ONE166a": "7ab67f08fd59687ed70fa73cb9800940fe003647944c7019ce364070c1b3e931",
+      "ONE167a": "c49f4407845bb04a6c46d9b67f849e36596a449c28f016e8d15760828f4b92b4"
+    },
+    "crates/mindustry/src/modding/patch_fields.rs": {
+      "ONE166a": "716302a709e38f332ac43bec16d344381276d40d009f349b49dbc1800048543a",
+      "ONE167a": "059a1eddbc6f6fb432fc590e51e96ade37e812666cba3e75dab46f440d53bc74"
+    },
+    "crates/mindustry/src/modding/patch_turrets.rs": {
+      "ONE166a": "94b82ce94f126a93790545007857a27afae80d7fe2eebfee36211b738edd709f",
+      "ONE167a": "85560945964dda780671c610d3f6fd3939ff4e5484b56dd825bbdc5ca46409ac"
+    },
+    "crates/mindustry/src/modding/patch_weapons.rs": {
+      "ONE166a": "3f8ae9833861ee74ab26003da74edc8dc93a8534738c85a3e1362709bc74d155",
+      "ONE167a": "992ca85c93ff2e81856a682fed6cab00cdfd09629ef1e3f578d798d79b753953"
+    },
+    "crates/mindustry/src/net/administration.rs": {
+      "ONE166a": "e77b21f4916a9225c4e88f1537b78e3f01ba5ab668cba270dd277d4b3e2e3e4a",
+      "ONE167a": "1df1c41a0e495d63090194bc21614e034a0933063927fdfd3b27f1cdf7629e55"
+    },
+    "crates/mindustry/src/net/dns.rs": {
+      "ONE166a": "548798b73c01381bd6da2ccd9df0d150bdcf55620880aed0cbb8ac12a78fa72e",
+      "ONE167a": "5812ddc1337e31ecff08d7f6215b80d47b3b93e1dc00b2623c4e3e6e3cdd5905"
+    },
+    "crates/server/src/runtime.rs": {
+      "ONE166a": "f2f2f78c2790592d7d69c11b83df46868951a031f02b42b78f3720fdaf572357",
+      "ONE167a": "a2d098235a1b4e5dec5ecc5408519d73aa030d9fcd0f3432cefb6012eb9df9f5"
+    }
+  }
+}

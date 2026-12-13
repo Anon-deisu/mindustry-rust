@@ -1,0 +1,54 @@
+{
+  "published_baseline": "ONE181a",
+  "build_baseline": "ONE182a",
+  "direct_changed_paths": 38,
+  "published_changed_paths": 64,
+  "source_lineage_sha256": "37ba768a565e80de2c5421c87a8cf056c6b6f3ed4a73b067c0e81fe596e4dee3",
+  "display_version": "release build 160.8 (Rust port)",
+  "game_version": {
+    "kind": "official",
+    "modifier": "release",
+    "number": 8,
+    "build": 160,
+    "revision": 8,
+    "distribution_label": "Rust port"
+  },
+  "network_build": 160,
+  "version_projection_sha256": "057ee4f23ed30981d0a7ae217774ca0c51706ce7de8315f013eb2e9f7e4d1c37",
+  "bundle_acceptance_sha256": "255a304efad0991c0f2d1c7b42901d8acdce972554eb0a9d900afd4d0d225901",
+  "stages_by_snapshot": {
+    "ONE182a": {
+      "check": 0
+    },
+    "ONE183a": {
+      "check": 0,
+      "desktop": 0,
+      "server": 0
+    }
+  },
+  "snapshot": "ONE183a",
+  "executable_sha256": "620d4c874122f27600a0466029d77379b67faca5b77db3395198343cc6294342",
+  "executable_bytes": 76496896,
+  "embedded_archive_sha256": "73d7b55365a4a3bc92e84626c8ed23a9458f65e4a1006f16eb1c47be8e6bc92f",
+  "embedded_files_read_back": 2926,
+  "desktop_sha256": "ba71c090bfe6615448f548a10c71eca9da77a259e4411f7eda798f21d9df8ed8",
+  "server_sha256": "87cf539ef59cd4b4c83f23972898fa420b0a8ec3837bc3de2abc20f47d91db95",
+  "source_manifest_sha256": "55e904922c3239816ddcf34de99542d42a0c6b1e0d82357e607576f2f67178a3",
+  "source_files": 2056,
+  "wrapper_build_evidence_sha256": "f354174cda08b2e3ea6d4198ddb00db68b6f52a54ec412c46b71e99621b7c5c9",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "executable": "Mindustry-Bundled.exe",
+  "source_archive_sha256": "d1f5f3fc862f03428eea550113f415d77bc5b150dd876822baf8ec9bf11a5418",
+  "source_archive_bytes": 6822133,
+  "source_archive_entries_readback": 2118,
+  "acceptance_sha256": "6a96b622ad5d321efbd247f9bdbbcee92a2c61f66812c548210771b62aa5065a",
+  "acceptance": "target/verification/wave154/root-release183a-acceptance.json",
+  "verified": [
+    "内置资源版在空数据目录中首次解压，进入中文主菜单，显示 release build 160.8 (Rust port)。解压出的客户端与桌面构建一致。",
+    "进入 Maze 沙盒，在核心东侧第 4 格建成传送带。暂停后打开保存游戏，选择已有槽位并确认覆盖，看到“保存中”后回到暂停菜单。退出后隔离目录保留了存档和备份。"
+  ],
+  "scope_limits": [
+    "仅实测一次本地建造和保存流程。未重新读取存档核对内容，也未复测联机、长期战役和全部模组。"
+  ],
+  "release_notes_sha256": "d8d5d6ea2b6d818c3a3517ef13a45ccea2faa33580c01738c70d65ad20a4929e"
+}

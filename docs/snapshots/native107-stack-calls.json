@@ -1,0 +1,105 @@
+[
+  {
+    "caller": "mindustry_desktop::startup_launcher::ClientLauncher::advance",
+    "stack_allocation": 162008,
+    "relevant_calls": [
+      {
+        "address": "0x14018d53b",
+        "target": "qword ptr [rax + 0x18]"
+      },
+      {
+        "address": "0x14018d58b",
+        "target": "rax"
+      },
+      {
+        "address": "0x14018d5f8",
+        "target": "qword ptr [rax + 0x20]"
+      },
+      {
+        "address": "0x14018d7d0",
+        "target": "rax"
+      }
+    ]
+  },
+  {
+    "caller": "mindustry_desktop::main",
+    "stack_allocation": 81880,
+    "relevant_calls": [
+      {
+        "address": "0x14014941a",
+        "target": "rax"
+      },
+      {
+        "address": "0x1401495fe",
+        "target": "0x14025a840",
+        "symbol": "winit::platform_impl::windows::event_loop::EventLoop<tuple$<> >::run<tuple$<>,winit::event_loop::impl$6::run_app::closure_env$0<tuple$<>,mindustry_desktop::startup_launcher::ClientLauncher> >"
+      },
+      {
+        "address": "0x140149706",
+        "target": "0x1400a1e30",
+        "symbol": "core::ptr::drop_in_place<mindustry_desktop::startup_launcher::ClientLauncher>"
+      },
+      {
+        "address": "0x140149763",
+        "target": "0x1400a1e30",
+        "symbol": "core::ptr::drop_in_place<mindustry_desktop::startup_launcher::ClientLauncher>"
+      },
+      {
+        "address": "0x1401498e0",
+        "target": "0x1400a1e30",
+        "symbol": "core::ptr::drop_in_place<mindustry_desktop::startup_launcher::ClientLauncher>"
+      }
+    ]
+  },
+  {
+    "caller": "mindustry_desktop::startup_launcher::impl$7::resumed",
+    "stack_allocation": 174088,
+    "relevant_calls": [
+      {
+        "address": "0x1401796ce",
+        "target": "qword ptr [r14 + 0x20]"
+      },
+      {
+        "address": "0x14017974a",
+        "target": "rax"
+      }
+    ]
+  },
+  {
+    "caller": "mindustry_desktop::impl$0::new::async_fn$0",
+    "stack_allocation": 259912,
+    "relevant_calls": [
+      {
+        "address": "0x14017caae",
+        "target": "0x141244680",
+        "symbol": "mindustry::core::content_loader::ContentLoader::create_base_content"
+      },
+      {
+        "address": "0x14017cd10",
+        "target": "0x141006400",
+        "symbol": "mindustry::ui::Ui::new"
+      },
+      {
+        "address": "0x14017d412",
+        "target": "0x140f91f10",
+        "symbol": "mindustry::core::logic::Logic::new"
+      },
+      {
+        "address": "0x14017d572",
+        "target": "0x140d72e60",
+        "symbol": "mindustry::content::blocks::Blocks::load_turrets"
+      }
+    ]
+  },
+  {
+    "caller": "mindustry_desktop::startup_launcher::impl$6::start::async_block$0",
+    "stack_allocation": 404776,
+    "relevant_calls": [
+      {
+        "address": "0x140189e7b",
+        "target": "0x14017b490",
+        "symbol": "mindustry_desktop::impl$0::new::async_fn$0"
+      }
+    ]
+  }
+]

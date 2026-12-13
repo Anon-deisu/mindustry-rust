@@ -1,0 +1,870 @@
+{
+  "status": "prepared_not_run",
+  "source_basis": [
+    "next84-conveyor-mod-result.md",
+    "next84-liquid-mod-result.md",
+    "next89-mod-observation-result.md",
+    "next89-transport-source-routes.md"
+  ],
+  "inputs": {
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/bundles/bundle.properties": "095866fdaa259705981477f53faa3df210441df8596feb0a300f10aa9d06c0af",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/bundles/bundle_zh_CN.properties": "5f7aaf8a5793501b7f66cbb0aba8e07339ebf9cf9f8f82c870d5a86ac0d063f6",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/content/blocks/prism-armored-conveyor.json": "5745f4ef30789c13ba164f90f445f082b93fe0e3d30bc502a9cea65c9043fb2c",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/content/blocks/prism-conveyor.json": "f5667fa13c039867e6e4aede0d150d6058c9c6d5a654785c9a3385ed50fcc8f6",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/content/items/prism-ore.json": "60d09222b26dec0c866fd1d46e905b8d7ecf051b1c6d9b3f7c9dfd7909b927ad",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/mod.json": "d483852a93210c1b317efccdc091e0ad8a4ac5c543498b66ae9fb6aaed141903",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-0-0.png": "f9fc4f1424f88d5e37d78f7fe89683d056607df1290c4ea59fa7b0aa548d31fe",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-0-1.png": "b96cba0d2e5e5da620d00ec98d1666bfa24db62b69b085e4d487deef6c5d5362",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-0-2.png": "304ccef6cfd53782967f64bd60b58138987a825f6135df206a670e7ddad021b3",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-0-3.png": "47123368d5eb779e5558749e7ca46aba53727ba52d56785629b20edf2d3e95a4",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-1-0.png": "671542ddada5983fef3d939d688415396b0eb3ee0f2a822931ede817e51f49d3",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-1-1.png": "de81d32d7093f10b88322ff40eedfe0fe816effef46ce151bf55b7f317eb8ffd",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-1-2.png": "851c94d5ad6dd72e4e6f1ff86c03a027df35f506bb77b397e782275ab396c415",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-1-3.png": "6acb049c547d95e74665f0d2f5207fd010d14d8a94b9cd89cc1002389eff7394",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-2-0.png": "697891699f0584f4bb1bc48e8cb4c06671b8a400bb48d72bdc2901529fe3a165",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-2-1.png": "e98dc22e96b2806fa4199fecaa6ebd2e27256116b13c23741bba1e0e546432fb",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-2-2.png": "86d7f55029f7f6f26f5c667dc16fc29dc8c7f3c1bc5242562daf21ea546b3a17",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-2-3.png": "43c85acc4f2a5004d1e9feeefeb86a274bbadd38de9b66c88ceb2255fe34e1d6",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-3-0.png": "d7ef77fd60798fcefc8324b46e3f1f3fe4f56856f3a3d699c84d4dd154635b66",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-3-1.png": "cb131fddae890605c02308620edf3d634a6cb4d8a3a72dc89c624a6d63b3b055",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-3-2.png": "9535b1ea2ad9b1d63ba7364b2e34e85e355d6d50b4beba0be2915f80aed7519d",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-3-3.png": "c91327d24d1c1acaa423998a783c6fb8839012b67ab752e6f7dd9219be23a74f",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-4-0.png": "d4b0f8de769e6ecf7a568942c7a6ff3652dacfb2c7a1dc29f70fd9b98cfc20ff",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-4-1.png": "fceadd4555ec1af8cfb221cf24a0a5a269d644cd6f51b203c09793d66c6560b4",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-4-2.png": "49dd24364b73b8b26f6ed8c2bb3dd59c637525686ca39200a632d8e62a7c69a5",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-4-3.png": "dde4c01590585af16dd1fd8ef67b6736d25736529da044f33afd7288329866e7",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-5-0.png": "8a44ee7f4d3b59cc3efed6cb7999c47b18fe7dd63802cd437901785d33060cc2",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-5-1.png": "b1efa96f0e2b6dd1f0da6b16851d68d9f46af78c05932c87a766bc90f62d876e",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-5-2.png": "39dd3c2a5669e3e96dc1a63d7237b75e08a06cf355b3857e5646aa523b582918",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-5-3.png": "7a02914a791a8af49572bb9bc8d608d18152c1bca51c1e52d4bc9010d982b562",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-6-0.png": "f8561e65785e1f16bb34864e10589a155e5e39765298a4852fee437623d9f9aa",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-6-1.png": "008fa4c4797ea89a4fcaea1d8d972c61c8ca298e7e5c7a5caa617958a3d7aa09",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-6-2.png": "950ba2959fd93373f74de772a725a18431495e367353b77671ccc00759ff8576",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-6-3.png": "55330d019051f4a1b8ad5cfb7113551a786dcd9bfe724c2461b816ebf2b44288",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-0-0.png": "817ad0aca01a1b8fd6e97db66c5f520dbe23aee29380fa41891705457d6ee3e3",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-0-1.png": "23900dbd566f497ee0dbf441fb49190acd4a1ab7bd2c0575374d58be809c3d2c",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-0-2.png": "7d622961da90c9c35b0ac36b79f36c01627a5be7847c22d116a59183095f6885",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-0-3.png": "a736db629a8824cdf72be7ebc047ef2b66eb31b5750f145d041a87d6b732cb3f",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-1-0.png": "3dffbebb153166e87a2e05a6c02c97d4218df46b660e2501a758bd0419127f61",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-1-1.png": "00722110863979fff7c5dfe7a103015b29c9d5286b2264146ba9c83a297e6bc2",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-1-2.png": "43fdd0de1f0b0723f047047c733cfa5e6897a85c450d6046c9a4fc86a2c635ca",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-1-3.png": "d2a9ef3549670c821b2294d0e13750b56708367d66f0098561b18f2615fb8c7f",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-2-0.png": "c31c33e8659c7868f3fe43150452eea8b61d87d987ced400702a23b10d4aee71",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-2-1.png": "90420b2c3e651b94a98e6b4049c0ce54af77784cfe37abce612ad6d7c245dd53",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-2-2.png": "1acc9a9bcd7a63b969b6da18a96282dece2f57c94a090a53e2cd28b9bfd042ac",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-2-3.png": "5a025214fd0b0465aea9e1432b388e05e5a49093b4a632d727701a73509b825f",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-3-0.png": "8036b5efab6eafc70ca7ba3d2b79050e7b94bc622c3bee2024295c19de0f4524",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-3-1.png": "35b0d35cb7525877037d0f7b016f0aec1d193e5fb687e702ea689d93d55871b1",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-3-2.png": "0e9bdf8fe5f8dcde880507faafa70d7e2ac54728f4d3d39f2f3038e3d47e7754",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-3-3.png": "19eef05a0880fc23c5805987f24d3fb3637d83892888dbcc2d8df24736cbce97",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-4-0.png": "ad5ee96ae0bcfd3075b4c54326c2b864564d07c2de051529dfb8deaee672cd73",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-4-1.png": "52c66d55754cde2ebe7a13b65a85451753b2a50a01caa9c1d7a6513647b99738",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-4-2.png": "34251ef5c6a99b60a5cba8cac0268e619e6a8891d310b705b6f26633e6d6d768",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-4-3.png": "6f8b7747ae1f3ab52165d893efd09a7635dd820ab644dbf5012a8f017787dc45",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-5-0.png": "5616b861e311bfa7cb77fb1e482ac4f7dc4bccf2985bfe82b26acdff84031314",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-5-1.png": "d07165a58f1866887d8a0cb718967ba78626ada27402dc05fb22696c7761b02c",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-5-2.png": "b5469d191397821f67cfe869564a153906cdb5f3afae01e799f3dfed3b64bfc6",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-5-3.png": "b3df821817e27bfdaa92d96421b8d6cd657e48b3c208512e65da602c949d662c",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-6-0.png": "10d5c1668008800ecfbf795e30cc1ffcdc352eedb14991608460fcb2f5881633",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-6-1.png": "6fa80249be3877c8514360a1542b588013545d1d4659312eac65d0f2ea5b59c7",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-6-2.png": "c75726d3a4001bd8b06fcc2aec2cf5c53ddbd199609ba71d2e1e9f4504113869",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-6-3.png": "00ba48e7d131618ae2906e8f4711ab188441f376fad32df5c93b0cbb05fd895d",
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-ore.png": "9e6bdf067777b71c3d42c8f2eb8d3b816e5d0ec00ce7dc1b86d3e7660b75a967",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/bundles/bundle.properties": "d57ea07d1f5949a70fc846835f78df07c69ceef3ee36acabbb2f4b6ce668a337",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/bundles/bundle_zh_CN.properties": "66724cbe150ea118c067ca5bf5972b038c3dcb50a55317ee985d287901cccd37",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/content/blocks/prism-armored-conduit.json": "2f87b0602aa612997361d4e06c99b8cb343d72861e7007dcadeb276cf0456656",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/content/blocks/prism-conduit.json": "7cfa1749b0a9dd65e6cf7b884040b920cb2d4284d45996b0a356499d7c127edd",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/content/blocks/prism-liquid-block.json": "ca9e460c26ca4c4a0183db31fca8c4a54a0227f53ae93b4690053f3e02c12d06",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/content/blocks/prism-liquid-junction.json": "bbdf9d9adab761e9e0e6adfe1feaa891cb1afa886801029e1251210949e39c41",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/content/blocks/prism-liquid-router.json": "65c07e889e79aca96233ca1e0f74476291cd299af78edcc78c3ef792eb2b8636",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/content/items/prism-ore.json": "60d09222b26dec0c866fd1d46e905b8d7ecf051b1c6d9b3f7c9dfd7909b927ad",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/mod.json": "b9c8b89d926a54f5c1d0f5e0528143e2e2a1d451f1777816456eed2ab6f2d26f",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-bottom-0.png": "e6cfaa96d7c7fdb7c5064c767fffd8a8196ed7094fcac23d6436baf77fdbd362",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-bottom-1.png": "e6cfaa96d7c7fdb7c5064c767fffd8a8196ed7094fcac23d6436baf77fdbd362",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-bottom-2.png": "e6cfaa96d7c7fdb7c5064c767fffd8a8196ed7094fcac23d6436baf77fdbd362",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-bottom-3.png": "e6cfaa96d7c7fdb7c5064c767fffd8a8196ed7094fcac23d6436baf77fdbd362",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-bottom-4.png": "e6cfaa96d7c7fdb7c5064c767fffd8a8196ed7094fcac23d6436baf77fdbd362",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-cap.png": "2a57f7b782251973a2f832ceb9f7baab0f40e37c5004b9ddfa0649ad50c4c0cb",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-top-0.png": "836fe71c2e22d25b8b5852d5fc80bdd15c51453b89dd2ca1842220c6cc071b27",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-top-1.png": "575c7e979a8556c10507884830dcf3125078da1e75c2320a8bd4aa61cdf1c6a6",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-top-2.png": "45499b6b3fd02a8319b116a37f7157a5219d51023ec721b81cbc75fdf637e71a",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-top-3.png": "ae7442cffa445861af48c6cfcf655d3ee2bf5c2378b4d3e734c1152a4dd7bce9",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-top-4.png": "97e2d6824306b0b25e09ec59d4a33f447b86f354aad69b4a7a42e5b5bbe430cf",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-bottom-0.png": "a68f3821cde182b25571837aa964d1a7ac766b4baa95bf9b71092987bf868396",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-bottom-1.png": "a68f3821cde182b25571837aa964d1a7ac766b4baa95bf9b71092987bf868396",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-bottom-2.png": "a68f3821cde182b25571837aa964d1a7ac766b4baa95bf9b71092987bf868396",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-bottom-3.png": "a68f3821cde182b25571837aa964d1a7ac766b4baa95bf9b71092987bf868396",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-bottom-4.png": "a68f3821cde182b25571837aa964d1a7ac766b4baa95bf9b71092987bf868396",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-cap.png": "965aa16699d0a2a4a7e45faf0878f99bb041fc44e1a852ed8315f550dffa5a77",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-top-0.png": "8dfba1c87f7dfac2b72d0adaf890cb7fcb407d7f1f9fc85471e8ed2da867211b",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-top-1.png": "afca9b8607fe4efddcfdb41eed1091b4877e2ab51ca2cdc73381523cbd4cad44",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-top-2.png": "2eae0ff1abe71cd7160d448089bffe372c74d6ed0410fe89e2bd0987872a4a10",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-top-3.png": "2372f12a8a40759e71cda1f5374caf6c1f6b0d97e55ca8aefc77a78431b6d981",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-top-4.png": "bb1592aca71bec1898bda0a1fc097a5c4dc3da8a35f7eb7b33284cc782859bee",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-liquid-block-bottom.png": "80f79bbdcd0b3238f9704676971859e284694a254380cd5d6f5c80fae9ae59aa",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-liquid-block-liquid.png": "7d80a2f5bfc80f64f3790642baf4812d32b1577f488adf9f2a7c1e15a195d978",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-liquid-block-top.png": "3e88f30122586b5dddbb9454b1ef22e3f26d0463665366d5ee2fd294693b01c5",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-liquid-junction.png": "5cdc9747e9586271a2dddd44f4bd1ad64393899017008634301fa478d4103dff",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-liquid-router-bottom.png": "2d74258f565e9c326e7bb7f5effedf82f8d0ddc7c06aae677bae4895131e133c",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-liquid-router.png": "ebbaa7dbd374fcf8298cca3150dfff8b0bdaec526c93107540dd82cefb12e630",
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-ore.png": "9e6bdf067777b71c3d42c8f2eb8d3b816e5d0ec00ce7dc1b86d3e7660b75a967",
+    "target/verification/next89-transport-item.events": "fee6af02362341a5a15e951e1e0aa38636ce2529e8463c5e1beaa34969315f79",
+    "target/verification/next89-transport-item-args-template.json": "2019807fc6ee4dfebd06d3b3064b84a9148d8dd5ebaf7be1390fe7a5e4bfbeb9",
+    "target/verification/next89-transport-liquid.events": "38a604488b06045ae159a80867fd3a492cc69cc16954144842be18fc5829b8e6",
+    "target/verification/next89-transport-liquid-args-template.json": "2fff087544df076e47c69d1994634bf83037cd1515306fd9b6814bd074b6ef37"
+  },
+  "sprites": {
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-ore.png": {
+      "png_sha256": "9e6bdf067777b71c3d42c8f2eb8d3b816e5d0ec00ce7dc1b86d3e7660b75a967",
+      "rgba_sha256": "507f9165fa377328741b3f8aac7b80d15d6ed542232789a7a54b01d6acf1f8fd",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 313
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-0-0.png": {
+      "png_sha256": "817ad0aca01a1b8fd6e97db66c5f520dbe23aee29380fa41891705457d6ee3e3",
+      "rgba_sha256": "d69cfa37307cc6d6fd400ad6cd54011bbca717e88ce04365575a6683383d0b31",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-0-1.png": {
+      "png_sha256": "23900dbd566f497ee0dbf441fb49190acd4a1ab7bd2c0575374d58be809c3d2c",
+      "rgba_sha256": "b9bdcbf1a927ceb623bbc29b90a1c0e1ba34fd3a8131e21a8589b8a69887e2ae",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-0-2.png": {
+      "png_sha256": "7d622961da90c9c35b0ac36b79f36c01627a5be7847c22d116a59183095f6885",
+      "rgba_sha256": "4ec281499e512905666215dd0869ab705492c70d2149de9e46c832cddb8faf4b",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-0-3.png": {
+      "png_sha256": "a736db629a8824cdf72be7ebc047ef2b66eb31b5750f145d041a87d6b732cb3f",
+      "rgba_sha256": "1db7d7795382cf5d8bd74aa9bec5dfc4179423bd2c7d0e0f8c806df531092931",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-1-0.png": {
+      "png_sha256": "3dffbebb153166e87a2e05a6c02c97d4218df46b660e2501a758bd0419127f61",
+      "rgba_sha256": "0195e5e47736c4115e27d6ebec14ac0ca0308167ebefeef7aca18c22153e106a",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-1-1.png": {
+      "png_sha256": "00722110863979fff7c5dfe7a103015b29c9d5286b2264146ba9c83a297e6bc2",
+      "rgba_sha256": "d9891c95e80025336624e7b1f055876c8285f078d92f3f7b2383ee472f802704",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-1-2.png": {
+      "png_sha256": "43fdd0de1f0b0723f047047c733cfa5e6897a85c450d6046c9a4fc86a2c635ca",
+      "rgba_sha256": "d3ff7f501dc79cf4139e07e02a61b09a424c825e3b0b2d5200625e348081c089",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-1-3.png": {
+      "png_sha256": "d2a9ef3549670c821b2294d0e13750b56708367d66f0098561b18f2615fb8c7f",
+      "rgba_sha256": "4dcc226e31bfcb6d270763004dbb481db8df76f6e0420aad987de05b1fed8fed",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-2-0.png": {
+      "png_sha256": "c31c33e8659c7868f3fe43150452eea8b61d87d987ced400702a23b10d4aee71",
+      "rgba_sha256": "a82ed5d55381bcc7c0d578e9a17c8c22e31482e41709a9d2f5bbf6f004d151a5",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-2-1.png": {
+      "png_sha256": "90420b2c3e651b94a98e6b4049c0ce54af77784cfe37abce612ad6d7c245dd53",
+      "rgba_sha256": "010a2a547589162e244c388e6e8c953e7e4e380c0dee29243ba36460abb35cb2",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-2-2.png": {
+      "png_sha256": "1acc9a9bcd7a63b969b6da18a96282dece2f57c94a090a53e2cd28b9bfd042ac",
+      "rgba_sha256": "0d5a77bfd7908eeb26fdb94ac69cf2d254858a6c2372de6c34fe584931d3ee9d",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-2-3.png": {
+      "png_sha256": "5a025214fd0b0465aea9e1432b388e05e5a49093b4a632d727701a73509b825f",
+      "rgba_sha256": "2e6095f491a8ca314d159274d17a83da254c772a8a448627e3445064f23bac0f",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-3-0.png": {
+      "png_sha256": "8036b5efab6eafc70ca7ba3d2b79050e7b94bc622c3bee2024295c19de0f4524",
+      "rgba_sha256": "890d287e401f212dfa0af61844b0f4d68f88bcf089ff0be418b4a6c7345393e6",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-3-1.png": {
+      "png_sha256": "35b0d35cb7525877037d0f7b016f0aec1d193e5fb687e702ea689d93d55871b1",
+      "rgba_sha256": "dc3b25044eff0a322923b2e84e8b0ec931510bb705201b39009ac2fac573b799",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-3-2.png": {
+      "png_sha256": "0e9bdf8fe5f8dcde880507faafa70d7e2ac54728f4d3d39f2f3038e3d47e7754",
+      "rgba_sha256": "3606c36476c8d12c498c5f8d9dbf97b9c44a19bb0b6b11bf019baf6a0918fcec",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-3-3.png": {
+      "png_sha256": "19eef05a0880fc23c5805987f24d3fb3637d83892888dbcc2d8df24736cbce97",
+      "rgba_sha256": "273fdcb3619983cf33d52095a018236b51a8cf32b173bd458a93575413004463",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-4-0.png": {
+      "png_sha256": "ad5ee96ae0bcfd3075b4c54326c2b864564d07c2de051529dfb8deaee672cd73",
+      "rgba_sha256": "775d1fecc01238f9e930cbd5207b775da9df06f3c909df6c9587d9795035d663",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-4-1.png": {
+      "png_sha256": "52c66d55754cde2ebe7a13b65a85451753b2a50a01caa9c1d7a6513647b99738",
+      "rgba_sha256": "28da5112a86c0edefc5880070e4afab5a28e3a537cecf7af89f1466cc2864d86",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-4-2.png": {
+      "png_sha256": "34251ef5c6a99b60a5cba8cac0268e619e6a8891d310b705b6f26633e6d6d768",
+      "rgba_sha256": "468c211f32634f4d6ec03fa1991c53d30c07a5c441d77ce04059498311c5798a",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-4-3.png": {
+      "png_sha256": "6f8b7747ae1f3ab52165d893efd09a7635dd820ab644dbf5012a8f017787dc45",
+      "rgba_sha256": "f342f46c1ed6422c5920e1ccdc63fe2f6fddab9202234b728800fbc84a44ffcd",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-5-0.png": {
+      "png_sha256": "5616b861e311bfa7cb77fb1e482ac4f7dc4bccf2985bfe82b26acdff84031314",
+      "rgba_sha256": "84ead684c3e68a272352bfe0ba5d8b6a872f12b94c7526a4595b4da90bd07a1a",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-5-1.png": {
+      "png_sha256": "d07165a58f1866887d8a0cb718967ba78626ada27402dc05fb22696c7761b02c",
+      "rgba_sha256": "117e92da5d16de489766b07158a01168eceed6ba256504bf2079524924e45270",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-5-2.png": {
+      "png_sha256": "b5469d191397821f67cfe869564a153906cdb5f3afae01e799f3dfed3b64bfc6",
+      "rgba_sha256": "85f1720cfe0b5e93235ac013c19b854cce82d98d09330417a3c9a946adc2eeb0",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-5-3.png": {
+      "png_sha256": "b3df821817e27bfdaa92d96421b8d6cd657e48b3c208512e65da602c949d662c",
+      "rgba_sha256": "2bd58c3114bcff2cbed43810f136b4b770f2fd515129225f6270629b5db6a726",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-6-0.png": {
+      "png_sha256": "10d5c1668008800ecfbf795e30cc1ffcdc352eedb14991608460fcb2f5881633",
+      "rgba_sha256": "4d49594666710053d6d56435d286d394c5074a8073fcafc0fa183a144ba8121b",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-6-1.png": {
+      "png_sha256": "6fa80249be3877c8514360a1542b588013545d1d4659312eac65d0f2ea5b59c7",
+      "rgba_sha256": "e7d5b014bea03f0593cc8bd45374698d6b8d109b57d7dd3f0c3a3eced00dc60e",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-6-2.png": {
+      "png_sha256": "c75726d3a4001bd8b06fcc2aec2cf5c53ddbd199609ba71d2e1e9f4504113869",
+      "rgba_sha256": "710a08ba17d31ce8ced3f37d001484a02c97d4261c4858604f43532df9711909",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-conveyor-6-3.png": {
+      "png_sha256": "00ba48e7d131618ae2906e8f4711ab188441f376fad32df5c93b0cbb05fd895d",
+      "rgba_sha256": "a268f2e5e08f479ce4d6bc99de4d24e40ecbd97311ca44ae4be6da768bbc92df",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-0-0.png": {
+      "png_sha256": "f9fc4f1424f88d5e37d78f7fe89683d056607df1290c4ea59fa7b0aa548d31fe",
+      "rgba_sha256": "7d4af05b53a65f2b8075b88161d6a858d8240b9b5189cd3bca028336108196f0",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-0-1.png": {
+      "png_sha256": "b96cba0d2e5e5da620d00ec98d1666bfa24db62b69b085e4d487deef6c5d5362",
+      "rgba_sha256": "179fde3cd321a8b19eaab3bdff57695d5d48059826432de612c1a3a5d48c24b8",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-0-2.png": {
+      "png_sha256": "304ccef6cfd53782967f64bd60b58138987a825f6135df206a670e7ddad021b3",
+      "rgba_sha256": "d4d03696fdf2b7b43111b87c7f2837e5d8a622c18f140f0b5c6d0d75a4184191",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-0-3.png": {
+      "png_sha256": "47123368d5eb779e5558749e7ca46aba53727ba52d56785629b20edf2d3e95a4",
+      "rgba_sha256": "3184928b58b84f6bfbe86de49178bbb14baafa77ca3c163e1161c30ddc492030",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-1-0.png": {
+      "png_sha256": "671542ddada5983fef3d939d688415396b0eb3ee0f2a822931ede817e51f49d3",
+      "rgba_sha256": "96d15eae39e664cfe4c2bae4455b1a0d403d0cfd5cfcaa2ff6e6c46aad7995be",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-1-1.png": {
+      "png_sha256": "de81d32d7093f10b88322ff40eedfe0fe816effef46ce151bf55b7f317eb8ffd",
+      "rgba_sha256": "68df2cad1736f25fbf86de4c4f23c7ba93357c741ea3feb0a2107521ed6d6fb7",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-1-2.png": {
+      "png_sha256": "851c94d5ad6dd72e4e6f1ff86c03a027df35f506bb77b397e782275ab396c415",
+      "rgba_sha256": "cbb5df9d50750e0a672306397c0f413c21b26975d5f17e44863b7c2fdb346755",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-1-3.png": {
+      "png_sha256": "6acb049c547d95e74665f0d2f5207fd010d14d8a94b9cd89cc1002389eff7394",
+      "rgba_sha256": "8e9afcc22eb46e54c606e4078ceff8196c095b986524d8c5cc820450a6b4df32",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-2-0.png": {
+      "png_sha256": "697891699f0584f4bb1bc48e8cb4c06671b8a400bb48d72bdc2901529fe3a165",
+      "rgba_sha256": "a17197170eed30cb5f65c27097fa804282f341d4c0d5e0f9af63d447591f0154",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-2-1.png": {
+      "png_sha256": "e98dc22e96b2806fa4199fecaa6ebd2e27256116b13c23741bba1e0e546432fb",
+      "rgba_sha256": "fe27cfb6adb5f8455b1b63c9961b827d8332ebcdebf8bba3d5d0b123377dd773",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-2-2.png": {
+      "png_sha256": "86d7f55029f7f6f26f5c667dc16fc29dc8c7f3c1bc5242562daf21ea546b3a17",
+      "rgba_sha256": "976926b6575684b2aa17207a895e8b1982f525394c2256e5e2fb04238b51c84e",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-2-3.png": {
+      "png_sha256": "43c85acc4f2a5004d1e9feeefeb86a274bbadd38de9b66c88ceb2255fe34e1d6",
+      "rgba_sha256": "66d5330ddb3243a2da3bae237d90d6e6b26fb8b3a36de28f5b0448cf95ef521c",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-3-0.png": {
+      "png_sha256": "d7ef77fd60798fcefc8324b46e3f1f3fe4f56856f3a3d699c84d4dd154635b66",
+      "rgba_sha256": "d4b9df90b4165344638b1336da518c79d666f81d6b9d0b4c772207368d7f095e",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-3-1.png": {
+      "png_sha256": "cb131fddae890605c02308620edf3d634a6cb4d8a3a72dc89c624a6d63b3b055",
+      "rgba_sha256": "98b9aa1c5fd9979febf48140e68b8c1e2edf04759918a5aa4b515fe774abf8c9",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-3-2.png": {
+      "png_sha256": "9535b1ea2ad9b1d63ba7364b2e34e85e355d6d50b4beba0be2915f80aed7519d",
+      "rgba_sha256": "2f5552c107e80e883108ce51ea36788443ffb4de70c5b54ef4d56ac4422701f8",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-3-3.png": {
+      "png_sha256": "c91327d24d1c1acaa423998a783c6fb8839012b67ab752e6f7dd9219be23a74f",
+      "rgba_sha256": "5af3722df26cd02fc87472ab944b7b04470550736031967445a2fa0f89abe983",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-4-0.png": {
+      "png_sha256": "d4b0f8de769e6ecf7a568942c7a6ff3652dacfb2c7a1dc29f70fd9b98cfc20ff",
+      "rgba_sha256": "190cd30350ae1119c0e669850125978128032da653b8da0058e3e6acfd8c384a",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-4-1.png": {
+      "png_sha256": "fceadd4555ec1af8cfb221cf24a0a5a269d644cd6f51b203c09793d66c6560b4",
+      "rgba_sha256": "5c1ef01c247adca1cba840a12471ce5e0286d060d49ec11639b1add035aa3eb2",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-4-2.png": {
+      "png_sha256": "49dd24364b73b8b26f6ed8c2bb3dd59c637525686ca39200a632d8e62a7c69a5",
+      "rgba_sha256": "f5a23907d01a8df8b5c6be17e803db412eb098f5443a509556d8013dacbaea1b",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-4-3.png": {
+      "png_sha256": "dde4c01590585af16dd1fd8ef67b6736d25736529da044f33afd7288329866e7",
+      "rgba_sha256": "119f15136cc84594447455d95537e7714bc9441ccdb6d5d4305f37776b82936c",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-5-0.png": {
+      "png_sha256": "8a44ee7f4d3b59cc3efed6cb7999c47b18fe7dd63802cd437901785d33060cc2",
+      "rgba_sha256": "3f8e0f784910b20a70fb6760e9c7397408cd92155710156e8ee083fb3ae6ee0e",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-5-1.png": {
+      "png_sha256": "b1efa96f0e2b6dd1f0da6b16851d68d9f46af78c05932c87a766bc90f62d876e",
+      "rgba_sha256": "d57bb2ec17f770d3fe582bda2aba278a63823aa1f71e749d0facf99ab912bf8d",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-5-2.png": {
+      "png_sha256": "39dd3c2a5669e3e96dc1a63d7237b75e08a06cf355b3857e5646aa523b582918",
+      "rgba_sha256": "0a271e223faca5ae58b7dc77a69c329e3c86c78e1f5610840528c4c986548db6",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-5-3.png": {
+      "png_sha256": "7a02914a791a8af49572bb9bc8d608d18152c1bca51c1e52d4bc9010d982b562",
+      "rgba_sha256": "887d7fb5837002c42818a251b5191f80936b893c0b91419a3a2b41bb29c0b298",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-6-0.png": {
+      "png_sha256": "f8561e65785e1f16bb34864e10589a155e5e39765298a4852fee437623d9f9aa",
+      "rgba_sha256": "017e83b496cc1d733f4bc4d65d2998132cc548aee106dd1aae63bf348fbceac2",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-6-1.png": {
+      "png_sha256": "008fa4c4797ea89a4fcaea1d8d972c61c8ca298e7e5c7a5caa617958a3d7aa09",
+      "rgba_sha256": "8b4094facdda6b37d898c1138b6f0a70b5903b1e912a6464f564f8bf53486ed2",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-6-2.png": {
+      "png_sha256": "950ba2959fd93373f74de772a725a18431495e367353b77671ccc00759ff8576",
+      "rgba_sha256": "7ee7b8890a3cf0ee501b3d37d16ba1779d59f1d2ab6341f94b010f549a1c22cb",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-item-data/mods/port89-item-transport/sprites/prism-armored-conveyor-6-3.png": {
+      "png_sha256": "55330d019051f4a1b8ad5cfb7113551a786dcd9bfe724c2461b816ebf2b44288",
+      "rgba_sha256": "204cd31dddf123f75eb65dcde807cd556476784ddd8818baad527b52d4c8195a",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 808
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-ore.png": {
+      "png_sha256": "9e6bdf067777b71c3d42c8f2eb8d3b816e5d0ec00ce7dc1b86d3e7660b75a967",
+      "rgba_sha256": "507f9165fa377328741b3f8aac7b80d15d6ed542232789a7a54b01d6acf1f8fd",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 313
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-liquid-block-bottom.png": {
+      "png_sha256": "80f79bbdcd0b3238f9704676971859e284694a254380cd5d6f5c80fae9ae59aa",
+      "rgba_sha256": "8243274925cdf971d9f513a4ed0ef47db70709828b8d1f5ab222cc44e7382981",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 784
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-liquid-block-liquid.png": {
+      "png_sha256": "7d80a2f5bfc80f64f3790642baf4812d32b1577f488adf9f2a7c1e15a195d978",
+      "rgba_sha256": "09826d51863d1b45577303ca7bb86b059ed8ffeecbe8448a07ef609f844a61fc",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 484
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-liquid-block-top.png": {
+      "png_sha256": "3e88f30122586b5dddbb9454b1ef22e3f26d0463665366d5ee2fd294693b01c5",
+      "rgba_sha256": "6f57591a77776b5dd52395a7797bc707abda35015ba03bedd4a53b62e1aeec97",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 330
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-bottom-0.png": {
+      "png_sha256": "a68f3821cde182b25571837aa964d1a7ac766b4baa95bf9b71092987bf868396",
+      "rgba_sha256": "645e4678cf684ce5ae5e1d332d69680e35e111b9cd6d8a6d8e727b5e43d87ba4",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 784
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-top-0.png": {
+      "png_sha256": "8dfba1c87f7dfac2b72d0adaf890cb7fcb407d7f1f9fc85471e8ed2da867211b",
+      "rgba_sha256": "84b611167c8852ff6af249e83b11b5bf5cbe1e2e16138ea48a62a785cf349b6d",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 330
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-bottom-1.png": {
+      "png_sha256": "a68f3821cde182b25571837aa964d1a7ac766b4baa95bf9b71092987bf868396",
+      "rgba_sha256": "645e4678cf684ce5ae5e1d332d69680e35e111b9cd6d8a6d8e727b5e43d87ba4",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 784
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-top-1.png": {
+      "png_sha256": "afca9b8607fe4efddcfdb41eed1091b4877e2ab51ca2cdc73381523cbd4cad44",
+      "rgba_sha256": "5da8b0e5c7fdd9f0faa75c64b5b87d638e8e40c54856da6ea119fc7459d4502e",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 316
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-bottom-2.png": {
+      "png_sha256": "a68f3821cde182b25571837aa964d1a7ac766b4baa95bf9b71092987bf868396",
+      "rgba_sha256": "645e4678cf684ce5ae5e1d332d69680e35e111b9cd6d8a6d8e727b5e43d87ba4",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 784
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-top-2.png": {
+      "png_sha256": "2eae0ff1abe71cd7160d448089bffe372c74d6ed0410fe89e2bd0987872a4a10",
+      "rgba_sha256": "c2081c8636883fa8244d173772166b02ab57a5ad667d43654a70eb83acc18ec9",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 316
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-bottom-3.png": {
+      "png_sha256": "a68f3821cde182b25571837aa964d1a7ac766b4baa95bf9b71092987bf868396",
+      "rgba_sha256": "645e4678cf684ce5ae5e1d332d69680e35e111b9cd6d8a6d8e727b5e43d87ba4",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 784
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-top-3.png": {
+      "png_sha256": "2372f12a8a40759e71cda1f5374caf6c1f6b0d97e55ca8aefc77a78431b6d981",
+      "rgba_sha256": "66cdbc34a9d4e8ea2740ef513dd067985ce698c75c23c069161852783c1b4c44",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 316
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-bottom-4.png": {
+      "png_sha256": "a68f3821cde182b25571837aa964d1a7ac766b4baa95bf9b71092987bf868396",
+      "rgba_sha256": "645e4678cf684ce5ae5e1d332d69680e35e111b9cd6d8a6d8e727b5e43d87ba4",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 784
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-top-4.png": {
+      "png_sha256": "bb1592aca71bec1898bda0a1fc097a5c4dc3da8a35f7eb7b33284cc782859bee",
+      "rgba_sha256": "727896cd4d7d1463c8a56bcd86457cb40ad5abde7fefdea4ad5c0aec46c9f163",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 330
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-conduit-cap.png": {
+      "png_sha256": "965aa16699d0a2a4a7e45faf0878f99bb041fc44e1a852ed8315f550dffa5a77",
+      "rgba_sha256": "f045c62f189032b2314f2af6e42e6e2b6a6b378f048c9505e4baccd13e7b89e0",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 208
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-bottom-0.png": {
+      "png_sha256": "e6cfaa96d7c7fdb7c5064c767fffd8a8196ed7094fcac23d6436baf77fdbd362",
+      "rgba_sha256": "b4d716efea4050cbf6d252ddd749dd8ec861e263bca4d427bace2ab48959202e",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 784
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-top-0.png": {
+      "png_sha256": "836fe71c2e22d25b8b5852d5fc80bdd15c51453b89dd2ca1842220c6cc071b27",
+      "rgba_sha256": "75bb3dec43bda2a31bd3d51a814412e333857f2962992a607742e6f069dd6d69",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 330
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-bottom-1.png": {
+      "png_sha256": "e6cfaa96d7c7fdb7c5064c767fffd8a8196ed7094fcac23d6436baf77fdbd362",
+      "rgba_sha256": "b4d716efea4050cbf6d252ddd749dd8ec861e263bca4d427bace2ab48959202e",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 784
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-top-1.png": {
+      "png_sha256": "575c7e979a8556c10507884830dcf3125078da1e75c2320a8bd4aa61cdf1c6a6",
+      "rgba_sha256": "6fc4a5157da419fba24989d623862b92ddfe71d4efba87ac6b1e302d45df163a",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 316
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-bottom-2.png": {
+      "png_sha256": "e6cfaa96d7c7fdb7c5064c767fffd8a8196ed7094fcac23d6436baf77fdbd362",
+      "rgba_sha256": "b4d716efea4050cbf6d252ddd749dd8ec861e263bca4d427bace2ab48959202e",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 784
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-top-2.png": {
+      "png_sha256": "45499b6b3fd02a8319b116a37f7157a5219d51023ec721b81cbc75fdf637e71a",
+      "rgba_sha256": "b1bde94a365b9a46b76473398bb60958c3089197ac5c0f56cd38778e543cc19f",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 316
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-bottom-3.png": {
+      "png_sha256": "e6cfaa96d7c7fdb7c5064c767fffd8a8196ed7094fcac23d6436baf77fdbd362",
+      "rgba_sha256": "b4d716efea4050cbf6d252ddd749dd8ec861e263bca4d427bace2ab48959202e",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 784
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-top-3.png": {
+      "png_sha256": "ae7442cffa445861af48c6cfcf655d3ee2bf5c2378b4d3e734c1152a4dd7bce9",
+      "rgba_sha256": "e1b0c77532f10c011159c91118da62b4b8dc9f898e72de2c4c922fbc5ed81257",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 316
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-bottom-4.png": {
+      "png_sha256": "e6cfaa96d7c7fdb7c5064c767fffd8a8196ed7094fcac23d6436baf77fdbd362",
+      "rgba_sha256": "b4d716efea4050cbf6d252ddd749dd8ec861e263bca4d427bace2ab48959202e",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 784
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-top-4.png": {
+      "png_sha256": "97e2d6824306b0b25e09ec59d4a33f447b86f354aad69b4a7a42e5b5bbe430cf",
+      "rgba_sha256": "c7703d6ac0d0a58d9a813c13f437ca7afff1eb494a9b5219d208ce921d3561d5",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 330
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-armored-conduit-cap.png": {
+      "png_sha256": "2a57f7b782251973a2f832ceb9f7baab0f40e37c5004b9ddfa0649ad50c4c0cb",
+      "rgba_sha256": "188441678ef46199cb141fa748902331fd6c7d51beb1edf4000b43a0a1ae8603",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 208
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-liquid-junction.png": {
+      "png_sha256": "5cdc9747e9586271a2dddd44f4bd1ad64393899017008634301fa478d4103dff",
+      "rgba_sha256": "2253cee99de949f0c71f6fd8024cb1f020ac4145ba5827972d130812da39622a",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 824
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-liquid-router-bottom.png": {
+      "png_sha256": "2d74258f565e9c326e7bb7f5effedf82f8d0ddc7c06aae677bae4895131e133c",
+      "rgba_sha256": "ff4b971b31d3f76e6fe913f9afb15de4038dceffc262cf4123ec4cad71a42d0b",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 784
+    },
+    "target/verification/next89-transport-liquid-data/mods/port89-liquid-transport/sprites/prism-liquid-router.png": {
+      "png_sha256": "ebbaa7dbd374fcf8298cca3150dfff8b0bdaec526c93107540dd82cefb12e630",
+      "rgba_sha256": "0378cf1c8d596bb4a0767a5bb83079c43e1ba0433ca428513e2cc761e760d405",
+      "width": 32,
+      "height": 32,
+      "opaque_pixels": 330
+    }
+  },
+  "expected_definitions": {
+    "item": [
+      {
+        "name": "prism-conveyor",
+        "type": "Conveyor",
+        "health": 131,
+        "category": "distribution",
+        "fields": {
+          "speed": 0.055,
+          "displayedSpeed": 7.5,
+          "pushUnits": true
+        },
+        "en": "Prism conveyor",
+        "zh": "棱晶普通输送带",
+        "color": [
+          67,
+          204,
+          220
+        ]
+      },
+      {
+        "name": "prism-armored-conveyor",
+        "type": "ArmoredConveyor",
+        "health": 137,
+        "category": "distribution",
+        "fields": {
+          "speed": 0.035,
+          "displayedSpeed": 4.5,
+          "pushUnits": false
+        },
+        "en": "Prism armored conveyor",
+        "zh": "棱晶装甲输送带",
+        "color": [
+          213,
+          111,
+          240
+        ]
+      }
+    ],
+    "liquid": [
+      {
+        "name": "prism-liquid-block",
+        "type": "LiquidBlock",
+        "health": 139,
+        "category": "liquid",
+        "fields": {
+          "liquidCapacity": 31.25
+        },
+        "en": "Prism liquid block",
+        "zh": "棱晶基础液体块",
+        "color": [
+          240,
+          194,
+          72
+        ]
+      },
+      {
+        "name": "prism-conduit",
+        "type": "Conduit",
+        "health": 149,
+        "category": "liquid",
+        "fields": {
+          "liquidCapacity": 13.5,
+          "liquidPressure": 1.25,
+          "timers": 5,
+          "botColor": "465766"
+        },
+        "en": "Prism conduit",
+        "zh": "棱晶普通导管",
+        "color": [
+          58,
+          191,
+          232
+        ]
+      },
+      {
+        "name": "prism-armored-conduit",
+        "type": "ArmoredConduit",
+        "health": 151,
+        "category": "liquid",
+        "fields": {
+          "liquidCapacity": 17.25,
+          "liquidPressure": 1.1,
+          "timers": 6,
+          "botColor": "64516e"
+        },
+        "en": "Prism armored conduit",
+        "zh": "棱晶装甲导管",
+        "color": [
+          207,
+          123,
+          234
+        ]
+      },
+      {
+        "name": "prism-liquid-junction",
+        "type": "LiquidJunction",
+        "health": 157,
+        "category": "liquid",
+        "fields": {
+          "liquidCapacity": 11.5
+        },
+        "en": "Prism liquid junction",
+        "zh": "棱晶液体交叉器",
+        "color": [
+          104,
+          222,
+          150
+        ]
+      },
+      {
+        "name": "prism-liquid-router",
+        "type": "LiquidRouter",
+        "health": 163,
+        "category": "liquid",
+        "fields": {
+          "liquidCapacity": 21.5,
+          "liquidPadding": 1.25
+        },
+        "en": "Prism liquid router",
+        "zh": "棱晶液体路由器",
+        "color": [
+          246,
+          132,
+          78
+        ]
+      }
+    ]
+  },
+  "native_geometry": {
+    "physical": [
+      1350,
+      1050
+    ],
+    "requested_logical": [
+      900,
+      700
+    ],
+    "ui_scale": 1.5,
+    "core_tile": [
+      111,
+      84
+    ],
+    "core_screen": [
+      675,
+      525
+    ],
+    "pixels_per_tile": 32
+  },
+  "runs_performed": 0
+}

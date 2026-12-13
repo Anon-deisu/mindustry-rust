@@ -1,0 +1,510 @@
+{
+  "created_utc": "2026-12-05T03:21:39.319995+00:00",
+  "base": "diagnostic106-src",
+  "base_manifest_sha256": "32ed2a88e97738cc0d3e729cdfd3fd77b5a547cf30808f8494ab7e073d45ea2f",
+  "overlay_root": "next-loading-combined-overlay",
+  "scope": "Combined A + B over diagnostic106-src for one build. Only the listed startup/render leaves and loading inspection flag/hook. Copy these five controlled files onto a separate 106 copy; leave the frozen 106 unchanged.",
+  "files": [
+    {
+      "file": "crates/desktop/src/main.rs",
+      "base_sha256": "9ac7f3cf600587826e1de43b3c79fcf1592a9c437409043a902fe4dd029cecab",
+      "overlay_sha256": "7c10e03418596b60c91a574ba3a9472b8c7cbd5f0ac7e1be6883cb0ea073caf4",
+      "newline": "CRLF",
+      "hunks": [
+        {
+          "base_start": 52,
+          "base_end": 58,
+          "new_start": 52,
+          "new_end": 53
+        },
+        {
+          "base_start": 59,
+          "base_end": 60,
+          "new_start": 54,
+          "new_end": 55
+        },
+        {
+          "base_start": 61,
+          "base_end": 62,
+          "new_start": 56,
+          "new_end": 56
+        },
+        {
+          "base_start": 74,
+          "base_end": 75,
+          "new_start": 68,
+          "new_end": 68
+        },
+        {
+          "base_start": 78,
+          "base_end": 79,
+          "new_start": 71,
+          "new_end": 71
+        },
+        {
+          "base_start": 86,
+          "base_end": 87,
+          "new_start": 78,
+          "new_end": 78
+        },
+        {
+          "base_start": 90,
+          "base_end": 91,
+          "new_start": 81,
+          "new_end": 82
+        },
+        {
+          "base_start": 103,
+          "base_end": 108,
+          "new_start": 94,
+          "new_end": 97
+        },
+        {
+          "base_start": 196,
+          "base_end": 197,
+          "new_start": 185,
+          "new_end": 186
+        },
+        {
+          "base_start": 256,
+          "base_end": 257,
+          "new_start": 245,
+          "new_end": 246
+        },
+        {
+          "base_start": 258,
+          "base_end": 259,
+          "new_start": 247,
+          "new_end": 248
+        },
+        {
+          "base_start": 271,
+          "base_end": 272,
+          "new_start": 260,
+          "new_end": 261
+        },
+        {
+          "base_start": 289,
+          "base_end": 290,
+          "new_start": 278,
+          "new_end": 279
+        },
+        {
+          "base_start": 307,
+          "base_end": 308,
+          "new_start": 296,
+          "new_end": 297
+        },
+        {
+          "base_start": 330,
+          "base_end": 331,
+          "new_start": 319,
+          "new_end": 320
+        },
+        {
+          "base_start": 354,
+          "base_end": 355,
+          "new_start": 343,
+          "new_end": 344
+        },
+        {
+          "base_start": 366,
+          "base_end": 367,
+          "new_start": 355,
+          "new_end": 356
+        },
+        {
+          "base_start": 370,
+          "base_end": 371,
+          "new_start": 359,
+          "new_end": 360
+        },
+        {
+          "base_start": 387,
+          "base_end": 388,
+          "new_start": 376,
+          "new_end": 377
+        },
+        {
+          "base_start": 405,
+          "base_end": 406,
+          "new_start": 394,
+          "new_end": 395
+        },
+        {
+          "base_start": 412,
+          "base_end": 413,
+          "new_start": 401,
+          "new_end": 402
+        },
+        {
+          "base_start": 424,
+          "base_end": 425,
+          "new_start": 413,
+          "new_end": 414
+        },
+        {
+          "base_start": 532,
+          "base_end": 534,
+          "new_start": 521,
+          "new_end": 522
+        },
+        {
+          "base_start": 535,
+          "base_end": 536,
+          "new_start": 523,
+          "new_end": 524
+        },
+        {
+          "base_start": 543,
+          "base_end": 544,
+          "new_start": 531,
+          "new_end": 532
+        },
+        {
+          "base_start": 551,
+          "base_end": 552,
+          "new_start": 539,
+          "new_end": 540
+        },
+        {
+          "base_start": 564,
+          "base_end": 565,
+          "new_start": 552,
+          "new_end": 553
+        },
+        {
+          "base_start": 568,
+          "base_end": 569,
+          "new_start": 556,
+          "new_end": 557
+        },
+        {
+          "base_start": 577,
+          "base_end": 578,
+          "new_start": 565,
+          "new_end": 566
+        },
+        {
+          "base_start": 594,
+          "base_end": 595,
+          "new_start": 582,
+          "new_end": 583
+        },
+        {
+          "base_start": 632,
+          "base_end": 633,
+          "new_start": 620,
+          "new_end": 621
+        },
+        {
+          "base_start": 641,
+          "base_end": 642,
+          "new_start": 629,
+          "new_end": 630
+        },
+        {
+          "base_start": 645,
+          "base_end": 646,
+          "new_start": 633,
+          "new_end": 634
+        },
+        {
+          "base_start": 660,
+          "base_end": 661,
+          "new_start": 648,
+          "new_end": 649
+        },
+        {
+          "base_start": 667,
+          "base_end": 668,
+          "new_start": 655,
+          "new_end": 656
+        },
+        {
+          "base_start": 685,
+          "base_end": 686,
+          "new_start": 673,
+          "new_end": 674
+        },
+        {
+          "base_start": 694,
+          "base_end": 694,
+          "new_start": 682,
+          "new_end": 683
+        },
+        {
+          "base_start": 699,
+          "base_end": 701,
+          "new_start": 688,
+          "new_end": 695
+        },
+        {
+          "base_start": 702,
+          "base_end": 703,
+          "new_start": 696,
+          "new_end": 697
+        },
+        {
+          "base_start": 726,
+          "base_end": 726,
+          "new_start": 720,
+          "new_end": 721
+        },
+        {
+          "base_start": 2784,
+          "base_end": 2785,
+          "new_start": 2779,
+          "new_end": 2780
+        }
+      ]
+    },
+    {
+      "file": "crates/desktop/src/startup_launcher.rs",
+      "base_sha256": "d9cafe125d16b32eb6d3279fffe5f92fb68d567b8d145a32eccb77fd9a81a689",
+      "overlay_sha256": "2d063b64ba2e7339bc50ea2a6077a5c42a714091fae39df36b64ae033fa337bc",
+      "newline": "CRLF",
+      "hunks": [
+        {
+          "base_start": 19,
+          "base_end": 22,
+          "new_start": 19,
+          "new_end": 22
+        },
+        {
+          "base_start": 46,
+          "base_end": 47,
+          "new_start": 46,
+          "new_end": 47
+        },
+        {
+          "base_start": 98,
+          "base_end": 98,
+          "new_start": 98,
+          "new_end": 103
+        },
+        {
+          "base_start": 100,
+          "base_end": 101,
+          "new_start": 105,
+          "new_end": 106
+        },
+        {
+          "base_start": 111,
+          "base_end": 112,
+          "new_start": 116,
+          "new_end": 117
+        },
+        {
+          "base_start": 124,
+          "base_end": 124,
+          "new_start": 129,
+          "new_end": 130
+        },
+        {
+          "base_start": 125,
+          "base_end": 125,
+          "new_start": 131,
+          "new_end": 145
+        },
+        {
+          "base_start": 132,
+          "base_end": 133,
+          "new_start": 152,
+          "new_end": 156
+        },
+        {
+          "base_start": 137,
+          "base_end": 137,
+          "new_start": 160,
+          "new_end": 165
+        },
+        {
+          "base_start": 157,
+          "base_end": 157,
+          "new_start": 185,
+          "new_end": 189
+        },
+        {
+          "base_start": 160,
+          "base_end": 160,
+          "new_start": 192,
+          "new_end": 245
+        },
+        {
+          "base_start": 198,
+          "base_end": 200,
+          "new_start": 283,
+          "new_end": 290
+        },
+        {
+          "base_start": 210,
+          "base_end": 212,
+          "new_start": 300,
+          "new_end": 301
+        },
+        {
+          "base_start": 215,
+          "base_end": 216,
+          "new_start": 304,
+          "new_end": 309
+        },
+        {
+          "base_start": 219,
+          "base_end": 221,
+          "new_start": 312,
+          "new_end": 323
+        },
+        {
+          "base_start": 222,
+          "base_end": 224,
+          "new_start": 324,
+          "new_end": 332
+        },
+        {
+          "base_start": 228,
+          "base_end": 229,
+          "new_start": 336,
+          "new_end": 337
+        },
+        {
+          "base_start": 237,
+          "base_end": 238,
+          "new_start": 345,
+          "new_end": 356
+        },
+        {
+          "base_start": 258,
+          "base_end": 259,
+          "new_start": 376,
+          "new_end": 377
+        }
+      ]
+    },
+    {
+      "file": "crates/desktop/src/load_renderer_gpu.rs",
+      "base_sha256": "d1b78bde6506b490cadc245be38df8ba32c362c7d070573c3db58ef1366e213e",
+      "overlay_sha256": "6041637031f7b6189ca9745a5a7effbee7513fb66d7f1cbce563580b808710ec",
+      "newline": "LF",
+      "hunks": [
+        {
+          "base_start": 135,
+          "base_end": 135,
+          "new_start": 135,
+          "new_end": 164
+        },
+        {
+          "base_start": 224,
+          "base_end": 224,
+          "new_start": 253,
+          "new_end": 255
+        },
+        {
+          "base_start": 253,
+          "base_end": 254,
+          "new_start": 284,
+          "new_end": 285
+        },
+        {
+          "base_start": 545,
+          "base_end": 546,
+          "new_start": 576,
+          "new_end": 591
+        },
+        {
+          "base_start": 551,
+          "base_end": 553,
+          "new_start": 596,
+          "new_end": 601
+        },
+        {
+          "base_start": 565,
+          "base_end": 566,
+          "new_start": 613,
+          "new_end": 615
+        },
+        {
+          "base_start": 567,
+          "base_end": 572,
+          "new_start": 616,
+          "new_end": 618
+        },
+        {
+          "base_start": 592,
+          "base_end": 592,
+          "new_start": 638,
+          "new_end": 644
+        },
+        {
+          "base_start": 594,
+          "base_end": 596,
+          "new_start": 646,
+          "new_end": 648
+        },
+        {
+          "base_start": 605,
+          "base_end": 606,
+          "new_start": 657,
+          "new_end": 661
+        },
+        {
+          "base_start": 623,
+          "base_end": 624,
+          "new_start": 678,
+          "new_end": 679
+        }
+      ]
+    },
+    {
+      "file": "crates/mindustry/src/graphics/load_renderer.rs",
+      "base_sha256": "66b11e46abb371fd56b03193e81637bccc4ff84853b9a945d5a860ef362fb20b",
+      "overlay_sha256": "f5fc1d9fc34e46c6d3572425400e80470c20b91e0f5dc9f8d70cf6389ee2c45e",
+      "newline": "LF",
+      "hunks": [
+        {
+          "base_start": 491,
+          "base_end": 492,
+          "new_start": 491,
+          "new_end": 493
+        }
+      ]
+    },
+    {
+      "file": "crates/desktop/src/desktop_launcher.rs",
+      "base_sha256": "4c651d80efac1defe74fa7bd9f0874671b87fcaec02286d6937ea9e62d93f433",
+      "overlay_sha256": "4597cbdb34aeab02c12448c8369384da0657289a158cfb733b2d5bb55f6861b8",
+      "newline": "LF",
+      "hunks": [
+        {
+          "base_start": 17,
+          "base_end": 17,
+          "new_start": 17,
+          "new_end": 18
+        },
+        {
+          "base_start": 36,
+          "base_end": 36,
+          "new_start": 37,
+          "new_end": 38
+        },
+        {
+          "base_start": 70,
+          "base_end": 70,
+          "new_start": 72,
+          "new_end": 73
+        }
+      ]
+    }
+  ],
+  "excluded": [
+    "AI changes",
+    "Consumer migration",
+    "Application frame/capture semantics changes",
+    "simulated stage progress",
+    "stage-driven waits"
+  ],
+  "ran_cargo": false,
+  "ran_tests": false,
+  "ran_native": false,
+  "ran_git": false
+}

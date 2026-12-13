@@ -1,0 +1,35 @@
+{
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "accepted_utc": "2026-12-06T12:36:50.640052+00:00",
+  "snapshot": "diagnostic125e",
+  "source_snapshot": "target\\verification\\diagnostic125e-src",
+  "source_files_verified": 1902,
+  "source_manifest_sha256": "7a302b191ba992118affb4cc73233f7bb48104443186ac2596548d7151c8f021",
+  "desktop_sha256": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "native_acceptance_record": "target\\verification\\user-turret-ammo127\\native\\acceptance125e.json",
+  "native_acceptance_sha256": "106ae39578f89033d361577a465b45b04049db47589b91c692d3dc14273f3c3d",
+  "verified": [
+    "Empty Salvo (totalAmmo0) shows localized stat.ammo label and empty bar.",
+    "Copper source supplies actual totalAmmo30/maxAmmo30 and the orange bar fills.",
+    "Real same-source click clear leaves item_source=(None,...); supply stops before firing.",
+    "At frame745 three live bullets/27ammo; after completed burst totalAmmo26; controlled and normal hover show reduced orange fill.",
+    "The full to26/30 bar reduction is57physical pixels; expected56.8pixels, difference0.2pixel from rasterization.",
+    "The label is original fixed stat.ammo, not a numeric ammo counter.",
+    "Original user settings hash unchanged;960frames exited naturally0."
+  ],
+  "scope_limits": [
+    "Native coverage is Salvo as representative of the generic ItemTurret bar path; other turret types were not individually rerun.",
+    "No broad gameplay completion or unrelated OOM regression claim."
+  ],
+  "native_run": {
+    "record": "target/verification/user-turret-ammo127/native/native125e/run.json",
+    "pid": 12520,
+    "exit_code": 0,
+    "frames": 960
+  },
+  "root_review": "Root reviewed originalItemTurret.setBars-matching generic registration and actual state resolver, directly viewed empty/full/consumed framebuffer comparison, checked corresponding0/30/26ammo traces and pixel reduction57versus56.8expected, and verified all1902source/exe/evidence hashes.",
+  "only_changed_file": "crates/mindustry/src/ui/fragments/building_bars.rs",
+  "current_root_not_yet_replaced": true,
+  "user_settings_unchanged": true,
+  "new_tests_added_or_run": false
+}

@@ -1,0 +1,227 @@
+{
+  "base": "target/verification/snapshot109a-src",
+  "overlay": "target/verification/next109b-ui-overlay",
+  "ancestor": "target/verification/diagnostic102-src",
+  "accepted_patch": "target/verification/next104-ui-icons.patch",
+  "accepted_patch_sha256": "b35a2b9b058db21ef4b8c0e00026794c6eb395d1193c83332fae1897413693f1",
+  "patch": "target/verification/next109b-ui.patch",
+  "patch_sha256": "fa68c17451683ab7133e821d24fe4a001e02c794cf182773d0aa15140cdb8436",
+  "scope": "Accepted 8-file, 14-icon-call patch only: 13 centered_font calls and one none glyph_region_fit; retain snapshot109a Block/content references and existing icon helpers/font selection.",
+  "merge": "Exact original edit-span application with verified ancestor patch replay; 13 unchanged outer contexts, one ContentValue none-icon outer context retained from snapshot109a.",
+  "context_conflicts": [
+    {
+      "file": "crates/mindustry/src/editor/map_objective_fields.rs",
+      "hunk": 2
+    }
+  ],
+  "files": [
+    {
+      "file": "crates/mindustry/src/editor/map_assets_dialog.rs",
+      "base_sha256": "4b7c05d2e26fb24e4a89072166d8806c770afd10abf84f1ea294b7a7e1281fb5",
+      "overlay_sha256": "fae278d06df66180455533928b5dcc3e9d6937d64e6a75965d64eda11c022f1d",
+      "ancestor_sha256": "6897b7f40e2eb41a9696ff24692834d3e27d2c17c842a514738c1ca537a7cdab",
+      "accepted_overlay_sha256": "351b26bcd810a5000ef9ceb0615895ea62c1081f00316ac7785606310df3dd76",
+      "line_endings": "CRLF",
+      "accepted_patch_replay_matches": true,
+      "reverse_ui_edits_restore_base_exactly": true,
+      "hunks": [
+        {
+          "accepted_hunk": "@@ -1277,13 +1277,11 @@",
+          "base_edit_line": 1280,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": true,
+          "old_edit_sha256_lf": "eacf61fef0e8ae37c21d8b8795a5bca6c44bf30d097dde28ff47d7aae918a89c",
+          "new_edit_sha256_lf": "3fcf8535d6a55ebb99d457d0f2ba8afc885b710180c26fd59b8fd6295ade1ebd"
+        },
+        {
+          "accepted_hunk": "@@ -1323,16 +1321,14 @@",
+          "base_edit_line": 1326,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": true,
+          "old_edit_sha256_lf": "e6b72056d631abf0ac79606b36f96cb6b454224f4c7daa79e891cbf08387a2a5",
+          "new_edit_sha256_lf": "ca9ea1777825122bc4f8b74508aa18fb88e334e70bc420c0983dca3fa1730954"
+        },
+        {
+          "accepted_hunk": "@@ -1647,13 +1643,11 @@",
+          "base_edit_line": 1650,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": true,
+          "old_edit_sha256_lf": "ad31a851b752d367d2fc4cb3937d1c2c8b83f7a67bf9a132a7ba1034ea0ed4e9",
+          "new_edit_sha256_lf": "686a1dd09cdbb15795c61c5e79b024b7184dc25e439029ccc8b6443858138c24"
+        }
+      ]
+    },
+    {
+      "file": "crates/mindustry/src/editor/map_info_dialog.rs",
+      "base_sha256": "e565367fe50b7ef569dfabe3c5239374ea5aaaa131b1d47f5998a8e126f68cec",
+      "overlay_sha256": "57d146dff7e34425cc923c9fcc5117862beb49fcb15287c559c7c3764075b72b",
+      "ancestor_sha256": "e565367fe50b7ef569dfabe3c5239374ea5aaaa131b1d47f5998a8e126f68cec",
+      "accepted_overlay_sha256": "736249c743a7e53301dc2461ac898a9f53cf2d76b2794419d67b99bf75847101",
+      "line_endings": "LF",
+      "accepted_patch_replay_matches": true,
+      "reverse_ui_edits_restore_base_exactly": true,
+      "hunks": [
+        {
+          "accepted_hunk": "@@ -444,16 +444,14 @@",
+          "base_edit_line": 447,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": true,
+          "old_edit_sha256_lf": "74e5f0a11c5c7639581c8cffd811cb48b00e8abab2ac769bacd257a5b0079c2d",
+          "new_edit_sha256_lf": "d311168f43dff301a16a64a63d57c0eeafd894259b95fb7c253f1f6b7d53dd1e"
+        }
+      ]
+    },
+    {
+      "file": "crates/mindustry/src/editor/map_objective_fields.rs",
+      "base_sha256": "6f6785eecb92756111792c9917639ee1e46cc3a4cf2e9336b443ce14c6d9de37",
+      "overlay_sha256": "8d873e0b3b578b45107c600fc95bf43b8d44ae59a02c138ce1e1b6d52500502c",
+      "ancestor_sha256": "12a800915074261a013f9d8d273730258f809bd68ba00696c8d5ba2a381e5ead",
+      "accepted_overlay_sha256": "af6a0aba1490ce2db144fa3d7aa08923e8b963e0b0b5517fba58b68e5cdfc805",
+      "line_endings": "CRLF",
+      "accepted_patch_replay_matches": true,
+      "reverse_ui_edits_restore_base_exactly": true,
+      "hunks": [
+        {
+          "accepted_hunk": "@@ -1376,13 +1376,11 @@",
+          "base_edit_line": 1371,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": true,
+          "old_edit_sha256_lf": "0a736f3fb7d142511ca9ef49c196e527320ca18144d76c4ab4dea7170915b46f",
+          "new_edit_sha256_lf": "8f324631a14c920b74ad2ab115bfef1909a38a2167486646e9390ba2af1d3a2a"
+        },
+        {
+          "accepted_hunk": "@@ -1430,16 +1428,18 @@",
+          "base_edit_line": 1425,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": false,
+          "old_edit_sha256_lf": "f319a3b0a87ad4ee0160d9322d841e99cc0fafe83a8e93133663bed5093d675a",
+          "new_edit_sha256_lf": "2f747e4e2dd6781111715b8c1be5350270dfa8e2e980123eb5e48b22f5f7c807"
+        },
+        {
+          "accepted_hunk": "@@ -1819,13 +1819,11 @@",
+          "base_edit_line": 1814,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": true,
+          "old_edit_sha256_lf": "543bc9f13ea60aac460b73dbd747d82cbbc680a01303ed25643fc2f4a42b8f05",
+          "new_edit_sha256_lf": "aa56c9665b66d74685cb85c4281159c708d7108e3f66ec00c8b89b8f0c1375e1"
+        }
+      ]
+    },
+    {
+      "file": "crates/mindustry/src/editor/map_objectives_canvas.rs",
+      "base_sha256": "11891268a5be0830b18084c1ea1c658e1d2d4efced673d32b3f4f7d1b2a1544b",
+      "overlay_sha256": "bea61c924b1ea2b4cb9a6143b530ea090857660dd2677934d7ef383d8eca4452",
+      "ancestor_sha256": "11891268a5be0830b18084c1ea1c658e1d2d4efced673d32b3f4f7d1b2a1544b",
+      "accepted_overlay_sha256": "b6094c4b1ff186602a345c93b87b67002de5477052796678f1e122096c4f9e53",
+      "line_endings": "LF",
+      "accepted_patch_replay_matches": true,
+      "reverse_ui_edits_restore_base_exactly": true,
+      "hunks": [
+        {
+          "accepted_hunk": "@@ -797,16 +797,14 @@",
+          "base_edit_line": 800,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": true,
+          "old_edit_sha256_lf": "b82c02163b3c199227b80905fca55a1c401b6d8428baca4bc48d298f9c75fdf6",
+          "new_edit_sha256_lf": "a6fb11c1a5881dae5572f56a21869d3933b5e21bd8a2fa343a0d86cc5b0da7f6"
+        }
+      ]
+    },
+    {
+      "file": "crates/mindustry/src/editor/sector_generate_dialog.rs",
+      "base_sha256": "c03bd5f3a2b4867fc5760f90103b1f4bc4c0952a85e4e20b80e1e96b905184dc",
+      "overlay_sha256": "da1111e416f04c0d9f3ae441dca134345de6e9b1db04576cff53122a1a2708a0",
+      "ancestor_sha256": "c03bd5f3a2b4867fc5760f90103b1f4bc4c0952a85e4e20b80e1e96b905184dc",
+      "accepted_overlay_sha256": "245aa9279694130627fcc0773a04f5f3cab5ffa659f3d698620b7195e1f5adf2",
+      "line_endings": "LF",
+      "accepted_patch_replay_matches": true,
+      "reverse_ui_edits_restore_base_exactly": true,
+      "hunks": [
+        {
+          "accepted_hunk": "@@ -201,8 +201,12 @@",
+          "base_edit_line": 204,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": true,
+          "old_edit_sha256_lf": "c64d89137f8049cc8a1218bb58f9af10f3a5d8827182d0820bc15d7d42ad332c",
+          "new_edit_sha256_lf": "3d8a3f0c9198966bee71bcda39114b70b6c8c448d0ed5c5534f7d3b16c4be9da"
+        }
+      ]
+    },
+    {
+      "file": "crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs",
+      "base_sha256": "420f9b42c00a6aa31d39208b52a5b25e3c56264c26d19a1e2c8552ccd0ed1a54",
+      "overlay_sha256": "c5632c550c40ec1b7d784c985afab52dc1f958a2259e6333f0209d01ff778bcd",
+      "ancestor_sha256": "420f9b42c00a6aa31d39208b52a5b25e3c56264c26d19a1e2c8552ccd0ed1a54",
+      "accepted_overlay_sha256": "9b4bbe3df6c0987d85515b279d0345a5bb9f37d24499d9c3081b6ce7a454609d",
+      "line_endings": "LF",
+      "accepted_patch_replay_matches": true,
+      "reverse_ui_edits_restore_base_exactly": true,
+      "hunks": [
+        {
+          "accepted_hunk": "@@ -509,13 +509,11 @@",
+          "base_edit_line": 512,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": true,
+          "old_edit_sha256_lf": "4370ecb1a9a0838ddb1996c85ee3197b3d951955ea00c2448d41ca194588a5a0",
+          "new_edit_sha256_lf": "ea00ca224c7f881a5f3a18564a832faa75e3a58d1eb0a99feff35d0c81ef1380"
+        }
+      ]
+    },
+    {
+      "file": "crates/mindustry/src/ui/dialogs/map_generate_dialog.rs",
+      "base_sha256": "34ff33f42c328e8dbc833b57b40c981c3a38c0e8f533830caf7595d193003f13",
+      "overlay_sha256": "6d0229c9bb96d87369889cbec0fe8602cb2b1c09320cb8a198b83be3c71050c3",
+      "ancestor_sha256": "942326cb4dc52c638c50a28d31c9f02e4b0073e5c53ed1ec636c96989aaf14f5",
+      "accepted_overlay_sha256": "69362aceb3226c2601067007d9ed1196cde7ca5f8630c8ecd90a071c9545db37",
+      "line_endings": "CRLF",
+      "accepted_patch_replay_matches": true,
+      "reverse_ui_edits_restore_base_exactly": true,
+      "hunks": [
+        {
+          "accepted_hunk": "@@ -791,13 +791,11 @@",
+          "base_edit_line": 791,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": true,
+          "old_edit_sha256_lf": "7c986f2499a286bee179b187f095fb176e83e090b27acbc6a92c8b79cc638b49",
+          "new_edit_sha256_lf": "c3b871eb9bd580284b54282225a2c8cef833321510d5f6ac68d295fdca1c1775"
+        },
+        {
+          "accepted_hunk": "@@ -977,13 +975,11 @@",
+          "base_edit_line": 977,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": true,
+          "old_edit_sha256_lf": "d8e2b5492ffceb7204f4ae854266a4ddedbe3136c6deb97eb23201ae10ecb6c2",
+          "new_edit_sha256_lf": "e51414dadf8f95ebb1c2c0fff4ad5ffc8db25f099531f9af6e931aec1178b4b5"
+        }
+      ]
+    },
+    {
+      "file": "crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs",
+      "base_sha256": "a2492efa8a7e4740e5d20bfd0920d72c17bbdebfd573698df122a1ec6bf4a23c",
+      "overlay_sha256": "4e1d0b3e2cfc20febd54d52ba81f9b9600a5c9977c7ea602780f8f772a355764",
+      "ancestor_sha256": "a2492efa8a7e4740e5d20bfd0920d72c17bbdebfd573698df122a1ec6bf4a23c",
+      "accepted_overlay_sha256": "097849ed147de20f394b2b34062d17fb726b73365192a628a63b529b2bc6e4ad",
+      "line_endings": "LF",
+      "accepted_patch_replay_matches": true,
+      "reverse_ui_edits_restore_base_exactly": true,
+      "hunks": [
+        {
+          "accepted_hunk": "@@ -670,13 +670,11 @@",
+          "base_edit_line": 673,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": true,
+          "old_edit_sha256_lf": "91731ef55badb6f03bf090337d175bae0f08bcaefb2c05f4d553a199d91361cb",
+          "new_edit_sha256_lf": "dca0a48be2c47cd775f3d62eced674286a9d86c00a7afbd6fe1ff4abd1a1c813"
+        },
+        {
+          "accepted_hunk": "@@ -1310,13 +1308,11 @@",
+          "base_edit_line": 1313,
+          "original_edit_exact_match": true,
+          "original_outer_context_exact_match": true,
+          "old_edit_sha256_lf": "7071a674a8203d63221b37b83588e0bfc2bd9f13fcf01778354bf9543978e351",
+          "new_edit_sha256_lf": "ec27a4ca373af1b485477c79d287ff207f69708d071113adfb37c79dca234d66"
+        }
+      ]
+    }
+  ]
+}

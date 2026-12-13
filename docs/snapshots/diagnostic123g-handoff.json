@@ -1,0 +1,36 @@
+{
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_SUCCESS_READY_FOR_NATIVE",
+  "completed_utc": "2026-12-06T07:15:33.781808+00:00",
+  "source_snapshot": "target\\verification\\diagnostic123g-src",
+  "source_files": 1884,
+  "source_manifest_sha256": "1213d34a2685642730f637c4f1fa5d29e5c8bc68b0589f6cf1577bcfa835de4e",
+  "desktop": "target\\verification\\diagnostic123g-bin\\Mindustry.exe",
+  "desktop_sha256": "ac99ee0ce445f3d6facc41e856bc065fb128b44535d2d003254dff91745a4da4",
+  "server": "target\\verification\\diagnostic123g-bin\\mindustry-server.exe",
+  "server_sha256": "80db1a879132d2991ad24c034350a9c0f2254f0ad3b660606fcdc73e57967666",
+  "evidence": {
+    "check123g": {
+      "evidence": "target\\verification\\check123g-evidence.json",
+      "sha256": "19b380924c31f79396c739069fea9be54ce1335c53d31bfce6ed7799baa66e87",
+      "exit_code": 0
+    },
+    "build123g": {
+      "evidence": "target\\verification\\build123g-evidence.json",
+      "sha256": "f54c3f3149d25d2e6b20dddae5bd3e0aa58c8624d5f4dac6528c1e8551898a2e",
+      "exit_code": 0
+    },
+    "build123g-server": {
+      "evidence": "target\\verification\\build123g-server-evidence.json",
+      "sha256": "4583c84457ccedd839a90905a0dc02e6461b5aaf26a4f7312b09b2cdc948e30f",
+      "exit_code": 0
+    }
+  },
+  "repair_scope": "123f + PayloadSource draw phase/resume continuation and reset ordering. Correct Quasar payload rendering native revalidation pending.",
+  "no_source_changes_after_freeze": true,
+  "ran_native": false,
+  "ran_tests": false,
+  "ran_git": false,
+  "root_dist_and_user_data_untouched": true,
+  "session": 33579,
+  "session_exit_code": 0
+}

@@ -1,0 +1,15 @@
+# Actual Conveyor / ArmoredConveyor mod constructors and initialization
+
+Actual seven files: new modding/conveyor_content.rs; modding/{mod.rs,block_content.rs,block_content_init.rs,patch_logistics.rs}; world/blocks/distribution/{conveyor.rs,runtime.rs}. The new file was formatted; all shared files passed rustfmt parse-only with skip_children. No Cargo, tests, native game, Git or EXE operation.
+
+The real ClassMap resolver now accepts Conveyor and ArmoredConveyor and constructs their actual LogisticsBlock variants, moving one canonical base Block into the existing World.blocks owner. It does not copy vanilla conveyor health/speed/requirements. Config defaults remain speed0,displayedSpeed0,pushUnits=true and both replacement references nullable. LogisticsBlock.apply now includes original loopConveyor/0.0022 ambient defaults before deferred user assignment; Armored retains noSideBlend.
+
+Conveyor initialization invokes canonical Block.initialize_content first, then source nullable junction/bridge resolution. Null junction becomes original Blocks.junction. Null or non-ItemBridge/non-DuctBridge bridge becomes original Blocks.itemBridge. BufferedItemBridge and LiquidBridge are accepted because they inherit ItemBridge; DirectionLiquidBridge is not accepted as DuctBridge. Explicit nonnull junction is not type-filtered, matching Java. Both replacement fields are actual OptionalContent Block references through the common field patch/declaration reader, not detached parser metadata.
+
+Existing runtime state factories, item acceptance, native plan/dynamic render, generated icon selection (name-0-0), save and content-name atlas loading already dispatch these same actual variants. No parallel render/state registry was added. Public module and class/init paths are connected; centralized typecheck and actual mod construction/runtime remain root acceptance.
+
+## Concrete remaining shared placement boundary
+
+InputHandler.update_line currently does not call original getReplacement or handlePlacementLine, and Placement has no calculateBridges DP. Thus replacement fields are parsed and initialized correctly but drag-placement bridge/junction behavior is not claimed active. The existing blockreplace setting has no consumer in that path. Dedicated source evidence and minimum coherent API split are in next84-conveyor-placement-audit.md and were sent to root. A common Placement owner should implement the exact original shared DP and actual post-loop dispatch once for Conveyor/Duct/Conduit rather than creating an unused Conveyor-only helper.
+
+Vanilla conveyor definitions still use their existing eager built-in content initialization rather than this new pending-mod init adapter; their newly represented replacement fields are not claimed globally initialized by this patch. Full generated-region arrays/reflection, arbitrary Java subtype overrides and canonical mutable ContentId-to-object identity limitations remain wider engine boundaries. This task does not claim full file-fidelity approval merely from constructor reachability.

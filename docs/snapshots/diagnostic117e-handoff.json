@@ -1,0 +1,36 @@
+{
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_SUCCESS_READY_FOR_NATIVE",
+  "completed_utc": "2026-12-05T16:37:49.545499+00:00",
+  "source_snapshot": "target\\verification\\diagnostic117e-src",
+  "source_files": 1856,
+  "source_manifest_sha256": "3b0471bac877fa490286a75aea76a39d0efba1ec64eca60170e2c3e88e6251d2",
+  "desktop": "target\\verification\\diagnostic117e-bin\\Mindustry.exe",
+  "desktop_sha256": "bcccec9ffa7df5751bc7d962f600cd5832dc8e147e2f5e424ee6964865ed0bcb",
+  "server": "target\\verification\\diagnostic117e-bin\\mindustry-server.exe",
+  "server_sha256": "6e936d1cdc26fea9e012cb83dec21947e654174668ab55d9b0e2c1cf6b7fdf72",
+  "evidence": {
+    "check117e": {
+      "evidence": "target\\verification\\check117e-evidence.json",
+      "sha256": "2a46d59d967b42301a80e7b7e114a7541fb940f6b8319403b77e34e6147f758c",
+      "exit_code": 0
+    },
+    "build117e": {
+      "evidence": "target\\verification\\build117e-evidence.json",
+      "sha256": "f1f6aed1f50564b7d3f82ec2804c55f26a99da93380a3cda7e7183ef6374d33e",
+      "exit_code": 0
+    },
+    "build117e-server": {
+      "evidence": "target\\verification\\build117e-server-evidence.json",
+      "sha256": "ca26daf8316db765e2c411d43090bd1ef69168474dfa2d420c0a7c2a5c7c3cbf",
+      "exit_code": 0
+    }
+  },
+  "repair_scope": "117d + user wheel direction and cumulative scene/minimap adapters + original conveyor itemSize + RegionPart heat origin",
+  "no_source_changes_after_freeze": true,
+  "ran_native": false,
+  "ran_tests": false,
+  "ran_git": false,
+  "root_dist_and_user_data_untouched": true,
+  "session": 58996,
+  "session_exit_code": 0
+}

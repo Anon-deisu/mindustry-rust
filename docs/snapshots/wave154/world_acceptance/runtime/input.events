@@ -1,0 +1,25 @@
+10 capture D:/MDT/mindustryrust/target/verification/wave154/world_acceptance/runtime/menu.png
+10 trace menu
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 262.5
+36 left down
+37 left up
+65 move 675 525
+66 left down
+67 left up
+95 move 675 1006.5
+96 left down
+97 left up
+230 capture D:/MDT/mindustryrust/target/verification/wave154/world_acceptance/runtime/world.png
+230 trace world
+250 key e down
+251 key e up
+270 capture D:/MDT/mindustryrust/target/verification/wave154/world_acceptance/runtime/planet.png
+270 trace planet
+290 key e down
+291 key e up
+305 capture D:/MDT/mindustryrust/target/verification/wave154/world_acceptance/runtime/planet-after-first-close.png
+330 capture D:/MDT/mindustryrust/target/verification/wave154/world_acceptance/runtime/returned.png
+330 trace returned

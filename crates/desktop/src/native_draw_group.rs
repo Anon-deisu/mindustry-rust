@@ -1,0 +1,302 @@
+// Source: core/src/mindustry/core/Renderer.java (Groups.draw.draw)
+// Source: core/src/mindustry/entities/EntityGroup.java (draw)
+// Source: core/src/mindustry/entities/comp/WorldLabelComp.java
+use crate::renderer::Renderer;
+use mindustry::{
+    arc::{graphics::Color, math::geom::Rect, settings::Settings},
+    core::Logic,
+    entities::{
+        comp::world_label_comp::{WorldLabelDrawContext, WorldLabelParent},
+        draw_group::DrawEntity,
+        sync_group::SyncEntity,
+    },
+    graphics::{
+        DrawList, FontKind, Lod, UnitRenderer, Viewport,
+        draw::RegionSource,
+        light_renderer::{LightRenderer, Lighting},
+        player_renderer::{PlayerDrawContext, PlayerRenderer},
+        unit_renderer::UnitDrawContext,
+    },
+};
+
+/// One source Groups.draw traversal. The shared group owns allocation handles;
+/// the body stores are only used to resolve each selected original object.
+pub fn draw_entities(
+    logic: &mut Logic,
+    renderer: &mut Renderer,
+    lod: &Lod,
+    draw: &mut DrawList,
+    lights: &mut LightRenderer,
+    lighting: &Lighting,
+    view: Viewport,
+    settings: &Settings,
+    ui_scale: f32,
+    display_scale: f32,
+    random: &mut mindustry::arc::math::Rand,
+    bundle: &mindustry::ui::Bundle,
+    screen_size: [u32; 2],
+    weather_alpha: f32,
+) -> Result<(), String> {
+    let viewport = Rect::new(
+        view.x - view.width / 2.0,
+        view.y - view.height / 2.0,
+        view.width,
+        view.height,
+    );
+    let group = logic.world.draw_entities.clone();
+    let pixelate = settings.get_bool("pixelate");
+    let animate_shields = settings.get_bool("animatedwater");
+    let editor = logic.state.is_editor();
+    let paused = logic.state.is_paused();
+    let time = logic.world.time;
+    let delta = logic.time.delta;
+    let admin_icon = renderer.icon_region("adminSmall");
+    let mut render_result = Ok(());
+
+    group.each(|entity| {
+        let (x, y, clip) = entity_clip(logic, &entity, editor);
+        if !viewport.overlaps_xy(x - clip / 2.0, y - clip / 2.0, clip, clip) {
+            return;
+        }
+        match entity {
+            DrawEntity::Unit(reference) => {
+                let result = crate::native_payload_draw::draw_unit_reference(
+                    logic, &reference, renderer, lod, random, settings, bundle,
+                    ui_scale, screen_size, draw,
+                );
+                if render_result.is_ok() { render_result = result; }
+            }
+            DrawEntity::Weather(reference) => {
+                mindustry::type_::weather::render::draw_weather(
+                    &reference, weather_alpha, renderer.draw_weather,
+                    settings.get_bool("showweather"), draw,
+                );
+            }
+            DrawEntity::Bullet(reference) => {
+                logic
+                    .combat
+                    .draw_ref(&reference, draw, renderer, lod, &logic.world, &logic.units)
+            }
+            DrawEntity::Effect(reference) => {
+                logic.effects.draw_ref(
+                    &reference, &logic.world, &logic.units, &logic.combat, renderer, draw, lights,
+                    lighting, delta, paused, animate_shields,
+                );
+                let result = crate::native_payload_draw::draw_effect_transfers(
+                    logic, renderer, lod, random, settings, bundle, ui_scale, screen_size, draw,
+                );
+                if render_result.is_ok() { render_result = result; }
+            }
+            DrawEntity::Player(reference) => {
+                let context = PlayerDrawContext {
+                    world: &logic.world,
+                    units: &logic.units,
+                    rules: &logic.state.rules.borrow(),
+                    fog: &logic.fog,
+                    campaign: logic.state.is_campaign(),
+                    player_team: logic.player_team,
+                    camera: viewport,
+                    settings,
+                    show_pings: settings.get_bool_or("showpings", true),
+                    ui_scale,
+                    display_scale,
+                    time,
+                    delta,
+                    pixelate,
+                    admin_icon: &admin_icon,
+                };
+                PlayerRenderer::draw(
+                    logic.players.resolve_handle_mut(&reference),
+                    &context,
+                    draw,
+                    |text, scale, width| measure_player_text(renderer, text, scale, width),
+                );
+            }
+            DrawEntity::Fire(reference) => {
+                renderer.prepare_fire_regions();
+                logic
+                    .world
+                    .fires
+                    .resolve(&reference)
+                    .draw(draw, time, |name| {
+                        let region = renderer.region(name);
+                        [region.width, region.height]
+                    });
+            }
+            DrawEntity::Puddle(reference) => {
+                logic
+                    .world
+                    .puddles
+                    .resolve(&reference)
+                    .draw(&logic.world, draw);
+            }
+            DrawEntity::Decal(reference) => logic.world.decals.resolve(&reference).draw(draw),
+            DrawEntity::LaunchCore(reference) => {
+                logic.world.launch_cores.resolve(&reference).draw(&logic.world, draw);
+            }
+            DrawEntity::LaunchPayload(reference) => {
+                logic.world.draw_launch_payload(&reference, renderer, draw);
+            }
+            DrawEntity::WorldLabel(reference) => {
+                let label = logic.world.world_labels.resolve(&reference);
+                label.draw(
+                    draw,
+                    WorldLabelDrawContext {
+                        ui_scale,
+                        camera_scale: display_scale,
+                        pixelate,
+                    },
+                    &mut |font, text, scale| {
+                        renderer
+                            .font_metrics()
+                            .glyph_layout_metrics(font, text, scale)
+                    },
+                    &mut |parent| label_parent_position(logic, parent),
+                );
+            }
+        }
+    });
+    render_result
+}
+
+fn entity_clip(logic: &Logic, entity: &DrawEntity, editor: bool) -> (f32, f32, f32) {
+    match entity {
+        DrawEntity::Unit(reference) => {
+            let unit = logic.units.resolve_ref(&logic.world, reference, None);
+            let definition = logic.units.resolve_unit_type(unit.type_ref());
+            (
+                unit.x,
+                unit.y,
+                unit.clip_size(definition, &logic.world, &logic.state.rules.borrow(), editor),
+            )
+        }
+        DrawEntity::Weather(reference) => {
+            let state = logic.world.weather_entities.resolve(reference);
+            (state.x, state.y, f32::MAX)
+        }
+        DrawEntity::Bullet(reference) => {
+            let bullet = logic.combat.captured_bullet_ref(reference);
+            (
+                bullet.x,
+                bullet.y,
+                logic.combat.bullet_types[bullet.type_id as usize].draw_size,
+            )
+        }
+        DrawEntity::Effect(reference) => {
+            let effect = logic.effects.resolve(reference);
+            (
+                effect.position.x,
+                effect.position.y,
+                effect.clip_size(&logic.effects.definitions[&effect.effect]),
+            )
+        }
+        DrawEntity::Player(reference) => {
+            let player = logic.players.resolve_handle(reference);
+            // PlayerComp overrides DrawComp.clipSize with Float.MAX_VALUE.
+            (player.x, player.y, f32::MAX)
+        }
+        DrawEntity::Fire(reference) => {
+            let fire = logic.world.fires.resolve(reference);
+            (fire.x, fire.y, fire.clip_size())
+        }
+        DrawEntity::Puddle(reference) => {
+            let puddle = logic.world.puddles.resolve(reference);
+            (puddle.x, puddle.y, puddle.clip_size())
+        }
+        DrawEntity::Decal(reference) => {
+            let decal = logic.world.decals.resolve(reference);
+            (decal.x, decal.y, decal.clip_size())
+        }
+        DrawEntity::LaunchCore(reference) => {
+            let core = logic.world.launch_cores.resolve(reference);
+            (core.x, core.y, core.clip_size())
+        }
+        DrawEntity::LaunchPayload(reference) => {
+            let payload = logic.world.launch_payload_ref(reference);
+            // LaunchPayload inherits DrawComp.clipSize unchanged.
+            (payload.x, payload.y, f32::MAX)
+        }
+        DrawEntity::WorldLabel(reference) => {
+            let label = logic.world.world_labels.resolve(reference);
+            (label.x, label.y, label.clip_size())
+        }
+    }
+}
+
+fn label_parent_position(logic: &Logic, parent: &WorldLabelParent) -> [f32; 2] {
+    match parent {
+        WorldLabelParent::Sync(entity) => match entity {
+            SyncEntity::Unit(reference) => {
+                let unit = logic.units.resolve_ref(&logic.world, reference, None);
+                [unit.x, unit.y]
+            }
+            SyncEntity::Player(reference) => {
+                let player = logic.players.resolve_handle(reference);
+                [player.x, player.y]
+            }
+            SyncEntity::Fire(reference) => {
+                let fire = logic.world.fires.resolve(reference);
+                [fire.x, fire.y]
+            }
+            SyncEntity::Puddle(reference) => {
+                let puddle = logic.world.puddles.resolve(reference);
+                [puddle.x, puddle.y]
+            }
+            SyncEntity::Weather(reference) => {
+                let weather = logic.world.weather_entities.resolve(reference);
+                [weather.x, weather.y]
+            }
+            SyncEntity::WorldLabel(reference) => {
+                let label = logic.world.world_labels.resolve(reference);
+                [label.x, label.y]
+            }
+        },
+        WorldLabelParent::Building(reference) => {
+            let building = logic
+                .world
+                .resolve_building_ref(&logic.units, reference, None);
+            [building.x, building.y]
+        }
+        WorldLabelParent::Bullet(reference) => {
+            let bullet = logic.combat.captured_bullet_ref(reference);
+            [bullet.x, bullet.y]
+        }
+        WorldLabelParent::Effect(reference) => {
+            let effect = logic.effects.resolve(reference);
+            [effect.position.x, effect.position.y]
+        }
+        WorldLabelParent::Decal(reference) => {
+            let decal = logic.world.decals.resolve(reference);
+            [decal.x, decal.y]
+        }
+        WorldLabelParent::LaunchCore(reference) => {
+            let core = logic.world.launch_cores.resolve(reference);
+            [core.x, core.y]
+        }
+        WorldLabelParent::LaunchPayload(reference) => {
+            let payload = logic.world.launch_payload_ref(reference);
+            [payload.x, payload.y]
+        }
+    }
+}
+
+pub(super) fn measure_player_text(
+    renderer: &Renderer,
+    text: &str,
+    scale: f32,
+    width: Option<f32>,
+) -> [f32; 2] {
+    let fonts = renderer.font_metrics();
+    let Some(width) = width else {
+        return fonts.glyph_layout_metrics(FontKind::Outline, text, scale);
+    };
+    let size = fonts.native_size(FontKind::Outline) * scale;
+    let characters = fonts.wrap_text(text, FontKind::Outline, size, width, Color::WHITE, true);
+    let mut width = 0.0_f32;
+    let mut lines = 0;
+    for line in characters.split(|(character, _)| *character == '\n') {
+        width = width.max(fonts.line_width(line, FontKind::Outline, size));
+        lines += 1;
+    }
+    [width, fonts.layout_height(FontKind::Outline, size, lines)]
+}

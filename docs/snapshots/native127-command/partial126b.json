@@ -1,0 +1,56 @@
+{
+  "status": "PARTIAL_COMMAND_SELECTION_AND_PANEL_PRESENT_STANCE_ACTION_NOT_EXECUTED",
+  "created_utc": "2026-12-06T13:46:20.104096+00:00",
+  "candidate": "diagnostic126b",
+  "desktop_sha256": "e7a7d21b6cb480c5bcdef36355a59c4ca05e9e3f7c2784c351ae78c342cba9fa",
+  "source_manifest_sha256": "4c1f10c5663af1796cf2ea68339cc4a2caf74a71a902c2399b075ca9ada7135f",
+  "pid": 2336,
+  "frames": 810,
+  "exit_code": 0,
+  "source_profile": "target/verification/native123-prep/scene123g/profile",
+  "genuine_save_sha256": "04804de93b5026aa238afa5fa2bf790597c368131d5279fb0baf21a9a7c8c355",
+  "input_route": "Actual main menu load of saved Quasar scene, Shift command mode, ordinary left-drag rectangle; no selection/world injection.",
+  "verified": [
+    "The real loaded scene contains saved Quasar units297..301 and a newly produced sixth unit.",
+    "Shift shows original localized command mode pane; actual rectangle selection highlights6Quasars and type icon count6.",
+    "Five real command buttons appear(Move,EnterPayload,Rebuild,Assist,Mine).",
+    "Leaving command mode restores the original building/category toolbar.",
+    "Three read-only Console expressions execute and return all five saved Quasar elevation0.000/isFlyingfalse.",
+    "810frames exit0; originaluser settings/rootEXE SHA unchanged."
+  ],
+  "not_accepted": [
+    "No stance row appeared despite selected Quasars havingcan_boost/6allowed stances; no active-command checked state visible.",
+    "The plannedBoost click(1309.5,1012.5) hit an empty command-row slot because stance row was absent. It is not an RPC/Boost pass.",
+    "The plannedtype-remove click used expected stance-containing panel position; actualno-stance panel is shorter, so it missed thetypeicon. Type filtering is not accepted.",
+    "Controller lookup failure is a source hypothesis passed to implementationowner, not proven direct runtime map instrumentation.",
+    "Do not infer anycommand/stance execution success from selection/count or exit0."
+  ],
+  "console_outputs": {
+    "before": "BEFORE 297:0.000:false|298:0.000:false|299:0.000:false|300:0.000:false|301:0.000:false",
+    "boost_attempt": "BOOST 297:0.000:false|298:0.000:false|299:0.000:false|300:0.000:false|301:0.000:false",
+    "restore_attempt": "RESTORED 297:0.000:false|298:0.000:false|299:0.000:false|300:0.000:false|301:0.000:false"
+  },
+  "source_findings": [
+    "OriginalQuasar actually declarescan_boost=true,build_speed1.1,mine_tier3; UnitType.init addsMove,EnterPayload,Rebuild,Assist,Mine. Oldsourceacceptance-route claimonlyMove is inaccurate.",
+    "CommandPanel runtime derivesactivecommand/stances only whenunit.controller==Command andUnitWorld.controller_ref returnsControllerState::Command. Actualselection checkscontrollerkind only.",
+    "controller_ref_with_detached checksretired owner first, otherwiseai.controllers andmatchingbound_unit_object. Implementationowner is investigating this exactownerchain."
+  ],
+  "evidence": {
+    "target\\verification\\native127-command\\native126b\\run.json": "b44dd3bc838ae103876dc1fab6f4a45e8855e93f18a1a22df841a13df20e7da3",
+    "target\\verification\\native127-command\\native126b\\input.events": "adb1f5d8299252ff94b13f2f25f748cbae10197e47fef3185974660780b2a7ac",
+    "target\\verification\\native127-command\\native126b\\stderr.log": "65243aea33c962a3ee223b1731f2a03cbbb06e86fadb6e1c80e2a585e015a0da",
+    "target\\verification\\native127-command\\native126b\\selected-command-panel.png": "99c3a8e24694ad486933bb41cf710530f12e94ec51ec45f8659df1d5ff8976d8",
+    "target\\verification\\native127-command\\native126b\\before-result.png": "b9bf84d010fc5036a18bd8458952168db9cd92be1e8b3639fa62bbb9886c387d",
+    "target\\verification\\native127-command\\native126b\\boost-result.png": "946ad82e2e84aa788c082cbe04947f10320b3863a189387b5f88f6fb6549f7c3",
+    "target\\verification\\native127-command\\native126b\\restored-result.png": "0ec75d13e46cb7a1105992447d30a5eb2d5258a9539651aa3774adf0ce1511d4",
+    "target\\verification\\native127-command\\native126b\\after-type-remove.png": "7dea8429f7c854d3c44d85bfd24f05f8127d01d12cd42cc9ee3dbf769198a9df",
+    "target\\verification\\native127-command\\native126b\\building-pane-restored.png": "1bbd8ebf69809f45a0b930e62a98b9bf59febc8d8e35a3a0e3706ac626602712"
+  },
+  "user_settings_before": "ba0ded9aa35a16e0b3673218de4dd78c38dc33ced9bcc949a3d164f73ff73953",
+  "user_settings_after": "ba0ded9aa35a16e0b3673218de4dd78c38dc33ced9bcc949a3d164f73ff73953",
+  "root_exe_before": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "root_exe_after": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "window_released_to": "/root/api_native127",
+  "production_source_changes": [],
+  "cargo_or_tests_run": false
+}

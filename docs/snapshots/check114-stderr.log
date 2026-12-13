@@ -1,0 +1,4 @@
+   Compiling freetype-sys v0.23.0 (D:\MDT\mindustryrust\target\verification\wave114-candidate-src\crates\native\freetype-sys)
+    Checking mindustry v0.1.0 (D:\MDT\mindustryrust\target\verification\wave114-candidate-src\crates\mindustry)
+    Checking freetype-rs v0.38.0
+error: could not compile `mindustry` (lib) due to 7 previous errors; 267 warnings emitted

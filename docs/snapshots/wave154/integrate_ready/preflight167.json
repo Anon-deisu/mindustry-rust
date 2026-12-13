@@ -1,0 +1,563 @@
+{
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_PASSED_PENDING_PARENT_ACCEPTANCE",
+  "baseline": "ONE166a",
+  "prior_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+  "baseline_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+  "selected": [
+    {
+      "package": "version_release167",
+      "manifest_sha256": "e394a90a044afe61f1831e9107f0167811250bbc232b1f6e0d925022122690f4",
+      "patch_sha256": "ee325921cd59e3f91e85c6b39d8c7a07ef96dee91b59360b17c9303a956ad634",
+      "handoff_sha256": "3f6fe1295eedcc3b9768c676cd8fc6e782bf012f57afa81371aac9c2cbc19b22",
+      "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+      "paths": [
+        "crates/mindustry/src/core/version.rs"
+      ]
+    },
+    {
+      "package": "patch_object_fields167",
+      "manifest_sha256": "af73b62c78e2c922057ec3239207cb8e8df6346cef8225a091344c8ef894a10e",
+      "patch_sha256": "62ad82a2d67b86253730c2aa12117d8f9b3e9ce64006db579db5b128b0dcb134",
+      "handoff_sha256": "92f204a690403f6d666de8fcab75910864a586511da3f280ac30a810bf8197b4",
+      "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+      "paths": [
+        "crates/desktop/src/lib.rs",
+        "crates/mindustry/src/content/registry.rs",
+        "crates/mindustry/src/entities/combat_world.rs",
+        "crates/mindustry/src/modding/console_content_host.rs",
+        "crates/mindustry/src/modding/data_patcher.rs",
+        "crates/mindustry/src/modding/declared_assets.rs",
+        "crates/mindustry/src/modding/mods.rs",
+        "crates/mindustry/src/modding/patch_bullets.rs",
+        "crates/mindustry/src/modding/patch_fields.rs",
+        "crates/server/src/runtime.rs",
+        "crates/mindustry/src/modding/patch_bullets/read.rs"
+      ]
+    },
+    {
+      "package": "consume_liquid_base167",
+      "manifest_sha256": "d6be67155bd239afe11fd5429a13b44acb75eda14b1b5c8aa9c33c9e4223d479",
+      "patch_sha256": "30a04d2d13fc51b26b09751979e0e6d26449b2c4e763efb010025893bdaaca1f",
+      "handoff_sha256": "91eaff8953143ee12311b595ad66683e65f1470a722fa7a755347d4d964d99a3",
+      "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+      "paths": [
+        "crates/mindustry/src/modding/patch_consumers.rs"
+      ]
+    },
+    {
+      "package": "patch_turret_coolant167",
+      "manifest_sha256": "5028e70f3835e4ca702765729ab240d23cf540bae40a06844f90a953a61685eb",
+      "patch_sha256": "f0e8e57ce4a79d95ebca4e8a53fad15ee721ca29b9805e8bab89925f383d46e6",
+      "handoff_sha256": "edc6da6068aa9301cc0c1c24cf458e6934841fa5edbc9261af1ad81eb3ca1cd4",
+      "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+      "paths": [
+        "crates/mindustry/src/modding/patch_turrets.rs",
+        "crates/mindustry/src/modding/patch_weapons.rs",
+        "crates/mindustry/src/modding/data_patcher.rs"
+      ]
+    },
+    {
+      "package": "dns_srv167",
+      "manifest_sha256": "ae87924708e1b5d24a953cb25387e89655f0c6b94c0f1243bad1e681021ee164",
+      "patch_sha256": "b567b16be62a728ea300cf72a97c53571349305610c57d771af43c7424788192",
+      "handoff_sha256": "6d4fa3251988c1b729f2eb395be8369aee37ade9f8230bc8afb80e14849bebad",
+      "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+      "paths": [
+        "crates/mindustry/src/net/dns.rs"
+      ]
+    },
+    {
+      "package": "java_name_regex167",
+      "manifest_sha256": "4090c78af0e861ef5a458c29f53f2a2f81fc1ddf8bed57fb92c97f61da975726",
+      "patch_sha256": "728f39fba74d203e61654283dd9f72ac69fa8c956eae2b8f22b8f433b6cd6d32",
+      "handoff_sha256": "cdd3a5a5698e4850d09565e9b062f07d33f9ed377e56855d096f4db240ee73da",
+      "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+      "paths": [
+        "crates/mindustry/src/net/administration.rs"
+      ]
+    }
+  ],
+  "package_merge_order": [
+    "version_release167",
+    "patch_object_fields167",
+    "consume_liquid_base167",
+    "patch_turret_coolant167",
+    "dns_srv167",
+    "java_name_regex167"
+  ],
+  "source_files": 2021,
+  "changed_paths": [
+    "crates/desktop/src/lib.rs",
+    "crates/mindustry/src/content/registry.rs",
+    "crates/mindustry/src/core/version.rs",
+    "crates/mindustry/src/entities/combat_world.rs",
+    "crates/mindustry/src/modding/console_content_host.rs",
+    "crates/mindustry/src/modding/data_patcher.rs",
+    "crates/mindustry/src/modding/declared_assets.rs",
+    "crates/mindustry/src/modding/mods.rs",
+    "crates/mindustry/src/modding/patch_bullets.rs",
+    "crates/mindustry/src/modding/patch_bullets/read.rs",
+    "crates/mindustry/src/modding/patch_consumers.rs",
+    "crates/mindustry/src/modding/patch_fields.rs",
+    "crates/mindustry/src/modding/patch_turrets.rs",
+    "crates/mindustry/src/modding/patch_weapons.rs",
+    "crates/mindustry/src/net/administration.rs",
+    "crates/mindustry/src/net/dns.rs",
+    "crates/server/src/runtime.rs"
+  ],
+  "added_paths": [
+    "crates/mindustry/src/modding/patch_bullets/read.rs"
+  ],
+  "deleted_paths": [],
+  "audit": [
+    {
+      "package": "version_release167",
+      "path": "crates/mindustry/src/core/version.rs",
+      "before_sha256": "352385d494c1d30380d4256c275f1d76a65e8e93f253daa4e5a7a245a3372c05",
+      "after_sha256": "0db57d3dab93cd9187a592b09e330bb1dceba328ae23b8a0e08aac07c2300ae4",
+      "overlay_sha256": "0db57d3dab93cd9187a592b09e330bb1dceba328ae23b8a0e08aac07c2300ae4",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "patch_object_fields167",
+      "path": "crates/desktop/src/lib.rs",
+      "before_sha256": "bbe0251240f0062fdd3050c397873c257340cc0aee75f9e3b687438c838d7a11",
+      "after_sha256": "5a43ddeb2bde3c832af769458fd8b46f288c693983bc86ef683b8da8ceb7f769",
+      "overlay_sha256": "5a43ddeb2bde3c832af769458fd8b46f288c693983bc86ef683b8da8ceb7f769",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "patch_object_fields167",
+      "path": "crates/mindustry/src/content/registry.rs",
+      "before_sha256": "288082ac334dbaf2f9098c9e1de28b572901fd67ae7b66047071f4a04c4a90c4",
+      "after_sha256": "adcefa5990a3fff1abfacbfa09a9b8c90cc5d0a7643fa326ea845c3e07f249cf",
+      "overlay_sha256": "adcefa5990a3fff1abfacbfa09a9b8c90cc5d0a7643fa326ea845c3e07f249cf",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "patch_object_fields167",
+      "path": "crates/mindustry/src/entities/combat_world.rs",
+      "before_sha256": "8567385df503b29143902c472b58eeb3c0f707341eb9de6652f1dae56ebd4004",
+      "after_sha256": "fdcd0139cf8a90368d1cab1ac1dc5d5dbdb0642b6f6f8d1bef565667e6d4327f",
+      "overlay_sha256": "fdcd0139cf8a90368d1cab1ac1dc5d5dbdb0642b6f6f8d1bef565667e6d4327f",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "patch_object_fields167",
+      "path": "crates/mindustry/src/modding/console_content_host.rs",
+      "before_sha256": "55dae82498530dedcf3beb4220caffaacd7bc5ae84961ed9793fa12a0481e49f",
+      "after_sha256": "e5f8b6701bce19344c00c4bc0fdcfd3dc7eef2e605885ac4c169996171c65a4a",
+      "overlay_sha256": "e5f8b6701bce19344c00c4bc0fdcfd3dc7eef2e605885ac4c169996171c65a4a",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "patch_object_fields167",
+      "path": "crates/mindustry/src/modding/data_patcher.rs",
+      "before_sha256": "7b73fa7d7fc586d3db18624d14ef546ebfcc6733adb2db26103277e4bc4580ff",
+      "after_sha256": "15c69c55d8ce75c0eee7708b6082740b025dfca74a9c60ba6db31d8eacd08e70",
+      "overlay_sha256": "15c69c55d8ce75c0eee7708b6082740b025dfca74a9c60ba6db31d8eacd08e70",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a",
+        "intermediate_output_for": "patch_turret_coolant167"
+      }
+    },
+    {
+      "package": "patch_object_fields167",
+      "path": "crates/mindustry/src/modding/declared_assets.rs",
+      "before_sha256": "7255f0b477fb06388c53e14993b2f3469097b5125fcace4596711264fbefbc46",
+      "after_sha256": "0158b098ec583c32748105d6303578437421b4f2bb3a10002dea36748796f4b0",
+      "overlay_sha256": "0158b098ec583c32748105d6303578437421b4f2bb3a10002dea36748796f4b0",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "patch_object_fields167",
+      "path": "crates/mindustry/src/modding/mods.rs",
+      "before_sha256": "596baa702be9879d4e5229154ea1962f970ab77519bc98132fafcda668452d3b",
+      "after_sha256": "47fd1098cfd8eaae03a02b1115229b37468d77b892e615b8073a3791a31c36fc",
+      "overlay_sha256": "47fd1098cfd8eaae03a02b1115229b37468d77b892e615b8073a3791a31c36fc",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "patch_object_fields167",
+      "path": "crates/mindustry/src/modding/patch_bullets.rs",
+      "before_sha256": "64b7774a643794e396dc05a14005edbab94162d4c00a9424ebd4f5bbdf272e9f",
+      "after_sha256": "7a5a1c7390fcf41568978d32e9bd8061ddf7b2c9e9109afceb99fd044afcae1a",
+      "overlay_sha256": "7a5a1c7390fcf41568978d32e9bd8061ddf7b2c9e9109afceb99fd044afcae1a",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "patch_object_fields167",
+      "path": "crates/mindustry/src/modding/patch_fields.rs",
+      "before_sha256": "716302a709e38f332ac43bec16d344381276d40d009f349b49dbc1800048543a",
+      "after_sha256": "059a1eddbc6f6fb432fc590e51e96ade37e812666cba3e75dab46f440d53bc74",
+      "overlay_sha256": "059a1eddbc6f6fb432fc590e51e96ade37e812666cba3e75dab46f440d53bc74",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "patch_object_fields167",
+      "path": "crates/server/src/runtime.rs",
+      "before_sha256": "f2f2f78c2790592d7d69c11b83df46868951a031f02b42b78f3720fdaf572357",
+      "after_sha256": "a2d098235a1b4e5dec5ecc5408519d73aa030d9fcd0f3432cefb6012eb9df9f5",
+      "overlay_sha256": "a2d098235a1b4e5dec5ecc5408519d73aa030d9fcd0f3432cefb6012eb9df9f5",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "patch_object_fields167",
+      "path": "crates/mindustry/src/modding/patch_bullets/read.rs",
+      "before_sha256": null,
+      "after_sha256": "ce2a9d842f5acc62c057c17872b3c309f49da7b6ed0e718b2904224824c05c01",
+      "overlay_sha256": "ce2a9d842f5acc62c057c17872b3c309f49da7b6ed0e718b2904224824c05c01",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "/dev/null"
+      }
+    },
+    {
+      "package": "consume_liquid_base167",
+      "path": "crates/mindustry/src/modding/patch_consumers.rs",
+      "before_sha256": "7ab67f08fd59687ed70fa73cb9800940fe003647944c7019ce364070c1b3e931",
+      "after_sha256": "c49f4407845bb04a6c46d9b67f849e36596a449c28f016e8d15760828f4b92b4",
+      "overlay_sha256": "c49f4407845bb04a6c46d9b67f849e36596a449c28f016e8d15760828f4b92b4",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "patch_turret_coolant167",
+      "path": "crates/mindustry/src/modding/patch_turrets.rs",
+      "before_sha256": "94b82ce94f126a93790545007857a27afae80d7fe2eebfee36211b738edd709f",
+      "after_sha256": "85560945964dda780671c610d3f6fd3939ff4e5484b56dd825bbdc5ca46409ac",
+      "overlay_sha256": "85560945964dda780671c610d3f6fd3939ff4e5484b56dd825bbdc5ca46409ac",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "patch_turret_coolant167",
+      "path": "crates/mindustry/src/modding/patch_weapons.rs",
+      "before_sha256": "3f8ae9833861ee74ab26003da74edc8dc93a8534738c85a3e1362709bc74d155",
+      "after_sha256": "992ca85c93ff2e81856a682fed6cab00cdfd09629ef1e3f578d798d79b753953",
+      "overlay_sha256": "992ca85c93ff2e81856a682fed6cab00cdfd09629ef1e3f578d798d79b753953",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "patch_turret_coolant167",
+      "path": "crates/mindustry/src/modding/data_patcher.rs",
+      "before_sha256": "15c69c55d8ce75c0eee7708b6082740b025dfca74a9c60ba6db31d8eacd08e70",
+      "after_sha256": "7da77a2296983c2f254e5ad21234c5d8ab7aad7596bd1514b40b55719bfce567",
+      "overlay_sha256": "7da77a2296983c2f254e5ad21234c5d8ab7aad7596bd1514b40b55719bfce567",
+      "proof": {
+        "base_source": "patch_object_fields167/overlay",
+        "patch_replay": true,
+        "caller_only": true,
+        "reverse_restores_provider": true
+      }
+    },
+    {
+      "package": "dns_srv167",
+      "path": "crates/mindustry/src/net/dns.rs",
+      "before_sha256": "548798b73c01381bd6da2ccd9df0d150bdcf55620880aed0cbb8ac12a78fa72e",
+      "after_sha256": "5812ddc1337e31ecff08d7f6215b80d47b3b93e1dc00b2623c4e3e6e3cdd5905",
+      "overlay_sha256": "5812ddc1337e31ecff08d7f6215b80d47b3b93e1dc00b2623c4e3e6e3cdd5905",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    },
+    {
+      "package": "java_name_regex167",
+      "path": "crates/mindustry/src/net/administration.rs",
+      "before_sha256": "e77b21f4916a9225c4e88f1537b78e3f01ba5ab668cba270dd277d4b3e2e3e4a",
+      "after_sha256": "1df1c41a0e495d63090194bc21614e034a0933063927fdfd3b27f1cdf7629e55",
+      "overlay_sha256": "1df1c41a0e495d63090194bc21614e034a0933063927fdfd3b27f1cdf7629e55",
+      "proof": {
+        "patch_replay": true,
+        "base_source": "ONE166a"
+      }
+    }
+  ],
+  "patch_sha256": "a00fd4ef372093a0e7026d40b04563e6199de0cd544fc64bdaa6edafcedade83",
+  "latest_set": {
+    "status": "ALL_THREE_INTEGRATED_SOURCE_ONLY",
+    "packages": [
+      "patch_object_fields167",
+      "consume_liquid_base167",
+      "patch_turret_coolant167"
+    ],
+    "pending_count": 0,
+    "pending": [],
+    "data_patcher_base_sha256": "15c69c55d8ce75c0eee7708b6082740b025dfca74a9c60ba6db31d8eacd08e70",
+    "data_patcher_final_sha256": "7da77a2296983c2f254e5ad21234c5d8ab7aad7596bd1514b40b55719bfce567",
+    "caller_only_change_verified": true,
+    "runtime_accepted": false
+  },
+  "version_correction": {
+    "manual_merge_proof": {
+      "method": "Single-file exact contextual replacement, applied against ONE166a-final.json",
+      "path": "crates/mindustry/src/core/version.rs",
+      "base_sha256": "352385d494c1d30380d4256c275f1d76a65e8e93f253daa4e5a7a245a3372c05",
+      "result_sha256": "0db57d3dab93cd9187a592b09e330bb1dceba328ae23b8a0e08aac07c2300ae4",
+      "overlay_sha256": "0db57d3dab93cd9187a592b09e330bb1dceba328ae23b8a0e08aac07c2300ae4",
+      "patch_sha256": "ee325921cd59e3f91e85c6b39d8c7a07ef96dee91b59360b17c9303a956ad634",
+      "patch_replay_verified": true,
+      "reverse_hunk_restores_baseline": true,
+      "unchanged_fields": {
+        "number": 8,
+        "build": 160,
+        "kind": "official",
+        "modifier": "release"
+      },
+      "outbound_wire_builds": 160,
+      "checks": {
+        "mod_minimum_version": {
+          "path": "crates/mindustry/src/modding/mods.rs",
+          "marker": "version.is_at_least(self.meta.min_game_version.as_deref())",
+          "source_sha256": "47fd1098cfd8eaae03a02b1115229b37468d77b892e615b8073a3791a31c36fc"
+        },
+        "mod_browser_minimum_version": {
+          "path": "crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs",
+          "marker": ".is_at_least(listing.min_game_version.as_deref())",
+          "source_sha256": "83373abafd1ecba30b24d7e80f86b974b222f1b0072ba030421a1920277ade5b"
+        },
+        "mod_release_revision_match": {
+          "path": "crates/mindustry/src/modding/mod_listing.rs",
+          "marker": "version.revision == minor",
+          "source_sha256": "0af01610e8d8639029047288683f660dbba69287aefbc20c06b312587f3a3b4d"
+        },
+        "client_connect_packet": {
+          "path": "crates/mindustry/src/core/net_client.rs",
+          "marker": "version: version.build",
+          "source_sha256": "06f25ed4147e944f0bba6fcf01c656d70d7f6c4bb71ca722d3521dcfde3025e9"
+        },
+        "client_connect_transport_build": {
+          "path": "crates/mindustry/src/core/net_client.rs",
+          "marker": "net.send_connect(&packet, version.build)",
+          "source_sha256": "06f25ed4147e944f0bba6fcf01c656d70d7f6c4bb71ca722d3521dcfde3025e9"
+        },
+        "desktop_host_version": {
+          "path": "crates/desktop/src/native_network.rs",
+          "marker": "version: version.build",
+          "source_sha256": "1fde9e009372485dd2a701aac1745fd4367898fd1ced2136b623c0d193183c92"
+        },
+        "server_host_version": {
+          "path": "crates/server/src/runtime.rs",
+          "marker": "version: self.version.build",
+          "source_sha256": "a2d098235a1b4e5dec5ecc5408519d73aa030d9fcd0f3432cefb6012eb9df9f5"
+        },
+        "wire_connect_build_writer": {
+          "path": "crates/mindustry/src/net/packets.rs",
+          "marker": "output.write_i32(local_build)?;",
+          "source_sha256": "796e91868113bbd7fc8332b3ef60692830940374449a170415fd0ae6d7707516"
+        }
+      },
+      "version_comparison_examples": {
+        "minimum_160.8": true,
+        "minimum_160.9": false,
+        "minimum_160": true
+      },
+      "menu_combined_output": "release build 160.8",
+      "load_build_string": "160.8",
+      "only_changed_source_path_in_version_package": true
+    },
+    "manual_merge_proof_sha256": "149d6ff297d559bc8e016d3ef2598c7d7bfc53a6d74dd8eb5985cc41256027d6",
+    "current_build_metadata_projection": "target/verification/wave154/version_release167/version-metadata167.json",
+    "current_build_metadata_projection_sha256": "fe9a28f08b184c7257600c48b5d3f40fa92a52b851d11a23164b56808b61c70f",
+    "fields": {
+      "status": "VERSION_FIELDS_ONLY_NOT_A_BUILD_OR_ACCEPTANCE_RECORD",
+      "snapshot": "ONE167a",
+      "upstream_release": "v8 Build 160.8",
+      "display_version": "release build 160.8 (Rust port)",
+      "loading_screen_build_string": "160.8",
+      "game_version": {
+        "kind": "official",
+        "modifier": "release",
+        "number": 8,
+        "build": 160,
+        "revision": 8,
+        "distribution_label": "Rust port"
+      },
+      "delivery_build_binding": {
+        "display_version": "release build 160.8 (Rust port)",
+        "network_build": 160
+      },
+      "connect_packet": {
+        "wire_build": 160,
+        "revision_field": false
+      },
+      "current_build_json_fields": {
+        "display_version": "release build 160.8 (Rust port)",
+        "game_version": {
+          "kind": "official",
+          "modifier": "release",
+          "number": 8,
+          "build": 160,
+          "revision": 8,
+          "distribution_label": "Rust port"
+        }
+      },
+      "acceptance_requirement": "下一版 ONE167a 菜单验收须显示 release build 160.8 (Rust port)；本文件只投影版本字段，不代表已构建或安装验收。"
+    },
+    "metadata_status": "For the next build only; not a current-build artifact or accepted delivery record.",
+    "delivery167_requirements": [
+      "Build binding display_version must be release build 160.8 (Rust port).",
+      "Generated current-build.json game_version must have build=160 and revision=8.",
+      "Finalizer must source game_version from version_release167 metadata, not inherit stale revision 0 from a prior current-build.json.",
+      "Generated current-build.json and versioned acceptance display_version must say release build 160.8 (Rust port).",
+      "Fill executable and manifest hashes only from the actual ONE167a builds."
+    ],
+    "prior_current_build_sha256": "ebcbf5badd21883bb22327c9be245266dcc01e79ca9d2f3c9fd7e1e049a75056",
+    "prior_current_build_preserved": true,
+    "delivery166_template_hashes": {
+      "prepare.py": "293384f1c0e6abe790dc723dec9b9ffbb6212d524cd4775741745d25614e1f1f",
+      "finalize.py": "f259f0378443f560f4fd13de09ac3433a55f75be3073e29a18e6ad486367aea8"
+    },
+    "accepted_166_record": {
+      "path": "root-native166a-acceptance.json",
+      "sha256": "7b61f9580cc331a61548b4892b89afdffb564b332f86982478c27c27d5e80bfb",
+      "display_version": "release build 160 (Rust port)",
+      "still_historical": true
+    },
+    "166_build_verification_sha256": "4159b9cb482a6baf1113d1857c13aee744d1f61f8a6cbdc98c4bdffeecc33c50",
+    "delivery_metadata_inputs": {
+      "prepare.py": {
+        "path": "target/verification/wave154/delivery166/prepare.py",
+        "sha256": "293384f1c0e6abe790dc723dec9b9ffbb6212d524cd4775741745d25614e1f1f",
+        "stale_marker": "'display_version': 'release build 160 (Rust port)'",
+        "next_release_value": "release build 160.8 (Rust port)"
+      },
+      "finalize.py": {
+        "path": "target/verification/wave154/delivery166/finalize.py",
+        "sha256": "f259f0378443f560f4fd13de09ac3433a55f75be3073e29a18e6ad486367aea8",
+        "stale_marker": "'game_version': old['game_version']",
+        "next_release_value": {
+          "kind": "official",
+          "modifier": "release",
+          "number": 8,
+          "build": 160,
+          "revision": 8,
+          "distribution_label": "Rust port"
+        }
+      },
+      "generated_current_build": {
+        "display_version": "release build 160.8 (Rust port)",
+        "game_version": {
+          "kind": "official",
+          "modifier": "release",
+          "number": 8,
+          "build": 160,
+          "revision": 8,
+          "distribution_label": "Rust port"
+        },
+        "artifact_hashes": "Only bind from actual ONE167a builds."
+      },
+      "acceptance_requirement": "下一版 ONE167a 菜单验收须显示 release build 160.8 (Rust port)；本文件只投影版本字段，不代表已构建或安装验收。"
+    },
+    "version_metadata_projection_sha256": "057ee4f23ed30981d0a7ae217774ca0c51706ce7de8315f013eb2e9f7e4d1c37"
+  },
+  "game_version": {
+    "kind": "official",
+    "modifier": "release",
+    "number": 8,
+    "build": 160,
+    "revision": 8,
+    "distribution_label": "Rust port"
+  },
+  "display_version": "release build 160.8 (Rust port)",
+  "acceptance_scope": {
+    "existing_166_scope_reference": "root-native166a-acceptance.json",
+    "existing_acceptance_not_edited": true,
+    "version_160_8_install_accepted": false,
+    "new_required_observation": "ONE167a menu shows release build 160.8 (Rust port).",
+    "other_gameplay_scope_added": false
+  },
+  "pending": [],
+  "excluded": {
+    "turret_coolant_patch167": "Superseded blocked placeholder. Only patch_turret_coolant167 selected."
+  },
+  "cargo_at_freeze": false,
+  "merge_patch_sha256": "a00fd4ef372093a0e7026d40b04563e6199de0cd544fc64bdaa6edafcedade83",
+  "prepared_patch_sha256": "a00fd4ef372093a0e7026d40b04563e6199de0cd544fc64bdaa6edafcedade83",
+  "compile_repair": {
+    "initial_failed_check": {
+      "stage": "workspace check",
+      "evidence": "167-check-20261212T235721-evidence.json",
+      "evidence_sha256": "947548c853e29b80767aaed955db1a738dce3887d373888e68879240878a5083",
+      "exit_code": 101,
+      "errors": 13,
+      "stderr": "167-check-20261212T235721-stderr.log",
+      "stderr_sha256": "e00133a251d5eba3288ab71f844254d423f46604b1bb1a68558b6b94f6f5e6ad",
+      "errors_json": "167-check-20261212T235721-errors.json",
+      "errors_json_sha256": "a62f4c50c8668702256addd9dab0da3756bfee44b6fda46ae5b72cdce0f6153b",
+      "diagnosis": "DeclaredReadAssets lacked the optional bullets field required by BulletReads callers; 12 related field/type errors followed."
+    },
+    "patch": "compile-fixes167.patch",
+    "patch_sha256": "5447e659cd92d39d54cde6cad1558c75f8e947f86bbc38323af6935aa28494e2",
+    "changes": [
+      {
+        "path": "crates/mindustry/src/modding/declared_assets.rs",
+        "before_sha256": "0158b098ec583c32748105d6303578437421b4f2bb3a10002dea36748796f4b0",
+        "after_sha256": "d5c9615bc52b4c33efec695b579cc538777238088e5672f29eb594f4ec84acb6",
+        "reason": "Workspace check found BulletReads initialization/publish callers while DeclaredReadAssets lacked the optional reader field; add that field in the isolated snapshot."
+      }
+    ]
+  },
+  "freeze_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "stage_evidence": {
+    "check": "167-check-20261213T000052-evidence.json",
+    "desktop": "167-desktop-20261213T000125-evidence.json",
+    "server": "167-server-20261213T000458-evidence.json"
+  },
+  "first_failed_check": {
+    "stage": "workspace check",
+    "evidence": "167-check-20261212T235721-evidence.json",
+    "evidence_sha256": "947548c853e29b80767aaed955db1a738dce3887d373888e68879240878a5083",
+    "exit_code": 101,
+    "errors": 13,
+    "stderr": "167-check-20261212T235721-stderr.log",
+    "stderr_sha256": "e00133a251d5eba3288ab71f844254d423f46604b1bb1a68558b6b94f6f5e6ad",
+    "errors_json": "167-check-20261212T235721-errors.json",
+    "errors_json_sha256": "a62f4c50c8668702256addd9dab0da3756bfee44b6fda46ae5b72cdce0f6153b",
+    "diagnosis": "DeclaredReadAssets lacked the optional bullets field required by BulletReads callers; 12 related field/type errors followed."
+  },
+  "root_source_drift": [],
+  "cargo_run": true,
+  "initial_failed_check_repaired": true,
+  "freeze_refreshed_after_compile_fix": true
+}

@@ -149,7 +149,7 @@ impl FogControl {
         for id in world.building_group.copy() {
             let building = &world.buildings[&id];
             if world
-                .block(building.block)
+                .resolve_block(&building.block)
                 .flags
                 .contains(&crate::world::meta::BlockFlag::HasFogRadius)
             {
@@ -359,7 +359,7 @@ impl FogControl {
         }
     }
     /// Runs the source queues against the canonical world and entity stores.
-    /// Returns newly discovered buildings for shadow/minimap/cache invalidation.
+    /// BuildingComp.updateFogVisibility notifies the renderer before the next building.
     pub fn update_world(
         &mut self,
         world: &mut crate::core::World,
@@ -368,14 +368,14 @@ impl FogControl {
         now_ms: i64,
         player_team: Option<TeamId>,
         mut render_event: impl FnMut(FogEvent),
-    ) -> Vec<crate::EntityId> {
+        mut on_visible: impl FnMut(&crate::core::World, &crate::world::Building),
+    ) {
         use crate::world::meta::BlockFlag;
-        let rules = &state.rules;
         let campaign = state.is_campaign();
         let current_buildings = current_building_events(world);
         self.fog
             .get_or_insert_with(|| Box::new(std::array::from_fn(|_| None)));
-        if rules.static_fog && !self.loaded_static {
+        if state.rules.borrow().static_fog && !self.loaded_static {
             for event in self.push_static_blocks(world) {
                 if player_team == Some(event.team()) {
                     render_event(event);
@@ -412,11 +412,12 @@ impl FogControl {
                 .teams
                 .get(event.team())
                 .map_or(0, |data| data.players.len());
-            if !Team::get(i32::from(event.team())).is_only_ai(rules, campaign, players) {
+            if !Team::get(i32::from(event.team())).is_only_ai(&state.rules.borrow(), campaign, players) {
                 self.ensure_team(event.team()).dynamic_updated = true;
+                let static_fog = state.rules.borrow().static_fog;
                 self.push_event(
                     event,
-                    rules.static_fog,
+                    static_fog,
                     false,
                     player_team,
                     &mut render_event,
@@ -441,7 +442,6 @@ impl FogControl {
             .map(|unit| (unit.id, unit.team))
             .collect();
 
-        let mut discovered = Vec::new();
         if let Some(viewer) = player_team {
             let ids = world.building_group.copy();
             let mut indices = Vec::new();
@@ -450,43 +450,46 @@ impl FogControl {
                 let id = ids[index];
                 let build = &world.buildings[&id];
                 if !build.was_visible
-                    && !self.building_in_fog(build, viewer, world, rules, campaign)
+                    && !world.defense.in_fog_to(build, viewer).unwrap_or_else(|| {
+                        self.building_in_fog(build, viewer, world, &state.rules.borrow(), campaign)
+                    })
                 {
                     let build = world.buildings.get_mut(&id).unwrap();
                     build.visible_flags |= 1i64.wrapping_shl(u32::from(viewer));
                     build.was_visible = true;
-                    discovered.push(id);
+                    on_visible(world, &world.buildings[&id]);
                 }
             }
         }
         let mut dynamic = Vec::new();
         for &team in &state.teams.present {
             let team_data = state.teams.get(team).unwrap();
-            if Team::get(i32::from(team)).is_only_ai(rules, campaign, team_data.players.len()) {
+            if Team::get(i32::from(team)).is_only_ai(&state.rules.borrow(), campaign, team_data.players.len()) {
                 continue;
             }
             self.ensure_team(team);
             let mut unit_events = Vec::new();
-            for &id in &team_data.units {
-                let unit = units.units.get_mut(&id).unwrap();
-                let definition = &units.unit_types[&unit.type_id];
-                if definition.fog_radius <= 0.0 {
+            for reference in &team_data.units {
+                let unit = units.resolve_ref(world, reference, None);
+                let radius = units.resolve_unit_type(unit.type_ref()).fog_radius;
+                if radius <= 0.0 {
                     continue;
                 }
                 let x = unit.tile_x();
                 let y = unit.tile_y();
                 let position = x + y * self.width;
-                let event = FogEvent::new(x, y, definition.fog_radius as i32, team);
+                let event = FogEvent::new(x, y, radius as i32, team);
                 unit_events.push(event);
                 if unit.last_fog_pos != position {
+                    let static_fog = state.rules.borrow().static_fog;
                     self.push_event(
                         event,
-                        rules.static_fog,
+                        static_fog,
                         false,
                         player_team,
                         &mut render_event,
                     );
-                    unit.last_fog_pos = position;
+                    units.resolve_ref_mut(world, reference, None).last_fog_pos = position;
                     self.data_mut(team).unwrap().dynamic_updated = true;
                 }
             }
@@ -506,10 +509,9 @@ impl FogControl {
             self.update_dynamic();
             self.just_loaded = false;
         }
-        if rules.static_fog {
+        if state.rules.borrow().static_fog {
             self.update_static();
         }
-        discovered
     }
     pub fn building_in_fog(
         &self,
@@ -522,28 +524,10 @@ impl FogControl {
         if build.team == viewer || !rules.fog {
             return false;
         }
-        let block = &world.blocks[build.block as usize];
+        let block = world.resolve_block(&build.block);
         let x = build.tile_x();
         let y = build.tile_y();
-        let discovered = if rules.limit_map_area && world.get_darkness(x, y, rules) >= 3.0 {
-            false
-        } else if !rules.static_fog {
-            true
-        } else if block.size <= 2 {
-            self.is_discovered(Some(viewer), x, y, rules, campaign)
-        } else {
-            let offset = block.size / 2;
-            [
-                (x, y),
-                (x - offset, y - offset),
-                (x - offset, y + offset),
-                (x + offset, y + offset),
-                (x + offset, y - offset),
-            ]
-            .into_iter()
-            .any(|(x, y)| self.is_discovered(Some(viewer), x, y, rules, campaign))
-        };
-        if !discovered {
+        if !self.building_is_discovered(build, Some(viewer), world, rules, campaign) {
             return true;
         }
         for dx in 0..block.size {
@@ -560,6 +544,38 @@ impl FogControl {
             }
         }
         true
+    }
+    /// BuildingComp.isDiscovered, including its nullable headless viewer.
+    pub fn building_is_discovered(
+        &self,
+        build: &crate::world::Building,
+        viewer: Option<TeamId>,
+        world: &crate::core::World,
+        rules: &Rules,
+        campaign: bool,
+    ) -> bool {
+        let x = build.tile_x();
+        let y = build.tile_y();
+        if rules.limit_map_area && world.get_darkness(x, y, rules) >= 3.0 {
+            return false;
+        }
+        if viewer.is_none() || !rules.static_fog || !rules.fog {
+            return true;
+        }
+        let block = world.resolve_block(&build.block);
+        if block.size <= 2 {
+            return self.is_discovered(viewer, x, y, rules, campaign);
+        }
+        let offset = block.size / 2;
+        [
+            (x, y),
+            (x - offset, y - offset),
+            (x - offset, y + offset),
+            (x + offset, y + offset),
+            (x + offset, y - offset),
+        ]
+        .into_iter()
+        .any(|(x, y)| self.is_discovered(viewer, x, y, rules, campaign))
     }
     pub fn should_write(&self, rules: &Rules) -> bool {
         rules.fog && rules.static_fog && self.fog.is_some()
@@ -633,7 +649,7 @@ fn current_building_events(world: &crate::core::World) -> HashMap<crate::EntityI
         .values()
         .filter(|building| {
             world
-                .block(building.block)
+                .resolve_block(&building.block)
                 .flags
                 .contains(&crate::world::meta::BlockFlag::HasFogRadius)
         })

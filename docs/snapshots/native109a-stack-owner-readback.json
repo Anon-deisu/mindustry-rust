@@ -1,0 +1,39 @@
+{
+  "method": "Read-only existing root-owned 109a run evidence and compiled PE/PDB; no new build or native run",
+  "native109a_exe_sha256": "6c45b14d08813ee0e83278211356f1b251e9fd588340ddba35267ce068d4a12e",
+  "matching_image_and_pdb": true,
+  "stack_reserve_before": 1048576,
+  "stack_reserve_after": 1048576,
+  "frames": [
+    {
+      "function": "main",
+      "native107_bytes": 81880,
+      "native109a_bytes": 1000
+    },
+    {
+      "function": "ClientLauncher::advance",
+      "native107_bytes": 162008,
+      "native109a_bytes": 280
+    },
+    {
+      "function": "ClientLauncher::start async poll",
+      "native107_bytes": 404776,
+      "native109a_bytes": 7064
+    },
+    {
+      "function": "Application::new async poll",
+      "native107_bytes": 259912,
+      "native109a_bytes": 179064
+    }
+  ],
+  "nested_frame_total_before": 908576,
+  "nested_frame_total_after": 187408,
+  "reduction_bytes": 721168,
+  "root_native_startup_exit_code": 0,
+  "root_native_startup_pid": 48948,
+  "root_native_startup_captures": {
+    "native109a-startup-menu.png": "8a7b38a7d4f44a4c3d88cff296e53f5fa710835f804b45474d77868a8eba778a"
+  },
+  "root_native_startup_run_sha256": "d1618fdfef317b04b7dd5ec54143d1d3046af44fa70dc74b6b792661aac1d5bb",
+  "source_overlay_manifest_sha256": "46cde4d93dc5171b4660a060b1efd4eb151559663a4a09868a57d11553e14127"
+}

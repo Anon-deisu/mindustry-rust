@@ -1,0 +1,27 @@
+{
+  "snapshot": "ONE154b",
+  "status": "PASS_SCOPED_OFFICIAL_JAVA160_ADMISSION",
+  "accepted_utc": "2026-12-10T04:22:49.764449+00:00",
+  "desktop_sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
+  "source_manifest_sha256": "ecf5358b3a00ed48a68ae4702ac95800ff2715fd4e4a5995000a540b3376d51c",
+  "server_jar_sha256": "c3e5f934f237d2383febe4ad4ea05d895aabe45a75e1181d0b4363c94f1c41d9",
+  "evidence": {
+    "target\\verification\\wave154\\network_acceptance_next\\runtime\\run.json": "2ef4b251a9c6674f336d7ec0f43f64cffa6746fe0c0ea4b913de4c28cb65b255",
+    "target\\verification\\wave154\\network_acceptance_next\\runtime\\observations.json": "1b10c641620d7704f4ec5834366d42e323fc8e1b3fd23cf110958f4332fcea80",
+    "target\\verification\\wave154\\network_acceptance_next\\runtime\\join-world.png": "4d84d6ec6f9349cfd7374bf729c8450116e6c7c6b6a06cbdae17f540a322517e",
+    "target\\verification\\wave154\\network_acceptance_next\\runtime\\client-stderr.log": "66beb52672dfbf47d1180eaef05b600fb454f293f443107e2e7da18c121ba056",
+    "target\\verification\\wave154\\network_acceptance_next\\runtime\\server-stdout.log": "5404135ae216b5b060206a7960fb0a53c702dbf83d3b8dfc0c4beca804b61a8d",
+    "target\\verification\\wave154\\network_acceptance_next\\runtime\\server-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "root_visual_observation": "Actual Maze terrain, player unit on core, copper200 and build/HUD controls rendered; no Join/loading/error modal.",
+  "paired_server_observation": "Official Java160 version, one loopback player and Playing Maze while Rust client alive",
+  "client_frames": 560,
+  "client_exit_code": 0,
+  "java_exit_code": 0,
+  "launch_count": 1,
+  "scope_limits": [
+    "No combat/build/break/reconnect/multiclient/mod coverage",
+    "Does not exercise all12 new RPC receivers",
+    "No full protocol or game parity assertion"
+  ]
+}

@@ -7,14 +7,15 @@ pub struct PayloadVoid {
     pub incinerate_sound: String,
 }
 impl PayloadVoid {
-    pub fn new(mut payload: PayloadBlock) -> Self {
-        payload.block.outputs_payload = false;
-        payload.block.accepts_payload = true;
-        payload.block.update = true;
-        payload.block.rotate = false;
-        payload.block.size = 3;
+    pub fn new(block: &mut crate::world::Block) -> Self {
+        let mut payload = PayloadBlock::new(block);
+        block.outputs_payload = false;
+        block.accepts_payload = true;
+        block.update = true;
+        block.rotate = false;
+        block.size = 3;
         payload.payload_speed = 1.2;
-        payload.block.clip_size = 120.0;
+        block.clip_size = 120.0;
         Self {
             payload,
             incinerate_effect: "blastExplosion".into(),

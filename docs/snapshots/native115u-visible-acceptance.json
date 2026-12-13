@@ -1,0 +1,231 @@
+{
+  "status": "PARTIAL_NOT_APPROVED_FOR_DELIVERY",
+  "accepted": false,
+  "created_utc": "2026-12-05T14:58:14.819131+00:00",
+  "executable_sha256": "03cc44f155b0d557073f53d98ac5b66e24eeebf432a91c6349373b9f892c0455",
+  "source_manifest_sha256": "90c6a3c9fee98518678b6eb3e29f6d3b525b1f25e5806bdb2a59b6a1d058a859",
+  "run": {
+    "path": "target\\verification\\native115u-visible-run.json",
+    "sha256": "a7ee6e9f2d78198e3398bf8ce526f16a6287530f7dc1815bed2d5769f905d571",
+    "pid": 5432,
+    "exit_code": 0,
+    "start_utc": "2026-12-05T14:37:32.550992+00:00",
+    "end_utc": "2026-12-05T14:52:14.349647+00:00"
+  },
+  "verified": [
+    "Successful115u native startup",
+    "Real initial foreground gate passed",
+    "Real original menu and map-play UI entered via native input",
+    "Runtime original map save produced",
+    "Same game process exited0 naturally"
+  ],
+  "map_metadata": {
+    "build": "-1",
+    "controlGroups": "[null,null,null,null,null,null,null,null,null,null]",
+    "controlledType": "alpha",
+    "hasExternalAssets": "false",
+    "height": "256",
+    "locales": "{}",
+    "mapname": "Maze",
+    "mods": "[]",
+    "nocores": "false",
+    "playerteam": "1",
+    "playtime": "299305",
+    "saved": "1796482293044",
+    "sectorPreset": "",
+    "stats": "{\"enemyUnitsDestroyed\":0,\"wavesLasted\":0,\"buildingsBuilt\":0,\"buildingsDeconstructed\":0,\"buildingsDestroyed\":0,\"unitsCreated\":0,\"coreItemCount\":{},\"placedBlockCount\":{},\"destroyedBlockCount\":{}}",
+    "tick": "18008.694627821445",
+    "viewpos": "(888,672.2983)",
+    "wave": "2",
+    "wavetime": "3962.3188",
+    "width": "256"
+  },
+  "unverified": [
+    "Build-list wheel direction: captures occurred while window moved significantly between screen rectangles; no stable item order accepted",
+    "No actual conveyor with carried items built, so item size not accepted",
+    "Hover preview bounds not accepted; OCR did not show expected block-name header",
+    "World zoom and performance overlay wheel direction not exercised",
+    "Long settings-list scroll not exercised"
+  ],
+  "captures": [
+    {
+      "label": "initial-menu",
+      "hwnd": 12782924,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 87,
+        "top": 121,
+        "right": 1437,
+        "bottom": 1171
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115u-visible-initial-menu.png",
+      "sha256": "f97301f005d651cd1a6fd657038bdbb2588a5158d3d26402448b45878ebfea7e",
+      "bytes": 617846,
+      "utc_start": "2026-12-05T14:37:37.248441+00:00",
+      "utc_end": "2026-12-05T14:37:37.333828+00:00"
+    },
+    {
+      "label": "maze-search",
+      "hwnd": 12782924,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 115,
+        "top": 409,
+        "right": 1465,
+        "bottom": 1459
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115u-visible-maze-search.png",
+      "sha256": "3f489f3af05265f1dd51c14678f70ce960d82df90a5d82f1459ae2e382b89e70",
+      "bytes": 675442,
+      "utc_start": "2026-12-05T14:42:11.594164+00:00",
+      "utc_end": "2026-12-05T14:42:11.665857+00:00"
+    },
+    {
+      "label": "map-mode",
+      "hwnd": 12782924,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 115,
+        "top": 409,
+        "right": 1465,
+        "bottom": 1459
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115u-visible-map-mode.png",
+      "sha256": "559edfee0a572a9a914e75cde97af52139ce421e08a0c9ee7563eae9ded0b144",
+      "bytes": 669887,
+      "utc_start": "2026-12-05T14:42:11.918989+00:00",
+      "utc_end": "2026-12-05T14:42:12.011661+00:00"
+    },
+    {
+      "label": "play-submenu-actual",
+      "hwnd": 12782924,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 1196,
+        "top": 81,
+        "right": 2546,
+        "bottom": 1131
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115u-visible-play-submenu-actual.png",
+      "sha256": "d99ba44fe42b7179b8ca82cfa73dc315c588da70276ad65171686e8da5410d45",
+      "bytes": 639639,
+      "utc_start": "2026-12-05T14:44:31.708586+00:00",
+      "utc_end": "2026-12-05T14:44:31.797915+00:00"
+    },
+    {
+      "label": "maze-search-actual",
+      "hwnd": 12782924,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 1196,
+        "top": 81,
+        "right": 2546,
+        "bottom": 1131
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115u-visible-maze-search-actual.png",
+      "sha256": "7f5a2d5abe0d728a4703898f28069dac919ee72750653cb8efe9e90a6b56365f",
+      "bytes": 285860,
+      "utc_start": "2026-12-05T14:46:20.489916+00:00",
+      "utc_end": "2026-12-05T14:46:20.583249+00:00"
+    },
+    {
+      "label": "map-mode-actual",
+      "hwnd": 12782924,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 1196,
+        "top": 81,
+        "right": 2546,
+        "bottom": 1131
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115u-visible-map-mode-actual.png",
+      "sha256": "eb9c8f4732f83a0a4a642f14103b04c76d89b3fdcd2acecc89732365fa0b393a",
+      "bytes": 139225,
+      "utc_start": "2026-12-05T14:46:21.314598+00:00",
+      "utc_end": "2026-12-05T14:46:21.369560+00:00"
+    },
+    {
+      "label": "world-start",
+      "hwnd": 12782924,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 1145,
+        "top": 298,
+        "right": 2495,
+        "bottom": 1348
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115u-visible-world-start.png",
+      "sha256": "0dad4bf7e229abe6407246a62dd915d4398bc454672b13b401850d7a948615d3",
+      "bytes": 350320,
+      "utc_start": "2026-12-05T14:49:46.621025+00:00",
+      "utc_end": "2026-12-05T14:49:46.670337+00:00"
+    },
+    {
+      "label": "hover-first-icon",
+      "hwnd": 12782924,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 704,
+        "top": 466,
+        "right": 2054,
+        "bottom": 1516
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115u-visible-hover-first-icon.png",
+      "sha256": "ed11551ad4e39aa45f390d9e20a98c9a2afa3aaf8d2562c2fa6a8142e3627f7b",
+      "bytes": 350245,
+      "utc_start": "2026-12-05T14:49:47.409519+00:00",
+      "utc_end": "2026-12-05T14:49:47.469408+00:00"
+    },
+    {
+      "label": "build-list-down",
+      "hwnd": 12782924,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -29,
+        "top": 32,
+        "right": 1321,
+        "bottom": 1082
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115u-visible-build-list-down.png",
+      "sha256": "8da042977de62d0257c1b2e1bdf0d853ca4a57a764ac87bda5016fcbef10e5c9",
+      "bytes": 398638,
+      "utc_start": "2026-12-05T14:49:47.918816+00:00",
+      "utc_end": "2026-12-05T14:49:47.981961+00:00"
+    },
+    {
+      "label": "build-list-up",
+      "hwnd": 12782924,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -54,
+        "top": 114,
+        "right": 1296,
+        "bottom": 1164
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115u-visible-build-list-up.png",
+      "sha256": "47c0609364bd8aa548c4dd5297b9a7bd4b1ac14da6929f4c75177c3361280eac",
+      "bytes": 362416,
+      "utc_start": "2026-12-05T14:49:48.213722+00:00",
+      "utc_end": "2026-12-05T14:49:48.274439+00:00"
+    }
+  ],
+  "limitations": [
+    "Initial instant mouse down/up verification helper missed click; same PID was reattached with80ms native press",
+    "First helper asserted owned hit-test and exited; game stayed alive and was never restarted",
+    "Window screen rectangles changed greatly during later captures and repeated foreground loss occurred; cannot claim exclusive uncontaminated input",
+    "Game closed naturally while helper awaited next commands; no explicit normal Quit sequence was issued by helper"
+  ],
+  "root_executable_unchanged": true,
+  "no_source_or_user_profile_writes": true,
+  "no_additional_native_runs": true
+}

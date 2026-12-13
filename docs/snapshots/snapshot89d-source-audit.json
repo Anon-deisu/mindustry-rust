@@ -1,0 +1,100 @@
+{
+  "audited_utc": "2026-12-04T11:17:06.936415+00:00",
+  "snapshot": "snapshot89d-src",
+  "manifest_sha256": "77716aeec463376419565710c57e1e61d8363d86046e65803fc08d1e43914495",
+  "source_files": 1665,
+  "source_set_exact": true,
+  "all_source_hashes_match": true,
+  "parent": "19c040f78302e7d16ad8f69ce8cd0466967ae929",
+  "changed_from_published_parent": [
+    "crates/desktop/src/effect_preview.rs",
+    "crates/desktop/src/font.rs",
+    "crates/desktop/src/native_ui_scene.rs",
+    "crates/desktop/src/renderer.rs",
+    "crates/mindustry/src/editor/map_load_dialog.rs",
+    "crates/mindustry/src/editor/map_locales_dialog.rs",
+    "crates/mindustry/src/editor/wave_info_dialog.rs",
+    "crates/mindustry/src/graphics/draw.rs",
+    "crates/mindustry/src/ui/dialogs/about_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/banned_content_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/campaign_complete_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/canvas_edit_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/content_info_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/controls_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/database_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/discord_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/file_chooser_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/full_text_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/game_data_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/icon_select_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/load_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/loadout_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_editor_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_generate_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_list_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/network_widgets.rs",
+    "crates/mindustry/src/ui/dialogs/paused_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/research_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/restart_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/schematic_tags.rs",
+    "crates/mindustry/src/ui/dialogs/schematics_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/sector_select_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/settings_menu_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/weather_dialog.rs",
+    "crates/mindustry/src/ui/fragments/hud_fragment.rs",
+    "crates/mindustry/src/ui/fragments/menu_fragment.rs",
+    "crates/mindustry/src/ui/fragments/placement_fragment.rs",
+    "crates/mindustry/src/ui/fragments/player_list_fragment.rs",
+    "crates/mindustry/src/ui/item_selection.rs",
+    "crates/mindustry/src/ui/items_display.rs",
+    "crates/mindustry/src/ui/logic/l_canvas.rs",
+    "crates/mindustry/src/ui/mod.rs"
+  ],
+  "added_from_published_parent": [
+    "crates/mindustry/src/ui/icon_draw.rs"
+  ],
+  "removed_from_published_parent": [],
+  "vendor_bytes_unchanged": true,
+  "vendor_file_count": 554,
+  "license_records": [
+    {
+      "path": "LICENSE",
+      "sha256": "963392e038d7bea128e55cc67dd691c204593db3527060667f0c82f0f0a1be64",
+      "expected_sha256": "963392e038d7bea128e55cc67dd691c204593db3527060667f0c82f0f0a1be64",
+      "matches": true,
+      "matches_published_parent_blob": true
+    },
+    {
+      "path": "docs/licenses/ARC-LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "expected_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "matches": true,
+      "matches_published_parent_blob": true
+    },
+    {
+      "path": "docs/licenses/OPENJDK17-LICENSE",
+      "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726",
+      "expected_sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726",
+      "matches": true,
+      "matches_published_parent_blob": true
+    },
+    {
+      "path": "docs/licenses/FREETYPE-LICENSE",
+      "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f",
+      "expected_sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f",
+      "matches": true,
+      "matches_published_parent_blob": true
+    },
+    {
+      "path": "crates/native/freetype-sys/LICENSE",
+      "sha256": "8911cb953a89daca54f0ab96616f5e447e2b1399fba7ec098872cfdacde5354b",
+      "expected_sha256": "8911cb953a89daca54f0ab96616f5e447e2b1399fba7ec098872cfdacde5354b",
+      "matches": true,
+      "matches_published_parent_blob": true
+    }
+  ],
+  "later_live_migration_not_copied": true
+}

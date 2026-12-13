@@ -1,0 +1,25 @@
+{
+  "status": "ACCEPTED_ADDITIONAL122C_VISUAL_SCOPES",
+  "accepted_utc": "2026-12-06T06:05:47.062653+00:00",
+  "executable_sha256": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
+  "evidence": {
+    "salvo_controlled_motion": {
+      "path": "target\\verification\\user-turret-fidelity\\native122c-dynamic\\acceptance.json",
+      "sha256": "bf4fde4438fdcc96f5b9a926349d44f991cc1f75b367d5a96b530b88b55ea015"
+    },
+    "large_menu_hover": {
+      "path": "target\\verification\\user-build-preview-scale\\native122c-large\\manifest.json",
+      "sha256": "b43a424f1c3ce003e2128ee9e7738086ed49098685e43c36df8e6540a92b9c8b"
+    }
+  },
+  "root_review": [
+    "Directly viewed Salvo actual-framebuffer contact sheet; independent side parts, rearward barrel motion, additive hot barrel and cold recovery are visible. Real copper supply and manual shooting produced bullets.",
+    "Directly viewed large PayloadSource menu-hover framebuffer and reviewed source/measurements. Actual header matches original32*S=48px despite5x5world footprint."
+  ],
+  "limits": [
+    "Salvo automatic enemy targeting was not exercised because sampled enemies stayed outside range; no all-turret claim.",
+    "Large hover and historical conveyor cover two specific build-menu headers, not all preview actors."
+  ],
+  "new_runs_by_root": 0,
+  "existing_delivery_metadata_unchanged": true
+}

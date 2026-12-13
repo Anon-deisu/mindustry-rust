@@ -1,0 +1,726 @@
+--- a/crates/desktop/src/effect_preview.rs
++++ b/crates/desktop/src/effect_preview.rs
+@@ -283,9 +283,15 @@
+                 character,
+                 font,
+                 bounds: b,
++                fit,
+             } => {
+                 let (w, h) = if let Some(g) = self.fonts.content_glyph(*font, *character) {
+-                    (g.width as f32, g.height as f32)
++                    if *fit {
++                        let region = self.preview_region(&g.region.name);
++                        (region.width, region.height)
++                    } else {
++                        (g.width as f32, g.height as f32)
++                    }
+                 } else {
+                     let g = self
+                         .fonts
+@@ -296,12 +302,15 @@
+                     }
+                     (g.width as f32, g.height as f32)
+                 };
+-                out.extend(rect(
+-                    (b[0] + b[2] / 2.0 - w / 2.0) as i32 as f32,
+-                    (b[1] + b[3] / 2.0 - h / 2.0) as i32 as f32,
+-                    w,
+-                    h,
+-                ));
++                let min_size = if *fit {
++                    [w * self.fonts.ui_scale(), h * self.fonts.ui_scale()]
++                } else {
++                    [w, h]
++                };
++                let [x, y, w, h] = mindustry::graphics::draw::glyph_drawable_rect(
++                    *b, min_size, *fit,
++                );
++                out.extend(rect(x, y, w, h));
+             }
+             Primitive::Quad(p) | Primitive::TexturedQuad { points: p, .. } => out.extend(p),
+             Primitive::Polygon(p) => {
+--- a/crates/desktop/src/font.rs
++++ b/crates/desktop/src/font.rs
+@@ -470,6 +470,11 @@
+         size / self.native_size(kind)
+     }
+ 
++    /// The Scl value used when these native UI glyphs were loaded.
++    pub fn ui_scale(&self) -> f32 {
++        self.ui_scale
++    }
++
+     pub fn native_size(&self, kind: FontKind) -> f32 {
+         font_size(kind)
+             * if kind == FontKind::Logic {
+--- a/crates/desktop/src/renderer.rs
++++ b/crates/desktop/src/renderer.rs
+@@ -1654,8 +1654,8 @@
+                 *markup,
+                 *rotation_alignment,
+             )?,
+-            Primitive::GlyphDrawable { character, font, bounds } => {
+-                self.glyph_drawable(*character, *font, *bounds, command.color)?;
++            Primitive::GlyphDrawable { character, font, bounds, fit } => {
++                self.glyph_drawable(*character, *font, *bounds, *fit, command.color)?;
+             }
+             Primitive::TextWrapped {
+                 text,
+@@ -1835,27 +1835,40 @@
+         Ok(glyph)
+     }
+ 
+-    /// Fonts.getGlyph's TextureRegionDrawable uses the natural glyph bitmap,
+-    /// centered in its layout bounds, with Java's truncating integer positions.
++    /// Fonts.getGlyph's Drawable and Icon.getRegion Image share the same bitmap;
++    /// their natural/fit layout contracts differ before the parent transform.
+     fn glyph_drawable(
+         &mut self,
+         character: char,
+         font: FontKind,
+         bounds: [f32; 4],
++        fit: bool,
+         color: Color,
+     ) -> Result<(), Box<dyn Error>> {
+         let (texture, uv, width, height) = if let Some(glyph) = self.fonts.content_glyph(font, character) {
+             let name = glyph.region.name.clone();
+-            let (width, height) = (glyph.width as f32, glyph.height as f32);
++            let bitmap = [glyph.width as f32, glyph.height as f32];
+             let (region, texture) = self.region(&name)?;
++            let [width, height] = if fit {
++                [region.width, region.height]
++            } else {
++                bitmap
++            };
+             (texture, region.uv, width, height)
+         } else {
+             let glyph = self.glyph(font, character, self.fonts.native_size(font))?;
+             let Some(texture) = glyph.texture else { return Ok(()) };
+             (texture, [0.0, 0.0, 1.0, 1.0], glyph.size[0], glyph.size[1])
+         };
+-        let x = (bounds[0] + bounds[2] / 2.0 - width / 2.0) as i32 as f32;
+-        let y = (bounds[1] + bounds[3] / 2.0 - height / 2.0) as i32 as f32;
++        let min_size = if fit {
++            // TextureRegionDrawable.setRegion applies Scl to its minimum size.
++            [width * self.fonts.ui_scale(), height * self.fonts.ui_scale()]
++        } else {
++            [width, height]
++        };
++        let [x, y, width, height] = mindustry::graphics::draw::glyph_drawable_rect(
++            bounds, min_size, fit,
++        );
+         self.quad(rect(x, y, width, height), uv, texture, color);
+         Ok(())
+     }
+--- a/crates/mindustry/src/editor/map_load_dialog.rs
++++ b/crates/mindustry/src/editor/map_load_dialog.rs
+@@ -227,13 +227,10 @@
+                     .unwrap()
+                     .draw(list, b, s, 1.);
+                 list.color = WHITE;
+-                list.text(
+-                    icon_code(icon).unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code(icon).unwrap(),
+                     [b.x + 30. * s, b.y + b.height / 2.],
+-                    s,
+-                    0.,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+                 list.text_wrapped(
+                     bundle.resolve(name),
+--- a/crates/mindustry/src/editor/map_locales_dialog.rs
++++ b/crates/mindustry/src/editor/map_locales_dialog.rs
+@@ -1133,13 +1133,10 @@
+                         0.,
+                     );
+                 } else {
+-                    list.text(
+-                        value,
++                    crate::ui::icon_draw::centered(
++                        list,
++                        value.chars().next().unwrap(),
+                         [r.x + r.width / 2., r.y + r.height / 2.],
+-                        s,
+-                        0.,
+-                        align::CENTER,
+-                        FontKind::Icon,
+                     );
+                 }
+             } else {
+--- a/crates/mindustry/src/editor/wave_info_dialog.rs
++++ b/crates/mindustry/src/editor/wave_info_dialog.rs
+@@ -1173,13 +1173,11 @@
+             drawable.draw(list, b, self.frame.scale, 1.0);
+         }
+         list.color = WHITE;
+-        list.text(
+-            icon_code(name).unwrap().to_string(),
++        crate::ui::icon_draw::centered_font(
++            list,
++            icon_code(name).unwrap(),
++            icon_font(name),
+             [b.x + b.width / 2.0, b.y + b.height / 2.0],
+-            self.frame.scale,
+-            0.0,
+-            align::CENTER,
+-            icon_font(name),
+         );
+     }
+     pub fn draw(
+--- a/crates/mindustry/src/graphics/draw.rs
++++ b/crates/mindustry/src/graphics/draw.rs
+@@ -119,14 +119,47 @@
+         integer_positions: bool,
+         markup: bool,
+     },
+-    /// Fonts.getGlyph Drawable: intrinsic glyph bitmap, centered in bounds.
++    /// Glyph bitmap: Fonts.getGlyph's native Drawable, or its TextureRegion
++    /// displayed by an Image with Scaling.fit.
+     GlyphDrawable {
+         character: char,
+         font: FontKind,
+         bounds: [f32; 4],
++        fit: bool,
+     },
+     PushClip([f32; 4]),
+     PopClip,
++}
++
++/// Shared bitmap geometry for native drawing and effect bounds. Image.layout
++/// truncates its local centered offsets, whereas Fonts.getGlyph truncates the
++/// absolute lower-left bitmap position. The captured parent transform is applied
++/// only after this local geometry is computed.
++pub fn glyph_drawable_rect(bounds: [f32; 4], min_size: [f32; 2], fit: bool) -> [f32; 4] {
++    let [width, height] = min_size;
++    if fit {
++        // Arc Scaling.fit chooses which dimension limits the aspect-preserving size.
++        let scale = if bounds[3] / bounds[2] > height / width {
++            bounds[2] / width
++        } else {
++            bounds[3] / height
++        };
++        let image_width = width * scale;
++        let image_height = height * scale;
++        [
++            bounds[0] + (bounds[2] / 2.0 - image_width / 2.0) as i32 as f32,
++            bounds[1] + (bounds[3] / 2.0 - image_height / 2.0) as i32 as f32,
++            image_width,
++            image_height,
++        ]
++    } else {
++        [
++            (bounds[0] + bounds[2] / 2.0 - width / 2.0) as i32 as f32,
++            (bounds[1] + bounds[3] / 2.0 - height / 2.0) as i32 as f32,
++            width,
++            height,
++        ]
++    }
+ }
+ 
+ #[derive(Clone, Debug, PartialEq)]
+@@ -343,6 +376,16 @@
+             character,
+             font,
+             bounds,
++            fit: false,
++        });
++    }
++    /// Icon.getRegion displayed as an Image with Scaling.fit and center alignment.
++    pub fn glyph_region_fit(&mut self, character: char, font: FontKind, bounds: [f32; 4]) {
++        self.push(Primitive::GlyphDrawable {
++            character,
++            font,
++            bounds,
++            fit: true,
+         });
+     }
+     pub fn push_clip(&mut self, rect: [f32; 4]) {
+--- a/crates/mindustry/src/ui/dialogs/content_info_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/content_info_dialog.rs
+@@ -121,6 +121,7 @@
+     },
+     Glyph {
+         character: char,
++        font: FontKind,
+         size: f32,
+         color: crate::arc::graphics::Color,
+     },
+@@ -154,8 +155,17 @@
+     gap: f32,
+     min_width: f32,
+     uniform: bool,
++    // Explicit Table.Cell.top() declarations; other cells retain Arc's center default.
++    top_cells: Vec<(usize, usize)>,
++    bottom_pads: Vec<(usize, usize, f32)>,
+ }
+ impl InfoTable {
++    fn bottom_pad(&self, row: usize, column: usize) -> f32 {
++        self.bottom_pads
++            .iter()
++            .find(|&&(r, c, _)| r == row && c == column)
++            .map_or(0.0, |&(_, _, pad)| pad)
++    }
+     fn panel(compact: bool) -> Self {
+         Self {
+             panel: true,
+@@ -300,7 +310,9 @@
+                 ],
+                 None => [
+                     metrics.width(text, *font, self.scale),
+-                    metrics.line_height(*font, self.scale) * text.lines().count().max(1) as f32,
++                    // Width zero disables automatic wrapping in GlyphLayout;
++                    // preserve only the label's original explicit line breaks.
++                    metrics.wrapped_height(text, *font, self.scale, 0.0),
+                 ],
+             },
+             InfoCell::Image {
+@@ -350,7 +362,7 @@
+         } else {
+             0.0
+         };
+-        for row in &table.rows {
++        for (row_index, row) in table.rows.iter().enumerate() {
+             let sizes: Vec<_> = row
+                 .iter()
+                 .map(|cell| self.info_cell_size(cell, metrics))
+@@ -358,8 +370,14 @@
+             let row_width = sizes.iter().map(|size| size[0].max(uniform)).sum::<f32>()
+                 + row.len().saturating_sub(1) as f32 * table.gap * self.scale;
+             width = width.max(row_width);
+-            height +=
+-                sizes.iter().map(|size| size[1]).fold(0.0_f32, f32::max) + table.gap * self.scale;
++            height += sizes
++                .iter()
++                .enumerate()
++                .map(|(column_index, size)| {
++                    size[1] + table.bottom_pad(row_index, column_index) * self.scale
++                })
++                .fold(0.0_f32, f32::max)
++                + table.gap * self.scale;
+         }
+         [
+             width + table.margin * 2.0 * self.scale,
+@@ -404,11 +422,29 @@
+         };
+         let margin = table.margin * self.scale;
+         let mut cy = y - margin;
+-        for row in &table.rows {
++        for (row_index, row) in table.rows.iter().enumerate() {
+             let mut cx = x + margin;
+-            let mut height = 0.0_f32;
+-            for cell in row {
+-                let cell_size = self.info_cell_size(cell, metrics);
++            // Arc Table measures the entire row before positioning any child.
++            let sizes: Vec<_> = row
++                .iter()
++                .map(|cell| self.info_cell_size(cell, metrics))
++                .collect();
++            let height = sizes
++                .iter()
++                .enumerate()
++                .map(|(column_index, size)| {
++                    size[1] + table.bottom_pad(row_index, column_index) * self.scale
++                })
++                .fold(0.0_f32, f32::max);
++            for (column_index, (cell, &cell_size)) in row.iter().zip(&sizes).enumerate() {
++                let cy = if table.top_cells.contains(&(row_index, column_index)) {
++                    cy
++                } else {
++                    cy - (height
++                        - cell_size[1]
++                        - table.bottom_pad(row_index, column_index) * self.scale)
++                        / 2.0
++                };
+                 let width = cell_size[0]
+                     .max(uniform)
+                     .max(if row.len() == 1 && !table.uniform {
+@@ -421,18 +457,13 @@
+                     }
+                     InfoCell::Glyph {
+                         character,
++                        font,
+                         size,
+                         color,
+                     } => {
+                         list.color = *color;
+-                        list.text(
+-                            character.to_string(),
+-                            [cx + size * self.scale / 2.0, cy - size * self.scale / 2.0],
+-                            self.scale * size / 30.0,
+-                            0.0,
+-                            align::CENTER,
+-                            FontKind::Icon,
+-                        );
++                        let side = size * self.scale;
++                        list.glyph_region_fit(*character, *font, [cx, cy - side, side, side]);
+                     }
+                     InfoCell::Text {
+                         text,
+@@ -443,22 +474,21 @@
+                     } => {
+                         list.color = WHITE;
+                         let tx = if *center { cx + width / 2.0 } else { cx };
+-                        let align = if *center {
+-                            align::CENTER | align::TOP
+-                        } else {
+-                            align::LEFT | align::TOP
+-                        };
++                        // Label's default alignment centers its GlyphLayout inside
++                        // the measured label actor, independently of Cell.top().
++                        let align = if *center { align::CENTER } else { align::LEFT };
++                        let center_y = cy - cell_size[1] / 2.0;
+                         if let Some(wrap) = wrap {
+                             list.text_wrapped(
+                                 text,
+-                                [tx, cy],
++                                [tx, center_y],
+                                 wrap * self.scale,
+                                 self.scale,
+                                 align,
+                                 *font,
+                             );
+                         } else {
+-                            list.text(text, [tx, cy], self.scale, 0.0, align, *font);
++                            list.text(text, [tx, center_y], self.scale, 0.0, align, *font);
+                         }
+                         if let Some((key, name)) = link {
+                             self.links.push((
+@@ -514,10 +544,10 @@
+                         list.color = WHITE;
+                         list.text(
+                             label,
+-                            [cx, cy],
++                            [cx, cy - line / 2.0],
+                             self.scale,
+                             0.0,
+-                            align::LEFT | align::TOP,
++                            align::LEFT,
+                             FontKind::Default,
+                         );
+                         let expanded = self.expanded.contains(key);
+@@ -531,15 +561,10 @@
+                         } else {
+                             WHITE
+                         };
+-                        list.text(
+-                            icon_code(if expanded { "upOpen" } else { "downOpen" })
+-                                .unwrap()
+-                                .to_string(),
++                        crate::ui::icon_draw::centered(
++                            list,
++                            icon_code(if expanded { "upOpen" } else { "downOpen" }).unwrap(),
+                             [bx + 4.0 * self.scale, cy - line / 2.0],
+-                            self.scale * 8.0 / 30.0,
+-                            0.0,
+-                            align::CENTER,
+-                            FontKind::Icon,
+                         );
+                         self.toggles.push((bounds, key.clone()));
+                         let progress = self.collapse_progress(key);
+@@ -575,7 +600,6 @@
+                     }
+                 }
+                 cx += width + table.gap * self.scale;
+-                height = height.max(cell_size[1]);
+             }
+             cy -= height + table.gap * self.scale;
+         }
+@@ -689,6 +713,7 @@
+                 },
+                 InfoCell::Glyph {
+                     character: icon_code("info").unwrap(),
++                    font: FontKind::Icon,
+                     size: 20.0,
+                     color: crate::arc::graphics::Color::LIGHT_GRAY,
+                 },
+@@ -698,10 +723,8 @@
+                 },
+                 InfoCell::text(format!("[lightgray]{text}")),
+             ]);
+-            info.rows.push(vec![InfoCell::Space {
+-                width: 0.0,
+-                height: 10.0,
+-            }]);
++            // The source pads only the label's cell, not the whole info row.
++            info.bottom_pads.push((0, 3, 10.0));
+             table.table(info);
+         }
+     }
+@@ -1083,6 +1106,9 @@
+             )
+         };
+         if !compact && turret.is_none() {
++            // StatValues.ammo explicitly top-aligns only the icon and name;
++            // an optional consumption-rate label uses the default cell center.
++            table.top_cells.extend([(0, 0), (0, 1)]);
+             let mut row = vec![
+                 InfoCell::content(content, hidden, 24.0),
+                 InfoCell::text(&content.localized_name),
+@@ -1232,7 +1258,8 @@
+                 };
+                 table.rows.push(vec![
+                     InfoCell::Glyph {
+-                        character: icon_code("arrowNote").unwrap(),
++                        character: icon_code("arrowNoteSmall").unwrap(),
++                        font: FontKind::Default,
+                         size: 15.0,
+                         color: crate::graphics::Pal::STAT,
+                     },
+@@ -1513,15 +1540,10 @@
+             } else {
+                 crate::graphics::Pal::DARKER_GRAY
+             };
+-            list.text(
+-                icon_code(if banned { "cancel" } else { "lock" })
+-                    .unwrap()
+-                    .to_string(),
++            crate::ui::icon_draw::centered(
++                list,
++                icon_code(if banned { "cancel" } else { "lock" }).unwrap(),
+                 [x + width / 2.0, y - size / 2.0],
+-                self.scale * 40.0 / 30.0,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+             return (width, size + 10.0 * self.scale);
+         }
+@@ -1819,13 +1841,10 @@
+         let arrow = Bounds::new(x + from_width, y - height, arrow_width, height);
+         styles.drawables["grayPanel"].draw(list, arrow, self.scale, 1.0);
+         list.color = crate::graphics::Pal::DARKISH_GRAY;
+-        list.text(
+-            icon_code("right").unwrap().to_string(),
++        crate::ui::icon_draw::centered(
++            list,
++            icon_code("right").unwrap(),
+             [arrow.x + arrow.width / 2.0, arrow.y + height / 2.0],
+-            self.scale * 40.0 / 30.0,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         let line = metrics.line_height(FontKind::Default, self.scale);
+         (
+@@ -2907,19 +2926,23 @@
+                 x = pane.x + (pane.width - header_width) / 2.0 - self.scroll_x;
+             }
+             if let Some(label) = row.label {
++                // ContentInfoDialog explicitly puts the statistic label's CELL
++                // at the top. Its Label still centers text inside its own
++                // measured actor, including the font descent space.
++                let label_height = metrics.wrapped_height(&label, FontKind::Default, self.scale, 0.0);
+                 list.color = WHITE;
+                 list.text(
+                     &label,
+-                    [x, y],
++                    [x, y - label_height / 2.0],
+                     self.scale,
+                     0.0,
+-                    align::LEFT | align::TOP,
++                    align::LEFT,
+                     FontKind::Default,
+                 );
+                 let width = metrics.width(&label, FontKind::Default, self.scale);
+                 if let Some(info) = row.info {
+                     self.info_tips
+-                        .push((Bounds::new(x, y - line_height, width, line_height), info));
++                        .push((Bounds::new(x, y - label_height, width, label_height), info));
+                 }
+                 x += width;
+             }
+@@ -2932,7 +2955,7 @@
+                         text,
+                         FontKind::Default,
+                         self.scale,
+-                        metrics.width(text, FontKind::Default, self.scale),
++                        0.0,
+                     ),
+                     _ => unreachable!("Content title is icon and text"),
+                 }).fold(0.0_f32, f32::max)
+--- a/crates/mindustry/src/ui/dialogs/database_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/database_dialog.rs
+@@ -440,13 +440,11 @@
+             let center = [b.x + b.width / 2.0, b.y + b.height / 2.0];
+             if key == context.sun() {
+                 list.color = WHITE;
+-                list.text(
+-                    icon_code("eyeSmall").unwrap().to_string(),
++                crate::ui::icon_draw::centered_font(
++                    list,
++                    icon_code("eyeSmall").unwrap(),
++                    icon_font("eyeSmall"),
+                     center,
+-                    s,
+-                    0.0,
+-                    align::CENTER,
+-                    icon_font("eyeSmall"),
+                 );
+             } else if let Some((icon, color)) = context.planet_icon(key) {
+                 list.color = color;
+@@ -456,14 +454,7 @@
+                     Some(glyph) => (glyph, icon_font(icon)),
+                     None => (icon_code("commandRally").unwrap(), icon_font("commandRally")),
+                 };
+-                list.text(
+-                    glyph.to_string(),
+-                    center,
+-                    s,
+-                    0.0,
+-                    align::CENTER,
+-                    font,
+-                );
++                crate::ui::icon_draw::centered_font(list, glyph, font, center);
+             } else {
+                 list.color = WHITE;
+                 Self::draw_content_icon(list, context, key, b);
+@@ -546,13 +537,11 @@
+                         if context.is_game() {
+                             if context.patched(key) {
+                                 list.color = rgba(0xffffff80);
+-                                list.text(
+-                                    icon_code("fileSmall").unwrap().to_string(),
++                                crate::ui::icon_draw::centered_font(
++                                    list,
++                                    icon_code("fileSmall").unwrap(),
++                                    icon_font("fileSmall"),
+                                     [b.x + b.width - 6.0 * s, b.y + 6.0 * s],
+-                                    s * 0.5,
+-                                    0.0,
+-                                    align::CENTER,
+-                                    icon_font("fileSmall"),
+                                 );
+                             }
+                             if context.banned(key) {
+--- a/crates/mindustry/src/ui/dialogs/loadout_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/loadout_dialog.rs
+@@ -363,24 +363,19 @@
+                     .unwrap()
+                     .draw(list, bounds, self.scale, 1.0);
+                 list.color = WHITE;
+-                list.text(
+-                    if i == 0 {
+-                        "-".into()
+-                    } else if i == 1 {
+-                        "+".into()
+-                    } else {
+-                        icon_code("pencil").unwrap().to_string()
+-                    },
+-                    [bounds.x + 20.0 * self.scale, bounds.y + 20.0 * self.scale],
+-                    self.scale,
+-                    0.0,
+-                    align::CENTER,
+-                    if i == 2 {
+-                        FontKind::Icon
+-                    } else {
+-                        FontKind::Default
+-                    },
+-                );
++                let center = [bounds.x + 20.0 * self.scale, bounds.y + 20.0 * self.scale];
++                if i == 2 {
++                    crate::ui::icon_draw::centered(list, icon_code("pencil").unwrap(), center);
++                } else {
++                    list.text(
++                        if i == 0 { "-" } else { "+" },
++                        center,
++                        self.scale,
++                        0.0,
++                        align::CENTER,
++                        FontKind::Default,
++                    );
++                }
+             }
+             let item = &items[stack.item as usize];
+             let icon = item
+--- a/crates/mindustry/src/ui/dialogs/research_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/research_dialog.rs
+@@ -864,17 +864,26 @@
+                     );
+                 }
+             } else {
+-                list.text(
+-                    icon_code("lock").unwrap().to_string(),
+-                    [
+-                        bounds.x + bounds.width / 2.0,
+-                        bounds.y + bounds.height / 2.0,
+-                    ],
+-                    self.scale * self.zoom,
++                // Research's ImageButton owns a normal TextureRegionDrawable:
++                // Icon.lock.getRegion() is fit to its 32-unit Image, before the
++                // parent View zoom transform is applied.
++                let parent_transform = list.transform;
++                let mut image_transform = crate::arc::math::Mat::new();
++                image_transform.set_affine(
++                    self.zoom,
+                     0.0,
+-                    align::CENTER,
++                    bounds.x,
++                    0.0,
++                    self.zoom,
++                    bounds.y,
++                );
++                list.transform.mul(&image_transform);
++                list.glyph_region_fit(
++                    icon_code("lock").unwrap(),
+                     FontKind::Icon,
++                    [14.0 * self.scale, 14.0 * self.scale, 32.0 * self.scale, 32.0 * self.scale],
+                 );
++                list.transform = parent_transform;
+             }
+         }
+         let item_margin = if self.viewport[1] > self.viewport[0] && self.roots(view).len() > 1 {
+--- a/crates/mindustry/src/ui/icon_draw.rs
++++ b/crates/mindustry/src/ui/icon_draw.rs
+@@ -6,5 +6,10 @@
+ /// The icon font is rasterized at the UI scale already; cell size does not
+ /// rescale Fonts.getGlyph's bitmap. Inline glyphs remain ordinary text.
+ pub fn centered(list: &mut DrawList, character: char, center: [f32; 2]) {
+-    list.glyph_drawable(character, FontKind::Icon, [center[0], center[1], 0.0, 0.0]);
++    centered_font(list, character, FontKind::Icon, center);
+ }
++
++/// Small generated icons use Fonts.def, while normal icons use Fonts.icon.
++pub fn centered_font(list: &mut DrawList, character: char, font: FontKind, center: [f32; 2]) {
++    list.glyph_drawable(character, font, [center[0], center[1], 0.0, 0.0]);
++}
+--- a/crates/mindustry/src/ui/logic/l_canvas.rs
++++ b/crates/mindustry/src/ui/logic/l_canvas.rs
+@@ -788,16 +788,13 @@
+                 } else {
+                     WHITE
+                 };
+-                list.text(
+-                    icon_code(icon).unwrap().to_string(),
++                crate::ui::icon_draw::centered(
++                    list,
++                    icon_code(icon).unwrap(),
+                     [
+                         bounds.x + bounds.width / 2.0,
+                         bounds.y + bounds.height / 2.0,
+                     ],
+-                    self.scale * 0.8,
+-                    0.0,
+-                    align::CENTER,
+-                    FontKind::Icon,
+                 );
+             }
+             for (position, field) in self.fields(&element.statement)
+@@ -959,9 +956,12 @@
+                 let button = self.effect_color_button(bounds);
+                 styles.get("logict").drawable("up").unwrap().draw(list, button, self.scale, 1.0);
+                 list.color = WHITE;
+-                list.text(icon_code("pencilSmall").unwrap().to_string(),
+-                    [button.x + button.width/2.0, button.y + button.height/2.0],
+-                    self.scale, 0.0, align::CENTER, crate::ui::fonts::icon_font("pencilSmall"));
++                crate::ui::icon_draw::centered_font(
++                    list,
++                    icon_code("pencilSmall").unwrap(),
++                    crate::ui::fonts::icon_font("pencilSmall"),
++                    [button.x + button.width / 2.0, button.y + button.height / 2.0],
++                );
+             }
+         } else {
+             styles

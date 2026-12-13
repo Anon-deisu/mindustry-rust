@@ -1,0 +1,80 @@
+{
+  "snapshot": "ONE157a",
+  "status": "PASS_OFFICIAL_JAVA160_MAZE_POWER_PLACEMENT",
+  "accepted_utc": "2026-12-12T08:55:10.397856+00:00",
+  "desktop_sha256": "06e8355cf5fba539e00cd7677d39dc0af175c8b0b8916d8b3dacbb3b2badca7a",
+  "source_manifest_sha256": "57496d7fc73b8ffff05d0f905cf90d2ef12107ce07283fdeb6833df9d8f51cde",
+  "server_jar_sha256": "c3e5f934f237d2383febe4ad4ea05d895aabe45a75e1181d0b4363c94f1c41d9",
+  "evidence": {
+    "target\\verification\\wave154\\network157\\runtime\\run.json": "2d0120a8a86dc89466921b515b81bedf1d0e4973633743e4cae0dff5a65fed46",
+    "target\\verification\\wave154\\network157\\runtime\\observations.json": "e1bf7ffbbc02f62aa121f8278963f5aa9b891ae8701f3b56c9063236014599ab",
+    "target\\verification\\wave154\\network157\\runtime\\client-stderr.log": "4ec87e263d1f164e68e3ca839fcf21819e2f80af32f08254ec6b5f81511817c5",
+    "target\\verification\\wave154\\network157\\runtime\\server-stdout.log": "405e36b538ead886cc656e04a7a78790589c6c38becb092ad56843915f4de89b",
+    "target\\verification\\wave154\\network157\\runtime\\server-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "target\\verification\\wave154\\network157\\runtime\\input.events": "7957602ed0d763b88f686f71b60992e878cbc17d767cb22d042edcd26da9be32",
+    "target\\verification\\wave154\\network157\\runtime\\preview.png": "24a887799a3276506d35f2c4a06c598b83b11304d03b0103d32027e7fccd6720",
+    "target\\verification\\wave154\\network157\\runtime\\link-preview.png": "56e1a3488e18358ccbfd7e27d182a9ac224c69236dd89306ac608c8070c47f81",
+    "target\\verification\\wave154\\network157\\runtime\\linked.png": "6acbd5969580429249547e833c2daeb71a03b559415a62451c9b7d14b43b1899",
+    "target\\verification\\wave154\\network157\\runtime\\removed.png": "8d36ae75c97081cc861e3a79e2d650c5074010f209ce266151f22c59c41b6f1e"
+  },
+  "trace": [
+    {
+      "frame": 290,
+      "node_tiles": []
+    },
+    {
+      "frame": 361,
+      "node_tiles": []
+    },
+    {
+      "frame": 499,
+      "node_tiles": [
+        [
+          115,
+          84
+        ]
+      ]
+    },
+    {
+      "frame": 680,
+      "node_tiles": [
+        [
+          115,
+          84
+        ],
+        [
+          115,
+          88
+        ]
+      ]
+    },
+    {
+      "frame": 891,
+      "node_tiles": [
+        [
+          115,
+          84
+        ]
+      ]
+    },
+    {
+      "frame": 915,
+      "node_tiles": [
+        [
+          115,
+          84
+        ]
+      ]
+    }
+  ],
+  "root_visual_observation": "Held power-node radius, link preview toward first node, connected orange line after building second node, then one node with no line after removal.",
+  "paired_server_observation": "Official Java build 160 showed one loopback player on Maze during play and zero after exit.",
+  "client_frames": 930,
+  "client_exit_code": 0,
+  "java_exit_code": 0,
+  "launch_count": 1,
+  "scope_limits": [
+    "Live server reports player and map. Node state comes from the rendered client and building traces.",
+    "Enemy blocker targeting, carried reactors, reconnection, public servers and extended sync remain unverified."
+  ]
+}

@@ -1,5 +1,7 @@
 # 逐文件人工验收记录
 
+> Historical document retained from snapshot05a. Its feature, ownership and approval statements describe that published snapshot, not diagnostic43. Current checkpoint limits and changed module-chain review status are documented in WIP43.md.
+
 审批人：主线程 `/root`。官方基准：`19a0f40d44514f4802a8b79770456e7e32e34da0`。当前仅批准以下六个文件；其余自动来源关联全部保持 `partial`。
 
 | 官方源码 → Rust 实现 | 源码对照范围 |

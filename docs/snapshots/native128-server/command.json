@@ -1,0 +1,30 @@
+{
+  "status": "RUNNING",
+  "start_utc": "2026-12-07T08:36:20.493297+00:00",
+  "reused_route": "run_network115s_visible.py:182-185 headless spawn with MINDUSTRY_ASSETS, isolated cwd, piped stdin and CREATE_NO_WINDOW; no desktop/client branch.",
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic128b-bin\\mindustry-server.exe"
+  ],
+  "cwd": "D:\\MDT\\mindustryrust\\target\\verification\\native128-server\\profile",
+  "environment": {
+    "MINDUSTRY_ASSETS": "D:\\MDT\\mindustryrust\\target\\assets"
+  },
+  "executable_sha256": "f20087437ccd7e813122206f71bf97b60daa3132ae0662453839b133757ed248",
+  "source_manifest": "target/verification/diagnostic128b-src.json",
+  "source_manifest_sha256": "44c659fc16fc7f3aa03532998283f24fd38a3acf80e99c214f37700ddd936746",
+  "build_record": "target/verification/build128b-server-evidence.json",
+  "build_record_sha256": "0b742a7e5e51163fcbf7fa501891b2d1c0ff9d8081f3fb0fa3afa8567d5abfec",
+  "logicids_asset": "D:\\MDT\\mindustryrust\\target\\assets\\logicids.dat",
+  "logicids_asset_sha256": "0176ec62384a3e8448e0857110343ecb27f8cc151c0629477311c95b52c2b22f",
+  "stdin_commands": [
+    "js Vars.headless",
+    "exit"
+  ],
+  "stdin_sha256": "63be6d64fc54490390441c0088ddf8cee861ce6df05a324f385a31b70ec1bd3b",
+  "runner_sha256": "6a4f2f4ff187fd56382f969b58994d8a5219f8a54d441e7379e1df249a29d6c8",
+  "visible_windows": false,
+  "isolated_user_data": true,
+  "started_network_host_or_client": false,
+  "new_production_api_or_test": false,
+  "pid": 8104
+}

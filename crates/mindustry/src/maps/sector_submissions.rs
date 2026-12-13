@@ -653,7 +653,7 @@ impl SectorSubmissions {
         self.register_sector(247,"Locla^Glass","https://discord.com/channels/391020510269669376/1379926976361533752/1431827990295220266",-1,10.0,registry,planets,all,assets,build,bundle)?;
         self.register_sector(245,"Grushashusha","https://discord.com/channels/391020510269669376/1379926971286290584/1523071426033221733",-1,10.0,registry,planets,all,assets,build,bundle)?;
         self.register_sector(27,"Stormrider","https://discord.com/channels/391020510269669376/1379926798833287289/1451252137224044722",-1,13.0,registry,planets,all,assets,build,bundle)?;
-        let special = planets[Planets::SERPULO as usize].sectors[27]
+        let special = planets[Planets::SERPULO as usize].sectors[27].borrow()
             .preset
             .unwrap();
         all[special as usize].show_hidden = true;
@@ -723,7 +723,7 @@ impl SectorSubmissions {
         if capture > 0 {
             preset.capture_wave = capture;
         } else {
-            planets[Planets::SERPULO as usize].sectors[position as usize].generate_enemy_base =
+            planets[Planets::SERPULO as usize].sectors[position as usize].borrow_mut().generate_enemy_base =
                 true;
         }
         all.push(preset);

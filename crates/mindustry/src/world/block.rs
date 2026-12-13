@@ -1,18 +1,19 @@
 // Source: core/src/mindustry/world/Block.java
 use super::{
     blocks::Attributes,
-    consumers::ConsumePower,
+    consumers::{Consumer, ConsumerRef},
     meta::{BlockFlag, BlockGroup},
 };
 use crate::{
     ContentId, TeamId,
-    type_::{Category, ItemStack},
+    type_::{Category, ItemRef},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
     Block,
     Floor,
+    AirFloor,
     OverlayFloor,
     OreBlock,
 }
@@ -24,31 +25,39 @@ pub struct Block {
     pub kind: BlockKind,
     pub map_color: crate::arc::graphics::Color,
     pub light_color: crate::arc::graphics::Color,
+    pub light_liquid: Option<crate::ctype::ContentRef>,
     pub outline_color: crate::arc::graphics::Color,
     pub place_sound: String,
     pub break_sound: String,
     pub destroy_bullet: Option<ContentId>,
     pub destroy_effect: String,
     pub destroy_sound: String,
-    pub destroy_sound_choices: Vec<String>,
+    pub destroy_sound_choices: std::rc::Rc<[String]>,
     pub break_effect: String,
     pub place_effect: String,
     pub ambient_sound: String,
+    pub configure_sound: Option<String>,
     pub cache_layer: i32,
     pub building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer,
     pub subclass: Option<String>,
+    pub legacy: Option<super::blocks::legacy::LegacyDefinition>,
+    pub switch: Option<super::blocks::logic::SwitchBlock>,
     pub group: BlockGroup,
     pub flags: Vec<BlockFlag>,
     pub category: Category,
     pub build_visibility: super::meta::BuildVisibility,
-    pub requirements: Vec<ItemStack>,
-    pub research_cost: Option<Vec<ItemStack>>,
-    pub research_cost_multipliers: std::collections::BTreeMap<ContentId, f32>,
-    pub cons_power: Option<ConsumePower>,
-    pub consumers: Vec<super::consumers::Consumer>,
+    pub requirements: crate::type_::ItemStackArrayRef,
+    pub research_cost: crate::type_::ItemStackArrayRef,
+    pub research_cost_multipliers: std::collections::HashMap<crate::ctype::ContentRef, f32>,
+    pub cons_power: Option<ConsumerRef>,
+    pub consume_builder: Vec<ConsumerRef>,
+    pub consumers: Vec<ConsumerRef>,
+    pub optional_consumers: Vec<ConsumerRef>,
+    pub non_optional_consumers: Vec<ConsumerRef>,
+    pub update_consumers: Vec<ConsumerRef>,
     pub item_filter: Vec<bool>,
     pub liquid_filter: Vec<bool>,
-    pub item_drop: Option<ContentId>,
+    pub item_drop: Option<ItemRef>,
     pub force_team: Option<TeamId>,
     pub attributes: Attributes,
     pub has_items: bool,
@@ -208,37 +217,43 @@ pub struct Block {
 }
 impl Block {
     pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+        let mut content = crate::ctype::UnlockableContent::new(id, crate::ctype::ContentType::Block, name);
+        content.selection_size = 28.0;
         Self {
-            content: crate::ctype::UnlockableContent::new(
-                id,
-                crate::ctype::ContentType::Block,
-                name,
-            ),
+            content,
             kind: BlockKind::Block,
             map_color: crate::arc::graphics::Color::BLACK,
             light_color: crate::arc::graphics::Color::WHITE,
+            light_liquid: None,
             outline_color: crate::arc::graphics::Color::rgba8888(0x404049ff),
             place_sound: "unset".into(),
             break_sound: "unset".into(),
             destroy_bullet: None,
             destroy_effect: "dynamicExplosion".into(),
             destroy_sound: "unset".into(),
-            destroy_sound_choices: Vec::new(),
+            destroy_sound_choices: Vec::new().into(),
             break_effect: "breakBlock".into(),
             place_effect: "placeBlock".into(),
             ambient_sound: "none".into(),
+            configure_sound: Some("click".into()),
             cache_layer: 7,
             building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer::Normal,
             subclass: None,
+            legacy: None,
+            switch: None,
             group: BlockGroup::None,
             flags: Vec::new(),
             category: Category::Distribution,
             build_visibility: super::meta::BuildVisibility::Hidden,
-            requirements: Vec::new(),
-            research_cost: None,
-            research_cost_multipliers: std::collections::BTreeMap::new(),
+            requirements: crate::type_::ItemStackArrayRef::empty(),
+            research_cost: crate::type_::ItemStackArrayRef::null(),
+            research_cost_multipliers: std::collections::HashMap::new(),
             cons_power: None,
+            consume_builder: Vec::new(),
             consumers: Vec::new(),
+            optional_consumers: Vec::new(),
+            non_optional_consumers: Vec::new(),
+            update_consumers: Vec::new(),
             item_filter: Vec::new(),
             liquid_filter: Vec::new(),
             item_drop: None,
@@ -332,7 +347,8 @@ impl Block {
             place_overlap_range: 50.0,
             crush_damage_multiplier: 1.0,
             crush_fragile: false,
-            timers: 0,
+            // Block.timerDump is allocated before subclass instance timers.
+            timers: 1,
             draw_dynamic: true,
             draw_cached: false,
             fills_tile: true,
@@ -403,6 +419,9 @@ impl Block {
     pub fn synthetic(&self) -> bool {
         self.update || self.destructible
     }
+    pub fn has_building(&self) -> bool {
+        self.destructible || self.update
+    }
     pub fn is_accessible(&self) -> bool {
         self.has_items && self.item_capacity > 0
     }
@@ -421,40 +440,67 @@ impl Block {
             None
         }
     }
-    pub fn consumes_item(&self, item: ContentId) -> bool {
-        self.item_filter[item as usize]
+    pub fn consumes_item(&self, item: &crate::ctype::ContentRef) -> bool {
+        self.item_filter[item.id() as usize]
     }
-    pub fn consumes_liquid(&self, liquid: ContentId) -> bool {
-        self.liquid_filter[liquid as usize]
+    pub fn consumes_liquid(&self, liquid: &crate::ctype::ContentRef) -> bool {
+        self.liquid_filter[liquid.id() as usize]
     }
-    pub fn add_consumer(&mut self, consumer: super::consumers::Consumer) {
-        if let super::consumers::Consumer::Power(power) = &consumer {
-            self.consumers.retain(|other| !other.is_power());
-            self.cons_power = Some(power.clone());
+    pub fn add_consumer(&mut self, consumer: Consumer) -> ConsumerRef {
+        self.add_consumer_ref(ConsumerRef::new(consumer))
+    }
+    pub fn add_consumer_ref(&mut self, consumer: ConsumerRef) -> ConsumerRef {
+        if consumer.is_power() {
+            self.consume_builder.retain(|other| !other.is_power());
+            self.cons_power = Some(consumer.clone());
         }
-        self.consumers.push(consumer);
+        self.consume_builder.push(consumer.clone());
+        consumer
+    }
+    pub fn has_consumer(&self, consumer: &ConsumerRef) -> bool {
+        self.consume_builder.iter().any(|other| other.ptr_eq(consumer))
+    }
+    pub fn find_consumer(&self, mut predicate: impl FnMut(&Consumer) -> bool) -> Option<ConsumerRef> {
+        let consumers = if self.consumers.is_empty() { &self.consume_builder } else { &self.consumers };
+        consumers.iter().find(|consumer| predicate(&consumer.borrow())).cloned()
+    }
+    pub fn remove_consumers(&mut self, mut predicate: impl FnMut(&Consumer) -> bool) {
+        self.consume_builder.retain(|consumer| !predicate(&consumer.borrow()));
+        if !self.consume_builder.iter().any(ConsumerRef::is_power) {
+            self.cons_power = None;
+        }
+    }
+    fn initialize_consumer_arrays(&mut self) {
+        self.consumers = self.consume_builder.clone();
+        self.optional_consumers = self.consume_builder.iter()
+            .filter(|consumer| consumer.base().optional && !consumer.ignore()).cloned().collect();
+        self.non_optional_consumers = self.consume_builder.iter()
+            .filter(|consumer| !consumer.base().optional && !consumer.ignore()).cloned().collect();
+        self.update_consumers = self.consume_builder.iter()
+            .filter(|consumer| consumer.base().update && !consumer.ignore()).cloned().collect();
+        self.has_consumers = !self.consumers.is_empty();
     }
     pub fn init_consumers(
         &mut self,
-        items: &[crate::type_::Item],
-        liquids: &[crate::type_::Liquid],
+        items: &crate::type_::ItemStore,
+        liquids: &crate::type_::LiquidStore,
     ) {
-        let item_count = items.len();
-        let liquid_count = liquids.len();
-        let content = super::consumers::ConsumerContext { items, liquids };
-        self.item_filter = vec![false; item_count];
-        self.liquid_filter = vec![false; liquid_count];
-        for consumer in self.consumers.clone() {
-            consumer.apply(self, content);
-        }
-        self.has_consumers = !self.consumers.is_empty();
+        self.initialize_liquid_capacity();
+        self.reinitialize_consumers(items, liquids);
+    }
+    fn initialize_liquid_capacity(&mut self) {
         if self.liquid_capacity < 0.0 {
             let mut amount: f32 = 1.0;
-            for consumer in &self.consumers {
-                match consumer {
+            for consumer in &self.consume_builder {
+                match &*consumer.borrow() {
                     super::consumers::Consumer::Liquid(c) => amount = amount.max(c.amount * 60.0),
+                    super::consumers::Consumer::LandingPadLiquid(c) => amount = amount.max(c.liquid.amount * 60.0),
+                    super::consumers::Consumer::LiquidFilter(c) => amount = amount.max(c.amount * 60.0),
+                    super::consumers::Consumer::LiquidFlammable(c) => amount = amount.max(c.amount * 60.0),
+                    super::consumers::Consumer::Coolant(c) => amount = amount.max(c.amount * 60.0),
                     super::consumers::Consumer::Liquids(c) => {
-                        for stack in &c.liquids {
+                        for stack in c.liquids.borrow().iter() {
+                            let stack = stack.borrow();
                             amount = amount.max(stack.amount * 60.0);
                         }
                     }
@@ -464,8 +510,86 @@ impl Block {
             self.liquid_capacity = (10.0 * amount + 0.5).floor();
         }
     }
+    /// Original Block.init, invoked after all declarations and deferred fields.
+    /// The caller supplies whether the real configuration dispatch accepts an
+    /// UnlockableContent subtype; the five-class declaration family uses Item
+    /// configuration only for Sorter.
+    pub fn initialize_content(
+        &mut self,
+        items: &crate::type_::ItemStore,
+        liquids: &crate::type_::LiquidStore,
+        unlockable_configuration: bool,
+    ) {
+        self.init_geometry(|item| items.resolve(item).health_scaling);
+        self.init_build_time(|item| items.resolve(item).cost);
+        self.initialize_consumer_arrays();
+        self.apply_consumers(items, liquids);
+        // Bars in the current runtime are computed from the canonical block
+        // and its consumer fields by building_flow_view, not stored callbacks.
+        if !self.logic_configurable && unlockable_configuration {
+            self.logic_configurable = true;
+        }
+        if !self.outputs_power && self.cons_power.as_ref().is_some_and(|consumer| consumer.power().buffered) {
+            eprintln!("Consumer using buffered power: {}. Disabling buffered power.", self.name);
+            self.cons_power.as_ref().unwrap().power_mut().buffered = false;
+        }
+        if matches!(self.build_visibility, super::meta::BuildVisibility::SandboxOnly) {
+            self.hide_details = false;
+        }
+    }
+    /// Source: Block.postInit; called only after the complete content init pass.
+    pub fn post_init(
+        &mut self,
+        items: &crate::type_::ItemStore,
+        planets: &[crate::type_::Planet],
+        sun: ContentId,
+    ) {
+        if !self.requirements.is_empty() && self.shown_planets.is_empty() {
+            for planet in planets {
+                if planet.is_landable()
+                    && self.requirements.iter().all(|stack| {
+                        items.resolve(stack.borrow().item.as_ref().unwrap()).is_on_planet(Some(planet.id()), sun)
+                    })
+                {
+                    self.shown_planets.insert(planet.id());
+                }
+            }
+        }
+        if self.database_tag.as_deref().is_none_or(str::is_empty) {
+            self.database_tag = Some(self.category.name().to_owned());
+        }
+        self.content.post_init();
+    }
+    /// Original checkContentArrayCapacity is only an array resize, not init.
+    pub fn check_content_array_capacity(&mut self, items: usize, liquids: usize) {
+        self.item_filter.resize(items, false);
+        self.liquid_filter.resize(liquids, false);
+    }
+    /// The original initialized arrays own membership separately, while every
+    /// entry and consPower retain the same objects as consumeBuilder.
+    pub fn reinitialize_consumers(
+        &mut self,
+        items: &crate::type_::ItemStore,
+        liquids: &crate::type_::LiquidStore,
+    ) {
+        self.initialize_consumer_arrays();
+        self.cons_power = self.consumers.iter().find(|consumer| consumer.is_power()).cloned();
+        if self.outputs_power {
+            self.has_power = true;
+        }
+        self.apply_consumers(items, liquids);
+    }
+    pub(crate) fn apply_consumers(&mut self, items: &crate::type_::ItemStore, liquids: &crate::type_::LiquidStore) {
+        let content = super::consumers::ConsumerContext { items, liquids };
+        self.has_consumers = !self.consumers.is_empty();
+        self.item_filter = vec![false; items.len()];
+        self.liquid_filter = vec![false; liquids.len()];
+        for consumer in self.consumers.clone() {
+            consumer.apply(self, content);
+        }
+    }
     pub fn is_air(&self) -> bool {
-        self.id == 0
+        self.id() == 0
     }
     pub fn can_be_built(&self) -> bool {
         !matches!(
@@ -476,12 +600,12 @@ impl Block {
     pub fn logic_visible(&self) -> bool {
         !matches!(self.build_visibility, super::meta::BuildVisibility::Hidden)
     }
-    pub fn init_build_time(&mut self, mut item_cost: impl FnMut(ContentId) -> f32) {
+    pub fn init_build_time(&mut self, mut item_cost: impl FnMut(&crate::ctype::ContentRef) -> f32) {
         if !self.requirements.is_empty() && self.build_time < 0.0 {
             self.build_time = self
                 .requirements
                 .iter()
-                .map(|stack| stack.amount as f32 * item_cost(stack.item))
+                .map(|stack| stack.amount() as f32 * item_cost(stack.borrow().item.as_ref().unwrap()))
                 .sum();
         }
         if self.build_time < 0.0 {
@@ -582,13 +706,17 @@ impl Block {
         visibility: Option<&super::meta::VisibilityContext>,
         advanced_launch_pad_unlocked: bool,
     ) -> bool {
+        // AirBlock.isHidden is unconditional. Block.isAir still tests id == 0.
+        if self.kind == BlockKind::AirFloor {
+            return true;
+        }
         !self
             .build_visibility
             .visible(visibility, advanced_launch_pad_unlocked)
-            && !rules.revealed_blocks.contains(&self.id)
+            && !rules.revealed_blocks.contains(&self.reference())
     }
     pub fn is_banned(&self, rules: &crate::game::Rules) -> bool {
-        rules.is_block_banned(self.id)
+        rules.is_block_banned(&self.reference())
     }
     pub fn is_visible(
         &self,
@@ -622,7 +750,7 @@ impl Block {
         if rules.editor || crate::game::Team::get(team as i32).is_ai(rules, campaign) {
             return false;
         }
-        let limit = rules.block_limits.get(&self.id).copied().unwrap_or(0);
+        let limit = rules.block_limits.borrow().get(&self.reference()).copied().unwrap_or(0);
         limit > 0 && placed_count >= limit as usize
     }
     pub fn can_replace(&self, other: &Self) -> bool {
@@ -632,17 +760,18 @@ impl Block {
         if other.privileged {
             return false;
         }
+        let same = other.reference() == self.reference();
         other.replaceable
-            && (other.id != self.id || (self.rotate && self.quick_rotate))
+            && (!same || (self.rotate && self.quick_rotate))
             && ((self.group != BlockGroup::None && self.group == other.group)
-                || self.id == other.id)
+                || same)
             && (self.size == other.size
                 || (self.size >= other.size
                     && ((self.subclass.is_some() && self.subclass == other.subclass)
                         || self.group.any_replace())))
     }
     /// Size/health initialization; requirement material health multipliers come from the content registry.
-    pub fn init_geometry(&mut self, mut item_health_scaling: impl FnMut(ContentId) -> f32) {
+    pub fn init_geometry(&mut self, mut item_health_scaling: impl FnMut(&crate::ctype::ContentRef) -> f32) {
         if self.destroy_sound == "unset" {
             if self.size >= 3 {
                 self.destroy_sound = "blockExplode3".into();
@@ -651,7 +780,7 @@ impl Block {
                 self.destroy_sound_choices = vec![
                     format!("blockExplode{level}"),
                     format!("blockExplode{level}Alt"),
-                ];
+                ].into();
             }
         }
         if self.place_sound == "unset" {
@@ -675,12 +804,10 @@ impl Block {
         if self.health == -1 {
             let round = self.scaled_health < 0.0;
             if round {
-                let scaling = 1.0
-                    + self
-                        .requirements
-                        .iter()
-                        .map(|stack| item_health_scaling(stack.item))
-                        .sum::<f32>();
+                let mut scaling = 1.0;
+                for stack in &self.requirements {
+                    scaling += item_health_scaling(stack.borrow().item.as_ref().unwrap());
+                }
                 self.scaled_health = 40.0 * scaling;
             }
             let health = (self.size * self.size) as f32 * self.scaled_health;
@@ -696,6 +823,7 @@ impl Block {
             self.emit_light = true;
             self.light_clip_size = self.light_clip_size.max(self.size as f32 * 60.0);
         }
+        self.initialize_liquid_capacity();
         if self.emit_light {
             self.light_clip_size = self.light_clip_size.max(self.light_radius * 2.0);
         }

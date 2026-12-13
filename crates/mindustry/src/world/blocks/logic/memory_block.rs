@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/logic/MemoryBlock.java
 use crate::{
     game::Rules,
-    logic::{LVar, LogicAccess, LogicObject},
+    logic::{LVar, LogicAccess, LogicObject, value_io::{ResolvedValue, SavedValue}},
     world::{
         Block, Building,
         meta::{BlockGroup, env},
@@ -41,14 +41,12 @@ pub enum MemoryValue {
 #[derive(Clone, Debug)]
 pub struct MemoryBuild {
     pub memory: Vec<MemoryValue>,
-    pub pending_load: Vec<(usize, crate::logic::value_io::SavedValue)>,
 }
 impl MemoryBuild {
     pub const VERSION: u8 = 1;
     pub fn new(capacity: usize) -> Self {
         Self {
             memory: vec![MemoryValue::Number(0.0); capacity],
-            pending_load: Vec::new(),
         }
     }
     pub fn readable(building: &Building, block: &Block, access: LogicAccess) -> bool {
@@ -93,38 +91,40 @@ impl MemoryBuild {
         &mut self,
         input: &mut crate::io::data::Reads<R>,
         revision: u8,
+        content: &impl Fn(crate::ctype::ContentType, crate::ContentId) -> Option<crate::ContentId>,
+        reference: &impl Fn(crate::ctype::ContentType, crate::ContentId) -> Option<crate::ctype::ContentRef>,
+        tech_node: &dyn Fn(crate::ctype::ContentKey) -> std::io::Result<Option<crate::content::TechNodeRef>>,
     ) -> std::io::Result<()> {
-        self.pending_load.clear();
+        if revision == 0 {
+            return self.read_v0(input);
+        }
         let amount = input.read_i32()?;
         for i in 0..amount {
-            let value = if revision == 0 {
-                crate::logic::value_io::SavedValue::Number(input.read_f64()?)
-            } else {
-                crate::logic::value_io::SavedValue::read_memory(input)?
-            };
+            let value = SavedValue::read_memory(input, tech_node)?.resolve_boxed(content, reference);
             if (i as usize) < self.memory.len() {
-                self.pending_load.push((i as usize, value));
+                self.memory[i as usize] = match value {
+                    ResolvedValue::Number(number) => MemoryValue::Number(number),
+                    ResolvedValue::Object(object) => MemoryValue::Object(object),
+                };
             }
         }
         Ok(())
     }
     pub fn finish_read(
         &mut self,
-        content: &impl Fn(crate::ctype::ContentType, i16) -> Option<i16>,
-        building: &impl Fn(crate::TilePosition) -> Option<crate::EntityId>,
-        unit: &impl Fn(crate::EntityId) -> bool,
+        building: &impl Fn(crate::TilePosition) -> Option<crate::world::building_ref::BuildingRef>,
+        unit: &impl Fn(crate::EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) {
-        for (index, value) in self.pending_load.drain(..) {
-            self.memory[index] = match value.resolve(content, building, unit) {
-                crate::logic::value_io::ResolvedValue::Number(value) => MemoryValue::Number(value),
-                crate::logic::value_io::ResolvedValue::Object(value) => MemoryValue::Object(value),
-            };
+        for slot in &mut self.memory {
+            if let MemoryValue::Object(value) = slot {
+                crate::logic::value_io::unbox(value, building, unit);
+            }
         }
     }
     pub fn write_saved<W: std::io::Write>(
         &self,
         output: &mut crate::io::data::Writes<W>,
-        position: &impl Fn(crate::EntityId) -> Option<crate::TilePosition>,
+        position: &impl Fn(&crate::world::building_ref::BuildingRef) -> crate::TilePosition,
     ) -> std::io::Result<()> {
         output.write_i32(self.memory.len() as i32)?;
         for value in &self.memory {

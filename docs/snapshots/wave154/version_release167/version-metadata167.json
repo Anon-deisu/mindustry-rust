@@ -1,0 +1,35 @@
+{
+  "status": "VERSION_FIELDS_ONLY_NOT_A_BUILD_OR_ACCEPTANCE_RECORD",
+  "snapshot": "ONE167a",
+  "upstream_release": "v8 Build 160.8",
+  "display_version": "release build 160.8 (Rust port)",
+  "loading_screen_build_string": "160.8",
+  "game_version": {
+    "kind": "official",
+    "modifier": "release",
+    "number": 8,
+    "build": 160,
+    "revision": 8,
+    "distribution_label": "Rust port"
+  },
+  "delivery_build_binding": {
+    "display_version": "release build 160.8 (Rust port)",
+    "network_build": 160
+  },
+  "connect_packet": {
+    "wire_build": 160,
+    "revision_field": false
+  },
+  "current_build_json_fields": {
+    "display_version": "release build 160.8 (Rust port)",
+    "game_version": {
+      "kind": "official",
+      "modifier": "release",
+      "number": 8,
+      "build": 160,
+      "revision": 8,
+      "distribution_label": "Rust port"
+    }
+  },
+  "acceptance_requirement": "下一版 ONE167a 菜单验收须显示 release build 160.8 (Rust port)；本文件只投影版本字段，不代表已构建或安装验收。"
+}

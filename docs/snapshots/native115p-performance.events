@@ -1,0 +1,40 @@
+# Performance UI native route; wait for fixed115p successful build.
+# Physical top-left coordinates, 900x700 logical /1350x1050 framebuffer.
+20 key escape down
+21 key escape up
+25 trace performance-paused-before
+30 move 847.5 401.25
+31 left down
+32 left up
+45 move 675 693
+46 left down
+47 left up
+55 capture target/verification/native115p-performance-developer-off.png
+60 move 675 381
+61 left down
+62 left up
+65 trace performance-sampling-paused
+65 capture target/verification/native115p-performance-sampling.png
+110 trace performance-fps-a
+110 capture target/verification/native115p-performance-fps-a.png
+120 move 504 51
+121 left down
+122 left up
+130 capture target/verification/native115p-performance-button-plus.png
+140 move 500 55
+141 left down
+142 left up
+160 trace performance-fps-b
+160 capture target/verification/native115p-performance-fps-b.png
+170 move 150 51
+171 left down
+174 move 300 151
+178 move 450 251
+179 left up
+185 capture target/verification/native115p-performance-dragged.png
+190 move 450 350
+191 scroll 3
+210 capture target/verification/native115p-performance-enlarged.png
+220 scroll -2
+240 trace performance-scaled-paused
+240 capture target/verification/native115p-performance-reduced.png

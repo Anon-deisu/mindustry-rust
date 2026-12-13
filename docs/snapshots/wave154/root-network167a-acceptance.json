@@ -1,0 +1,67 @@
+{
+  "snapshot": "ONE167a",
+  "status": "PASS_OFFICIAL_JAVA160_8_COPPER_ROUND_TRIP",
+  "accepted_utc": "2026-12-12T16:55:59.519038+00:00",
+  "source_manifest_sha256": "2e8332b06e6913c92b71af7f86e317311235cb92fd167dc0f9a9050a5dc66494",
+  "desktop_sha256": "7147c2e95e8700e98f84b7cf70d15d45412a731ecd2b4c901b23c58bb9029342",
+  "official_tag": "v160.8",
+  "server_jar_sha256": "faeaf247a8b622de940181a96cb21cb20692d3c3da4e8ac3f79cb4af5059aa6c",
+  "client_exit_code": 0,
+  "java_exit_code": 0,
+  "launch_count": 1,
+  "scope_limits": [
+    "物品数来自客户端截图与状态记录。服务端的状态命令未返回物品数。",
+    "仅覆盖本机单客户端环境。公网、重连、域名解析、名称封禁以及 Rust 专用服务端尚未在本次会话中验证。"
+  ],
+  "source_record_sha256": "d8c75f8ad99ca66789a1bdd822b09a1a3834bf9e444ab2ed4a7b4d18db6bfa11",
+  "checks": {
+    "both_exit_zero": true,
+    "official_build_160_8": true,
+    "joined_once": true,
+    "live_player_and_maze": true,
+    "same_alpha_and_shard": true,
+    "copper_round_trip": true,
+    "expected_captures": true,
+    "no_transfer_or_client_error_lines": true
+  },
+  "observed": [
+    {
+      "frame": 290,
+      "core_module_copper": 200,
+      "inventory_copper": 200,
+      "carried": 0
+    },
+    {
+      "frame": 348,
+      "core_module_copper": 200,
+      "inventory_copper": 200,
+      "carried": 0
+    },
+    {
+      "frame": 425,
+      "core_module_copper": 170,
+      "inventory_copper": 170,
+      "carried": 30
+    },
+    {
+      "frame": 510,
+      "core_module_copper": 170,
+      "inventory_copper": 170,
+      "carried": 30
+    },
+    {
+      "frame": 620,
+      "core_module_copper": 200,
+      "inventory_copper": 200,
+      "carried": 0
+    },
+    {
+      "frame": 710,
+      "core_module_copper": 200,
+      "inventory_copper": 200,
+      "carried": 0
+    }
+  ],
+  "root_visual_observation": "在 Maze 第一波点击核心，截图显示铜从 200 减至 170，单位持有 30，归还后核心恢复为 200。六个采样时点的客户端核心库存和建筑记录一致。",
+  "paired_server_observation": "官方 v160.8 服务端的 version、players、status 确认一位本地玩家进入 Maze 第一波并正常断开。"
+}

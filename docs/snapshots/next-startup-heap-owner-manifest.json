@@ -1,0 +1,72 @@
+{
+  "created_utc": "2026-12-05T03:31:51.444545+00:00",
+  "base": "snapshot107-src",
+  "base_manifest_sha256": "d4da7ed02d494613c1ca22c909a05f7410eabec072f177018badab49ae6b589a",
+  "overlay_root": "next-startup-heap-owner-overlay",
+  "files": [
+    {
+      "file": "crates/desktop/src/main.rs",
+      "base_sha256": "7c10e03418596b60c91a574ba3a9472b8c7cbd5f0ac7e1be6883cb0ea073caf4",
+      "overlay_sha256": "dfb8e195feac3c82550249667c4dab8d60a981f41881574d1c3da9448d101bc1",
+      "live_before_sha256": "003fe3cb6d7caf5891f678978f4624b13bbe97c6d422d3a5b7dda00049c207c3",
+      "live_after_sha256": "767aed99514de2448b1d311d5830087041e51b5b6011f06aca0cec8783936935",
+      "same_exact_replacements_applied_to_live": true,
+      "newline": "CRLF",
+      "hunks": [
+        {
+          "base_start": 174,
+          "base_end": 175,
+          "new_start": 174,
+          "new_end": 175
+        },
+        {
+          "base_start": 440,
+          "base_end": 441,
+          "new_start": 440,
+          "new_end": 441
+        },
+        {
+          "base_start": 513,
+          "base_end": 514,
+          "new_start": 513,
+          "new_end": 514
+        }
+      ]
+    },
+    {
+      "file": "crates/desktop/src/startup_launcher.rs",
+      "base_sha256": "2d063b64ba2e7339bc50ea2a6077a5c42a714091fae39df36b64ae033fa337bc",
+      "overlay_sha256": "accf093b625ecc8e14b14262872e4fe69cc4e35907e9b2d3bc9e2aab215dc063",
+      "live_before_sha256": "2d063b64ba2e7339bc50ea2a6077a5c42a714091fae39df36b64ae033fa337bc",
+      "live_after_sha256": "accf093b625ecc8e14b14262872e4fe69cc4e35907e9b2d3bc9e2aab215dc063",
+      "same_exact_replacements_applied_to_live": true,
+      "newline": "CRLF",
+      "hunks": [
+        {
+          "base_start": 287,
+          "base_end": 289,
+          "new_start": 287,
+          "new_end": 289
+        },
+        {
+          "base_start": 293,
+          "base_end": 294,
+          "new_start": 293,
+          "new_end": 294
+        }
+      ]
+    }
+  ],
+  "scope": "Application producer returns Box<Self>; one heap Application owner moves as a pointer through load-future output, failure ownership, resume and launcher handoff. Same six exact replacements applied independently to live, preserving unrelated ongoing changes.",
+  "unchanged": [
+    "startup task queue/order",
+    "loading render scheduling/capture",
+    "close/save/error control flow",
+    "World/UI/Logic core API",
+    "thread and stack configuration"
+  ],
+  "ran_cargo": false,
+  "ran_tests": false,
+  "ran_native": false,
+  "ran_git": false
+}

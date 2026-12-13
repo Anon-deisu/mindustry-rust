@@ -1,0 +1,7 @@
+{
+  "source_manifest": "snapshot89a-src.json",
+  "source_manifest_sha256": "7858aa99370e2527d50373766009191f958e7b00e17729f699abfa0276b40b27",
+  "executable_sha256": "e8444789d43b617ea835fa61b172a6d70032f6aaaf037d0933f49807e696e069",
+  "built_utc": "2026-12-03T11:55:54.044703+00:00",
+  "exit_code": 0
+}

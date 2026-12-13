@@ -1,34 +1,36 @@
 // Source: core/src/mindustry/world/blocks/production/Drill.java
-use super::{BuildingLease, ProductionContext, ProductionEffect, approach, read_f32};
+use super::{BuildingLease, ProductionBlock, ProductionContext, ProductionEffect, approach, read_f32};
 use crate::{
-    ContentId,
-    world::{Block, Building},
+    type_::ItemRef,
+    world::{Block, Building, Definition},
 };
 use std::{
-    collections::BTreeMap,
+    collections::HashMap,
     io::{Read, Write},
 };
 
 /// A tile's mineable drop and the content properties used in ore selection.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct OreSample {
-    pub item: ContentId,
+    pub item: ItemRef,
     pub hardness: i32,
     pub low_priority: bool,
     pub static_block: bool,
 }
 
-#[derive(Clone)]
 pub struct Drill {
-    pub block: Block,
     pub hardness_drill_multiplier: f32,
     pub tier: i32,
     pub drill_time: f32,
     pub liquid_boost_intensity: f32,
     pub warmup_speed: f32,
-    pub blocked_items: Vec<ContentId>,
-    pub drill_multipliers: BTreeMap<ContentId, f32>,
+    pub blocked_item: Option<ItemRef>,
+    pub blocked_items: Vec<ItemRef>,
+    // An explicitly empty Seq still takes precedence over blockedItem.
+    pub(crate) blocked_items_declared: bool,
+    pub drill_multipliers: crate::type_::item::ItemMultiplierMap,
     pub drill_effect_rnd: f32,
+    pub(crate) effect_rnd_from_size: bool,
     pub drill_effect: String,
     pub update_effect: String,
     pub drill_effect_chance: f32,
@@ -41,26 +43,28 @@ pub struct Drill {
 }
 
 impl Drill {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.update = true;
         block.solid = true;
         block.group = crate::world::meta::BlockGroup::Drills;
         block.has_items = true;
         block.has_liquids = true;
+        block.ambient_sound = "loopDrill".into();
         block.ambient_sound_volume = 0.019;
         block.env_enabled |= crate::world::meta::env::SPACE;
         block.flags = vec![crate::world::meta::BlockFlag::Drill];
         Self {
-            block,
             hardness_drill_multiplier: 50.0,
             tier: 0,
             drill_time: 300.0,
             liquid_boost_intensity: 1.6,
             warmup_speed: 0.015,
+            blocked_item: None,
             blocked_items: Vec::new(),
-            drill_multipliers: BTreeMap::new(),
+            blocked_items_declared: false,
+            drill_multipliers: Default::default(),
             drill_effect_rnd: -1.0,
+            effect_rnd_from_size: false,
             drill_effect: "mine".into(),
             update_effect: "pulverizeSmall".into(),
             drill_effect_chance: 0.02,
@@ -72,34 +76,39 @@ impl Drill {
             heat_color: crate::arc::graphics::Color::rgba8888(0xff5512ff),
         }
     }
-    pub fn init(&mut self) {
+    pub fn init(&mut self, block: &Block) {
+        if !self.blocked_items_declared {
+            self.blocked_items = self.blocked_item.iter().cloned().collect();
+        }
         if self.drill_effect_rnd < 0.0 {
-            self.drill_effect_rnd = self.block.size as f32;
+            self.effect_rnd_from_size = true;
+            self.drill_effect_rnd = block.size as f32;
         }
     }
-    pub fn get_drill_time(&self, item: ContentId, hardness: i32) -> f32 {
-        let multiplier = match self.drill_multipliers.get(&item) {
+    pub fn get_drill_time(&self, item: &ItemRef, hardness: i32) -> f32 {
+        let multipliers = self.drill_multipliers.borrow();
+        let multiplier = match multipliers.get(item) {
             Some(value) => *value,
             None => 1.0,
         };
         (self.drill_time + self.hardness_drill_multiplier * hardness as f32) / multiplier
     }
-    pub fn can_mine(&self, ore: OreSample) -> bool {
+    pub fn can_mine(&self, ore: &OreSample) -> bool {
         !ore.static_block && ore.hardness <= self.tier && !self.blocked_items.contains(&ore.item)
     }
     pub fn count_ore(
         &self,
         tiles: impl IntoIterator<Item = OreSample>,
     ) -> Option<(OreSample, i32)> {
-        let mut counts = BTreeMap::<ContentId, (OreSample, i32)>::new();
+        let mut counts = HashMap::<ItemRef, (OreSample, i32)>::new();
         for ore in tiles {
-            if self.can_mine(ore) {
-                counts.entry(ore.item).or_insert((ore, 0)).1 += 1;
+            if self.can_mine(&ore) {
+                counts.entry(ore.item.clone()).or_insert((ore, 0)).1 += 1;
             }
         }
         counts
             .into_values()
-            .max_by_key(|(ore, count)| (!ore.low_priority, *count, ore.item))
+            .max_by_key(|(ore, count)| (!ore.low_priority, *count, ore.item.id()))
     }
 }
 
@@ -110,7 +119,7 @@ pub struct DrillBuild {
     pub time_drilled: f32,
     pub last_drill_speed: f32,
     pub dominant_items: i32,
-    pub dominant_item: Option<ContentId>,
+    pub dominant_item: Option<ItemRef>,
     pub dominant_hardness: i32,
 }
 
@@ -127,17 +136,17 @@ impl DrillBuild {
             dominant_hardness: 0,
         }
     }
-    pub fn should_consume(&self, block: &Drill) -> bool {
-        self.base.items.as_ref().unwrap().total() < block.block.item_capacity
+    pub fn should_consume(&self, block: &Block) -> bool {
+        self.base.items.as_ref().unwrap().total() < block.item_capacity
             && self.base.enabled
             && self.dominant_item.is_some()
     }
-    pub fn should_ambient_sound(&self, block: &Drill) -> bool {
+    pub fn should_ambient_sound(&self, block: &Block) -> bool {
         self.base.efficiency > 0.01
-            && self.base.items.as_ref().unwrap().total() < block.block.item_capacity
+            && self.base.items.as_ref().unwrap().total() < block.item_capacity
     }
-    pub fn ambient_volume(&self, block: &Drill) -> f32 {
-        self.base.efficiency * (block.block.size * block.block.size) as f32 / 4.0
+    pub fn ambient_volume(&self, block: &Block) -> f32 {
+        self.base.efficiency * (block.size * block.size) as f32 / 4.0
     }
     pub fn picked_up(&mut self) {
         self.dominant_item = None;
@@ -161,71 +170,88 @@ impl DrillBuild {
     }
     pub fn update_tile(
         &mut self,
-        block: &Drill,
+        definition: &Definition<ProductionBlock>,
         delta: f32,
         optional_efficiency: f32,
         context: &mut impl ProductionContext,
-    ) {
-        if context.dump_timer(
-            &self.base,
-            block.block.dump_time as f32 / self.base.time_scale,
-        ) {
+    ) -> std::io::Result<()> {
+        let dump_interval = context.block(definition.content_ref()).dump_time as f32
+            / self.base.time_scale;
+        if context.dump_timer_building(&mut self.base, dump_interval) {
             let item = self
-                .dominant_item
-                .filter(|&item| self.base.items.as_ref().unwrap().get(item) > 0);
-            context.dump(&mut self.base, item);
+                .dominant_item.as_ref()
+                .filter(|item| self.base.items.as_ref().unwrap().get(item) > 0);
+            context.dump(&mut self.base, item)?;
         }
-        let Some(item) = self.dominant_item else {
-            return;
+        let Some(item) = self.dominant_item.clone() else {
+            return Ok(());
         };
         self.time_drilled += self.warmup * self.base.delta(delta);
-        let delay = block.get_drill_time(item, self.dominant_hardness);
-        if self.base.items.as_ref().unwrap().total() < block.block.item_capacity
+        let delay = {
+            let config = definition.borrow();
+            let block = drill_config(&config);
+            block.get_drill_time(&item, self.dominant_hardness)
+        };
+        if self.base.items.as_ref().unwrap().total()
+            < context.block(definition.content_ref()).item_capacity
             && self.dominant_items > 0
             && self.base.efficiency > 0.0
         {
-            let speed = (1.0 + (block.liquid_boost_intensity - 1.0) * optional_efficiency)
-                * self.base.efficiency;
-            self.last_drill_speed = speed * self.dominant_items as f32 * self.warmup / delay;
-            self.warmup = approach(self.warmup, speed, block.warmup_speed * delta);
-            self.progress +=
-                self.base.delta(delta) * self.dominant_items as f32 * speed * self.warmup;
-            if context.chance_delta((block.update_effect_chance * self.warmup) as f64, delta) {
+            let update_chance = {
+                let config = definition.borrow();
+                let block = drill_config(&config);
+                let speed = (1.0 + (block.liquid_boost_intensity - 1.0) * optional_efficiency)
+                    * self.base.efficiency;
+                self.last_drill_speed = speed * self.dominant_items as f32 * self.warmup / delay;
+                self.warmup = approach(self.warmup, speed, block.warmup_speed * delta);
+                self.progress +=
+                    self.base.delta(delta) * self.dominant_items as f32 * speed * self.warmup;
+                (block.update_effect_chance * self.warmup) as f64
+            };
+            if context.chance_delta(update_chance, delta) {
+                let spread = context.block(definition.content_ref()).size as f32 * 2.0;
                 context.effect(
                     &self.base,
                     ProductionEffect::Update,
-                    block.block.size as f32 * 2.0,
+                    spread,
                     None,
                 );
             }
         } else {
             self.last_drill_speed = 0.0;
+            let config = definition.borrow();
+            let block = drill_config(&config);
             self.warmup = approach(self.warmup, 0.0, block.warmup_speed * delta);
-            return;
+            return Ok(());
         }
         if self.dominant_items > 0
             && self.progress >= delay
-            && self.base.items.as_ref().unwrap().total() < block.block.item_capacity
+            && self.base.items.as_ref().unwrap().total()
+                < context.block(definition.content_ref()).item_capacity
         {
             let amount = (self.progress / delay) as i32;
             for _ in 0..amount {
-                context.offload(&mut self.base, item);
+                context.offload(&mut self.base, &item)?;
             }
             self.progress %= delay;
-            if context.was_visible(&self.base)
-                && context.chance_delta((block.drill_effect_chance * self.warmup) as f64, delta)
-            {
-                context.effect(
-                    &self.base,
-                    ProductionEffect::Drill,
-                    block.drill_effect_rnd,
-                    Some(item),
-                );
+            if context.was_visible(&self.base) {
+                let chance = {
+                    let config = definition.borrow();
+                    (drill_config(&config).drill_effect_chance * self.warmup) as f64
+                };
+                if context.chance_delta(chance, delta) {
+                    let spread = {
+                        let config = definition.borrow();
+                        drill_config(&config).drill_effect_rnd
+                    };
+                    context.effect(&self.base, ProductionEffect::Drill, spread, Some(&item));
+                }
             }
         }
+        Ok(())
     }
     pub fn progress(&self, block: &Drill) -> f32 {
-        match self.dominant_item {
+        match self.dominant_item.as_ref() {
             Some(item) => {
                 (self.progress / block.get_drill_time(item, self.dominant_hardness)).clamp(0.0, 1.0)
             }
@@ -242,5 +268,13 @@ impl DrillBuild {
             self.warmup = read_f32(read)?;
         }
         Ok(())
+    }
+}
+
+fn drill_config(definition: &ProductionBlock) -> &Drill {
+    match definition {
+        ProductionBlock::Drill(drill) => drill,
+        ProductionBlock::BurstDrill(burst) => &burst.drill,
+        _ => unreachable!(),
     }
 }

@@ -1,0 +1,43 @@
+{
+  "status": "ACCEPTED_115T_NATIVE_MOVEMENT_SOURCE_RETAINED_117E",
+  "production_patch_required": false,
+  "new_native_run": false,
+  "new_build": false,
+  "new_test_suite": false,
+  "original_executable_sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
+  "relative_displacement_px": [
+    0,
+    0
+  ],
+  "dynamic_sequences": 2,
+  "dynamic_captures": 6,
+  "scope": "Existing 115t real Win32 WASD capture sequences; 117e final world_view layout retained by source inspection. Other zoom/shake/pixelator configurations not covered by these captures.",
+  "files": [
+    {
+      "path": "target/verification/user-core-anchor/accept122/acceptance.md",
+      "sha256": "4322a973c049081f379c79145318985cdc03b2491fc9c8e9fe4c71f70fd1fb4d"
+    },
+    {
+      "path": "target/verification/user-core-anchor/accept122/measure_existing.py",
+      "sha256": "a4aa31a824b9644c3f48ea06540eb226b1ec3b3c04fce3c525b1eb5db6307bd2"
+    },
+    {
+      "path": "target/verification/user-core-anchor/accept122/existing-frame-measurement.json",
+      "sha256": "4d8ffd69c6ceb011e0b284b32b6e8430135df32885969eb85874c7b34b133556"
+    }
+  ],
+  "run_records": [
+    {
+      "path": "target/verification/user-core-anchor/native115t-core-visible/run.json",
+      "sha256": "978ed83144161ccfe82a82b18eeb1528cd448d0dc4667208073acbc7b1f3ca3d"
+    },
+    {
+      "path": "target/verification/user-core-anchor/native115t-core-edge/run.json",
+      "sha256": "f5be1c5b41a2b4d688c704f1457eb42e0e9e8ea566c1625035877482d1a346f8"
+    }
+  ],
+  "retained_source_manifest": {
+    "path": "target/verification/diagnostic117e-src.json",
+    "sha256": "3b0471bac877fa490286a75aea76a39d0efba1ec64eca60170e2c3e88e6251d2"
+  }
+}

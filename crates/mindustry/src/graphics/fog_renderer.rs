@@ -96,7 +96,7 @@ impl FogRenderer {
         for build in world.buildings.values() {
             if build.team == team
                 && world
-                    .block(build.block)
+                    .resolve_block(&build.block)
                     .flags
                     .contains(&BlockFlag::HasFogRadius)
             {
@@ -108,13 +108,16 @@ impl FogRenderer {
                 );
             }
         }
-        for unit in units.units.values() {
+        // TeamData.units is populated from Groups.unit, not its ID lookup.
+        // Resolve each group reference so reused IDs keep their own reveal.
+        for reference in units.unit_group.copy() {
+            let unit = units.resolve_ref(world, &reference, None);
             if unit.team == team {
                 poly(
                     &mut dynamic,
                     unit.x,
                     unit.y,
-                    units.unit_types[&unit.type_id].fog_radius * 8.0,
+                    units.resolve_unit_type(unit.type_ref()).fog_radius * 8.0,
                 );
             }
         }
@@ -127,9 +130,9 @@ impl FogRenderer {
                 let mut offset = 0.0;
                 if let Some(tile) = world.tile(event.x(), event.y()) {
                     let center = tile
-                        .build
+                        .build_id()
                         .is_none_or(|id| world.buildings[&id].tile == tile.pos());
-                    if world.block(tile.block).size % 2 == 0 && center {
+                    if world.resolve_block(&tile.block).size % 2 == 0 && center {
                         offset = 0.5;
                     }
                 }

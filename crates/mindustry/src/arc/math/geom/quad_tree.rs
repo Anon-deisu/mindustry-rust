@@ -21,7 +21,7 @@ pub struct QuadTree<T> {
     fill_partitions: [Vec<T>; 4],
 }
 
-impl<T: Copy + PartialEq> QuadTree<T> {
+impl<T: Clone + PartialEq> QuadTree<T> {
     pub const MIN_NODE_SIZE: f32 = 10.0;
     pub const MAX_OBJECTS_PER_NODE: usize = 5;
 
@@ -104,8 +104,8 @@ impl<T: Copy + PartialEq> QuadTree<T> {
         self.leaf = false;
         let mut index = 0;
         while index < self.objects.len() {
-            let object = self.objects[index];
-            if let Some(child) = self.fitting_child(hitbox(object)) {
+            let object = self.objects[index].clone();
+            if let Some(child) = self.fitting_child(hitbox(object.clone())) {
                 self.children.as_mut().unwrap()[child].insert(object, hitbox);
                 self.objects.swap_remove(index);
             } else {
@@ -130,7 +130,7 @@ impl<T: Copy + PartialEq> QuadTree<T> {
     }
 
     pub fn insert(&mut self, object: T, hitbox: &mut impl FnMut(T) -> Rect) {
-        if !self.bounds.overlaps(hitbox(object)) {
+        if !self.bounds.overlaps(hitbox(object.clone())) {
             return;
         }
         self.total_objects += 1;
@@ -142,7 +142,7 @@ impl<T: Copy + PartialEq> QuadTree<T> {
         } else {
             // split() may have queried other objects; Arc queries this object
             // again rather than using the original scratch Rect.
-            if let Some(child) = self.fitting_child(hitbox(object)) {
+            if let Some(child) = self.fitting_child(hitbox(object.clone())) {
                 self.children.as_mut().unwrap()[child].insert(object, hitbox);
             } else {
                 self.objects.push(object);
@@ -167,11 +167,11 @@ impl<T: Copy + PartialEq> QuadTree<T> {
         for partition in &mut self.fill_partitions {
             partition.clear();
         }
-        for &object in objects {
-            if let Some(child) = self.fitting_child(hitbox(object)) {
-                self.fill_partitions[child].push(object);
+        for object in objects {
+            if let Some(child) = self.fitting_child(hitbox(object.clone())) {
+                self.fill_partitions[child].push(object.clone());
             } else {
-                self.objects.push(object);
+                self.objects.push(object.clone());
             }
         }
         let children = self.children.as_mut().unwrap();
@@ -184,7 +184,7 @@ impl<T: Copy + PartialEq> QuadTree<T> {
         let removed = if self.leaf {
             self.remove_local(object)
         } else {
-            let removed = if let Some(child) = self.fitting_child(hitbox(object)) {
+            let removed = if let Some(child) = self.fitting_child(hitbox(object.clone())) {
                 self.children.as_mut().unwrap()[child].remove(object, hitbox)
             } else {
                 self.remove_local(object)
@@ -203,7 +203,7 @@ impl<T: Copy + PartialEq> QuadTree<T> {
     }
 
     fn remove_local(&mut self, object: T) -> bool {
-        if let Some(index) = self.objects.iter().position(|&value| value == object) {
+        if let Some(index) = self.objects.iter().position(|value| value == &object) {
             self.objects.swap_remove(index);
             true
         } else {
@@ -250,8 +250,8 @@ impl<T: Copy + PartialEq> QuadTree<T> {
                 }
             }
         }
-        for &object in &self.objects {
-            output(object);
+        for object in &self.objects {
+            output(object.clone());
         }
     }
 
@@ -274,8 +274,8 @@ impl<T: Copy + PartialEq> QuadTree<T> {
                 }
             }
         }
-        for &object in &self.objects {
-            if hitbox(object).overlaps(rectangle) && output(object) {
+        for object in &self.objects {
+            if hitbox(object.clone()).overlaps(rectangle) && output(object.clone()) {
                 return true;
             }
         }
@@ -306,7 +306,7 @@ impl<T: Copy + PartialEq> QuadTree<T> {
     ) -> Option<T> {
         let mut result = None;
         self.intersect_any(rectangle, hitbox, &mut |object| {
-            if predicate(object) {
+            if predicate(object.clone()) {
                 result = Some(object);
                 true
             } else {

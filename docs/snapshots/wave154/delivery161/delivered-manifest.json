@@ -1,0 +1,66 @@
+{
+  "snapshot": "ONE161a",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "executable_sha256": "f1c67a0303bc265fccbbcc1f944bd5c2e936253215d5cf32a2256ad2f6b48db7",
+  "executable_bytes": 75919360,
+  "embedded_archive_offset": 197018,
+  "embedded_archive_sha256": "66a3ea3c88c83b9b84bdad5b84aea868218dd0412d9efe7e15f296bc0c6a2443",
+  "embedded_payload_matches_exact_bytes": true,
+  "embedded_files_read_back": 2926,
+  "desktop_sha256": "481f5b30721920eafb455124b35e0f2339473173c519ac702e425f2ca5c38c58",
+  "server_sha256": "3167551784db629165e887e6ec3124d2d5f298b83eee672198611baef25f7196",
+  "source_manifest_sha256": "e169233170084c5d638964148c605c3cd1512dfbbe3186a93213e2492fb55a53",
+  "source_files": 2020,
+  "source_zip_base_sha256": "ec7713fc4c12d880a006afdd8f4402fa21d14dfde3b181971a7a89af4b67450d",
+  "source_zip_entries_read_back": 2083,
+  "wrapper_build_evidence_sha256": "1e6a9f2b85375c305468e4e8bf0835ac556f75a2d908c24ec75d96a9b84995ec",
+  "unchanged_wrapper_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "default_index_unchanged": true,
+  "root_source_files_unchanged": 1766,
+  "prior_delivery_files_unchanged": 385,
+  "game_rebuilt_by_delivery": false,
+  "delivery_native_executions": 0,
+  "scope_limits": [
+    "这次确认了切换地图后的内容表恢复。尚未实机验证天气效果、工厂生产、配方与波次撤销，以及编辑器生成的各类贴图。",
+    "桌面版和服务端均已编译。本次未进行联机或独立服务端实机验收，完整玩法和界面仍在移植中。"
+  ],
+  "executable": "Mindustry-Bundled.exe",
+  "source_archive_sha256": "ec17b603ae59298755c1147a71e32721c8c8094670a67704364d0ddaf009c650",
+  "source_archive_bytes": 6923331,
+  "source_archive_entries_readback": 2094,
+  "acceptance_sha256": "155986b390b97733d238413bcee7d302e1b9107f3b57b3298374dfea95c2a2fa",
+  "acceptance": "target/verification/wave154/root-native161a-acceptance.json",
+  "verified": [
+    "在地图中搜索 M161 能看到 Swift 的图标和详情。切换到原版 Maze 后，相同搜索不再显示该单位，存档中的单位数从 71 恢复到 70，天气种类从 7 恢复到 6。",
+    "故意加入一份无效的天气定义后，客户端只报告这份资源出错。与正常地图相比，有效单位和天气仍在，两份存档的内容名称表逐字节相同。",
+    "内置资源版在隔离目录中首次解压并启动，中文主菜单和版本号 160 显示正常。"
+  ],
+  "release_zh": {
+    "subject": "支持地图内嵌单位和天气，修复单项定义出错导致整批卸载的问题",
+    "changes": [
+      "加载地图、存档或联机世界时，地图定义的单位可以加入工厂生产列表、重构升级路线和敌方波次。",
+      "先登记地图内容，再按顺序解析各项定义。天气可以引用已有的状态效果，也可以在地图中定义新的状态效果。单项定义出错时，警告会指向对应的地图资源，其他有效定义继续加载。",
+      "记录每个地图单位新增的生产配方、升级路线和波次。单位定义失败时只清理它新增的关联。卸载地图时撤销该地图的新增项，并恢复受影响工厂的容量。",
+      "桌面端加载地图自带的单位图标和天气纹理。编辑器重新生成单位贴图时，会处理轮廓和履带动画帧。"
+    ],
+    "impact": [
+      "玩家加载地图时，即使某个单位或天气定义有误，仍能使用同一批中加载成功的内容。",
+      "地图作者可以把单位和天气定义随地图分发，并根据资源警告定位出错的定义。"
+    ],
+    "verified": [
+      "在地图中搜索 M161 能看到 Swift 的图标和详情。切换到原版 Maze 后，相同搜索不再显示该单位，存档中的单位数从 71 恢复到 70，天气种类从 7 恢复到 6。",
+      "故意加入一份无效的天气定义后，客户端只报告这份资源出错。与正常地图相比，有效单位和天气仍在，两份存档的内容名称表逐字节相同。",
+      "内置资源版在隔离目录中首次解压并启动，中文主菜单和版本号 160 显示正常。"
+    ],
+    "scope_limits": [
+      "这次确认了切换地图后的内容表恢复。尚未实机验证天气效果、工厂生产、配方与波次撤销，以及编辑器生成的各类贴图。",
+      "桌面版和服务端均已编译。本次未进行联机或独立服务端实机验收，完整玩法和界面仍在移植中。"
+    ]
+  },
+  "root_visual_approval_scope": "已查看单位搜索结果、图标和属性详情、切换到原版地图后相同的搜索结果及内置资源版主菜单。"
+}

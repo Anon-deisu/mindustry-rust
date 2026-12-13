@@ -1,0 +1,90 @@
+20 trace landing-early
+60 trace landing-delay
+90 trace landing-finished
+130 trace spawned
+135 key 1 down
+136 key 1 up
+137 key 1 down
+138 key 1 up
+140 move 771 525
+141 left down
+143 left up
+145 trace build-start
+230 trace build-finish
+235 right down
+236 right up
+240 key escape down
+241 key escape up
+245 trace paused
+250 move 502.5 498.75
+251 left down
+252 left up
+255 trace save-dialog
+260 move 784.5 252
+261 left down
+262 left up
+270 move 675 350
+271 left down
+272 left up
+275 key enter down
+276 key enter up
+340 trace saved
+340 capture target/verification/native115c-cache-saved.png
+345 key escape down
+346 key escape up
+350 trace resumed
+360 move 771 525
+361 right down
+362 move 772 525
+363 right up
+490 trace demolished
+500 key escape down
+501 key escape up
+510 move 675 693.75
+511 left down
+512 left up
+520 move 802.5 589.5
+521 left down
+522 left up
+550 trace reset
+550 capture target/verification/native115c-cache-reset.png
+560 move 307.5 262.5
+561 left down
+562 left up
+580 move 652.5 577.5
+581 left down
+582 left up
+590 trace load-dialog
+600 move 675 350
+601 left down
+602 left up
+670 trace loaded
+680 capture target/verification/native115c-cache-loaded.png
+700 move 771 525
+701 right down
+702 move 772 525
+703 right up
+820 trace post-load-demolished
+
+# Root-approved cached CopperWall tail; original0-840 actions untouched.
+840 trace cached-before
+840 capture target/verification/native115c-cache-baseline-final.png
+850 key 6 down
+851 key 6 up
+852 key 1 down
+853 key 1 up
+855 move 771 525
+856 left down
+858 left up
+860 trace cached-build-start
+955 trace cached-built
+960 right down
+961 right up
+962 move 10 600
+970 capture target/verification/native115c-cache-wall.png
+980 move 771 525
+981 right down
+982 move 772 525
+983 right up
+1090 trace cached-demolished
+1092 move 10 600

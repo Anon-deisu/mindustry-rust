@@ -1,0 +1,34 @@
+{
+  "source": {
+    "file": "target/verification/native64a-mod-data/mods/port64-fixture/sprites/prism-token.png",
+    "png_sha256": "3c207e0d12a274da061184e8d0a32bdcdc6bd9365ab925f1fd093be937d850d6",
+    "width": 32,
+    "height": 32,
+    "rgba_sha256": "213cd728deaebf4cf52fb2723799c7baba13889b57a26e5217996c808a2fb574",
+    "filters": [
+      0
+    ]
+  },
+  "published_crop": {
+    "file": "target/verification/native64a-mod-region.png",
+    "png_sha256": "d69eaba5fc6883499339a032a227f234a10abd34f9b98757b583e905f2b1ba07",
+    "width": 32,
+    "height": 32,
+    "rgba_sha256": "837bff1203ba62a92b826beb20e24f0f4dfe13cec56e0053fc672f79617d3164",
+    "filters": [
+      1,
+      2,
+      4
+    ]
+  },
+  "pixels": 1024,
+  "opaque_pixels": 421,
+  "opaque_rgba_mismatches": 0,
+  "alpha_mismatches": 0,
+  "transparent_pixels": 603,
+  "transparent_rgb_differences": 238,
+  "partial_alpha_pixels": 0,
+  "partial_rgba_mismatches": 0,
+  "pixel_source": "actual live renderer published CPU crop; not GPU framebuffer readback",
+  "interpretation": "Opaque RGBA and all alpha match exactly; transparent RGB changes are atlas bleed. No visual/framebuffer fidelity claim."
+}

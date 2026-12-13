@@ -1,0 +1,20 @@
+{
+  "status": "PREPARED_WAITING_FIXED126B_BINARY",
+  "original_failure_run": "D:\\MDT\\mindustryrust\\target\\verification\\native126-ui\\sandbox-rules\\run.json",
+  "original_input_sha256": "409113435b93eb6b7a7734ecdde3627269455fa599bad98d2c0c490274685832",
+  "same_actions_except_capture_paths": true,
+  "profile_initial_settings_sha256": "ee1a2cd51eb3115dee03b00b8ce2cf5498fdd368fa6a81ecf79a4bcf377ba43a",
+  "profile_source": "D:\\MDT\\mindustryrust\\target\\verification\\native123-prep\\scene123g\\profile",
+  "copied_files": [
+    "settings.bin",
+    "saves/*.msav"
+  ],
+  "no_crash_launchid_copied": true,
+  "expected_console_results": [
+    "RULES_BEFORE waves=true",
+    "RULES_APPLIED waves=false",
+    "RULES_RESTORED waves=true"
+  ],
+  "frame_limit": 610,
+  "no_diagnostic_allocator": true
+}

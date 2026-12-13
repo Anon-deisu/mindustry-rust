@@ -1,0 +1,39 @@
+{
+  "status": "WORKSPACE_CHECK_DESKTOP_BUILD_SUCCESS_READY_FOR_NECESSARY_NATIVE",
+  "completed_utc": "2026-12-05T14:33:11.611344+00:00",
+  "snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115u-src",
+  "source_files": 1791,
+  "changed_source_files": 6,
+  "manifest_sha256": "90c6a3c9fee98518678b6eb3e29f6d3b525b1f25e5806bdb2a59b6a1d058a859",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115u-bin\\Mindustry.exe",
+  "executable_sha256": "03cc44f155b0d557073f53d98ac5b66e24eeebf432a91c6349373b9f892c0455",
+  "check_exit_code": 0,
+  "build_exit_code": 0,
+  "errors": 0,
+  "native_acceptance": "PENDING_REAL_SCENE_WHEEL_AND_CONVEYOR_ITEM_VISUAL",
+  "scope": [
+    "Native-to-Arc scene wheel direction with original polled world/chat/performance zoom retained",
+    "Conveyor, ArmoredConveyor, Duct and DuctJunction item draw size restored from4 to5"
+  ],
+  "excluded": [
+    "Build-preview hover size remains source triage only",
+    "No turret fidelity fix",
+    "No117c compatibility overlay applied"
+  ],
+  "inherited_115t_join_and_core_source_preserved": true,
+  "source_hashes_unchanged_after_check_and_build": true,
+  "workspace_main_crates_fresh_in_check": false,
+  "root_executable_sha256_unchanged": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
+  "root_current_build": "diagnostic115t",
+  "root_dist_user_data_not_written": true,
+  "ran_tests": false,
+  "ran_native": false,
+  "ran_git": false,
+  "hashes": {
+    "check115u-evidence.json": "f7e17485db44f96ad5889499c34fb6bee7d0648cd33c1812411ce2a29f890658",
+    "build115u-evidence.json": "91ec6f0bfcb68eed90690d347625238ceb7a20e9b4b50dee223a4935aa89551b",
+    "check115u-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "build115u-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "diagnostic115u-freeze-result.json": "33c1de3cca58060bd6aa4ccc18b63a1309dde0bab546d3251c18f9b2d2591158"
+  }
+}

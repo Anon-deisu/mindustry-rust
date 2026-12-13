@@ -1,6 +1,9 @@
 // Source: core/src/mindustry/logic/LogicOp.java
 use super::{LVar, LogicObject};
-use crate::arc::math::{Angles, Rand};
+use crate::arc::math::{
+    Angles, Mathf, Rand,
+    mathf::{DOUBLE_DEG_RAD, DOUBLE_RAD_DEG},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LogicOp {
@@ -49,6 +52,11 @@ pub enum LogicOp {
     Asin,
     Acos,
     Atan,
+}
+impl std::fmt::Display for LogicOp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.symbol())
+    }
 }
 impl LogicOp {
     pub const ALL: &'static [Self] = &[
@@ -237,6 +245,9 @@ impl LogicOp {
                     },
             );
         }
+        if self.unary() {
+            return self.eval_unary(a.num(), random);
+        }
         if a.isobj && b.isobj {
             if self == Self::Equal {
                 return f64::from(LogicObject::equals(&a.objval, &b.objval));
@@ -248,8 +259,6 @@ impl LogicOp {
         self.numeric(a.num(), b.num(), random)
     }
     pub fn numeric(self, a: f64, b: f64, random: &mut Rand) -> f64 {
-        let radians = std::f64::consts::PI / 180.0;
-        let degrees = 180.0 / std::f64::consts::PI;
         match self {
             Self::Add => a + b,
             Self::Sub => a - b,
@@ -273,16 +282,19 @@ impl LogicOp {
             Self::Or => ((a as i64) | (b as i64)) as f64,
             Self::And => ((a as i64) & (b as i64)) as f64,
             Self::Xor => ((a as i64) ^ (b as i64)) as f64,
-            Self::Not => (!(a as i64)) as f64,
             Self::Max => java_max(a, b),
             Self::Min => java_min(a, b),
             Self::Angle => Angles::angle(a as f32, b as f32) as f64,
             Self::AngleDiff => Angles::angle_dist(a as f32, b as f32) as f64,
-            Self::Len => {
-                let (x, y) = (a as f32, b as f32);
-                ((x * x + y * y) as f64).sqrt() as f32 as f64
-            }
+            Self::Len => Mathf::len(a as f32, b as f32) as f64,
             Self::Noise => super::noise::Simplex::raw2d(0, a, b),
+            Self::Logn => a.ln() / b.ln(),
+            op => op.eval_unary(a, random),
+        }
+    }
+    pub fn eval_unary(self, a: f64, random: &mut Rand) -> f64 {
+        match self {
+            Self::Not => (!(a as i64)) as f64,
             Self::Abs => a.abs(),
             Self::Sign => {
                 if a == 0.0 || a.is_nan() {
@@ -292,19 +304,19 @@ impl LogicOp {
                 }
             }
             Self::Log => a.ln(),
-            Self::Logn => a.ln() / b.ln(),
             Self::Log10 => a.log10(),
             Self::Floor => a.floor(),
             Self::Ceil => a.ceil(),
             Self::Round => java_round(a) as f64,
             Self::Sqrt => a.sqrt(),
             Self::Rand => random.next_double() * a,
-            Self::Sin => (a * radians).sin(),
-            Self::Cos => (a * radians).cos(),
-            Self::Tan => (a * radians).tan(),
-            Self::Asin => a.asin() * degrees,
-            Self::Acos => a.acos() * degrees,
-            Self::Atan => a.atan() * degrees,
+            Self::Sin => (a * DOUBLE_DEG_RAD).sin(),
+            Self::Cos => (a * DOUBLE_DEG_RAD).cos(),
+            Self::Tan => (a * DOUBLE_DEG_RAD).tan(),
+            Self::Asin => a.asin() * DOUBLE_RAD_DEG,
+            Self::Acos => a.acos() * DOUBLE_RAD_DEG,
+            Self::Atan => a.atan() * DOUBLE_RAD_DEG,
+            _ => unreachable!(),
         }
     }
 }
@@ -332,32 +344,7 @@ fn java_pow(a: f64, b: f64) -> f64 {
     }
 }
 pub fn java_double_string(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".into();
-    }
-    if value == f64::INFINITY {
-        return "Infinity".into();
-    }
-    if value == f64::NEG_INFINITY {
-        return "-Infinity".into();
-    }
-    if value != 0.0 && (value.abs() < 0.001 || value.abs() >= 10_000_000.0) {
-        let text = format!("{value:e}");
-        let (mantissa, exponent) = text.split_once('e').unwrap();
-        let mantissa = if mantissa.contains('.') {
-            mantissa.to_owned()
-        } else {
-            format!("{mantissa}.0")
-        };
-        format!("{mantissa}E{exponent}")
-    } else {
-        let text = value.to_string();
-        if text.contains('.') {
-            text
-        } else {
-            format!("{text}.0")
-        }
-    }
+    crate::arc::util::floating_decimal::double_to_java_string(value)
 }
 fn java_max(a: f64, b: f64) -> f64 {
     if a.is_nan() {

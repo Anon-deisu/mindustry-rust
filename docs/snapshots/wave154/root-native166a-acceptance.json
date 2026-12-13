@@ -1,0 +1,46 @@
+{
+  "snapshot": "ONE166a",
+  "accepted_utc": "2026-12-12T13:42:55.883987+00:00",
+  "desktop_sha256": "3d5617e2e950d3638ce36bec2da820434dbe04e3993f36760b0dcd11cdda8702",
+  "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+  "bundle_sha256": "55dabb6275b95abeb434982e68146b216a84fed6fe5867ec91c08a3e5a8b98e2",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "display_version": "release build 160 (Rust port)",
+  "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE166a",
+  "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE166a-final.json",
+  "source_files_verified": 2020,
+  "server_sha256": "e2ae81e413161a8e0b24e2186abecc1be17cab24c9efecee54414ebd423925e1",
+  "changed_paths": 7,
+  "builds": {
+    "check": 0,
+    "desktop": 0,
+    "server": 0
+  },
+  "evidence": [
+    {
+      "path": "target\\verification\\wave154\\root-build166a-verification.json",
+      "sha256": "4159b9cb482a6baf1113d1857c13aee744d1f61f8a6cbdc98c4bdffeecc33c50"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-ui166a-acceptance.json",
+      "sha256": "7c18332a800ab0fb138e557e912cfbd49e019933d73eec6e51492fbc58c81f73"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-bundle166a-acceptance.json",
+      "sha256": "47eafa952139a54ce709e1491073733bd83384b449b44f1c029eef6253bf0fdd"
+    }
+  ],
+  "verified": [
+    "在 1350×1050 的英文战役界面打开 Ground Zero 统计，返回后再次打开。说明、时间、尝试次数和波次逐行显示，受袭提示以红色三角感叹号开头。",
+    "两次打开时，铜、铅、废料、水的图标顺序和位置一致，原存档未变。",
+    "桌面版和服务端均编译通过。内置资源版在隔离目录首次解压后进入中文主菜单，显示版本号 160。"
+  ],
+  "scope_limits": [
+    "这次区块统计验收使用一份英文存档和一种窗口尺寸。其他语言的统计页、滚动和窗口缩放仍待验证。",
+    "自定义选图、蓝图管理与发射、研究和存档列表、编辑器、放置预览、逻辑剪贴板、地形属性、联机和服务端轮换仍待实机验收。完整玩法和界面仍在移植中。"
+  ],
+  "root_visual_approval": true,
+  "root_visual_approval_scope": "已核对英文 Ground Zero 区块统计首次打开与重新打开时的完整排版、资源图标与受袭警告，以及内置资源版首次解压后的中文主菜单。",
+  "delivery_authorized": true,
+  "authorization": "允许安装本记录对应的桌面版、服务端、内置资源版和源码包。审核中文提交和说明后，允许从 4e912ae0d02957ba9ba23ec62cd9393e4ac18f48 快进更新 Anon-deisu/mindustry-rust 的 main 分支。保留用户资料、工作区源码、默认索引和本地引用。"
+}

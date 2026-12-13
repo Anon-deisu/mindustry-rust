@@ -1,0 +1,103 @@
+{
+  "bar_label": "弹药",
+  "label_has_numeric_counter": false,
+  "label_semantics": "Original stat.ammo is a fixed localized label. Quantity is represented by totalAmmo/maxAmmo fraction.",
+  "measurement": [
+    {
+      "capture": "empty-ammo-hover.png",
+      "actual_total_ammo": 0,
+      "max_ammo": 30,
+      "expected_fraction": 0.0,
+      "orange_top_rows": [
+        {
+          "y": 582,
+          "x_min": null,
+          "x_max": null,
+          "pixels": 0
+        },
+        {
+          "y": 583,
+          "x_min": null,
+          "x_max": null,
+          "pixels": 0
+        },
+        {
+          "y": 584,
+          "x_min": null,
+          "x_max": null,
+          "pixels": 0
+        },
+        {
+          "y": 585,
+          "x_min": null,
+          "x_max": null,
+          "pixels": 0
+        }
+      ]
+    },
+    {
+      "capture": "full-ammo-hover.png",
+      "actual_total_ammo": 30,
+      "max_ammo": 30,
+      "expected_fraction": 1.0,
+      "orange_top_rows": [
+        {
+          "y": 582,
+          "x_min": 924,
+          "x_max": 1335,
+          "pixels": 355
+        },
+        {
+          "y": 583,
+          "x_min": 923,
+          "x_max": 1335,
+          "pixels": 356
+        },
+        {
+          "y": 584,
+          "x_min": 922,
+          "x_max": 1335,
+          "pixels": 357
+        },
+        {
+          "y": 585,
+          "x_min": 921,
+          "x_max": 1335,
+          "pixels": 359
+        }
+      ]
+    },
+    {
+      "capture": "consumed-ammo-hover.png",
+      "actual_total_ammo": 26,
+      "max_ammo": 30,
+      "expected_fraction": 0.8666666666666667,
+      "orange_top_rows": [
+        {
+          "y": 582,
+          "x_min": 924,
+          "x_max": 1278,
+          "pixels": 298
+        },
+        {
+          "y": 583,
+          "x_min": 923,
+          "x_max": 1278,
+          "pixels": 299
+        },
+        {
+          "y": 584,
+          "x_min": 922,
+          "x_max": 1278,
+          "pixels": 300
+        },
+        {
+          "y": 585,
+          "x_min": 921,
+          "x_max": 1278,
+          "pixels": 302
+        }
+      ]
+    }
+  ]
+}

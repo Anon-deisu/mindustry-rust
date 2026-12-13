@@ -1,0 +1,4 @@
+[LoadingCapture] stage_index=0 stage=settings completed=0/31 image=D:\MDT\mindustryrust\target\verification\native107-loading\loading-00-settings.png metadata=D:\MDT\mindustryrust\target\verification\native107-loading\loading-00-settings.json
+[LoadingCapture] stage_index=2 stage=tech completed=2/31 image=D:\MDT\mindustryrust\target\verification\native107-loading\loading-02-tech.png metadata=D:\MDT\mindustryrust\target\verification\native107-loading\loading-02-tech.json
+
+thread 'main' (49196) has overflowed its stack

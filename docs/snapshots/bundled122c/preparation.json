@@ -1,0 +1,29 @@
+{
+  "status": "CANDIDATE_BUILT_AWAITING_ROOT_ACCEPTANCE",
+  "recorded_utc": "2026-12-06T05:41:27.305891+00:00",
+  "source_files": 1859,
+  "source_manifest_sha256": "95f080a90a6d3860540919685c38bcc8ffa72193e0f05d506823c6203e656589",
+  "game_sha256": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
+  "executable_sha256": "7eb3da05f47d29a68fc70cc7aa9bcf4249efd813e592a9358018e7a197a12c3f",
+  "executable_bytes": 74248704,
+  "embedded_archive_sha256": "dc8399b9384ddef938f1f187f9e917f80b25f9b3ca45ae3990fd5279e417cc4a",
+  "embedded_archive_matches": true,
+  "asset_paths_lengths_hashes_unchanged": true,
+  "assets_compared": 2881,
+  "bootstrap_sources_unchanged": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "wrapper_builds": 1,
+  "wrapper_build_seconds": 2.7809999999881256,
+  "game_builds": 0,
+  "game_runs": 0,
+  "source_archive_created": false,
+  "root_dist_user_data_written": false,
+  "required_final_inputs": [
+    "root acceptance record with explicit SHA256",
+    "matching root-artifact122c prepared or installed record"
+  ]
+}

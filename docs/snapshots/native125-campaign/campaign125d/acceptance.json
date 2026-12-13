@@ -1,0 +1,39 @@
+{
+  "status": "ACTUAL_CAMPAIGN_ABANDON_GAMEOVER_SAVE_RESTART_CONTINUE_ACCEPTED",
+  "created_utc": "2026-12-06T10:27:56.341444+00:00",
+  "source_manifest_sha256": "944205a453ccb421f2d1b5bf4d94df40c20b9ca5950a2144210fab17762aff7b",
+  "desktop_sha256": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "pid": 8500,
+  "frames": 1800,
+  "exit_code": 0,
+  "route": "Fresh real menu Campaign->Serpulo->GroundZero, ordinary copper mining, Research HUD opening, Pause Abandon+confirmation, canonical core death, loss save, delayed loss dialog, Continue to PlanetDialog. No Console mutation, event injection or world injection.",
+  "accepted": [
+    "Real GroundZero sector-serpulo-170 save exists; player mined copper and actual ResearchDialog showed37 copper.",
+    "Paused Abandon confirmation explicitly displayed core destruction text, then actual core was destroyed.",
+    "Before loss: same sector slot nocores=false, core-shard(129,55), sectorsLost0. After-core-loss screenshot still shows normal gameplay and death effects; copied slot already nocores=true, no core, sectorsLost1.",
+    "Later actual loss dialog shows GroundZero lost, wave1 and destroyed buildings1; game tick stops at1162.8534 while afterGameOver pause is active.",
+    "Continue opens actual Serpulo PlanetDialog. Final slot and loss count remain the one written after core death."
+  ],
+  "limits": [
+    "Stock zero-cost successor unlock and a research purchase/HUD unlock actor were not exercised in this run. Copper is alwaysUnlocked.",
+    "No exact observer callback ordering or numerical180tick timer precision is inferred; only source-defined order and observed save-before-loss-UI/normal delay.",
+    "Research and Planet UI entrance/navigation pass is not complete campaign progression.",
+    "SavePlanetStats remains an unrelated pending UI action in stderr; synchronous GameOver SaveWrite nevertheless persisted campaign loss count1."
+  ],
+  "evidence": {
+    "target\\verification\\native125-campaign\\campaign125d\\run.json": "74374703f0027edc4bd31a4d88901285a37770b54b48402eee0969a7b2dca2aa",
+    "target\\verification\\native125-campaign\\campaign125d\\input.events": "92dad859881ec8a78924ca816a6ce2f47cb05b5dd1e6b7991ee2e2865d1d96df",
+    "target\\verification\\native125-campaign\\campaign125d\\save-readback.json": "e9406dc8a4a1378dbc84a73b172d042e7078981ebac06384afeca1bcb9476930",
+    "target\\verification\\native125-campaign\\campaign125d\\stderr.log": "36ec5734c57b53d5a2aef284a2d47a06d30a37fec5740190bf03e9aa365b2e2a",
+    "target\\verification\\native125-campaign\\campaign125d\\before-loss.msav": "1092924b89c2534837f8607b53cbac77d38d8c0f1da79042fd5b3c5111322158",
+    "target\\verification\\native125-campaign\\campaign125d\\after-loss-before-dialog.msav": "7ad8b75c413490b6043b92a6ea3987178e11655c4461a16d8c79b5a9c724d40c",
+    "target\\verification\\native125-campaign\\campaign125d\\abandon-confirm.png": "041173909c649331e9297bc9682fb3b3b316e14c43f3538eb2d459bb063d80d4",
+    "target\\verification\\native125-campaign\\campaign125d\\after-core-loss.png": "b904e7f854ebbfb7f5b1e97528006b837b2c25be785e9b1929034ed3cc2e40a6",
+    "target\\verification\\native125-campaign\\campaign125d\\loss-dialog.png": "0e1e923352e484647df3a1b48233e7ead330cf5eb5fa354a21fbbeda8fb185b7",
+    "target\\verification\\native125-campaign\\campaign125d\\after-continue.png": "0619e6e644f6700a29bc53e34f36530362aaf36a9d3328fcef52b60c98a56155",
+    "target\\verification\\native125-campaign\\campaign125d\\research.png": "66ecac1d8b34ac14e040ad9b74aaff0d8f3226fd160d4f8b9d3af67d4446d693"
+  },
+  "settings_unchanged": true,
+  "current_delivery_unchanged": true,
+  "native_window_released": true
+}

@@ -1,0 +1,36 @@
+{
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_SUCCESS_READY_FOR_NATIVE",
+  "completed_utc": "2026-12-06T14:19:37.398836+00:00",
+  "source_snapshot": "target\\verification\\diagnostic126c-src",
+  "source_files": 1937,
+  "source_manifest_sha256": "12e1e57698303a5843d230a97aa31c1ec837421e30518f39c58e759cc1f11153",
+  "desktop": "target\\verification\\diagnostic126c-bin\\Mindustry.exe",
+  "desktop_sha256": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+  "server": "target\\verification\\diagnostic126c-bin\\mindustry-server.exe",
+  "server_sha256": "22c462c1c2d5ea80d5ae2a45c39e099e19f0dce8c922338e2fa60e6505e51dc0",
+  "evidence": {
+    "check126c": {
+      "evidence": "target\\verification\\check126c-evidence.json",
+      "sha256": "270d91f25d47c96496e6763cd39f44460dc9dd17b27f344047801fbd5d0c32d8",
+      "exit_code": 0
+    },
+    "build126c": {
+      "evidence": "target\\verification\\build126c-evidence.json",
+      "sha256": "568521636497f278209f45dfe2270fd27985bfff4f073de3fe4b803c66288901",
+      "exit_code": 0
+    },
+    "build126c-server": {
+      "evidence": "target\\verification\\build126c-server-evidence.json",
+      "sha256": "9ec993097cd115b4831e7d2f214e785d17a0b8f3b5cf598912f9a52d66653762",
+      "exit_code": 0
+    }
+  },
+  "repair_scope": "126b + Objective/ModPlayGate UI routes and real Unit controller bind after entity load; retains BoaGC/UnitCommandUI/API/ammo. Temporary allocator trace excluded. Native command states pending.",
+  "no_source_changes_after_freeze": true,
+  "ran_native": false,
+  "ran_tests": false,
+  "ran_git": false,
+  "root_dist_and_user_data_untouched": true,
+  "session": 20515,
+  "session_exit_code": 0
+}

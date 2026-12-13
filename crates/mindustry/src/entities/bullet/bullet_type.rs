@@ -2,7 +2,7 @@
 //! Bullet definition state and projectile algorithms. Visual effects, unit spawning,
 //! homing, splash/status application and polymorphic hit hooks are supplied by BulletContext.
 use crate::arc::graphics::Color;
-use crate::entities::comp::bullet_comp::Bullet;
+use crate::entities::comp::bullet_comp::{Bullet, BulletContext, BulletPositionData};
 use crate::graphics::{Pal, Trail, draw::DrawList, layer::Layer};
 use crate::{
     ContentId,
@@ -11,7 +11,9 @@ use crate::{
 
 #[derive(Clone, Debug)]
 pub struct BulletType {
-    pub(crate) cached_dps:std::cell::Cell<f32>,
+    pub show_stats: bool,
+    pub stat_liquid_consumed: f32,
+    pub(crate) cached_dps: std::cell::Cell<f32>,
     pub lifetime: f32,
     pub speed: f32,
     pub damage: f32,
@@ -47,6 +49,10 @@ pub struct BulletType {
     pub range: f32,
     pub heal_percent: f32,
     pub heal_amount: f32,
+    pub heal_color: Color,
+    pub heal_effect: String,
+    pub heal_sound: String,
+    pub heal_sound_volume: f32,
     pub frag_bullet: Option<ContentId>,
     pub frag_on_absorb: bool,
     pub frag_on_hit: bool,
@@ -66,6 +72,10 @@ pub struct BulletType {
     pub weave_scale: f32,
     pub weave_random: bool,
     pub rotate_speed: f32,
+    pub circle_shooter: bool,
+    pub circle_shooter_radius: f32,
+    pub circle_shooter_radius_smooth: f32,
+    pub circle_shooter_rotate_speed: f32,
     pub angle_offset: f32,
     pub random_angle_offset: f32,
     pub create_chance: f32,
@@ -94,16 +104,25 @@ pub struct BulletType {
     pub homing_power: f32,
     pub homing_range: f32,
     pub homing_delay: f32,
+    pub follow_aim_speed: f32,
+    pub suppression_range: f32,
+    pub suppression_duration: f32,
+    pub suppression_effect_chance: f32,
+    pub suppress_color: Color,
     pub splash_damage: f32,
     pub splash_damage_radius: f32,
     pub splash_damage_pierce: bool,
     pub spawn_bullets: Vec<ContentId>,
-    pub spawn_unit:Option<ContentId>,
-    pub despawn_unit:Option<ContentId>,
-    pub despawn_unit_chance:f32,
-    pub despawn_unit_count:i32,
-    pub despawn_unit_radius:f32,
-    pub face_outwards:bool,
+    pub spawn_unit: Option<crate::ctype::ContentRef>,
+    pub despawn_unit: Option<crate::ctype::ContentRef>,
+    pub despawn_unit_chance: f32,
+    pub despawn_unit_count: i32,
+    pub despawn_unit_radius: f32,
+    pub face_outwards: bool,
+    pub puddles: i32,
+    pub puddle_range: f32,
+    pub puddle_amount: f32,
+    pub puddle_liquid: Option<crate::ctype::ContentRef>,
     pub spawn_bullet_random_spread: f32,
     pub layer: f32,
     pub trail_length: i32,
@@ -125,7 +144,7 @@ pub struct BulletType {
     pub lifesteal: f32,
     pub knockback: f32,
     pub impact: bool,
-    pub status: ContentId,
+    pub status: Option<crate::type_::StatusEffectRef>,
     pub status_duration: f32,
     pub status_chance: f32,
     pub ammo_multiplier: f32,
@@ -171,10 +190,12 @@ pub struct BulletType {
     pub incend_spread: f32,
     pub incend_chance: f32,
 }
-impl Default for BulletType {
-    fn default() -> Self {
+impl BulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
         Self {
-            cached_dps:std::cell::Cell::new(-1.0),
+            show_stats: false,
+            stat_liquid_consumed: 0.0,
+            cached_dps: std::cell::Cell::new(-1.0),
             lifetime: 40.0,
             speed: 1.0,
             damage: 1.0,
@@ -210,6 +231,10 @@ impl Default for BulletType {
             range: 0.0,
             heal_percent: 0.0,
             heal_amount: 0.0,
+            heal_color: Pal::HEAL,
+            heal_effect: "healBlockFull".into(),
+            heal_sound: "blockHeal".into(),
+            heal_sound_volume: 0.9,
             frag_bullet: None,
             frag_on_absorb: true,
             frag_on_hit: true,
@@ -229,6 +254,10 @@ impl Default for BulletType {
             weave_scale: 1.0,
             weave_random: true,
             rotate_speed: 0.0,
+            circle_shooter: false,
+            circle_shooter_radius: 13.0,
+            circle_shooter_radius_smooth: 10.0,
+            circle_shooter_rotate_speed: 0.3,
             angle_offset: 0.0,
             random_angle_offset: 0.0,
             create_chance: 1.0,
@@ -257,11 +286,25 @@ impl Default for BulletType {
             homing_power: 0.0,
             homing_range: 50.0,
             homing_delay: -1.0,
+            follow_aim_speed: 0.0,
+            suppression_range: -1.0,
+            suppression_duration: 60.0 * 8.0,
+            suppression_effect_chance: 50.0,
+            suppress_color: Pal::SAP_BULLET,
             splash_damage: 0.0,
             splash_damage_radius: -1.0,
             splash_damage_pierce: false,
             spawn_bullets: Vec::new(),
-            spawn_unit:None,despawn_unit:None,despawn_unit_chance:1.0,despawn_unit_count:1,despawn_unit_radius:0.1,face_outwards:false,
+            spawn_unit: None,
+            despawn_unit: None,
+            despawn_unit_chance: 1.0,
+            despawn_unit_count: 1,
+            despawn_unit_radius: 0.1,
+            face_outwards: false,
+            puddles: 0,
+            puddle_range: 0.0,
+            puddle_amount: 5.0,
+            puddle_liquid: Some(registry.liquid_builtin_reference(crate::content::Liquids::WATER)),
             spawn_bullet_random_spread: 0.0,
             layer: Layer::BULLET,
             trail_length: -1,
@@ -283,7 +326,7 @@ impl Default for BulletType {
             lifesteal: 0.0,
             knockback: 0.0,
             impact: false,
-            status: 0,
+            status: Some(registry.status_builtin_reference(crate::content::StatusEffects::NONE)),
             status_duration: 60.0 * 8.0,
             status_chance: 1.0,
             ammo_multiplier: 2.0,
@@ -341,11 +384,11 @@ pub struct Fragment {
     pub lifetime_scale: f32,
 }
 impl BulletType {
-    pub fn new(speed: f32, damage: f32) -> Self {
+    pub fn new(speed: f32, damage: f32, registry: &crate::content::ContentRegistry) -> Self {
         Self {
             speed,
             damage,
-            ..Self::default()
+            ..Self::with_defaults(registry)
         }
     }
     pub fn heals(&self) -> bool {
@@ -435,7 +478,12 @@ impl BulletType {
             }
         }
     }
-    pub fn update_weaving(&self, bullet: &mut Bullet, delta: f32) {
+    pub fn update_weaving(
+        &self,
+        bullet: &mut Bullet,
+        delta: f32,
+        context: &impl BulletContext,
+    ) {
         if self.weave_mag != 0.0 {
             let sign = if self.weave_random && Mathf::random_seed_int(bullet.id as i64, 0, 1) == 1 {
                 -1.0
@@ -454,6 +502,39 @@ impl BulletType {
         }
         if self.rotate_speed != 0.0 {
             bullet.vel.rotate(self.rotate_speed * delta);
+        }
+        if self.circle_shooter {
+            // Healthc owners are the original unit/building objects, including
+            // detached owners. Resolve their current position and validity.
+            let owner = bullet
+                .owner_unit
+                .as_ref()
+                .map(|reference| BulletPositionData::Unit(reference.clone()))
+                .or_else(|| {
+                    bullet
+                        .owner_building
+                        .as_ref()
+                        .map(|reference| BulletPositionData::Building(reference.clone()))
+                });
+            if let Some(owner) = owner {
+                let owner = context.resolve_target(&owner);
+                if owner.valid {
+                    let mut steering = owner.position;
+                    steering.sub_xy(bullet.x, bullet.y);
+                    let angle = 90.0
+                        * Mathf::lerp(
+                            0.0,
+                            1.0,
+                            1.0 - Mathf::clamp(
+                                (steering.len() - self.circle_shooter_radius)
+                                    / self.circle_shooter_radius_smooth,
+                            ),
+                        );
+                    steering.rotate(angle);
+                    steering.limit(self.speed * self.circle_shooter_rotate_speed * delta);
+                    bullet.vel.add(steering).limit(self.speed);
+                }
+            }
         }
     }
     pub fn building_damage(&self, bullet: &Bullet) -> f32 {
@@ -489,7 +570,7 @@ impl BulletType {
             }
         }
     }
-    pub fn init(&mut self) {
+    pub fn init(&mut self, registry: &crate::content::ContentRegistry) {
         if self.light_radius <= -1.0 {
             self.light_radius = 18.0f32.max(self.hit_size * 5.0);
         }
@@ -501,8 +582,10 @@ impl BulletType {
         {
             self.despawn_hit = true;
         }
-        if self.set_defaults && self.lightning > 0 && self.status == 0 {
-            self.status = crate::content::StatusEffects::SHOCKED;
+        if self.set_defaults && self.lightning > 0
+            && self.status.as_ref() == Some(&registry.status_builtin_reference(crate::content::StatusEffects::NONE))
+        {
+            self.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::SHOCKED));
         }
         self.draw_size = self
             .draw_size

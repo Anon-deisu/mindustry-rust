@@ -1,0 +1,49 @@
+20 move 307.5 472.5
+21 left down
+22 left up
+40 text native131-editor
+65 move 351 390
+66 left down
+67 left up
+95 move 450 742.5
+96 left down
+97 left up
+180 capture D:/MDT/mindustryrust/target/verification/native133-editor/run/editor-initial.png
+180 trace editor-initial
+280 capture D:/MDT/mindustryrust/target/verification/native133-editor/run/editor-idle.png
+280 trace editor-idle
+300 move 1122 42
+301 left down
+302 left up
+305 text Deep Water
+315 move 934.5 124.5
+316 left down
+317 left up
+322 move 133.5 136.5
+323 left down
+324 left up
+328 move 148.5 838.5
+329 left down
+330 left up
+335 move 400 250
+336 left down
+337 left up
+340 move 50 400
+350 capture D:/MDT/mindustryrust/target/verification/native133-editor/run/editor-water-edit.png
+350 trace editor-water-edit
+365 move 233.25 994.5
+366 left down
+367 left up
+370 move 50 400
+380 capture D:/MDT/mindustryrust/target/verification/native133-editor/run/editor-water-undo.png
+380 trace editor-water-undo
+395 move 43.5 43.5
+396 left down
+397 left up
+402 move 600 350
+403 left down
+410 move 650 350
+411 left up
+415 move 50 400
+430 capture D:/MDT/mindustryrust/target/verification/native133-editor/run/editor-pan.png
+430 trace editor-pan

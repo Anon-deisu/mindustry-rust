@@ -1,0 +1,47 @@
+{
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "snapshot": "ONE160a",
+  "display_version": "release build 160 (Rust port)",
+  "accepted_utc": "2026-12-12T09:58:53.677070+00:00",
+  "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE160a",
+  "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE160a-final.json",
+  "source_manifest_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
+  "source_files_verified": 2020,
+  "desktop_sha256": "e72b1b40836f42f8527361f19c40139f210e3563412aea78d19f2fd61c234959",
+  "server_sha256": "5e220e930ed1a745d5ce666c621719b2266df72f282922eb7469f53faaee3e3f",
+  "bundle_sha256": "c03d96b18c18bfb7d4bbbba694aeb981b96b2b2a2ba58a7fab8db80a02257fab",
+  "changed_paths": 17,
+  "builds": {
+    "check": 0,
+    "desktop": 0,
+    "server": 0
+  },
+  "evidence": [
+    {
+      "path": "target\\verification\\wave154\\root-build160a-verification.json",
+      "sha256": "101e737a0c5f3aff3f31865cc6f4d08a3051163dc4daa394e1776b4513bef86e"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-mod160a-acceptance.json",
+      "sha256": "9ea0f05e79d875282dbf254bad8681fb513bbd95458dc00a291c059447eba8be"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-bundle160a-acceptance.json",
+      "sha256": "1974408c249d791f974db7ecc62efd8a629678d8d5f10b70a7ff6b450d071090"
+    }
+  ],
+  "verified": [
+    "A new ordinary flying unit was visible in the Chinese database. Its generated outline matched the 32 by 32 pixel expectation. Its description, statistics and recipe quantities 43 and 7 appeared in the detail view.",
+    "The modified air factory capacity reached 86. In an isolated install layout the Rust server found the staged assets without an override and reported the same mod enabled.",
+    "The packaged client extracted the matching executable and assets and displayed its Chinese menu."
+  ],
+  "scope_limits": [
+    "No actual unit production cycle, weather effects, asteroid generation or wave spawn was observed in this run.",
+    "The server startup check used a hard link for the executable and a directory junction to staged assets. It did not host a network game.",
+    "Full port, visual and multiplayer parity remain incomplete. Mobile work and memory investigation remain deferred."
+  ],
+  "root_visual_approval": true,
+  "root_visual_approval_scope": "Inspected the filtered everyday unit icon, its outline and localized recipe details and bundled startup screen.",
+  "delivery_authorized": true,
+  "authorization": "Install matching accepted products and publish the exact Rust source from 0edbdd5 via a fast-forward update of main. Preserve existing user data, source worktree, local refs and default index."
+}

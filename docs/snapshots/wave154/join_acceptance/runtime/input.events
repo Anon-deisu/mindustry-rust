@@ -1,0 +1,19 @@
+# Physical top-left coordinates at 1350x1050; logical 900x700 and DPI 1.5.
+# Same menu centers as native150/native136; no OS mouse or synthetic UI actions.
+10 trace join154b-initial
+10 capture D:/MDT/mindustryrust/target/verification/wave154/join_acceptance/runtime/menu.png
+30 move 307.5 262.5
+31 left down
+32 left up
+50 trace join154b-play
+50 capture D:/MDT/mindustryrust/target/verification/wave154/join_acceptance/runtime/play.png
+60 move 652.5 367.5
+61 left down
+62 left up
+120 trace join154b-open
+120 capture D:/MDT/mindustryrust/target/verification/wave154/join_acceptance/runtime/join.png
+180 move 511.5 990
+181 left down
+182 left up
+220 trace join154b-returned
+220 capture D:/MDT/mindustryrust/target/verification/wave154/join_acceptance/runtime/returned.png

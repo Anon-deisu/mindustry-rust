@@ -1,0 +1,24 @@
+{
+  "status": "ACCEPTED_EDITOR_CACHE_IDLE_AND_PAN_ONLY",
+  "snapshot": "diagnostic133a",
+  "pid": 19584,
+  "exit_code": 0,
+  "exe_sha256": "97c1d39d1065342e281c32ed821ce1eed95d0c3168950cbfabca83daeda2a5f9",
+  "source_manifest_sha256": "299356e52ecd60f635e3c7dfd3786763eec21c6cfe70505a10dc4d6bbe7522a6",
+  "run_sha256": "9c028ba9e38a0859b40d640e402ff1c82ac0d255b30317ae5cef33769df67db7",
+  "observations": [
+    "Same prior real256x256 custom map renders with full terrain detail.",
+    "Idle screenshot reports48.5FPS, prior131b same-map observation was6.8FPS. These are actual observations, not controlled benchmark.",
+    "Normal Zoom-tool drag moves map50px right within unchanged viewport."
+  ],
+  "limits": [
+    "First water click targetedshrubs-covered tile78,207, so it did not visually establish dirty updates; later134a record handles this."
+  ],
+  "captures": {
+    "editor-idle.png": "ac161975a1b5569876a829970ce5f4ac4b4d8ecda29b6f096a2c6e8eb830da8b",
+    "editor-initial.png": "13d203447cd5d83199de64c181ee53d50f5bef2d498f751f07ff6624a01c0ade",
+    "editor-pan.png": "b3d178602ec5e14c8b09bcd2197edc09076b2111f631da9281f3c4229b314392",
+    "editor-water-edit.png": "d8657a969e24069bf65f6bbe2faf6a83e8f5960779aeadc9567b4b0394ec0e2b",
+    "editor-water-undo.png": "802c44bf378d23167d7f09fe35673b2df1789a468cb77a3b9e266b8fd851db34"
+  }
+}

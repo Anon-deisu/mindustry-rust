@@ -1,0 +1,22 @@
+{
+  "snapshot": "ONE169a",
+  "status": "PASS_SCOPED_BUNDLED_LAUNCH",
+  "accepted_utc": "2026-12-12T18:37:27.710433+00:00",
+  "desktop_sha256": "86f0c1b2376161dea6ebbb82c61f2a624b84373d3117600155bf1fddd3452760",
+  "source_manifest_sha256": "2a411ce1562d0644ed99270b90e50637d076d9a74cd32b37ce5140d8e911e1bb",
+  "bundle_sha256": "67c66022c9de18b7898808a0bcb3c18b7c49a5bc2c0dec043c17c620f8e259f9",
+  "extracted_game_sha256": "86f0c1b2376161dea6ebbb82c61f2a624b84373d3117600155bf1fddd3452760",
+  "frames": 38,
+  "launch_count": 1,
+  "exit_code": 0,
+  "assets_override": false,
+  "canonical_profile_access": false,
+  "evidence": {
+    "input.events": "b506c056120c4449123a501332e018b671703d758a94cec5908687a9e1346ad4",
+    "menu.png": "ed5481ec7ede82de2da52e2eef2e5975b4afb5775d877e2d6082f935a14c29ae",
+    "stderr.log": "6ec6599415f8cdc168d40e9900acede39c4ea5295f8b672f6b6e2fd8d92cca35",
+    "stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "run.json": "982937d0b570b8d02256d4b27364c31bcd83f1c73749489c15f4af09f2c25dfe"
+  },
+  "root_visual_observation": "内置资源版首次解压后进入中文主菜单，显示 release build 160.8 (Rust port)。解压出的游戏程序与当前桌面构建一致，程序正常退出。"
+}

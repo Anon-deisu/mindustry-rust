@@ -3,12 +3,15 @@ use super::{
     ConditionOp, GlobalVars, LInstruction, LParser, LStatement, LVar, LogicObject, LogicOp,
     ParseError, VarRef,
 };
-use crate::arc::{graphics::Color, math::Rand};
+use crate::arc::{graphics::Color, math::Rand, util::strings};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
+    sync::{Arc, LazyLock, RwLock},
 };
+
+pub type CustomParser = Arc<dyn Fn(Vec<String>) -> Result<LStatement, ParseError> + Send + Sync>;
 
 #[derive(Debug)]
 pub enum AssembleError {
@@ -31,6 +34,7 @@ impl From<ParseError> for AssembleError {
 }
 
 pub struct LAssembler {
+    logic_fx: super::logic_fx::LogicFxRef,
     pub privileged: bool,
     pub vars: Vec<VarRef>,
     pub instructions: Vec<LInstruction>,
@@ -39,8 +43,14 @@ pub struct LAssembler {
     globals: HashMap<String, VarRef>,
 }
 impl LAssembler {
+    pub fn custom_parsers() -> &'static RwLock<HashMap<String, CustomParser>> {
+        static PARSERS: LazyLock<RwLock<HashMap<String, CustomParser>>> =
+            LazyLock::new(|| RwLock::new(HashMap::new()));
+        &PARSERS
+    }
     pub fn new(privileged: bool, globals: &GlobalVars) -> Self {
         let mut out = Self {
+            logic_fx: globals.logic_fx.clone(),
             privileged,
             vars: Vec::new(),
             instructions: Vec::new(),
@@ -61,16 +71,20 @@ impl LAssembler {
         text: &str,
         privileged: bool,
         globals: &GlobalVars,
+        allow_logic_data: bool,
     ) -> Result<Self, AssembleError> {
-        let mut parser = LParser::new(text, privileged);
-        parser.status_names = globals
+        let mut assembler = Self::new(privileged, globals);
+        let status_names = globals
             .vars
             .keys()
             .filter_map(|s| s.strip_prefix("@status-").map(str::to_owned))
             .collect();
-        let statements = parser.parse()?;
-        let mut assembler = Self::new(privileged, globals);
+        let statements = Self::read(text, privileged, status_names)?;
         for statement in statements {
+            // ClientDataStatement.build returns null before creating its variables.
+            if statement.opcode == "clientdata" && !allow_logic_data {
+                continue;
+            }
             let instruction = assembler.build(&statement)?;
             assembler.instructions.push(instruction);
         }
@@ -81,6 +95,18 @@ impl LAssembler {
             .iter()
             .map(|s| format!("{}\n", s.write()))
             .collect()
+    }
+    pub fn read(
+        text: &str,
+        privileged: bool,
+        status_names: HashSet<String>,
+    ) -> Result<Vec<LStatement>, ParseError> {
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut parser = LParser::new(text, privileged);
+        parser.status_names = status_names;
+        parser.parse()
     }
     pub fn put_var(&mut self, name: &str) -> VarRef {
         if let Some(index) = self.names.get(name) {
@@ -164,14 +190,8 @@ impl LAssembler {
         let code_units: Vec<u16> = symbol.encode_utf16().collect();
         if symbol.starts_with('%') && matches!(code_units.len(), 7 | 9) {
             let part = |offset: usize| {
-                let digits = &code_units[offset..offset + 2];
-                match (
-                    char::from_u32(digits[0] as u32).and_then(|c| c.to_digit(16)),
-                    char::from_u32(digits[1] as u32).and_then(|c| c.to_digit(16)),
-                ) {
-                    (Some(a), Some(b)) => a * 16 + b,
-                    _ => 0,
-                }
+                let digits = String::from_utf16_lossy(&code_units[offset..offset + 2]);
+                strings::parse_int_radix(&digits, 16, 0) as u32
             };
             return Color::rgba8888(
                 part(1) << 24
@@ -181,11 +201,174 @@ impl LAssembler {
             )
             .to_double_bits();
         }
-        parse_decimal(symbol)
+        strings::parse_double(symbol, f64::NAN)
     }
     fn build(&mut self, s: &LStatement) -> Result<LInstruction, AssembleError> {
         let f = &s.fields;
+        // Match LStatements.build argument order, not source token order:
+        // the first var() for a symbol fixes its slot for LExecutor.load and sync.
         Ok(match s.opcode.as_str() {
+            "cutscene" => LInstruction::Cutscene {
+                action: super::CutsceneAction::from_name(&f[0]).unwrap(),
+                params: std::array::from_fn(|index| self.var(&f[index + 1])),
+            },
+            "explosion" => LInstruction::Explosion {
+                team: self.var(&f[0]),
+                x: self.var(&f[1]),
+                y: self.var(&f[2]),
+                radius: self.var(&f[3]),
+                damage: self.var(&f[4]),
+                air: self.var(&f[5]),
+                ground: self.var(&f[6]),
+                pierce: self.var(&f[7]),
+                effect: self.var(&f[8]),
+            },
+            "spawn" => LInstruction::Spawn {
+                unit_type: self.var(&f[0]),
+                x: self.var(&f[1]),
+                y: self.var(&f[2]),
+                rotation: self.var(&f[3]),
+                team: self.var(&f[4]),
+                result: self.var(&f[5]),
+                effect: self.var(&f[6]),
+            },
+            "spawnwave" => LInstruction::SpawnWave {
+                natural: self.var(&f[2]),
+                x: self.var(&f[0]),
+                y: self.var(&f[1]),
+            },
+            "setrule" => LInstruction::SetRule {
+                rule: super::LogicRule::from_name(&f[0]).unwrap(),
+                value: self.var(&f[1]),
+                params: std::array::from_fn(|index| self.var(&f[index + 2])),
+            },
+            "query" => LInstruction::Query {
+                shape: super::QueryShape::from_name(&f[0]).unwrap(),
+                kind: super::QueryType::from_name(&f[1]).unwrap(),
+                team: self.var(&f[2]),
+                x: self.var(&f[3]),
+                y: self.var(&f[4]),
+                width: self.var(&f[5]),
+                height: self.var(&f[6]),
+            },
+            "setprop" => LInstruction::SetProp {
+                property: self.var(&f[0]),
+                of: self.var(&f[1]),
+                value: self.var(&f[2]),
+            },
+            "bullet" => LInstruction::SpawnBullet {
+                result: self.var(&f[0]),
+                from: self.var(&f[1]),
+                weapon: self.var(&f[2]),
+                x: self.var(&f[3]),
+                y: self.var(&f[4]),
+                rotation: self.var(&f[5]),
+                team: self.var(&f[6]),
+                owner: self.var(&f[7]),
+                damage: self.var(&f[8]),
+                velocity_scl: self.var(&f[9]),
+                life_scl: self.var(&f[10]),
+                aim_x: self.var(&f[11]),
+                aim_y: self.var(&f[12]),
+            },
+            "weathersense" => LInstruction::WeatherSense {
+                weather: self.var(&f[1]),
+                result: self.var(&f[0]),
+            },
+            "weatherset" => LInstruction::WeatherSet {
+                weather: self.var(&f[0]),
+                state: self.var(&f[1]),
+            },
+            "sync" => LInstruction::Sync {
+                variable: self.var(&f[0]),
+            },
+            "clientdata" => LInstruction::ClientData {
+                channel: self.var(&f[0]),
+                value: self.var(&f[1]),
+                reliable: self.var(&f[2]),
+            },
+            "playsound" => LInstruction::PlaySound {
+                positional: f[0] == "true",
+                id: self.var(&f[1]),
+                volume: self.var(&f[2]),
+                pitch: self.var(&f[3]),
+                pan: self.var(&f[4]),
+                x: self.var(&f[5]),
+                y: self.var(&f[6]),
+                limit: self.var(&f[7]),
+            },
+            "playmusic" => LInstruction::PlayMusic {
+                name: self.var(&f[0]),
+                interrupt: self.var(&f[1]),
+            },
+            "message" => LInstruction::Message {
+                kind: super::MessageType::from_name(&f[0]).unwrap(),
+                duration: self.var(&f[1]),
+                success: self.var(&f[2]),
+            },
+            "localeprint" => LInstruction::LocalePrint { name: self.var(&f[0]) },
+            "setmarker" => LInstruction::SetMarker {
+                kind: super::LMarkerControl::from_name(&f[0]).unwrap(),
+                id: self.var(&f[1]),
+                params: std::array::from_fn(|index| self.var(&f[index + 2])),
+            },
+            "makemarker" => LInstruction::MakeMarker {
+                kind: f[0].clone(),
+                id: self.var(&f[1]),
+                x: self.var(&f[2]),
+                y: self.var(&f[3]),
+                replace: self.var(&f[4]),
+            },
+            "fetch" => LInstruction::Fetch {
+                kind: super::FetchType::from_name(&f[0]).unwrap(),
+                result: self.var(&f[1]),
+                team: self.var(&f[2]),
+                extra: self.var(&f[4]),
+                index: self.var(&f[3]),
+            },
+            "status" => LInstruction::Status {
+                clear: f[0] == "true",
+                effect: self.var(&f[1]),
+                unit: self.var(&f[2]),
+                duration: self.var(&f[3]),
+            },
+            "setflag" => LInstruction::SetFlag {
+                flag: self.var(&f[0]),
+                value: self.var(&f[1]),
+            },
+            "ulocate" => {
+                let locate = super::LLocate::from_name(&f[0]).unwrap();
+                let flag = crate::world::meta::BlockFlag::ALL[super::l_statements::enum_values(
+                    "BlockFlag",
+                )
+                .iter()
+                .position(|name| *name == f[1])
+                .unwrap()];
+                let enemy = self.var(&f[2]);
+                let ore = self.var(&f[3]);
+                let outputs = std::array::from_fn(|index| self.var(&f[index + 4]));
+                LInstruction::UnitLocate(Rc::new(super::unit_locate::UnitLocateInstruction::new(
+                    locate, flag, enemy, ore, outputs,
+                )))
+            }
+            "getflag" => LInstruction::GetFlag {
+                result: self.var(&f[0]),
+                flag: self.var(&f[1]),
+            },
+            "setrate" => LInstruction::SetRate {
+                amount: self.var(&f[0]),
+            },
+            "radar" | "uradar" => {
+                let targets =
+                    std::array::from_fn(|index| super::RadarTarget::from_name(&f[index]).unwrap());
+                let sort = super::RadarSort::from_name(&f[3]).unwrap();
+                let radar = self.var(if s.opcode == "uradar" { "@unit" } else { &f[4] });
+                let order = self.var(&f[5]);
+                let output = self.var(&f[6]);
+                LInstruction::Radar(Rc::new(RefCell::new(super::radar::RadarInstruction::new(
+                    targets, sort, radar, order, output,
+                ))))
+            }
             "ubind" => LInstruction::UnitBind {
                 kind: self.var(&f[0]),
             },
@@ -204,12 +387,6 @@ impl LAssembler {
             }
             "control" => {
                 let access = super::LAccess::from_name(&f[0]).unwrap();
-                if matches!(access, super::LAccess::Color) {
-                    return Err(AssembleError::UnimplementedInstruction(format!(
-                        "control {}",
-                        f[0]
-                    )));
-                }
                 LInstruction::Control {
                     access,
                     target: self.var(&f[1]),
@@ -221,17 +398,21 @@ impl LAssembler {
                     ],
                 }
             }
+            "effect" => {
+                let effect = self.logic_fx.borrow().get(&f[0]);
+                LInstruction::Effect { effect, x: self.var(&f[1]), y: self.var(&f[2]), rotation: self.var(&f[3]), color: self.var(&f[4]), data: self.var(&f[5]) }
+            },
             "getblock" => LInstruction::GetBlock {
                 layer: super::TileLayer::from_name(&f[0]).unwrap(),
-                dest: self.var(&f[1]),
                 x: self.var(&f[2]),
                 y: self.var(&f[3]),
+                dest: self.var(&f[1]),
             },
             "setblock" => LInstruction::SetBlock {
                 layer: super::TileLayer::from_name(&f[0]).unwrap(),
-                block: self.var(&f[1]),
                 x: self.var(&f[2]),
                 y: self.var(&f[3]),
+                block: self.var(&f[1]),
                 team: self.var(&f[4]),
                 rotation: self.var(&f[5]),
             },
@@ -256,14 +437,14 @@ impl LAssembler {
             "end" => LInstruction::End,
             "stop" => LInstruction::Stop,
             "set" => LInstruction::Set {
-                to: self.var(&f[0]),
                 from: self.var(&f[1]),
+                to: self.var(&f[0]),
             },
             "op" => LInstruction::Op {
                 op: LogicOp::from_name(&f[0]).unwrap(),
-                dest: self.var(&f[1]),
                 a: self.var(&f[2]),
                 b: self.var(&f[3]),
+                dest: self.var(&f[1]),
             },
             "select" => LInstruction::Select {
                 result: self.var(&f[0]),
@@ -300,18 +481,18 @@ impl LAssembler {
                 index: self.var(&f[1]),
             },
             "read" => LInstruction::Read {
-                output: self.var(&f[0]),
                 target: self.var(&f[1]),
                 position: self.var(&f[2]),
+                output: self.var(&f[0]),
             },
             "write" => LInstruction::Write {
-                value: self.var(&f[0]),
                 target: self.var(&f[1]),
                 position: self.var(&f[2]),
+                value: self.var(&f[0]),
             },
             "sensor" => LInstruction::Sense {
-                to: self.var(&f[0]),
                 from: self.var(&f[1]),
+                to: self.var(&f[0]),
                 sense: self.var(&f[2]),
             },
             "lookup" => LInstruction::Lookup {
@@ -350,12 +531,12 @@ pub fn parse_hex_or_bin(negative: bool, symbol: &str, binary: bool, offset: usiz
     }
     let digits = symbol[offset..].trim_start_matches('0');
     let shift = if binary { 1 } else { 4 };
-    if digits.len() > 64 / shift {
+    if digits.encode_utf16().count() > 64 / shift {
         return f64::NAN;
     }
     let mut acc = 0i64;
-    for c in digits.chars() {
-        let Some(digit) = c.to_digit(1 << shift) else {
+    for unit in digits.encode_utf16() {
+        let Some(digit) = strings::character_digit(unit, 1 << shift) else {
             return f64::NAN;
         };
         acc = acc.wrapping_shl(shift as u32) | digit as i64;
@@ -385,12 +566,7 @@ pub fn unescape(value: &str) -> Vec<u16> {
                     continue;
                 }
                 117 if i + 5 < chars.len() => {
-                    let mut code = 0;
-                    for &digit in &chars[i + 2..i + 6] {
-                        code = code << 4
-                            | char::from_u32(digit as u32).unwrap().to_digit(16).unwrap() as u16;
-                    }
-                    out.push(code);
+                    out.push(super::l_parser::unicode_escape(&chars[i + 2..i + 6]).unwrap());
                     i += 6;
                     continue;
                 }
@@ -401,145 +577,4 @@ pub fn unescape(value: &str) -> Vec<u16> {
         i += 1;
     }
     out
-}
-
-// Source: Arc/arc-core/src/arc/util/Strings.java
-/// Arc's parser deliberately differs from Java Double.parseDouble: mantissa
-/// integers must fit a long, fractional digits truncate at eighteen, and D
-/// suffixes/Infinity/NaN are not accepted numeric literals.
-pub fn parse_decimal(value: &str) -> f64 {
-    let chars: Vec<u16> = value.encode_utf16().collect();
-    let len = chars.len();
-    if len == 0 {
-        return f64::NAN;
-    }
-    let (mut sign, mut start, mut end) = (1i64, 0usize, len);
-    if matches!(chars[len - 1], 70 | 102 | 46) {
-        end -= 1;
-    }
-    if chars[0] == 43 {
-        start = 1;
-    }
-    if chars[0] == 45 {
-        start = 1;
-        sign = -1;
-    }
-    if start >= end {
-        return f64::NAN;
-    }
-    let (mut dot, mut exponent_index) = (None, None);
-    for (i, &c) in chars.iter().enumerate().take(end).skip(start) {
-        if c == 46 {
-            if dot.replace(i).is_some() {
-                return f64::NAN;
-            }
-        }
-        if c == 101 || c == 69 {
-            if exponent_index.replace(i).is_some() {
-                return f64::NAN;
-            }
-        }
-    }
-    if let (Some(dot), Some(e)) = (dot, exponent_index) {
-        if dot > e {
-            return f64::NAN;
-        }
-    }
-    let mantissa_end = exponent_index.unwrap_or(end);
-    let exponent = if let Some(e) = exponent_index {
-        let Some(value) = parse_long(&chars[e + 1..end]) else {
-            return f64::NAN;
-        };
-        if value == i64::MIN {
-            return f64::NAN;
-        }
-        value
-    } else {
-        0
-    };
-    if let Some(dot) = dot {
-        let whole = if start == dot {
-            0
-        } else {
-            let Some(value) = parse_long(&chars[start..dot]) else {
-                return f64::NAN;
-            };
-            value
-        };
-        if whole < 0 {
-            return f64::NAN;
-        }
-        let digits = mantissa_end - (dot + 1);
-        if digits == 0 {
-            return whole as f64 * 10.0_f64.powf(exponent as f64) * sign as f64;
-        }
-        let used = digits.min(18);
-        let Some(decimal) = parse_long(&chars[dot + 1..dot + 1 + used]) else {
-            return f64::NAN;
-        };
-        if decimal < 0 {
-            return f64::NAN;
-        }
-        if chars[dot + 1 + used..mantissa_end]
-            .iter()
-            .any(|c| !(48..=57).contains(c))
-        {
-            return f64::NAN;
-        }
-        let pow = 10.0_f64.powi(used as i32);
-        let p = pow as i64;
-        let mantissa = if whole <= (i64::MAX - decimal) / p {
-            (whole * p + decimal) as f64 / pow
-        } else {
-            whole as f64 + decimal as f64 / pow
-        };
-        return mantissa * 10.0_f64.powf(exponent as f64) * sign as f64;
-    }
-    let Some(whole) = parse_long(&chars[start..mantissa_end]) else {
-        return f64::NAN;
-    };
-    if whole == i64::MIN {
-        return f64::NAN;
-    }
-    if exponent_index.is_some() {
-        whole as f64 * 10.0_f64.powf(exponent as f64) * sign as f64
-    } else {
-        whole.wrapping_mul(sign) as f64
-    }
-}
-fn parse_long(chars: &[u16]) -> Option<i64> {
-    if chars.is_empty() {
-        return None;
-    }
-    let mut negative = false;
-    let mut index = 0;
-    let mut limit = -i64::MAX;
-    if chars[0] < 48 {
-        match chars[0] {
-            45 => {
-                negative = true;
-                limit = i64::MIN;
-            }
-            43 => {}
-            _ => return None,
-        }
-        if chars.len() == 1 {
-            return None;
-        }
-        index = 1;
-    }
-    let mut result = 0i64;
-    let multmin = limit / 10;
-    for &c in &chars[index..] {
-        let digit = char::from_u32(c as u32)?.to_digit(10)? as i64;
-        if result < multmin {
-            return None;
-        }
-        result *= 10;
-        if result < limit + digit {
-            return None;
-        }
-        result -= digit;
-    }
-    Some(if negative { result } else { -result })
 }

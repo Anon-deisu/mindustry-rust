@@ -1,0 +1,7 @@
+[12-07-2026 17:22:48] Server loaded. Type 'help' for help.
+[12-07-2026 17:22:48] port: 16570
+[12-07-2026 17:22:49] Map loaded; server opened.
+[12-07-2026 17:22:49] {"ready":true,"ids":{"menu":0,"text":0,"builder":0}}
+[12-07-2026 17:22:49] {"ids":{"menu":0,"text":0,"builder":0,"reentrantMenu":1},"order":["menu:event","menu:callback","text:event","text:callback","builder:event","builder:callback"],"observed":{"menuEvent":{"id":0,"option":-7},"menuCallback":{"samePlayer":true,"eventBeforeCallback":true,"idMatches":true,"optionMatches":true,"option":-7},"textEvent":{"id":0,"text":null},"textCallback":{"samePlayer":true,"sameConnectionPlayer":true,"eventBeforeCallback":true,"idMatches":true,"textMatches":true,"text":null},"builderEvent":{"id":0,"token":130,"result":"native130","values":0},"builderCallback":{"samePlayer":true,"sameConnectionPlayer":true,"sameResult":true,"eventBeforeCallback":true,"idMatches":true,"sharedMutation":true,"token":130,"result":"from-event130","values":0}}}
+[12-07-2026 17:22:49] Shutting down server.
+[12-07-2026 17:22:49] 远程主机强迫关闭了一个现有的连接。 (os error 10054)

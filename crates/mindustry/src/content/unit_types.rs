@@ -1,4 +1,12 @@
 // Source: core/src/mindustry/content/UnitTypes.java
+mod conquer;
+mod effects;
+mod erekir_air;
+mod erekir_legs;
+mod legs;
+mod naval;
+mod support;
+mod tanks;
 use super::{ContentRegistry, DuplicateContentName};
 use crate::{
     ContentId,
@@ -167,6 +175,14 @@ impl UnitTypes {
         "assembly-drone",
         "dummy",
     ];
+    /// UnitTypes.java assigns these original static fields. Its three nested
+    /// MissileUnitType declarations belong only to BulletType.spawnUnit, and the
+    /// unused `missile` field is never assigned a content object.
+    pub const fn has_static_field(id: ContentId) -> bool {
+        id >= Self::DAGGER && id <= Self::DUMMY
+            && !matches!(id, Self::ANTHICUS_MISSILE | Self::QUELL_MISSILE | Self::DISRUPT_MISSILE)
+    }
+
     /// Identity registration is separate from initialization of unit gameplay definitions.
     pub fn register_names(registry: &mut ContentRegistry) -> Result<(), DuplicateContentName> {
         for name in Self::NAMES {
@@ -175,78 +191,98 @@ impl UnitTypes {
         Ok(())
     }
 
-    /// Only source-complete constructors enter the live registry; fixed IDs remain sparse.
-    /// Initialization (including mirrored weapons) runs exactly once here.
-    pub fn load(registry: &ContentRegistry, combat: &mut CombatWorld) -> Self {
-        let mut all = vec![
-            Self::dagger(combat),
-            Self::mace(registry, combat),
-            Self::fortress(combat),
-            Self::scepter(combat),
-            Self::reign(combat),
-            Self::nova(combat),
-            Self::pulsar(registry, combat),
-            Self::quasar(combat),
-            Self::crawler(combat),
-            Self::flare(combat),
-            Self::horizon(registry, combat),
-            Self::zenith(combat),
-            Self::antumbra(registry, combat),
-            Self::eclipse(registry, combat),
-            Self::mono(registry),
-            Self::poly(registry, combat),
-            Self::mega(registry, combat),
-            Self::quad(combat),
-            Self::oct(),
-            Self::risso(combat),
-            Self::minke(combat),
-            Self::bryde(registry, combat),
-            Self::sei(combat),
-            Self::alpha(combat),
-            Self::beta(combat),
-            Self::gamma(combat),
-            Self::stell(combat),
-            Self::precept(registry, combat),
-            Self::vanquish(registry, combat),
-            Self::merui(combat),
-            Self::elude(combat),
-            Self::avert(combat),
-            Self::renale(),
-            Self::latum(),
-            Self::evoke(combat),
-            Self::incite(combat),
-            Self::emanate(combat),
-            Self::block(),
-            Self::manifold(),
-            Self::assembly_drone(),
-        ];
-        for unit in &mut all {
-            for weapon in &unit.weapons {
-                weapon.init_behavior(combat);
-            }
-            unit.init_gameplay(&combat.bullet_types);
-        }
-        Self { all }
-    }
-
-    /// Additional constructors whose source captures canonical liquid definitions.
-    pub fn load_liquid_units(
-        registry: &ContentRegistry,
+    /// Constructs every definition in Java source order, including nested missile units.
+    /// The canonical content initialization pass resolves bullets and initializes units once.
+    pub fn load(
+        registry: &mut ContentRegistry,
         combat: &mut CombatWorld,
-        liquids: &[crate::type_::Liquid],
+        liquids: &crate::type_::LiquidStore,
     ) -> Self {
-        let mut all = vec![Self::atrax(registry, combat, liquids)];
-        for unit in &mut all {
-            for weapon in &unit.weapons {
-                weapon.init_behavior(combat);
+        let mut all = Vec::with_capacity(Self::NAMES.len());
+        all.push(Self::dagger(combat, registry));
+        all.push(Self::mace(registry, combat));
+        all.push(Self::fortress(combat, registry));
+        all.push(Self::scepter(combat, registry));
+        all.push(Self::reign(combat, registry));
+        all.push(Self::nova(combat, registry));
+        all.push(Self::pulsar(registry, combat));
+        all.push(Self::quasar(combat, registry));
+        all.push(support::vela(registry, combat));
+        all.push(support::corvus(registry, combat));
+        all.push(Self::crawler(combat, registry));
+        all.push(Self::atrax(registry, combat, liquids));
+        all.push(legs::spiroct(combat, registry));
+        all.push(legs::arkyid(registry, combat));
+        all.push(legs::toxopid(registry, combat));
+        all.push(Self::flare(combat, registry));
+        all.push(Self::horizon(registry, combat));
+        all.push(Self::zenith(combat, registry));
+        all.push(Self::antumbra(registry, combat));
+        all.push(Self::eclipse(registry, combat));
+        all.push(Self::mono(registry));
+        all.push(Self::poly(registry, combat));
+        all.push(Self::mega(registry, combat));
+        all.push(Self::quad(combat, registry));
+        all.push(Self::oct());
+        all.push(Self::risso(combat, registry));
+        all.push(Self::minke(combat, registry));
+        all.push(Self::bryde(registry, combat));
+        all.push(Self::sei(combat, registry));
+        all.push(support::omura(combat, registry));
+        all.push(super::unit_types_naval::retusa(combat, registry));
+        all.push(super::unit_types_naval::oxynoe(registry, combat));
+        all.push(naval::cyerce(combat, registry));
+        all.push(naval::aegires(combat, registry));
+        all.push(naval::navanax(registry, combat));
+        all.push(Self::alpha(combat, registry));
+        all.push(Self::beta(combat, registry));
+        all.push(Self::gamma(combat, registry));
+        all.push(Self::stell(combat, registry));
+        all.push(tanks::locus(combat, registry));
+        all.push(Self::precept(registry, combat));
+        all.push(Self::vanquish(registry, combat));
+        all.push(conquer::conquer(registry, combat));
+        all.push(Self::merui(combat, registry));
+        all.push(erekir_legs::cleroi(combat, registry));
+        let (unit, missile) = erekir_legs::anthicus(registry, combat);
+        all.extend([unit, missile]);
+        all.push(erekir_legs::tecta(combat, registry));
+        all.push(erekir_legs::collaris(registry, combat));
+        all.push(Self::elude(combat, registry));
+        all.push(Self::avert(combat, registry));
+        all.push(erekir_air::obviate(registry, combat));
+        let (unit, missile) = erekir_air::quell(registry, combat);
+        all.extend([unit, missile]);
+        let (unit, missile) = erekir_air::disrupt(registry, combat);
+        all.extend([unit, missile]);
+        let renale = Self::renale(registry);
+        let renale_ref = renale.unlockable.content.reference();
+        all.push(renale);
+        all.push(Self::latum(renale_ref, registry));
+        all.push(Self::evoke(combat, registry));
+        all.push(Self::incite(combat, registry));
+        all.push(Self::emanate(combat, registry));
+        all.push(Self::block());
+        all.push(Self::manifold());
+        all.push(Self::assembly_drone());
+        all.push(support::dummy());
+        for unit in &all {
+            let reference = unit.unlockable.content.reference();
+            if Self::has_static_field(unit.id()) {
+                registry.bind_builtin_unit(reference);
+            } else {
+                registry.bind_unit(reference);
             }
-            unit.init_gameplay(&combat.bullet_types);
         }
         Self { all }
     }
 
     /// Anonymous effects declared by UnitTypes; invoke after canonical Fx registration.
     pub fn load_effects(effects: &mut crate::entities::effect::EffectSystem) {
+        super::unit_types_naval::load_effects(effects);
+        naval::load_effects(effects);
+        tanks::load_effects(effects);
+        conquer::load_effects(effects);
         use crate::entities::effect::Effect;
         let hit_squares = effects
             .find("hitSquaresColor")
@@ -256,7 +292,6 @@ impl UnitTypes {
             .find("squareWaveEffect")
             .expect("Fx loads before UnitTypes effects")
             .id;
-        effects.register_multi("unit-avert-hit", vec![hit_squares, square_wave]);
         let shoot_small = effects
             .find("shootSmallColor")
             .expect("Fx loads before UnitTypes effects")
@@ -275,9 +310,12 @@ impl UnitTypes {
             merui_hit_wave,
         ));
         effects.register_multi("unit-merui-hit", vec![hit_squares, wave]);
+        erekir_legs::load_effects(effects);
+        effects.register_multi("unit-avert-hit", vec![hit_squares, square_wave]);
+        erekir_air::load_effects(effects);
     }
 
-    fn dagger(combat: &mut CombatWorld) -> UnitType {
+    fn dagger(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = UnitType::new(Self::DAGGER, "dagger");
         unit.constructor = UnitEntityKind::Mech;
         unit.research_cost_multiplier = 0.5;
@@ -285,17 +323,17 @@ impl UnitTypes {
         unit.hit_size = 8.0;
         unit.health = 150.0;
         unit.step_sound_volume = 0.4;
-        let mut bullet = BasicBulletType::new(2.5, 9.0);
+        let mut bullet = BasicBulletType::new(2.5, 9.0, registry);
         bullet.width = 7.0;
         bullet.height = 9.0;
         bullet.base.lifetime = 60.0;
-        let mut weapon = Weapon::new("large-weapon");
+        let mut weapon = Weapon::new("large-weapon", registry);
         weapon.reload = 13.0;
         weapon.x = 4.0;
         weapon.y = 2.0;
         weapon.top = false;
         weapon.eject_effect = "casing1".into();
-        weapon.bullet = combat.register_basic(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
@@ -307,18 +345,16 @@ impl UnitTypes {
         unit.hit_size = 10.0;
         unit.health = 550.0;
         unit.armor = 4.0;
-        let burning = registry
-            .id(ContentType::Status, "burning")
-            .expect("status effects load before units");
-        unit.immunities.insert(burning);
-        let mut weapon = Weapon::new("flamethrower");
+        let burning = registry.status_builtin_reference(crate::content::StatusEffects::BURNING);
+        unit.immunities.insert(burning.clone());
+        let mut weapon = Weapon::new("flamethrower", registry);
         weapon.top = false;
         weapon.shoot_sound = "shootFlame".into();
         weapon.shoot_y = 2.0;
         weapon.reload = 22.0;
         weapon.recoil = 1.0;
         weapon.eject_effect = "none".into();
-        let mut bullet = BulletType::new(4.2, 37.0 * 2.0);
+        let mut bullet = BulletType::new(4.2, 37.0 * 2.0, registry);
         bullet.ammo_multiplier = 3.0;
         bullet.hit_size = 7.0;
         bullet.lifetime = 13.0;
@@ -329,15 +365,15 @@ impl UnitTypes {
         bullet.shoot_effect = "shootSmallFlame".into();
         bullet.hit_effect = "hitFlameSmall".into();
         bullet.despawn_effect = "none".into();
-        bullet.status = burning;
+        bullet.status = Some(burning.clone());
         bullet.keep_velocity = false;
         bullet.hittable = false;
-        weapon.bullet = combat.register_type(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
 
-    fn flare(combat: &mut CombatWorld) -> UnitType {
+    fn flare(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = UnitType::new(Self::FLARE, "flare");
         unit.constructor = UnitEntityKind::Unit;
         unit.research_cost_multiplier = 0.5;
@@ -359,7 +395,7 @@ impl UnitTypes {
         unit.move_sound_pitch_min = 0.3;
         unit.move_sound_pitch_max = 1.5;
         unit.move_sound_volume = 0.2;
-        let mut weapon = Weapon::new("");
+        let mut weapon = Weapon::new("", registry);
         weapon.y = 1.0;
         weapon.x = 0.0;
         weapon.min_shoot_velocity = 2.0;
@@ -369,10 +405,10 @@ impl UnitTypes {
             shots: 3,
             shot_delay: 3.0,
             ..ShootPattern::default()
-        });
+        }).into();
         weapon.eject_effect = "casing1".into();
         weapon.mirror = false;
-        let mut bullet = BasicBulletType::new(2.5, 9.0);
+        let mut bullet = BasicBulletType::new(2.5, 9.0, registry);
         bullet.base.inaccuracy = 4.0;
         bullet.width = 7.0;
         bullet.height = 9.0;
@@ -380,7 +416,7 @@ impl UnitTypes {
         bullet.base.shoot_effect = "shootSmall".into();
         bullet.base.smoke_effect = "shootSmallSmoke".into();
         bullet.base.ammo_multiplier = 2.0;
-        weapon.bullet = combat.register_basic(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
@@ -434,7 +470,7 @@ impl UnitTypes {
         unit.move_sound = "loopThruster".into();
         unit.move_sound_pitch_min = 0.6;
         unit.move_sound_volume = 0.4;
-        let mut weapon = Weapon::new("");
+        let mut weapon = Weapon::new("", registry);
         weapon.min_shoot_velocity = 1.0;
         weapon.x = 3.0;
         weapon.shoot_y = 0.0;
@@ -445,23 +481,21 @@ impl UnitTypes {
         weapon.ignore_rotation = true;
         weapon.shoot_sound = "shootHorizon".into();
         weapon.sound_pitch_max = 1.2;
-        let mut bullet = BombBulletType::new(27.0, 25.0);
+        let mut bullet = BombBulletType::new(27.0, 25.0, registry);
         bullet.basic.width = 10.0;
         bullet.basic.height = 14.0;
         bullet.basic.base.hit_effect = "flakExplosion".into();
         bullet.basic.base.shoot_effect = "none".into();
         bullet.basic.base.smoke_effect = "none".into();
-        bullet.basic.base.status = registry
-            .id(ContentType::Status, "blasted")
-            .expect("status effects load before units");
+        bullet.basic.base.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::BLASTED));
         bullet.basic.base.status_duration = 60.0;
         bullet.basic.base.damage = bullet.basic.base.splash_damage * 0.5;
-        weapon.bullet = combat.register_bomb(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
 
-    fn zenith(combat: &mut CombatWorld) -> UnitType {
+    fn zenith(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = UnitType::new(Self::ZENITH, "zenith");
         unit.constructor = UnitEntityKind::Unit;
         unit.health = 700.0;
@@ -482,7 +516,7 @@ impl UnitTypes {
         ];
         unit.engine_offset = 12.0;
         unit.engine_size = 3.0;
-        let mut weapon = Weapon::new("zenith-missiles");
+        let mut weapon = Weapon::new("zenith-missiles", registry);
         weapon.reload = 40.0;
         weapon.x = 7.0;
         weapon.rotate = true;
@@ -490,11 +524,11 @@ impl UnitTypes {
         weapon.shoot = Pattern::Single(ShootPattern {
             shots: 2,
             ..ShootPattern::default()
-        });
+        }).into();
         weapon.inaccuracy = 5.0;
         weapon.velocity_rnd = 0.2;
         weapon.shoot_sound = "shootMissileLong".into();
-        let mut bullet = MissileBulletType::new(3.0, 14.0);
+        let mut bullet = MissileBulletType::new(3.0, 14.0, registry);
         bullet.basic.width = 8.0;
         bullet.basic.height = 8.0;
         bullet.basic.shrink_y = 0.0;
@@ -511,7 +545,7 @@ impl UnitTypes {
         bullet.basic.base.despawn_effect = "blastExplosion".into();
         bullet.basic.base.weave_scale = 6.0;
         bullet.basic.base.weave_mag = 1.0;
-        weapon.bullet = combat.register_missile(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
@@ -544,7 +578,7 @@ impl UnitTypes {
                 60.0 * 8.0,
                 50.0,
             )));
-        let mut weapon = Weapon::new("poly-weapon");
+        let mut weapon = Weapon::new("poly-weapon", registry);
         weapon.top = false;
         weapon.y = -2.5;
         weapon.x = 3.75;
@@ -555,7 +589,7 @@ impl UnitTypes {
         weapon.velocity_rnd = 0.5;
         weapon.inaccuracy = 15.0;
         weapon.alternate = true;
-        let mut bullet = MissileBulletType::new(4.0, 12.0);
+        let mut bullet = MissileBulletType::new(4.0, 12.0, registry);
         bullet.basic.base.homing_power = 0.08;
         bullet.basic.base.weave_mag = 4.0;
         bullet.basic.base.weave_scale = 4.0;
@@ -572,7 +606,7 @@ impl UnitTypes {
         bullet.basic.base.reflectable = false;
         bullet.basic.back_color = Pal::HEAL;
         bullet.basic.base.trail_color = Pal::HEAL;
-        weapon.bullet = combat.register_missile(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
@@ -604,19 +638,19 @@ impl UnitTypes {
         for (reload, x, y, damage, heal_percent) in
             [(24.0, 8.0, -6.0, 10.0, 5.5), (15.0, 4.0, 5.0, 8.0, 3.0)]
         {
-            let mut weapon = Weapon::new("heal-weapon-mount");
+            let mut weapon = Weapon::new("heal-weapon-mount", registry);
             weapon.shoot_sound = "shootLaser".into();
             weapon.reload = reload;
             weapon.x = x;
             weapon.y = y;
             weapon.rotate = true;
-            let mut bullet = LaserBoltBulletType::new(5.2, damage);
+            let mut bullet = LaserBoltBulletType::new(5.2, damage, registry);
             bullet.basic.base.lifetime = 35.0;
             bullet.basic.base.heal_percent = heal_percent;
             bullet.basic.base.collides_team = true;
             bullet.basic.back_color = Pal::HEAL;
             bullet.basic.front_color = Color::WHITE;
-            weapon.bullet = combat.register_laser_bolt(bullet);
+            weapon.bullet = combat.allocate_definition(bullet.into());
             unit.weapons.push(weapon);
         }
         unit
@@ -645,8 +679,9 @@ impl UnitTypes {
         lifetime: f32,
         trail_length: i32,
         homing: f32,
+        registry: &ContentRegistry,
     ) -> LaserBoltBulletType {
-        let mut bullet = LaserBoltBulletType::new(speed, 11.0);
+        let mut bullet = LaserBoltBulletType::new(speed, 11.0, registry);
         bullet.basic.base.scale_keep_velocity = true;
         bullet.width = 1.5;
         bullet.height = height;
@@ -666,7 +701,7 @@ impl UnitTypes {
         bullet.basic.base.homing_power = homing;
         bullet
     }
-    fn alpha(combat: &mut CombatWorld) -> UnitType {
+    fn alpha(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = Self::core_flyer(Self::ALPHA, "alpha");
         unit.mine_speed = 6.5;
         unit.mine_tier = 1;
@@ -680,17 +715,17 @@ impl UnitTypes {
         unit.always_unlocked = true;
         unit.wreck_sound_volume = 0.8;
         unit.death_sound_volume = 0.7;
-        let mut weapon = Weapon::new("small-basic-weapon");
+        let mut weapon = Weapon::new("small-basic-weapon", registry);
         weapon.reload = 17.0;
         weapon.x = 2.75;
         weapon.y = 1.0;
         weapon.top = false;
         weapon.shoot_sound = "shootAlpha".into();
-        weapon.bullet = combat.register_laser_bolt(Self::core_bolt(2.5, 4.5, 60.0, 3, 0.02));
+        weapon.bullet = combat.allocate_definition(Self::core_bolt(2.5, 4.5, 60.0, 3, 0.02, registry).into());
         unit.weapons.push(weapon);
         unit
     }
-    fn beta(combat: &mut CombatWorld) -> UnitType {
+    fn beta(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = Self::core_flyer(Self::BETA, "beta");
         unit.mine_speed = 7.0;
         unit.mine_tier = 1;
@@ -701,7 +736,7 @@ impl UnitTypes {
         unit.item_capacity = 50;
         unit.health = 170.0;
         unit.hit_size = 9.0;
-        let mut weapon = Weapon::new("small-mount-weapon");
+        let mut weapon = Weapon::new("small-mount-weapon", registry);
         weapon.top = false;
         weapon.reload = 20.0;
         weapon.x = 3.0;
@@ -711,13 +746,13 @@ impl UnitTypes {
             shots: 2,
             shot_delay: 4.0,
             ..ShootPattern::default()
-        });
+        }).into();
         weapon.shoot_sound = "shootAlpha".into();
-        weapon.bullet = combat.register_laser_bolt(Self::core_bolt(3.0, 4.5, 60.0, 3, 0.03));
+        weapon.bullet = combat.allocate_definition(Self::core_bolt(3.0, 4.5, 60.0, 3, 0.03, registry).into());
         unit.weapons.push(weapon);
         unit
     }
-    fn gamma(combat: &mut CombatWorld) -> UnitType {
+    fn gamma(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = Self::core_flyer(Self::GAMMA, "gamma");
         unit.mine_speed = 8.0;
         unit.mine_tier = 2;
@@ -728,22 +763,22 @@ impl UnitTypes {
         unit.item_capacity = 70;
         unit.health = 220.0;
         unit.hit_size = 11.0;
-        let mut weapon = Weapon::new("small-mount-weapon");
+        let mut weapon = Weapon::new("small-mount-weapon", registry);
         weapon.top = false;
         weapon.reload = 15.0;
         weapon.x = 1.0;
         weapon.y = 2.0;
         let mut shoot = ShootSpread::new(2, 2.0);
         shoot.base.shot_delay = 3.0;
-        weapon.shoot = Pattern::Spread(shoot);
+        weapon.shoot = Pattern::Spread(shoot).into();
         weapon.inaccuracy = 3.0;
         weapon.shoot_sound = "shootAlpha".into();
-        weapon.bullet = combat.register_laser_bolt(Self::core_bolt(3.5, 5.0, 70.0, 4, 0.04));
+        weapon.bullet = combat.allocate_definition(Self::core_bolt(3.5, 5.0, 70.0, 4, 0.04, registry).into());
         unit.weapons.push(weapon);
         unit
     }
 
-    fn nova(combat: &mut CombatWorld) -> UnitType {
+    fn nova(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = UnitType::new(Self::NOVA, "nova");
         unit.constructor = UnitEntityKind::Mech;
         unit.can_boost = true;
@@ -759,7 +794,7 @@ impl UnitTypes {
         repair.smart_heal = true;
         repair.smart_downtime = 60.0 * 4.0;
         unit.abilities.push(Ability::RepairField(repair));
-        let mut weapon = Weapon::new("heal-weapon");
+        let mut weapon = Weapon::new("heal-weapon", registry);
         weapon.top = false;
         weapon.shoot_y = 2.0;
         weapon.reload = 30.0;
@@ -768,7 +803,7 @@ impl UnitTypes {
         weapon.eject_effect = "none".into();
         weapon.recoil = 2.0;
         weapon.shoot_sound = "shootLaser".into();
-        let mut bullet = LaserBoltBulletType::new(5.2, 13.0);
+        let mut bullet = LaserBoltBulletType::new(5.2, 13.0, registry);
         bullet.basic.base.lifetime = 30.0;
         bullet.basic.base.heal_percent = 5.0;
         bullet.basic.base.pierce = true;
@@ -777,12 +812,12 @@ impl UnitTypes {
         bullet.basic.base.collides_team = true;
         bullet.basic.back_color = Pal::HEAL;
         bullet.basic.front_color = Color::WHITE;
-        weapon.bullet = combat.register_laser_bolt(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
 
-    fn crawler(combat: &mut CombatWorld) -> UnitType {
+    fn crawler(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = UnitType::new(Self::CRAWLER, "crawler");
         unit.constructor = UnitEntityKind::Mech;
         unit.research_cost_multiplier = 0.5;
@@ -796,7 +831,7 @@ impl UnitTypes {
         unit.step_sound_volume = 0.2;
         // The Java weapon initializer resolves this field on its enclosing UnitType.
         unit.target_under_blocks = false;
-        let mut weapon = Weapon::new("");
+        let mut weapon = Weapon::new("", registry);
         weapon.shoot_on_death = true;
         weapon.reload = 24.0;
         weapon.shoot_cone = 180.0;
@@ -806,7 +841,7 @@ impl UnitTypes {
         weapon.x = 0.0;
         weapon.shoot_y = 0.0;
         weapon.mirror = false;
-        let mut bullet = BulletType::default();
+        let mut bullet = BulletType::with_defaults(registry);
         bullet.collides_tiles = false;
         bullet.collides = false;
         bullet.range_override = 25.0;
@@ -819,7 +854,7 @@ impl UnitTypes {
         bullet.kill_shooter = true;
         bullet.hittable = false;
         bullet.collides_air = true;
-        weapon.bullet = combat.register_type(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
@@ -888,7 +923,7 @@ impl UnitTypes {
         unit
     }
 
-    fn risso(combat: &mut CombatWorld) -> UnitType {
+    fn risso(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = UnitType::new(Self::RISSO, "risso");
         unit.constructor = UnitEntityKind::WaterMove;
         unit.speed = 1.1;
@@ -904,21 +939,21 @@ impl UnitTypes {
         unit.trail_scl = 1.3;
         unit.move_sound_volume = 0.4;
         unit.move_sound = "shipMove".into();
-        let mut weapon = Weapon::new("mount-weapon");
+        let mut weapon = Weapon::new("mount-weapon", registry);
         weapon.reload = 13.0;
         weapon.x = 4.0;
         weapon.shoot_y = 4.0;
         weapon.y = 1.5;
         weapon.rotate = true;
         weapon.eject_effect = "casing1".into();
-        let mut bullet = BasicBulletType::new(2.5, 9.0);
+        let mut bullet = BasicBulletType::new(2.5, 9.0, registry);
         bullet.width = 7.0;
         bullet.height = 9.0;
         bullet.base.lifetime = 60.0;
         bullet.base.ammo_multiplier = 2.0;
-        weapon.bullet = combat.register_basic(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
-        let mut weapon = Weapon::new("missiles-mount");
+        let mut weapon = Weapon::new("missiles-mount", registry);
         weapon.mirror = false;
         weapon.reload = 25.0;
         weapon.x = 0.0;
@@ -926,7 +961,7 @@ impl UnitTypes {
         weapon.rotate = true;
         weapon.eject_effect = "casing1".into();
         weapon.shoot_sound = "shootMissileShort".into();
-        let mut bullet = MissileBulletType::new(2.7, 12.0);
+        let mut bullet = MissileBulletType::new(2.7, 12.0, registry);
         bullet.basic.base.keep_velocity = true;
         bullet.basic.width = 8.0;
         bullet.basic.height = 8.0;
@@ -943,12 +978,12 @@ impl UnitTypes {
         bullet.basic.base.despawn_effect = "blastExplosion".into();
         bullet.basic.base.weave_scale = 8.0;
         bullet.basic.base.weave_mag = 2.0;
-        weapon.bullet = combat.register_missile(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
 
-    fn stell(combat: &mut CombatWorld) -> UnitType {
+    fn stell(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = TankUnitType::new(Self::STELL, "stell");
         unit.constructor = UnitEntityKind::Tank;
         unit.hit_size = 12.0;
@@ -968,7 +1003,7 @@ impl UnitTypes {
         unit.research_cost_multiplier = 0.0;
         unit.tank_move_volume *= 0.32;
         unit.tank_move_sound = "tankMoveSmall".into();
-        let mut weapon = Weapon::new("stell-weapon");
+        let mut weapon = Weapon::new("stell-weapon", registry);
         weapon.shoot_sound = "shootStell".into();
         weapon.layer_offset = 0.0001;
         weapon.reload = 50.0;
@@ -979,9 +1014,9 @@ impl UnitTypes {
         weapon.mirror = false;
         weapon.x = 0.0;
         weapon.y = -0.75;
-        weapon.heat_color = Color::rgba8888(0xf9350fff);
+        weapon.heat_color = Color::rgba8888(0xf9350fff).into();
         weapon.cooldown_time = 30.0;
-        let mut bullet = BasicBulletType::with_sprite(4.0, 40.0, "missile-large");
+        let mut bullet = BasicBulletType::with_sprite(4.0, 40.0, "missile-large", registry);
         bullet.base.smoke_effect = "shootBigSmoke".into();
         bullet.base.shoot_effect = "shootBigColor".into();
         bullet.width = 5.0;
@@ -996,13 +1031,13 @@ impl UnitTypes {
         bullet.base.trail_length = 5;
         bullet.base.despawn_effect = "hitBulletColor".into();
         bullet.base.hit_effect = "hitBulletColor".into();
-        weapon.bullet = combat.register_basic(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
 
-    fn renale() -> UnitType {
-        let mut unit = NeoplasmUnitType::new(Self::RENALE, "renale");
+    fn renale(registry: &ContentRegistry) -> UnitType {
+        let mut unit = NeoplasmUnitType::new(Self::RENALE, "renale", registry);
         unit.constructor = UnitEntityKind::Crawl;
         unit.health = 500.0;
         unit.armor = 2.0;
@@ -1023,7 +1058,7 @@ impl UnitTypes {
         unit
     }
 
-    fn quad(combat: &mut CombatWorld) -> UnitType {
+    fn quad(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = UnitType::new(Self::QUAD, "quad");
         unit.constructor = UnitEntityKind::Payload;
         unit.armor = 10.0;
@@ -1047,7 +1082,7 @@ impl UnitTypes {
         unit.target_air = false;
         unit.target_flags = vec![Some(BlockFlag::Battery), Some(BlockFlag::Factory), None];
         unit.loop_sound = "loopHover".into();
-        let mut weapon = Weapon::new("");
+        let mut weapon = Weapon::new("", registry);
         weapon.x = 0.0;
         weapon.y = 0.0;
         weapon.mirror = false;
@@ -1059,7 +1094,7 @@ impl UnitTypes {
         weapon.ignore_rotation = true;
         weapon.shoot_cone = 180.0;
         weapon.eject_effect = "none".into();
-        let mut bullet = BasicBulletType::default();
+        let mut bullet = BasicBulletType::with_defaults(registry);
         bullet.sprite = "large-bomb".into();
         bullet.width = 120.0 / 4.0;
         bullet.height = 120.0 / 4.0;
@@ -1084,7 +1119,7 @@ impl UnitTypes {
         bullet.base.splash_damage = 220.0;
         bullet.base.splash_damage_radius = 80.0;
         bullet.base.damage = bullet.base.splash_damage * 0.7;
-        weapon.bullet = combat.register_basic(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
@@ -1121,7 +1156,7 @@ impl UnitTypes {
         unit
     }
 
-    fn fortress(combat: &mut CombatWorld) -> UnitType {
+    fn fortress(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = UnitType::new(Self::FORTRESS, "fortress");
         unit.constructor = UnitEntityKind::Mech;
         unit.speed = 0.43;
@@ -1134,7 +1169,7 @@ impl UnitTypes {
         unit.step_sound = "mechStepSmall".into();
         unit.step_sound_pitch = 0.8;
         unit.step_sound_volume = 0.65;
-        let mut weapon = Weapon::new("artillery");
+        let mut weapon = Weapon::new("artillery", registry);
         weapon.top = false;
         weapon.y = 1.0;
         weapon.x = 9.0;
@@ -1143,7 +1178,7 @@ impl UnitTypes {
         weapon.shake = 2.0;
         weapon.eject_effect = "casing2".into();
         weapon.shoot_sound = "shootArtillery".into();
-        let mut bullet = ArtilleryBulletType::with_sprite(2.0, 20.0, "shell");
+        let mut bullet = ArtilleryBulletType::with_sprite(2.0, 20.0, "shell", registry);
         bullet.basic.base.hit_effect = "blastExplosion".into();
         bullet.basic.base.knockback = 0.8;
         bullet.basic.base.lifetime = 120.0 - (35.0 - 8.0) / 2.0;
@@ -1156,7 +1191,7 @@ impl UnitTypes {
         bullet.basic.base.splash_damage = 80.0;
         bullet.basic.back_color = Pal::BULLET_YELLOW_BACK;
         bullet.basic.front_color = Pal::BULLET_YELLOW;
-        weapon.bullet = combat.register_artillery(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
@@ -1173,18 +1208,17 @@ impl UnitTypes {
         unit.item_capacity = 0;
         unit.floor_multiplier = 0.65;
         unit.drown_time_multiplier = 1.2;
-        unit.immunities.extend(["burning", "melting"].map(|name| {
-            registry
-                .id(ContentType::Status, name)
-                .expect("status effects load before units")
-        }));
+        unit.immunities.extend([
+            crate::content::StatusEffects::BURNING,
+            crate::content::StatusEffects::MELTING,
+        ].map(|status| registry.status_builtin_reference(status)));
         unit.tread_rects = vec![
             crate::arc::math::geom::Rect::new(16.0 - 60.0, 48.0 - 70.0, 30.0, 75.0),
             crate::arc::math::geom::Rect::new(44.0 - 60.0, 17.0 - 70.0, 17.0, 60.0),
         ];
         unit.crush_fragile = true;
         unit.research_cost_multiplier = 0.0;
-        let mut weapon = Weapon::new("precept-weapon");
+        let mut weapon = Weapon::new("precept-weapon", registry);
         weapon.shoot_sound = "explosionDull".into();
         weapon.layer_offset = 0.0001;
         weapon.reload = 80.0;
@@ -1196,9 +1230,9 @@ impl UnitTypes {
         weapon.shoot_cone = 2.0;
         weapon.x = 0.0;
         weapon.y = -1.0;
-        weapon.heat_color = Color::rgba8888(0xf9350fff);
+        weapon.heat_color = Color::rgba8888(0xf9350fff).into();
         weapon.cooldown_time = 30.0;
-        let mut bullet = BasicBulletType::with_sprite(7.0, 120.0, "missile-large");
+        let mut bullet = BasicBulletType::with_sprite(7.0, 120.0, "missile-large", registry);
         bullet.width = 7.5;
         bullet.height = 13.0;
         bullet.base.lifetime = 28.0;
@@ -1224,7 +1258,7 @@ impl UnitTypes {
         bullet.base.frag_bullets = 4;
         let parent_id = combat.bullet_types.len() as ContentId;
         bullet.base.frag_bullet = Some(parent_id + 1);
-        let mut fragment = BasicBulletType::with_sprite(5.0, 35.0, "missile-large");
+        let mut fragment = BasicBulletType::with_sprite(5.0, 35.0, "missile-large", registry);
         fragment.width = 5.0;
         fragment.height = 7.0;
         fragment.base.lifetime = 15.0;
@@ -1241,13 +1275,13 @@ impl UnitTypes {
         fragment.base.drag = 0.01;
         fragment.base.despawn_effect = "hitBulletColor".into();
         fragment.base.hit_effect = "hitBulletColor".into();
-        combat.register_definitions(vec![bullet.into(), fragment.into()]);
+        combat.allocate_definitions(vec![bullet.into(), fragment.into()]);
         weapon.bullet = parent_id;
         unit.weapons.push(weapon);
         unit
     }
 
-    fn reign(combat: &mut CombatWorld) -> UnitType {
+    fn reign(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = UnitType::new(Self::REIGN, "reign");
         unit.constructor = UnitEntityKind::Mech;
         unit.speed = 0.4;
@@ -1263,7 +1297,7 @@ impl UnitTypes {
         unit.step_sound = "mechStepHeavy".into();
         unit.step_sound_pitch = 0.9;
         unit.step_sound_volume = 0.45;
-        let mut weapon = Weapon::new("reign-weapon");
+        let mut weapon = Weapon::new("reign-weapon", registry);
         weapon.top = false;
         weapon.y = 1.0;
         weapon.x = 21.5;
@@ -1273,7 +1307,7 @@ impl UnitTypes {
         weapon.shake = 2.0;
         weapon.eject_effect = "casing4".into();
         weapon.shoot_sound = "shootReign".into();
-        let mut bullet = BasicBulletType::new(13.0, 80.0);
+        let mut bullet = BasicBulletType::new(13.0, 80.0, registry);
         bullet.base.pierce = true;
         bullet.base.pierce_cap = 10;
         bullet.width = 14.0;
@@ -1290,7 +1324,7 @@ impl UnitTypes {
         bullet.base.despawn_sound = "explosion".into();
         let parent_id = combat.bullet_types.len() as ContentId;
         bullet.base.frag_bullet = Some(parent_id + 1);
-        let mut fragment = BasicBulletType::new(9.0, 20.0);
+        let mut fragment = BasicBulletType::new(9.0, 20.0, registry);
         fragment.width = 10.0;
         fragment.height = 10.0;
         fragment.base.pierce = true;
@@ -1300,7 +1334,7 @@ impl UnitTypes {
         fragment.base.hit_effect = "flakExplosion".into();
         fragment.base.splash_damage = 15.0;
         fragment.base.splash_damage_radius = 10.0;
-        combat.register_definitions(vec![bullet.into(), fragment.into()]);
+        combat.allocate_definitions(vec![bullet.into(), fragment.into()]);
         weapon.bullet = parent_id;
         unit.weapons.push(weapon);
         unit
@@ -1318,11 +1352,10 @@ impl UnitTypes {
         unit.crush_damage = 13.0 / 5.0;
         unit.floor_multiplier = 0.5;
         unit.drown_time_multiplier = 1.25;
-        unit.immunities.extend(["burning", "melting"].map(|name| {
-            registry
-                .id(ContentType::Status, name)
-                .expect("status effects load before units")
-        }));
+        unit.immunities.extend([
+            crate::content::StatusEffects::BURNING,
+            crate::content::StatusEffects::MELTING,
+        ].map(|status| registry.status_builtin_reference(status)));
         unit.crush_fragile = true;
         unit.tread_rects = vec![crate::arc::math::geom::Rect::new(
             22.0 - 154.0 / 2.0,
@@ -1333,7 +1366,7 @@ impl UnitTypes {
         unit.tank_move_volume *= 1.25;
         unit.tank_move_sound = "tankMoveHeavy".into();
         let color = Color::rgba8888(0xfeb380ff);
-        let mut weapon = Weapon::new("vanquish-weapon");
+        let mut weapon = Weapon::new("vanquish-weapon", registry);
         weapon.shoot_sound = "shootTank".into();
         weapon.layer_offset = 0.0001;
         weapon.reload = 80.0;
@@ -1346,9 +1379,9 @@ impl UnitTypes {
         weapon.x = 0.0;
         weapon.y = 0.0;
         weapon.shadow = 28.0;
-        weapon.heat_color = Color::rgba8888(0xf9350fff);
+        weapon.heat_color = Color::rgba8888(0xf9350fff).into();
         weapon.cooldown_time = 80.0;
-        let mut bullet = BasicBulletType::with_sprite(8.0, 150.0, "missile-large");
+        let mut bullet = BasicBulletType::with_sprite(8.0, 150.0, "missile-large", registry);
         bullet.width = 9.5;
         bullet.height = 18.0;
         bullet.base.lifetime = 16.0;
@@ -1378,7 +1411,7 @@ impl UnitTypes {
         bullet.base.despawn_sound = "explosionDull".into();
         let parent_id = combat.bullet_types.len() as ContentId;
         bullet.base.frag_bullet = Some(parent_id + 1);
-        let mut fragment = BasicBulletType::with_sprite(8.0, 35.0, "missile-large");
+        let mut fragment = BasicBulletType::with_sprite(8.0, 35.0, "missile-large", registry);
         fragment.width = 8.0;
         fragment.height = 16.0;
         fragment.base.lifetime = 10.0;
@@ -1393,11 +1426,11 @@ impl UnitTypes {
         fragment.base.despawn_effect = "blastExplosion".into();
         fragment.base.splash_damage_radius = 10.0;
         fragment.base.splash_damage = 20.0;
-        combat.register_definitions(vec![bullet.into(), fragment.into()]);
+        combat.allocate_definitions(vec![bullet.into(), fragment.into()]);
         weapon.bullet = parent_id;
         unit.weapons.push(weapon);
         for (index, y) in [34.0 / 4.0, -36.0 / 4.0].into_iter().enumerate() {
-            let mut weapon = Weapon::new("vanquish-point-weapon");
+            let mut weapon = Weapon::new("vanquish-point-weapon", registry);
             weapon.reload = 22.0 + index as f32 * 5.0;
             weapon.x = 48.0 / 4.0;
             weapon.y = y;
@@ -1406,7 +1439,7 @@ impl UnitTypes {
             weapon.rotate = true;
             weapon.rotate_speed = 2.0;
             weapon.shoot_sound = "shootStell".into();
-            let mut bullet = BasicBulletType::with_sprite(12.0, 50.0, "missile-large");
+            let mut bullet = BasicBulletType::with_sprite(12.0, 50.0, "missile-large", registry);
             bullet.width = 6.5;
             bullet.height = 11.0;
             bullet.shrink_y = 0.0;
@@ -1422,7 +1455,7 @@ impl UnitTypes {
             bullet.base.trail_length = 5;
             bullet.base.hit_effect = "blastExplosion".into();
             bullet.base.despawn_effect = "hitBulletColor".into();
-            weapon.bullet = combat.register_basic(bullet);
+            weapon.bullet = combat.allocate_definition(bullet.into());
             unit.weapons.push(weapon);
         }
         unit
@@ -1444,7 +1477,7 @@ impl UnitTypes {
         unit.hit_size = 46.0;
         unit.target_flags = vec![Some(BlockFlag::Generator), Some(BlockFlag::Core), None];
         unit.loop_sound = "loopHover".into();
-        let mut missile = MissileBulletType::new(2.7, 18.0);
+        let mut missile = MissileBulletType::new(2.7, 18.0, registry);
         missile.basic.width = 8.0;
         missile.basic.height = 8.0;
         missile.basic.shrink_y = 0.0;
@@ -1455,13 +1488,11 @@ impl UnitTypes {
         missile.basic.base.lifetime = 50.0;
         missile.basic.base.hit_effect = "blastExplosion".into();
         missile.basic.base.despawn_effect = "blastExplosion".into();
-        missile.basic.base.status = registry
-            .id(ContentType::Status, "blasted")
-            .expect("status effects load before units");
+        missile.basic.base.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::BLASTED));
         missile.basic.base.status_duration = 60.0;
-        let missile_id = combat.register_missile(missile);
+        let missile_id = combat.allocate_definition(missile.into());
         for (y, reload) in [(8.0, 20.0), (-8.0, 35.0)] {
-            let mut weapon = Weapon::new("missiles-mount");
+            let mut weapon = Weapon::new("missiles-mount", registry);
             weapon.y = y;
             weapon.x = 17.0;
             weapon.reload = reload;
@@ -1473,7 +1504,7 @@ impl UnitTypes {
             weapon.shadow = 6.0;
             unit.weapons.push(weapon);
         }
-        let mut weapon = Weapon::new("large-bullet-mount");
+        let mut weapon = Weapon::new("large-bullet-mount", registry);
         weapon.y = 2.0;
         weapon.x = 10.0;
         weapon.shoot_y = 10.0;
@@ -1484,12 +1515,12 @@ impl UnitTypes {
         weapon.shoot_sound = "shootSpectre".into();
         weapon.rotate = true;
         weapon.shadow = 8.0;
-        let mut bullet = BasicBulletType::new(7.0, 55.0);
+        let mut bullet = BasicBulletType::new(7.0, 55.0, registry);
         bullet.width = 12.0;
         bullet.height = 18.0;
         bullet.base.lifetime = 25.0;
         bullet.base.shoot_effect = "shootBig".into();
-        weapon.bullet = combat.register_basic(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
@@ -1520,7 +1551,7 @@ impl UnitTypes {
                 60.0 * 4.0,
                 60.0,
             )));
-        let mut weapon = Weapon::new("large-artillery");
+        let mut weapon = Weapon::new("large-artillery", registry);
         weapon.reload = 65.0;
         weapon.mirror = false;
         weapon.x = 0.0;
@@ -1534,7 +1565,7 @@ impl UnitTypes {
         weapon.inaccuracy = 3.0;
         weapon.eject_effect = "casing3".into();
         weapon.shoot_sound = "shootArtillery".into();
-        let mut bullet = ArtilleryBulletType::new(3.2, 15.0);
+        let mut bullet = ArtilleryBulletType::new(3.2, 15.0, registry);
         bullet.trail_mult = 0.8;
         bullet.basic.base.hit_effect = "massiveExplosion".into();
         bullet.basic.base.knockback = 1.5;
@@ -1550,13 +1581,11 @@ impl UnitTypes {
         bullet.trail_size = 6.0;
         bullet.basic.base.hit_shake = 4.0;
         bullet.basic.base.shoot_effect = "shootBig2".into();
-        bullet.basic.base.status = registry
-            .id(ContentType::Status, "blasted")
-            .expect("status effects load before units");
+        bullet.basic.base.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::BLASTED));
         bullet.basic.base.status_duration = 60.0;
-        weapon.bullet = combat.register_artillery(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
-        let mut weapon = Weapon::new("missiles-mount");
+        let mut weapon = Weapon::new("missiles-mount", registry);
         weapon.reload = 20.0;
         weapon.x = 8.5;
         weapon.y = -9.0;
@@ -1567,12 +1596,12 @@ impl UnitTypes {
             shots: 2,
             shot_delay: 3.0,
             ..ShootPattern::default()
-        });
+        }).into();
         weapon.inaccuracy = 5.0;
         weapon.velocity_rnd = 0.1;
         weapon.shoot_sound = "shootMissileShort".into();
         weapon.eject_effect = "none".into();
-        let mut bullet = MissileBulletType::new(2.7, 12.0);
+        let mut bullet = MissileBulletType::new(2.7, 12.0, registry);
         bullet.basic.width = 8.0;
         bullet.basic.height = 8.0;
         bullet.basic.shrink_y = 0.0;
@@ -1589,12 +1618,12 @@ impl UnitTypes {
         bullet.basic.base.despawn_effect = "blastExplosion".into();
         bullet.basic.base.weave_scale = 8.0;
         bullet.basic.base.weave_mag = 1.0;
-        weapon.bullet = combat.register_missile(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
 
-    fn avert(combat: &mut CombatWorld) -> UnitType {
+    fn avert(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = ErekirUnitType::new(Self::AVERT, "avert");
         unit.constructor = UnitEntityKind::Unit;
         unit.low_altitude = false;
@@ -1613,7 +1642,7 @@ impl UnitTypes {
             UnitEngine::new(35.0 / 4.0, -38.0 / 4.0, 3.0, 315.0),
             UnitEngine::new(39.0 / 4.0, -16.0 / 4.0, 3.0, 315.0),
         ]);
-        let mut weapon = Weapon::new("avert-weapon");
+        let mut weapon = Weapon::new("avert-weapon", registry);
         weapon.shoot_sound = "shootAvert".into();
         weapon.reload = 35.0;
         weapon.x = 0.0;
@@ -1624,8 +1653,8 @@ impl UnitTypes {
         weapon.layer_offset = -0.01;
         weapon.rotate = false;
         weapon.mirror = false;
-        weapon.shoot = Pattern::Helix(ShootHelix::default());
-        let mut bullet = BasicBulletType::new(5.0, 22.0 / 0.75);
+        weapon.shoot = Pattern::Helix(ShootHelix::default()).into();
+        let mut bullet = BasicBulletType::new(5.0, 22.0 / 0.75, registry);
         bullet.width = 7.0;
         bullet.height = 12.0;
         bullet.base.lifetime = 18.0;
@@ -1645,7 +1674,7 @@ impl UnitTypes {
         bullet.base.frag_bullets = 2;
         let parent_id = combat.bullet_types.len() as ContentId;
         bullet.base.frag_bullet = Some(parent_id + 1);
-        let mut fragment = BasicBulletType::new(3.0, 10.0);
+        let mut fragment = BasicBulletType::new(3.0, 10.0, registry);
         fragment.width = 5.0;
         fragment.height = 8.0;
         fragment.base.lifetime = 14.0;
@@ -1659,7 +1688,7 @@ impl UnitTypes {
         fragment.base.trail_length = 4;
         fragment.base.hit_effect = "hitBulletColor".into();
         fragment.base.despawn_effect = "hitBulletColor".into();
-        combat.register_definitions(vec![bullet.into(), fragment.into()]);
+        combat.allocate_definitions(vec![bullet.into(), fragment.into()]);
         weapon.bullet = parent_id;
         unit.weapons.push(weapon);
         unit
@@ -1686,7 +1715,7 @@ impl UnitTypes {
                 60.0 * 5.0,
                 60.0,
             )));
-        let mut weapon = Weapon::new("heal-shotgun-weapon");
+        let mut weapon = Weapon::new("heal-shotgun-weapon", registry);
         weapon.top = false;
         weapon.x = 5.0;
         weapon.shake = 2.2;
@@ -1698,11 +1727,11 @@ impl UnitTypes {
             shots: 3,
             shot_delay: 0.5,
             ..ShootPattern::default()
-        });
+        }).into();
         weapon.eject_effect = "none".into();
         weapon.recoil = 2.5;
         weapon.shoot_sound = "shootPulsar".into();
-        let mut bullet = LightningBulletType::new();
+        let mut bullet = LightningBulletType::new(registry);
         bullet.base.lightning_color = Pal::HEAL;
         bullet.base.hit_color = Pal::HEAL;
         bullet.base.damage = 15.0;
@@ -1712,24 +1741,22 @@ impl UnitTypes {
         bullet.base.heal_percent = 2.0;
         let parent_id = combat.bullet_types.len() as ContentId;
         bullet.base.lightning_type = Some(parent_id + 1);
-        let mut lightning = BulletType::new(0.0001, 0.0);
+        let mut lightning = BulletType::new(0.0001, 0.0, registry);
         lightning.lifetime = 10.0; // Fx.lightning.lifetime in the pinned source.
         lightning.hit_effect = "hitLancer".into();
         lightning.despawn_effect = "none".into();
-        lightning.status = registry
-            .id(ContentType::Status, "shocked")
-            .expect("status effects load before units");
+        lightning.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::SHOCKED));
         lightning.status_duration = 10.0;
         lightning.hittable = false;
         lightning.heal_percent = 1.6;
         lightning.collides_team = true;
-        combat.register_definitions(vec![bullet.into(), lightning.into()]);
+        combat.allocate_definitions(vec![bullet.into(), lightning.into()]);
         weapon.bullet = parent_id;
         unit.weapons.push(weapon);
         unit
     }
 
-    fn scepter(combat: &mut CombatWorld) -> UnitType {
+    fn scepter(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = UnitType::new(Self::SCEPTER, "scepter");
         unit.constructor = UnitEntityKind::Mech;
         unit.speed = 0.36;
@@ -1749,7 +1776,7 @@ impl UnitTypes {
             .push(Ability::ShieldRegenField(ShieldRegenFieldAbility::new(
                 25.0, 250.0, 60.0, 60.0,
             )));
-        let mut small = BasicBulletType::new(12.0, 20.0);
+        let mut small = BasicBulletType::new(12.0, 20.0, registry);
         small.width = 4.5;
         small.height = 35.0;
         small.base.lifetime = 26.0 * TILE_SIZE / 12.0;
@@ -1762,8 +1789,8 @@ impl UnitTypes {
         small.base.trail_spread = 12.0;
         small.base.shoot_effect = "shootScepterSecondary".into();
         small.base.hit_effect = "hitScepterSecondary".into();
-        let small_id = combat.register_basic(small);
-        let mut weapon = Weapon::new("scepter-weapon");
+        let small_id = combat.allocate_definition(small.into());
+        let mut weapon = Weapon::new("scepter-weapon", registry);
         weapon.top = false;
         weapon.y = 1.0;
         weapon.x = 16.0;
@@ -1779,8 +1806,8 @@ impl UnitTypes {
             shots: 3,
             shot_delay: 4.0,
             ..ShootPattern::default()
-        });
-        let mut bullet = BasicBulletType::new(8.0, 70.0);
+        }).into();
+        let mut bullet = BasicBulletType::new(8.0, 70.0, registry);
         bullet.width = 11.0;
         bullet.height = 20.0;
         bullet.base.lifetime = 27.0;
@@ -1797,17 +1824,17 @@ impl UnitTypes {
         bullet.base.bullet_interval = 4.0;
         let parent_id = combat.bullet_types.len() as ContentId;
         bullet.base.interval_bullet = Some(parent_id + 1);
-        let mut interval = LightningBulletType::new();
+        let mut interval = LightningBulletType::new(registry);
         interval.base.damage = 5.0;
         interval.base.lightning_length = 3;
         interval.base.lightning_length_rand = 4;
         interval.base.lightning_color = Pal::SURGE;
         interval.base.hit_effect = "hitLancerLow".into();
-        combat.register_definitions(vec![bullet.into(), interval.into()]);
+        combat.allocate_definitions(vec![bullet.into(), interval.into()]);
         weapon.bullet = parent_id;
         unit.weapons.push(weapon);
         for (reload, y) in [(12.0, 6.0), (15.0, -7.0)] {
-            let mut weapon = Weapon::new("scepter-mount");
+            let mut weapon = Weapon::new("scepter-mount", registry);
             weapon.reload = reload;
             weapon.x = 8.5;
             weapon.y = y;
@@ -1821,7 +1848,7 @@ impl UnitTypes {
         unit
     }
 
-    fn merui(combat: &mut CombatWorld) -> UnitType {
+    fn merui(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = ErekirUnitType::new(Self::MERUI, "merui");
         unit.constructor = UnitEntityKind::Legs;
         unit.speed = 0.72;
@@ -1854,7 +1881,7 @@ impl UnitTypes {
         unit.ground_layer = crate::graphics::layer::Layer::LEG_UNIT - 1.0;
         unit.target_air = false;
         unit.research_cost_multiplier = 0.0;
-        let mut weapon = Weapon::new("merui-weapon");
+        let mut weapon = Weapon::new("merui-weapon", registry);
         weapon.shoot_sound = "shootMerui".into();
         weapon.mirror = false;
         weapon.show_stat_sprite = false;
@@ -1863,8 +1890,8 @@ impl UnitTypes {
         weapon.shoot_y = 4.0;
         weapon.reload = 63.0;
         weapon.cooldown_time = 42.0;
-        weapon.heat_color = Pal::TURRET_HEAT;
-        let mut bullet = ArtilleryBulletType::new(3.0, 40.0);
+        weapon.heat_color = Pal::TURRET_HEAT.into();
+        let mut bullet = ArtilleryBulletType::new(3.0, 40.0, registry);
         bullet.basic.base.shoot_effect = "unit-merui-shoot".into();
         bullet.basic.base.collides_tiles = true;
         bullet.basic.back_color = Pal::TECH_BLUE;
@@ -1885,12 +1912,12 @@ impl UnitTypes {
         bullet.basic.shrink_y = 0.2;
         bullet.basic.base.hit_effect = "unit-merui-hit".into();
         bullet.basic.base.despawn_effect = "unit-merui-hit".into();
-        weapon.bullet = combat.register_artillery(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
 
-    fn elude(combat: &mut CombatWorld) -> UnitType {
+    fn elude(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = ErekirUnitType::new(Self::ELUDE, "elude");
         unit.constructor = UnitEntityKind::ElevationMove;
         unit.hovering = true;
@@ -1930,7 +1957,7 @@ impl UnitTypes {
             };
             unit.parts.push(part.into());
         }
-        let mut weapon = Weapon::new("elude-weapon");
+        let mut weapon = Weapon::new("elude-weapon", registry);
         weapon.shoot_sound = "shootElude".into();
         weapon.y = -2.0;
         weapon.x = 4.0;
@@ -1939,8 +1966,8 @@ impl UnitTypes {
         weapon.reload = 40.0;
         weapon.base_rotation = -35.0;
         weapon.shoot_cone = 360.0;
-        weapon.shoot = Pattern::Spread(ShootSpread::new(2, 11.0));
-        let mut bullet = BasicBulletType::new(5.0, 16.0);
+        weapon.shoot = Pattern::Spread(ShootSpread::new(2, 11.0)).into();
+        let mut bullet = BasicBulletType::new(5.0, 16.0, registry);
         bullet.base.homing_power = 0.19;
         bullet.base.homing_delay = 4.0;
         bullet.width = 7.0;
@@ -1956,12 +1983,12 @@ impl UnitTypes {
         bullet.base.trail_length = 5;
         bullet.base.hit_effect = "hitBulletColor".into();
         bullet.base.despawn_effect = "hitBulletColor".into();
-        weapon.bullet = combat.register_basic(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
-    fn latum() -> UnitType {
-        let mut unit = NeoplasmUnitType::new(Self::LATUM, "latum");
+    fn latum(renale: crate::ctype::ContentRef, registry: &ContentRegistry) -> UnitType {
+        let mut unit = NeoplasmUnitType::new(Self::LATUM, "latum", registry);
         unit.constructor = UnitEntityKind::Crawl;
         unit.health = 20000.0;
         unit.armor = 12.0;
@@ -1979,14 +2006,14 @@ impl UnitTypes {
         unit.speed = 1.0;
         unit.abilities
             .push(Ability::SpawnDeath(SpawnDeathAbility::new(
-                Self::RENALE,
+                renale,
                 5,
                 11.0,
             )));
         unit
     }
 
-    fn quasar(combat: &mut CombatWorld) -> UnitType {
+    fn quasar(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = UnitType::new(Self::QUASAR, "quasar");
         unit.constructor = UnitEntityKind::Mech;
         unit.mine_tier = 3;
@@ -2013,7 +2040,7 @@ impl UnitTypes {
                 500.0,
                 60.0 * 6.0,
             )));
-        let mut weapon = Weapon::new("beam-weapon");
+        let mut weapon = Weapon::new("beam-weapon", registry);
         weapon.top = false;
         weapon.shake = 2.0;
         weapon.shoot_y = 4.0;
@@ -2021,7 +2048,7 @@ impl UnitTypes {
         weapon.reload = 55.0;
         weapon.recoil = 4.0;
         weapon.shoot_sound = "shootLancer".into();
-        let mut bullet = LaserBulletType::default();
+        let mut bullet = LaserBulletType::with_defaults(registry);
         bullet.base.damage = 45.0;
         bullet.base.recoil = 0.0;
         bullet.side_angle = 45.0;
@@ -2038,12 +2065,12 @@ impl UnitTypes {
             Pal::HEAL,
             Color::WHITE,
         ];
-        weapon.bullet = combat.register_laser(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
 
-    fn minke(combat: &mut CombatWorld) -> UnitType {
+    fn minke(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = UnitType::new(Self::MINKE, "minke");
         unit.constructor = UnitEntityKind::WaterMove;
         unit.health = 600.0;
@@ -2062,7 +2089,7 @@ impl UnitTypes {
         unit.wave_trail_x = 5.5;
         unit.wave_trail_y = -4.0;
         unit.trail_scl = 1.9;
-        let mut weapon = Weapon::new("mount-weapon");
+        let mut weapon = Weapon::new("mount-weapon", registry);
         weapon.reload = 10.0;
         weapon.x = 5.0;
         weapon.y = 3.5;
@@ -2071,7 +2098,7 @@ impl UnitTypes {
         weapon.inaccuracy = 8.0;
         weapon.eject_effect = "casing1".into();
         weapon.shoot_sound = "shootDuo".into();
-        let mut bullet = FlakBulletType::new(4.2, 3.0);
+        let mut bullet = FlakBulletType::new(4.2, 3.0, registry);
         bullet.basic.base.lifetime = 52.5;
         bullet.basic.base.ammo_multiplier = 4.0;
         bullet.basic.base.shoot_effect = "shootSmall".into();
@@ -2080,9 +2107,9 @@ impl UnitTypes {
         bullet.basic.base.hit_effect = "flakExplosion".into();
         bullet.basic.base.splash_damage = 27.0 * 1.5;
         bullet.basic.base.splash_damage_radius = 15.0;
-        weapon.bullet = combat.register_flak(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
-        let mut weapon = Weapon::new("artillery-mount");
+        let mut weapon = Weapon::new("artillery-mount", registry);
         weapon.reload = 30.0;
         weapon.x = 5.0;
         weapon.y = -5.0;
@@ -2092,7 +2119,7 @@ impl UnitTypes {
         weapon.shake = 1.5;
         weapon.eject_effect = "casing2".into();
         weapon.shoot_sound = "shootArtillerySmall".into();
-        let mut bullet = ArtilleryBulletType::with_sprite(3.0, 20.0, "shell");
+        let mut bullet = ArtilleryBulletType::with_sprite(3.0, 20.0, "shell", registry);
         bullet.basic.base.hit_effect = "flakExplosion".into();
         bullet.basic.base.knockback = 0.8;
         bullet.basic.base.lifetime = 73.5;
@@ -2101,7 +2128,7 @@ impl UnitTypes {
         bullet.basic.base.collides_tiles = false;
         bullet.basic.base.splash_damage_radius = 30.0 * 0.75;
         bullet.basic.base.splash_damage = 40.0;
-        weapon.bullet = combat.register_artillery(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
@@ -2127,19 +2154,17 @@ impl UnitTypes {
             None,
         ];
         unit.loop_sound = "loopHover".into();
-        let mut flak = FlakBulletType::new(4.0, 15.0);
+        let mut flak = FlakBulletType::new(4.0, 15.0, registry);
         flak.basic.base.shoot_effect = "shootBig".into();
         flak.basic.base.ammo_multiplier = 4.0;
         flak.basic.base.splash_damage = 65.0;
         flak.basic.base.splash_damage_radius = 25.0;
         flak.basic.base.collides_ground = true;
         flak.basic.base.lifetime = 47.0;
-        flak.basic.base.status = registry
-            .id(ContentType::Status, "blasted")
-            .expect("status effects load before units");
+        flak.basic.base.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::BLASTED));
         flak.basic.base.status_duration = 60.0;
-        let flak_id = combat.register_flak(flak);
-        let mut weapon = Weapon::new("large-laser-mount");
+        let flak_id = combat.allocate_definition(flak.into());
+        let mut weapon = Weapon::new("large-laser-mount", registry);
         weapon.shake = 4.0;
         weapon.shoot_y = 9.0;
         weapon.x = 18.0;
@@ -2150,7 +2175,7 @@ impl UnitTypes {
         weapon.shoot_sound = "shootEclipse".into();
         weapon.shadow = 20.0;
         weapon.rotate = true;
-        let mut bullet = LaserBulletType::default();
+        let mut bullet = LaserBulletType::with_defaults(registry);
         bullet.base.damage = 115.0;
         bullet.side_angle = 20.0;
         bullet.side_width = 1.5;
@@ -2163,9 +2188,9 @@ impl UnitTypes {
             Color::rgba8888(0xff9c5aff),
             Color::WHITE,
         ];
-        weapon.bullet = combat.register_laser(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
-        let mut weapon = Weapon::new("large-artillery");
+        let mut weapon = Weapon::new("large-artillery", registry);
         weapon.x = 11.0;
         weapon.y = 27.0;
         weapon.rotate_speed = 2.0;
@@ -2177,7 +2202,7 @@ impl UnitTypes {
         weapon.shoot_y = 7.25;
         weapon.bullet = flak_id;
         unit.weapons.push(weapon);
-        let mut weapon = Weapon::new("large-artillery");
+        let mut weapon = Weapon::new("large-artillery", registry);
         weapon.y = -13.0;
         weapon.x = 20.0;
         weapon.reload = 12.0;
@@ -2222,7 +2247,7 @@ impl UnitTypes {
         unit.aim_dst = 0.0;
         unit
     }
-    fn evoke(combat: &mut CombatWorld) -> UnitType {
+    fn evoke(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = Self::erekir_core(Self::EVOKE, "evoke");
         unit.range = 60.0;
         unit.mine_speed = 6.0;
@@ -2246,11 +2271,11 @@ impl UnitTypes {
             fraction_repair_speed: 0.06,
             target_units: false,
             target_buildings: true,
-            laser_color: Pal::ACCENT,
-            heal_color: Pal::ACCENT,
+            laser_color: Pal::ACCENT.into(),
+            heal_color: Pal::ACCENT.into(),
             ..RepairBeamWeapon::default()
         };
-        let mut weapon = Weapon::repair_beam("", config);
+        let mut weapon = Weapon::repair_beam("", config, registry);
         weapon.reload = 20.0;
         weapon.x = 0.0;
         weapon.y = 6.5;
@@ -2260,13 +2285,13 @@ impl UnitTypes {
         weapon.mirror = false;
         weapon.auto_target = false;
         weapon.controllable = true;
-        let mut bullet = BulletType::default();
+        let mut bullet = BulletType::with_defaults(registry);
         bullet.max_range = 60.0;
-        weapon.bullet = combat.register_type(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
-    fn incite(combat: &mut CombatWorld) -> UnitType {
+    fn incite(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = Self::erekir_core(Self::INCITE, "incite");
         unit.range = 60.0;
         unit.mine_speed = 8.0;
@@ -2288,11 +2313,11 @@ impl UnitTypes {
             fraction_repair_speed: 0.06,
             target_units: false,
             target_buildings: true,
-            laser_color: Pal::ACCENT,
-            heal_color: Pal::ACCENT,
+            laser_color: Pal::ACCENT.into(),
+            heal_color: Pal::ACCENT.into(),
             ..RepairBeamWeapon::default()
         };
-        let mut weapon = Weapon::repair_beam("", config);
+        let mut weapon = Weapon::repair_beam("", config, registry);
         weapon.reload = 20.0;
         weapon.x = 0.0;
         weapon.y = 7.5;
@@ -2302,24 +2327,24 @@ impl UnitTypes {
         weapon.mirror = false;
         weapon.auto_target = false;
         weapon.controllable = true;
-        let mut bullet = BulletType::default();
+        let mut bullet = BulletType::with_defaults(registry);
         bullet.max_range = 60.0;
-        weapon.bullet = combat.register_type(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit.draw_build_beam = false;
-        let mut weapon = Weapon::build("build-weapon", BuildWeapon);
+        let mut weapon = Weapon::build("build-weapon", BuildWeapon, registry);
         weapon.rotate = true;
         weapon.rotate_speed = 7.0;
         weapon.x = 14.0 / 4.0;
         weapon.y = 15.0 / 4.0;
         weapon.layer_offset = -0.001;
         weapon.shoot_y = 3.0;
-        weapon.bullet = combat.register_type(BulletType::default());
+        weapon.bullet = combat.allocate_definition(BulletType::with_defaults(registry).into());
         unit.weapons.push(weapon);
         unit
     }
 
-    fn emanate(combat: &mut CombatWorld) -> UnitType {
+    fn emanate(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = Self::erekir_core(Self::EMANATE, "emanate");
         unit.range = 65.0;
         unit.mine_speed = 9.0;
@@ -2345,11 +2370,11 @@ impl UnitTypes {
             fraction_repair_speed: 0.03,
             target_units: false,
             target_buildings: true,
-            laser_color: Pal::ACCENT,
-            heal_color: Pal::ACCENT,
+            laser_color: Pal::ACCENT.into(),
+            heal_color: Pal::ACCENT.into(),
             ..RepairBeamWeapon::default()
         };
-        let mut weapon = Weapon::repair_beam("", config);
+        let mut weapon = Weapon::repair_beam("", config, registry);
         weapon.reload = 20.0;
         weapon.x = 19.0 / 4.0;
         weapon.y = 19.0 / 4.0;
@@ -2359,14 +2384,14 @@ impl UnitTypes {
         weapon.mirror = true;
         weapon.auto_target = false;
         weapon.controllable = true;
-        let mut bullet = BulletType::default();
+        let mut bullet = BulletType::with_defaults(registry);
         bullet.max_range = 65.0;
-        weapon.bullet = combat.register_type(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
 
-    fn sei(combat: &mut CombatWorld) -> UnitType {
+    fn sei(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
         let mut unit = UnitType::new(Self::SEI, "sei");
         unit.constructor = UnitEntityKind::WaterMove;
         unit.health = 11000.0;
@@ -2385,7 +2410,7 @@ impl UnitTypes {
         unit.wave_trail_x = 18.0;
         unit.wave_trail_y = -21.0;
         unit.trail_scl = 3.0;
-        let mut weapon = Weapon::new("sei-launcher");
+        let mut weapon = Weapon::new("sei-launcher", registry);
         weapon.x = 0.0;
         weapon.y = 0.0;
         weapon.rotate = true;
@@ -2404,8 +2429,8 @@ impl UnitTypes {
         shoot.base.shots = 6;
         shoot.base.shot_delay = 1.5;
         shoot.barrels = 3;
-        weapon.shoot = Pattern::Alternate(shoot);
-        let mut bullet = MissileBulletType::new(4.2, 42.0);
+        weapon.shoot = Pattern::Alternate(shoot).into();
+        let mut bullet = MissileBulletType::new(4.2, 42.0, registry);
         bullet.basic.base.homing_power = 0.12;
         bullet.basic.width = 8.0;
         bullet.basic.height = 8.0;
@@ -2424,9 +2449,9 @@ impl UnitTypes {
         bullet.basic.base.despawn_effect = "blastExplosion".into();
         bullet.basic.base.weave_scale = 8.0;
         bullet.basic.base.weave_mag = 2.0;
-        weapon.bullet = combat.register_missile(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
-        let mut weapon = Weapon::new("large-bullet-mount");
+        let mut weapon = Weapon::new("large-bullet-mount", registry);
         weapon.reload = 60.0;
         weapon.cooldown_time = 90.0;
         weapon.x = 70.0 / 4.0;
@@ -2443,14 +2468,14 @@ impl UnitTypes {
             shots: 3,
             shot_delay: 4.0,
             ..ShootPattern::default()
-        });
+        }).into();
         weapon.inaccuracy = 1.0;
-        let mut bullet = BasicBulletType::new(7.0, 57.0);
+        let mut bullet = BasicBulletType::new(7.0, 57.0, registry);
         bullet.width = 13.0;
         bullet.height = 19.0;
         bullet.base.shoot_effect = "shootBig".into();
         bullet.base.lifetime = 35.0;
-        weapon.bullet = combat.register_basic(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }
@@ -2458,7 +2483,7 @@ impl UnitTypes {
     fn atrax(
         registry: &ContentRegistry,
         combat: &mut CombatWorld,
-        liquids: &[crate::type_::Liquid],
+        liquids: &crate::type_::LiquidStore,
     ) -> UnitType {
         let mut unit = UnitType::new(Self::ATRAX, "atrax");
         unit.constructor = UnitEntityKind::Legs;
@@ -2468,11 +2493,10 @@ impl UnitTypes {
         unit.rotate_speed = 3.0;
         unit.target_air = false;
         unit.health = 600.0;
-        unit.immunities.extend(["burning", "melting"].map(|name| {
-            registry
-                .id(ContentType::Status, name)
-                .expect("status effects load before units")
-        }));
+        unit.immunities.extend([
+            crate::content::StatusEffects::BURNING,
+            crate::content::StatusEffects::MELTING,
+        ].map(|status| registry.status_builtin_reference(status)));
         unit.step_sound = "walkerStepSmall".into();
         unit.step_sound_pitch = 1.0;
         unit.step_sound_volume = 0.25;
@@ -2484,7 +2508,7 @@ impl UnitTypes {
         unit.armor = 3.0;
         unit.shadow_elevation = 0.2;
         unit.ground_layer = crate::graphics::layer::Layer::LEG_UNIT - 1.0;
-        let mut weapon = Weapon::new("atrax-weapon");
+        let mut weapon = Weapon::new("atrax-weapon", registry);
         weapon.top = false;
         weapon.shoot_y = 3.0;
         weapon.reload = 9.0;
@@ -2495,14 +2519,14 @@ impl UnitTypes {
         let slag = registry
             .id(ContentType::Liquid, "slag")
             .expect("liquids load before units");
-        let mut bullet = LiquidBulletType::new(Some(&liquids[slag as usize]));
+        let mut bullet = LiquidBulletType::new(Some(liquids.resolve(&registry.liquid_builtin_reference(crate::content::Liquids::SLAG))), registry);
         bullet.base.damage = 13.0;
         bullet.base.speed = 2.5;
         bullet.base.drag = 0.009;
         bullet.base.shoot_effect = "shootSmall".into();
         bullet.base.lifetime = 57.0;
         bullet.base.collides_air = false;
-        weapon.bullet = combat.register_liquid(bullet);
+        weapon.bullet = combat.allocate_definition(bullet.into());
         unit.weapons.push(weapon);
         unit
     }

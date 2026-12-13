@@ -1,0 +1,40 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot52-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native52-sand-data",
+    "--hidden",
+    "--frames",
+    "170",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native52-sand-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native52-sand.events"
+  ],
+  "start_utc": "2026-12-03T09:22:41.441140+00:00",
+  "source_snapshot": "diagnostic52-src",
+  "exe_sha256": "87dcba725cee9313dd7cbe90eb0bc2a95bcaf3db0434446235940f1d9116374f",
+  "map_sha256": null,
+  "input_sha256": "c1052711c6830572bc4e85051ab3dea12877652d0bd2174bf4ee854e5123dffe",
+  "seed": "Runtime system-time seed; chosen seed not logged",
+  "requested_logical_size": "900x700",
+  "audio": true,
+  "pid": 19632,
+  "exit_code": 0,
+  "end_utc": "2026-12-03T09:22:50.859688+00:00",
+  "captures": {
+    "target\\verification\\native52-sand-filtered.png": "835b999c8989e27eab2f39d5fa06316a955e6b2136e245f9be1c45bc03434f1c",
+    "target\\verification\\native52-sand-final.png": "9b718c7e409ceb112666b5b1977c9fd6e48bd14a3fbe4eb9cdc9ae773eefbfb1",
+    "target\\verification\\native52-sand-lead.png": "0705864d404bb3a453d110a14385c08d7d0e305a3390e2809eed5369c2e505a6"
+  }
+}

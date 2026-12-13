@@ -1,0 +1,95 @@
+{
+  "status": "RULES_ITERATORS_ITEMSEQ_JSON_SCHEMATIC_NATIVE_ACCEPTED_SECTOR_NOT_EXERCISED",
+  "created_utc": "2026-12-06T09:47:16.117328+00:00",
+  "candidate": "diagnostic125a",
+  "source_manifest_sha256": "dbd5c86b4b288c6811cadac89110b683a3e3bf7c871a7e90ef2bf2615af705a9",
+  "desktop_sha256": "87d0c002793b586940fead8cb471cea657faaa6559f35e32f3b6b78fa03c9f30",
+  "runs": {
+    "rules_itemseq": {
+      "record": "target\\verification\\native125-prep\\console125a\\run.json",
+      "sha256": "844d9c2c5fce198a61c43e436fc6d5d8cfc4feef929d64a56192985af610672d",
+      "pid": 53764,
+      "frames": 430,
+      "exit_code": 0,
+      "captures": {
+        "itemseq-result.png": "f90d5ea37f2277abcd782ae00706d6a89f176155b3c410c61f8a284eb4634c4a",
+        "rules-result.png": "3567bd49ccdbeacfdf9cb5f155c9c70a5b22fc7a6ca33240d4d14531a4de739a"
+      }
+    },
+    "schematic": {
+      "record": "target\\verification\\native125-prep\\schematic125a-capture\\run.json",
+      "sha256": "1678c102172bab6e79e442c791310356da53d3b02da6b8ea414eae9c2774409a",
+      "pid": 53008,
+      "frames": 720,
+      "exit_code": 0,
+      "captures": {
+        "captured.png": "35b4b4b200a2482143c66d0d043350412ac11636856a947dfb1d6370c48e94c8",
+        "controls-bound.png": "d236234bfc64f5ae314c993f490a4a65c1fa2633217934901074ee66f7f1d97a",
+        "controls-filtered.png": "ef987b72faccf5d65e8ed872eae973e00e991e3b2dc2d2fd5e718ab833a90835",
+        "listener-armed.png": "f5f59528482473a614971f6697b8880e7392c64c390cded42062c22f2aa54cb3",
+        "name-dialog.png": "617775f610a47bf46c9759287af8a97a8f135c9520da64b5800b57b7eade5ba8",
+        "saved-ui.png": "4fc2df859e7214b0b1f373d629dad3f1a18261da409bd51626797644d91473e7",
+        "schematic-result.png": "a12486f14d6e8616a61bb55e209afd4b2b975f9a6ff23ec80f8d320a8e7b1584"
+      }
+    }
+  },
+  "commands": [
+    {
+      "name": "rules",
+      "source": "target\\verification\\native125-prep\\rules.js",
+      "sha256": "2317a1831c4aa7f67fbe6f295fbbdcdba4691126d5e4d14ab64c97b1a0768e3c",
+      "actual_output": "RULES true true true true 2 true",
+      "framebuffer": "target\\verification\\native125-prep\\console125a\\rules-result.png"
+    },
+    {
+      "name": "itemseq_json",
+      "source": "target\\verification\\native125-prep\\itemseq.js",
+      "sha256": "3f6ff5f0571b6ea7cc3afb84fac0a47328e8ede20ca294679613975d2e437c67",
+      "actual_output": "json={\"copper\":7,\"lead\":2}|round=7,2,9|same=true|mut=11,13|iter=copper,7,lead,false|seq=9",
+      "framebuffer": "target\\verification\\native125-prep\\console125a\\itemseq-result.png"
+    },
+    {
+      "name": "schematic",
+      "source": "target\\verification\\native125-prep\\schematic-save.js",
+      "sha256": "e7f1fc01cb573c0c9daa3845efb117bc599650f571db254d8872183c76950db8",
+      "actual_output": "true|true|true|true|true|true|true|true|shared",
+      "framebuffer": "target\\verification\\native125-prep\\schematic125a-capture\\schematic-result.png"
+    }
+  ],
+  "accepted": [
+    "ActualRules Set iterator next/remove mutates real temporarybacking set;Rules field returns shared handle;originalallocation restored in finally.",
+    "ActualMap Entries reuse oneEntry;Entry.value does not implicitly writeMap;eachcallback mutably reenters sameMap2times.",
+    "NativeItemSeq writes through realJson/StringWriter;JsonReader parses actualstring;ItemSeq.read roundtrips7copper/2lead;JsonValue node identity and mutation reread11copper/13total;iteratorremoval affects separateSeq.",
+    "RealUI Controls rebind,capture2buildings,newSchematicSave trigger actualSchematicCreateEvent;Console receives samehandle,tests separateSeq/sharedStile,labels/tags,restoresrotation and calls livefilebackedSchematic.save.",
+    "ActualMSCHfilecontains labels/native125 metadata and2tiles;privateprofile only."
+  ],
+  "schematic_readback": {
+    "record": "target\\verification\\native125-prep\\schematic125a-capture\\schematic-readback.json",
+    "sha256": "b8532c2e0fc49649d75196cdf8527daab6be6ce6b25cef1e22fedba49853be31",
+    "file": "target\\verification\\native125-prep\\schematic125a-capture\\profile\\schematics\\native125-schematic.msch",
+    "file_sha256": "7fb2a05ab33000e89fe6f31671d16fdb8bbeca17820755de3f638de1ccaee598",
+    "width": 2,
+    "height": 1,
+    "tile_count": 2,
+    "labels": [
+      "native125"
+    ],
+    "native125_tag": "shared"
+  },
+  "partial_run": {
+    "record": "target\\verification\\native125-prep\\schematic125a\\run.json",
+    "sha256": "c8d165932e6eba05ee406f1e7bbd4f4ebbba25298dbe05354af00f86d4c9b25b",
+    "pid": 12364,
+    "exit_code": 0,
+    "result": "Performanceoverlay coveredControls rebind button;noSchematic captured;subsequentseednull producedTypeError. Thisrun is not Schematicpass."
+  },
+  "not_accepted": [
+    "Sector125a has realUniverse but no publiclyreachableSectorRef in thisSandbox;getLight/near/info notrun. Lateraccessor candidate required.",
+    "MSCHtileconfig bodies and arbitraryschematictypes notdecoded;thisprobe covers2existingblocks and metadata/sharedobjects/save service.",
+    "Notall Rules/Json/ItemSeq/JavaAPI overloads exercised;nofullcompatibilityclaim."
+  ],
+  "window_released": true,
+  "user_settings_and_current_delivery_unchanged": true,
+  "production_source_changes": [],
+  "observation_method": "Direct inspection of actualConsoleframebuffers and independentreadback of genuineMSCHfile;not exit-code-only inference."
+}

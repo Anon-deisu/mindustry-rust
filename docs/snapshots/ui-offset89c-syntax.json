@@ -1,0 +1,67 @@
+[
+  {
+    "file": "crates/desktop/src/effect_preview.rs",
+    "exit_code": 0,
+    "stderr": ""
+  },
+  {
+    "file": "crates/desktop/src/font.rs",
+    "exit_code": 0,
+    "stderr": ""
+  },
+  {
+    "file": "crates/desktop/src/renderer.rs",
+    "exit_code": 0,
+    "stderr": ""
+  },
+  {
+    "file": "crates/mindustry/src/editor/map_load_dialog.rs",
+    "exit_code": 0,
+    "stderr": ""
+  },
+  {
+    "file": "crates/mindustry/src/editor/map_locales_dialog.rs",
+    "exit_code": 0,
+    "stderr": ""
+  },
+  {
+    "file": "crates/mindustry/src/editor/wave_info_dialog.rs",
+    "exit_code": 0,
+    "stderr": ""
+  },
+  {
+    "file": "crates/mindustry/src/graphics/draw.rs",
+    "exit_code": 0,
+    "stderr": ""
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/content_info_dialog.rs",
+    "exit_code": 0,
+    "stderr": ""
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/database_dialog.rs",
+    "exit_code": 0,
+    "stderr": ""
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/loadout_dialog.rs",
+    "exit_code": 0,
+    "stderr": ""
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/research_dialog.rs",
+    "exit_code": 0,
+    "stderr": ""
+  },
+  {
+    "file": "crates/mindustry/src/ui/icon_draw.rs",
+    "exit_code": 0,
+    "stderr": ""
+  },
+  {
+    "file": "crates/mindustry/src/ui/logic/l_canvas.rs",
+    "exit_code": 0,
+    "stderr": ""
+  }
+]

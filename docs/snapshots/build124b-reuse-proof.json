@@ -1,0 +1,18 @@
+{
+  "snapshot": "diagnostic124b-src",
+  "source_manifest_sha256": "98ffb2adc1ce4f35cd31d63df60287f3339daec72ed442e56e280abcf829efd7",
+  "exact_changed_files_from124a": [
+    "crates/desktop/src/inspection.rs"
+  ],
+  "all_core_server_workspace_sources_unchanged": true,
+  "desktop_compiler_artifact_fresh": false,
+  "core_compiler_artifacts_fresh": [
+    true
+  ],
+  "desktop_invalidation_script_error": "Preparatory copied script decoded UTF8 BOM incorrectly and failed before moving markers. Actual Cargo desktop artifact has fresh=false and compiled124b path, so no repeated build was needed. Script encoding corrected for future use.",
+  "server_reused_from": "diagnostic124a-bin/mindustry-server.exe",
+  "server_sha256": "a4e7c72b259e9fb6e911148074ca402ba89df898b463ea06e724d05c3d6160ae",
+  "server_source_evidence": "build124a-server-evidence.json",
+  "repeated_workspace_check": false,
+  "repeated_server_build": false
+}

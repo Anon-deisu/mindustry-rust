@@ -1,0 +1,94 @@
+{
+  "status": "EDITOR_RETURN_AND_CAMPAIGN_PAUSE_STATS_ACCEPTED_RULES_RESTORE_ALLOCATION_FAILURE",
+  "created_utc": "2026-12-06T12:06:53.020525+00:00",
+  "candidate": "diagnostic126a",
+  "source_manifest_sha256": "69c0cb0c1baf6b7247879da98cc8f5ffb291af0be65a6e621d346e4f2ec2920b",
+  "desktop_sha256": "b74dd4a25721d57e77f6bb052d78fa48f07b56ca0967b37e2daa2667c26cb10f",
+  "runs": {
+    "rules": {
+      "path": "target\\verification\\native126-ui\\sandbox-rules\\run.json",
+      "sha256": "36d24b4296138b9a149aac0c139092d149a97ec11514ca8e2afb8ac6e9125e16",
+      "pid": 7484,
+      "exit_code": 3221226505,
+      "captures": {
+        "rules-applied.png": "a55fec091f44fcbca80d079afcbcdfdfa86ebf0b6dcbadf78935d40a8bd6c171",
+        "rules-before.png": "83552982c302fd075676ad155e62ff03dade25a60f216111028ebd895ea0cb3b",
+        "rules-open.png": "57e0896d55bef147aeef1247f8b587a14ef2a0a46315f577e5ff2aea7a1fd81e",
+        "rules-reopen.png": "8b3cd4a63c636af3a08832cb27dd1dfe10f06c329de9c86a2c48f3aef83e79f7",
+        "rules-toggled.png": "8517684678469220cb2e30b96979f4e4e6190c53d826890e12195ac7de6c4e9a"
+      }
+    },
+    "editor_partial": {
+      "path": "target\\verification\\native126-ui\\editor-resume\\run.json",
+      "sha256": "6fcf6b5db1e57b8b45e5e3fcf75d55f489c61343c746118dc25ab0707600ac4e",
+      "pid": 53204,
+      "exit_code": 0,
+      "captures": {
+        "edit-playing.png": "227731e9ae55aa033983454b0c10d6fe7e8df6f2a4bacdd7f9dc9ee592b90176",
+        "editor-before.png": "a8b29baf46c42307a87e885fccb935848d5d93507d06eaa177e8a9ca69e08231",
+        "editor-menu.png": "056d2abce43fd80e9213736e705967c11dbeac9ac242fe3465c3f9f72db2bf4f",
+        "editor-returned.png": "782ea830f20d254a72caa83ee3395a8bdd948a9e71ced854302c169117b110ce",
+        "editor-rules-playing.png": "da8f521e2b9742ec5c96b32893a93bb447a67f0ed29f62b6d0598a2dd9017ba5",
+        "map-info.png": "81f27260a679cceeb05edb426db9040d11a42c107598e2a9adc102398569b40e",
+        "map-list.png": "d3b568cae4ae303bb3f48efadb31bf693d1081339ac018b51807c23d78aa094f",
+        "pause-editor.png": "4cb5cdfaacee539f97d1c861f05e7667f7bdb08baf93d492967cfd9ec8775046",
+        "quit-confirm.png": "a65bc3a1d963b720e1cdbe0226d6da1545d7bc8d3203d392a59603ad31e5ee54",
+        "returned-menu.png": "ee38c36447d7a663c0035021cd7d133b9491f3c98cd6fa59936ee20e8006bada"
+      }
+    },
+    "editor": {
+      "path": "target\\verification\\native126-ui\\editor-resume-confirmed\\run.json",
+      "sha256": "362faaaa3cbb58e0cca8ae6eba8261e578c82a262e29c991e687987776ff5790",
+      "pid": 13472,
+      "exit_code": 0,
+      "captures": {
+        "edit-playing.png": "5e4043cf5744913a1db9dc98ecec09c697f5f276972e816ce2652b6ce02156bd",
+        "editor-before.png": "552f44f61bc4c2ab76693bb365ca6906d5827e974ebff8d7dd86f85402a90cd4",
+        "editor-menu.png": "79335e2784861d3e74cf4337c5a23fe1e9e5c53c17b4f9b593a58e2aebebeed3",
+        "editor-returned.png": "07d9048ce88bf982d0ff205428410e17479aa87121fa506a31cc008b5b9430ff",
+        "editor-rules-playing.png": "b61b59131a463cb7d1328ea6d01b5cc01bdc9b8f1454e5f0ce2abb87725061a0",
+        "map-info.png": "1313b8f05fec91dcd138e3ef47d91ee4789a37f63b224b10b98cb508989fa9fd",
+        "map-list.png": "d25862e17934e14fb9f68957509f88b37355603a02d132908c8e154370fbfeaa",
+        "pause-editor.png": "b7e6ba9b7a658569d26c257a52ea92b975a27fe38cb8588541aded16923a5cab",
+        "quit-confirm.png": "95b5b21b8f9be4df06ef357ed912a53f9ffbd7c91f20931ac4b68ecb8f888e27",
+        "returned-menu.png": "2f3cdfb52cbcafbaf42d1a627dc7dbb643fabcc85382a2d26e259012462c21f4"
+      }
+    },
+    "stats": {
+      "path": "target\\verification\\native126-ui\\campaign-stats\\run.json",
+      "sha256": "111a17e32beedd96a1859c52f13da3b40984166c45d96dcd0bfd1547ded99713",
+      "pid": 42520,
+      "exit_code": 0,
+      "captures": {
+        "after-pause.png": "902a629f16ae215edc54b3b143d365bbb1fc4afd34621fa58c2bbff6da0d8ca7",
+        "before-pause.png": "984e0369e3b5e07d01b3037ae2357c02aac5e2fc65497a4ec87a3472f6449a00",
+        "returned-playing.png": "766fbea46a17ba2ecf14fbd21096eff28a2d778d786f7b6785c4950d88f86421"
+      }
+    }
+  },
+  "accepted": [
+    "SandboxPauseCustomizeRules actuallyopens;UIwaves checkbox andclosingapplies true->false,verifiedbyread-onlyConsole. Thisispartialbecause restorationfailed.",
+    "ActualofficialMazeEditor->EditInGame->PauseQuitConfirm returns editorcanvas;coreobject0/id1and200copper retained before/after,world notreset.",
+    "GroundZero actualcampaignload->Pause invokesSavePlanetStats,persistingplaytime0->7813 inrealsettingsUBJSON;sectorsLost remains0,sectorMSAVbytehash unchanged."
+  ],
+  "failed": [
+    "Rulessecondopen/toggle/close-or-followingConsole caused allocationof8589934592bytes andabort3221226505;no restoredresultimage. Exactinputscript andstderrpreserved for allocationstackdiagnosis."
+  ],
+  "not_accepted": [
+    "EditororiginalRulesRef identity andfullrulevalue restorationwere notindependentlyobserved;onlyentry/returnandrealworldretentionaccepted.",
+    "Editorin-game camera renderedblackbackground atplayerworld1960,1184 althoughcore111,84remained;fullEditorworldrenderingfidelity notaccepted.",
+    "FirsteditorrunmissedQuit becausepredictedbuttonY678.75 differedfromactual596.25;stayedinconfirmation,notreturnpass.",
+    "Rulesrestore andwhole126acandidatedelivery notaccepted."
+  ],
+  "stats_readback": {
+    "path": "target\\verification\\native126-ui\\campaign-stats\\stats-readback.json",
+    "sha256": "051db546d7089d316a6cebe1c27892a914fda82afc09fa64f09c5c4407fb9b75",
+    "before_playtime": 0,
+    "after_playtime": 7813,
+    "msav_unchanged": true
+  },
+  "run_metadata_note": "Purpose/windowowner text reusedolderrunner;actualscopes are the explicitlyrecordedUIroutes inthisacceptance. OriginalrunJSONhashes notrewritten.",
+  "user_settings_and_current_delivery_unchanged": true,
+  "native_window_released_to": "/root/network_actions126",
+  "no_production_source_changes": true
+}

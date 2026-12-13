@@ -1,0 +1,47 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic122c-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native122c-ability\\join\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "220",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native122c-ability\\join\\input.events"
+  ],
+  "exe_sha256": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
+  "source_manifest_sha256": "95f080a90a6d3860540919685c38bcc8ffa72193e0f05d506823c6203e656589",
+  "user_settings_before": "586b871f37fa1d1d2b996c6588764c0d4b2530aba5225e264d3f0e1c60613851",
+  "profile_settings_at_launch": "586b871f37fa1d1d2b996c6588764c0d4b2530aba5225e264d3f0e1c60613851",
+  "settings_copy": {
+    "source_settings": "C:\\Users\\yuyu\\AppData\\Roaming\\MindustryRust\\settings.bin",
+    "copied_settings_sha256": "586b871f37fa1d1d2b996c6588764c0d4b2530aba5225e264d3f0e1c60613851",
+    "profile_settings_sha256": "586b871f37fa1d1d2b996c6588764c0d4b2530aba5225e264d3f0e1c60613851",
+    "communityservers_preseeded": false,
+    "route": "Existing115t successful real main menu Play -> Join route; current overlay moved through UI only.",
+    "prepared_utc": "2026-12-06T05:38:06.974568+00:00"
+  },
+  "started_utc": "2026-12-06T05:38:07.093097+00:00",
+  "window_handoff": "Root explicitly assigned sole native owner for the122c shield repair verification",
+  "purpose": "Actual main-menu Join regression for122c Host/Menu integration; community servers setting left at copied user profile value/default",
+  "pid": 41020,
+  "exit_code": 0,
+  "user_settings_after": "586b871f37fa1d1d2b996c6588764c0d4b2530aba5225e264d3f0e1c60613851",
+  "captures": {
+    "join-later.png": "d4cc95e869185fdfe0f1ad3fd9882fa1356209ac32ffac9fe7c24f639eaf7da4",
+    "join.png": "416b2c46fc089db2ab6c69758d1e42a430d805c4eae0070d72689f672a090805",
+    "menu.png": "07eaa986cc568e4603e80a4ff209efd61562c89dea0dd6c7d78f8069578e47c7",
+    "play.png": "1b06eda405304fc6dd6a182f5330b87cb67646e253a6edea61166d10b8ee011b"
+  },
+  "ended_utc": "2026-12-06T05:38:13.793049+00:00"
+}

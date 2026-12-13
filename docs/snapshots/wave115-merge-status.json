@@ -1,0 +1,989 @@
+{
+  "coordinator": "/root/resume_integration115",
+  "build_owner": "/root/resume_build",
+  "baseline": {
+    "status": "FINAL_COMPILED_114C_BASE_FOR_115",
+    "candidate": "target/verification/diagnostic114c-src",
+    "manifest": "target/verification/diagnostic114c-src.json",
+    "manifest_sha256": "3150a7eb0f214615e4868ac848f9d42e9d6bdc8807c94910611b1e01027ecea5",
+    "current_candidate_is_not_final_baseline": false,
+    "current_workspace_check_exit": 0,
+    "current_desktop_build_exit": 0,
+    "native_acceptance": "NOT_CLAIMED; runner owns separate runtime evidence",
+    "included_layers": [
+      "Real SpawnWave/SetRule/Cutscene and their required owner interface repairs",
+      "Synchronous MapArea darkness;115 world_cache must reuse this accepted resource layer"
+    ]
+  },
+  "candidate_source_created": true,
+  "merge_gate": "Final fixed 114 source and all nine 115 owners READY; precise three-way edits only; root owns check authorization.",
+  "source_writes": false,
+  "lanes": [
+    {
+      "lane": "editor",
+      "lead": "/root/editor_playable114",
+      "ready": true,
+      "accepted_root": "target/verification/wave115/editor",
+      "manifest": "target/verification/wave115/editor/manifest.json",
+      "patch": "target/verification/wave115/editor/editor.patch",
+      "status": "DONOR_VERIFIED",
+      "manifest_sha256": "17485165d3259d72f6b580ab9fc5767b4d53ea95054dcf48034be3511cee9771",
+      "patch_sha256": "a9c932eaa99a3b04fc91b25376f9f3f47d0523e4aa85755fd9d4c5d6201b37a6",
+      "files": 8,
+      "base_output_hashes_verified": true,
+      "base_provenance_verified": true,
+      "patch_replay_verified": true,
+      "hunks": 34,
+      "file_evidence": [
+        {
+          "path": "crates/desktop/src/main.rs",
+          "added": false,
+          "base_sha256": "3ddcf05262cb847e3bc31ce9354090e11155ed5625af41c4808b3ad6674d09fa",
+          "output_sha256": "39deee4f060b9f0afbfce77ea8c03ce22a72a3e682c59ee0a52d65b946377ee9",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/native_editor_input.rs",
+          "added": true,
+          "base_sha256": null,
+          "output_sha256": "c624bdc436c07cc5c529985af1fdca70666cb038ed097755a86010b64a7be759",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/native_ui_scene.rs",
+          "added": false,
+          "base_sha256": "96bf4694dbb58831569d87306aaeb11ad8c6fd5bd159c5fe1390cceb3b48c8f7",
+          "output_sha256": "c6ca69c196e7572bae8a65310ee0be2d95b455e6a28332539fe365c72497de75",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/ui_actions.rs",
+          "added": false,
+          "base_sha256": "1acb059fb0df21178e3b97a87ef146d5af9e5e3836a5a6b3577917002c6ca53a",
+          "output_sha256": "250fcb8f6258cc0c1e5ea34201e490bc12440ad0d4fe22d673cd283aeb422731",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/editor/editor_tool.rs",
+          "added": false,
+          "base_sha256": "4be151db9d74fa34abaacf879c835d476274eb7e98e043b7a8a43547c6c79852",
+          "output_sha256": "7be0296bb24e966f401c3c8be79cf69ecbbb114bcb766e9986be180ade5ae485",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs",
+          "added": false,
+          "base_sha256": "35caa1e6c7448f74860b4e6d2091428cc205200e3e6a24dc0691c804c70065d1",
+          "output_sha256": "f4c04a2a2fa72e0564c2f270a8589f6e9e385f392a8ab6eecb44f1a95f8944a8",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/ui/dialogs/map_editor_dialog.rs",
+          "added": false,
+          "base_sha256": "26126cc107d392d8ffbf0eba34d892b5b3704476f11f0be4177fb9a850a94e1f",
+          "output_sha256": "d5c696a3ec10d63909f091978cb69db6ca939803c659a96ca43ac0abcb6ae610",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/ui/mod.rs",
+          "added": false,
+          "base_sha256": "baf8493f4f376b48d286831f98f293a59df82e9b38eab10c5c80cef83b20469d",
+          "output_sha256": "ac63336410f33628cf8994590cd17057bebd3e8d1ea00e74d8d9c479a289fca1",
+          "base_provenance_matches": true
+        }
+      ]
+    },
+    {
+      "lane": "planet_graphics",
+      "lead": "/root/planet_graphics114",
+      "ready": true,
+      "accepted_root": "target/verification/wave115/planet_graphics",
+      "manifest": "target/verification/wave115/planet_graphics/manifest.json",
+      "patch": "target/verification/wave115/planet_graphics/planet-graphics115.patch",
+      "status": "DONOR_VERIFIED",
+      "manifest_sha256": "7690b965fe5c57efb01bf8e2ad1194ca60e40d971fc465ea34939898a2260d66",
+      "patch_sha256": "aa3e5c0b7b1cfc890f7639c5e763bd31b40fc8e70b820dde47684a49cddaa489",
+      "files": 20,
+      "base_output_hashes_verified": true,
+      "base_provenance_verified": true,
+      "patch_replay_verified": true,
+      "hunks": 54,
+      "file_evidence": [
+        {
+          "path": "crates/desktop/src/campaign_context.rs",
+          "added": false,
+          "base_sha256": "d3b5117954f9a3a379d97977b35464e76c53be293fa7b15459819259ff4642ca",
+          "output_sha256": "abd4e96a089870c65ce56cf0f20982b93159fed4024706b6bacd5ad6852c3486",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/capture_save.rs",
+          "added": false,
+          "base_sha256": "2c5245bc9f6939a7738375c7e80351961f56e7e08fc3f7b356b8cebae67d853b",
+          "output_sha256": "065b9745cdec82054158d2a12aeef91dd4224740df8d6406b5b5fb2b0b59f9d7",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/native_control.rs",
+          "added": false,
+          "base_sha256": "f2d497692ed62df874b52b53adff7fa8576da5b4d14cc272b4a891c32d64068c",
+          "output_sha256": "a59c793a1b30871c98783123cacab0686d53945117b24210fed1d7189232d8f4",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/native_network.rs",
+          "added": false,
+          "base_sha256": "94d3d52755db5f68d632137961e7cb55a89565ad5a8f64921723d8f9b68ca538",
+          "output_sha256": "fcc9f0c2fbf66249ea372af043bd2e09a1bfec68ae961bfefe3aca1d33451f81",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/native_ui_scene.rs",
+          "added": false,
+          "base_sha256": "3d1881d49edbad779bd0fbcc1909b15f6c356f009693e36539319e3248fbcd3f",
+          "output_sha256": "7cc4945e708ccc39f12111a13561988db2e36940c514d8dd8c3a5c5c09c37d61",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/planet_gpu.rs",
+          "added": false,
+          "base_sha256": "3d8f48a91940d72a8cefa247ad83b9ee97772742422c22de65595ddf3e9a3425",
+          "output_sha256": "23aa5b2764af402493eea8452b2fd209c4e3429b4b51b529b9415d825ee475dc",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/renderer.rs",
+          "added": false,
+          "base_sha256": "096f5d0235a5dc0db334346342918e8bf128f7495a638de839909acf67ccce90",
+          "output_sha256": "f10da2cd0976f79e44b33e71c67610e44dd4ae49635dbf4cd1bf5e114ab52f54",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/save_controller.rs",
+          "added": false,
+          "base_sha256": "f36af549ee968225b8b627dab7f2b95199ebfb62c9a393179276555785f3df14",
+          "output_sha256": "43c023194c30a963de850ca96a0cd9abd9f385d8c4069bd690d2936803df6e38",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/arc/util/task_queue.rs",
+          "added": false,
+          "base_sha256": "0df7d88e800297df91925cb2eb79cbd4d5c1714c41f66eb330dbdbb82f0efbd1",
+          "output_sha256": "a081b79647b4745c6ee25c1967f2d46460537e4aa6870c49b7d1a2b3549b1bc7",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/core/campaign_capture.rs",
+          "added": false,
+          "base_sha256": "3e6cdb6cb17386a145cf32de5dd10f930b2b1e7ddd35b118f11936dc2a5e3371",
+          "output_sha256": "da4e834118b0ca12ac94fc1eb67cbef0a7b48949666dc5912fb6302498fd82de",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/core/campaign_runtime.rs",
+          "added": false,
+          "base_sha256": "d26355e3b3491b62552737dc345c27dd4b5f0d4aec6dc863f7c5f5f19a6fd5af",
+          "output_sha256": "a826c96159bb18d22d01d0e71afa6b9f299ab8d3b1b802515ab6e570715e8948",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/core/logic.rs",
+          "added": false,
+          "base_sha256": "b451a4bb1d5f4e2de2351055963bc75b150fe1f81fcd0dac262bc58797996efd",
+          "output_sha256": "66d28decf61a0007a1164cb12f5819668fa4b88873cdd5e93f2133e04f7e1c84",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/core/simulation_events.rs",
+          "added": false,
+          "base_sha256": "d313423b8f15683e7e6dded9fc3ec03d0f114a020f20ccb2222a2e87c58516c7",
+          "output_sha256": "4e403e248a2695583b1c80310d9fba0a891008eba433c4cbe969d6e7752f025a",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/entities/application_tasks.rs",
+          "added": false,
+          "base_sha256": "a58d26fc9f0b3b63c6b5264313972ba8bee5e0bbaf0c2b2f588dbfd746fa12ba",
+          "output_sha256": "5fa3e1cd4f50fb8635aca24eef30a712fcafa8300029156d1a6827add586387c",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/g3d/camera.rs",
+          "added": false,
+          "base_sha256": "d23ded77e44fa11e89cdf398ece9fbe3a61a86191813c7295f7ee7786c5a757b",
+          "output_sha256": "5a36453d059fc705bdae8a6298ebaf7fdbda631ff06881bc1a030a353c44b820",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/g3d/mod.rs",
+          "added": false,
+          "base_sha256": "210f66cefeb662ee37911130db4a09f8e12fd94d75e887da4e32fb2e2e73d95d",
+          "output_sha256": "08f759eb126e82fff31ad08e3663c563e5f2ca87e1cfcaa0374caabfa82d2f09",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/g3d/planet_mesh.rs",
+          "added": false,
+          "base_sha256": "ecde0714cfc1f221f40e905b5cdbdeb5148b394420c9d67ac439cdd082af3d54",
+          "output_sha256": "9304dc31a2881539c564cc591f6b2dd80c1cb8339eec523e7e5ce8c321e10384",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/g3d/planet_renderer.rs",
+          "added": false,
+          "base_sha256": "6554fe0910f05f310c146ea92cd34e9efdb078a2eb819ba3dcc63d9a48920359",
+          "output_sha256": "4768d2e2b93178288573dd9e6b18a02d05fc48dae4b06fab95be7972dd5f082c",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/g3d/universe_draw.rs",
+          "added": true,
+          "base_sha256": null,
+          "output_sha256": "a19c2546c0176ec71bb114e5dc346dfb92024f02ba001b7394e3ea9c296dd905",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/server/src/server_network.rs",
+          "added": false,
+          "base_sha256": "cd3c669ab205cee181e0dc47552d91fa83f3057d239927c2cfed7febb73af142",
+          "output_sha256": "d30588f62f0a42ad119108b95523a4174c239bad796c30f9554c8a24665aff56",
+          "base_provenance_matches": true
+        }
+      ]
+    },
+    {
+      "lane": "world_render",
+      "lead": "/root/tile_lifecycle114",
+      "ready": true,
+      "accepted_root": "target/verification/wave115/world_render",
+      "manifest": "target/verification/wave115/world_render/manifest.json",
+      "patch": "target/verification/wave115/world_render/changes.patch",
+      "status": "DONOR_VERIFIED",
+      "manifest_sha256": "10f53dbb7d1aeb9833ed8a78ece03324de90119eb85d0a7f6a4e58902677e27b",
+      "patch_sha256": "6a4b0b9def387bbc7020984f4bc27f17a0789d485c950cf9d5e92ece1365f27d",
+      "files": 18,
+      "base_output_hashes_verified": true,
+      "base_provenance_verified": true,
+      "patch_replay_verified": true,
+      "hunks": 60,
+      "file_evidence": [
+        {
+          "path": "crates/desktop/src/campaign_context.rs",
+          "added": false,
+          "base_sha256": "d3b5117954f9a3a379d97977b35464e76c53be293fa7b15459819259ff4642ca",
+          "output_sha256": "cd5424c628e7dd9585f60a21150593a48d09561e8cb0128409f05a9eb5d07c19",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/main.rs",
+          "added": false,
+          "base_sha256": "9861a2a2343cf23349cf1e78b1e7fc1d824bf66fd2849e597f3f91058216421e",
+          "output_sha256": "14166996dcbf662f18b1d984bbb8a8c08be7fd2e81aa3435df67ee9bf29b02e2",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/minimap_gpu.rs",
+          "added": false,
+          "base_sha256": "cb6b6af9672591fb3d6b94d04e2ae2c52b6d1eb368bd5a88b24e38b4e743b0f9",
+          "output_sha256": "126a8b900f6ae0f78b93c98823797d3db673186177d8c19798ef58c07802ebe7",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/native_control.rs",
+          "added": false,
+          "base_sha256": "e34301c9f90f2631769e029b9a2f043dbb60b9951ab23a5eff73ad6c3dfa259d",
+          "output_sha256": "aad2d2506dec945eee2056b7b516762649f9c5d784d1d46bc6ce556e755bd8bf",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/native_network.rs",
+          "added": false,
+          "base_sha256": "ae6595dbc6cf638c9a5861b0a2a64f4cadeb8bbfcee52e9f0fc5ed6f158a864d",
+          "output_sha256": "12007ecf74678734f05b05d5f2485613181161dadc0168b77bd734171d713ddd",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/native_world_lights.rs",
+          "added": true,
+          "base_sha256": null,
+          "output_sha256": "25abe3fbbf395eaf31d2418aba62b5497ff4656efe7ddfa608b5ecf8947053d8",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/core/campaign_capture.rs",
+          "added": false,
+          "base_sha256": "3e6cdb6cb17386a145cf32de5dd10f930b2b1e7ddd35b118f11936dc2a5e3371",
+          "output_sha256": "96b5c0cffa8de072a330d54784a4be51c520f718678d8e6bb96bc1b4b33301d7",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/core/campaign_runtime.rs",
+          "added": false,
+          "base_sha256": "a6370fa7a318d2d907d92b5f4a2e35bf6750f909b11b356f16d24841313d3b02",
+          "output_sha256": "b76b2403cda084927ce9bdf098a0e001056550def92369ee54ec370b4bf532ed",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/core/runtime_context.rs",
+          "added": false,
+          "base_sha256": "9e0d47ea4142c1bb8dc5d4fa0a08d7bad940f7e3cfe1c863192c87909c8257f0",
+          "output_sha256": "c27de80cb5fad0c7992da379e6d544683ad117ad4cd7cd7db33a7754b4b1e9aa",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/core/simulation_events.rs",
+          "added": false,
+          "base_sha256": "1bf05da57606f2987917c0dc742fe101ad7d9f344870e99410e1022409e6730d",
+          "output_sha256": "764d08edcd4093cd5091c63774e92a2a7b552509d19a97af8a841a06b0f33aef",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/core/world.rs",
+          "added": false,
+          "base_sha256": "d63dd68f6e638a7b1c5a551db2c8bb0abdf8e7c7f228e3c9d615e6bd2dcf41db",
+          "output_sha256": "e0f481c1790764a81bddbd82c0aa1a0fb9560324fda0369d69420f12cb8f4ae8",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/block_renderer.rs",
+          "added": false,
+          "base_sha256": "714593e3c0b4d98b328842867f5aa3eb095ce53f53f2378c77274add80135aba",
+          "output_sha256": "a93f81ce64c3f8f0a6f328ef21246783dfc2a31b84ae6f7a6c77953611c0f7d0",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/building_lights.rs",
+          "added": true,
+          "base_sha256": null,
+          "output_sha256": "6e19b73146d83424d74d6cfc3dd8daef151f12f0e46f189dcf01855f8416492d",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/minimap_renderer.rs",
+          "added": false,
+          "base_sha256": "fc077c858bf50558faafed4baf1bcb3626acf1f8f3b4351228e32311544f3081",
+          "output_sha256": "c23d0e48102a92a1e6b9db450e96ea0ade8065572b0dff39285cbc3111ceb209",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/mod.rs",
+          "added": false,
+          "base_sha256": "d1be7944a94ca4812ee8df3f87b226fbbe28517f066577770ca089d85d62594c",
+          "output_sha256": "567be076547c063b7421fcdf68e13ca6cdf75a177ac744ad5a49206c67c41028",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/world/blocks/power/render.rs",
+          "added": false,
+          "base_sha256": "1ca8d79bb728bc477c1ce06311c64e9c6af6de32c318f2bad410061a6cff884b",
+          "output_sha256": "8ebce1d2f73b1c105b531674eb9b6061d472ec8306f8114b5789510d7d25de45",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/world/blocks/production/render.rs",
+          "added": false,
+          "base_sha256": "870d0f30ea01d9faa940402278a43f070bacfe2b210f0af0c406488dc7d7f478",
+          "output_sha256": "563d415f113842cf8616ed8d11f672fde506499f2c9dda0690065ddce209a8bb",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/server/src/server_network.rs",
+          "added": false,
+          "base_sha256": "ac5b4f89497e9a2c31128f1d3cc0b1b9a7f5116890c9941754cbf9b167d02004",
+          "output_sha256": "2d9204ea43ca673ad2af3176f120133b01b519c45547c3e694266a27fc4e9a3f",
+          "base_provenance_matches": true
+        }
+      ]
+    },
+    {
+      "lane": "logic",
+      "lead": "/root/logic_building_resume",
+      "ready": true,
+      "accepted_root": "target/verification/wave115/logic",
+      "manifest": "target/verification/wave115/logic/manifest.json",
+      "patch": "target/verification/wave115/logic/logic.patch",
+      "status": "DONOR_VERIFIED",
+      "manifest_sha256": "f0a325d3d73e132656509188c061d58dde8a8ab2411e8501a97d9af4050083d1",
+      "patch_sha256": "a0d855b39556f29ef64928258ec0ebed78ad24e24c84891df9509458f92cd3e1",
+      "files": 8,
+      "base_output_hashes_verified": true,
+      "base_provenance_verified": true,
+      "patch_replay_verified": true,
+      "hunks": 12,
+      "file_evidence": [
+        {
+          "path": "crates/mindustry/src/logic/l_assembler.rs",
+          "added": false,
+          "base_sha256": "dd72fd07957402bc9c1a05d58f797cc7a76d14db110ba81d1d5a5c631ea95e7f",
+          "output_sha256": "c4c0754e8f644cb33f0a780693aaeffa60e0f6ec34b1260254607922dffbc90f",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/logic/l_executor.rs",
+          "added": false,
+          "base_sha256": "e680c58f9621f409099bc0b46cdab28a252c09ee400109b9a59ab37325a77300",
+          "output_sha256": "9b4b7481907c7b1bdb4634206280ec9feeab3e80f2a658c3fb95eae13e4f6e1b",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/world/blocks/logic/runtime.rs",
+          "added": false,
+          "base_sha256": "e46de1405d0d1aa1eaad55f360faafb3e3bbed04d29006a0e88320c76fa0eb76",
+          "output_sha256": "0f991d76b1e9c79ae48ac05362f6992280100edafd9096856536f43ce9ddb45d",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/entities/combat_world.rs",
+          "added": false,
+          "base_sha256": "9564bbf6c4a8cc76e6688e3ef21478116324c8a2ee36d062ce0638bb433fe255",
+          "output_sha256": "2169772341265e721d4c6a21395594cfca81106ed72189ca7cbc1bc8c8306dfc",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/net/mod.rs",
+          "added": false,
+          "base_sha256": "5c93bbd9c0feed77b0e16f6d4042d21287dfc940cd112451bd2bd15443098e86",
+          "output_sha256": "9ab075285b6a6e39fb2236501eb4470fa2935f9121e38e4e439002d24adb4ba9",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/net/logic_calls.rs",
+          "added": true,
+          "base_sha256": null,
+          "output_sha256": "ac7a34ae256e30a81d4c005b3e703d0ba56c6bb6df1d1ad743f2674a1c6a3fa5",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/world/retained_logic.rs",
+          "added": false,
+          "base_sha256": "ab252542d950ab5551a6515698c2aa96b8ff860202db96895ab3684a65784d00",
+          "output_sha256": "529c6c14922c85480761475d4c1adb8bfd9630e83e25d164096323b3980b2992",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/native_network.rs",
+          "added": false,
+          "base_sha256": "94d3d52755db5f68d632137961e7cb55a89565ad5a8f64921723d8f9b68ca538",
+          "output_sha256": "34760e4b9f5f5064dfc49cac22556ff3f28c42e87804047efdd6acb25247f6f4",
+          "base_provenance_matches": true
+        }
+      ]
+    },
+    {
+      "lane": "unit_chassis",
+      "lead": "/root/unit_groups_resume",
+      "ready": true,
+      "accepted_root": "target/verification/wave115/unit_chassis",
+      "manifest": "target/verification/wave115/unit_chassis/chassis-manifest.json",
+      "patch": "target/verification/wave115/unit_chassis/chassis.patch",
+      "status": "DONOR_VERIFIED",
+      "manifest_sha256": "17fbf12552e33652935135a769eddb02f21e387373cde111a81465a96c5bd55b",
+      "patch_sha256": "5f9dfc8fd0cc64efaea2075a0d1f678c4020bce75b4b081e441085c8bb9717c9",
+      "files": 8,
+      "base_output_hashes_verified": true,
+      "base_provenance_verified": true,
+      "patch_replay_verified": true,
+      "hunks": 24,
+      "file_evidence": [
+        {
+          "path": "crates/mindustry/src/entities/comp/mech_comp.rs",
+          "added": false,
+          "base_sha256": "34fa0b7ed54cf2c40d769981f3a64ef3574da87d8ac977db1f5713fa2d0e8f79",
+          "output_sha256": "cbee5d610746a2b5a3700ac933f22ec8282968bd00adabd00e0353716ccda240",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/entities/comp/mod.rs",
+          "added": false,
+          "base_sha256": "c17ff0ebbd52ef6008cc3adc068782a15245360b1ec0117d2fb929c5b8bf3706",
+          "output_sha256": "11efe78d0305210e388b4f357a7078bc7ab8d4f62a3ba0fe92b9085799b7cb13",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/entities/comp/tank_comp.rs",
+          "added": true,
+          "base_sha256": null,
+          "output_sha256": "fcdf9f753cb1431af08e555e22f1a8ee4947dc5ed0c4c0f70e0c41c4903001b4",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/entities/comp/unit_comp.rs",
+          "added": false,
+          "base_sha256": "7376de0e96a13f9ad13511273b8e978cd0815967aedac8a8de8970ec2bdd36e5",
+          "output_sha256": "09573084f642b2d29e58b8bf9d83f52eb7002edd338dff7cc790290dd7c3a79c",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/entities/unit_world.rs",
+          "added": false,
+          "base_sha256": "3f9887886180c1c0f7c0e0a3eecaf7f072f716613a0542a5c07fe04a91313a43",
+          "output_sha256": "714ed4c52c96865d0a49b82e0664f0859ac49513db02f6752322e5eed40fff7a",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/unit_renderer.rs",
+          "added": false,
+          "base_sha256": "fe90113bd73402adb64630357e769eb4426dd0563f1fcf7cf033b654d651bd4c",
+          "output_sha256": "c753d4f58c071992b75f55b2641f132d482f223e4934e0b8f3d212e375ff4e1a",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/unit_renderer/chassis.rs",
+          "added": false,
+          "base_sha256": "2167e4d9f7144ef8a4fe9d4edd3e27fb40d33d10f902ace134e1501057778c6c",
+          "output_sha256": "0d2fd2c74049fbf7b948f908a2b649ecb8000e262d04ed5a67b9c783ec8cff0b",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/world/retained_objects.rs",
+          "added": false,
+          "base_sha256": "ffb6ebaa67ed5295297731cb08ff154ce65c9722dbce8d4d49c29194db8cfef6",
+          "output_sha256": "0717ef3fbbb4e26259ff5957e952d9832d0ef27cec865222aa828bebf19c92eb",
+          "base_provenance_matches": true
+        }
+      ]
+    },
+    {
+      "lane": "network",
+      "lead": "/root/network_playable",
+      "ready": true,
+      "accepted_root": "target/verification/wave115/network",
+      "manifest": "target/verification/wave115/network/manifest.json",
+      "patch": "target/verification/wave115/network/network.patch",
+      "status": "DONOR_VERIFIED",
+      "manifest_sha256": "bcfa0b8b242803da4287eb629781830090434b694184cde93c031bf352411068",
+      "patch_sha256": "4e4e071314bc3799f5aa9bcbf2c5af0208ff0f2096009e64754ddefa4d30f513",
+      "files": 9,
+      "base_output_hashes_verified": true,
+      "base_provenance_verified": true,
+      "patch_replay_verified": true,
+      "hunks": 25,
+      "file_evidence": [
+        {
+          "path": "crates/desktop/src/native_network.rs",
+          "added": false,
+          "base_sha256": "94d3d52755db5f68d632137961e7cb55a89565ad5a8f64921723d8f9b68ca538",
+          "output_sha256": "99357c59633f11f4a12557f4a8712a0c2e4b9099ee90007a5697f70e89de6ee2",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/core/logic.rs",
+          "added": false,
+          "base_sha256": "b451a4bb1d5f4e2de2351055963bc75b150fe1f81fcd0dac262bc58797996efd",
+          "output_sha256": "14da6727532cd75c1c367bb64b0fee0fc28a52efc3d8d2b5bd2f02b7d6316a8e",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/core/net_client.rs",
+          "added": false,
+          "base_sha256": "1d95019c66ba6498298fff5de9ecbc218577d50443384979279c67e832f14e6e",
+          "output_sha256": "62058182b0b0cda3aa5f1930a871e3666752ec48f956c5e89cac3f4c2ec00314",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/core/net_server.rs",
+          "added": false,
+          "base_sha256": "4d28da5ba2e03d9e3b43413299dd6805aacb014e6be197f3503e6d47275d6113",
+          "output_sha256": "9bd0e79138e82c5c059cfc84dfb224aadeea2b76f15d8cc6ca6c4f06179c41ff",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/entities/application_tasks.rs",
+          "added": false,
+          "base_sha256": "a58d26fc9f0b3b63c6b5264313972ba8bee5e0bbaf0c2b2f588dbfd746fa12ba",
+          "output_sha256": "b4ffd698381e58307e7f10372f2f92df8936017a7171549eb57468c1bf91acf6",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/game/event_type.rs",
+          "added": false,
+          "base_sha256": "cc4e14da38cb0ec206e0da54f1e09d86c9f18d662a9784ff855357defc398ff7",
+          "output_sha256": "d52c13d297373b49a35d72a1f1db6a1a7e7d398654a2cbf43c12c45ad54c401d",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/net/transport.rs",
+          "added": false,
+          "base_sha256": "47027d40b5aebc4a78eeaf9820b0d9b58e2d88aa58e8459301f7708adedc73a0",
+          "output_sha256": "e7cc33c76d1986729c00dea18e4fcb580da30daa94b2d083f19c3738f9dceed7",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/ui/fragments/loading_fragment.rs",
+          "added": false,
+          "base_sha256": "47b86d0d696397000549d539fb197ab066e44a70dc8be2b24a7552de3228d25d",
+          "output_sha256": "47a2713a13f0ad49d717f691afecf26edff9a5f57b1365ac2de78c34fdb579d4",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/server/src/runtime.rs",
+          "added": false,
+          "base_sha256": "56d87d08eca66c985ed8646370c12aa0ee8d8a54197c850579c53df0c3522098",
+          "output_sha256": "d167810290b0fcc8e38e6015c7010f3059af401dc1edfc4e8dfc47b7804429b8",
+          "base_provenance_matches": true
+        }
+      ]
+    },
+    {
+      "lane": "world_cache",
+      "lead": "/root/resume_world_cache",
+      "ready": true,
+      "accepted_root": "target/verification/wave115/world_cache/accepted",
+      "manifest": "target/verification/wave115/world_cache/accepted/manifest.json",
+      "patch": "target/verification/wave115/world_cache/accepted/world-cache.patch",
+      "status": "DONOR_VERIFIED",
+      "manifest_sha256": "915622620457f9cf8488b166983d7ea0fc72785790b681fbcad6cdca0683a694",
+      "patch_sha256": "b3f6f6da5d28878f7e34fce0d126c30f7e565ac786cf4767d402fbd6fc0204ed",
+      "files": 16,
+      "base_output_hashes_verified": true,
+      "base_provenance_verified": true,
+      "patch_replay_verified": true,
+      "hunks": 68,
+      "file_evidence": [
+        {
+          "path": "crates/desktop/src/block_cache_frame.rs",
+          "added": true,
+          "base_sha256": null,
+          "output_sha256": "06a7b36a6c063d90ab43ed135c835198d09d0c3411ddb85732f44a2374c09956",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/building_cache_gpu.rs",
+          "added": true,
+          "base_sha256": null,
+          "output_sha256": "8777fc4a6a4280bb581edb0896125c9e733c54d49d39fb1f45503bd68c6adbd5",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/camera.rs",
+          "added": false,
+          "base_sha256": "7879577ff9f4952c4287e8ecf9be32bebdd2acac5b5c9c83a6a6bb5908056a5f",
+          "output_sha256": "51276495616a340db3b483172212fd174bf802123388e671282b50fdfcfaf3b2",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/effect_preview.rs",
+          "added": false,
+          "base_sha256": "1050d90225a1e971e5e5b10aeb01911ec33e47d40dbca5e180e53462da7f8ffe",
+          "output_sha256": "5de9a77f46a7f0098058d9b4340989d8ccdb39dd09cb38f4e1b5bf65c64a6ede",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/logic_payload_gpu.rs",
+          "added": false,
+          "base_sha256": "1ab8d779e0c4320e7f2ec1535e630d907aab4cc9a05773df7bc6e0d6fedcc70b",
+          "output_sha256": "ad5321ef985f7eb3ded5e03a1f86421c87e11acf5f559dde703cc74d77a8a9e9",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/main.rs",
+          "added": false,
+          "base_sha256": "55216da6c8a0df400f6cf3df3ec73e1194b260a17cd9340ed3d7fa25ccbb6412",
+          "output_sha256": "95ce66ee60da49ea63334b8e5c5f443bf786e347896152644750b0a45cfa486d",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/native_builder_plan.rs",
+          "added": false,
+          "base_sha256": "e445fd015928fd51af7bfd1e77695ebdcb9e85b3e3148b8175a3ebf1fb51e965",
+          "output_sha256": "69971eb5d7684e3cf0812016fae947868af69e763e03863d8e2f471c3c55c26e",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/native_ui_scene.rs",
+          "added": false,
+          "base_sha256": "3d1881d49edbad779bd0fbcc1909b15f6c356f009693e36539319e3248fbcd3f",
+          "output_sha256": "c0a878b234463ed2cae7864436d54a7ed9b666339d3720ec74df8e9cb27f97ba",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/renderer.rs",
+          "added": false,
+          "base_sha256": "ce1b4e3a95eb60b5d402c1ed209040a8819295bfb8b0d17d2b07682e58d85b5d",
+          "output_sha256": "4b90e128780bad482f6f9a01e31e4be81d3ad0451c9c8c1268ca2aec3a216a6e",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/desktop/src/schematic_gpu.rs",
+          "added": false,
+          "base_sha256": "e75db2aba641f4eb31568eeb44957dd45011e03f211b7e309ab5d80d59a58cae",
+          "output_sha256": "683f162d7f5c9fc2f65eb496e79df85984efd70c9aea22dac32f74100f8679d1",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/core/simulation_events.rs",
+          "added": false,
+          "base_sha256": "dc4b112fd3c66be7db124e1dd7d7aa5aa35565d27adcd3cdfa37519a9f41ecdb",
+          "output_sha256": "2a2e82a0131d39c2c9113dbda154be71c2324d920db601dc425f28792ad362fc",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/block_draw.rs",
+          "added": true,
+          "base_sha256": null,
+          "output_sha256": "e57e242e2eeff8c45710360a46451cee69eae51fad0fdf37be935aa105e9374d",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/block_renderer.rs",
+          "added": false,
+          "base_sha256": "529a4439d360b8e63dbe5b73674e2ff5ef1da709c76a0523b6111d5a0c550e39",
+          "output_sha256": "9a57eead8d40936d386592aa0f11d64183598b0dbdcf466c8e1951650e438ce2",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/building_cache.rs",
+          "added": true,
+          "base_sha256": null,
+          "output_sha256": "5da50c1848af7e3fa68a7239c5022618f058c61f6aaeff12df84617a658e8571",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/draw.rs",
+          "added": false,
+          "base_sha256": "affb8fc8535dd3f177107eaf823c4e1543c9df5240b2b9203f2fee5886cabb5d",
+          "output_sha256": "1ce1412785e62df1f6ed9c95f9dca5e6043969af8f5779687bbf1e192d9f1e82",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/graphics/mod.rs",
+          "added": false,
+          "base_sha256": "efac27c12e58e336baa8496b5e1d6e500f06826a5594337388dec0d949bee1e2",
+          "output_sha256": "5a0c957f3d6be1a388d515cf0b83e1be4aee3d1e725096fcc846af6f1cc5713d",
+          "base_provenance_matches": true
+        }
+      ],
+      "dependencies": {
+        "darkness": {
+          "manifest": "target\\verification\\check113c-fixes\\darkness\\manifest.json",
+          "manifest_sha256": "9a54b7cdf2f91583776808055ff296ff5d45995ec116fea5d1552de7f8ccd5b8",
+          "patch": "target\\verification\\check113c-fixes\\darkness\\darkness.patch",
+          "patch_sha256": "b6cd7415aadbb7da3cb8afbb983c2b2a4da7c9528151ca1b8511128902655e87"
+        },
+        "world_render": {
+          "manifest": "target\\verification\\wave115\\world_render\\manifest.json",
+          "manifest_sha256": "10f53dbb7d1aeb9833ed8a78ece03324de90119eb85d0a7f6a4e58902677e27b",
+          "patch": "target\\verification\\wave115\\world_render\\changes.patch",
+          "patch_sha256": "6a4b0b9def387bbc7020984f4bc27f17a0789d485c950cf9d5e92ece1365f27d"
+        }
+      },
+      "dependency_checks": [
+        {
+          "manifest": "target\\verification\\check113c-fixes\\darkness\\manifest.json",
+          "files_verified": 9,
+          "source_bytes_and_patch_replay_verified": true
+        },
+        {
+          "manifest": "target\\verification\\wave115\\world_render\\manifest.json",
+          "files_verified": 18,
+          "source_bytes_and_patch_replay_verified": true
+        }
+      ],
+      "same_dependency_files_not_reapplied": [
+        {
+          "path": "crates/desktop/src/block_shadow_gpu.rs",
+          "sha256": "cd5d0341c89fa530f988c36ec886fa0cfb8dedbb898bd6bf75febc060ecc4a72"
+        },
+        {
+          "path": "crates/mindustry/src/graphics/block_shadow.rs",
+          "sha256": "837b9e093d947c83107e0b057eff30368a9cf866e173358782a9d30ec266f64f"
+        }
+      ],
+      "derived_base_evidence": "target/verification/wave115/world_cache/accepted/dependency-evidence.json"
+    },
+    {
+      "lane": "logistics_draw",
+      "lead": "/root/logistics_playable",
+      "ready": true,
+      "accepted_root": "target/verification/wave115/logistics_draw",
+      "manifest": "target/verification/wave115/logistics_draw/manifest.json",
+      "patch": "target/verification/wave115/logistics_draw/changes.patch",
+      "status": "DONOR_VERIFIED",
+      "manifest_sha256": "ffe71ce8969db45121d51606822140d2494d568746f052373ef1b61780d4d45a",
+      "patch_sha256": "a31907600a05622b31659dac9d05713dd6208e2d03b71c0aa2b5781cb7f43b41",
+      "files": 4,
+      "base_output_hashes_verified": true,
+      "base_provenance_verified": true,
+      "patch_replay_verified": true,
+      "hunks": 12,
+      "file_evidence": [
+        {
+          "path": "crates/mindustry/src/world/blocks/distribution/payload_render.rs",
+          "added": false,
+          "base_sha256": "474880506c80dcdb86eb9b71fa01d87360dcbd10ad00ca851f3fddebdde9479d",
+          "output_sha256": "68a8a16e8383237531c7e00c8492bf01e4ce5b245c9efa889df97c475cfd262f",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/world/blocks/distribution/render.rs",
+          "added": false,
+          "base_sha256": "65642db48f06487681276da9ce06e17b3075121ad20bea4daa3b84c2ebd48577",
+          "output_sha256": "88a630187246a19a847d736763f31ab301390eb5fa0a86acc3fb5b858829e50d",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/world/blocks/liquid/render.rs",
+          "added": false,
+          "base_sha256": "6a24dbcf8d0d988bc85ef4844cc0675402ac57f9b767aaf2373436b4bb9a8747",
+          "output_sha256": "309a4caf74f74c3b4ab5b3890df81df20fdb6201c18df62fa9e22bad95544fe2",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/world/blocks/power/render.rs",
+          "added": false,
+          "base_sha256": "1ca8d79bb728bc477c1ce06311c64e9c6af6de32c318f2bad410061a6cff884b",
+          "output_sha256": "b10c50f9ddbdfb85e79cdfbd73a73c923b757da6e3e60847e2aaaf8566951a2e",
+          "base_provenance_matches": true
+        }
+      ]
+    },
+    {
+      "lane": "defense_draw",
+      "lead": "/root/target_refs_resume",
+      "ready": true,
+      "accepted_root": "target/verification/wave115/defense_draw",
+      "manifest": "target/verification/wave115/defense_draw/manifest.json",
+      "patch": "target/verification/wave115/defense_draw/defense-draw.patch",
+      "status": "DONOR_VERIFIED",
+      "manifest_sha256": "d8d2d81fa8a9bd28beb4d392cc7bc0c8bb5e3b0dd091d9f1d0c53bb42ffe6902",
+      "patch_sha256": "94dd88c0f8dcfa72a5317e6aff3568e2c91c433aa819c7bb94d2b70b465e0e16",
+      "files": 2,
+      "base_output_hashes_verified": true,
+      "base_provenance_verified": true,
+      "patch_replay_verified": true,
+      "hunks": 10,
+      "file_evidence": [
+        {
+          "path": "crates/mindustry/src/world/blocks/defense/runtime_views.rs",
+          "added": false,
+          "base_sha256": "cda2c8cccbe84bb129a19fe3d3bc9b4b86b23017709ab58f1a8f29cea6a1046d",
+          "output_sha256": "9779c439db47a42e365d8f15a6c2de3b0b331a0ba335f58edc511768634fffbe",
+          "base_provenance_matches": true
+        },
+        {
+          "path": "crates/mindustry/src/world/blocks/defense/target_dummy.rs",
+          "added": false,
+          "base_sha256": "0e8444ded77f97fe8b2f772efd1b4fbd2ba1ef9bb137dc6bd690c4403565e0f4",
+          "output_sha256": "1c659b3e1d7f51f63f1573a4af6996d996c16f905d7d090779a3fa07853af14e",
+          "base_provenance_matches": true
+        }
+      ]
+    }
+  ],
+  "shared_files_from_verified_donors": {
+    "crates/desktop/src/campaign_context.rs": [
+      "planet_graphics",
+      "world_render"
+    ],
+    "crates/desktop/src/main.rs": [
+      "editor",
+      "world_render",
+      "world_cache"
+    ],
+    "crates/desktop/src/native_control.rs": [
+      "planet_graphics",
+      "world_render"
+    ],
+    "crates/desktop/src/native_network.rs": [
+      "planet_graphics",
+      "world_render",
+      "logic",
+      "network"
+    ],
+    "crates/desktop/src/native_ui_scene.rs": [
+      "editor",
+      "planet_graphics",
+      "world_cache"
+    ],
+    "crates/desktop/src/renderer.rs": [
+      "planet_graphics",
+      "world_cache"
+    ],
+    "crates/mindustry/src/core/campaign_capture.rs": [
+      "planet_graphics",
+      "world_render"
+    ],
+    "crates/mindustry/src/core/campaign_runtime.rs": [
+      "planet_graphics",
+      "world_render"
+    ],
+    "crates/mindustry/src/core/logic.rs": [
+      "planet_graphics",
+      "network"
+    ],
+    "crates/mindustry/src/core/simulation_events.rs": [
+      "planet_graphics",
+      "world_render",
+      "world_cache"
+    ],
+    "crates/mindustry/src/entities/application_tasks.rs": [
+      "planet_graphics",
+      "network"
+    ],
+    "crates/mindustry/src/graphics/block_renderer.rs": [
+      "world_render",
+      "world_cache"
+    ],
+    "crates/mindustry/src/graphics/mod.rs": [
+      "world_render",
+      "world_cache"
+    ],
+    "crates/mindustry/src/world/blocks/power/render.rs": [
+      "world_render",
+      "logistics_draw"
+    ],
+    "crates/server/src/server_network.rs": [
+      "planet_graphics",
+      "world_render"
+    ]
+  },
+  "resolved_constructor_pairing": [
+    {
+      "owner": "/root/planet_graphics114",
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "scope": "New GPU SimulationEventContext paired final114 capture/spawner and real world_render renderer/minimap/region services via one short-borrow Renderer owner; requires final MinimapMutation donor.",
+      "cooperating_owner": "/root/tile_lifecycle114"
+    },
+    {
+      "owner": "/root/planet_graphics114",
+      "path": "crates/desktop/src/capture_save.rs",
+      "scope": "Actual third reload_mesh_async caller now passes the same World.app_tasks; not a separate completion queue."
+    },
+    {
+      "owner": "/root/planet_graphics114",
+      "path": "crates/mindustry/src/core/campaign_capture.rs",
+      "scope": "Actual sixth preexisting SimulationEventContext now supplies universe_draw None; must compose with world_render render field."
+    }
+  ],
+  "baseline_interface_constraints": [
+    "Later SpawnWave repair moves Logic.wave_events to WaveSpawner.events and removes UnitWaveSpawnHost.events/constructor parameter; final114 must preserve original frame.spawner.events accesses.",
+    "No115 donor whole-file replacement may erase final114 compiler/native repairs, shared audio playback, terrain setters, or retained-reference fields.",
+    "world_render precedes world_cache; latter must declare exact world_render base bytes rather than duplicating its patch.",
+    "PlanetMeshReady and ClientConnectConfirm use one original TaskQueue; Source-comment insertion overlap must preserve both annotations.",
+    "Planet native task dispatch must retain final114 with_campaign_control/run_app_task(...,Some(host)) for all non-mesh tasks; its original113b two-argument path is rejected."
+  ],
+  "owner_resolved_rebase": [
+    {
+      "lane": "planet_graphics",
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "method": "run_native_app_tasks",
+      "source_owner": "/root/resume_planet115",
+      "new_base_source": "target/verification/diagnostic114b-src/crates/desktop/src/native_ui_scene.rs",
+      "preserved": "with_campaign_control and Some(host) at the original task slot; PlanetMeshReady and post-task research ordering; all114b export UI hunks",
+      "history": "target/verification/wave115/planet_graphics/history/native-task-host113b",
+      "source_fix_status": "READY; root-approved single-file rebase; remaining19 donor bases and outputs unchanged"
+    }
+  ],
+  "verification_scope": "Frozen donor bytes, provenance, exact patch replay and path sets only; no claim of integrated compilation or runtime acceptance.",
+  "candidate": {
+    "candidate": "target/verification/wave115-candidate-src",
+    "manifest": "target/verification/wave115-candidate-src.json",
+    "manifest_sha256": "63267f837ed36d99acce9eb2275714413e1ce7060c41ea39a9ba10670f3129bb",
+    "source_files": 1790,
+    "changed_files": 73,
+    "added_files": 10,
+    "patch_sha256": "2e1ff6afc4b8b6cd8a225a6503dd9520322a85a1531467cc27d950b9cbc111cc",
+    "workspace_check": "NOT_RUN",
+    "native": "NOT_RUN"
+  }
+}

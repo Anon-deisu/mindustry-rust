@@ -1,6 +1,6 @@
 // Source: arc-core/src/arc/graphics/g2d/TextureAtlas.java
 //! Arc AATLS metadata; GPU texture ownership belongs to the desktop backend.
-use super::draw::TextureRegion;
+use super::draw::{RegionIdentity, TextureRegion};
 use crate::io::data::Reads;
 use std::{
     collections::HashMap,
@@ -22,6 +22,7 @@ pub struct AtlasPage {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AtlasRegion {
+    pub identity: RegionIdentity,
     pub name: String,
     pub page: usize,
     pub left: i16,
@@ -53,7 +54,12 @@ impl AtlasRegion {
         }
     }
     pub fn texture_region(&self) -> TextureRegion {
-        TextureRegion::new(&self.name, self.width as f32, self.height as f32)
+        TextureRegion::with_identity(
+            &self.name,
+            self.width as f32,
+            self.height as f32,
+            self.identity,
+        )
     }
     pub fn flip(&mut self, horizontal: bool, vertical: bool) {
         if horizontal {
@@ -127,6 +133,7 @@ impl TextureAtlas {
                     None
                 };
                 let mut region = AtlasRegion {
+                    identity: RegionIdentity::fresh(),
                     name: name.clone(),
                     page: page_index,
                     left,

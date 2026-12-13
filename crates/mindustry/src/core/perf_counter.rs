@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/core/PerfCounter.java
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,6 +49,57 @@ impl PerfCounter {
         Self::StateUpdate,
         Self::Other,
     ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Frame => "frame",
+            Self::Update => "update",
+            Self::Other => "other",
+            Self::StateUpdate => "stateUpdate",
+            Self::EntityMisc => "entityMisc",
+            Self::EntityUpdate => "entityUpdate",
+            Self::BuildingUpdate => "buildingUpdate",
+            Self::PowerUpdate => "powerUpdate",
+            Self::UnitUpdate => "unitUpdate",
+            Self::UnitPhysicsAsync => "unitPhysicsAsync",
+            Self::UnitPhysicsWait => "unitPhysicsWait",
+            Self::BulletUpdate => "bulletUpdate",
+            Self::Ui => "ui",
+            Self::Render => "render",
+        }
+    }
+
+    pub fn begin(self) {
+        with_state(|state| state.counters[self].begin(state.frame));
+    }
+
+    pub fn end(self) {
+        self.end_subtract(0);
+    }
+
+    pub fn end_subtract(self, nanos: i64) {
+        with_state(|state| state.counters[self].end(state.frame, nanos));
+    }
+
+    pub fn add(self, nanos: i64) {
+        with_state(|state| state.counters[self].add(nanos, state.frame));
+    }
+
+    pub fn begin_part(self) {
+        with_state(|state| state.counters[self].begin_part());
+    }
+
+    pub fn end_part(self) {
+        with_state(|state| state.counters[self].end_part());
+    }
+
+    pub fn finish_parts(self) {
+        with_state(|state| state.counters[self].finish_parts(state.frame));
+    }
+
+    pub fn latest_value_ns(self) -> i64 {
+        with_state(|state| state.counters[self].latest_value_ns())
+    }
 }
 
 pub struct Counter {
@@ -156,4 +208,40 @@ impl std::ops::IndexMut<PerfCounter> for PerfCounters {
     fn index_mut(&mut self, counter: PerfCounter) -> &mut Counter {
         &mut self.counters[counter as usize]
     }
+}
+
+struct SharedCounters {
+    frame: i64,
+    counters: PerfCounters,
+}
+
+static SHARED_COUNTERS: OnceLock<Mutex<SharedCounters>> = OnceLock::new();
+
+fn with_state<R>(read: impl FnOnce(&mut SharedCounters) -> R) -> R {
+    let counters = SHARED_COUNTERS.get_or_init(|| {
+        Mutex::new(SharedCounters {
+            frame: 0,
+            counters: PerfCounters::default(),
+        })
+    });
+    read(&mut counters.lock().unwrap())
+}
+
+/// Advances the graphics frame once, before the launcher's first sample.
+pub fn next_frame() {
+    with_state(|state| state.frame += 1);
+}
+
+/// Supplies zero samples for stages that did not run during this frame.
+pub fn check_updates() {
+    with_state(|state| {
+        for counter in PerfCounter::ALL {
+            state.counters[counter].check_update(state.frame);
+        }
+    });
+}
+
+/// Reads the original stage counters together; release the lock before drawing.
+pub fn with_counters<R>(read: impl FnOnce(&mut PerfCounters) -> R) -> R {
+    with_state(|state| read(&mut state.counters))
 }

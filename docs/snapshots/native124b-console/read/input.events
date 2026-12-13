@@ -1,0 +1,23 @@
+5 move 100 650
+6 left down
+7 move 900 85
+8 left up
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+210 trace console-loaded
+215 move 100 500
+250 key f8 down
+251 key f8 up
+260 capture D:/MDT/mindustryrust/target/verification/native124b-console/read/console-open.png
+270 text "READ wave="+Vars.state.wave+" speed="+Vars.state.rules.buildSpeedMultiplier+" player="+Vars.player.id+" unit="+Vars.player.unit().id+" stack="+Vars.player.unit().stack.amount
+280 key enter down
+281 key enter up
+310 capture D:/MDT/mindustryrust/target/verification/native124b-console/read/read-result.png
+325 trace console-after-read

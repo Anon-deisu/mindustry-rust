@@ -1,17 +1,23 @@
 // Source: core/src/mindustry/world/blocks/liquid/Conduit.java
+use super::LiquidWorldView;
 
-use super::LiquidWorld;
-use crate::{ContentId, TilePosition};
+use crate::ctype::ContentRef;
 
 pub const ROTATE_PAD: f32 = 6.0;
+// Block.timerDump is allocated first; Conduit.timerFlow is final and does not
+// move when a mod subsequently changes the public timers capacity.
+pub const TIMER_FLOW: usize = 1;
 pub const ROTATE_OFFSETS: [[f32; 2]; 4] =
     [[0.75, 0.75], [-0.75, 0.75], [-0.75, -0.75], [0.75, -0.75]];
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Conduit {
     pub pad_corners: bool,
     pub leaks: bool,
     pub bottom_color: crate::arc::graphics::Color,
+    pub junction_replacement: Option<ContentRef>,
+    pub bridge_replacement: Option<ContentRef>,
+    pub rot_bridge_replacement: Option<ContentRef>,
 }
 impl Default for Conduit {
     fn default() -> Self {
@@ -19,6 +25,9 @@ impl Default for Conduit {
             pad_corners: true,
             leaks: true,
             bottom_color: crate::arc::graphics::Color::rgba8888(0x565656ff),
+            junction_replacement: None,
+            bridge_replacement: None,
+            rot_bridge_replacement: None,
         }
     }
 }
@@ -48,61 +57,33 @@ impl Default for ConduitBuild {
 }
 
 impl ConduitBuild {
-    pub fn accept_liquid(
+    pub fn accept_liquid<K: Copy + Eq>(
         &self,
-        world: &impl LiquidWorld,
-        position: TilePosition,
-        source: TilePosition,
-        liquid: ContentId,
+        world: &impl LiquidWorldView<K>,
+        position: K,
+        source: K,
+        liquid: &ContentRef,
     ) -> bool {
         let b = world.building(position);
         let liquids = b.liquids.as_ref().unwrap();
         (liquids.current() == liquid || liquids.current_amount() < 0.2)
-            && (source == position
+            && (b.tile_ref_opt().is_none()
+                || source == position
                 || (world.relative_direction(source, position) + 2) % 4 != b.rotation)
     }
 
-    /// Returns whether the building remains awake after its flow update.
-    pub fn update(
+    pub fn apply_proximity(
         &mut self,
-        block: &Conduit,
-        world: &mut impl LiquidWorld,
-        position: TilePosition,
-        delta: f32,
-    ) -> bool {
-        let b = world.building(position);
-        let liquids = b.liquids.as_ref().unwrap();
-        let amount = liquids.current_amount();
-        let current = liquids.current();
-        let fraction = amount / world.block(b.block).liquid_capacity;
-        self.smooth_liquid += (fraction - self.smooth_liquid) * (0.05 * delta).clamp(0.0, 1.0);
-        if amount > 0.0001 && world.flow_timer(position, 1.0) {
-            world.move_liquid_forward(position, block.leaks, current);
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn on_proximity_update(
-        &mut self,
-        world: &impl LiquidWorld,
-        position: TilePosition,
         bits: [i32; 5],
+        front_connected: bool,
+        back_connected: bool,
     ) {
         self.blend_bits = bits[0];
         self.x_scale = bits[1];
         self.y_scale = bits[2];
         self.blending = bits[4];
-        let b = world.building(position);
-        let accepts = |id: TilePosition| {
-            world.building(id).team == b.team && world.block(world.building(id).block).has_liquids
-        };
-        self.capped = !world.nearby(position, b.rotation).is_some_and(accepts);
-        self.back_capped = self.blend_bits == 0
-            && !world
-                .nearby(position, (b.rotation + 2) % 4)
-                .is_some_and(accepts);
+        self.capped = !front_connected;
+        self.back_capped = self.blend_bits == 0 && !back_connected;
     }
 
     pub fn corner_offset(&self, rotation: i32, pad_corners: bool) -> [f32; 2] {

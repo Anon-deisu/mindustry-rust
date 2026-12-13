@@ -1,0 +1,49 @@
+{
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "snapshot": "ONE158a",
+  "display_version": "release build 160 (Rust port)",
+  "accepted_utc": "2026-12-12T09:08:27.160498+00:00",
+  "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE158a",
+  "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE158a-final.json",
+  "source_manifest_sha256": "c83199bf89d75facf96752c54cf6312e277896cb3823a9f25735d647433109c7",
+  "source_files_verified": 2020,
+  "desktop_sha256": "c4b5b187bf77b8dccc614d93287a39902e545e8aa1e127a1a5e2c70e3b000aa5",
+  "server_sha256": "404b70c487247e1ed9376ecef46d42e5a98875335f84ed1c3377c2ac1f341a04",
+  "bundle_sha256": "bdac41768b684d8d4d406a1ef6c6c3c884b2d505616afa7b358a3c10edc504b2",
+  "changed_paths_vs157a": 27,
+  "builds": {
+    "check": 0,
+    "desktop": 0,
+    "server": 0
+  },
+  "evidence": [
+    {
+      "path": "target\\verification\\wave154\\root-build158a-verification.json",
+      "sha256": "3d33dabd458a2260323782f37efee472b1b193372bbb939df1fdcf1815087c55"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-mod158a-acceptance.json",
+      "sha256": "016869e1804060bd415affdf0c7d3cff432564202f8d9b8ce97a90b84483065c"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-bundle158a-acceptance.json",
+      "sha256": "440115f6f84f558b93342f7d512717fa37c79bfce5d9630bbaf5e4606a533bf4"
+    }
+  ],
+  "verified": [
+    "Desktop and dedicated server both initialized Field Survey 158 from identical unmodified mod inputs. The Rust server listed the mod as enabled and exited normally.",
+    "The Chinese database displayed localized item, flying unit, planet and sector content. The planet filter selected the expected sector. The unit had health 815, armor 3, speed 9 and capacity 50.",
+    "Fresh bundled extraction launched the matching Rust executable. The mod icon, Chinese unit name and calculated capacity appeared in the packaged database."
+  ],
+  "scope_limits": [
+    "Gameplay, multiplayer and UI parity remain incomplete.",
+    "The scoped mod run covered content startup and the database. Planet landing, live weather, modded multiplayer and unit spawning remain unverified.",
+    "The unit used an existing local sprite with internal=true. Other unit icon generation paths need verification.",
+    "Mobile development and startup memory work are deferred.",
+    "Subsequent RPC work is outside this snapshot."
+  ],
+  "root_visual_approval": true,
+  "root_visual_approval_scope": "Reviewed all six desktop captures and the packaged database and unit views.",
+  "delivery_authorized": true,
+  "authorization": "Install accepted 158 products and publish matching Rust source from c6c3100 using a fast-forward update of main. Preserve user data, working sources, local refs and default index."
+}

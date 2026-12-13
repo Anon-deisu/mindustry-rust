@@ -1,0 +1,93 @@
+﻿[
+    {
+        "file":  "native115p-performance-fps-a.png",
+        "header_left":  15,
+        "header_top":  16,
+        "header_width":  525,
+        "header_height":  60,
+        "scanline_y":  20,
+        "rgb":  [
+                    19,
+                    27,
+                    36
+                ]
+    },
+    {
+        "file":  "native115p-performance-button-plus.png",
+        "header_left":  15,
+        "header_top":  16,
+        "header_width":  577,
+        "header_height":  66,
+        "scanline_y":  20,
+        "rgb":  [
+                    19,
+                    27,
+                    36
+                ]
+    },
+    {
+        "file":  "native115p-performance-fps-b.png",
+        "header_left":  15,
+        "header_top":  16,
+        "header_width":  525,
+        "header_height":  60,
+        "scanline_y":  20,
+        "rgb":  [
+                    19,
+                    27,
+                    36
+                ]
+    },
+    {
+        "file":  "native115p-performance-dragged.png",
+        "header_left":  315,
+        "header_top":  216,
+        "header_width":  525,
+        "header_height":  60,
+        "scanline_y":  220,
+        "rgb":  [
+                    19,
+                    27,
+                    36
+                ]
+    },
+    {
+        "file":  "native115p-performance-enlarged.png",
+        "header_left":  256,
+        "header_top":  178,
+        "header_width":  682,
+        "header_height":  79,
+        "scanline_y":  182,
+        "rgb":  [
+                    19,
+                    27,
+                    36
+                ]
+    },
+    {
+        "file":  "native115p-performance-reduced.png",
+        "header_left":  296,
+        "header_top":  203,
+        "header_width":  576,
+        "header_height":  67,
+        "scanline_y":  207,
+        "rgb":  [
+                    19,
+                    27,
+                    36
+                ]
+    },
+    {
+        "file":  "native115p-performance-reopen-final.png",
+        "header_left":  296,
+        "header_top":  203,
+        "header_width":  576,
+        "header_height":  67,
+        "scanline_y":  207,
+        "rgb":  [
+                    19,
+                    27,
+                    36
+                ]
+    }
+]

@@ -1,0 +1,182 @@
+240 move 307.5 262.5
+241 left down
+242 left up
+260 move 652.5 472.5
+261 left down
+262 left up
+275 text Maze
+290 move 351 390
+291 left down
+292 left up
+305 move 712.5 222
+306 left down
+307 left up
+320 move 840 927
+321 left down
+322 left up
+550 trace sandbox-player
+570 key 8 down
+571 key 8 up
+573 key 2 down
+574 key 2 up
+585 trace air-factory-selected
+595 move 675 365
+596 left down
+597 left up
+665 right down
+666 right up
+670 move 675 365
+680 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/factory-default.png
+680 trace factory-default
+695 move 675 365
+696 left down
+697 left up
+710 move 585 447
+711 left down
+712 left up
+730 move 675 365
+745 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/factory-cleared.png
+745 trace factory-cleared
+760 move 675 365
+761 left down
+762 left up
+775 move 585 447
+776 left down
+777 left up
+795 move 675 365
+810 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/factory-restored.png
+810 trace factory-restored
+870 key 3 down
+871 key 3 up
+873 key 1 down
+874 key 1 up
+876 key 6 down
+877 key 6 up
+885 trace item-source-selected
+895 move 611 365
+896 left down
+897 left up
+960 right down
+961 right up
+975 move 611 365
+976 left down
+977 left up
+1000 move 581 535
+1001 left down
+1002 left up
+1030 trace silicon-source-configured
+1070 key 5 down
+1071 key 5 up
+1073 key 1 down
+1074 key 1 up
+1076 key 6 down
+1077 key 6 up
+1085 trace power-source-selected
+1095 move 739 365
+1096 left down
+1097 left up
+1145 right down
+1146 right up
+1160 move 675 365
+1170 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/factory-progress-950.png
+1170 trace factory-progress-950
+1420 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/factory-progress-1200.png
+1420 trace factory-progress-1200
+2020 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/factory-progress-1800.png
+2020 trace factory-progress-1800
+2420 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/factory-progress-2200.png
+2420 trace factory-progress-2200
+2470 key 8 down
+2471 key 8 up
+2473 key 4 down
+2474 key 4 up
+2480 move 835 365
+2481 scroll 1
+2490 trace reconstructor-selected
+2500 left down
+2501 left up
+2570 right down
+2571 right up
+2580 move 835 365
+2600 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/reconstructor-empty.png
+2600 trace reconstructor-empty
+2620 key 8 down
+2621 key 8 up
+2623 key 1 down
+2624 key 1 up
+2626 key 2 down
+2627 key 2 up
+2635 move 963 365
+2640 trace payload-source-selected
+2641 left down
+2642 left up
+2710 right down
+2711 right up
+2720 move 963 365
+2721 left down
+2722 left up
+2735 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/payload-source-config.png
+2740 move 963 482
+2741 left down
+2742 left up
+2750 text 尖刀
+2765 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/payload-source-search.png
+2780 move 753 545
+2781 left down
+2782 left up
+2800 move 835 365
+2860 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/reconstructor-payload.png
+2860 trace reconstructor-payload
+2880 key escape down
+2881 key escape up
+2900 move 52.5 997.5
+2901 left down
+2902 left up
+2930 text 行星
+2950 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/rules-planet.png
+2970 move 690 337.5
+2971 left down
+2972 left up
+2990 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/rules-all-environment.png
+3000 move 510 990
+3001 left down
+3002 left up
+3020 key escape down
+3021 key escape up
+3040 key 8 down
+3041 key 8 up
+3043 key 1 down
+3044 key 1 up
+3046 key 7 down
+3047 key 7 up
+3060 move 675 749
+3070 trace assembler-selected
+3080 left down
+3081 left up
+3210 right down
+3211 right up
+3220 move 675 749
+3260 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/assembler-idle.png
+3260 trace assembler-idle
+3320 move 675 365
+3370 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/factory-final.png
+3370 trace factory-final
+3380 key escape down
+3381 key escape up
+3390 move 502.5 498.75
+3391 left down
+3392 left up
+3398 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/save-dialog.png
+3405 move 675 350
+3406 left down
+3407 left up
+3415 key enter down
+3416 key enter up
+3480 trace saved-scene
+3480 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/saved-scene.png
+200 move 200 155
+201 left down
+205 move 200 400
+210 move 200 600
+211 left up
+215 capture D:/MDT/mindustryrust/target/verification/native128-bars/attempt4/overlay-moved.png

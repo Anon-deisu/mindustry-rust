@@ -1,0 +1,283 @@
+{
+  "task": "integrate_ready",
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_PASSED_PENDING_PARENT_ACCEPTANCE",
+  "snapshot": "ONE161a",
+  "baseline": "ONE160a",
+  "source_manifest": "ONE161a-final.json",
+  "source_manifest_sha256": "e169233170084c5d638964148c605c3cd1512dfbbe3186a93213e2492fb55a53",
+  "files": [
+    {
+      "path": "crates/desktop/src/asset_runtime.rs",
+      "base_sha256": "34abca56f74ce547380c88b0f68cb2e0f576eeaffe2256a3e1e48b96297182e5",
+      "overlay_sha256": "ae1d90fdad489cefaf4a1d66059c62636b1a6beba044e4bb928ea78ec7c7652b"
+    },
+    {
+      "path": "crates/desktop/src/data_patch_editor.rs",
+      "base_sha256": "74d2d978c023ab34bd08d5850eebd6ea4d3f26247df2999c8af59c8c52cbd210",
+      "overlay_sha256": "02f4c423dfbf358f43fb3c512e65a184b45517c40051611d6b22e34f997e2116"
+    },
+    {
+      "path": "crates/desktop/src/lib.rs",
+      "base_sha256": "94e481ddc49c4cb09aa3b5d204529201a4d39ff635d740999a70fb5ad7cc8d09",
+      "overlay_sha256": "29ca3dab9c649c9acccc7bc8bac6c4520eac8002a327e06fef028feacd1b892e"
+    },
+    {
+      "path": "crates/desktop/src/map_assets_editor.rs",
+      "base_sha256": "bfb03913c5dbcd4ccaf562f58f870c0044241042346cd2201c773645d384096d",
+      "overlay_sha256": "cac73474340f87855526611f3c8b47f7d84ea8e8b4838e777fa7cafb890e1a7e"
+    },
+    {
+      "path": "crates/desktop/src/map_assets_icons.rs",
+      "base_sha256": "ac65be8074e1fb5bb2c82cc54497d0b50e1aed1b5917acdac98818ea7c9d5ae8",
+      "overlay_sha256": "f3948f90567927a6c2101ed287997a1955425241a168074f8f217c2a7b25f435"
+    },
+    {
+      "path": "crates/desktop/src/map_assets_runtime.rs",
+      "base_sha256": "fde23e35b3c6ad6040e9bc18f758c5f6172f97d638a30825000efb61e61fd184",
+      "overlay_sha256": "9d4945fdcfdde53d838812f32eb41f7b3ae7e88aaf14af6ed623e7c9f78988e8"
+    },
+    {
+      "path": "crates/desktop/src/mod_atlas.rs",
+      "base_sha256": "ba0f35276588f2c0a3edc5be34a2b06062c42d0228e7c45a7bd1455e3974735d",
+      "overlay_sha256": "254a1b08cabe658de2bef690ea93a241d023d279296f4b71e4c83d212067454a"
+    },
+    {
+      "path": "crates/desktop/src/native_network.rs",
+      "base_sha256": "a5435b91011d6c6473f4e2d32b8358fc1a61af0bc600c8e82249725d9cfd0b08",
+      "overlay_sha256": "1fde9e009372485dd2a701aac1745fd4367898fd1ced2136b623c0d193183c92"
+    },
+    {
+      "path": "crates/mindustry/src/content/registry.rs",
+      "base_sha256": "dd2d6d834056a7a9ca44d51eb56b2b6716ccd4bd6f2dfb3c4584379794e595bb",
+      "overlay_sha256": "2cb4fee10705b20be53b1f0b61c7e268d34c1bd9e17f1a44e06aadca66730185"
+    },
+    {
+      "path": "crates/mindustry/src/entities/unit_type_store.rs",
+      "base_sha256": "f37963a5afd40815f959174b4fd5508ee2fec3515e6d9163a525836dbf314219",
+      "overlay_sha256": "ec2f30caa23015d36c6a01336bbf466608fc30bfd7fd51ad951fd248b3249da3"
+    },
+    {
+      "path": "crates/mindustry/src/entities/weather_world.rs",
+      "base_sha256": "1f533d2abfc1aad69b4ce4c5c44d1b06f32915f5d440499ed6b2e61fbaf31dfc",
+      "overlay_sha256": "9a12f4331fac4da677470f281368bf8f33852fbec6c57a84482983fd5fdf4f38"
+    },
+    {
+      "path": "crates/mindustry/src/graphics/unit_icons.rs",
+      "base_sha256": "e02c711b8c7e1385a6e14eede59c158a08317298849bd8e7b9c2755cc5245010",
+      "overlay_sha256": "e28ce8a87df7fb9e52edbd536a56b2371de802d11610a8d3be51595f57f8a6bd"
+    },
+    {
+      "path": "crates/mindustry/src/io/map_io.rs",
+      "base_sha256": "fad1f68139da298a214885fdbdb9598329b4b481d016f72022459b380f094710",
+      "overlay_sha256": "30b385d367c0319273d4b9254cd7293a79888382747652c3d811f8c4b6c2f95b"
+    },
+    {
+      "path": "crates/mindustry/src/io/network_io.rs",
+      "base_sha256": "3d418ede61604e2ce2f4aab34a7390db0f9b5cb1f57cb8bd6515d28fe40936b8",
+      "overlay_sha256": "2b44232fbd8f1a7d6f8cb4b1df7f071598f270dab79c34840eacd1a6ef7cf3b4"
+    },
+    {
+      "path": "crates/mindustry/src/io/save_runtime.rs",
+      "base_sha256": "d7a3b58341e1221f9ac49fc67e0c1993b8128f916c1bae1acbe49373e234a86e",
+      "overlay_sha256": "287d53274577c1dfda5f8da6ddddc415d21ffc14dc53c9dc6f9c69a551f72cbb"
+    },
+    {
+      "path": "crates/mindustry/src/modding/console_content_host.rs",
+      "base_sha256": "96db7ffa6a01a994705ea4699da8654c09c4bd7061c83a915b9acac0692a770f",
+      "overlay_sha256": "55dae82498530dedcf3beb4220caffaacd7bc5ae84961ed9793fa12a0481e49f"
+    },
+    {
+      "path": "crates/mindustry/src/modding/content_parser.rs",
+      "base_sha256": "a80165cae2b5fe4ee61bd74e0cb30d234ad4d743eeb9d3e0f7f108e81755a159",
+      "overlay_sha256": "0a40c7892964c117335345e449d15b605eb055aa69bad1d68d7ae14485fad1ba"
+    },
+    {
+      "path": "crates/mindustry/src/modding/content_parser/unit_content.rs",
+      "base_sha256": "c9e45e02d00acab08e3f8c661f06a164731805e96ab2f456ec60863304e32695",
+      "overlay_sha256": "d31c76206ae676f6263eec09c7c3bba3e78ab76084f9fd487c6e7426256c1d1f"
+    },
+    {
+      "path": "crates/mindustry/src/modding/content_parser/weather_content.rs",
+      "base_sha256": "1b382655ecdd32de574daefadcc39917142a2aeafccdf823b5e675c35f7a571c",
+      "overlay_sha256": "bf9b1de2d9726d6389dfeefd465a74d3ffd547416334c2a5832cd2241d209b9b"
+    },
+    {
+      "path": "crates/mindustry/src/modding/data_manager.rs",
+      "base_sha256": "174af0178590d258458f86d4b54a5992a3431db86350b019498829b3a75fc7be",
+      "overlay_sha256": "4352bdac421f2120ba48402eed0ad38b148772f907608908e5f1c234f304e528"
+    },
+    {
+      "path": "crates/mindustry/src/modding/data_patcher.rs",
+      "base_sha256": "27eb40d9cecf16bafb437b4660bd0fedbd36b2ee4c250f2e5a202b1140f2a925",
+      "overlay_sha256": "34229e91f673ff3c8f9d4f2e332040f05ef4a1902e68b1a151234f91e1ffef99"
+    },
+    {
+      "path": "crates/mindustry/src/type_/item_store.rs",
+      "base_sha256": "6fb96df1c61b2365deac3c9a1d4be40fd179215247f7d0460ac354fda72833cb",
+      "overlay_sha256": "bb345dea0e793f72b77c9cad09ec1cc49e6ba6ec2de80db21fc272c6b9602e80"
+    },
+    {
+      "path": "crates/mindustry/src/type_/liquid_store.rs",
+      "base_sha256": "c3bfcbfb68ce27286243907ec4c0c6724e029d1031703ed30fcaac210a7d0e58",
+      "overlay_sha256": "9aff52dd5cc3513a56cb2c24bab95cc9a3b0bba7b6b31c4952dcae91359fbf7a"
+    },
+    {
+      "path": "crates/mindustry/src/type_/status_effect_store.rs",
+      "base_sha256": "3fb073f98d67ab647689960dfec5468c0ba2a3fa7c1949740a54b97b58a1988f",
+      "overlay_sha256": "cfa04aab7597444c56e40c33f3be9e5e81ce546050bcdecbce8381feda59f3cb"
+    },
+    {
+      "path": "crates/mindustry/src/world/block_store.rs",
+      "base_sha256": "5356252175e0b62eba2151e5ca74f021ab9351b7508142eef8629e1dae1b152a",
+      "overlay_sha256": "0deaa87d0ec68fad374babec076d96ec7cc36b3d01b06b0877a7fb0da94a5b89"
+    }
+  ],
+  "patch": {
+    "path": "changes161.patch",
+    "sha256": "eb8d766e1141381bf08f437bd6a5fdf3044bc7f50abad160cbfaa7af95668ab3"
+  },
+  "selected": [
+    {
+      "package": "map_runtime161",
+      "manifest_sha256": "bcfc4235692a33effe3c835ea186867e8484171b7f8c7db687b04becdb374e32",
+      "patch_sha256": "aa261f8d38aac1fd37c8e0b7d0a6961b2288f0d41c7d956b526a79fabe9df112",
+      "paths": [
+        "crates/desktop/src/data_patch_editor.rs",
+        "crates/desktop/src/lib.rs",
+        "crates/desktop/src/native_network.rs",
+        "crates/mindustry/src/io/map_io.rs",
+        "crates/mindustry/src/io/network_io.rs",
+        "crates/mindustry/src/io/save_runtime.rs",
+        "crates/mindustry/src/modding/data_patcher.rs"
+      ]
+    },
+    {
+      "package": "map_unit161",
+      "manifest_sha256": "d5de6f1f321b483fc197efffcd195e85ca983247806223539782ea05f8f368c0",
+      "patch_sha256": "e3e19bd8cae88b0929671e6f4393d1478c4889170fa56d289ba689c934f2e3d3",
+      "paths": [
+        "crates/mindustry/src/entities/unit_type_store.rs",
+        "crates/mindustry/src/modding/content_parser/unit_content.rs",
+        "crates/mindustry/src/modding/content_parser.rs",
+        "crates/mindustry/src/modding/data_patcher.rs"
+      ]
+    },
+    {
+      "package": "map_weather161",
+      "manifest_sha256": "06705eb8ac2e1c2130d70bf7df89196cd67629a52f3a3997d621f05e9576972e",
+      "patch_sha256": "a0b2714d52f7542531405cb60947b54c289e69fd7303ef7917f45b6a87ac4fc3",
+      "paths": [
+        "crates/mindustry/src/entities/weather_world.rs",
+        "crates/mindustry/src/modding/console_content_host.rs",
+        "crates/mindustry/src/modding/content_parser/weather_content.rs",
+        "crates/mindustry/src/modding/data_patcher.rs"
+      ]
+    },
+    {
+      "package": "map_lifecycle161",
+      "manifest_sha256": "446302bb49bc905cfa9ccf0b7da01e24a9815ad6bbfd72d8ddf2a815015dd839",
+      "patch_sha256": "b341d3fb93cc992f73087785ce4dd8ba4677d70d976883d0d312d84606c4e67b",
+      "paths": [
+        "crates/mindustry/src/content/registry.rs",
+        "crates/mindustry/src/modding/data_patcher.rs",
+        "crates/mindustry/src/type_/item_store.rs",
+        "crates/mindustry/src/type_/liquid_store.rs",
+        "crates/mindustry/src/type_/status_effect_store.rs",
+        "crates/mindustry/src/world/block_store.rs"
+      ]
+    },
+    {
+      "package": "map_icons161",
+      "manifest_sha256": "726cbf4e5f60451508d34ba73665fe45bd1595f3a35ff541649a421bcfc566ef",
+      "patch_sha256": "1ed8eb2c34a2ced90049386830ac8d9270b81db480f44c115d237a47c34b5890",
+      "paths": [
+        "crates/desktop/src/asset_runtime.rs",
+        "crates/desktop/src/data_patch_editor.rs",
+        "crates/desktop/src/lib.rs",
+        "crates/desktop/src/map_assets_editor.rs",
+        "crates/desktop/src/map_assets_icons.rs",
+        "crates/desktop/src/map_assets_runtime.rs",
+        "crates/desktop/src/mod_atlas.rs",
+        "crates/mindustry/src/graphics/unit_icons.rs",
+        "crates/mindustry/src/modding/data_manager.rs"
+      ]
+    }
+  ],
+  "compile_changes": [],
+  "compilation": {
+    "check": {
+      "evidence": "161-check-20261212T185716-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "check",
+        "--workspace",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE161a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": []
+    },
+    "desktop": {
+      "evidence": "161-desktop-20261212T185752-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-desktop",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE161a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin161\\mindustry-desktop.exe",
+          "sha256": "481f5b30721920eafb455124b35e0f2339473173c519ac702e425f2ca5c38c58"
+        }
+      ]
+    },
+    "server": {
+      "evidence": "161-server-20261212T190124-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-server",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE161a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin161\\mindustry-server.exe",
+          "sha256": "3167551784db629165e887e6ec3124d2d5f298b83eee672198611baef25f7196"
+        }
+      ]
+    }
+  },
+  "prior_source_unchanged": true,
+  "donor_manifests_patches_unchanged": true,
+  "patch_replay_verified": true,
+  "root_source_drift": [],
+  "freeze_sha256": "e169233170084c5d638964148c605c3cd1512dfbbe3186a93213e2492fb55a53",
+  "no_default_repeated": false,
+  "excluded": [
+    "mobile",
+    "memory",
+    "acceptance fixture",
+    "delivery",
+    "unselected packages"
+  ],
+  "tests_run": false,
+  "gui_run": false,
+  "native_target_builds": false,
+  "release_authorized": false
+}

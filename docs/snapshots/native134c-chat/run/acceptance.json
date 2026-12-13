@@ -1,0 +1,43 @@
+{
+  "status": "ACCEPTED_CHAT_EDIT_AND_WORLD_KEYBOARD_ISOLATION",
+  "snapshot": "diagnostic134c",
+  "pid": 9688,
+  "exit_code": 0,
+  "exe_sha256": "aababcf3a1f5aa39464a7cccabe944bfe45eb7460587d4577efe2d59aa158418",
+  "source_manifest_sha256": "822929ba6701927a30f145b6bd87c66f2af9af597999f465491805ff3111a2a9",
+  "run_sha256": "ad06b864377b1162ec7248bbe339b84e25707a2f2b3e822a09f08af66ba0de80",
+  "stderr_sha256": "8bdbd455ed6a0b1972add44ba4d3fb43d935e1c2929bdb426c5ff0c0f132234a",
+  "observations": [
+    "Normal host succeeds, Pause closes, Enter opens actual Chat field.",
+    "abc + Left + X displays abXc; Shift+Left + Y displays abYc, preserving suffix.",
+    "All three existing InputTrace points show selected=None; construction category remains Distribution and no ItemVoid/ItemSource selection appears.",
+    "Escape cancels unsent draft, then590frame run exits naturally."
+  ],
+  "selected_trace": {
+    "chat-open": {
+      "frame": 455,
+      "selected": "None"
+    },
+    "chat-insert": {
+      "frame": 510,
+      "selected": "None"
+    },
+    "chat-replaced": {
+      "frame": 550,
+      "selected": "None"
+    }
+  },
+  "captures": {
+    "chat-insert.png": "3c4cc4baeea78fa765b9f1ba60e6d3e8df00860b3704abc1dd317a88566102f6",
+    "chat-open.png": "33664a6730ec924a902d56e51e80d9bb0d260840a03d729d6c73ce29128283d9",
+    "chat-replaced.png": "5b86c1483574c22ad5497adb954630f1a26def2ec932938114de17e576c11b78",
+    "host-dialog.png": "82d6fb7f592fde761874155011377fbae20aa4f09fe921c5ac95a391322545a6",
+    "hosted-pause.png": "c64cf8acc7692df770b1a02e550872d6fefe48fcd785d8140cd4f48addd873b0",
+    "pause.png": "c5a28a3789be55267be15135b9f5fbdecf77c4b9d8bfa7c797f25126c19897a4"
+  },
+  "scope_limits": [
+    "No chat delivery/history/icon expansion, clipboard or IME claim.",
+    "Only the changed Chat keyboard route was rerun; other accepted133/134 scopes were not repeated."
+  ],
+  "input_method": "Existing hidden input-script only; no OS input or clipboard/IME changes."
+}

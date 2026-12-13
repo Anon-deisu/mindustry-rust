@@ -7,7 +7,7 @@ use crate::{
         comp::unit_comp::Unit,
         units::{
             ai_controller::AIController, unit_controller::UnitController,
-            weapon_mount::WeaponTargetId,
+            weapon_mount::WeaponTargetRef,
         },
     },
     type_::UnitType,
@@ -41,19 +41,20 @@ impl GroundAI {
         let core = context.closest_enemy_core(unit);
         let mut moved = false;
         if let Some(core) = core {
-            let block = context.world.block(core.block);
+            let block = context.world.resolve_block(&core.block);
             if unit.within(
                 core.x,
                 core.y,
                 definition.max_range / 1.3 + block.size as f32 * 4.0,
             ) {
-                self.base.target = Some(WeaponTargetId::Building(core.id));
-                for mount in &mut unit.mounts {
-                    let weapon = &definition.weapons[mount.weapon_index];
+                self.base.target = Some(WeaponTargetRef::Building(core.object_ref()));
+                for reference in &unit.mounts {
+                    let weapon_ref = reference.borrow().weapon.clone();
+                    let weapon = weapon_ref.borrow();
                     if weapon.controllable
                         && context.combat.bullet_types[weapon.bullet as usize].collides_ground
                     {
-                        mount.target = self.base.target;
+                        reference.borrow_mut().target = self.base.target.clone();
                     }
                 }
             }
@@ -61,12 +62,12 @@ impl GroundAI {
         if core.is_none_or(|core| !unit.within(core.x, core.y, definition.range * 0.5)) {
             let mut do_move = true;
             let spawner = context.closest_spawner(unit.x, unit.y);
-            if context.state.rules.waves && unit.team == context.state.rules.default_team {
+            if context.state.rules.borrow().waves && unit.team == context.state.rules.borrow().default_team {
                 if spawner.is_some_and(|position| {
                     unit.within(
                         position.x,
                         position.y,
-                        context.state.rules.drop_zone_radius + 120.0,
+                        context.state.rules.borrow().drop_zone_radius + 120.0,
                     )
                 }) {
                     do_move = false;
@@ -75,7 +76,7 @@ impl GroundAI {
                     do_move = false;
                 }
             }
-            if core.is_none() && (!context.state.rules.waves || spawner.is_none()) {
+            if core.is_none() && (!context.state.rules.borrow().waves || spawner.is_none()) {
                 do_move = false;
             }
             moved = do_move;

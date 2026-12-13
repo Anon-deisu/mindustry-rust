@@ -192,6 +192,22 @@ pub struct ConnectPacket {
     pub mobile: bool,
     pub color: i32,
 }
+/// ConnectPacketEvent and admission read and mutate one decoded packet body.
+#[derive(Clone, Debug)]
+pub struct ConnectPacketRef(std::rc::Rc<std::cell::RefCell<ConnectPacket>>);
+impl ConnectPacketRef {
+    pub fn new(packet: ConnectPacket) -> Self {
+        Self(std::rc::Rc::new(std::cell::RefCell::new(packet)))
+    }
+    pub fn borrow(&self) -> std::cell::Ref<'_, ConnectPacket> { self.0.borrow() }
+    pub fn borrow_mut(&self) -> std::cell::RefMut<'_, ConnectPacket> { self.0.borrow_mut() }
+    pub fn allocation_id(&self) -> usize { std::rc::Rc::as_ptr(&self.0) as usize }
+}
+impl PartialEq for ConnectPacketRef {
+    fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.0, &other.0) }
+}
+impl Eq for ConnectPacketRef {}
+
 impl Packet for ConnectPacket {
     fn priority(&self) -> i32 {
         PRIORITY_HIGH

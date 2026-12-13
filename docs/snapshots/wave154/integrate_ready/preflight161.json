@@ -1,0 +1,728 @@
+{
+  "status": "FROZEN",
+  "prior_manifest_sha256": "f3dc28e4602051b2d1b26d544c06373abeff8de7072c1b8c1dcc60449815b715",
+  "selected": [
+    {
+      "package": "map_runtime161",
+      "manifest_sha256": "bcfc4235692a33effe3c835ea186867e8484171b7f8c7db687b04becdb374e32",
+      "patch_sha256": "aa261f8d38aac1fd37c8e0b7d0a6961b2288f0d41c7d956b526a79fabe9df112",
+      "paths": [
+        "crates/desktop/src/data_patch_editor.rs",
+        "crates/desktop/src/lib.rs",
+        "crates/desktop/src/native_network.rs",
+        "crates/mindustry/src/io/map_io.rs",
+        "crates/mindustry/src/io/network_io.rs",
+        "crates/mindustry/src/io/save_runtime.rs",
+        "crates/mindustry/src/modding/data_patcher.rs"
+      ]
+    },
+    {
+      "package": "map_unit161",
+      "manifest_sha256": "d5de6f1f321b483fc197efffcd195e85ca983247806223539782ea05f8f368c0",
+      "patch_sha256": "e3e19bd8cae88b0929671e6f4393d1478c4889170fa56d289ba689c934f2e3d3",
+      "paths": [
+        "crates/mindustry/src/entities/unit_type_store.rs",
+        "crates/mindustry/src/modding/content_parser/unit_content.rs",
+        "crates/mindustry/src/modding/content_parser.rs",
+        "crates/mindustry/src/modding/data_patcher.rs"
+      ]
+    },
+    {
+      "package": "map_weather161",
+      "manifest_sha256": "06705eb8ac2e1c2130d70bf7df89196cd67629a52f3a3997d621f05e9576972e",
+      "patch_sha256": "a0b2714d52f7542531405cb60947b54c289e69fd7303ef7917f45b6a87ac4fc3",
+      "paths": [
+        "crates/mindustry/src/entities/weather_world.rs",
+        "crates/mindustry/src/modding/console_content_host.rs",
+        "crates/mindustry/src/modding/content_parser/weather_content.rs",
+        "crates/mindustry/src/modding/data_patcher.rs"
+      ]
+    },
+    {
+      "package": "map_lifecycle161",
+      "manifest_sha256": "446302bb49bc905cfa9ccf0b7da01e24a9815ad6bbfd72d8ddf2a815015dd839",
+      "patch_sha256": "b341d3fb93cc992f73087785ce4dd8ba4677d70d976883d0d312d84606c4e67b",
+      "paths": [
+        "crates/mindustry/src/content/registry.rs",
+        "crates/mindustry/src/modding/data_patcher.rs",
+        "crates/mindustry/src/type_/item_store.rs",
+        "crates/mindustry/src/type_/liquid_store.rs",
+        "crates/mindustry/src/type_/status_effect_store.rs",
+        "crates/mindustry/src/world/block_store.rs"
+      ]
+    },
+    {
+      "package": "map_icons161",
+      "manifest_sha256": "726cbf4e5f60451508d34ba73665fe45bd1595f3a35ff541649a421bcfc566ef",
+      "patch_sha256": "1ed8eb2c34a2ced90049386830ac8d9270b81db480f44c115d237a47c34b5890",
+      "paths": [
+        "crates/desktop/src/asset_runtime.rs",
+        "crates/desktop/src/data_patch_editor.rs",
+        "crates/desktop/src/lib.rs",
+        "crates/desktop/src/map_assets_editor.rs",
+        "crates/desktop/src/map_assets_icons.rs",
+        "crates/desktop/src/map_assets_runtime.rs",
+        "crates/desktop/src/mod_atlas.rs",
+        "crates/mindustry/src/graphics/unit_icons.rs",
+        "crates/mindustry/src/modding/data_manager.rs"
+      ]
+    }
+  ],
+  "audit": [
+    {
+      "path": "crates/desktop/src/data_patch_editor.rs",
+      "owner": "map_icons161",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              14,
+              14
+            ],
+            "current_lines": [
+              14,
+              14
+            ],
+            "old_sha256_lf": "571a11c8d2a0d68bb55371237e8fbde2b89ff766a934ea05b1fe4b8fbe6fb6c6",
+            "new_sha256_lf": "0fa35ecb75a492a8501fe4c8b433588fa9f88ca757ae430634dda01cc8666368"
+          },
+          {
+            "base_lines": [
+              80,
+              91
+            ],
+            "current_lines": [
+              80,
+              91
+            ],
+            "old_sha256_lf": "83b826607e0e65c54069f1034660d24217c1a30ad8cda01ce3a4767ff88c30e6",
+            "new_sha256_lf": "47097e4add8144c272a6ebde4b3cf9f256bdbd080d2715b9370d553a3a8fc744"
+          },
+          {
+            "base_lines": [
+              96,
+              96
+            ],
+            "current_lines": [
+              96,
+              96
+            ],
+            "old_sha256_lf": "09e16ab0e6876a0f5ed9277e09387b0be02023892fa945df5008fa138fc61315",
+            "new_sha256_lf": "6c4c1955c2c45f955e0549512c728f875d7c262f82acf1d896d70b26639afac5"
+          },
+          {
+            "base_lines": [
+              105,
+              105
+            ],
+            "current_lines": [
+              105,
+              105
+            ],
+            "old_sha256_lf": "f196ff7dcfa73d3d1428cc81da7c1fd61b04cd5ebf03487e57c4f433197d2b88",
+            "new_sha256_lf": "ce6ff58228a7f232992e40084759f1b3a44c2b9f96b98c3fbf279ac4145130b9"
+          },
+          {
+            "base_lines": [
+              152,
+              156
+            ],
+            "current_lines": [
+              152,
+              156
+            ],
+            "old_sha256_lf": "3bd4b5d1eaf7dddb9b5ee66fc9b82ed3bd3f33052f650fa7772d8f73f7788e24",
+            "new_sha256_lf": "0920231a5789888b2a75bf2db2e1aed0a645dde950b6846edd4495dc403acd0e"
+          },
+          {
+            "base_lines": [
+              168,
+              168
+            ],
+            "current_lines": [
+              168,
+              168
+            ],
+            "old_sha256_lf": "72960a24a9644b1f997ae959e36ba141cabcbe5f93c8ed856f6e88af3d0d7720",
+            "new_sha256_lf": "66856d12872c1268764d8390086d845a56afb89ab6986c783882a70d262e3c2c"
+          },
+          {
+            "base_lines": [
+              262,
+              262
+            ],
+            "current_lines": [
+              263,
+              263
+            ],
+            "old_sha256_lf": "4093dce02fa3e5c0b8c1c86ac67e8763e3a249aaad01f9a8ede2d6727150bd78",
+            "new_sha256_lf": "af6c0c1210af385ed5f120b2d5d89fb2f85893db3088f646da7d4d76c0a82d1e"
+          },
+          {
+            "base_lines": [
+              280,
+              280
+            ],
+            "current_lines": [
+              284,
+              284
+            ],
+            "old_sha256_lf": "ca54976805f2319aa98ed1386e562d171960d0c465580a21e28c55abdf17467f",
+            "new_sha256_lf": "1c60a3dde066a41635c20314ed11f5e0b76e801fbbd262740e29a63c70dc6d5c"
+          },
+          {
+            "base_lines": [
+              282,
+              282
+            ],
+            "current_lines": [
+              286,
+              286
+            ],
+            "old_sha256_lf": "f9b1982e8dd748118146b39a2d0062f4081e34779b8675c234c4fb124dc39390",
+            "new_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "path": "crates/desktop/src/lib.rs",
+      "owner": "map_icons161",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              665,
+              665
+            ],
+            "current_lines": [
+              665,
+              665
+            ],
+            "old_sha256_lf": "aaff8e6dfa3f81f02dfc51424be3a8b12e3bb4c8a51f92537d2acf56221bc139",
+            "new_sha256_lf": "7bcddfe31316cdc65c421382d393cf2f9ee6e1b3bf3fd7d61266043b8c2ae7f3"
+          },
+          {
+            "base_lines": [
+              686,
+              686
+            ],
+            "current_lines": [
+              686,
+              686
+            ],
+            "old_sha256_lf": "eebaf41d7acc64a6185028f5c15717d5da37f9fcab1436d8253a844ba076cec3",
+            "new_sha256_lf": "3961a592c4d3a7aa3b4810148a56950280b77422a3d8c0b4d301359529ccd33a"
+          },
+          {
+            "base_lines": [
+              899,
+              907
+            ],
+            "current_lines": [
+              899,
+              907
+            ],
+            "old_sha256_lf": "b839cb437c888b74c2445f71179dda83924f44135446c537cbaf207734bc3e40",
+            "new_sha256_lf": "496f5bf58c642ec5f5bdff0faaa1b435f0278b0d0a54eaec555590688e249072"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/modding/data_patcher.rs",
+      "owner": "map_unit161",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              292,
+              291
+            ],
+            "current_lines": [
+              296,
+              295
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "ed0f02267902721b9313a66cb256b041648b26cd464fb3de74b4d5e2e0402350"
+          },
+          {
+            "base_lines": [
+              802,
+              802
+            ],
+            "current_lines": [
+              806,
+              806
+            ],
+            "old_sha256_lf": "de6654fa5fa2ae743ccd29014aab510645c3d92d2dcb8dd94ddc7172ea77dec1",
+            "new_sha256_lf": "d39f170f6653c37234a3f39ecd8b35d3ac344ef27509dddb8c462a0c9349ed63"
+          },
+          {
+            "base_lines": [
+              821,
+              820
+            ],
+            "current_lines": [
+              825,
+              824
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "fc6ba980dc01213f67adf7aa2e6494df7031de117d41aa50314d1128238a80cd"
+          },
+          {
+            "base_lines": [
+              864,
+              863
+            ],
+            "current_lines": [
+              868,
+              867
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "ee23b86932602859075d44ce74b2dbec83747a013de130f9ffe611499d6d238f"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/modding/data_patcher.rs",
+      "owner": "map_weather161",
+      "proof": {
+        "combined_config_arms": [
+          "UnitType",
+          "Weather"
+        ]
+      }
+    },
+    {
+      "path": "crates/mindustry/src/modding/data_patcher.rs",
+      "owner": "map_weather161",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              139,
+              138
+            ],
+            "current_lines": [
+              143,
+              142
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "d92b8f01534bd9d31777959f5ee42c02e52b2ad55eaa465efb8b4741216398a1"
+          },
+          {
+            "base_lines": [
+              223,
+              222
+            ],
+            "current_lines": [
+              227,
+              226
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "d02f4e093e80dca0405fa3b00f14dd9c699ca2b592b0c95ab3d0030052565e0f"
+          },
+          {
+            "base_lines": [
+              794,
+              795
+            ],
+            "current_lines": [
+              799,
+              800
+            ],
+            "old_sha256_lf": "c4569977385c69c86a6de28a88db7d02848efb3f71cb3e285105d43691244ad5",
+            "new_sha256_lf": "eb8a8968cd94023a9ee2e18716763cfc3f16e27ce324f546f626aaab98b7d02a"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/modding/data_patcher.rs",
+      "owner": "map_lifecycle161",
+      "proof": {
+        "applied": [
+          {
+            "base_lines": [
+              3,
+              3
+            ],
+            "current_lines": [
+              3,
+              3
+            ],
+            "old_sha256_lf": "5c9685f16d0a6649705d834c1582fe641ed4f8b711472c87e92d29756ea5ecc5",
+            "new_sha256_lf": "ca8f8325e5ac81c288c4b5896fed9406a003f1d7e8cbb699fcad0d79afab6b98"
+          },
+          {
+            "base_lines": [
+              259,
+              258
+            ],
+            "current_lines": [
+              273,
+              272
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "8305cd4e83fe08816c8c5a89236d5c6b2847edddaecb0edbb473173f506ec27e"
+          },
+          {
+            "base_lines": [
+              308,
+              307
+            ],
+            "current_lines": [
+              323,
+              322
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "6100352fac2a53f9bf1389efa76188061e20f52dcb186e5b7712c46479b3718e"
+          },
+          {
+            "base_lines": [
+              316,
+              316
+            ],
+            "current_lines": [
+              331,
+              331
+            ],
+            "old_sha256_lf": "d34d18a0459ba6c317bec3aa44a9cb80ee79bf7c842a7fc09555b821379188a8",
+            "new_sha256_lf": "e1f0a0d573f7d84dfafad3dd2f3f031838782ca9bba4cefb4d543ff79cb73f2b"
+          },
+          {
+            "base_lines": [
+              325,
+              324
+            ],
+            "current_lines": [
+              340,
+              339
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "2ec1f2b5d474a91ef106a839e9a2ebe8cc01adecfa008ecb6e03b9aea35976c4"
+          },
+          {
+            "base_lines": [
+              347,
+              347
+            ],
+            "current_lines": [
+              362,
+              362
+            ],
+            "old_sha256_lf": "20ef4d15857974078cf3a0a4683c87f5d33f79bc2a8caebf9858853542b2bd54",
+            "new_sha256_lf": "54848b66d5fbd49d64a63d44b0db61888632c468af1b9dec503fa28674bb7933"
+          },
+          {
+            "base_lines": [
+              352,
+              351
+            ],
+            "current_lines": [
+              367,
+              366
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "4bbb05ba0c2db4cf3ff4dbc8de0c2b648d8f7908eb3320a80ed497d7e7708657"
+          },
+          {
+            "base_lines": [
+              355,
+              364
+            ],
+            "current_lines": [
+              370,
+              379
+            ],
+            "old_sha256_lf": "b0a54aad4748d4996b8f08e3f224873ca646c17118c6e18e54a26dfffda41770",
+            "new_sha256_lf": "2f2405df4d6fce7a60ea513c091951fae796cfe42b4cd3f30bfe85a490711a7a"
+          },
+          {
+            "base_lines": [
+              369,
+              368
+            ],
+            "current_lines": [
+              384,
+              383
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "a8ed025391784e759c4f969b7ff09dd8df4aad5ad1bb4eb1907a363a3fd389eb"
+          },
+          {
+            "base_lines": [
+              371,
+              371
+            ],
+            "current_lines": [
+              386,
+              386
+            ],
+            "old_sha256_lf": "85620221e793dd704890fff32d09f33efc1dad5242701ffd1125c10a12731dfe",
+            "new_sha256_lf": "05840e3d8d84feb3d39c9fdd4e74e591f0faa3a309be4dc1a12cde1a92e61682"
+          },
+          {
+            "base_lines": [
+              375,
+              376
+            ],
+            "current_lines": [
+              390,
+              391
+            ],
+            "old_sha256_lf": "b087853f88074981e7930c35b7a69cea0f1aea13871a404c3430e8b2ebd2b5d9",
+            "new_sha256_lf": "7acf02d6dd5b5dc23252ff3ece327f769651de7b78d62385a051fa9fa95edde6"
+          },
+          {
+            "base_lines": [
+              379,
+              383
+            ],
+            "current_lines": [
+              394,
+              398
+            ],
+            "old_sha256_lf": "32b6bb698fba4b32d7c13d806af1b8dbc8ece51698f51e13b0c6eeab5789712a",
+            "new_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "base_lines": [
+              385,
+              392
+            ],
+            "current_lines": [
+              400,
+              407
+            ],
+            "old_sha256_lf": "e4653b32c2f68e28b169e587c4f39206862d942a691963160d07c32e01569033",
+            "new_sha256_lf": "03ff441eed9bca9788025438d4ae6346de8e0256b495318da30784b8d2e9a750"
+          },
+          {
+            "base_lines": [
+              398,
+              400
+            ],
+            "current_lines": [
+              413,
+              415
+            ],
+            "old_sha256_lf": "0352314b74997ddd96f4c27daca46ea75357b48abcc13fe6b39227c75e99adeb",
+            "new_sha256_lf": "1bb6a9c00bdbb51ae2c7076d041941b5608d827333b32e54e3c191f03eb8c8d6"
+          },
+          {
+            "base_lines": [
+              404,
+              406
+            ],
+            "current_lines": [
+              419,
+              421
+            ],
+            "old_sha256_lf": "4c91410b332551e90071385cccc9e5b959915e0752176029d19c3e3c780a41cf",
+            "new_sha256_lf": "4073e5c525154042b6f6b9659d9aa8c06282c249eae8e6361ef6ccf67ec2b451"
+          },
+          {
+            "base_lines": [
+              408,
+              412
+            ],
+            "current_lines": [
+              423,
+              427
+            ],
+            "old_sha256_lf": "a50d7a1db84a4c8da7305c0504e5c81156ce8b7d6a24533664e0227ce8f5b913",
+            "new_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "base_lines": [
+              414,
+              417
+            ],
+            "current_lines": [
+              429,
+              432
+            ],
+            "old_sha256_lf": "d6ed2c51bf7cc258684f4599f5df3e4b548b0fad2a067664f2cd1cb3dbc12f23",
+            "new_sha256_lf": "2e016679143116c90202916e6295d768cc3958172300f0c1fadccc81b01a4c4e"
+          },
+          {
+            "base_lines": [
+              419,
+              424
+            ],
+            "current_lines": [
+              434,
+              439
+            ],
+            "old_sha256_lf": "a358e8b545659c837f585ec66435bb6440a146b05027934ab545c693f5cb3971",
+            "new_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "base_lines": [
+              426,
+              428
+            ],
+            "current_lines": [
+              441,
+              443
+            ],
+            "old_sha256_lf": "4c91410b332551e90071385cccc9e5b959915e0752176029d19c3e3c780a41cf",
+            "new_sha256_lf": "971d44a0cfe9cd6a136cd18c6ec34069466090a242e4c4e4cbe25f2e3e8cd967"
+          },
+          {
+            "base_lines": [
+              430,
+              431
+            ],
+            "current_lines": [
+              445,
+              446
+            ],
+            "old_sha256_lf": "073dbf29ce0597d4bd525280c25509ac95f505c2d3278e3716e63285c2cb0f55",
+            "new_sha256_lf": "83c493a5d49279ebad110e6c17961629bafdafc52324c96c2eaba543ae68bf09"
+          },
+          {
+            "base_lines": [
+              445,
+              445
+            ],
+            "current_lines": [
+              460,
+              460
+            ],
+            "old_sha256_lf": "4d0fdb36b9cea262767b8fa7d369e7f55b72393e0c1811409117d0751c5ceed4",
+            "new_sha256_lf": "4ab7df451e216f2975ff2e2f3c64fe963ab34b369c073cd84b4d8bc17a4843ba"
+          },
+          {
+            "base_lines": [
+              462,
+              462
+            ],
+            "current_lines": [
+              477,
+              477
+            ],
+            "old_sha256_lf": "4b51b466e4e55ede20dd8526d7cfabfbb51fc5ae701789278490bb606191a79d",
+            "new_sha256_lf": "61697aed902028d07ac2a1ca86dc50e61967231eafbfc506d2e8bd1930b585d3"
+          },
+          {
+            "base_lines": [
+              465,
+              464
+            ],
+            "current_lines": [
+              480,
+              479
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "8bc993c35334e74081333858c28ca3489b5817f83235921f16d6c2e82b2d42ad"
+          },
+          {
+            "base_lines": [
+              474,
+              481
+            ],
+            "current_lines": [
+              489,
+              496
+            ],
+            "old_sha256_lf": "7aa8f0103c7105d28d39acfe5244ba1f23d0b78a7d4d8c535728800fb60da39d",
+            "new_sha256_lf": "ce1f3e0ebc1c864bb1c406c645cfe0d8edbbbc6e5993fbeea44de244bea9d79b"
+          },
+          {
+            "base_lines": [
+              487,
+              487
+            ],
+            "current_lines": [
+              502,
+              502
+            ],
+            "old_sha256_lf": "f4d1e2b69f124aae4bd0658b88f7f95440f46b0c346201d15843c7a39317704b",
+            "new_sha256_lf": "30bf902173798178448bb9c7ac1d8372287e1cb5db5125d4e5e33c5d32ab2e39"
+          },
+          {
+            "base_lines": [
+              492,
+              517
+            ],
+            "current_lines": [
+              507,
+              532
+            ],
+            "old_sha256_lf": "6640a897e4414abca8d065ab683f6776689ea1430e2cfd5564d8808d85a0c1ed",
+            "new_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "base_lines": [
+              781,
+              780
+            ],
+            "current_lines": [
+              796,
+              795
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "b5335325437326f36337e3e9449de3ff98f3734deed7063289ee70c5c4bd02e5"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    }
+  ],
+  "changed_paths": [
+    "crates/desktop/src/asset_runtime.rs",
+    "crates/desktop/src/data_patch_editor.rs",
+    "crates/desktop/src/lib.rs",
+    "crates/desktop/src/map_assets_editor.rs",
+    "crates/desktop/src/map_assets_icons.rs",
+    "crates/desktop/src/map_assets_runtime.rs",
+    "crates/desktop/src/mod_atlas.rs",
+    "crates/desktop/src/native_network.rs",
+    "crates/mindustry/src/content/registry.rs",
+    "crates/mindustry/src/entities/unit_type_store.rs",
+    "crates/mindustry/src/entities/weather_world.rs",
+    "crates/mindustry/src/graphics/unit_icons.rs",
+    "crates/mindustry/src/io/map_io.rs",
+    "crates/mindustry/src/io/network_io.rs",
+    "crates/mindustry/src/io/save_runtime.rs",
+    "crates/mindustry/src/modding/console_content_host.rs",
+    "crates/mindustry/src/modding/content_parser.rs",
+    "crates/mindustry/src/modding/data_manager.rs",
+    "crates/mindustry/src/modding/data_patcher.rs",
+    "crates/mindustry/src/modding/content_parser/unit_content.rs",
+    "crates/mindustry/src/modding/content_parser/weather_content.rs",
+    "crates/mindustry/src/type_/item_store.rs",
+    "crates/mindustry/src/type_/liquid_store.rs",
+    "crates/mindustry/src/type_/status_effect_store.rs",
+    "crates/mindustry/src/world/block_store.rs"
+  ],
+  "shared_paths": {
+    "crates/desktop/src/data_patch_editor.rs": [
+      "map_runtime161",
+      "map_icons161"
+    ],
+    "crates/desktop/src/lib.rs": [
+      "map_runtime161",
+      "map_icons161"
+    ],
+    "crates/mindustry/src/modding/data_patcher.rs": [
+      "map_runtime161",
+      "map_unit161",
+      "map_weather161",
+      "map_lifecycle161"
+    ]
+  }
+}

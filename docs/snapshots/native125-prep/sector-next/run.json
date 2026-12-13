@@ -1,0 +1,38 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic125c-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native125-prep\\sector-next\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "350",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native125-prep\\sector-next\\input.events"
+  ],
+  "exe_sha256": "98bb2ebf674a752ae5fa43556812ee91f215dfaab6fe59f7f818ac468dfcea5c",
+  "source_manifest_sha256": "504839e3109d479ab323485524daeef108e16878779a5f1715df2110b67577fe",
+  "user_settings_before": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "profile_settings_at_launch": "ee1a2cd51eb3115dee03b00b8ce2cf5498fdd368fa6a81ecf79a4bcf377ba43a",
+  "started_utc": "2026-12-06T10:00:02.614734+00:00",
+  "purpose": "Load prior genuine saved scenario, open actual Console by F8 and enter actualpublicSector accessor,realUniverse getLight,sharednear/info anditerator expression",
+  "root_exe_sha256_before": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "window_owner": "root/native123_prepare, authorized by root after123d workspace build",
+  "pid": 35604,
+  "exit_code": 0,
+  "user_settings_after": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "root_exe_sha256_after": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "captures": {
+    "sector-result.png": "5f9ff269df2c41d846394d525ed1d4ebd05c9b8bde9a2452f8a005ce17759051"
+  },
+  "ended_utc": "2026-12-06T10:00:12.565567+00:00"
+}

@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/entities/pattern/ShootHelix.java
-use super::{ShootPattern, Shot, ShotHandler};
+use super::{ShootPattern, Shot, ShotHandler, TryShotHandler};
 use crate::arc::math::{Mathf, Rand};
 use std::rc::Rc;
 
@@ -30,11 +30,31 @@ impl ShootHelix {
     }
     pub fn shoot(
         &self,
-        _total_shots: i32,
+        total_shots: i32,
         random: &mut Rand,
         handler: &mut ShotHandler<'_>,
-        _increment: Option<&mut dyn FnMut()>,
+        increment: Option<&mut dyn FnMut()>,
     ) {
+        match self.try_shoot(
+            total_shots,
+            random,
+            &mut |shot, random| {
+                handler(shot, random);
+                Ok::<(), std::convert::Infallible>(())
+            },
+            increment,
+        ) {
+            Ok(()) => (),
+            Err(never) => match never {},
+        }
+    }
+    pub fn try_shoot<E>(
+        &self,
+        _total_shots: i32,
+        random: &mut Rand,
+        handler: &mut TryShotHandler<'_, E>,
+        _increment: Option<&mut dyn FnMut()>,
+    ) -> Result<(), E> {
         for i in 0..self.base.shots {
             for sign in [-1.0, 1.0] {
                 let (scl, mag, offset) = (self.scl, self.mag, self.offset);
@@ -51,8 +71,9 @@ impl ShootHelix {
                         delta,
                     );
                 }));
-                handler(shot, random);
+                handler(shot, random)?;
             }
         }
+        Ok(())
     }
 }

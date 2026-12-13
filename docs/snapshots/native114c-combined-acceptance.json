@@ -1,0 +1,39 @@
+{
+  "recorded_utc": "2026-12-05T06:12:43.098271+00:00",
+  "accepted_scopes": [
+    "campaign_first_sector_entry_and_unpaused_progress",
+    "existing_build_save_demolish_reset_load_post_load_demolish"
+  ],
+  "snapshot": "diagnostic114c-src",
+  "manifest_sha256": "3150a7eb0f214615e4868ac848f9d42e9d6bdc8807c94910611b1e01027ecea5",
+  "exe_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+  "runs": [
+    {
+      "scope": "campaign",
+      "acceptance": "native114c-acceptance.json",
+      "acceptance_sha256": "f4564f88515909c8c1afbb84b34fa37132a05bc0c951284fcb639a38d504d7bd",
+      "run": "native114c-campaign-run.json",
+      "pid": 51572
+    },
+    {
+      "scope": "baseline",
+      "acceptance": "native114c-save-acceptance.json",
+      "acceptance_sha256": "dd9b70ab24db6bececc8dc9df3490d292f671eb6882a0ac4605b3ed28f937c4e",
+      "run": "native114c-save-run.json",
+      "pid": 52100
+    }
+  ],
+  "root_artifact_replaced": true,
+  "root_visual_baseline_acceptance": "passed",
+  "scope_limit": "Only these actual scenarios; not all game features or exact complete UI fidelity.",
+  "root_visual_campaign_acceptance": "passed",
+  "root_visual_acceptance_authority": "root explicit install authorization after personally viewing campaign landed/final and baseline loaded/final plus actual trace/MSAV evidence",
+  "root_visual_captures": {
+    "native114c-campaign-landed.png": "8cb4ce1adf81769723e232cb8f17e8c31a6206f5c2564565e10dd1ea3c084ff6",
+    "native114c-campaign-final.png": "8e6457c29a33cdcbd386ba1bbba59c018930b65a94510cdce9c4bb0918c76b84",
+    "native114c-save-loaded.png": "6a3d8894b6fa80e65e1f92b9e949626639ae7058de96ac6049f264d73bffebc8",
+    "native114c-save-final.png": "0ba02cd4863262309009e35b0c970cb42ecffc28b16496f6c2becbaf60f1684a"
+  },
+  "installed_utc": "2026-12-05T06:16:35.184510+00:00",
+  "installed_root_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8"
+}

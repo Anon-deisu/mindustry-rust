@@ -1,0 +1,84 @@
+5 block port89-item-transport-prism-conveyor
+6 block port89-item-transport-prism-armored-conveyor
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 472.5
+36 left down
+37 left up
+45 text Maze
+55 move 351 390
+56 left down
+57 left up
+70 move 712.5 222
+71 left down
+72 left up
+85 move 840 927
+86 left down
+87 left up
+190 trace transport-sandbox-player
+220 trace transport-sandbox-ready
+230 move 1237.5 787.5
+231 left down
+233 left up
+240 move 937.5 723
+241 left down
+243 left up
+245 trace transport-first-conveyor
+250 key left down
+251 key left up
+255 trace selected-mod-armored-conveyor
+260 key left down
+261 key left up
+265 trace selected-mod-conveyor
+270 key left down
+271 key left up
+275 trace selected-item-void
+280 key left down
+281 key left up
+285 trace selected-item-source
+300 move 771 525
+301 left down
+303 left up
+370 trace item-source-built
+380 key right down
+381 key right up
+385 trace selected-item-void
+390 move 867 525
+391 left down
+393 left up
+460 trace item-void-built
+470 key right down
+471 key right up
+475 trace selected-mod-conveyor
+476 move 803 525
+477 scroll -1
+480 move 803 525
+481 left down
+483 left up
+550 trace mod-conveyor-built-east
+560 key right down
+561 key right up
+565 trace selected-mod-armored-conveyor
+570 move 835 525
+571 left down
+573 left up
+640 trace item-chain-built
+650 right down
+651 right up
+660 move 771 525
+661 left down
+663 left up
+690 move 681 575
+691 left down
+693 left up
+710 trace item-source-copper
+715 move 867 525
+740 trace item-flow-pending
+775 trace item-belt-position-a
+776 trace item-belt-position-b
+900 trace item-flow-active
+1100 trace item-flow-measured
+1100 capture target/verification/next89-transport-item-flow.png
+1120 atlas port89-item-transport-prism-conveyor-0-0 target/verification/next89-transport-item-conveyor-atlas.png
+1121 atlas port89-item-transport-prism-armored-conveyor-0-0 target/verification/next89-transport-item-armored-atlas.png

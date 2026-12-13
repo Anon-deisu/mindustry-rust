@@ -1,44 +1,20 @@
 // Source: core/src/mindustry/type/StatusEffect.java
 use crate::world::meta::{Stat, StatUnit, StatValue, Stats};
 use crate::{
-    ContentId, TeamId,
-    arc::{
-        graphics::Color,
-        math::{Mathf, Rand},
-    },
-    ctype::{ContentType, UnlockableContent},
-    entities::units::StatusEntry,
+    ContentId,
+    arc::graphics::Color,
+    ctype::{ContentRef, ContentType, UnlockableContent},
 };
 use std::collections::{HashMap, HashSet};
 
-pub trait StatusTarget {
-    fn damage_continuous_pierce(&mut self, amount: f32, delta: f32);
-    fn damage_pierce(&mut self, amount: f32);
-    fn damage(&mut self, amount: f32);
-    fn heal(&mut self, amount: f32);
-    fn position(&self) -> (f32, f32);
-    fn hit_size(&self) -> f32;
-    fn bounds(&self) -> f32;
-    fn team(&self) -> TeamId;
-    fn in_fog_to_player(&self) -> bool;
-    fn emit_effect(&mut self, effect: &str, x: f32, y: f32, color: Color, parentize: bool);
-    fn trigger(&mut self, trigger: &str);
-}
+/// The original StatusEffect identity; loader ordinals are metadata, not equality.
+pub type StatusEffectRef = ContentRef;
 
 #[derive(Clone, Copy, Debug)]
 pub enum StatusDamage {
     Transition,
     Fixed(f32),
 }
-impl StatusDamage {
-    fn value(self, current: f32) -> f32 {
-        match self {
-            Self::Transition => current,
-            Self::Fixed(value) => value,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub enum StatusTransition {
     Opposite,
@@ -54,7 +30,7 @@ pub enum StatusTransition {
     ChangeExtend,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct StatusEffect {
     pub unlockable: UnlockableContent,
     pub damage_multiplier: f32,
@@ -81,10 +57,10 @@ pub struct StatusEffect {
     pub apply_extend: bool,
     pub apply_color: Color,
     pub parentize_apply_effect: bool,
-    pub affinities: HashSet<ContentId>,
-    pub opposites: HashSet<ContentId>,
+    pub affinities: HashSet<StatusEffectRef>,
+    pub opposites: HashSet<StatusEffectRef>,
     pub outline: bool,
-    pub transitions: HashMap<ContentId, StatusTransition>,
+    pub transitions: HashMap<StatusEffectRef, StatusTransition>,
 }
 impl StatusEffect {
     pub fn new(id: ContentId, name: impl Into<String>) -> Self {
@@ -130,8 +106,8 @@ impl StatusEffect {
     }
     pub fn compute_stats(
         &self,
-        statuses: &[StatusEffect],
-        emoji: impl Fn(ContentId) -> String,
+        statuses: &super::StatusEffectStore,
+        emoji: impl Fn(&StatusEffect) -> String,
         damage_label: &str,
     ) -> Stats {
         let mut stats = Stats::default();
@@ -160,26 +136,26 @@ impl StatusEffect {
                 StatUnit::PER_SECOND,
             );
         }
-        let mut opposites: Vec<_> = self.opposites.iter().copied().collect();
-        opposites.sort();
-        for id in opposites {
+        let mut opposites: Vec<_> = self.opposites.iter().cloned().collect();
+        opposites.sort_by_key(ContentRef::id);
+        for reference in opposites {
             stats.add(
                 Stat::OPPOSITES,
-                StatValue::Text(format!("{}{}", emoji(id), statuses[id as usize])),
+                StatValue::Text(format!("{}{}", emoji(statuses.resolve(&reference)), statuses.resolve(&reference))),
             );
         }
         let mut reacts = false;
         if self.reactive {
             if let Some(other) = statuses
                 .iter()
-                .find(|status| status.affinities.contains(&self.id))
+                .find(|status| status.affinities.contains(&self.reference()))
             {
                 if other.transition_damage > 0.0 {
                     stats.add(
                         Stat::REACTIVE,
                         StatValue::Text(format!(
                             "{}{} / [accent]{}[lightgray] {}",
-                            emoji(other.id),
+                            emoji(other),
                             other,
                             other.transition_damage as i32,
                             damage_label
@@ -190,12 +166,12 @@ impl StatusEffect {
             }
         }
         if !reacts {
-            let mut affinities: Vec<_> = self.affinities.iter().copied().collect();
-            affinities.sort();
-            for id in affinities {
+            let mut affinities: Vec<_> = self.affinities.iter().cloned().collect();
+            affinities.sort_by_key(ContentRef::id);
+            for reference in affinities {
                 stats.add(
                     Stat::AFFINITIES,
-                    StatValue::Text(format!("{}{}", emoji(id), statuses[id as usize])),
+                    StatValue::Text(format!("{}{}", emoji(statuses.resolve(&reference)), statuses.resolve(&reference))),
                 );
             }
             if !self.affinities.is_empty() && self.transition_damage != 0.0 {
@@ -210,124 +186,13 @@ impl StatusEffect {
         }
         stats
     }
-    pub fn reacts_with(&self, effect: ContentId) -> bool {
-        self.transitions.contains_key(&effect)
+    pub fn reacts_with(&self, effect: &StatusEffectRef) -> bool {
+        self.transitions.contains_key(effect)
     }
-    pub fn trans(&mut self, effect: ContentId, handler: StatusTransition) {
+    pub fn trans(&mut self, effect: StatusEffectRef, handler: StatusTransition) {
         self.transitions.insert(effect, handler);
     }
-    pub fn update(
-        &self,
-        unit: &mut impl StatusTarget,
-        entry: &mut StatusEntry,
-        delta: f32,
-        headless: bool,
-        random: &mut Rand,
-    ) {
-        if self.damage > 0.0 {
-            unit.damage_continuous_pierce(self.damage, delta);
-        } else if self.damage < 0.0 {
-            unit.heal(-self.damage * delta);
-        }
-        if self.interval_damage_time > 0.0 {
-            entry.damage_time += delta;
-            if entry.damage_time >= self.interval_damage_time {
-                entry.damage_time %= self.interval_damage_time;
-                if self.interval_damage_pierce {
-                    unit.damage_pierce(self.interval_damage);
-                } else {
-                    unit.damage(self.interval_damage);
-                }
-            }
-        }
-        if !headless
-            && self.effect != "none"
-            && Mathf::chance_delta(random, self.effect_chance as f64, delta)
-            && !unit.in_fog_to_player()
-        {
-            let length = random.range(unit.hit_size() / 2.0);
-            let angle = random.random(0.0, Mathf::PI2);
-            let (x, y) = unit.position();
-            unit.emit_effect(
-                &self.effect,
-                x + Mathf::cos(angle) * length,
-                y + Mathf::sin(angle) * length,
-                self.color,
-                self.parentize_effect,
-            );
-        }
-    }
-    pub fn apply_transition(
-        &self,
-        unit: &mut impl StatusTarget,
-        to: ContentId,
-        entry: &mut StatusEntry,
-        time: f32,
-        wave_team: TeamId,
-        random: &mut Rand,
-    ) -> bool {
-        let Some(transition) = self.transitions.get(&to) else {
-            return false;
-        };
-        match *transition {
-            StatusTransition::Opposite => {
-                entry.time -= time * 0.5;
-                if entry.time <= 0.0 {
-                    entry.time = time;
-                    entry.effect = to;
-                }
-            }
-            StatusTransition::Damage {
-                amount,
-                piercing,
-                wave_trigger,
-            } => {
-                let amount = amount.value(self.transition_damage);
-                if piercing {
-                    unit.damage_pierce(amount);
-                } else {
-                    unit.damage(amount);
-                }
-                if unit.team() == wave_team {
-                    if let Some(trigger) = wave_trigger {
-                        unit.trigger(trigger);
-                    }
-                }
-            }
-            StatusTransition::Burning {
-                amount,
-                duration_cap,
-            } => {
-                unit.damage_pierce(amount.value(self.transition_damage));
-                let (x, y) = unit.position();
-                let half_bounds = unit.bounds() / 2.0;
-                unit.emit_effect(
-                    "burning",
-                    x + random.range(half_bounds),
-                    y + random.range(half_bounds),
-                    Color::WHITE,
-                    false,
-                );
-                entry.set(self.id, (time + entry.time).min(duration_cap));
-            }
-            StatusTransition::ChangeExtend => {
-                entry.set(to, entry.time + time);
-            }
-        }
-        true
-    }
-    pub fn applied(&self, unit: &mut impl StatusTarget, extend: bool) {
-        if !extend || self.apply_extend {
-            let (x, y) = unit.position();
-            unit.emit_effect(
-                &self.apply_effect,
-                x,
-                y,
-                self.apply_color,
-                self.parentize_apply_effect,
-            );
-        }
-    }
+
 }
 impl std::ops::Deref for StatusEffect {
     type Target = UnlockableContent;
@@ -345,3 +210,4 @@ impl std::fmt::Display for StatusEffect {
         f.write_str(&self.localized_name)
     }
 }
+

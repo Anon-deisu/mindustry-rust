@@ -1,0 +1,81 @@
+{
+  "status": "PROCESS_EXITED_REQUIRES_ROOT_REVIEW",
+  "snapshot": "ONE154b",
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin\\mindustry-desktop.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\join_acceptance\\runtime\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "240",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\join_acceptance\\runtime\\input.events"
+  ],
+  "exe_sha256": "685ed75ede3dc6469d84844ff249c49f9e1b3850fb30e882762e075eab7d83d6",
+  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE154b-final.json",
+  "source_manifest_sha256": "ecf5358b3a00ed48a68ae4702ac95800ff2715fd4e4a5995000a540b3376d51c",
+  "reviewed_source_manifest_sha256": "215058ee2d2f4ae41347a4874a4814f9585454487adf2ba8887f829d346c835f",
+  "input_sha256": "c6347aa10128432949e3442e24139a3175229fa282cee193767e47a10ed6ff8d",
+  "plan_sha256": "ffb8c401b1dbcb2443bb1da384664840598f3954409da7928e9c04d8f38f0abc",
+  "profile_seed_sha256": "82c8278229df9395e997109a8417631bc7420e77208fe5a260965e3cc8d51cb6",
+  "runner_sha256": "08d162e09788a22487a22ea6f510cb7916636c8ea2f84202d21a50726706fa36",
+  "capture_targets": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\join_acceptance\\runtime\\menu.png",
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\join_acceptance\\runtime\\play.png",
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\join_acceptance\\runtime\\join.png",
+    "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\join_acceptance\\runtime\\returned.png"
+  ],
+  "started_utc": "2026-12-10T04:08:54.661418+00:00",
+  "input_method": "Existing Inspection ordinary pointer/button handlers; hidden real renderer; no OS input or console",
+  "environment_override": {
+    "RUST_BACKTRACE": "full"
+  },
+  "canonical_profile_access": false,
+  "external_termination": false,
+  "pid": 29052,
+  "exit_code": 0,
+  "ended_utc": "2026-12-10T04:09:03.232856+00:00",
+  "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr_sha256": "8fccfda7bc956668faca8b7ee839581a876d7c044aa38dc3e2e2f936f944cc85",
+  "fixture_sha256_after": "82c8278229df9395e997109a8417631bc7420e77208fe5a260965e3cc8d51cb6",
+  "captures": {
+    "join.png": {
+      "sha256": "ee2d3853ec192108bf0babdf543b7b4dc6c60879a434ed1870c0cd9a9d42b39b",
+      "dimensions": [
+        1350,
+        1050
+      ]
+    },
+    "menu.png": {
+      "sha256": "42762db558edf497a12ac37fa9f64de13c5ca62577764da315cf30ff2780ded4",
+      "dimensions": [
+        1350,
+        1050
+      ]
+    },
+    "play.png": {
+      "sha256": "edcb87083ea9c157c04ee82809fd318354949f3f1692049315109d49cf0c1cef",
+      "dimensions": [
+        1350,
+        1050
+      ]
+    },
+    "returned.png": {
+      "sha256": "d7699763bb6f56d38ce90451f91044f502e99547d8cb5c357fcf98db3355521a",
+      "dimensions": [
+        1350,
+        1050
+      ]
+    }
+  }
+}

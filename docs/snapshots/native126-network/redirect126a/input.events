@@ -1,0 +1,26 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 367.5
+36 left down
+37 left up
+60 trace join-page
+60 capture D:/MDT/mindustryrust/target/verification/native126-network/redirect126a/join-page.png
+80 move 826.5 990
+81 left down
+82 left up
+85 trace address-dialog
+85 capture D:/MDT/mindustryrust/target/verification/native126-network/redirect126a/address-dialog.png
+90 key enter down
+91 key enter up
+105 trace remote-card
+105 capture D:/MDT/mindustryrust/target/verification/native126-network/redirect126a/remote-card.png
+125 move 500 500
+126 left down
+127 left up
+160 trace redirect-early
+160 capture D:/MDT/mindustryrust/target/verification/native126-network/redirect126a/redirect-early.png
+300 trace redirect-later
+300 capture D:/MDT/mindustryrust/target/verification/native126-network/redirect126a/redirect-later.png
+550 trace final-state
+550 capture D:/MDT/mindustryrust/target/verification/native126-network/redirect126a/final-state.png

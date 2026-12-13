@@ -1,0 +1,147 @@
+{
+  "recorded_utc": "2026-12-07T15:34:32.075771+00:00",
+  "executable": "Mindustry-Bundled.exe",
+  "executable_bytes": 75563008,
+  "executable_sha256": "8fc136ca4288aae7e768f6cbe2784240e4fa61c9b1381bf6f7534a7c2e132315",
+  "embedded_archive_offset": 197018,
+  "embedded_archive_bytes": 75304346,
+  "embedded_archive_sha256": "e4fda29f8c518daf9c94b82211f6125d598433d292fafaae74b39d77cdc17db4",
+  "embedded_files_verified": 2926,
+  "embedded_asset_files": 2881,
+  "embedded_asset_bytes": 65259103,
+  "official_asset_files_verified": 2874,
+  "game_snapshot": "diagnostic136a",
+  "display_version": "release build 160 (Rust port)",
+  "embedded_game_sha256": "66a3106e049cd76891500c81f7984080ba6ebf72621cbc1bd3c948d269dbb701",
+  "game_source_commit": null,
+  "game_source_base_commit": "bdaf3eb1fce9af79639ea9f32870eceae418c339",
+  "game_source_binding": "Complete corresponding source archive, exactly matched to the immutable 136a manifest; the base commit is not represented as the bundled final source.",
+  "game_source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "source_archive": "Mindustry-Bundled-Source.zip",
+  "source_archive_bytes": 6437667,
+  "source_archive_sha256": "454fd08dc16de0a9802e63395738416fc2695598ff78ba9cd5e3490f6be48cde",
+  "game_source_files_verified": 1955,
+  "source_archive_entries_reread_verified": 2028,
+  "source_archive_complete_actual_bytes_readback": true,
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "d509dbb36d210028044e0b0d46aa7bf8dacfca31b551756858575ebbf4d1c51a"
+  },
+  "build_evidence": "target/verification/delivery136a/bundle-staging/build-evidence.json",
+  "game_build_scope": "136a workspace check, desktop build and server build all succeeded.",
+  "native_acceptance": "Accepted according to the linked 136a root record; current wrapper not executed.",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native136a-acceptance.json",
+    "sha256": "bc04da7c427c89a199b3892643f7593da2eee611d5f9e7bbcb2ca4051e9fec73",
+    "verified": [
+      "Main menu visibly displays release build160 (Rust port); production Version::current feeds menu/network/mod/version consumers.",
+      "Actual sandbox shows unplaced Conveyor body and rotation arrow, invalid red overlap on core, and3x3 AirFactory preview. No building was placed to fake these previews.",
+      "Actual LiquidSource normal UI configuration to Water and Hydrogen renders bounded32px center with no error region;18x18 fixed center ROI changes139/277pixels between captures.",
+      "Actual136a desktop joins actual136a headless localhost16576 via normal UI, remainsPlaying and receives world/player. Normal construction ofDuo115,84 is independently confirmed by clientBuildingTrace and serverjs; red cursor ghost is not used as construction proof.",
+      "136a headless Fi expression checks walk/findAll/seq/FileFilter/FilenameFilter/callback error identity/copyFilesTo with private fixtures, allseven groups true, final fixture directory absent.",
+      "All related processes exit0; root directly reviewed key screenshots/logs and verified1955source hashes and both executable hashes once. Workspace check/desktop/server build all succeed."
+    ],
+    "scope_limits": [
+      "Complete original game/UI/mod/network parity remains unfinished; this is an incremental playable delivery.",
+      "Network acceptance is same-version localRust160 client/server plus one construction, not public servers, Java-server compatibility or full multiplayer.",
+      "Build160 is the user-requested build parameter on fixed upstream19a0f40; equality to the v160 tag was not verified. UI explicitly identifies Rust port.",
+      "No all-plan/turret/drag/blueprint ghost or every liquid/packed-atlas/mod configuration runtime claim.",
+      "HostDialog newTextField compiled but no dedicated full editing/port-state runtime acceptance in this delivery.",
+      "Fi only validates listedmethods and choseninputs, not all JavaFile platforms or collection semantics.",
+      "User effects-missing report remains backlog; no claim all visual effects are restored."
+    ]
+  },
+  "game_native_execution_evidence": {
+    "native136-sandbox/attempt2/acceptance.json": {
+      "record": "target/verification/native136-sandbox/attempt2/acceptance.json",
+      "sha256": "2318874f4bf027010dbcf075e68cc62209c573fb8c16eecbcf52feea1eff3291"
+    },
+    "native136-liquid/water-gas/acceptance.json": {
+      "record": "target/verification/native136-liquid/water-gas/acceptance.json",
+      "sha256": "de8a43a653df4a16f049742514218dcb511d9da93646b6d80f0581d4dc29cc18"
+    },
+    "native136-client-join/acceptance.json": {
+      "record": "target/verification/native136-client-join/acceptance.json",
+      "sha256": "cbd782060e5f45a20c370dac0e6409493bb8da6935e709de7c77f39132bdc81b"
+    },
+    "native136-fi/acceptance.json": {
+      "record": "target/verification/native136-fi/acceptance.json",
+      "sha256": "8c2b3e6b44c77fe87a844b5558bd8a2feb1369354f943a2248b82a4e783598d8"
+    },
+    "root-native134c-acceptance.json": {
+      "record": "target/verification/root-native134c-acceptance.json",
+      "sha256": "746945c12574ebdb804efa69b7258e7dc62d1e11f72909986212ce23909e62c5"
+    },
+    "native136-handoff.json": {
+      "record": "target/verification/native136-handoff.json",
+      "sha256": "8fa4eb0ec103178c271ec9f55bffc5fdf585919c0d6e305f431aad9c11efb72e"
+    }
+  },
+  "build_execution_evidence": {
+    "diagnostic136a-handoff.json": {
+      "record": "target/verification/diagnostic136a-handoff.json",
+      "sha256": "0901cb9e298e311985399ceae1bf4c6f9cf56e3c53d11091bacabc2d27062a14"
+    },
+    "check136a-evidence.json": {
+      "record": "target/verification/check136a-evidence.json",
+      "sha256": "6ae11c7e430fb7b695402ce44c159671f427632c721cf1b49a5a532ab6cbc7f5"
+    },
+    "build136a-evidence.json": {
+      "record": "target/verification/build136a-evidence.json",
+      "sha256": "c199b5bc197781c8e48a148b424f60aab3ae5034a60477741313b70eb29c266b"
+    },
+    "build136a-server-evidence.json": {
+      "record": "target/verification/build136a-server-evidence.json",
+      "sha256": "c8cc8b996a82a4b46147fd06ad89ff71352acc954fc11fd7650813c4fb358755"
+    }
+  },
+  "root_artifact_record": {
+    "record": "target/verification/delivery136a/root-artifact-136a.prepared.json",
+    "sha256": "9b12fd9f928ae9d27dff6f8c4f0973f96006c68fb955893055c4eadb0b8e0366"
+  },
+  "historical_supplements": {
+    "historical-visual-supplement122.json": {
+      "record": "target/verification/root-visual-supplement122.json",
+      "sha256": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b"
+    },
+    "historical-visual-supplement123.json": {
+      "record": "target/verification/root-visual-supplement123.json",
+      "sha256": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4"
+    },
+    "historical-game-native-acceptance123g.json": {
+      "record": "target/verification/root-native123g-acceptance.json",
+      "sha256": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b"
+    },
+    "historical-game-native-acceptance124b.json": {
+      "record": "target/verification/root-native124b-acceptance.json",
+      "sha256": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495"
+    },
+    "historical-game-native-acceptance125d.json": {
+      "record": "target/verification/root-native125d-acceptance.json",
+      "sha256": "b83c111b71a127608659bd2b6f6e77f07427149f71acb3c064c6816a6fbbfb5e"
+    },
+    "historical-game-native-acceptance125e.json": {
+      "record": "target/verification/root-native125e-acceptance.json",
+      "sha256": "9db0993b60b93a2ea928995cfe3af78619ac57e0af39d5a12fa7b8200c209ae2"
+    }
+  },
+  "versioned_native_scope": "Exact native scopes and runtime versions are listed in the root acceptance and supplied evidence records; no whole-game or all-mod API claim.",
+  "vendored_boa_gc": {
+    "source_files_verified": 28,
+    "source_archive_prefix": "game/vendor/boa_gc-0.20.0/",
+    "license_expression": "Unlicense OR MIT",
+    "embedded_licenses": [
+      "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-MIT",
+      "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-UNLICENSE"
+    ],
+    "source_lock_sha256": "97d4a71e52c66935ceb4cf3129724e11c0076927dd2fe0467a0e2d51349bcd22",
+    "game_cargo_patch_and_lock_verified": true,
+    "license_review_sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933"
+  },
+  "current_wrapper_native_executions": 0,
+  "cache_policy": "one fixed managed cache; completion marker reuses same package; only obsolete previous-manifest files are removed on package update",
+  "user_data": "%APPDATA%/MindustryRust/user-data; outside resource cache; explicit --data-dir overrides through the original game parser",
+  "runtime_processes": "Rust bootstrap plus the unchanged embedded diagnostic136a game child; bootstrap waits for and returns the actual child exit code"
+}

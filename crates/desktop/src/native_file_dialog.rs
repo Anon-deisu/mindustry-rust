@@ -1,34 +1,51 @@
 // Source: desktop/src/mindustry/desktop/DesktopLauncher.java (showFileChooser)
-//! Cross-platform native open/save dialogs. The application owns the worker and handles the result
+//! Desktop native open/save dialogs. The application owns the worker and handles the result
 //! on its event-loop thread, as Core.app.post does in the original launcher.
 use mindustry::ui::file_chooser::FileChooserRequest;
+use crate::client_services::{FileSelection, PendingFileDialog};
 use std::{
+    io,
     path::{Path, PathBuf},
+    task::Poll,
     thread::{self, JoinHandle},
 };
 
-#[derive(Debug)]
-pub struct FileSelection {
-    pub files: Vec<PathBuf>,
-    pub last_directory: PathBuf,
-}
-
 pub struct NativeFileDialog {
-    worker: JoinHandle<Option<FileSelection>>,
+    worker: Option<JoinHandle<Option<FileSelection>>>,
+    saving: bool,
 }
 impl NativeFileDialog {
     pub fn launch(request: FileChooserRequest, last_directory: PathBuf) -> std::io::Result<Self> {
+        let saving = !request.open;
+        let last_directory = if saving {
+            std::path::absolute(last_directory)?
+        } else {
+            last_directory
+        };
         let worker = thread::Builder::new()
             .name("Mindustry file chooser".into())
             .spawn(move || choose(&request, &last_directory))?;
-        Ok(Self { worker })
+        Ok(Self { worker: Some(worker), saving })
     }
-    pub fn is_finished(&self) -> bool {
-        self.worker.is_finished()
+}
+
+impl PendingFileDialog for NativeFileDialog {
+    fn poll(&mut self) -> Poll<io::Result<Option<FileSelection>>> {
+        if !self.worker.as_ref().unwrap().is_finished() {
+            return Poll::Pending;
+        }
+        match self.worker.take().unwrap().join() {
+            Ok(selection) => Poll::Ready(Ok(selection)),
+            Err(_) if self.saving => Poll::Ready(Err(io::Error::other(
+                "Failed to execute native file chooser",
+            ))),
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
     }
-    /// None is native user cancellation; thread failure is propagated as the native join error.
-    pub fn finish(self) -> thread::Result<Option<FileSelection>> {
-        self.worker.join()
+
+    fn complete(self: Box<Self>, _succeeded: bool) -> io::Result<()> {
+        // Desktop selections are direct filesystem destinations, not staged documents.
+        Ok(())
     }
 }
 
@@ -48,7 +65,7 @@ pub fn choose(request: &FileChooserRequest, last_directory: &Path) -> Option<Fil
         dialog = dialog.set_file_name(&request.file_name);
         vec![dialog.save_file()?]
     };
-    let files = request.native_result(files);
+    // DesktopLauncher remembers the selection before correcting the save suffix.
     let first = &files[0];
     let directory = if first.is_dir() {
         first.clone()
@@ -59,7 +76,7 @@ pub fn choose(request: &FileChooserRequest, last_directory: &Path) -> Option<Fil
             .to_owned()
     };
     Some(FileSelection {
-        files,
+        files: request.native_result(files),
         last_directory: directory,
     })
 }

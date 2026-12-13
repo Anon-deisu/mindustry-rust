@@ -1,36 +1,129 @@
 // Source: core/src/mindustry/entities/units/BuildPlan.java
 use crate::{
-    ContentId, TeamId,
+    TeamId,
     arc::math::geom::{Point2, Rect},
     core::World,
+    ctype::ContentRef,
     game::{Rules, team::DERELICT},
     io::type_io::Object,
     world::{Block, Building, TILE_SIZE, Tile},
 };
 use std::cell::{Ref, RefCell, RefMut};
+use std::collections::VecDeque;
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
-/// Java BuildPlan reference identity. Clone shares one plan; copy creates a new
-/// plan with the upstream copy() field-reset rules.
+/// Nullable Java `Queue<BuildPlan>`; queue entries independently use nullable refs.
 #[derive(Clone, Debug)]
-pub struct BuildPlanRef(Rc<RefCell<BuildPlan>>);
+pub struct BuildPlanQueue(Option<VecDeque<BuildPlanRef>>);
+
+impl BuildPlanQueue {
+    pub fn new() -> Self {
+        Self(Some(VecDeque::new()))
+    }
+    pub fn null() -> Self {
+        Self(None)
+    }
+    pub fn is_null(&self) -> bool {
+        self.0.is_none()
+    }
+    pub fn as_option(&self) -> Option<&VecDeque<BuildPlanRef>> {
+        self.0.as_ref()
+    }
+    /// BuilderComp.afterRead replaces a null plans queue with a new empty queue.
+    pub fn after_read(&mut self) {
+        if self.0.is_none() {
+            self.0 = Some(VecDeque::new());
+        }
+    }
+}
+
+impl Default for BuildPlanQueue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl From<VecDeque<BuildPlanRef>> for BuildPlanQueue {
+    fn from(queue: VecDeque<BuildPlanRef>) -> Self {
+        Self(Some(queue))
+    }
+}
+
+impl Deref for BuildPlanQueue {
+    type Target = VecDeque<BuildPlanRef>;
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().unwrap()
+    }
+}
+
+impl DerefMut for BuildPlanQueue {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_mut().unwrap()
+    }
+}
+
+impl<'a> IntoIterator for &'a BuildPlanQueue {
+    type Item = &'a BuildPlanRef;
+    type IntoIter = std::collections::vec_deque::Iter<'a, BuildPlanRef>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.deref().iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut BuildPlanQueue {
+    type Item = &'a mut BuildPlanRef;
+    type IntoIter = std::collections::vec_deque::IterMut<'a, BuildPlanRef>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.deref_mut().iter_mut()
+    }
+}
+
+impl IntoIterator for BuildPlanQueue {
+    type Item = BuildPlanRef;
+    type IntoIter = std::collections::vec_deque::IntoIter<BuildPlanRef>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.unwrap().into_iter()
+    }
+}
+
+/// Java BuildPlan reference identity, including null queue entries. Clone shares
+/// one plan; copy dereferences it and applies the upstream copy() field-reset rules.
+#[derive(Clone, Debug)]
+pub struct BuildPlanRef(Option<Rc<RefCell<BuildPlan>>>);
 impl From<BuildPlan> for BuildPlanRef {
     fn from(plan: BuildPlan) -> Self {
-        Self(Rc::new(RefCell::new(plan)))
+        Self(Some(Rc::new(RefCell::new(plan))))
     }
 }
 impl BuildPlanRef {
     pub fn new(plan: BuildPlan) -> Self {
         plan.into()
     }
+    pub fn null() -> Self {
+        Self(None)
+    }
+    pub fn is_null(&self) -> bool {
+        self.0.is_none()
+    }
     pub fn borrow(&self) -> Ref<'_, BuildPlan> {
-        self.0.borrow()
+        self.0.as_ref().unwrap().borrow()
     }
     pub fn borrow_mut(&self) -> RefMut<'_, BuildPlan> {
-        self.0.borrow_mut()
+        self.0.as_ref().unwrap().borrow_mut()
     }
     pub fn ptr_eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        match (&self.0, &other.0) {
+            (Some(left), Some(right)) => Rc::ptr_eq(left, right),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+    pub fn allocation_id(&self) -> usize {
+        Rc::as_ptr(self.0.as_ref().unwrap()) as usize
+    }
+    pub fn reference_count(&self) -> usize {
+        Rc::strong_count(self.0.as_ref().unwrap())
     }
     pub fn copy(&self) -> Self {
         self.borrow().copy().into()
@@ -43,7 +136,7 @@ pub struct BuildPlan {
     pub x: i32,
     pub y: i32,
     pub rotation: i32,
-    pub block: Option<ContentId>,
+    pub block: Option<ContentRef>,
     pub breaking: bool,
     pub config: Option<Rc<Object>>,
     pub progress: f32,
@@ -94,7 +187,7 @@ impl BuildPlan {
             x,
             y,
             rotation: -1,
-            block: Some(world.raw_tile(x, y).block),
+            block: Some(world.raw_tile(x, y).block.clone()),
             breaking: true,
             ..Self::default()
         }
@@ -107,7 +200,7 @@ impl BuildPlan {
         } else {
             rotation
         };
-        self.block = Some(block.id);
+        self.block = Some(block.reference());
         self.breaking = false;
         self
     }
@@ -120,7 +213,7 @@ impl BuildPlan {
             x: self.x,
             y: self.y,
             rotation: self.rotation,
-            block: self.block,
+            block: self.block.clone(),
             breaking: self.breaking,
             config: self.config.clone(),
             progress: self.progress,
@@ -132,7 +225,9 @@ impl BuildPlan {
     pub fn is_rotation(&self, team: TeamId, world: &World) -> bool {
         !self.breaking
             && world.build(self.x, self.y).is_some_and(|b| {
-                b.team == team && Some(b.block) == self.block && b.rotation != self.rotation
+                b.team == team
+                    && self.block.as_ref() == Some(&b.block)
+                    && b.rotation != self.rotation
             })
     }
     pub fn is_derelict_repair(&self, world: &World, rules: &Rules) -> bool {
@@ -140,7 +235,7 @@ impl BuildPlan {
             && rules.derelict_repair
             && world
                 .build(self.x, self.y)
-                .is_some_and(|b| b.team == DERELICT && Some(b.block) == self.block)
+                .is_some_and(|b| b.team == DERELICT && self.block.as_ref() == Some(&b.block))
     }
     pub fn tile<'a>(&self, world: &'a World) -> Option<&'a Tile> {
         world.tile(self.x, self.y)
@@ -149,19 +244,27 @@ impl BuildPlan {
         world.build(self.x, self.y)
     }
     pub fn draw_x(&self, world: &World) -> f32 {
-        self.x as f32 * TILE_SIZE + self.block.map_or(0.0, |id| world.block(id).offset)
+        self.x as f32 * TILE_SIZE
+            + self
+                .block
+                .as_ref()
+                .map_or(0.0, |block| world.resolve_block(block).offset)
     }
     pub fn draw_y(&self, world: &World) -> f32 {
-        self.y as f32 * TILE_SIZE + self.block.map_or(0.0, |id| world.block(id).offset)
+        self.y as f32 * TILE_SIZE
+            + self
+                .block
+                .as_ref()
+                .map_or(0.0, |block| world.resolve_block(block).offset)
     }
     pub fn is_done(&self, world: &World) -> bool {
         let Some(tile) = self.tile(world) else {
             return true;
         };
         if self.breaking {
-            tile.block == 0 || tile.block == tile.floor
+            tile.block == world.block_ref(crate::content::Blocks::AIR) || tile.block == tile.floor
         } else {
-            Some(tile.block) == self.block
+            self.block.as_ref() == Some(&tile.block)
                 && self
                     .build(world)
                     .is_none_or(|b| b.rotation == self.rotation)
@@ -171,7 +274,7 @@ impl BuildPlan {
         if self.breaking {
             return Rect::new(-100.0, -100.0, 0.0, 0.0);
         }
-        let block = world.block(self.block.expect("Placement plans have a block"));
+        let block = world.resolve_block(self.block.as_ref().expect("Placement plans have a block"));
         let size = block.size as f32 * TILE_SIZE;
         Rect::new(
             self.draw_x(world) - size / 2.0,
@@ -181,9 +284,9 @@ impl BuildPlan {
         )
     }
     pub fn hitbox(&self, world: &World) -> Rect {
-        let size = self
-            .block
-            .map_or(TILE_SIZE, |id| world.block(id).size as f32 * TILE_SIZE);
+        let size = self.block.as_ref().map_or(TILE_SIZE, |block| {
+            world.resolve_block(block).size as f32 * TILE_SIZE
+        });
         Rect::new(
             self.draw_x(world) - size / 2.0,
             self.draw_y(world) - size / 2.0,
@@ -191,12 +294,52 @@ impl BuildPlan {
             size,
         )
     }
+    /// The original static pointConfig overload: non-positional values keep
+    /// their object identity; point values and transformed processor data do not.
+    pub fn point_config_shared(
+        world: &World,
+        block: &ContentRef,
+        config: &Rc<Object>,
+        mut transform: impl FnMut(&mut Point2),
+    ) -> std::io::Result<Rc<Object>> {
+        Ok(match config.as_ref() {
+            Object::Point2(point) => {
+                let mut point = *point.borrow();
+                transform(&mut point);
+                Rc::new(Object::Point2(point.into()))
+            }
+            Object::Point2Array(points) => {
+                let points = points.borrow().iter().map(|point| {
+                    let mut point = *point.borrow();
+                    transform(&mut point);
+                    point.into()
+                }).collect();
+                Rc::new(Object::Point2Array(points))
+            }
+            _ if world
+                .processors
+                .definitions
+                .get(&block.object_id())
+                .is_some_and(|definition| {
+                    matches!(
+                        &*definition.borrow(),
+                        crate::world::blocks::logic::runtime::LogicDefinition::Processor(_)
+                    )
+                }) =>
+            {
+                crate::world::blocks::logic::LogicBlock::point_config_shared(config, &mut transform)
+                    .map_err(std::io::Error::other)?
+            }
+            _ => config.clone(),
+        })
+    }
+
     /// Special block configs (for example processor link byte arrays) are
     /// transformed by the concrete block's handler, not treated as points.
     pub fn point_config(
         &mut self,
         transform: impl FnMut(&mut Point2),
-        mut block_transform: impl FnMut(ContentId, &Object, &mut dyn FnMut(&mut Point2)) -> Object,
+        mut block_transform: impl FnMut(&ContentRef, &Object, &mut dyn FnMut(&mut Point2)) -> Object,
     ) {
         let result = self.try_point_config(transform, |block, value, transform| {
             Ok::<Object, std::convert::Infallible>(block_transform(block, value, transform))
@@ -211,7 +354,7 @@ impl BuildPlan {
         &mut self,
         mut transform: impl FnMut(&mut Point2),
         mut block_transform: impl FnMut(
-            ContentId,
+            &ContentRef,
             &Object,
             &mut dyn FnMut(&mut Point2),
         ) -> Result<Object, E>,
@@ -221,18 +364,19 @@ impl BuildPlan {
         };
         let transformed = match config.as_ref() {
             Object::Point2(point) => {
-                let mut point = *point;
+                let mut point = *point.borrow();
                 transform(&mut point);
-                Object::Point2(point)
+                Object::Point2(point.into())
             }
             Object::Point2Array(points) => {
-                let mut points = points.clone();
-                for point in &mut points {
-                    transform(point);
-                }
+                let points = points.borrow().iter().map(|point| {
+                    let mut point = *point.borrow();
+                    transform(&mut point);
+                    point.into()
+                }).collect();
                 Object::Point2Array(points)
             }
-            value => match self.block {
+            value => match &self.block {
                 Some(block) => block_transform(block, value, &mut transform)?,
                 None => return Ok(()),
             },

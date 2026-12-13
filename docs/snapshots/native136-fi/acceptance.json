@@ -1,0 +1,55 @@
+{
+  "status": "ACCEPTED_TARGETED_HEADLESS_FI_TRAVERSAL_AND_FILTER_API",
+  "accepted_utc": "2026-12-07T14:54:47.685497+00:00",
+  "snapshot": "diagnostic136a",
+  "pid": 15156,
+  "exit_code": 0,
+  "executable_sha256": "bc05e7c14b2f29e2ecf1e7c44d543c5defd2fdd1a7086756dc4ffd3d01780045",
+  "source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "run_record": "target\\verification\\native136-fi\\run.json",
+  "run_sha256": "64d9a7c1b6468c2c3ada537e4366915e2e925c093ceb6131995eb246080a35b4",
+  "expression": "target\\verification\\native136-fi\\expression.js",
+  "expression_sha256": "34b041452652d9e961cb399c08c5f8593e869a0fe72c9f7b4d5462b69c6fcf28",
+  "stdout_sha256": "2938783b41d970d4e3a00baa87337beb3c87585dcded1158229b992dbf849749",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "observed": {
+    "checks": {
+      "walk": true,
+      "findAll": true,
+      "seq": true,
+      "filters": true,
+      "callbackException": true,
+      "copyFilesTo": true,
+      "cleanup": true
+    },
+    "observed": {
+      "walkOrder": [
+        "D:/MDT/mindustryrust/target/verification/native136-fi/profile/fi-scope136/src/a.txt",
+        "D:/MDT/mindustryrust/target/verification/native136-fi/profile/fi-scope136/src/b.bin",
+        "D:/MDT/mindustryrust/target/verification/native136-fi/profile/fi-scope136/src/nested/c.txt"
+      ],
+      "selected": [
+        "D:/MDT/mindustryrust/target/verification/native136-fi/profile/fi-scope136/src/a.txt",
+        "D:/MDT/mindustryrust/target/verification/native136-fi/profile/fi-scope136/src/nested/c.txt"
+      ],
+      "parentPath": "D:\\MDT\\mindustryrust\\target\\verification\\native136-fi\\profile\\fi-scope136\\src"
+    }
+  },
+  "verified": [
+    "One actual isolated headless startup and one ordinary js expression; normal exit0, stderr empty.",
+    "walk preserves native listing/depth-first order, visits files only, keeps a direct leaf receiver identity, and supports nested read-only Fi calls.",
+    "findAll overloads produce real Seq values; predicate-retained Fi handles are the returned objects; seq iterator removal updates the shared collection.",
+    "Suffix/FileFilter/FilenameFilter results and order agree with actual list; File arguments have java.io.File identity and stable FilenameFilter parent identity across calls.",
+    "The original deliberate JavaScript Error survives callback dispatch and stops traversal after one visit.",
+    "copyFilesTo copies direct and nested contents without an extra source-directory level; only named fixture files/directories were deleted and fi-scope136 no longer exists."
+  ],
+  "scope_limits": [
+    "Only these newly bound methods and supplied values are covered; not all filesystem backends, Unicode paths, File operations or Seq methods.",
+    "Read/write/delete are setup and readback here, not repeated broad acceptance of previously delivered Fi APIs.",
+    "No GUI, real network game, production source modifications or additional builds."
+  ],
+  "fixture_removed_verified_by_filesystem": true,
+  "user_profile_modified": false,
+  "visible_windows": false,
+  "builds_or_test_suite_run": false
+}

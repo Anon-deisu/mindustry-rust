@@ -1,0 +1,36 @@
+{
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_SUCCESS_READY_FOR_NATIVE",
+  "completed_utc": "2026-12-06T10:21:41.308971+00:00",
+  "source_snapshot": "target\\verification\\diagnostic125d-src",
+  "source_files": 1902,
+  "source_manifest_sha256": "944205a453ccb421f2d1b5bf4d94df40c20b9ca5950a2144210fab17762aff7b",
+  "desktop": "target\\verification\\diagnostic125d-bin\\Mindustry.exe",
+  "desktop_sha256": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "server": "target\\verification\\diagnostic125d-bin\\mindustry-server.exe",
+  "server_sha256": "5ed201a43059c455b6edb9639ba0d5fde9e9b95b53de1735f7df630de13505a5",
+  "evidence": {
+    "check125d": {
+      "evidence": "target\\verification\\check125d-evidence.json",
+      "sha256": "03bd4265a2222b6b8385aa54baf108c0add1a044edfd39da1c1c3f7430c13594",
+      "exit_code": 0
+    },
+    "build125d": {
+      "evidence": "target\\verification\\build125d-evidence.json",
+      "sha256": "67013ee88d2f915339ca1d0bf443d3930f9dc59881966bb5b756def4ea74751b",
+      "exit_code": 0
+    },
+    "build125d-server": {
+      "evidence": "target\\verification\\build125d-server-evidence.json",
+      "sha256": "fbcd72a542752def55e939faa050cfcfde4c05e4fea344ecf1525ef1140f6e7d",
+      "exit_code": 0
+    }
+  },
+  "repair_scope": "125c + Pause Abandon confirm/real7tick corekill, Research and PlanetMap existing dialog routes. Native campaign lifecycle validation pending.",
+  "no_source_changes_after_freeze": true,
+  "ran_native": false,
+  "ran_tests": false,
+  "ran_git": false,
+  "root_dist_and_user_data_untouched": true,
+  "session": 84100,
+  "session_exit_code": 0
+}

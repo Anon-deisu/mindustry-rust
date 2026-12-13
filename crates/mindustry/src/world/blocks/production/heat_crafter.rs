@@ -1,8 +1,8 @@
 // Source: core/src/mindustry/world/blocks/production/HeatCrafter.java
-use super::{CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionContext};
-use crate::world::blocks::heat::HeatConsumer;
+use super::{CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionBlock, ProductionContext};
+use crate::arc::math::Mathf;
+use crate::world::{Block, Definition, blocks::heat::HeatConsumer};
 
-#[derive(Clone)]
 pub struct HeatCrafter {
     pub crafter: GenericCrafter,
     pub heat_requirement: f32,
@@ -10,13 +10,21 @@ pub struct HeatCrafter {
     pub max_efficiency: f32,
 }
 impl HeatCrafter {
-    pub fn new(crafter: GenericCrafter) -> Self {
+    pub fn new(block: &mut Block) -> Self {
         Self {
-            crafter,
+            crafter: GenericCrafter::new(block),
             heat_requirement: 10.0,
             overheat_scale: 1.0,
             max_efficiency: 4.0,
         }
+    }
+    pub(super) fn efficiency_scale(&self, heat: f32) -> f32 {
+        let over = Mathf::max(heat - self.heat_requirement, 0.0);
+        Mathf::min(
+            Mathf::clamp(heat / self.heat_requirement)
+                + over / self.heat_requirement * self.overheat_scale,
+            self.max_efficiency,
+        )
     }
 }
 pub struct HeatCrafterBuild {
@@ -35,36 +43,39 @@ impl HeatCrafterBuild {
         }
     }
     pub fn warmup_target(&self, block: &HeatCrafter) -> f32 {
-        (self.heat / block.heat_requirement).clamp(0.0, 1.0)
+        Mathf::clamp(self.heat / block.heat_requirement)
     }
     pub fn efficiency_scale(&self, block: &HeatCrafter) -> f32 {
-        let over = (self.heat - block.heat_requirement).max(0.0);
-        ((self.heat / block.heat_requirement).clamp(0.0, 1.0)
-            + over / block.heat_requirement * block.overheat_scale)
-            .min(block.max_efficiency)
+        block.efficiency_scale(self.heat)
     }
-    pub fn should_consume(&self, block: &HeatCrafter) -> bool {
+    pub fn should_consume(&self, block: &HeatCrafter, definition: &Block) -> bool {
         (block.heat_requirement <= 0.0 || self.heat > 0.0)
             && self
                 .crafter
-                .should_consume(&block.crafter, CrafterModifiers::default())
+                .should_consume(&block.crafter, definition, CrafterModifiers::default())
     }
     pub fn update_tile(
         &mut self,
-        block: &HeatCrafter,
+        definition: &Definition<ProductionBlock>,
         delta: f32,
         heat: f32,
         side_heat: [f32; 4],
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         self.heat = heat;
         self.side_heat = side_heat;
-        let modifiers = CrafterModifiers {
-            warmup_target: self.warmup_target(block),
-            ..CrafterModifiers::default()
+        let modifiers = {
+            let config = definition.borrow();
+            let ProductionBlock::HeatCrafter(block) = &*config else { unreachable!() };
+            self.heat_requirement = block.heat_requirement;
+            CrafterModifiers {
+                warmup_target: self.warmup_target(block),
+                ..CrafterModifiers::default()
+            }
         };
         self.crafter
-            .update_tile(&block.crafter, delta, modifiers, context);
+            .update_tile(definition, delta, modifiers, context)?;
+        Ok(())
     }
 }
 impl HeatConsumer for HeatCrafterBuild {

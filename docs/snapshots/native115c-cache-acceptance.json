@@ -1,0 +1,223 @@
+{
+  "created_utc": "2026-12-05T07:18:36.686094+00:00",
+  "accepted": true,
+  "scope": "Original840-frame maze baseline plus same-process root-authorized cached CopperWall insertion/removal; intended1100frames completed.",
+  "snapshot": "diagnostic115c-src",
+  "manifest_sha256": "44d2badee7c4713972e0e227db4dfb547891a2c25f358e0485b914a7b1d373b9",
+  "source_files_checked": 1790,
+  "source_hash_mismatches": [],
+  "executable_sha256": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
+  "check_exit_code": 0,
+  "build_exit_code": 0,
+  "run_record": "native115c-cache-run.json",
+  "run_record_sha256": "4c19a67733721c43a7927a82bb6f34efcaa91c62553a81b41b8880467a982838",
+  "pid": 51552,
+  "start_utc": "2026-12-05T07:15:33.107620+00:00",
+  "end_utc": "2026-12-05T07:16:14.774746+00:00",
+  "exit_code": 0,
+  "termination": "natural_exit",
+  "frames": 1100,
+  "input_sha256": "165f9cdaa0e63ffb07e48fe073e9219beefc44453401134816f17b0bf776cc27",
+  "input_only_prefix_changed_from_failed115b": true,
+  "original840_action_prefix_preserved": true,
+  "state_checks": {
+    "build-finish": {
+      "passed": true,
+      "copper": 165,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "duo",
+          1,
+          250.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"build-finish\" frame=230 tick=464.49344432982616 player=Some(244) selected=Some(ContentRef { key: ContentKey { content_type: Block, id: 349 }, identity: ContentIdentity { object_id: 446 } }) carried=Some((888.0, 672.2982, ItemStack { item: 0, amount: 0 })) turrets=[(357, 0, None)] wave=1 enemies=0 bullets=0 units=[(244, 35, 1, 888.0, 672.2982, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "saved": {
+      "passed": true,
+      "copper": 165,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "duo",
+          1,
+          250.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"saved\" frame=340 tick=482.4946805301588 player=Some(244) selected=None carried=Some((888.0, 672.2982, ItemStack { item: 0, amount: 0 })) turrets=[(357, 0, None)] wave=1 enemies=0 bullets=0 units=[(244, 35, 1, 888.0, 672.2982, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "demolished": {
+      "passed": true,
+      "copper": 183,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"demolished\" frame=490 tick=774.8606702152174 player=Some(244) selected=None carried=Some((888.0, 672.2982, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(244, 35, 1, 888.0, 672.2982, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "loaded": {
+      "passed": true,
+      "copper": 165,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "duo",
+          1,
+          250.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"loaded\" frame=670 tick=617.288326561451 player=Some(244) selected=None carried=Some((888.0, 672.2982, ItemStack { item: 0, amount: 0 })) turrets=[(363, 0, None)] wave=1 enemies=0 bullets=0 units=[(244, 35, 1, 888.0, 672.2982, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "post-load-demolished": {
+      "passed": true,
+      "copper": 183,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"post-load-demolished\" frame=820 tick=917.3749745488167 player=Some(244) selected=None carried=Some((888.0, 672.2982, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(244, 35, 1, 888.0, 672.2982, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "cached-before": {
+      "passed": true,
+      "copper": 183,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"cached-before\" frame=840 tick=957.4855688214302 player=Some(244) selected=None carried=Some((888.0, 672.2982, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(244, 35, 1, 888.0, 672.2982, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "cached-built": {
+      "passed": true,
+      "copper": 177,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "copper-wall",
+          1,
+          320.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"cached-built\" frame=955 tick=1187.5136822462082 player=Some(244) selected=Some(ContentRef { key: ContentKey { content_type: Block, id: 216 }, identity: ContentIdentity { object_id: 313 } }) carried=Some((888.0, 672.2982, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(244, 35, 1, 888.0, 672.2982, 150.0)] inventory=[(\"copper\", 177), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"copper-wall\", 1, 320.0)]"
+    },
+    "cached-demolished": {
+      "passed": true,
+      "copper": 180,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"cached-demolished\" frame=1090 tick=1457.6928303837776 player=Some(244) selected=None carried=Some((888.0, 672.2982, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(244, 35, 1, 888.0, 672.2982, 150.0)] inventory=[(\"copper\", 180), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "reset": {
+      "passed": true,
+      "trace": "[InputTrace] label=\"reset\" frame=550 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+      "empty_world": true
+    }
+  },
+  "rules_costs_read_from_actual_saves": {
+    "buildCostMultiplier": 1.0,
+    "deconstructRefundMultiplier": 0.5,
+    "infiniteResources": false
+  },
+  "wall_source_contract": {
+    "source": "world/blocks/defense/wall.rs::Wall.init",
+    "draw_cached": true,
+    "draw_dynamic": false,
+    "requirements_copper": 6,
+    "health": 320,
+    "real_tile": [
+      114,
+      84
+    ],
+    "resource_formula": "183-6=177;177+round(6*.5)=180"
+  },
+  "captures": {
+    "native115c-cache-baseline-final.png": "3b25aa484f1f457d342437668dede93f53628615ae3e3aa9e6221452de2ec5c0",
+    "native115c-cache-final.png": "9040b882e28de467d4fe0df0f669579018e9522454a7dfed1395e5ddc3207622",
+    "native115c-cache-loaded.png": "0681098c7d31213d13bf7b02b8a6b910475e777ae621eb3ed98ed68498c1d7a6",
+    "native115c-cache-reset.png": "ef800584357ea09cbce5e6d3b06ccf1a06fd7fbdfd35c3cf65db00e26faebd38",
+    "native115c-cache-saved.png": "dee202294233014cae92e71719b3a36f0af805d2d10a535e200180646dda49a3",
+    "native115c-cache-wall.png": "650fb88de8d8a2c8f57af26975699175f07459139d53b266fd7b325c549800f0"
+  },
+  "viewed_captures": [
+    "native115c-cache-loaded.png",
+    "native115c-cache-baseline-final.png",
+    "native115c-cache-wall.png",
+    "native115c-cache-final.png"
+  ],
+  "visible_result": "Loaded Duo is visible; post-load demolition removes it. CopperWall is visible at the cleared tile; after actual demolition the terrain is visible again, with no visible wall/shadow residue. This is a visual observation, not an instrumented proof of identical-pixel draw-call count.",
+  "root_visual_acceptance": "root personally viewed wall/final and read cached-before/built/demolished traces; accepted first-route narrow evidence",
+  "actual_save_files": {
+    "native115c-cache-profile\\saves\\0.msav": "13c4103fee024ff6c10b94decbcf9c7f6a73ab4e938de17d6d1f4aa0807fb6a3",
+    "native115c-cache-profile\\saves\\0.msav-backup.msav": "34d386f5fe6e2027d59c8203740622549661110e13cc4054cfefef1c2354e212"
+  },
+  "save_metadata": "native115c-cache-metadata.json",
+  "save_metadata_sha256": "361c35ed9cccb3b03586febc5bc7cf9481a96ba8b2bb06f1d72ee9f88203a9fc",
+  "panic_or_gl_error_lines": [],
+  "stderr_sha256": "057a6b781e433d65a4de518841867a5853a4029a3c56f0dc3dc4d7d15dbcdcf9",
+  "root_exe_unchanged": true,
+  "root_exe_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+  "previous_failure_preserved": "native115b-acceptance.json",
+  "previous_failure_sha256": "8a58efa45f2ef4630e6b4f441c8a58cdbd914cac57d7f48dfbadeab6d4e83eab",
+  "operations": {
+    "source_modified": false,
+    "cargo_or_tests_run": false,
+    "git_used": false,
+    "state_injected": false,
+    "artifact_installed": false,
+    "same_build_retry_count": 0
+  }
+}

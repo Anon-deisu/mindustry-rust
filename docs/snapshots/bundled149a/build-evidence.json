@@ -1,0 +1,38 @@
+{
+  "started_utc": "2026-12-08T06:15:06.056693+00:00",
+  "completed_utc": "2026-12-08T06:15:10.670548+00:00",
+  "elapsed_seconds": 4.60899999999674,
+  "build_exit": 0,
+  "command": [
+    "C:/Users/yuyu/.cargo/bin/cargo.exe",
+    "build",
+    "--release",
+    "--offline",
+    "--locked",
+    "--manifest-path",
+    "D:\\MDT\\mindustryrust\\target\\verification\\delivery149a\\bundle-staging\\package\\Cargo.toml"
+  ],
+  "CARGO_TARGET_DIR": "D:\\MDT\\mindustryrust\\target\\verification\\delivery149a\\bundle-staging\\wrapper-target",
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "1b82d1f4771a68cb6473ea83fb3758d62b930e3f06a0e6291419669a1e174e6b"
+  },
+  "archive_sha256": "43c334ab00a5c7a48510f4ef36962837d593777e1cb86fce4ee868816c979c2b",
+  "bundle_meta_sha256": "b7e22a96c649076334f94a3fd320df9484e69fad61fa3d1a2840160853be3950",
+  "asset_index": "D:\\MDT\\mindustryrust\\target\\verification\\delivery149a\\bundle-staging\\package\\bundle-index.json",
+  "asset_index_sha256": "38704ffc6fccaecf5f051944610feca8ac41a96cea34f4455250aa66efe36360",
+  "build_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "build_stderr_sha256": "ac65aa7c778d18c462df000946b2153dde2d739d76a89dfb13c1ec4e27c860ad",
+  "game_snapshot": "diagnostic149a",
+  "game_sha256": "8aed73b07139664ac16d9617b48d300795020e43b2b01e76917ee44954353aa0",
+  "source_commit": null,
+  "source_manifest_sha256": "9313026477e047c53bcec00079e1c06ad26a29d0ba39e5961e7d52c5f576f279",
+  "root_executable_changed": false,
+  "dist_executable_changed": false,
+  "native_validation": "Unchanged accepted bootstrap/assets composition; embedded game accepted by root-native149a-acceptance.json. No current wrapper execution.",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\delivery149a\\bundle-staging\\candidate\\Mindustry-Bundled.exe",
+  "executable_bytes": 75587072,
+  "executable_sha256": "6c76761a55c173e22983ee4b292c3d55a06f2c3bc527e11b2930f68da7e74853"
+}

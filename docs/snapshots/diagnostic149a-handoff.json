@@ -1,0 +1,34 @@
+{
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_SUCCESS_READY_FOR_NATIVE",
+  "completed_utc": "2026-12-08T05:59:24.736000+00:00",
+  "source_snapshot": "target\\verification\\diagnostic149a-src",
+  "source_files": 1973,
+  "source_manifest_sha256": "9313026477e047c53bcec00079e1c06ad26a29d0ba39e5961e7d52c5f576f279",
+  "desktop": "target\\verification\\diagnostic149a-bin\\Mindustry.exe",
+  "desktop_sha256": "8aed73b07139664ac16d9617b48d300795020e43b2b01e76917ee44954353aa0",
+  "server": "target\\verification\\diagnostic149a-bin\\mindustry-server.exe",
+  "server_sha256": "0d3971ec763c5a41bdb6d57474220045673f44722d3bd4ed473ac48f703fdb49",
+  "evidence": {
+    "check149a": {
+      "evidence": "target\\verification\\check149a-evidence.json",
+      "sha256": "5190e9e3869fc3a1a4e7a554c11609e2f013d368bc6e23f43894e7d8c6b7ddf1",
+      "exit_code": 0
+    },
+    "build149a": {
+      "evidence": "target\\verification\\build149a-evidence.json",
+      "sha256": "77bde1bbafd5c649bfcb3ff7551576099e6d0d851bbc99c7ead47ec0950924d5",
+      "exit_code": 0
+    },
+    "build149a-server": {
+      "evidence": "target\\verification\\build149a-server-evidence.json",
+      "sha256": "6716869eed29417ffc19229b3db6fdd0eaca1851d19b7004eb2f7a3cac812e4d",
+      "exit_code": 0
+    }
+  },
+  "repair_scope": "148a plus normalized actual host input and complete-frame ClientRuntime API, canonical Sound script bindings and builtin Switch configureSound initialization. ControlLifecycle, nullable Sound references and native mobile hosts remain separate; official build160 retained. No performance optimization.",
+  "no_source_changes_after_freeze": true,
+  "ran_native": false,
+  "ran_tests": false,
+  "ran_git": false,
+  "root_dist_and_user_data_untouched": true
+}

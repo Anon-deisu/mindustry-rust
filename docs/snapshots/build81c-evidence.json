@@ -1,0 +1,25 @@
+{
+  "snapshot": "snapshot81c-src",
+  "manifest_sha256": "3dbaf0b8bcf0ba570577ee6d55389ce2947f91b8f499651e59c1b36df2d820df",
+  "base_workspace_check": "diagnostic81",
+  "base_workspace_check_exit": 0,
+  "desktop_build_exit": 0,
+  "separate_81c_workspace_check": false,
+  "exe_sha256": "dcdc6f0e971f7bff1eee9aeb8b33b1e776954984d54cb62f19178d0e8634438b",
+  "build_command": [
+    "cargo",
+    "build",
+    "-p",
+    "mindustry-desktop",
+    "--offline",
+    "--locked",
+    "--manifest-path",
+    "snapshot81c-src/Cargo.toml"
+  ],
+  "build_stderr_sha256": "e32e0f26798eeb25cfc30febc2d0a9919a4992243d460c73290e906e083ae53c",
+  "layered_changes": [
+    "world/blocks/production/render.rs",
+    "world/blocks/production/plan_render.rs",
+    "desktop/main.rs liquid_flow observation only"
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "snapshot": "ONE161a",
+  "accepted_utc": "2026-12-12T11:25:41.552853+00:00",
+  "desktop_sha256": "481f5b30721920eafb455124b35e0f2339473173c519ac702e425f2ca5c38c58",
+  "source_manifest_sha256": "e169233170084c5d638964148c605c3cd1512dfbbe3186a93213e2492fb55a53",
+  "bundle_sha256": "f1c67a0303bc265fccbbcc1f944bd5c2e936253215d5cf32a2256ad2f6b48db7",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "display_version": "release build 160 (Rust port)",
+  "source_snapshot": "target\\verification\\wave154\\integrate_ready\\ONE161a",
+  "source_manifest": "target\\verification\\wave154\\integrate_ready\\ONE161a-final.json",
+  "source_files_verified": 2020,
+  "server_sha256": "3167551784db629165e887e6ec3124d2d5f298b83eee672198611baef25f7196",
+  "changed_paths": 25,
+  "builds": {
+    "check": 0,
+    "desktop": 0,
+    "server": 0
+  },
+  "evidence": [
+    {
+      "path": "target\\verification\\wave154\\root-build161a-verification.json",
+      "sha256": "44afb779bbc2b4e3c9de24a828ef96c98dc5a14479dee65637c702ad45decaff"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-map161a-acceptance.json",
+      "sha256": "baadbb938db39c31aaeaeeee3c1f1def60cba9647070808803da346896cab50b"
+    },
+    {
+      "path": "target\\verification\\wave154\\root-bundle161a-acceptance.json",
+      "sha256": "3792e389a7c53bab6a751be891ca2d49a8aac272451f02f3718d94a5f3f8b70c"
+    }
+  ],
+  "verified": [
+    "在地图中搜索 M161 能看到 Swift 的图标和详情。切换到原版 Maze 后，相同搜索不再显示该单位，存档中的单位数从 71 恢复到 70，天气种类从 7 恢复到 6。",
+    "故意加入一份无效的天气定义后，客户端只报告这份资源出错。与正常地图相比，有效单位和天气仍在，两份存档的内容名称表逐字节相同。",
+    "内置资源版在隔离目录中首次解压并启动，中文主菜单和版本号 160 显示正常。"
+  ],
+  "scope_limits": [
+    "这次确认了切换地图后的内容表恢复。尚未实机验证天气效果、工厂生产、配方与波次撤销，以及编辑器生成的各类贴图。",
+    "桌面版和服务端均已编译。本次未进行联机或独立服务端实机验收，完整玩法和界面仍在移植中。"
+  ],
+  "root_visual_approval": true,
+  "root_visual_approval_scope": "已查看单位搜索结果、图标和属性详情、切换到原版地图后相同的搜索结果及内置资源版主菜单。",
+  "delivery_authorized": true,
+  "authorization": "允许安装本记录对应的桌面版、服务端、内置资源版和源码包。审核中文提交和说明后，允许从 5bbeeb17822131b026e29352de830cb27c01e92e 快进更新 Anon-deisu/mindustry-rust 的 main 分支。保留用户资料、工作区源码、默认索引和本地引用。"
+}

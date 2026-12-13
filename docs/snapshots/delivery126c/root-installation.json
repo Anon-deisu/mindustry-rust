@@ -1,0 +1,10 @@
+{
+  "snapshot": "diagnostic126c",
+  "installed_root_sha256": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+  "current_build_sha256": "d2858351251b3da2d3e0a2a63174e483a2212e6b9fe6707c008ef056010455bd",
+  "root_artifact_sha256": "d2858351251b3da2d3e0a2a63174e483a2212e6b9fe6707c008ef056010455bd",
+  "acceptance_sha256": "b8008999ad5ba720396157289cc2299d146deaa2442cedd192c523c20fb951fe",
+  "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
+  "user_data_written": false,
+  "installed_utc": "2026-12-06T15:09:33.343740+00:00"
+}

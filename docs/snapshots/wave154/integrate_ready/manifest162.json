@@ -1,0 +1,150 @@
+{
+  "task": "integrate_ready",
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_PASSED_PENDING_PARENT_ACCEPTANCE",
+  "snapshot": "ONE162a",
+  "baseline": "ONE161a",
+  "source_manifest": "ONE162a-final.json",
+  "source_manifest_sha256": "37e171d35e4a430d448bb04a28f57278e2cf98d5b52ebda1181f518f7647648c",
+  "files": [
+    {
+      "path": "crates/desktop/src/map_assets_editor.rs",
+      "base_sha256": "cac73474340f87855526611f3c8b47f7d84ea8e8b4838e777fa7cafb890e1a7e",
+      "overlay_sha256": "c275167e405c8cffd2a1530152e5360fcb5967973ee60be2ccecd6b3c0599684"
+    },
+    {
+      "path": "crates/mindustry/src/editor/map_assets_dialog.rs",
+      "base_sha256": "b4c6c02e0a4c9f432e927a480475592938d3e233f172f4f5d8aa2276c59fb2c8",
+      "overlay_sha256": "d1b6c588cbc2673c312dadbc049cacb5b6f7406902eb566f0fa09de1a901e5be"
+    },
+    {
+      "path": "crates/mindustry/src/logic/l_assembler.rs",
+      "base_sha256": "166671bae396ba2c49a25201e4ba917b03a96b2e498b725e27784dd81094bfa8",
+      "overlay_sha256": "f46444caa19918666f077cbd239569edf0c25a7bf06a3c7c84406ccd0351281e"
+    },
+    {
+      "path": "crates/mindustry/src/maps/planet/asteroid_generator.rs",
+      "base_sha256": "fff244d89ecabbf09db2f8355eb13cd7df40d9c8dd7aba8630c625bb6e52b33d",
+      "overlay_sha256": "93fdc86d284fa006e7d1e92702e843f17e41324f1abb2d92c6d7607459d70eba"
+    },
+    {
+      "path": "crates/mindustry/src/modding/mods.rs",
+      "base_sha256": "689d7b7763c79fa2ad0f48e235d3fa9d245345fc7b91386b7be74d644bd6ea0d",
+      "overlay_sha256": "596baa702be9879d4e5229154ea1962f970ab77519bc98132fafcda668452d3b"
+    },
+    {
+      "path": "crates/mindustry/src/modding/planet_content.rs",
+      "base_sha256": "5eb205682981e26f66c94da94c3ec21a62360944c49dcde66b3dfcda588547ca",
+      "overlay_sha256": "bc4bff595e333c2cd3c3036b3eb52d1b6f3913c0b9a943b85b6b73ab472db0f7"
+    }
+  ],
+  "patch": {
+    "path": "changes162.patch",
+    "sha256": "cc2936944b3dd2f6415882c8b68465e3dfc15313168db586ea5ae4f79e05eac5"
+  },
+  "selected": [
+    {
+      "package": "asteroid_loadout162",
+      "manifest_sha256": "0ee7c2b2d01222e8ab5bb72dbf47eac6c8d521f8f7c31b4e2c3f4e056837c349",
+      "patch_sha256": "213cefce9c346fe71f0329a61841a95887380ea6fa36116e678f1ef1913645df",
+      "paths": [
+        "crates/mindustry/src/maps/planet/asteroid_generator.rs",
+        "crates/mindustry/src/modding/mods.rs",
+        "crates/mindustry/src/modding/planet_content.rs"
+      ]
+    },
+    {
+      "package": "editor_text162",
+      "manifest_sha256": "3cf6edc2b382033e176a0f8303232c438ca5da7b2f2db32d0849bc4e6a8360a0",
+      "patch_sha256": "59b5945d5e89d9a0ca2a770d340abb7540e5dd72ea3ffd034848dd9f8ccd9dc0",
+      "paths": [
+        "crates/mindustry/src/editor/map_assets_dialog.rs",
+        "crates/desktop/src/map_assets_editor.rs"
+      ]
+    },
+    {
+      "package": "logic_instruction162",
+      "manifest_sha256": "58ea1d02af1f6b3b297366c74e5cac82b58657b9c7e1dd890fe2dd2ededc353d",
+      "patch_sha256": "df26a00ae11c204ce93c90495b0e20c1e7b667842150272381bc8806e02437a8",
+      "paths": [
+        "crates/mindustry/src/logic/l_assembler.rs"
+      ]
+    }
+  ],
+  "compile_changes": [],
+  "compilation": {
+    "check": {
+      "evidence": "162-check-20261212T193300-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "check",
+        "--workspace",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE162a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": []
+    },
+    "desktop": {
+      "evidence": "162-desktop-20261212T193338-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-desktop",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE162a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin162\\mindustry-desktop.exe",
+          "sha256": "46655cdd48f8692f2e8ea05594d6f880e7af057889c4c5530352a9e98f8f430f"
+        }
+      ]
+    },
+    "server": {
+      "evidence": "162-server-20261212T193716-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-server",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE162a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin162\\mindustry-server.exe",
+          "sha256": "8bb5d3e4d48ba7d30b78bde740b73516dabf2c696194a9d3b779289be4a957ca"
+        }
+      ]
+    }
+  },
+  "prior_source_unchanged": true,
+  "donor_manifests_patches_unchanged": true,
+  "patch_replay_verified": true,
+  "root_source_drift": [],
+  "freeze_sha256": "37e171d35e4a430d448bb04a28f57278e2cf98d5b52ebda1181f518f7647648c",
+  "no_default_repeated": false,
+  "excluded": [
+    "payload_storage162",
+    "sector_shields160",
+    "mobile",
+    "memory",
+    "payload_bridges162"
+  ],
+  "tests_run": false,
+  "gui_run": false,
+  "native_target_builds": false,
+  "release_authorized": false
+}

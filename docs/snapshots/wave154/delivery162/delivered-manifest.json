@@ -1,0 +1,63 @@
+{
+  "snapshot": "ONE162a",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "executable_sha256": "1fb0ee902b855a76f49b72e684f8180ca9adb6e2478d2024a39cec6a2e7b72e1",
+  "executable_bytes": 75937280,
+  "embedded_archive_offset": 197018,
+  "embedded_archive_sha256": "c357e5f6a7c81b8734706b4aad25ea3541808849f205a2a7b0376c3e2ddc202c",
+  "embedded_payload_matches_exact_bytes": true,
+  "embedded_files_read_back": 2926,
+  "desktop_sha256": "46655cdd48f8692f2e8ea05594d6f880e7af057889c4c5530352a9e98f8f430f",
+  "server_sha256": "8bb5d3e4d48ba7d30b78bde740b73516dabf2c696194a9d3b779289be4a957ca",
+  "source_manifest_sha256": "37e171d35e4a430d448bb04a28f57278e2cf98d5b52ebda1181f518f7647648c",
+  "source_files": 2020,
+  "source_zip_base_sha256": "150272cf2064e41f9ca28bcd13f0d153a68dd635be62ab8153436d385b9dd363",
+  "source_zip_entries_read_back": 2083,
+  "wrapper_build_evidence_sha256": "d400b9469f751f5ed32174dda0af48af2d177ca3acb2033efe123778f2ad0a02",
+  "unchanged_wrapper_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "default_index_unchanged": true,
+  "root_source_files_unchanged": 1766,
+  "prior_delivery_files_unchanged": 395,
+  "game_rebuilt_by_delivery": false,
+  "delivery_native_executions": 0,
+  "scope_limits": [
+    "首次尝试连续登陆时，验收脚本误用了快捷键 E，第二颗星球没有打开。改用独立进度直接登陆后通过，尚未验证连续切换星球。",
+    "取消系统文件选择器和逻辑变量编号已核对源码，尚未实测系统对话框取消操作、联机变量同步或独立服务端运行。完整玩法和界面仍在移植中。"
+  ],
+  "executable": "Mindustry-Bundled.exe",
+  "source_archive_sha256": "8ed21eaad908c531184ff5a4c6d01e847d3d8a09032c055ede8dfc1f9c5533d9",
+  "source_archive_bytes": 6919594,
+  "source_archive_entries_readback": 2094,
+  "acceptance_sha256": "023d8adae86ba45e38514953dd1a5c570d933b79c484eed8a0f6345d6d7565d1",
+  "acceptance": "target/verification/wave154/root-native162a-acceptance.json",
+  "verified": [
+    "分别用两份全新进度登陆两颗小行星。内联蓝图在 Vesper Inline 放置 core-shard，文件蓝图在 Harbor File 放置 core-foundation。两次都在地图中心 (250, 250) 找到了指定核心，运行记录与各自存档一致。",
+    "内置资源版首次解压后能显示中文主菜单，版本号为 160。桌面版和服务端均已编译通过。"
+  ],
+  "release_zh": {
+    "subject": "支持小行星自定义开局蓝图，取消选文件时保留表单，修复逻辑变量同步错位",
+    "changes": [
+      "小行星生成器的 defaultLoadout 支持两种自定义蓝图配置。可以直接粘贴以 bXNjaA 开头的完整 Base64 蓝图字符串，也可以填写不带扩展名的文件名。例如填入 \"starter\" 时，游戏会读取 schematics/starter.msch。原有四种预设仍可用。",
+      "地图编辑器在选中文件后才关闭对应的导入窗口。例如添加内容时选择单位类型并填入 scout，取消系统文件选择器后，名称和类型都会保留。添加补丁或替换内容、补丁和语言包时，取消选文件也会回到原来的导入窗口。",
+      "将 read、write、sensor、set、op、getblock、setblock 和 fetch 八条指令首次注册变量的顺序与原版对齐。变量编号由首次注册顺序决定，sync 按编号同步，编号错位会把值写入另一个变量。"
+    ],
+    "impact": [
+      "模组作者可以直接把开局蓝图写入星球配置，或随模组分发蓝图文件。地图作者取消选文件后可以继续填写，无需重新输入名称或选择类型。",
+      "以新建的特权处理器为例。按源码中的编号规则，@counter 占用编号 0，首条指令 set dst src 先注册 src（编号 1），再注册 dst（编号 2）。原版执行 sync src 时发来的编号 1 就能对应到 src，避免误改 dst。"
+    ],
+    "verified": [
+      "分别用两份全新进度登陆两颗小行星。内联蓝图在 Vesper Inline 放置 core-shard，文件蓝图在 Harbor File 放置 core-foundation。两次都在地图中心 (250, 250) 找到了指定核心，运行记录与各自存档一致。",
+      "内置资源版首次解压后能显示中文主菜单，版本号为 160。桌面版和服务端均已编译通过。"
+    ],
+    "scope_limits": [
+      "首次尝试连续登陆时，验收脚本误用了快捷键 E，第二颗星球没有打开。改用独立进度直接登陆后通过，尚未验证连续切换星球。",
+      "取消系统文件选择器和逻辑变量编号已核对源码，尚未实测系统对话框取消操作、联机变量同步或独立服务端运行。完整玩法和界面仍在移植中。"
+    ]
+  },
+  "root_visual_approval_scope": "已查看两颗星球的选择和登陆画面，核对两组世界记录、分区存档以及内置资源版首次启动画面。"
+}

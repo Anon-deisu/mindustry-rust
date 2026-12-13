@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/blocks/units/UnitBlock.java
 use crate::{
-    ContentId,
+    world::Block,
     world::{
         blocks::payloads::{PayloadBlock, PayloadBlockState},
         meta::BlockGroup,
@@ -12,9 +12,8 @@ pub struct UnitBlock {
     pub payload: PayloadBlock,
 }
 impl UnitBlock {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut payload = PayloadBlock::new(id, name);
-        let block = &mut payload.block;
+    pub fn new(block: &mut Block) -> Self {
+        let payload = PayloadBlock::new(block);
         block.group = BlockGroup::Units;
         block.outputs_payload = true;
         block.rotate = true;

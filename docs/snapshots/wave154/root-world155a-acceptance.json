@@ -1,0 +1,71 @@
+{
+  "snapshot": "ONE155a",
+  "status": "PASS_SAVED_CAMPAIGN_AND_PLANET_RETURN",
+  "reviewed_utc": "2026-12-12T04:33:55.047184+00:00",
+  "source_manifest_sha256": "92e79428d9e8d88ed4f371484f060fdf6e1174c7e75cd9337c667a087294988a",
+  "desktop_sha256": "0368427dcfb7f3c23bfe875fbccef50655d7dbfdac904374257983e372fd56a5",
+  "run_sha256": "10d466a7cde71b1f833768b1e01547b6a5105c9eb8bc297cf1e58d88e8be97f0",
+  "observations_sha256": "9f7eb220724eaebbdb220f02cceff4f4b3300a6ddaa6df48414350e2a67ae95a",
+  "exit_code": 0,
+  "pid": 38744,
+  "frames": 360,
+  "save_sha256": "1092924b89c2534837f8607b53cbac77d38d8c0f1da79042fd5b3c5111322158",
+  "trace": [
+    {
+      "frame": 230,
+      "state": "Playing",
+      "ui_paused": false,
+      "player": 62,
+      "core": {
+        "object": 5,
+        "id": 6,
+        "tile": [
+          129,
+          55
+        ],
+        "block": "core-shard"
+      },
+      "capture": "world.png",
+      "sha256": "75fb46c1abbcc819004737da8b946d0904f365dbf2275fc27a4cd9d97d759e7b"
+    },
+    {
+      "frame": 270,
+      "state": "Paused",
+      "ui_paused": true,
+      "player": 62,
+      "core": {
+        "object": 5,
+        "id": 6,
+        "tile": [
+          129,
+          55
+        ],
+        "block": "core-shard"
+      },
+      "capture": "planet.png",
+      "sha256": "70356971596748658ecd63c458f49618e2bae40ffcd0b85b085230314880ad9b"
+    },
+    {
+      "frame": 330,
+      "state": "Playing",
+      "ui_paused": false,
+      "player": 62,
+      "core": {
+        "object": 5,
+        "id": 6,
+        "tile": [
+          129,
+          55
+        ],
+        "block": "core-shard"
+      },
+      "capture": "returned.png",
+      "sha256": "d9b392a82152ed3d7a4f2175a9d9199517de0829c19161f5d195cdf2edf936f5"
+    }
+  ],
+  "root_visual_observation": "Saved sector 170 tutorial, copper 0/15, core and HUD -> Serpulo planet selection screen -> same terrain, objective, player and HUD",
+  "scope_limits": [
+    "No movement, mining or build acceptance",
+    "Not a Fire/Puddle fixture or a 156 runtime check"
+  ]
+}

@@ -1,0 +1,196 @@
+{
+  "created_utc": "2026-12-04T11:50:13.451025+00:00",
+  "source_manifest": "diagnostic102-src.json",
+  "source_manifest_sha256": "a202df45067efbf0cd6e833157caf83839520c66e60dc4111b31fd41729e71fc",
+  "executable_sha256": "90d86983cd6595611c4cb342c9ae5029c1c4de83684ae159c74d253a0f90393e",
+  "build_evidence_sha256": "1affc4c20de6c1f2437af5ae971e148a6ba4c78f71f78e875dfb72e4496d159f",
+  "runs": {
+    "native102-save": {
+      "record": "native102-save-run.json",
+      "record_sha256": "bbf627dcc3073fb6e486995b4bf6346ba7cac980ded6279a491572e76222ad85",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "12d2fe776b2074bbcd6c57f22fb934d488ef571a857022fee64c903a535bffc5",
+      "pid": 25672,
+      "exit_code": 0,
+      "images": {
+        "native102-save-final.png": "6398b9ae03f0a9493d191673417f0e01084e338c91e9c3de21768164af832a7c",
+        "native102-save-loaded.png": "b3f579d5a058316362752504938d74be65f0373e033a5a55db616b44d48b1235",
+        "native102-save-reset.png": "0a73dd2d0d82695b815e16f0a23148dd6ff2e3270cd8e8544745275d12951e34",
+        "native102-save-saved.png": "82b3e0c3ebac6a24b33586b0452472a1a567051a6b1386495dfc97db0addc641"
+      }
+    },
+    "native102-editor": {
+      "record": "native102-editor-run.json",
+      "record_sha256": "802f4b121b81c77c6c090d2627f068870dcf5b701be58cb8122f14917f766807",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "10029faa16e77a16d14f20bae0da3e3078c50120ae3060ef36f3f42b4cf7e8da",
+      "pid": 49428,
+      "exit_code": 0,
+      "images": {
+        "native102-editor-assets-bundle.png": "8f0ad7dc51d431d79fdc845faa2fafdb274b551c0e4cafc9e6e25139d38386b2",
+        "native102-editor-assets-content.png": "f1f99d8f77bfbbb773bc47e9709d1d97571297435b6e41ddf0e9123c15f4fa58",
+        "native102-editor-assets-image.png": "a6afc80192d1c543553ad4ff44dec56c0d46c7856460cae0268ef4f02158f2ee",
+        "native102-editor-assets-music.png": "f71d41348bf232d9788adbd064dc21151b7defdcad92e8098d08e709fd7cfd0b",
+        "native102-editor-assets-patch.png": "c525a742fc2e8c267a6aa51e0567be1f2f9f849dd48ffaad32b0b383ee0bc983",
+        "native102-editor-assets-return.png": "7f0febec381a92841f25af19a0b585f8f37729b01657286304c92456d5e6b22b",
+        "native102-editor-assets-sound.png": "f37c36bf079765156f034ce143cb9345938c64d7e34dc758c8a686b1152ecb5a",
+        "native102-editor-created.png": "f7b12bd49e3d577e74e8e53e72b092fbbfa15fba6954ec3b0115b5280909909f",
+        "native102-editor-final.png": "2fb7ee5eee5e55d849ace1409a742eeb5dfbe52351915403b0046b15efc4ea1b",
+        "native102-editor-info.png": "c268d04cbf8e567d7d94a7e8693450c2b369d63021f7e58f0a926c91315fb0e7",
+        "native102-editor-library.png": "dfd0af1299d8257dbed6b07b47ba1aaf47ffabc749989b432fe96a5335d66039",
+        "native102-editor-menu.png": "1c46f2cc27284dacfa6c84c030de6269df59f866c967fd847eb16c9baa907bd1",
+        "native102-editor-metadata.png": "bfe2d2996f209f6324ba7c7045b7c6d95c0768270faa67d63dcb63f666e49350",
+        "native102-editor-name.png": "3eb59f687aeedf70a96d8e536ad78b7092ae4f4970d40510e932caa8c6c1745b",
+        "native102-editor-saved.png": "6d3c76eff984fc25e78471ce629f1ef5e32d6e0dae9fa7c276d8c304e52693ad"
+      }
+    }
+  },
+  "save_actual_state_checks": {
+    "build-finish": {
+      "copper": 165,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "duo",
+          1,
+          250.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"build-finish\" frame=230 tick=463.99910594918765 player=Some(212) selected=Some(349) carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[(325, 0, None)] wave=1 enemies=0 bullets=0 units=[(212, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "demolished": {
+      "copper": 183,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"demolished\" frame=490 tick=774.1515323112253 player=Some(212) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(212, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "loaded": {
+      "copper": 165,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "duo",
+          1,
+          250.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"loaded\" frame=670 tick=614.062658727169 player=Some(212) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[(331, 0, None)] wave=1 enemies=0 bullets=0 units=[(212, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "post-load-demolished": {
+      "copper": 183,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"post-load-demolished\" frame=820 tick=914.209796577692 player=Some(212) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(212, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "reset": {
+      "empty_world": true,
+      "trace": "[InputTrace] label=\"reset\" frame=550 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]"
+    }
+  },
+  "editor_metadata_file": "native102-editor-metadata.json",
+  "editor_metadata_sha256": "781d46c829bafb95e78dd8f557458ec0909b8aad822f591f2e762086fdf429df",
+  "actual_editor_metadata": {
+    "author": "Native102Author",
+    "build": "-1",
+    "controlGroups": "[null,null,null,null,null,null,null,null,null,null]",
+    "controlledType": "null",
+    "description": "Native102Description",
+    "hasExternalAssets": "false",
+    "height": "200",
+    "locales": "{}",
+    "mapname": "unknown",
+    "mods": "[]",
+    "name": "Native102Editor",
+    "nocores": "true",
+    "playerteam": "1",
+    "playtime": "0",
+    "saved": "1796384816661",
+    "sectorPreset": "",
+    "stats": "{\"enemyUnitsDestroyed\":0,\"wavesLasted\":0,\"buildingsBuilt\":0,\"buildingsDeconstructed\":0,\"buildingsDestroyed\":0,\"unitsCreated\":0,\"placedBlockCount\":{},\"destroyedBlockCount\":{},\"coreItemCount\":{}}",
+    "tick": "0",
+    "viewpos": "(0,0)",
+    "wave": "1",
+    "wavetime": "0",
+    "width": "200"
+  },
+  "visual_route_observations": [
+    {
+      "frame": 45,
+      "file": "native102-editor-library.png",
+      "observed": "Original editor map library with NewMap footer, not a directly created empty editor."
+    },
+    {
+      "frame": 205,
+      "file": "native102-editor-metadata.png",
+      "observed": "MapInfo displays actual name, description and author entered through real TextFields."
+    },
+    {
+      "frame": 235,
+      "file": "native102-editor-assets-patch.png",
+      "observed": "Patch tab."
+    },
+    {
+      "frame": 270,
+      "file": "native102-editor-assets-content.png",
+      "observed": "Content tab."
+    },
+    {
+      "frame": 305,
+      "file": "native102-editor-assets-image.png",
+      "observed": "Bundle tab (original screenshot label was predicted incorrectly; actual title and selected icon show Bundle)."
+    },
+    {
+      "frame": 340,
+      "file": "native102-editor-assets-bundle.png",
+      "observed": "Image tab (original screenshot label was predicted incorrectly; actual title and selected icon show Image)."
+    },
+    {
+      "frame": 375,
+      "file": "native102-editor-assets-sound.png",
+      "observed": "Sound tab."
+    },
+    {
+      "frame": 410,
+      "file": "native102-editor-assets-music.png",
+      "observed": "Music tab."
+    },
+    {
+      "frame": 520,
+      "file": "native102-editor-saved.png",
+      "observed": "Real editor saved notification; persisted .msav independently parsed."
+    }
+  ],
+  "ui_alignment_status": "not accepted: added MapInfo/EditorMaps and Assets checked icons still use Text baseline, observed offset; existing89d fixed paths unchanged but new UI paths need the same correct drawable contract",
+  "root_executable_replaced": false,
+  "scope": "Two necessary native regressions only. Both behavior routes passed. Visual alignment of new editor UI has an identified defect, not approved. UiTrace lacks editor subdialog state; editor reachability uses actual rendered UI plus actual saved metadata."
+}

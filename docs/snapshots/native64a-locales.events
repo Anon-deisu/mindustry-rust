@@ -1,0 +1,41 @@
+20 move 307.5 472.5
+21 left down
+22 left up
+35 move 75.75 994.5
+36 left down
+37 left up
+45 move 675 244.5
+46 left down
+47 left up
+50 text Port64aLocales
+60 move 817.5 442.5
+61 left down
+62 left up
+70 capture target/verification/native64a-locales-open.png
+75 move 1038.75 165
+76 left down
+77 left up
+80 text port64a-key
+90 move 1038.75 315
+91 left down
+92 left up
+95 text Port64aValue
+105 move 1038.75 472.5
+106 left down
+107 left up
+115 capture target/verification/native64a-locales-added.png
+120 move 511.5 990
+121 left down
+122 left up
+130 trace locales-applied
+140 move 196.5 990
+141 left down
+142 left up
+155 move 75.75 994.5
+156 left down
+157 left up
+170 move 532.5 345
+171 left down
+172 left up
+200 trace editor-saved
+200 capture target/verification/native64a-locales-saved.png

@@ -1,0 +1,473 @@
+{
+  "status": "READY_FOR_INTEGRATION_NOT_COMPILED",
+  "scope": "AbilityRef object lifetime, reentrant per-object runtime Cells, update/death/io/render retained callers, UnitType.display and PlacementFragment strong-unit hover closure",
+  "base_source": "target/verification/diagnostic117e-src",
+  "base_manifest_sha256": "3b0471bac877fa490286a75aea76a39d0efba1ec64eca60170e2c3e88e6251d2",
+  "source_manifest": "target/verification/wave120/gameplay_completion/shields/ability_hover/manifest/manifest.json",
+  "source_manifest_sha256": "fc440b8e4683c75d567e5bb245370b050e05d66e0ecfd7a0d534ec26fa7e48cd",
+  "files": [
+    {
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/desktop/src/native_ui_scene.rs",
+      "base_sha256": "b57f4b79c7cbb6ddae5d085da3add11e8992d7ed88f1d1705506a8b2f38150ad",
+      "output_sha256": "9628f2a3cb7f41ccfbcb8ef3c71016aa4a065e54bc8b3673cdb879fa2f8b7619",
+      "merge": {
+        "applied": [
+          {
+            "base_lines": [
+              1312,
+              1311
+            ],
+            "current_lines": [
+              1418,
+              1417
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "3a5077897875ea33c79801022d70da508f1eda17d5b5becfdfb728a811471743"
+          },
+          {
+            "base_lines": [
+              1403,
+              1403
+            ],
+            "current_lines": [
+              1522,
+              1522
+            ],
+            "old_sha256_lf": "146f7559d650b5fab5103b5e0842af3d565b695e4a5b17971427a556d3c07149",
+            "new_sha256_lf": "77b6c69401d0cb3f1751e95deb6871601c889d81476d210ab1149d09508dca97"
+          },
+          {
+            "base_lines": [
+              1405,
+              1405
+            ],
+            "current_lines": [
+              1524,
+              1524
+            ],
+            "old_sha256_lf": "11257816eb2f937f77a17218563c6a10ab45bff30f6542776027e86187894290",
+            "new_sha256_lf": "bd74bcb8357a7937541330edba28a2f1afc3a89d6d3ce68ef22fa3bb13d0435e"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/content/fx/unit.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/content/fx/unit.rs",
+      "base_sha256": "8d031f59dc0cff5ec82b4925fcd791cdb663edd05f9e311bbbda0906501d30f0",
+      "output_sha256": "34bb59c19f66c3ed239dceeca8895f656f3fec3a5596097b1c7ad03bdd187af5",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/ability.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/abilities/ability.rs",
+      "base_sha256": "557b3fd2f827609c71e6b5f4e5f7c1070db33fe257a577d9ee6ced6d0e9b23f5",
+      "output_sha256": "edf05070febdadf5cb3f4ad8e25189a8ee6997c0115bb24773319240b407c6b9",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/armor_plate_ability.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/abilities/armor_plate_ability.rs",
+      "base_sha256": "620c4ac010048cf648d33232d8442a64bd64d48d275c1ed9e6c09d13a1a0cc69",
+      "output_sha256": "fc646f3c68e6e6a20b29f972a3161fec9a4b30ceef649282bdc27663db339bd9",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/energy_field_ability.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/abilities/energy_field_ability.rs",
+      "base_sha256": "8800907c4109c86f601eaea9ab6dd81178bcceeb7551f01fad2819314c31ed8e",
+      "output_sha256": "0ba22553213cc10a00cf8162c1013068fa78ec9c9da682fd217a9d0981572599",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/force_field_ability.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/abilities/force_field_ability.rs",
+      "base_sha256": "20c42b32b5cbb7bc7f3b79146368116c1223470b348196b91a2b915033a55e81",
+      "output_sha256": "2d7f50a415f4881072190d189297ecc1ec33cc17feefbe164315d6462adee264",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/mod.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/abilities/mod.rs",
+      "base_sha256": "9e65b5644637cb0e548b1a7849490f1cce934fb1db0b9e3c48d4bbde0e9b0bcb",
+      "output_sha256": "73d01482eaea63ac0a7a3715a1cbb8e5a0120539cd50bb0240d65e7888874923",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/move_effect_ability.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/abilities/move_effect_ability.rs",
+      "base_sha256": "d8d2283223ca60ce6eb31ad893d93829fbae9bd11dfb58f0cd3508e3adc1d5a9",
+      "output_sha256": "2ccc330c020a3ae87be7e99bb40e24ac626721f22c6dcebd615869efd096c91e",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/move_lightning_ability.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/abilities/move_lightning_ability.rs",
+      "base_sha256": "6456ee4f98b5296ab8427a846c3f8a4651ed6dbff4afd5c888651a5b77e0d030",
+      "output_sha256": "08d20fdbec2a26bacf4105b196fb6b6e66b0703a71c2b5359d30e1d97db967a9",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/repair_field_ability.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/abilities/repair_field_ability.rs",
+      "base_sha256": "592555780cd494bd658f20b8c5899b39113949845415eee8c2290daf2341c6d8",
+      "output_sha256": "98240836fe61be197ee7a5b2d873e59dd3d7c927410b0be86ccbf88dd1e1b0d1",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/shield_arc_ability.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/abilities/shield_arc_ability.rs",
+      "base_sha256": "e897595550ad5e81ba3698f8eccac4e24c4fd8c7680f8885a3f29e9ae67d3564",
+      "output_sha256": "6b26fa51e0eb84f85283ebc92a8090ef5f5fde24981bc2320bacec37249995c9",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/shield_regen_field_ability.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/abilities/shield_regen_field_ability.rs",
+      "base_sha256": "7be1bfa891b88f77f50b95af2d4cf50c9e1601851670a9d04822908da95313a6",
+      "output_sha256": "572d169fafd791c6ade2e1952ac5e2d48347d4d71183c19ef4c690f4b6f9a7f7",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/status_field_ability.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/abilities/status_field_ability.rs",
+      "base_sha256": "7b68be713494fda97e865af590bbb1797aaa5ed81129996458492f5393f8386d",
+      "output_sha256": "7643feeb397dd3aa196d60a7b3f729d0c5d8be788ae8360a0c873e1b409d1c8a",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/suppression_field_ability.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/abilities/suppression_field_ability.rs",
+      "base_sha256": "1f91face29fe0de1e5c9db46b95379ea8dd119bfcf58501dce80136f16ab111a",
+      "output_sha256": "e7c08256ee57d9a4b72cfae53385de585582a574910d22910fe3f3b4c8d9a1f4",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/unit_spawn_ability.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/abilities/unit_spawn_ability.rs",
+      "base_sha256": "1f4b99b14d1508847a143aa3564851677fccc1d5317a431bdaa4dd5b515d723e",
+      "output_sha256": "284d1c5b75c2caf94550951deb9756938e310c1bae83f383831fc73653eac63d",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/comp/unit_comp.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/comp/unit_comp.rs",
+      "base_sha256": "91f430ce466e8841ffc091aff810323a0e442ce804b934300f87344d5c780f3a",
+      "output_sha256": "a39fd00642fb4d333105832133f65905008a676e16382f15afad1c36178e40ea",
+      "merge": {
+        "applied": [
+          {
+            "base_lines": [
+              139,
+              139
+            ],
+            "current_lines": [
+              142,
+              142
+            ],
+            "old_sha256_lf": "cc9ade66f6854792525accb97257560c14461dd0b981e6fa27e0732b2a25d7b6",
+            "new_sha256_lf": "156ad3137823d1e37c6c23bde99a48ab80002fc689d98fb9889e220111a95137"
+          },
+          {
+            "base_lines": [
+              270,
+              270
+            ],
+            "current_lines": [
+              276,
+              276
+            ],
+            "old_sha256_lf": "3152b8de10acdf5aae2f6a46ad92df3e788005e744f4a5c477788b7d99265ccb",
+            "new_sha256_lf": "188e5e8d2fda1a4e9554e422144c574ffb33c12d2c63044c613f00ebdc1975b8"
+          },
+          {
+            "base_lines": [
+              478,
+              481
+            ],
+            "current_lines": [
+              487,
+              490
+            ],
+            "old_sha256_lf": "5b7d0ef1df22a75ce0b14bb315c71430322b624880cb4585c0ade56d9ee061cc",
+            "new_sha256_lf": "5bdbdcc08c50e173aa78facfe5ec47b12c99439f4296ff14cfd673f99edae5c9"
+          },
+          {
+            "base_lines": [
+              483,
+              485
+            ],
+            "current_lines": [
+              492,
+              494
+            ],
+            "old_sha256_lf": "3d244c336d2cdd63d967e5aab0077a1bd4a84d42d191bbac31ad413219f0431c",
+            "new_sha256_lf": "848d6540d2576ce2b262a260e918e6b53c4d2a317b631b2b336bc07df5bb1571"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/unit_abilities.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/entities/unit_abilities.rs",
+      "base_sha256": "9b616e01d64c9789be67ea2f77344bb6eaa37bfce22f96a6d969889cbb8251c3",
+      "output_sha256": "0e75f84047395d5c2e53a716e11b0ce53ef9da20d25f91dcd5c8d0bbcf66f685",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/graphics/unit_renderer.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/graphics/unit_renderer.rs",
+      "base_sha256": "a6cffd6c7cb4883cbc8b0e206aea124223b663e1ccf930c54bc82f1205f67af3",
+      "output_sha256": "fbaef3c49aa385f17232a7ef5d2a876fd74f114b1b5da6f76090d0e7a590188b",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/io/entity_save.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/io/entity_save.rs",
+      "base_sha256": "9020a35a8c607544746c13281db4d92ade5e336725aafa4ad4d8379a66aea356",
+      "output_sha256": "77b7cf7be28e13c17c190a1bcdb43834f6d233ad442ef249d52233f4f9665ff1",
+      "merge": {
+        "applied": [
+          {
+            "base_lines": [
+              292,
+              292
+            ],
+            "current_lines": [
+              292,
+              292
+            ],
+            "old_sha256_lf": "8b9765e566d8ea950803103eb353a648762eb9d3f109937db004159439de4e9c",
+            "new_sha256_lf": "dd713f7f7109efa9e2ba9f90fc6d3a961c900ce2f60f5ce315ef6ecc9f002389"
+          },
+          {
+            "base_lines": [
+              704,
+              705
+            ],
+            "current_lines": [
+              706,
+              707
+            ],
+            "old_sha256_lf": "a452ad2ffa691205be5c100ef631f43b8f3076f8823e9e9483e568ba01b05460",
+            "new_sha256_lf": "67b2c6e289da0e76eff63f5a12d15cab4f4c8d530fe56d273aa9cf60fb5f0b3c"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/io/entity_sync.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/io/entity_sync.rs",
+      "base_sha256": "e7bfd4e72fc0599aee3509c9ab9344e93979f2725d46a160516ace1c76366fce",
+      "output_sha256": "af88c07ca971c82f2463dbcc3037f037d39805ab2ed7058b50be8b25967ab56f",
+      "merge": {
+        "applied": [
+          {
+            "base_lines": [
+              65,
+              65
+            ],
+            "current_lines": [
+              65,
+              65
+            ],
+            "old_sha256_lf": "26986d21c4d5133ab0dbf8252b1b29b3e0daa354692e876ea591d293bf11abc9",
+            "new_sha256_lf": "207f86c3b855f9cfb9f1586f094af9204144d3187ac7137d11f0c4673c326367"
+          },
+          {
+            "base_lines": [
+              230,
+              230
+            ],
+            "current_lines": [
+              230,
+              230
+            ],
+            "old_sha256_lf": "e27bdb6aeeba8c22ed20c36c88c83df4c5d8697b3eb521a05919ea32f51e6709",
+            "new_sha256_lf": "457babd7bd434eecbdfefb0e9dc0c1ab9d5c0258a59da543aff9215d81ba360d"
+          },
+          {
+            "base_lines": [
+              576,
+              576
+            ],
+            "current_lines": [
+              578,
+              578
+            ],
+            "old_sha256_lf": "4731ef49135c4125201585983ea510c9aa5f43ba32071164306557f1a742b40b",
+            "new_sha256_lf": "3ce380ba4b87f58321f0e235b8e746b58b61c905c27a5236f58daf287348a5a1"
+          },
+          {
+            "base_lines": [
+              579,
+              580
+            ],
+            "current_lines": [
+              581,
+              582
+            ],
+            "old_sha256_lf": "27d7f47ba78f5ba5ed6baa77c3c5f750e0694ae56aadeb37d1066a731bcfc73e",
+            "new_sha256_lf": "b4ecdd387b8f869d751cb20c58e2d3ce3b4f9d5db52eb17201ad03c71f2c56f1"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/ui/fragments/mod.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/ui/fragments/mod.rs",
+      "base_sha256": "a8cf6426d0ddbea572e8d1c7b29c6087c973116ba1dcd2771d81bbd7d05996f1",
+      "output_sha256": "b712da659a39abf140b94fb41074d781287916d241b12be144354b2682dd9c18",
+      "merge": {
+        "applied": [
+          {
+            "base_lines": [
+              14,
+              13
+            ],
+            "current_lines": [
+              18,
+              17
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "6bd91775f1270e15a7d5c6f22c8db25e64791b96d8d3788f62309720fa399098"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/ui/fragments/placement_fragment.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/ui/fragments/placement_fragment.rs",
+      "base_sha256": "d52d176a2a42002486e0491b39b74df5aff2dacb2745c7f6526794d780c407f9",
+      "output_sha256": "9274296852ad6e2417bea6469c4d166fd144b178feba6d473bb86f95196cdeda",
+      "merge": {
+        "unchanged_target": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/world/retained_objects.rs",
+      "base_source": "target/verification/diagnostic117e-src/crates/mindustry/src/world/retained_objects.rs",
+      "base_sha256": "c58d1b8c27e14df155acd3c0de9295254eeaad84d6632b24d7fa11903a41604f",
+      "output_sha256": "17f83289b04bdb541477bb0a60c9b91831085345069ad3510f7f6758c47f9c0e",
+      "merge": {
+        "resolved_conflict": "ABILITY tag and newer scan_consumer_content inserted at same boundary; preserve both. Apply three exact original owned hunks once against 117e.",
+        "original_conflict": {
+          "conflicts": [
+            {
+              "donor": [
+                173,
+                173,
+                [
+                  "const ABILITY: u8 = 127;\n"
+                ]
+              ],
+              "existing": [
+                [
+                  173,
+                  173,
+                  [
+                    "\n",
+                    "fn scan_consumer_content(g: &mut Graph, owner: Node, reference: &ContentRef) {\n",
+                    "    match reference.key().content_type {\n",
+                    "        crate::ctype::ContentType::Block => g.block(owner, reference),\n",
+                    "        crate::ctype::ContentType::Unit => g.unit_type(owner, reference),\n",
+                    "        crate::ctype::ContentType::Team => g.team_entry(owner, reference),\n",
+                    "        // Other content owners are outside this retained-object graph.\n",
+                    "        _ => {},\n",
+                    "    }\n",
+                    "}\n"
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "path": "crates/mindustry/src/entities/abilities/ability_ref.rs",
+      "base_source": null,
+      "base_sha256": null,
+      "output_sha256": "3361068268ac748b29234e1d6569021959d5ced3d18971081365c36f45f1dc8b",
+      "merge": {
+        "new_file": true
+      }
+    },
+    {
+      "path": "crates/mindustry/src/ui/fragments/unit_hover_view.rs",
+      "base_source": null,
+      "base_sha256": null,
+      "output_sha256": "7bf6fff0104252533ec5ebb49c95d4758dd745436da3ad446e29527101e6422e",
+      "merge": {
+        "new_file": true
+      }
+    }
+  ],
+  "patch": {
+    "path": "patch/ability-hover117e.patch",
+    "sha256": "ce7203e9f25543ca8f386ba86d5d0affb77b564424b6190d68343d10262534fe"
+  },
+  "dependencies": [
+    {
+      "path": "crates/mindustry/src/ui/fragments/hud_unit_info.rs",
+      "sha256": "72c8492858697394a8ef069cbc35768c158664f7c973e0ad7cd45bf11f9d8a40",
+      "note": "117e contains shared PayloadContentInfo, checked update/layout/draw public signatures and module registration"
+    }
+  ],
+  "composition": {
+    "original_25_files": "preserved; algorithms not reimplemented",
+    "remaining_conflicts": 0,
+    "retained_objects_resolution": "append tag127 after WEAPON_MOUNT_ARRAY while preserving 117e scan_consumer_content insertion; original three owned anchors applied uniquely",
+    "later_status_payload_layers": "not required; apply their deltas after this package"
+  },
+  "validation": {
+    "input_replay": "PASS",
+    "output_replay": "PASS",
+    "prior_source_review": "target/verification/wave120/gameplay_completion/shields/ability_hover/manifest/independent-review.md",
+    "interface_review": "117e HUD provider, real placement draw caller, shared tag uniqueness, ability runtime/save/sync callers inspected",
+    "cargo_native_tests": "not run"
+  }
+}

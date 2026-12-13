@@ -8,7 +8,7 @@ use crate::{
         units::{
             ai_controller::{AIController, AITargeting},
             unit_controller::{UnitController, UnitControllerKind},
-            weapon_mount::WeaponTargetId,
+            weapon_mount::WeaponTargetRef,
         },
     },
     type_::{UnitEntityKind, UnitType},
@@ -24,6 +24,7 @@ impl MissileAI {
         Self {
             base: AIController {
                 unit_id: Some(unit),
+                bound_object: None,
                 timers: [time - 5.0, 0.0, 0.0, 0.0],
                 no_target_time: 0.0,
                 target: None,
@@ -48,8 +49,9 @@ impl MissileAI {
         unit: &mut Unit,
         definition: &UnitType,
         context: &AiContext<'_>,
-    ) {
-        let time = if definition.constructor == UnitEntityKind::TimedKill {
+    ) -> bool {
+        // TimedKillc belongs to the entity allocation, not its current type constructor.
+        let time = if unit.entity_kind == UnitEntityKind::TimedKill {
             unit.time
         } else {
             1_000_000.0
@@ -57,11 +59,15 @@ impl MissileAI {
         if time >= definition.homing_delay {
             if let UnitControllerKind::Missile {
                 shooter: Some(shooter),
-            } = unit.controller
+            } = &unit.controller
             {
-                if let Some(shooter) = context.units.unit(shooter).filter(|shooter| !shooter.dead) {
+                let (dead, aim_x, aim_y) = {
+                    let shooter = context.units.resolve_ref(context.world, shooter, Some(unit));
+                    (shooter.dead, shooter.aim_x, shooter.aim_y)
+                };
+                if !dead {
                     unit.look_at(
-                        Angles::angle_between(unit.x, unit.y, shooter.aim_x, shooter.aim_y),
+                        Angles::angle_between(unit.x, unit.y, aim_x, aim_y),
                         definition,
                         context.delta,
                     );
@@ -85,18 +91,20 @@ impl MissileAI {
         if let Some(building) = context.world.build_world(unit.x, unit.y) {
             if definition.target_ground
                 && building.team != unit.team
-                && (self.base.target == Some(WeaponTargetId::Building(building.id))
-                    || !context.world.block(building.block).under_bullets)
+                && (self.base.target.as_ref()
+                    == Some(&WeaponTargetRef::Building(building.object_ref()))
+                    || !context.world.resolve_block(&building.block).under_bullets)
             {
                 unit.has_target = true;
-                unit.kill(definition);
+                return true;
             }
         }
+        false
     }
 }
 pub struct MissileTargeting;
 impl AITargeting for MissileTargeting {
-    fn retarget_interval(&self, _target: Option<WeaponTargetId>) -> f32 {
+    fn retarget_interval(&self, _target: Option<&WeaponTargetRef>) -> f32 {
         4.0
     }
     fn find_target(
@@ -109,30 +117,27 @@ impl AITargeting for MissileTargeting {
         range: f32,
         air: bool,
         ground: bool,
-    ) -> Option<WeaponTargetId> {
-        let aimed_building =
-            if let UnitControllerKind::Missile { shooter: Some(id) } = unit.controller {
-                context
-                    .units
-                    .unit(id)
-                    .and_then(|shooter| context.world.build_world(shooter.aim_x, shooter.aim_y))
-                    .map(|building| building.id)
-            } else {
-                None
-            };
+    ) -> Option<WeaponTargetRef> {
         context.find_target_filtered(
             unit.team,
             x,
             y,
             range,
-            |target, definition| {
+            |target, _definition| {
                 target.check_target(air, ground)
-                    && definition.constructor != UnitEntityKind::TimedKill
+                    && target.entity_kind != UnitEntityKind::TimedKill
             },
             |building| {
                 ground
-                    && (!context.world.block(building.block).under_bullets
-                        || Some(building.id) == aimed_building)
+                    && (!context.world.resolve_block(&building.block).under_bullets
+                        || match &unit.controller {
+                            UnitControllerKind::Missile { shooter: Some(reference) } => {
+                                let shooter = context.units.resolve_ref(context.world, reference, Some(unit));
+                                context.world.build_world(shooter.aim_x, shooter.aim_y)
+                                    .is_some_and(|aimed| aimed.reference == building.reference)
+                            }
+                            _ => false,
+                        })
             },
         )
     }

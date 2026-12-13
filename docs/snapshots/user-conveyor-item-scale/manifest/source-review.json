@@ -1,0 +1,47 @@
+{
+  "source_review": "Independent fixed Java review agrees: Vars.itemSize=5; Conveyor/Armored/Duct/DuctJunction explicit fullIcon width and height. StackConveyor original fill-size formula is already5.",
+  "current_asset_path": {
+    "packed_atlas_exists": false,
+    "provider": "renderer.rs load_regions loose sprites: width,height equal original and offsets zero. Current official item dimensions are not multiplied by a trim/original ratio."
+  },
+  "sample_item_metadata": [
+    {
+      "name": "copper",
+      "source": "target/assets/sprites-raw/items/item-copper.png",
+      "size": [
+        32,
+        32
+      ],
+      "sha256": "8616f415c00d78b1dc0f8a818de8acc7d84dfefe993b343c158e0817f956bc08"
+    },
+    {
+      "name": "lead",
+      "source": "target/assets/sprites-raw/items/item-lead.png",
+      "size": [
+        32,
+        32
+      ],
+      "sha256": "86331809910c7e3d93d5503c9fbdfefa3e98c8cb6eabbc56ab7b98157329a0f7"
+    },
+    {
+      "name": "graphite",
+      "source": "target/assets/sprites-raw/items/item-graphite.png",
+      "size": [
+        32,
+        32
+      ],
+      "sha256": "4e159d0c786b1900e399733b368f4160b0a95d18b9652265577afe3f874d0b90"
+    },
+    {
+      "name": "silicon",
+      "source": "target/assets/sprites-raw/items/item-silicon.png",
+      "size": [
+        32,
+        32
+      ],
+      "sha256": "c0f390b03c3917335b53fab9f2fad7588a2befa002f9b6ca0922184b4133cfd9"
+    }
+  ],
+  "unchanged_separate_renderer_issue": "Packed AtlasRegion explicit Draw.rect differs from Rust general sprite_geometry trim/original compensation. No packed atlas exists in delivered assets; this is not evidence of this reported current loose-item size bug and no global geometry change is included.",
+  "native_acceptance": "Pending actual running Conveyor and Duct comparison; correct nominal width5 rather than4. No build or native executed."
+}

@@ -1,0 +1,8 @@
+{
+  "snapshot": "diagnostic125d-src",
+  "source_manifest": "target/verification/diagnostic125d-src.json",
+  "source_manifest_sha256": "944205a453ccb421f2d1b5bf4d94df40c20b9ca5950a2144210fab17762aff7b",
+  "base_source_commit": "26dbd4c6005f28f8afe5da313f525e95998f949b",
+  "exact_source": "Mindustry-Bundled-Source.zip/game + game-source-manifest.json",
+  "publication_status": "Complete corresponding source archive independently binds the immutable candidate."
+}

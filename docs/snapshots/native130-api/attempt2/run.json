@@ -1,0 +1,116 @@
+{
+  "snapshot": "diagnostic130a",
+  "started_utc": "2026-12-07T09:22:48.578559+00:00",
+  "executable_sha256": "2744bf05fef1e5825ed4e8c59aa93acb47ad51897d091dc405abcef7bcd0b01f",
+  "source_manifest_sha256": "d9e540092f4321114ccbe573bf0d11c07940d1f83e72ad1609f6a496f05712a0",
+  "build_record_sha256": "2eec15444e4d439762b6375c9cfb9390ea4ed7c7a785d0c6bafefa6818b34dee",
+  "scope": "Actual local TCP/UDP protocol client to real headless server. Receives complete world stream then acknowledges normally; no renderer or client world simulation.",
+  "reused_routes": [
+    "native128-server/run.py",
+    "run_network115s_visible.py",
+    "native126-network/run_redirect.py"
+  ],
+  "port": 16570,
+  "commands": [
+    "js (()=>{ const s=globalThis.__native130Menus={ids:{},order:[],observed:{}}; Events.on(EventType.MenuOptionChooseEvent,e=>{  s.order.push('menu:event');  s.menuPlayer=e.player;  s.observed.menuEvent={id:e.menuId,option:e.option}; }); Events.on(EventType.TextInputEvent,e=>{  s.order.push('text:event');  s.textPlayer=e.player;  s.observed.textEvent={id:e.textInputId,text:e.text}; }); Events.on(EventType.MenuBuilderOptionChooseEvent,e=>{  s.order.push('builder:event');  s.builderPlayer=e.player;  s.builderResult=e.result;  s.observed.builderEvent={id:e.menuId,token:e.result.token,result:e.result.result,values:e.result.values.size};  e.result.result='from-event130'; }); s.ids.menu=Menus.registerMenu((player,option)=>{  s.order.push('menu:callback');  s.observed.menuCallback={samePlayer:player===s.menuPlayer,eventBeforeCallback:s.order[s.order.length-2]==='menu:event',idMatches:s.observed.menuEvent.id===s.ids.menu,optionMatches:option===s.observed.menuEvent.option,option};  s.ids.reentrantMenu=Menus.registerMenu((p,o)=>{s.order.push('menu:reentrant');s.observed.reentrant={samePlayer:p===s.menuPlayer,option:o};}); }); s.ids.text=Menus.registerTextInput((player,text)=>{  s.order.push('text:callback');  s.observed.textCallback={samePlayer:player===s.textPlayer,sameConnectionPlayer:player===s.menuPlayer,eventBeforeCallback:s.order[s.order.length-2]==='text:event',idMatches:s.observed.textEvent.id===s.ids.text,textMatches:text===s.observed.textEvent.text,text}; }); s.ids.builder=Menus.registerMenuBuilder((player,result)=>{  s.order.push('builder:callback');  s.observed.builderCallback={samePlayer:player===s.builderPlayer,sameConnectionPlayer:player===s.menuPlayer,sameResult:result===s.builderResult,eventBeforeCallback:s.order[s.order.length-2]==='builder:event',idMatches:s.observed.builderEvent.id===s.ids.builder,sharedMutation:result.result==='from-event130',token:result.token,result:result.result,values:result.values.size}; }); return JSON.stringify({ready:true,ids:s.ids}); })()",
+    "js JSON.stringify({ids:globalThis.__native130Menus.ids,order:globalThis.__native130Menus.order,observed:globalThis.__native130Menus.observed})",
+    "exit"
+  ],
+  "network": [
+    {
+      "tcp_connection_id": 1545390653,
+      "udp_confirm": "fe0300000000"
+    },
+    {
+      "connect_packet_hex": "004803004400ffffffff010006637573746f6d0100074d656e75313330010002656e01000f6e61746976653133302d6c6f63616c6d656e7531333061000000007fc7abe400ffffffff00"
+    },
+    {
+      "world_stream_bytes": 15973,
+      "world_stream_sha256": "afeda14dbded1666a016bdf00a97894e005c7dfb513e7b18aaec58483fcce905"
+    },
+    {
+      "rpc": 79,
+      "hex": "000c4f00080000000000fffffff9"
+    },
+    {
+      "rpc": 146,
+      "hex": "0009920005000000000000"
+    },
+    {
+      "rpc": 77,
+      "hex": "001e4d001a000000000000000000000000820100096e61746976653133300000"
+    }
+  ],
+  "visible_window": false,
+  "pid": 36136,
+  "registration": {
+    "ready": true,
+    "ids": {
+      "menu": 0,
+      "text": 0,
+      "builder": 0
+    }
+  },
+  "observed": {
+    "ids": {
+      "menu": 0,
+      "text": 0,
+      "builder": 0,
+      "reentrantMenu": 1
+    },
+    "order": [
+      "menu:event",
+      "menu:callback",
+      "text:event",
+      "text:callback",
+      "builder:event",
+      "builder:callback"
+    ],
+    "observed": {
+      "menuEvent": {
+        "id": 0,
+        "option": -7
+      },
+      "menuCallback": {
+        "samePlayer": true,
+        "eventBeforeCallback": true,
+        "idMatches": true,
+        "optionMatches": true,
+        "option": -7
+      },
+      "textEvent": {
+        "id": 0,
+        "text": null
+      },
+      "textCallback": {
+        "samePlayer": true,
+        "sameConnectionPlayer": true,
+        "eventBeforeCallback": true,
+        "idMatches": true,
+        "textMatches": true,
+        "text": null
+      },
+      "builderEvent": {
+        "id": 0,
+        "token": 130,
+        "result": "native130",
+        "values": 0
+      },
+      "builderCallback": {
+        "samePlayer": true,
+        "sameConnectionPlayer": true,
+        "sameResult": true,
+        "eventBeforeCallback": true,
+        "idMatches": true,
+        "sharedMutation": true,
+        "token": 130,
+        "result": "from-event130",
+        "values": 0
+      }
+    }
+  },
+  "exit_code": 0,
+  "ended_utc": "2026-12-07T09:22:49.890036+00:00",
+  "stdout_sha256": "22b9bcde85389cc1a2cd631519c40c63d002326ac3cf872edf839b00223830ec",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

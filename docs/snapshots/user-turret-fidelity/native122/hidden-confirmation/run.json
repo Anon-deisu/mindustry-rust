@@ -1,0 +1,42 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic117e-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-turret-fidelity\\native122\\hidden-confirmation\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "480",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-turret-fidelity\\native122\\hidden-confirmation\\input.events"
+  ],
+  "exe_sha256": "bcccec9ffa7df5751bc7d962f600cd5832dc8e147e2f5e424ee6964865ed0bcb",
+  "source_manifest_sha256": "3b0471bac877fa490286a75aea76a39d0efba1ec64eca60170e2c3e88e6251d2",
+  "user_settings_before": "586b871f37fa1d1d2b996c6588764c0d4b2530aba5225e264d3f0e1c60613851",
+  "started_utc": "2026-12-06T05:17:09.634873+00:00",
+  "reason": "First run confirms Salvo; Duo selection changed after its trace, so hidden native window removes unrelated physical mouse/key events while retaining real UI input handlers.",
+  "pid": 49220,
+  "exit_code": 0,
+  "user_settings_after": "586b871f37fa1d1d2b996c6588764c0d4b2530aba5225e264d3f0e1c60613851",
+  "captures": {
+    "atlas-duo-barrel-l.png": "bf4526593c27fca1f2167095ba0ebaa99d1bae7101ad5132fe9df4a0ecbdfac2",
+    "atlas-duo-barrel-r.png": "bdd08bdee2febe1b6866fb8fcb2a9cfa9d23ea5818d14e8c0b68c1235ce46b9b",
+    "atlas-salvo-barrel.png": "46cfda52f7a04d59e1032edb71f9d5925b7ff4ceac21cc7e023de9099b5ba1db",
+    "atlas-salvo-side-l.png": "5d3c35f98e5a5fa53fb532bb4ef5bf4e44f3bfda1207c51fdba4048442b586e8",
+    "atlas-salvo-side-r.png": "95310151a2cbac6966ae36ae210ccc04db596b1d9a4ec9af0791e53a195545e1",
+    "duo-idle.png": "59d41c9e4cb3f1dac5e033183d97c051adfa411d16fadfa71fdc20c748169336",
+    "duo-salvo-idle.png": "764fe97004a39d0bccc64d677efd1bcac2774b0e7b5d3fe981d19ae1bd67840e",
+    "sandbox-selected.png": "a4dcb8c840730c2476ea2c93bb3f43d27deda8e0b41b448d35404f984cb6b900",
+    "search.png": "8c4b9061512dab0f9c54cf8ca3dfc3bb1d49bf865fb369ff180e0a1ecc8e1204"
+  },
+  "ended_utc": "2026-12-06T05:17:30.984940+00:00"
+}

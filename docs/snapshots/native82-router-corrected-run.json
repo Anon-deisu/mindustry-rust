@@ -1,0 +1,32 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot81-bin\\Mindustry.exe",
+    "--assets",
+    "D:/MDT/mindustryrust/target/assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:/MDT/mindustryrust/target/verification/native82-router-data",
+    "--hidden",
+    "--frames",
+    "165",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native82-router-corrected-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native82-router-corrected.events"
+  ],
+  "source_manifest": "diagnostic81-src.json",
+  "exe_sha256": "376b0e9f77afd7b13d44586a2e7e23adb3a22ad7e3027d8185051fb4f6cb3cd0",
+  "input_sha256": "9661fcb4f56a9b883727f82a3d8741d364b1c4eaa509053e38bedcc854be8193",
+  "fixture_manifest_sha256": "e2cce2929241223ef3e166542014122a0dea0a6ce9425dc991aa72490397f05b",
+  "started_utc": "2026-12-03T11:11:44.098260+00:00",
+  "pid": 4892,
+  "exit_code": 0,
+  "finished_utc": "2026-12-03T11:11:53.611338+00:00"
+}

@@ -1,0 +1,59 @@
+{
+  "status": "ACCEPTED_REPRESENTATIVE_LIQUID_SOURCE_ANIMATION",
+  "reviewed_utc": "2026-12-07T15:27:45.172618+00:00",
+  "snapshot": "diagnostic136a",
+  "pid": 15840,
+  "frames": 560,
+  "exit_code": 0,
+  "executable_sha256": "66a3106e049cd76891500c81f7984080ba6ebf72621cbc1bd3c948d269dbb701",
+  "source_manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "run_record": "run.json",
+  "run_record_sha256": "2eb8145d7b5bd80b7c74aef4402aef9b1a7509f190a82664bb48e786aa9cdccf",
+  "input_method": "existing hidden input-script only; no OS input, clipboard, or IME changes",
+  "verified": [
+    "Normal hidden input-script loads the existing sandbox, selects and places a real LiquidSource at tile(115,84), then configures it through the actual selection UI.",
+    "BuildingTrace frame375 records LiquidSource id530 at(115,84) configured to Water, Liquid id0, with10000 units; water.png shows the blue source center.",
+    "BuildingTrace frame495 records the same LiquidSource configured to Hydrogen, Liquid id8, with10000 hydrogen units; gas.png shows its lighter gas center.",
+    "AtlasTrace frames535/536 resolve fluid-liquid-0 and fluid-gas-0 to generated32x32 pages with4096 RGBA bytes each. These are published CPU crop records, not GPU readbacks.",
+    "The prior animation measurement records139 changed Water pixels between water.png(frame375) and water-later.png(frame410), and277 changed Hydrogen pixels between gas.png(frame495) and gas-later.png(frame530), within the source-center ROI only.",
+    "The actual game completes its configured560 frames and exits naturally with code0."
+  ],
+  "animation_measurement": {
+    "record": "animation-measurement.json",
+    "record_sha256": "729cd97d06ad2ac8af3d808f502ef07238f2bb76d1986e98b04e494f35b6063b",
+    "roi_physical_pixels": {
+      "x_inclusive": [
+        794,
+        811
+      ],
+      "y_inclusive": [
+        516,
+        533
+      ],
+      "width": 18,
+      "height": 18,
+      "area": 324
+    },
+    "water_changed_pixels": 139,
+    "hydrogen_changed_pixels": 277,
+    "scope": "18x18 LiquidSource center, not full-screen change counts; inherited measurement was not recomputed for this review."
+  },
+  "limits": [
+    "Representative Water and Hydrogen cases only; does not establish all liquid/gas types, every animation frame or all liquid-rendering consumers.",
+    "No assertion of network synchronization, long-run performance, liquid transport, save persistence or full-game completion.",
+    "Hydrogen trace retains the earlier10000 Water units in the source liquid module; the accepted fact is the configured source content and observed rendered center, not removal of prior stored liquid."
+  ],
+  "evidence_sha256": {
+    "input.events": "bb0868a6014ea305da6b5bde31134b66b1f9ad207893ac94e15012bb197a4682",
+    "stderr.log": "74e92d37875ff8f9e743e45c3590fcc3562c36b219dc181903555691995df625",
+    "stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "gas-later.png": "4941a160ec7b19d788f001431e27671c8d5cae2a8ab1acb36b96b9981dbfb4e8",
+    "gas.png": "a577a0b8a2386e8421c1963b4b55cc7aa9994850b4a44b0431354b306fb9f521",
+    "source-config.png": "d2b32c102a78cb4aad407bfd878dffc3607422939061d01b28253e86f062ca99",
+    "source-preview.png": "0256d43a5a8bd141585573967bc6b1c29f6936401cc34b984109f578af853936",
+    "water-config.png": "1ad0b26fbc04db73fbf821fe7dd6ca334eedc22f973cb2240599a4e65b9cff8e",
+    "water-later.png": "4163f689c60f0fc055c6a90e7cd47d1272a25d228a49e0675a7c03af1fc89969",
+    "water.png": "1372d46102baead17b40a647877c639b262da272278eb6f49b8ce00e28df1a07"
+  },
+  "review_scope": "Read completed run/input/logs and viewed existing water/gas captures; reused prior ROI measurement. No new game run, screenshot, test, calculation or production edit."
+}

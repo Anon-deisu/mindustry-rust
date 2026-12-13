@@ -1,0 +1,54 @@
+{
+  "published_baseline": "ONE179a",
+  "build_baseline": "ONE180a",
+  "direct_changed_paths": 43,
+  "published_changed_paths": 71,
+  "source_lineage_sha256": "512e7950f04b8a7b1fc2bb3c9ffa64c608bf257190e8be5381dc7196c3899434",
+  "display_version": "release build 160.8 (Rust port)",
+  "game_version": {
+    "kind": "official",
+    "modifier": "release",
+    "number": 8,
+    "build": 160,
+    "revision": 8,
+    "distribution_label": "Rust port"
+  },
+  "network_build": 160,
+  "version_projection_sha256": "057ee4f23ed30981d0a7ae217774ca0c51706ce7de8315f013eb2e9f7e4d1c37",
+  "bundle_acceptance_sha256": "8fede9974a32a8d0faef20d229fcc89b8c1f9e306e6d0d333faee644e5fa9dfd",
+  "stages_by_snapshot": {
+    "ONE180a": {
+      "check": 0
+    },
+    "ONE181a": {
+      "check": 0,
+      "desktop": 0,
+      "server": 0
+    }
+  },
+  "snapshot": "ONE181a",
+  "executable_sha256": "412f9fcd031d257433d1b66aa198c6dda650604d141282c8d78cc45d9f0d02e4",
+  "executable_bytes": 76467712,
+  "embedded_archive_sha256": "391021f388b1a187f089e6f462b91e1afd4c52d6f6f849d5376d0f48fa6ba06d",
+  "embedded_files_read_back": 2926,
+  "desktop_sha256": "153381a0079d493bc27938fc6979810ff5c5d7a3aee45461975e8edadc6a82b6",
+  "server_sha256": "fe44bab43db4b1075554665cd2601a7d20a7036c4161ebe66824ded1b4ddc850",
+  "source_manifest_sha256": "c8ba36e88b97d7392622cd60fa44388659616b8206d197c2731ba9d3fa42a757",
+  "source_files": 2056,
+  "wrapper_build_evidence_sha256": "2f57eb52602a4b44413c16102877f185ed53a8de0398d2b463f4569fc6b67422",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "executable": "Mindustry-Bundled.exe",
+  "source_archive_sha256": "25bcc7d7f2243ed0311a0ef8335db307b163834c20307e48a7c68f17b0be227d",
+  "source_archive_bytes": 6805912,
+  "source_archive_entries_readback": 2118,
+  "acceptance_sha256": "30517bd0facdb890a730cc79b050605119348e5ee68c0aa0646fc3d701985a05",
+  "acceptance": "target/verification/wave154/root-release181a-acceptance.json",
+  "verified": [
+    "内置资源版在空数据目录中首次解压，进入中文主菜单，显示 release build 160.8 (Rust port)。解压出的客户端与桌面构建一致。",
+    "从自定义游戏搜索并打开 Maze，选中项由生存切换到沙盒。开始游戏后进入地图，核心、200 铜、建造栏和小地图正常显示，程序正常退出。"
+  ],
+  "scope_limits": [
+    "只实测了一次本地沙盒开局，未在本版复测联机、跨区战役、长期存档和全部模组。"
+  ],
+  "release_notes_sha256": "8827ee231c4ae7088ef83d0aba2ba9b9c68693c7db56554ceaa8ac45300211e8"
+}

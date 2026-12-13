@@ -7,26 +7,25 @@ use crate::{
         layer::Layer,
     },
     world::{draw::sprite, Block, Tile},
-    ContentId,
 };
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TreeBlock {
-    pub block: Block,
     pub shadow_offset: f32,
+    pub(crate) variant_shadows: Option<Vec<String>>,
 }
 impl TreeBlock {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.solid = true;
         block.clip_size = 90.0;
         block.custom_shadow = true;
         Self {
-            block,
             shadow_offset: -4.0,
+            variant_shadows: None,
         }
     }
     pub fn draw_base(
         &self,
+        block: &Block,
         tile: &Tile,
         time: f32,
         regions: &impl RegionSource,
@@ -37,19 +36,25 @@ impl TreeBlock {
             + Mathf::sin_scaled(time + x, 50.0, 0.5)
             + Mathf::sin_scaled(time - y, 65.0, 0.9)
             + Mathf::sin_scaled(time + y - x, 85.0, 0.9);
-        let region = regions.region(&self.block.name);
-        let shadow = shadow_name(&self.block, tile);
-        if regions.has_region(&shadow) {
+        // Block.load makes variant 1 the main region. TreeBlock uses its
+        // dimensions even when the seeded UVs come from another variant.
+        let region = if block.variants == 0 {
+            regions.region(&block.name)
+        } else {
+            regions.region(&format!("{}1", block.name))
+        };
+        let shadow = regions.region(&shadow_name(block, tile, self.variant_shadows.as_deref()));
+        if regions.is_found(&shadow) {
             draw.z = Layer::POWER - 1.0;
             sprite(
                 draw,
-                &regions.region(&shadow),
+                &shadow,
                 x + self.shadow_offset,
                 y + self.shadow_offset,
                 rotation,
             );
         }
-        let variant = variant_region(&self.block, tile, regions);
+        let variant = variant_region(block, tile, regions);
         draw.z = Layer::POWER + 1.0;
         wobble(
             draw,
@@ -69,9 +74,12 @@ impl TreeBlock {
     /// TreeBlock draws its custom shadow in drawBase, not Block.drawShadow.
     pub fn draw_shadow(&self, _tile: &Tile, _draw: &mut DrawList) {}
 }
-pub(super) fn shadow_name(block: &Block, tile: &Tile) -> String {
+pub(super) fn shadow_name(block: &Block, tile: &Tile, declared: Option<&[String]>) -> String {
     if block.variants == 0 {
         format!("{}-shadow", block.name)
+    } else if let Some(declared) = declared {
+        let index = Mathf::random_seed_int(tile.pos() as i64, 0, (declared.len() as i32 - 1).max(0));
+        declared[index as usize].clone()
     } else {
         format!(
             "{}-shadow{}",

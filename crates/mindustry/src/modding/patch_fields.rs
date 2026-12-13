@@ -5,16 +5,23 @@
 use crate::{
     ContentId,
     arc::graphics::Color,
+    arc::math::geom::Rect,
     content::ContentRegistry,
-    ctype::{ContentType, UnlockableContent},
+    ctype::{ContentKey, ContentRef, ContentType, UnlockableContent},
     io::json_reader::Jval,
     type_::{
-        ControllerFactory, ControllerSelection, ItemStack, LiquidStack, UnitEngine, UnitEntityKind,
-        Weapon,
+        Category, ControllerFactory, ControllerSelection, ItemStack, ItemStackRef, ItemStackArrayRef, LiquidStack, UnitEngine, UnitEntityKind,
+        Weapon, weapon_array::WeaponArray, weapon_ref::{WeaponRef, WeaponColorRef},
     },
-    world::blocks::Attributes,
+    world::{
+        blocks::{Attributes, payloads::PayloadContent, defense::turrets::TurretCoolant},
+        consumers::{RequirementArray, RequirementRef},
+        meta::{BlockFlag, BlockGroup, BuildVisibility},
+    },
 };
-use std::collections::{BTreeMap, HashSet};
+use std::{collections::{BTreeMap, HashMap, HashSet}, sync::atomic::{AtomicU64, Ordering}, sync::{Mutex, OnceLock}};
+use crate::entities::pattern::{PatternRef, PatternArray, BarrelArray};
+use super::patch_weapons::{SharedField, SharedFieldIdentity};
 
 pub(crate) trait PatchObject {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String>;
@@ -22,9 +29,21 @@ pub(crate) trait PatchObject {
 
 pub(crate) enum Field<'a> {
     F32(&'a mut f32),
+    Interp(&'a mut fn(f32) -> f32),
+    InterpValue(&'a mut crate::arc::math::Interp),
     F32Cell(&'a std::cell::Cell<f32>),
     F64(&'a mut f64),
     I32(&'a mut i32),
+    CacheLayer(&'a mut i32),
+    BuildingCacheLayer(&'a mut crate::graphics::building_cache_layer::BuildingCacheLayer),
+    Category(&'a mut Category),
+    BlockGroup(&'a mut BlockGroup),
+    BuildVisibility(&'a mut BuildVisibility),
+    Team(&'a mut crate::TeamId),
+    OptionalTeam(&'a mut Option<crate::TeamId>),
+    BlockFlags(&'a mut Vec<BlockFlag>),
+    BlockFlagArray(&'a mut Vec<Option<BlockFlag>>),
+    OptionalBlockFlag(&'a mut Option<BlockFlag>),
     Usize(&'a mut usize),
     AttributeId(&'a mut usize),
     OptionalAttributeId(&'a mut Option<usize>),
@@ -33,39 +52,102 @@ pub(crate) enum Field<'a> {
     Controller(&'a mut ControllerSelection),
     AiController(&'a mut Option<ControllerFactory>),
     Text(&'a mut String),
+    Music(&'a mut Option<crate::world::blocks::storage::core_block::LandingMusic>),
     SoundName(&'a mut String),
+    NullableSoundName(&'a mut Option<String>),
+    SoundChoice(&'a mut crate::audio::SoundChoice),
+    BlockDestroySound(&'a mut String, &'a mut std::rc::Rc<[String]>),
     EffectName(&'a mut String),
     OptionalEffectName(&'a mut Option<String>),
     OptionalText(&'a mut Option<String>),
     Color(&'a mut Color),
+    Colors(&'a mut Vec<Color>),
     OptionalColor(&'a mut Option<Color>),
+    Block(&'a mut ContentRef),
+    OptionalBlock(&'a mut Option<ContentRef>),
+    FloorBase(&'a mut Option<ContentRef>),
+    Unit(&'a mut ContentRef),
+    OptionalUnit(&'a mut Option<ContentRef>),
+    RequiredContentRef(&'a mut ContentRef, ContentType),
+    OptionalContentRef(&'a mut Option<ContentRef>, ContentType),
+    ContentRefSet(&'a mut HashSet<ContentRef>, ContentType),
+    ContentRefVec(&'a mut Vec<ContentRef>, ContentType),
     Content(&'a mut ContentId, ContentType),
+    MassDriverBoltRef(&'a mut ContentId),
     OptionalContent(&'a mut Option<ContentId>, ContentType),
     ContentSet(&'a mut HashSet<ContentId>, ContentType),
     ContentVec(&'a mut Vec<ContentId>, ContentType),
+    OptionalContentVec(&'a mut Option<Vec<ContentId>>, ContentType),
+    ResourceBulletMap(&'a mut Vec<(ContentRef, ContentId)>, ContentType),
+    ResourceBulletEntry(&'a mut Vec<(ContentRef, ContentId)>, ContentRef),
+    ContentMap(
+        &'a mut Vec<(ContentId, ContentId)>,
+        ContentType,
+        ContentType,
+    ),
+    ContentMapEntry(&'a mut Vec<(ContentId, ContentId)>, ContentId, ContentType),
+    UnlockableBulletMap(&'a mut Vec<(PayloadContent, ContentId)>),
+    UnlockableBulletEntry(&'a mut Vec<(PayloadContent, ContentId)>, PayloadContent),
+    ItemMultiplierMap(&'a mut crate::type_::item::ItemMultiplierMap),
+    ItemMultiplierEntry(crate::type_::item::ItemMultiplierMap, ContentRef),
+    ItemFloatMap(&'a mut HashMap<ContentRef, f32>),
+    ItemFloatEntry(&'a mut HashMap<ContentRef, f32>, ContentRef),
     ContentFloatMap(&'a mut BTreeMap<ContentId, f32>, ContentType),
     ContentFloatEntry(&'a mut BTreeMap<ContentId, f32>, ContentId),
     F32Vec(&'a mut Vec<f32>),
     I32Vec(&'a mut Vec<i32>),
+    CanvasPalette(&'a mut Vec<u32>),
+    CanvasColor(&'a mut u32),
     BoolVec(&'a mut Vec<bool>),
+    RectArray(&'a mut Vec<Rect>),
+    ItemStackArray(&'a mut ItemStackArrayRef),
+    ItemStackObject(&'a mut Option<ItemStackRef>),
+    StackItem(&'a mut Option<ContentRef>),
     ItemStacks(&'a mut Vec<ItemStack>),
     OptionalItemStacks(&'a mut Option<Vec<ItemStack>>),
     OptionalLiquidStack(&'a mut Option<LiquidStack>),
     OptionalLiquidStacks(&'a mut Option<Vec<LiquidStack>>),
+    LiquidStacks(&'a mut Vec<LiquidStack>),
+    RequiredItems(&'a mut RequirementArray<ItemStack>),
+    RequiredLiquids(&'a mut RequirementArray<LiquidStack>),
+    RequiredItemEntry(&'a mut RequirementArray<ItemStack>, usize),
+    RequiredLiquidEntry(&'a mut RequirementArray<LiquidStack>, usize),
+    RequiredItemField(RequirementRef<ItemStack>, RequirementMember),
+    RequiredLiquidField(RequirementRef<LiquidStack>, RequirementMember),
     Patterns(&'a mut Vec<crate::entities::pattern::Pattern>),
-    Weapons(&'a mut Vec<Weapon>),
+    Pattern(&'a mut crate::entities::pattern::Pattern),
+    Weapons(&'a mut WeaponArray),
+    WeaponRef(&'a mut WeaponRef),
+    PatternRef(&'a mut PatternRef),
+    OptionalPatternRef(&'a mut Option<PatternRef>),
+    PatternArray(&'a mut PatternArray),
+    BarrelArray(&'a mut BarrelArray),
+    WeaponColor(&'a mut WeaponColorRef),
+    Shared(SharedField),
     Engines(&'a mut Vec<UnitEngine>),
     Attributes(&'a mut Attributes),
     Attribute(&'a mut Attributes, usize),
+    TurretCoolant(&'a mut Option<TurretCoolant>),
     Object(&'a mut dyn PatchObject),
-    BlockObject(&'a mut crate::core::World, ContentId),
+    Consumers(&'a mut crate::core::World, ContentRef),
 }
 
 #[derive(Clone)]
 pub(crate) enum Stored {
     F32(f32),
+    Interp(fn(f32) -> f32),
+    InterpValue(crate::arc::math::Interp),
     F64(f64),
     I32(i32),
+    BuildingCacheLayer(crate::graphics::building_cache_layer::BuildingCacheLayer),
+    Category(Category),
+    BlockGroup(BlockGroup),
+    BuildVisibility(BuildVisibility),
+    Team(crate::TeamId),
+    OptionalTeam(Option<crate::TeamId>),
+    BlockFlags(Vec<BlockFlag>),
+    BlockFlagArray(Vec<Option<BlockFlag>>),
+    OptionalBlockFlag(Option<BlockFlag>),
     Usize(usize),
     OptionalUsize(Option<usize>),
     Bool(bool),
@@ -73,113 +155,314 @@ pub(crate) enum Stored {
     Controller(ControllerSelection),
     AiController(Option<ControllerFactory>),
     Text(String),
+    Music(Option<crate::world::blocks::storage::core_block::LandingMusic>),
+    SoundChoice(crate::audio::SoundChoice),
+    BlockDestroySound(String, std::rc::Rc<[String]>),
     OptionalText(Option<String>),
     Color(Color),
+    Colors(Vec<Color>),
     OptionalColor(Option<Color>),
+    Block(ContentRef),
+    OptionalBlock(Option<ContentRef>),
+    Unit(ContentRef),
+    OptionalUnit(Option<ContentRef>),
+    ContentRef(ContentRef),
+    OptionalContentRef(Option<ContentRef>),
+    ContentRefSet(HashSet<ContentRef>),
+    ContentRefVec(Vec<ContentRef>),
     Content(ContentId),
     OptionalContent(Option<ContentId>),
     ContentSet(HashSet<ContentId>),
     ContentVec(Vec<ContentId>),
+    OptionalContentVec(Option<Vec<ContentId>>),
+    ResourceBulletMap(Vec<(ContentRef, ContentId)>),
+    ContentMap(Vec<(ContentId, ContentId)>),
+    UnlockableBulletMap(Vec<(PayloadContent, ContentId)>),
+    ItemMultiplierMap(crate::type_::item::ItemMultiplierMap),
+    ItemMultiplierEntry(crate::type_::item::ItemMultiplierMap, ContentRef, Option<f32>),
+    ItemFloatMap(HashMap<ContentRef, f32>),
+    ItemFloatEntry(Option<f32>),
     ContentFloatMap(BTreeMap<ContentId, f32>),
     ContentFloatEntry(Option<f32>),
     F32Vec(Vec<f32>),
     I32Vec(Vec<i32>),
+    CanvasPalette(Vec<u32>),
     BoolVec(Vec<bool>),
+    RectArray(Vec<Rect>),
+    ItemStackArray(ItemStackArrayRef),
+    ItemStackObject(Option<ItemStackRef>),
+    StackItem(Option<ContentRef>),
     ItemStacks(Vec<ItemStack>),
     OptionalItemStacks(Option<Vec<ItemStack>>),
     OptionalLiquidStack(Option<LiquidStack>),
     OptionalLiquidStacks(Option<Vec<LiquidStack>>),
+    LiquidStacks(Vec<LiquidStack>),
+    RequiredItems(RequirementArray<ItemStack>),
+    RequiredLiquids(RequirementArray<LiquidStack>),
+    RequiredItemEntry(RequirementArray<ItemStack>, usize, RequirementRef<ItemStack>),
+    RequiredLiquidEntry(RequirementArray<LiquidStack>, usize, RequirementRef<LiquidStack>),
+    RequiredItemContent(RequirementRef<ItemStack>, ContentId),
+    RequiredItemAmount(RequirementRef<ItemStack>, i32),
+    RequiredLiquidContent(RequirementRef<LiquidStack>, ContentRef),
+    RequiredLiquidAmount(RequirementRef<LiquidStack>, f32),
     Patterns(Vec<crate::entities::pattern::Pattern>),
-    Weapons(Vec<Weapon>),
+    Pattern(crate::entities::pattern::Pattern),
+    Weapons(WeaponArray),
+    WeaponRef(WeaponRef),
+    PatternRef(PatternRef),
+    OptionalPatternRef(Option<PatternRef>),
+    PatternArray(PatternArray),
+    BarrelArray(BarrelArray),
+    WeaponColor(WeaponColorRef),
+    Shared(SharedField, Box<Stored>),
     Engines(Vec<UnitEngine>),
     Attributes(Attributes),
+    TurretCoolant(Option<TurretCoolant>),
+    Consumers(super::patch_consumers::Snapshot),
 }
 
-pub(crate) const ATTRIBUTE_NAMES: [&str; 7] =
-    ["heat", "spores", "water", "oil", "light", "sand", "steam"];
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) enum RequirementMember { Content, Amount }
+
+/// Original object plus reflected field, not the path used to reach it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) struct RequirementFieldIdentity {
+    allocation: usize,
+    liquid: bool,
+    member: RequirementMember,
+}
+
+impl Stored {
+    pub(crate) fn restore_shared_receiver(&self, registry: &ContentRegistry) -> Result<bool, String> {
+        if let Self::ItemMultiplierEntry(receiver, key, previous) = self {
+            match previous {
+                Some(value) => { receiver.borrow_mut().insert(key.clone(), *value); }
+                None => { receiver.borrow_mut().remove(key); }
+            }
+            return Ok(true);
+        }
+        if let Self::Shared(receiver, previous) = self {
+            receiver.with_field(|field| field.restore((**previous).clone(), registry))?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Array entries and stack fields retain their original receiver. They
+    /// remain resettable after a later assignment replaces the parent array.
+    pub(crate) fn restore_requirement_receiver(&self) -> bool {
+        match self {
+            Self::RequiredItemEntry(array, index, previous) => array.borrow_mut()[*index] = previous.clone(),
+            Self::RequiredLiquidEntry(array, index, previous) => array.borrow_mut()[*index] = previous.clone(),
+            Self::RequiredItemContent(stack, previous) => stack.borrow_mut().item = *previous,
+            Self::RequiredItemAmount(stack, previous) => stack.borrow_mut().amount = *previous,
+            Self::RequiredLiquidContent(stack, previous) => stack.borrow_mut().liquid = previous.clone(),
+            Self::RequiredLiquidAmount(stack, previous) => stack.borrow_mut().amount = *previous,
+            _ => return false,
+        }
+        true
+    }
+}
 
 impl<'a> Field<'a> {
-    /// BulletType strings refer to fields of Bullets, not ContentLoader's
-    /// MappableContent name table. The IDs come from the live CombatWorld.
-    pub fn assign_with_bullets(
+    pub(crate) fn shared_field_identity(&self) -> Option<SharedFieldIdentity> {
+        if let Self::Shared(field) = self { field.identity() } else { None }
+    }
+
+    pub(crate) fn requirement_field_identity(&self) -> Option<RequirementFieldIdentity> {
+        match self {
+            Self::RequiredItemField(stack, member) => Some(RequirementFieldIdentity { allocation: stack.allocation_id(), liquid: false, member: *member }),
+            Self::RequiredLiquidField(stack, member) => Some(RequirementFieldIdentity { allocation: stack.allocation_id(), liquid: true, member: *member }),
+            _ => None,
+        }
+    }
+    pub(crate) fn requirement_entry(&self) -> bool {
+        matches!(self, Self::RequiredItemEntry(..) | Self::RequiredLiquidEntry(..))
+            || matches!(self, Self::Shared(field) if field.is_entry())
+    }
+    /// DataPatcher.modifiedField(parent, field, copyArray(array)): a new array
+    /// identity containing the same stack references, never copied stack bodies.
+    pub(crate) fn requirement_parent_snapshot(&self) -> Option<Stored> {
+        match self {
+            Self::CanvasPalette(array) => Some(Stored::CanvasPalette((**array).clone())),
+            Self::Weapons(array) => Some(Stored::Weapons(array.source_copy_shallow())),
+            Self::PatternArray(array) => Some(Stored::PatternArray(array.source_copy_shallow())),
+            Self::BarrelArray(array) => Some(Stored::BarrelArray(array.source_copy_shallow())),
+            Self::Shared(field) => field.with_field(|member| Ok(member.requirement_parent_snapshot()
+                .map(|previous| Stored::Shared(field.clone(), Box::new(previous)))))
+                .expect("Resolved reflected member retains its class"),
+            Self::ItemStackArray(array) => Some(Stored::ItemStackArray(array.shallow_copy())),
+            Self::RequiredItems(array) => Some(Stored::RequiredItems(RequirementArray::from_refs(array.borrow().iter().cloned().collect()))),
+            Self::RequiredLiquids(array) => Some(Stored::RequiredLiquids(RequirementArray::from_refs(array.borrow().iter().cloned().collect()))),
+            _ => None,
+        }
+    }
+    pub fn assign_with_assets(
         self,
         value: &Jval,
         registry: &ContentRegistry,
-        bullets: Option<crate::content::bullets::Bullets>,
-    ) -> Result<(), String> {
+        sound_assets: &HashSet<String>,
+        headless: bool,
+    ) -> Result<Option<String>, String> {
         match self {
-            Self::Content(target, ContentType::Bullet) => {
-                *target = builtin_bullet(value, bullets)?;
-            }
-            Self::OptionalContent(target, ContentType::Bullet) => {
-                *target = if matches!(value, Jval::Null) {
-                    None
+            Self::Shared(field) => return field.with_field(|field| field.assign_with_assets(value, registry, sound_assets, headless)),
+            Self::SoundName(target) => {
+                if headless {
+                    *target = "none".into();
                 } else {
-                    Some(builtin_bullet(value, bullets)?)
-                };
+                    let name = string(value)?;
+                    if !super::patch_assets::VANILLA_SOUNDS.contains(&name.as_str())
+                        && !sound_assets.contains(&name)
+                    {
+                        // DataPatcher disables asset loading. ContentParser then
+                        // warns and writes Sounds.none for an unregistered name.
+                        *target = "none".into();
+                        return Ok(Some(format!("Sound not found: {name}")));
+                    }
+                    *target = name;
+                }
             }
-            Self::ContentVec(target, ContentType::Bullet) => {
-                *target = array(value)?
-                    .iter()
-                    .map(|value| builtin_bullet(value, bullets))
-                    .collect::<Result<_, _>>()?;
+            Self::NullableSoundName(target) => {
+                // JSON still uses the ContentParser Sound class parser. Null
+                // references from direct field writes are retained separately.
+                let mut binding = String::new();
+                let warning = Field::SoundName(&mut binding).assign_with_assets(
+                    value, registry, sound_assets, headless,
+                )?;
+                *target = Some(binding);
+                return Ok(warning);
             }
-            field => return field.assign(value, registry),
+            Self::BlockDestroySound(target, choices) => {
+                let mut name = String::new();
+                let warning = Field::SoundName(&mut name).assign_with_assets(
+                    value, registry, sound_assets, headless,
+                )?;
+                *target = name;
+                *choices = Vec::new().into();
+                return Ok(warning);
+            }
+            Self::SoundChoice(target) => {
+                let mut warnings = Vec::new();
+                *target = read_sound_choice(value, &mut |value| {
+                    if headless {
+                        return Ok("none".into());
+                    }
+                    let name = string(value)?;
+                    if !super::patch_assets::VANILLA_SOUNDS.contains(&name.as_str())
+                        && !sound_assets.contains(&name)
+                    {
+                        warnings.push(format!("Sound not found: {name}"));
+                        Ok("none".into())
+                    } else {
+                        Ok(name)
+                    }
+                })?;
+                if !warnings.is_empty() {
+                    return Ok(Some(warnings.join("\n")));
+                }
+            }
+            field => return field.assign(value, registry).map(|()| None),
         }
-        Ok(())
+        Ok(None)
     }
-    pub fn append_with_bullets(
-        self,
-        value: &Jval,
-        registry: &ContentRegistry,
-        bullets: Option<crate::content::bullets::Bullets>,
-    ) -> Result<(), String> {
-        if let Self::ContentVec(target, ContentType::Bullet) = self {
-            let values = match value {
-                Jval::Array(values) => values.as_slice(),
-                value => std::slice::from_ref(value),
-            };
-            target.extend(
-                values
-                    .iter()
-                    .map(|value| builtin_bullet(value, bullets))
-                    .collect::<Result<Vec<_>, _>>()?,
-            );
-            Ok(())
-        } else {
-            self.append(value, registry)
+    pub fn content_target(&self) -> Option<super::data_patcher::PatchTarget> {
+        use super::data_patcher::PatchTarget;
+        if let Self::Shared(field) = self {
+            return field.with_field(|field| Ok(field.content_target())).expect("Resolved reflected member retains its class");
         }
-    }
-    pub fn content_target(&self) -> Option<crate::ctype::ContentKey> {
-        match self {
+        if let Self::Block(reference) = self {
+            return Some(PatchTarget::Block((**reference).clone()));
+        }
+        if let Self::OptionalBlock(Some(reference)) | Self::FloorBase(Some(reference)) = self {
+            return Some(PatchTarget::Block(reference.clone()));
+        }
+        if let Self::Unit(reference) = self {
+            return Some(PatchTarget::Unit((**reference).clone()));
+        }
+        if let Self::OptionalUnit(Some(reference)) = self {
+            return Some(PatchTarget::Unit(reference.clone()));
+        }
+        if let Self::RequiredContentRef(reference, _) = self { return Some(resource_value((**reference).clone())); }
+        if let Self::OptionalContentRef(Some(reference), _) = self { return Some(resource_value(reference.clone())); }
+        if let Self::RequiredLiquidField(stack, RequirementMember::Content) = self { return Some(PatchTarget::Liquid(stack.borrow().liquid.clone())); }
+        if let Self::StackItem(Some(reference)) = self {
+            return Some(PatchTarget::Item(reference.clone()));
+        }
+        let key = match self {
+            Self::RequiredItemField(stack, RequirementMember::Content) => Some(ContentKey { content_type: ContentType::Item, id: stack.borrow().item }),
             Self::Content(id, kind) => Some(crate::ctype::ContentKey {
                 content_type: *kind,
+                id: **id,
+            }),
+            Self::MassDriverBoltRef(id) => Some(ContentKey {
+                content_type: ContentType::Bullet,
                 id: **id,
             }),
             Self::OptionalContent(Some(id), kind) => Some(crate::ctype::ContentKey {
                 content_type: *kind,
                 id: *id,
             }),
+            Self::ResourceBulletEntry(values, key) => values.iter().find(|entry| entry.0 == *key).map(|entry| ContentKey { content_type: ContentType::Bullet, id: entry.1 }),
+            Self::ContentMapEntry(values, key, kind) => values
+                .iter()
+                .find(|entry| entry.0 == *key)
+                .map(|entry| crate::ctype::ContentKey {
+                    content_type: *kind,
+                    id: entry.1,
+                }),
+            Self::UnlockableBulletEntry(values, key) => values
+                .iter()
+                .find(|entry| entry.0 == *key)
+                .map(|entry| ContentKey {
+                    content_type: ContentType::Bullet,
+                    id: entry.1,
+                }),
             _ => None,
-        }
+        };
+        key.map(PatchTarget::Other)
     }
     pub fn child(self, name: &str, registry: &ContentRegistry) -> Result<Field<'a>, String> {
         match self {
             Self::Object(object) => object.field(name),
-            Self::BlockObject(world, id) => super::patch_blocks::field(world, id, name),
             Self::Color(color) => color.field(name),
+            Self::Colors(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Color(&mut values[index]))
+            }
+            Self::RectArray(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Object(&mut values[index]))
+            }
+            Self::BlockFlagArray(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::OptionalBlockFlag(&mut values[index]))
+            }
             Self::OptionalColor(color) => color
                 .as_mut()
                 .ok_or("Cannot resolve field on null Color")?
                 .field(name),
             Self::Weapons(values) => {
                 let index = index(name, values.len())?;
-                Ok(Self::Object(&mut values[index]))
+                Ok(Self::Shared(SharedField::WeaponEntry(values.clone(), index)))
             }
+            field @ (Self::ItemStackArray(_) | Self::ItemStackObject(_) | Self::WeaponRef(_) | Self::PatternRef(_) | Self::OptionalPatternRef(_)
+                | Self::PatternArray(_) | Self::BarrelArray(_) | Self::WeaponColor(_)) => {
+                let member = super::patch_weapons::capture_child(field, name, registry)?;
+                member.with_field(|_| Ok(()))?;
+                Ok(Self::Shared(member))
+            }
+            Self::TurretCoolant(Some(coolant)) => {
+                let member = SharedField::Consumer(coolant.consumer().clone(), name.to_owned());
+                member.with_field(|_| Ok(()))?;
+                Ok(Self::Shared(member))
+            }
+            Self::TurretCoolant(None) => Err("Cannot resolve field on null turret coolant".into()),
+            Self::Shared(field) => Ok(Self::Shared(field.child(name, registry)?)),
             Self::Patterns(values) => {
                 let index = index(name, values.len())?;
-                Ok(Self::Object(&mut values[index]))
+                Ok(Self::Pattern(&mut values[index]))
             }
+            Self::Pattern(value) => value.field(name),
             Self::Engines(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Object(&mut values[index]))
@@ -206,19 +489,82 @@ impl<'a> Field<'a> {
                 let index = index(name, values.len())?;
                 Ok(Self::Object(&mut values[index]))
             }
+            Self::LiquidStacks(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Object(&mut values[index]))
+            }
+            Self::RequiredItems(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::RequiredItemEntry(values, index))
+            }
+            Self::RequiredLiquids(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::RequiredLiquidEntry(values, index))
+            }
+            Self::RequiredItemEntry(values, index) => {
+                let stack = values.borrow()[index].clone();
+                let field = match name {
+                    "item" => RequirementMember::Content,
+                    "amount" => RequirementMember::Amount,
+                    _ => return Err(format!("Unknown ItemStack field '{name}'")),
+                };
+                Ok(Self::RequiredItemField(stack, field))
+            }
+            Self::RequiredLiquidEntry(values, index) => {
+                let stack = values.borrow()[index].clone();
+                let field = match name {
+                    "liquid" => RequirementMember::Content,
+                    "amount" => RequirementMember::Amount,
+                    _ => return Err(format!("Unknown LiquidStack field '{name}'")),
+                };
+                Ok(Self::RequiredLiquidField(stack, field))
+            }
+            Self::ContentRefVec(values, kind) => {
+                let index = index(name, values.len())?;
+                Ok(Self::RequiredContentRef(&mut values[index], kind))
+            }
             Self::ContentVec(values, kind) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Content(&mut values[index], kind))
             }
+            Self::OptionalContentVec(values, kind) => {
+                let values = values
+                    .as_mut()
+                    .ok_or("Cannot resolve index on null content sequence")?;
+                let index = index(name, values.len())?;
+                Ok(Self::Content(&mut values[index], kind))
+            }
+            Self::ResourceBulletMap(values, kind) => {
+                let key = resource_ref(&Jval::String(name.to_owned()), kind, registry)?;
+                Ok(Self::ResourceBulletEntry(values, key))
+            }
+            Self::ContentMap(values, key_kind, value_kind) => {
+                let key = content(&Jval::String(name.to_owned()), key_kind, registry)?;
+                Ok(Self::ContentMapEntry(values, key, value_kind))
+            }
+            Self::UnlockableBulletMap(values) => Ok(Self::UnlockableBulletEntry(
+                values,
+                payload_content(name, registry)?,
+            )),
+            Self::ItemMultiplierMap(values) => {
+                let key = resource_ref(&Jval::String(name.to_owned()), ContentType::Item, registry)?;
+                Ok(Self::ItemMultiplierEntry(values.clone(), key))
+            }
+            Self::ItemFloatMap(values) => {
+                let key = registry.item_reference(content(&Jval::String(name.to_owned()), ContentType::Item, registry)?);
+                Ok(Self::ItemFloatEntry(values, key))
+            }
             Self::ContentFloatMap(values, kind) => {
-                let key = registry
-                    .id(kind, name)
-                    .ok_or_else(|| format!("Unknown {} map key '{name}'", kind.name()))?;
+                let key = content(&Jval::String(name.to_owned()), kind, registry)?;
                 Ok(Self::ContentFloatEntry(values, key))
             }
             Self::F32Vec(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::F32(&mut values[index]))
+            }
+            Self::CanvasPalette(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::CanvasColor(&mut values[index]))
             }
             Self::I32Vec(values) => {
                 let index = index(name, values.len())?;
@@ -229,43 +575,81 @@ impl<'a> Field<'a> {
                 Ok(Self::Bool(&mut values[index]))
             }
             Self::Attributes(values) => {
-                let index = ATTRIBUTE_NAMES
-                    .iter()
-                    .position(|&key| key == name)
+                let attributes = registry.attributes.read().unwrap();
+                let key = attributes.get_or_null(name)
                     .ok_or_else(|| format!("Unknown attribute: '{name}'"))?;
-                Ok(Self::Attribute(values, index))
+                Ok(Self::Attribute(values, key.id))
             }
             _ => Err(format!("Cannot resolve child '{name}' on this typed field")),
         }
     }
     pub fn nested(&self) -> bool {
+        if let Self::Shared(field) = self {
+            return field.with_field(|field| Ok(field.nested())).expect("Resolved reflected member retains its class");
+        }
         matches!(
             self,
             Self::Object(_)
-                | Self::BlockObject(_, _)
                 | Self::Color(_)
+                | Self::Colors(_)
+                | Self::RectArray(_)
+                | Self::BlockFlagArray(_)
                 | Self::OptionalColor(Some(_))
                 | Self::Weapons(_)
+                | Self::WeaponRef(_)
+                | Self::PatternRef(_)
+                | Self::OptionalPatternRef(Some(_))
+                | Self::PatternArray(_)
+                | Self::BarrelArray(_)
+                | Self::WeaponColor(_)
                 | Self::Patterns(_)
+                | Self::Pattern(_)
                 | Self::Engines(_)
+                | Self::ItemStackArray(_)
+                | Self::ItemStackObject(Some(_))
                 | Self::ItemStacks(_)
                 | Self::OptionalItemStacks(Some(_))
                 | Self::OptionalLiquidStack(Some(_))
                 | Self::OptionalLiquidStacks(Some(_))
+                | Self::LiquidStacks(_)
+                | Self::RequiredItems(_)
+                | Self::RequiredLiquids(_)
+                | Self::RequiredItemEntry(..)
+                | Self::RequiredLiquidEntry(..)
+                | Self::ContentRefVec(_, _)
                 | Self::ContentVec(_, _)
+                | Self::OptionalContentVec(Some(_), _)
+                | Self::ResourceBulletMap(_, _)
+                | Self::ContentMap(_, _, _)
+                | Self::UnlockableBulletMap(_)
+                | Self::ItemMultiplierMap(_)
+                | Self::ItemFloatMap(_)
                 | Self::ContentFloatMap(_, _)
                 | Self::F32Vec(_)
                 | Self::I32Vec(_)
+                | Self::CanvasPalette(_)
                 | Self::BoolVec(_)
                 | Self::Attributes(_)
+                | Self::TurretCoolant(Some(_))
         )
     }
     pub fn snapshot(&self) -> Result<Stored, String> {
         Ok(match self {
             Self::F32(v) => Stored::F32(**v),
+            Self::Interp(v) => Stored::Interp(**v),
+            Self::InterpValue(v) => Stored::InterpValue(**v),
             Self::F32Cell(v) => Stored::F32(v.get()),
             Self::F64(v) => Stored::F64(**v),
-            Self::I32(v) => Stored::I32(**v),
+            Self::I32(v) | Self::CacheLayer(v) => Stored::I32(**v),
+            Self::BuildingCacheLayer(v) => Stored::BuildingCacheLayer(**v),
+            Self::Category(v) => Stored::Category(**v),
+            Self::BlockGroup(v) => Stored::BlockGroup(**v),
+            Self::BuildVisibility(v) => Stored::BuildVisibility(**v),
+            Self::Team(v) => Stored::Team(**v),
+            Self::OptionalTeam(v) => Stored::OptionalTeam(**v),
+            Self::BlockFlags(v) => Stored::BlockFlags((**v).clone()),
+            Self::BlockFlagArray(v) => Stored::BlockFlagArray((**v).clone()),
+            Self::OptionalBlockFlag(v) => Stored::OptionalBlockFlag(**v),
             Self::Usize(v) | Self::AttributeId(v) => Stored::Usize(**v),
             Self::OptionalAttributeId(v) => Stored::OptionalUsize(**v),
             Self::Bool(v) => Stored::Bool(**v),
@@ -273,31 +657,84 @@ impl<'a> Field<'a> {
             Self::Controller(v) => Stored::Controller(**v),
             Self::AiController(v) => Stored::AiController(**v),
             Self::Text(v) => Stored::Text((**v).clone()),
+            Self::Music(v) => Stored::Music(**v),
             Self::SoundName(v) => Stored::Text((**v).clone()),
+            Self::NullableSoundName(v) => Stored::OptionalText((**v).clone()),
+            Self::SoundChoice(v) => Stored::SoundChoice((**v).clone()),
+            Self::BlockDestroySound(name, choices) => Stored::BlockDestroySound((**name).clone(), (**choices).clone()),
             Self::EffectName(v) => Stored::Text((**v).clone()),
             Self::OptionalEffectName(v) => Stored::OptionalText((**v).clone()),
             Self::OptionalText(v) => Stored::OptionalText((**v).clone()),
             Self::Color(v) => Stored::Color(**v),
+            Self::Colors(v) => Stored::Colors((**v).clone()),
+            Self::RectArray(v) => Stored::RectArray((**v).clone()),
             Self::OptionalColor(v) => Stored::OptionalColor(**v),
+            Self::Block(v) => Stored::Block((**v).clone()),
+            Self::OptionalBlock(v) | Self::FloorBase(v) => Stored::OptionalBlock((**v).clone()),
+            Self::Unit(v) => Stored::Unit((**v).clone()),
+            Self::OptionalUnit(v) => Stored::OptionalUnit((**v).clone()),
+            Self::RequiredContentRef(v, _) => Stored::ContentRef((**v).clone()),
+            Self::OptionalContentRef(v, _) => Stored::OptionalContentRef((**v).clone()),
+            Self::ContentRefSet(v, _) => Stored::ContentRefSet((**v).clone()),
+            Self::ContentRefVec(v, _) => Stored::ContentRefVec((**v).clone()),
             Self::Content(v, _) => Stored::Content(**v),
+            Self::MassDriverBoltRef(v) => Stored::Content(**v),
             Self::OptionalContent(v, _) => Stored::OptionalContent(**v),
             Self::ContentSet(v, _) => Stored::ContentSet((**v).clone()),
             Self::ContentVec(v, _) => Stored::ContentVec((**v).clone()),
+            Self::OptionalContentVec(v, _) => Stored::OptionalContentVec((**v).clone()),
+            Self::ResourceBulletMap(v, _) | Self::ResourceBulletEntry(v, _) => Stored::ResourceBulletMap((**v).clone()),
+            Self::ContentMap(v, _, _) | Self::ContentMapEntry(v, _, _) => {
+                Stored::ContentMap((**v).clone())
+            }
+            Self::UnlockableBulletMap(v) | Self::UnlockableBulletEntry(v, _) => {
+                Stored::UnlockableBulletMap((**v).clone())
+            }
+            Self::ItemMultiplierMap(v) => Stored::ItemMultiplierMap((**v).clone()),
+            Self::ItemMultiplierEntry(v, key) => Stored::ItemMultiplierEntry(v.clone(), key.clone(), v.borrow().get(key).copied()),
+            Self::ItemFloatMap(v) => Stored::ItemFloatMap((**v).clone()),
+            Self::ItemFloatEntry(v, key) => Stored::ItemFloatEntry(v.get(key).copied()),
             Self::ContentFloatMap(v, _) => Stored::ContentFloatMap((**v).clone()),
             Self::ContentFloatEntry(v, key) => Stored::ContentFloatEntry(v.get(key).copied()),
             Self::F32Vec(v) => Stored::F32Vec((**v).clone()),
             Self::I32Vec(v) => Stored::I32Vec((**v).clone()),
+            Self::CanvasPalette(v) => Stored::CanvasPalette((**v).clone()),
+            Self::CanvasColor(v) => Stored::I32(**v as i32),
             Self::BoolVec(v) => Stored::BoolVec((**v).clone()),
+            Self::ItemStackArray(v) => Stored::ItemStackArray((**v).clone()),
+            Self::ItemStackObject(v) => Stored::ItemStackObject((**v).clone()),
+            Self::StackItem(v) => Stored::StackItem((**v).clone()),
             Self::ItemStacks(v) => Stored::ItemStacks((**v).clone()),
             Self::OptionalItemStacks(v) => Stored::OptionalItemStacks((**v).clone()),
-            Self::OptionalLiquidStack(v) => Stored::OptionalLiquidStack(**v),
+            Self::OptionalLiquidStack(v) => Stored::OptionalLiquidStack((**v).clone()),
             Self::OptionalLiquidStacks(v) => Stored::OptionalLiquidStacks((**v).clone()),
+            Self::LiquidStacks(v) => Stored::LiquidStacks((**v).clone()),
+            Self::RequiredItems(v) => Stored::RequiredItems((**v).clone()),
+            Self::RequiredLiquids(v) => Stored::RequiredLiquids((**v).clone()),
+            Self::RequiredItemEntry(v, index) => Stored::RequiredItemEntry((**v).clone(), *index, v.borrow()[*index].clone()),
+            Self::RequiredLiquidEntry(v, index) => Stored::RequiredLiquidEntry((**v).clone(), *index, v.borrow()[*index].clone()),
+            Self::RequiredItemField(stack, RequirementMember::Content) => Stored::RequiredItemContent(stack.clone(), stack.borrow().item),
+            Self::RequiredItemField(stack, RequirementMember::Amount) => Stored::RequiredItemAmount(stack.clone(), stack.borrow().amount),
+            Self::RequiredLiquidField(stack, RequirementMember::Content) => Stored::RequiredLiquidContent(stack.clone(), stack.borrow().liquid.clone()),
+            Self::RequiredLiquidField(stack, RequirementMember::Amount) => Stored::RequiredLiquidAmount(stack.clone(), stack.borrow().amount),
             Self::Weapons(v) => Stored::Weapons((**v).clone()),
+            Self::WeaponRef(v) => Stored::WeaponRef((**v).clone()),
+            Self::PatternRef(v) => Stored::PatternRef((**v).clone()),
+            Self::OptionalPatternRef(v) => Stored::OptionalPatternRef((**v).clone()),
+            Self::PatternArray(v) => Stored::PatternArray((**v).clone()),
+            Self::BarrelArray(v) => Stored::BarrelArray((**v).clone()),
+            Self::WeaponColor(v) => Stored::WeaponColor((**v).clone()),
+            Self::Shared(field) => Stored::Shared(field.clone(), Box::new(field.with_field(|field| field.snapshot())?)),
             Self::Patterns(v) => Stored::Patterns((**v).clone()),
+            Self::Pattern(v) => Stored::Pattern((**v).clone()),
             Self::Engines(v) => Stored::Engines((**v).clone()),
             Self::Attributes(v) => Stored::Attributes((**v).clone()),
             Self::Attribute(v, index) => Stored::F32(v.get(*index)),
-            Self::Object(_) | Self::BlockObject(_, _) => {
+            Self::TurretCoolant(v) => Stored::TurretCoolant((**v).clone()),
+            Self::Consumers(world, reference) => {
+                Stored::Consumers(super::patch_consumers::snapshot(world, reference))
+            }
+            Self::Object(_) => {
                 return Err(
                     "Whole-object assignment requires its concrete ContentParser constructor"
                         .into(),
@@ -305,12 +742,24 @@ impl<'a> Field<'a> {
             }
         })
     }
-    pub fn restore(self, previous: Stored) -> Result<(), String> {
+    pub fn restore(self, previous: Stored, registry: &ContentRegistry) -> Result<(), String> {
+        if previous.restore_shared_receiver(registry)? || previous.restore_requirement_receiver() { return Ok(()); }
         match (self, previous) {
             (Self::F32(v), Stored::F32(p)) => *v = p,
+            (Self::Interp(v), Stored::Interp(p)) => *v = p,
+            (Self::InterpValue(v), Stored::InterpValue(p)) => *v = p,
             (Self::F32Cell(v), Stored::F32(p)) => v.set(p),
             (Self::F64(v), Stored::F64(p)) => *v = p,
-            (Self::I32(v), Stored::I32(p)) => *v = p,
+            (Self::I32(v) | Self::CacheLayer(v), Stored::I32(p)) => *v = p,
+            (Self::BuildingCacheLayer(v), Stored::BuildingCacheLayer(p)) => *v = p,
+            (Self::Category(v), Stored::Category(p)) => *v = p,
+            (Self::BlockGroup(v), Stored::BlockGroup(p)) => *v = p,
+            (Self::BuildVisibility(v), Stored::BuildVisibility(p)) => *v = p,
+            (Self::Team(v), Stored::Team(p)) => *v = p,
+            (Self::OptionalTeam(v), Stored::OptionalTeam(p)) => *v = p,
+            (Self::BlockFlags(v), Stored::BlockFlags(p)) => *v = p,
+            (Self::BlockFlagArray(v), Stored::BlockFlagArray(p)) => *v = p,
+            (Self::OptionalBlockFlag(v), Stored::OptionalBlockFlag(p)) => *v = p,
             (Self::Usize(v) | Self::AttributeId(v), Stored::Usize(p)) => *v = p,
             (Self::OptionalAttributeId(v), Stored::OptionalUsize(p)) => *v = p,
             (Self::Bool(v), Stored::Bool(p)) => *v = p,
@@ -318,16 +767,51 @@ impl<'a> Field<'a> {
             (Self::Controller(v), Stored::Controller(p)) => *v = p,
             (Self::AiController(v), Stored::AiController(p)) => *v = p,
             (Self::Text(v), Stored::Text(p)) => *v = p,
+            (Self::Music(v), Stored::Music(p)) => *v = p,
             (Self::SoundName(v), Stored::Text(p)) => *v = p,
+            (Self::NullableSoundName(v), Stored::OptionalText(p)) => *v = p,
+            (Self::SoundChoice(v), Stored::SoundChoice(p)) => *v = p,
+            (Self::BlockDestroySound(name, choices), Stored::BlockDestroySound(previous, array)) => {
+                *name = previous;
+                *choices = array;
+            }
             (Self::EffectName(v), Stored::Text(p)) => *v = p,
             (Self::OptionalEffectName(v), Stored::OptionalText(p)) => *v = p,
             (Self::OptionalText(v), Stored::OptionalText(p)) => *v = p,
             (Self::Color(v), Stored::Color(p)) => *v = p,
+            (Self::Colors(v), Stored::Colors(p)) => *v = p,
+            (Self::RectArray(v), Stored::RectArray(p)) => *v = p,
             (Self::OptionalColor(v), Stored::OptionalColor(p)) => *v = p,
+            (Self::Block(v), Stored::Block(p)) => *v = p,
+            (Self::OptionalBlock(v) | Self::FloorBase(v), Stored::OptionalBlock(p)) => *v = p,
+            (Self::Unit(v), Stored::Unit(p)) => *v = p,
+            (Self::OptionalUnit(v), Stored::OptionalUnit(p)) => *v = p,
+            (Self::RequiredContentRef(v, _), Stored::ContentRef(p)) => *v = p,
+            (Self::OptionalContentRef(v, _), Stored::OptionalContentRef(p)) => *v = p,
+            (Self::ContentRefSet(v, _), Stored::ContentRefSet(p)) => *v = p,
+            (Self::ContentRefVec(v, _), Stored::ContentRefVec(p)) => *v = p,
             (Self::Content(v, _), Stored::Content(p)) => *v = p,
+            (Self::MassDriverBoltRef(v), Stored::Content(p)) => *v = p,
             (Self::OptionalContent(v, _), Stored::OptionalContent(p)) => *v = p,
             (Self::ContentSet(v, _), Stored::ContentSet(p)) => *v = p,
             (Self::ContentVec(v, _), Stored::ContentVec(p)) => *v = p,
+            (Self::OptionalContentVec(v, _), Stored::OptionalContentVec(p)) => *v = p,
+            (Self::ResourceBulletMap(v, _) | Self::ResourceBulletEntry(v, _), Stored::ResourceBulletMap(p)) => *v = p,
+            (Self::ContentMap(v, _, _) | Self::ContentMapEntry(v, _, _), Stored::ContentMap(p)) => {
+                *v = p
+            }
+            (
+                Self::UnlockableBulletMap(v) | Self::UnlockableBulletEntry(v, _),
+                Stored::UnlockableBulletMap(p),
+            ) => *v = p,
+            (Self::ItemMultiplierMap(v), Stored::ItemMultiplierMap(p)) => *v = p,
+            (Self::ItemMultiplierEntry(_, _), Stored::ItemMultiplierEntry(receiver, key, previous)) => {
+                match previous { Some(value) => { receiver.borrow_mut().insert(key, value); }, None => { receiver.borrow_mut().remove(&key); } }
+            }
+            (Self::ItemFloatMap(v), Stored::ItemFloatMap(p)) => *v = p,
+            (Self::ItemFloatEntry(v, key), Stored::ItemFloatEntry(p)) => {
+                if let Some(p) = p { v.insert(key, p); } else { v.remove(&key); }
+            }
             (Self::ContentFloatMap(v, _), Stored::ContentFloatMap(p)) => *v = p,
             (Self::ContentFloatEntry(v, key), Stored::ContentFloatEntry(p)) => {
                 if let Some(value) = p {
@@ -338,38 +822,89 @@ impl<'a> Field<'a> {
             }
             (Self::F32Vec(v), Stored::F32Vec(p)) => *v = p,
             (Self::I32Vec(v), Stored::I32Vec(p)) => *v = p,
+            (Self::CanvasPalette(v), Stored::CanvasPalette(p)) => *v = p,
+            (Self::CanvasColor(v), Stored::I32(p)) => *v = p as u32,
             (Self::BoolVec(v), Stored::BoolVec(p)) => *v = p,
+            (Self::ItemStackArray(v), Stored::ItemStackArray(p)) => *v = p,
+            (Self::ItemStackObject(v), Stored::ItemStackObject(p)) => *v = p,
+            (Self::StackItem(v), Stored::StackItem(p)) => *v = p,
             (Self::ItemStacks(v), Stored::ItemStacks(p)) => *v = p,
             (Self::OptionalItemStacks(v), Stored::OptionalItemStacks(p)) => *v = p,
             (Self::OptionalLiquidStack(v), Stored::OptionalLiquidStack(p)) => *v = p,
             (Self::OptionalLiquidStacks(v), Stored::OptionalLiquidStacks(p)) => *v = p,
+            (Self::LiquidStacks(v), Stored::LiquidStacks(p)) => *v = p,
+            (Self::RequiredItems(v), Stored::RequiredItems(p)) => *v = p,
+            (Self::RequiredLiquids(v), Stored::RequiredLiquids(p)) => *v = p,
             (Self::Weapons(v), Stored::Weapons(p)) => *v = p,
+            (Self::WeaponRef(v), Stored::WeaponRef(p)) => *v = p,
+            (Self::PatternRef(v), Stored::PatternRef(p)) => *v = p,
+            (Self::OptionalPatternRef(v), Stored::OptionalPatternRef(p)) => *v = p,
+            (Self::PatternArray(v), Stored::PatternArray(p)) => *v = p,
+            (Self::BarrelArray(v), Stored::BarrelArray(p)) => *v = p,
+            (Self::WeaponColor(v), Stored::WeaponColor(p)) => *v = p,
             (Self::Patterns(v), Stored::Patterns(p)) => *v = p,
+            (Self::Pattern(v), Stored::Pattern(p)) => *v = p,
             (Self::Engines(v), Stored::Engines(p)) => *v = p,
             (Self::Attributes(v), Stored::Attributes(p)) => *v = p,
             (Self::Attribute(v, index), Stored::F32(p)) => v.set(index, p),
+            (Self::TurretCoolant(v), Stored::TurretCoolant(previous)) => *v = previous,
+            (Self::Consumers(world, reference), Stored::Consumers(previous)) => {
+                super::patch_consumers::restore(world, &reference, previous, registry)
+            }
             _ => return Err("Patch reset record no longer matches the live typed field".into()),
         }
         Ok(())
     }
     pub fn assign(self, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
         match self {
+            Self::Shared(field) => return field.with_field(|field| field.assign(value, registry)),
+            Self::WeaponRef(target) => *target = weapon(value, registry)?,
+            Self::PatternRef(target) => *target = super::patch_patterns::construct(value, registry)?.into(),
+            Self::OptionalPatternRef(target) => *target = match value {
+                Jval::Null => None,
+                value => Some(super::patch_patterns::construct(value, registry)?.into()),
+            },
+            Self::PatternArray(target) => *target = PatternArray::from_refs(array(value)?.iter()
+                .map(|value| super::patch_patterns::construct(value, registry).map(PatternRef::from))
+                .collect::<Result<_, _>>()?),
+            Self::BarrelArray(target) => *target = array(value)?.iter().map(|value| number(value).map(|n| n as f32))
+                .collect::<Result<Vec<_>, _>>()?.into(),
+            Self::WeaponColor(target) => *target = color(value)?.into(),
             Self::F32(v) => *v = number(value)? as f32,
+            Self::Interp(v) => *v = interpolation(value)?,
+            Self::InterpValue(v) => *v = interpolation_value(value)?,
             Self::F32Cell(v) => v.set(number(value)? as f32),
             Self::F64(v) => *v = number(value)?,
             Self::I32(v) => *v = integer(value)?,
+            Self::CacheLayer(v) => *v = super::floor_content::cache_layer(&string(value)?)?,
+            Self::BuildingCacheLayer(v) => *v = super::prop_content::building_cache_layer(&string(value)?)?,
+            Self::Category(v) => *v = super::block_content_fields::category(&string(value)?)?,
+            Self::BlockGroup(v) => *v = super::block_content_fields::group(&string(value)?)?,
+            Self::BuildVisibility(v) => *v = super::block_content_fields::visibility(&string(value)?)?,
+            Self::Team(v) => *v = parse_team(value)?,
+            Self::OptionalTeam(v) => {
+                *v = if matches!(value, Jval::Null) {
+                    None
+                } else {
+                    Some(parse_team(value)?)
+                };
+            }
+            Self::BlockFlags(v) => {
+                let Jval::Array(values) = value else {
+                    return Err("Block flags require an array".into());
+                };
+                *v = super::block_content_fields::parse_flags(values)?;
+            }
+            Self::BlockFlagArray(v) => {
+                *v = array(value)?.iter().map(optional_block_flag).collect::<Result<_, _>>()?;
+            }
+            Self::OptionalBlockFlag(v) => *v = optional_block_flag(value)?,
             Self::Usize(v) => {
                 *v = usize::try_from(integer(value)?)
                     .map_err(|_| "Negative integer cannot be represented by this typed capacity")?;
             }
-            Self::AttributeId(v) => *v = attribute_id(value)?,
-            Self::OptionalAttributeId(v) => {
-                *v = if matches!(value, Jval::Null) {
-                    None
-                } else {
-                    Some(attribute_id(value)?)
-                };
-            }
+            Self::AttributeId(v) => *v = attribute_id(value, registry)?,
+            Self::OptionalAttributeId(v) => *v = Some(attribute_id(value, registry)?),
             Self::Bool(v) => *v = boolean(value)?,
             Self::UnitKind(v) => *v = unit_kind(value)?,
             Self::Controller(v) => *v = ControllerSelection::Always(controller(value)?),
@@ -383,6 +918,27 @@ impl<'a> Field<'a> {
                     Some(effect_name(value)?)
                 };
             }
+            Self::BlockDestroySound(name, choices) => {
+                let mut sound = String::new();
+                Field::SoundName(&mut sound).assign(value, registry)?;
+                *name = sound;
+                *choices = Vec::new().into();
+            }
+            Self::SoundChoice(v) => {
+                *v = read_sound_choice(value, &mut |value| {
+                    let name = string(value)?;
+                    if !super::patch_assets::VANILLA_SOUNDS.contains(&name.as_str()) {
+                        return Err(format!("Sound asset '{name}' requires a declared or loaded audio asset"));
+                    }
+                    Ok(name)
+                })?;
+            }
+            Self::NullableSoundName(v) => {
+                let mut binding = String::new();
+                Field::SoundName(&mut binding).assign(value, registry)?;
+                *v = Some(binding);
+            }
+            Self::Music(_) => return Err("Music requires the ContentParser asset owner".into()),
             Self::SoundName(v) => {
                 let name = string(value)?;
                 if !super::patch_assets::VANILLA_SOUNDS.contains(&name.as_str()) {
@@ -400,6 +956,8 @@ impl<'a> Field<'a> {
                 }
             }
             Self::Color(v) => *v = color(value)?,
+            Self::Colors(v) => *v = array(value)?.iter().map(color).collect::<Result<_, _>>()?,
+            Self::RectArray(v) => *v = array(value)?.iter().map(rect).collect::<Result<_, _>>()?,
             Self::OptionalColor(v) => {
                 *v = if matches!(value, Jval::Null) {
                     None
@@ -407,7 +965,35 @@ impl<'a> Field<'a> {
                     Some(color(value)?)
                 }
             }
+            Self::Block(v) => {
+                *v = registry.block_reference(content(value, ContentType::Block, registry)?);
+            }
+            // ContentParser.init registers Block.class, not Floor.class.
+            // Existing bases are traversable by DataPatcher, but a direct
+            // readValue(Floor.class, ...) fails its exact class lookup.
+            Self::FloorBase(_) => return Err("No content type for class: Floor".into()),
+            Self::OptionalBlock(v) => {
+                *v = if matches!(value, Jval::Null) {
+                    None
+                } else {
+                    Some(registry.block_reference(content(value, ContentType::Block, registry)?))
+                };
+            }
+            Self::Unit(v) => {
+                *v = registry.unit_reference(content(value, ContentType::Unit, registry)?);
+            }
+            Self::OptionalUnit(v) => {
+                *v = if matches!(value, Jval::Null) {
+                    None
+                } else {
+                    Some(registry.unit_reference(content(value, ContentType::Unit, registry)?))
+                };
+            }
+            Self::RequiredContentRef(v, kind) => *v = resource_ref(value, kind, registry)?,
+            Self::OptionalContentRef(v, kind) => *v = if matches!(value, Jval::Null) { None } else { Some(resource_ref(value, kind, registry)?) },
+            Self::ContentRefSet(v, kind) => *v = array(value)?.iter().map(|value| resource_ref(value, kind, registry)).collect::<Result<_, _>>()?,
             Self::Content(v, kind) => *v = content(value, kind, registry)?,
+            Self::MassDriverBoltRef(_) => unreachable!("declared assets read the MassDriverBolt class"),
             Self::OptionalContent(v, kind) => {
                 *v = if matches!(value, Jval::Null) {
                     None
@@ -421,11 +1007,43 @@ impl<'a> Field<'a> {
                     .map(|value| content(value, kind, registry))
                     .collect::<Result<_, _>>()?
             }
+            Self::ContentRefVec(v, kind) => {
+                *v = array(value)?
+                    .iter()
+                    .map(|value| resource_ref(value, kind, registry))
+                    .collect::<Result<_, _>>()?;
+            }
             Self::ContentVec(v, kind) => {
                 *v = array(value)?
                     .iter()
                     .map(|value| content(value, kind, registry))
                     .collect::<Result<_, _>>()?
+            }
+            Self::OptionalContentVec(v,kind) => *v=if matches!(value,Jval::Null) {None} else {Some(array(value)?.iter().map(|value|content(value,kind,registry)).collect::<Result<_,_>>()?)},
+            Self::ResourceBulletMap(_, _) | Self::ResourceBulletEntry(_, _) | Self::ContentMap(_, _, _) | Self::ContentMapEntry(_, _, _) => {
+                return Err("Content map replacement requires the live typed content owner".into());
+            }
+            Self::UnlockableBulletMap(_) | Self::UnlockableBulletEntry(_, _) => {
+                return Err("UnlockableContent bullet map replacement requires the live typed content owner".into());
+            }
+            Self::ItemMultiplierMap(v) => {
+                let Jval::Object(fields) = value else { return Err("Expected map object".into()); };
+                let entries = fields.iter().map(|(key, value)| Ok((resource_ref(&Jval::String(key.clone()), ContentType::Item, registry)?, number(value)? as f32))).collect::<Result<_, String>>()?;
+                *v = std::rc::Rc::new(std::cell::RefCell::new(entries));
+            }
+            Self::ItemMultiplierEntry(v, key) => {
+                if matches!(value, Jval::String(value) if value == "-") { v.borrow_mut().remove(&key); }
+                else { v.borrow_mut().insert(key, number(value)? as f32); }
+            }
+            Self::ItemFloatMap(v) => {
+                let Jval::Object(fields) = value else { return Err("Expected map object".into()); };
+                *v = fields.iter().map(|(key, value)| {
+                    Ok((registry.item_reference(content(&Jval::String(key.clone()), ContentType::Item, registry)?), number(value)? as f32))
+                }).collect::<Result<_, String>>()?;
+            }
+            Self::ItemFloatEntry(v, key) => {
+                if matches!(value,Jval::String(value) if value=="-") { v.remove(&key); }
+                else { v.insert(key, number(value)? as f32); }
             }
             Self::ContentFloatMap(v, kind) => {
                 let Jval::Object(fields) = value else {
@@ -435,9 +1053,7 @@ impl<'a> Field<'a> {
                     .iter()
                     .map(|(key, value)| {
                         Ok((
-                            registry.id(kind, key).ok_or_else(|| {
-                                format!("Unknown {} map key '{key}'", kind.name())
-                            })?,
+                            content(&Jval::String(key.clone()), kind, registry)?,
                             number(value)? as f32,
                         ))
                     })
@@ -456,6 +1072,11 @@ impl<'a> Field<'a> {
                     .map(|value| number(value).map(|value| value as f32))
                     .collect::<Result<_, _>>()?
             }
+            Self::CanvasPalette(v) => {
+                *v = array(value)?.iter().map(super::logic_content::palette_color)
+                    .collect::<Result<_, _>>()?;
+            }
+            Self::CanvasColor(v) => *v = super::logic_content::palette_color(value)?,
             Self::I32Vec(v) => {
                 *v = array(value)?
                     .iter()
@@ -468,6 +1089,15 @@ impl<'a> Field<'a> {
                     .map(boolean)
                     .collect::<Result<_, _>>()?
             }
+            Self::ItemStackArray(v) => {
+                *v = if matches!(value, Jval::Null) { ItemStackArrayRef::null() } else {
+                    ItemStackArrayRef::new(array(value)?.iter().map(|value| item_stack_object(value, registry)).collect::<Result<_, _>>()?)
+                };
+            }
+            Self::ItemStackObject(v) => *v = item_stack_object(value, registry)?,
+            Self::StackItem(v) => *v = if matches!(value, Jval::Null) { None } else {
+                Some(registry.item_reference(content(value, ContentType::Item, registry)?))
+            },
             Self::ItemStacks(v) => {
                 *v = array(value)?
                     .iter()
@@ -505,55 +1135,110 @@ impl<'a> Field<'a> {
                     )
                 };
             }
+            Self::LiquidStacks(v) => {
+                *v = array(value)?
+                    .iter()
+                    .map(|value| liquid_stack(value, registry))
+                    .collect::<Result<_, _>>()?
+            }
+            Self::RequiredItems(v) => *v = RequirementArray::new(array(value)?.iter().map(|value| item_stack(value, registry)).collect::<Result<_, _>>()?),
+            Self::RequiredLiquids(v) => *v = RequirementArray::new(array(value)?.iter().map(|value| liquid_stack(value, registry)).collect::<Result<_, _>>()?),
+            Self::RequiredItemEntry(v, index) => v.borrow_mut()[index] = RequirementRef::new(item_stack(value, registry)?),
+            Self::RequiredLiquidEntry(v, index) => v.borrow_mut()[index] = RequirementRef::new(liquid_stack(value, registry)?),
+            Self::RequiredItemField(stack, RequirementMember::Content) => stack.borrow_mut().item = content(value, ContentType::Item, registry)?,
+            Self::RequiredItemField(stack, RequirementMember::Amount) => stack.borrow_mut().amount = integer(value)?,
+            Self::RequiredLiquidField(stack, RequirementMember::Content) => stack.borrow_mut().liquid = resource_ref(value, ContentType::Liquid, registry)?,
+            Self::RequiredLiquidField(stack, RequirementMember::Amount) => stack.borrow_mut().amount = number(value)? as f32,
             Self::Weapons(v) => {
                 *v = array(value)?
                     .iter()
                     .map(|value| weapon(value, registry))
                     .collect::<Result<_, _>>()?
             }
-            Self::Patterns(_) => {
-                return Err("ShootPattern array constructors are not implemented".into());
+            Self::Patterns(v) => {
+                *v = array(value)?
+                    .iter()
+                    .map(|value| super::patch_patterns::construct(value, registry))
+                    .collect::<Result<_, _>>()?
             }
+            Self::Pattern(v) => *v = super::patch_patterns::construct(value, registry)?,
             Self::Engines(v) => {
                 *v = array(value)?
                     .iter()
                     .map(|value| engine(value, registry))
                     .collect::<Result<_, _>>()?
             }
-            Self::Attribute(v, index) => v.set(index, number(value)? as f32),
+            Self::Attribute(v, index) => {
+                let Jval::Number(n) = value else {
+                    return Err(format!("Attribute value must be a number: '{}'", value.to_plain()));
+                };
+                v.set(index, n.as_f64().unwrap() as f32);
+            }
+            Self::TurretCoolant(_) => {
+                return Err("TurretCoolant requires the original ConsumeLiquidBase parser".into());
+            }
             Self::Attributes(v) => {
                 let Jval::Object(values) = value else {
-                    return Err("Attributes must be an object".into());
+                    return Err("Attribute definitions must be objects, e.g. {heat: 10}".into());
                 };
-                let mut next = v.clone();
-                next.clear();
+                let mut attributes = registry.attributes.write().unwrap();
+                let mut next = Attributes::new(attributes.all.len());
+                // ContentParser registers each key before child.asFloat(). On
+                // error the registration survives, but the field stays intact.
                 for (name, value) in values {
-                    let index = ATTRIBUTE_NAMES
-                        .iter()
-                        .position(|key| key == name)
-                        .ok_or_else(|| format!("Unknown attribute: '{name}'"))?;
-                    next.set(index, number(value)? as f32);
+                    let id = attributes.get_or_add(name).id;
+                    let amount = match value {
+                        Jval::Bool(flag) => if *flag { 1.0 } else { 0.0 },
+                        Jval::String(text) => text.trim_matches(|c: char| c <= ' ')
+                            .parse::<f32>().map_err(|_| format!("Invalid float '{text}'"))?,
+                        _ => number(value)? as f32,
+                    };
+                    next.set(id, amount);
                 }
                 *v = next;
             }
-            Self::Object(_) | Self::BlockObject(_, _) => {
+            Self::Object(_) => {
                 return Err(
                     "New object requires a supported concrete ContentParser constructor".into(),
                 );
             }
+            Self::Consumers(world,reference) => super::patch_consumers::apply(world,&reference,value,registry)?,
         }
         Ok(())
     }
     pub fn append(self, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
+        if let Self::Shared(field) = self { return field.with_field(|field| field.append(value, registry)); }
         let values = match value {
             Jval::Array(values) => values.as_slice(),
             value => std::slice::from_ref(value),
         };
         match self {
+            Self::ContentRefSet(target, kind) => target.extend(values.iter().map(|value| resource_ref(value, kind, registry)).collect::<Result<Vec<_>, _>>()?),
+            Self::BlockFlags(target) => {
+                let added = super::block_content_fields::parse_flags(values)?;
+                target.extend(added);
+                target.sort_by_key(|flag| *flag as u8);
+                target.dedup();
+            }
+            Self::BlockFlagArray(target) => target.extend(
+                values.iter().map(optional_block_flag).collect::<Result<Vec<_>, _>>()?,
+            ),
             Self::ContentSet(target, kind) => target.extend(
                 values
                     .iter()
                     .map(|value| content(value, kind, registry))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            Self::Colors(target) => {
+                target.extend(values.iter().map(color).collect::<Result<Vec<_>, _>>()?)
+            }
+            Self::RectArray(target) => {
+                target.extend(values.iter().map(rect).collect::<Result<Vec<_>, _>>()?);
+            }
+            Self::ContentRefVec(target, kind) => target.extend(
+                values
+                    .iter()
+                    .map(|value| resource_ref(value, kind, registry))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
             Self::ContentVec(target, kind) => target.extend(
@@ -562,17 +1247,35 @@ impl<'a> Field<'a> {
                     .map(|value| content(value, kind, registry))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
+            Self::OptionalContentVec(target, kind) => target
+                .as_mut()
+                .ok_or("Cannot append to null content sequence")?
+                .extend(
+                    values
+                        .iter()
+                        .map(|value| content(value, kind, registry))
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
             Self::F32Vec(target) => target.extend(
                 values
                     .iter()
                     .map(|value| number(value).map(|v| v as f32))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
+            Self::CanvasPalette(target) => {
+                target.extend(values.iter().map(super::logic_content::palette_color)
+                    .collect::<Result<Vec<_>, _>>()?);
+            }
             Self::I32Vec(target) => {
                 target.extend(values.iter().map(integer).collect::<Result<Vec<_>, _>>()?)
             }
             Self::BoolVec(target) => {
                 target.extend(values.iter().map(boolean).collect::<Result<Vec<_>, _>>()?)
+            }
+            Self::ItemStackArray(target) => {
+                let mut entries = target.borrow().to_vec();
+                entries.extend(values.iter().map(|value| item_stack_object(value, registry)).collect::<Result<Vec<_>, _>>()?);
+                *target = ItemStackArrayRef::new(entries);
             }
             Self::ItemStacks(target) => target.extend(
                 values
@@ -598,6 +1301,34 @@ impl<'a> Field<'a> {
                         .map(|value| liquid_stack(value, registry))
                         .collect::<Result<Vec<_>, _>>()?,
                 ),
+            Self::LiquidStacks(target) => target.extend(
+                values
+                    .iter()
+                    .map(|value| liquid_stack(value, registry))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            Self::RequiredItems(target) => {
+                let added = values.iter().map(|value| item_stack(value, registry).map(RequirementRef::new)).collect::<Result<Vec<_>, _>>()?;
+                let mut entries: Vec<_> = target.borrow().iter().cloned().collect();
+                entries.extend(added);
+                *target = RequirementArray::from_refs(entries);
+            }
+            Self::RequiredLiquids(target) => {
+                let added = values.iter().map(|value| liquid_stack(value, registry).map(RequirementRef::new)).collect::<Result<Vec<_>, _>>()?;
+                let mut entries: Vec<_> = target.borrow().iter().cloned().collect();
+                entries.extend(added);
+                *target = RequirementArray::from_refs(entries);
+            }
+            Self::PatternArray(target) => {
+                let mut entries = target.borrow().to_vec();
+                entries.extend(values.iter().map(|value| super::patch_patterns::construct(value, registry).map(PatternRef::from)).collect::<Result<Vec<_>, _>>()?);
+                *target = PatternArray::from_refs(entries);
+            }
+            Self::BarrelArray(target) => {
+                let mut entries = target.borrow().to_vec();
+                entries.extend(values.iter().map(|value| number(value).map(|n| n as f32)).collect::<Result<Vec<_>, _>>()?);
+                *target = entries.into();
+            }
             Self::Weapons(target) => target.extend(
                 values
                     .iter()
@@ -610,16 +1341,19 @@ impl<'a> Field<'a> {
                     .map(|value| engine(value, registry))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
-            Self::Patterns(_) => {
-                return Err("ShootPattern array constructors are not implemented".into());
-            }
+            Self::Patterns(target) => target.extend(
+                values
+                    .iter()
+                    .map(|value| super::patch_patterns::construct(value, registry))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
             _ => return Err("'+' is valid only for arrays, sequences and sets".into()),
         }
         Ok(())
     }
 }
 
-fn index(name: &str, length: usize) -> Result<usize, String> {
+pub(super) fn index(name: &str, length: usize) -> Result<usize, String> {
     let index = name
         .parse::<i32>()
         .map_err(|_| format!("Invalid number for array access: '{name}'"))?;
@@ -639,7 +1373,7 @@ pub(crate) fn number(value: &Jval) -> Result<f64, String> {
         _ => Err("Expected number".into()),
     }
 }
-fn integer(value: &Jval) -> Result<i32, String> {
+pub(super) fn integer(value: &Jval) -> Result<i32, String> {
     match value {
         Jval::Number(value) => Ok(value.as_i64().map_or_else(
             || number(&Jval::Number(value.clone())).map(|n| n as i32),
@@ -651,11 +1385,44 @@ fn integer(value: &Jval) -> Result<i32, String> {
         _ => Err("Expected integer".into()),
     }
 }
-fn boolean(value: &Jval) -> Result<bool, String> {
+pub(super) fn boolean(value: &Jval) -> Result<bool, String> {
     match value {
         Jval::Bool(value) => Ok(*value),
         Jval::String(value) => Ok(value.eq_ignore_ascii_case("true")),
         _ => Err("Expected boolean".into()),
+    }
+}
+fn optional_block_flag(value: &Jval) -> Result<Option<BlockFlag>, String> {
+    if matches!(value, Jval::Null) {
+        Ok(None)
+    } else {
+        super::block_content_fields::flag(&string(value)?).map(Some)
+    }
+}
+fn rect(value: &Jval) -> Result<Rect, String> {
+    match value {
+        Jval::Array(values) if values.len() == 4 => Ok(Rect::new(
+            number(&values[0])? as f32,
+            number(&values[1])? as f32,
+            number(&values[2])? as f32,
+            number(&values[3])? as f32,
+        )),
+        Jval::Object(fields) => {
+            let mut rect = Rect::default();
+            for (name, value) in fields {
+                let target = match name.as_str() {
+                    "x" => &mut rect.x,
+                    "y" => &mut rect.y,
+                    "width" => &mut rect.width,
+                    "height" => &mut rect.height,
+                    _ => return Err(format!("Unknown Rect field '{name}'")),
+                };
+                *target = number(value)? as f32;
+            }
+            Ok(rect)
+        }
+        Jval::Array(_) => Err("Rect array requires exactly four numbers".into()),
+        _ => Err("Rect constructor requires a four-number array or object".into()),
     }
 }
 fn unit_kind(value: &Jval) -> Result<UnitEntityKind, String> {
@@ -689,6 +1456,7 @@ fn controller(value: &Jval) -> Result<ControllerFactory, String> {
         "CommandAI" => ControllerFactory::Command,
         "MissileAI" => ControllerFactory::Missile,
         "SuicideAI" => ControllerFactory::Suicide,
+        "BoostAI" => ControllerFactory::Boost,
         "DefenderAI" => ControllerFactory::Defender,
         "FlyingFollowAI" => ControllerFactory::FlyingFollow,
         "HugAI" => ControllerFactory::Hug,
@@ -712,48 +1480,101 @@ pub(crate) fn string(value: &Jval) -> Result<String, String> {
         _ => Err("Expected scalar string".into()),
     }
 }
-fn color(value: &Jval) -> Result<Color, String> {
+pub(super) fn color(value: &Jval) -> Result<Color, String> {
     Color::from_hex(&string(value)?).map_err(|error| format!("Invalid color: {error}"))
 }
-fn effect_name(value: &Jval) -> Result<String, String> {
-    let Jval::String(name) = value else {
-        return Err("Inline Effect constructor patch provider is not implemented".into());
-    };
-    if !super::patch_assets::VANILLA_EFFECTS.contains(&name.as_str()) {
-        return Err(format!("Unknown Fx field '{name}'"));
-    }
-    Ok(name.clone())
+static NEXT_INLINE_EFFECT: AtomicU64 = AtomicU64::new(0);
+static INLINE_EFFECTS: OnceLock<Mutex<BTreeMap<String, Jval>>> = OnceLock::new();
+
+fn inline_effects() -> &'static Mutex<BTreeMap<String, Jval>> {
+    INLINE_EFFECTS.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
-fn attribute_id(value: &Jval) -> Result<usize, String> {
-    let name = string(value)?;
-    ATTRIBUTE_NAMES
-        .iter()
-        .position(|&entry| entry == name)
-        .ok_or_else(|| format!("Dynamic Attribute registration for '{name}' is not implemented"))
+
+pub(crate) fn inline_effect_source(name: &str) -> Option<Jval> {
+    inline_effects().lock().unwrap().get(name).cloned()
+}
+
+/// Resolve a pending constructor against the same Sound objects as the patch reader.
+pub(crate) fn register_inline_effect(
+    effects: &mut crate::entities::effect::EffectSystem,
+    name: &str,
+    sounds: &super::declared_sounds::DeclaredSounds,
+    headless: bool,
+) -> Result<(), String> {
+    let Some(source) = inline_effect_source(name) else { return Err(format!("Unknown Effect '{name}'")); };
+    // DeclaredSounds already holds the live Core.assets name-to-object bindings.
+    let loaded_sounds = HashSet::new();
+    let sound_context = super::declared_assets::EffectSoundContext {
+        sounds,
+        headless,
+        allow_asset_loading: false,
+        loaded_sounds: &loaded_sounds,
+    };
+    let mut warnings = Vec::new();
+    // DataPatcher's parser disables arbitrary qualified class resolution;
+    // direct typed field assignment must retain that boundary as well.
+    let registered_name = super::effect_content::read(&source, effects, &sound_context, &mut warnings, false)?;
+    for warning in warnings {
+        eprintln!("{name}: {warning}");
+    }
+    let id = effects.find(&registered_name).ok_or_else(|| format!("Effect definition '{registered_name}' was not registered"))?.id;
+    effects.register_alias(name, id);
+    Ok(())
+}
+
+fn effect_name(value: &Jval) -> Result<String, String> {
+    if let Jval::String(name) = value {
+        if inline_effect_source(name).is_some() {
+            return Ok(name.clone());
+        }
+        if !super::patch_assets::VANILLA_EFFECTS.contains(&name.as_str()) {
+            return Err(format!("Unknown Fx field '{name}'"));
+        }
+        return Ok(name.clone());
+    }
+    if !matches!(value, Jval::Object(_) | Jval::Array(_)) {
+        return Err("Effect constructor requires an object, array or Fx field name".into());
+    }
+    let name = format!("@pending-effect-{}", NEXT_INLINE_EFFECT.fetch_add(1, Ordering::Relaxed));
+    inline_effects().lock().unwrap().insert(name.clone(), value.clone());
+    Ok(name)
+}
+fn attribute_id(value: &Jval, registry: &ContentRegistry) -> Result<usize, String> {
+    // Jval.plain normalizes numeric names before JsonValue.asString.
+    // The class parser also runs for an explicit null on SolidPump.
+    let name = match value {
+        Jval::Number(_) => value.to_plain(),
+        Jval::Null => return Err("key cannot be null.".into()),
+        _ => string(value)?,
+    };
+    Ok(registry.attributes.write().unwrap().get_or_add(&name).id)
 }
 fn content(
     value: &Jval,
     kind: ContentType,
     registry: &ContentRegistry,
 ) -> Result<ContentId, String> {
-    if kind == ContentType::Bullet {
-        return Err("BulletType symbol resolution in this constructor is not implemented".into());
-    }
     let name = string(value)?;
-    registry
-        .id(kind, &name)
-        .or_else(|| registry.id(kind, &format!("dp-{name}")))
-        .ok_or_else(|| format!("Unknown {} content '{name}'", kind.name()))
+    // StatusEffect has a dedicated class parser using locate (vanilla first).
+    // Other Content fields use internalRead, which prefers the current mod.
+    let transformed = registry.transform_name(&name);
+    let id = match kind {
+        ContentType::UnitCommand | ContentType::UnitStance => registry.id(kind, &name),
+        ContentType::Status => registry
+            .id(kind, &name)
+            .or_else(|| registry.id(kind, &transformed)),
+        _ => registry
+            .id(kind, &transformed)
+            .or_else(|| registry.id(kind, &name)),
+    };
+    id.ok_or_else(|| format!("Unknown {} content '{name}'", kind.name()))
 }
-fn builtin_bullet(
-    value: &Jval,
+pub(super) fn builtin_bullet(
+    name: &str,
     bullets: Option<crate::content::bullets::Bullets>,
 ) -> Result<ContentId, String> {
-    let Jval::String(name) = value else {
-        return Err("Inline BulletType constructor is not implemented".into());
-    };
     let bullets = bullets.ok_or("BulletType symbol resolution requires the live CombatWorld")?;
-    Ok(match name.as_str() {
+    Ok(match name {
         "placeholder" => bullets.placeholder,
         "damageLightning" => bullets.damage_lightning,
         "damageLightningGround" => bullets.damage_lightning_ground,
@@ -763,7 +1584,37 @@ fn builtin_bullet(
         _ => return Err(format!("Unknown Bullets field '{name}'")),
     })
 }
-fn array(value: &Jval) -> Result<&[Jval], String> {
+pub(super) fn payload_content(name: &str, registry: &ContentRegistry) -> Result<PayloadContent, String> {
+    let key = unlockable(name, registry)?;
+    match key.content_type {
+        ContentType::Block => Ok(PayloadContent::Block(registry.block_reference(key.id))),
+        ContentType::Unit => Ok(PayloadContent::Unit(registry.unit_reference(key.id))),
+        _ => Ok(PayloadContent::Other(key)),
+    }
+}
+pub(super) fn unlockable(name: &str, registry: &ContentRegistry) -> Result<ContentKey, String> {
+    // ContentParser's UnlockableContent class search is distinct from generic
+    // Content fields: typesToSearch order, each using vanilla-first locate.
+    for kind in [
+        ContentType::Block,
+        ContentType::Item,
+        ContentType::Unit,
+        ContentType::Liquid,
+        ContentType::Planet,
+    ] {
+        if let Some(id) = registry
+            .id(kind, name)
+            .or_else(|| registry.id(kind, &registry.transform_name(name)))
+        {
+            return Ok(ContentKey {
+                content_type: kind,
+                id,
+            });
+        }
+    }
+    Err(format!("No UnlockableContent found with name '{name}'"))
+}
+pub(super) fn array(value: &Jval) -> Result<&[Jval], String> {
     match value {
         Jval::Array(values) => Ok(values),
         _ => Err("Expected array".into()),
@@ -775,9 +1626,7 @@ fn item_stack(value: &Jval, registry: &ContentRegistry) -> Result<ItemStack, Str
             .split_once('/')
             .ok_or("ItemStack string requires item/amount")?;
         return Ok(ItemStack::new(
-            registry
-                .id(ContentType::Item, name)
-                .ok_or_else(|| format!("Unknown item '{name}'"))?,
+            content(&Jval::String(name.to_owned()), ContentType::Item, registry)?,
             amount.parse().map_err(|_| "Invalid item amount")?,
         ));
     }
@@ -791,7 +1640,7 @@ fn liquid_stack(value: &Jval, registry: &ContentRegistry) -> Result<LiquidStack,
             .split_once('/')
             .ok_or("LiquidStack string requires liquid/amount")?;
         return Ok(LiquidStack::new(
-            content(
+            resource_ref(
                 &Jval::String(name.to_owned()),
                 ContentType::Liquid,
                 registry,
@@ -799,16 +1648,99 @@ fn liquid_stack(value: &Jval, registry: &ContentRegistry) -> Result<LiquidStack,
             amount.parse().map_err(|_| "Invalid liquid amount")?,
         ));
     }
-    let mut stack = LiquidStack::default();
+    let mut stack = LiquidStack::new(registry.liquid_builtin_reference(crate::content::Liquids::WATER), 0.0);
     assign_inline(&mut stack, value, registry)?;
     Ok(stack)
 }
-fn weapon(value: &Jval, registry: &ContentRegistry) -> Result<Weapon, String> {
-    let mut weapon = Weapon::default();
-    assign_inline(&mut weapon, value, registry)?;
-    weapon.init();
-    weapon.load_parts();
-    Ok(weapon)
+fn weapon(value: &Jval, registry: &ContentRegistry) -> Result<WeaponRef, String> {
+    weapon_with(value, registry, &mut |field, value| field.assign(value, registry))
+}
+pub(crate) fn weapon_with_assets(
+    value: &Jval, registry: &ContentRegistry,
+    assets: &mut super::declared_assets::DeclaredReadAssets<'_>, warnings: &mut Vec<String>,
+) -> Result<WeaponRef, String> {
+    weapon_with(value, registry, &mut |field, value| assets.assign(field, value, registry, warnings))
+}
+fn weapon_with(
+    value: &Jval, registry: &ContentRegistry,
+    assign: &mut impl for<'field> FnMut(Field<'field>, &Jval) -> Result<(), String>,
+) -> Result<WeaponRef, String> {
+    use crate::type_::weapons::{RepairBeamWeapon, PointDefenseWeapon, PointDefenseBulletWeapon};
+    let Jval::Object(fields) = value else {
+        return Err("Weapon constructor requires an object".into());
+    };
+    let class = fields.iter().find(|(name, _)| name == "type")
+        .map(|(_, value)| string(value)).transpose()?.unwrap_or_default();
+    // ContentParser.resolve capitalizes the first character for ClassMap lookup.
+    // Fully qualified names below identify the same implemented native classes.
+    let class = if class.starts_with("mindustry.type.") {
+        class
+    } else {
+        let mut chars = class.chars();
+        match chars.next() {
+            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            None => String::new(),
+        }
+    };
+    let mut weapon = match class.as_str() {
+        "" | "Weapon" | "mindustry.type.Weapon" => Weapon::with_defaults(registry),
+        "RepairBeamWeapon" | "mindustry.type.weapons.RepairBeamWeapon" =>
+            Weapon::repair_beam("", RepairBeamWeapon::default(), registry),
+        "PointDefenseWeapon" | "mindustry.type.weapons.PointDefenseWeapon" =>
+            Weapon::point_defense("", PointDefenseWeapon::default(), registry),
+        "PointDefenseBulletWeapon" | "mindustry.type.weapons.PointDefenseBulletWeapon" =>
+            Weapon::point_defense_bullet("", PointDefenseBulletWeapon::default(), registry),
+        "BuildWeapon" | "MineWeapon" | "mindustry.type.weapons.BuildWeapon" |
+        "mindustry.type.weapons.MineWeapon" => return Err(format!(
+            "Weapon class {class} requires its constructor-owned BulletType registration context"
+        )),
+        _ => return Err(format!("Weapon class {class} has no native ContentParser constructor")),
+    };
+    for (name, value) in fields {
+        if name == "type" { continue; }
+        let mut field = Field::Object(&mut weapon);
+        for segment in name.split('.') {
+            field = field.child(segment, registry)?;
+        }
+        assign(field, value)?;
+    }
+    // ContentParser constructs and reads fields only. UnitType.init/load own
+    // weapon initialization and region-part loading after all fields are read.
+    Ok(weapon.into())
+}
+pub(crate) fn weapon_subtype_field<'a>(
+    behavior: &'a mut crate::type_::weapon::WeaponBehavior,
+    name: &str,
+) -> Result<Field<'a>, String> {
+    use crate::type_::weapon::WeaponBehavior;
+    let field = match behavior {
+        WeaponBehavior::RepairBeam(value) => match name {
+            "targetBuildings" => Field::Bool(&mut value.target_buildings),
+            "targetUnits" => Field::Bool(&mut value.target_units),
+            "repairSpeed" => Field::F32(&mut value.repair_speed),
+            "fractionRepairSpeed" => Field::F32(&mut value.fraction_repair_speed),
+            "beamWidth" => Field::F32(&mut value.beam_width),
+            "pulseRadius" => Field::F32(&mut value.pulse_radius),
+            "pulseStroke" => Field::F32(&mut value.pulse_stroke),
+            "widthSinMag" => Field::F32(&mut value.width_sin_mag),
+            "widthSinScl" => Field::F32(&mut value.width_sin_scl),
+            "recentDamageMultiplier" => Field::F32(&mut value.recent_damage_multiplier),
+            "laserColor" => Field::WeaponColor(&mut value.laser_color),
+            "laserTopColor" => Field::WeaponColor(&mut value.laser_top_color),
+            "healColor" => Field::WeaponColor(&mut value.heal_color),
+            "healEffect" => Field::EffectName(&mut value.heal_effect),
+            _ => return Err(format!("Unknown or not-yet-mapped RepairBeamWeapon field '{name}'")),
+        },
+        WeaponBehavior::PointDefense(value) => match name {
+            "color" => Field::WeaponColor(&mut value.color),
+            "beamEffect" => Field::EffectName(&mut value.beam_effect),
+            _ => return Err(format!("Unknown or not-yet-mapped PointDefenseWeapon field '{name}'")),
+        },
+        WeaponBehavior::PointDefenseBullet(value) if name == "damageTargetWeight" =>
+            Field::F32(&mut value.damage_target_weight),
+        _ => return Err(format!("Unknown or not-yet-mapped Weapon field '{name}'")),
+    };
+    Ok(field)
 }
 fn engine(value: &Jval, registry: &ContentRegistry) -> Result<UnitEngine, String> {
     let mut engine = UnitEngine::new(0.0, 0.0, 0.0, 0.0);
@@ -844,6 +1776,17 @@ impl PatchObject for Color {
         })
     }
 }
+impl PatchObject for Rect {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "x" => Field::F32(&mut self.x),
+            "y" => Field::F32(&mut self.y),
+            "width" => Field::F32(&mut self.width),
+            "height" => Field::F32(&mut self.height),
+            _ => return Err(format!("Unknown Rect field '{name}'")),
+        })
+    }
+}
 impl PatchObject for ItemStack {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
@@ -856,7 +1799,7 @@ impl PatchObject for ItemStack {
 impl PatchObject for LiquidStack {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
-            "liquid" => Field::Content(&mut self.liquid, ContentType::Liquid),
+            "liquid" => Field::RequiredContentRef(&mut self.liquid, ContentType::Liquid),
             "amount" => Field::F32(&mut self.amount),
             _ => return Err(format!("Unknown LiquidStack field '{name}'")),
         })
@@ -887,4 +1830,192 @@ pub(crate) fn unlockable_field<'a>(
         "databaseTag" => Field::OptionalText(&mut content.database_tag),
         _ => return Err(format!("Unknown or not-yet-mapped typed field '{name}'")),
     })
+}
+
+// ContentParser resolves named public fields on Arc Interp.
+fn interpolation(value: &Jval) -> Result<fn(f32) -> f32, String> {
+    use crate::arc::math::Interp;
+    Ok(match string(value)?.as_str() {
+        "linear" => |alpha| Interp::LINEAR.apply(alpha),
+        "reverse" => |alpha| Interp::REVERSE.apply(alpha),
+        "smooth" => |alpha| Interp::SMOOTH.apply(alpha),
+        "smooth2" => |alpha| Interp::SMOOTH2.apply(alpha),
+        "one" => |alpha| Interp::ONE.apply(alpha),
+        "zero" => |alpha| Interp::ZERO.apply(alpha),
+        "slope" => |alpha| Interp::SLOPE.apply(alpha),
+        "smoother" => |alpha| Interp::SMOOTHER.apply(alpha),
+        "fade" => |alpha| Interp::FADE.apply(alpha),
+        "pow2" => |alpha| Interp::POW2.apply(alpha),
+        "pow2In" => |alpha| Interp::POW2_IN.apply(alpha),
+        "slowFast" => |alpha| Interp::SLOW_FAST.apply(alpha),
+        "pow2Out" => |alpha| Interp::POW2_OUT.apply(alpha),
+        "fastSlow" => |alpha| Interp::FAST_SLOW.apply(alpha),
+        "pow2InInverse" => |alpha| Interp::POW2_IN_INVERSE.apply(alpha),
+        "pow2OutInverse" => |alpha| Interp::POW2_OUT_INVERSE.apply(alpha),
+        "pow3" => |alpha| Interp::POW3.apply(alpha),
+        "pow3In" => |alpha| Interp::POW3_IN.apply(alpha),
+        "pow3Out" => |alpha| Interp::POW3_OUT.apply(alpha),
+        "pow3InInverse" => |alpha| Interp::POW3_IN_INVERSE.apply(alpha),
+        "pow3OutInverse" => |alpha| Interp::POW3_OUT_INVERSE.apply(alpha),
+        "pow4" => |alpha| Interp::POW4.apply(alpha),
+        "pow4In" => |alpha| Interp::POW4_IN.apply(alpha),
+        "pow4Out" => |alpha| Interp::POW4_OUT.apply(alpha),
+        "pow5" => |alpha| Interp::POW5.apply(alpha),
+        "pow5In" => |alpha| Interp::POW5_IN.apply(alpha),
+        "pow10In" => |alpha| Interp::POW10_IN.apply(alpha),
+        "pow10Out" => |alpha| Interp::POW10_OUT.apply(alpha),
+        "pow5Out" => |alpha| Interp::POW5_OUT.apply(alpha),
+        "sine" => |alpha| Interp::SINE.apply(alpha),
+        "sineIn" => |alpha| Interp::SINE_IN.apply(alpha),
+        "sineOut" => |alpha| Interp::SINE_OUT.apply(alpha),
+        "exp10" => |alpha| Interp::EXP10.apply(alpha),
+        "exp10In" => |alpha| Interp::EXP10_IN.apply(alpha),
+        "exp10Out" => |alpha| Interp::EXP10_OUT.apply(alpha),
+        "exp5" => |alpha| Interp::EXP5.apply(alpha),
+        "exp5In" => |alpha| Interp::EXP5_IN.apply(alpha),
+        "exp5Out" => |alpha| Interp::EXP5_OUT.apply(alpha),
+        "circle" => |alpha| Interp::CIRCLE.apply(alpha),
+        "circleIn" => |alpha| Interp::CIRCLE_IN.apply(alpha),
+        "circleOut" => |alpha| Interp::CIRCLE_OUT.apply(alpha),
+        "elastic" => |alpha| Interp::ELASTIC.apply(alpha),
+        "elasticIn" => |alpha| Interp::ELASTIC_IN.apply(alpha),
+        "elasticOut" => |alpha| Interp::ELASTIC_OUT.apply(alpha),
+        "swing" => |alpha| Interp::SWING.apply(alpha),
+        "swingIn" => |alpha| Interp::SWING_IN.apply(alpha),
+        "swingOut" => |alpha| Interp::SWING_OUT.apply(alpha),
+        "bounce" => |alpha| Interp::BOUNCE.apply(alpha),
+        "bounceIn" => |alpha| Interp::BOUNCE_IN.apply(alpha),
+        "bounceOut" => |alpha| Interp::BOUNCE_OUT.apply(alpha),
+        name => return Err(format!("Unknown Interp field '{name}'")),
+    })
+}
+
+pub(super) fn interpolation_value(value: &Jval) -> Result<crate::arc::math::Interp, String> {
+    use crate::arc::math::Interp;
+    Ok(match string(value)?.as_str() {
+        "linear" => Interp::LINEAR,
+        "reverse" => Interp::REVERSE,
+        "smooth" => Interp::SMOOTH,
+        "smooth2" => Interp::SMOOTH2,
+        "one" => Interp::ONE,
+        "zero" => Interp::ZERO,
+        "slope" => Interp::SLOPE,
+        "smoother" => Interp::SMOOTHER,
+        "fade" => Interp::FADE,
+        "pow2" => Interp::POW2,
+        "pow2In" => Interp::POW2_IN,
+        "slowFast" => Interp::SLOW_FAST,
+        "pow2Out" => Interp::POW2_OUT,
+        "fastSlow" => Interp::FAST_SLOW,
+        "pow2InInverse" => Interp::POW2_IN_INVERSE,
+        "pow2OutInverse" => Interp::POW2_OUT_INVERSE,
+        "pow3" => Interp::POW3,
+        "pow3In" => Interp::POW3_IN,
+        "pow3Out" => Interp::POW3_OUT,
+        "pow3InInverse" => Interp::POW3_IN_INVERSE,
+        "pow3OutInverse" => Interp::POW3_OUT_INVERSE,
+        "pow4" => Interp::POW4,
+        "pow4In" => Interp::POW4_IN,
+        "pow4Out" => Interp::POW4_OUT,
+        "pow5" => Interp::POW5,
+        "pow5In" => Interp::POW5_IN,
+        "pow10In" => Interp::POW10_IN,
+        "pow10Out" => Interp::POW10_OUT,
+        "pow5Out" => Interp::POW5_OUT,
+        "sine" => Interp::SINE,
+        "sineIn" => Interp::SINE_IN,
+        "sineOut" => Interp::SINE_OUT,
+        "exp10" => Interp::EXP10,
+        "exp10In" => Interp::EXP10_IN,
+        "exp10Out" => Interp::EXP10_OUT,
+        "exp5" => Interp::EXP5,
+        "exp5In" => Interp::EXP5_IN,
+        "exp5Out" => Interp::EXP5_OUT,
+        "circle" => Interp::CIRCLE,
+        "circleIn" => Interp::CIRCLE_IN,
+        "circleOut" => Interp::CIRCLE_OUT,
+        "elastic" => Interp::ELASTIC,
+        "elasticIn" => Interp::ELASTIC_IN,
+        "elasticOut" => Interp::ELASTIC_OUT,
+        "swing" => Interp::SWING,
+        "swingIn" => Interp::SWING_IN,
+        "swingOut" => Interp::SWING_OUT,
+        "bounce" => Interp::BOUNCE,
+        "bounceIn" => Interp::BOUNCE_IN,
+        "bounceOut" => Interp::BOUNCE_OUT,
+        name => return Err(format!("Unknown Interp field '{name}'")),
+    })
+}
+
+// ContentParser's array rule runs before the headless scalar rule, including
+// nested arrays. The array allocation is the actual RandomSound child list.
+fn read_sound_choice(
+    value: &Jval,
+    scalar: &mut impl FnMut(&Jval) -> Result<String, String>,
+) -> Result<crate::audio::SoundChoice, String> {
+    Ok(if let Jval::Array(values) = value {
+        let mut children = Vec::with_capacity(values.len());
+        for value in values {
+            children.push(read_sound_choice(value, scalar)?);
+        }
+        crate::audio::SoundChoice::Random(children.into())
+    } else {
+        crate::audio::SoundChoice::Named(scalar(value)?)
+    })
+}
+
+impl PatchObject for crate::type_::TeamEntry {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        if name == "team" { return Ok(Field::Team(&mut self.team)); }
+        unlockable_field(&mut self.unlockable, name)
+    }
+}
+
+// ContentParser.classParsers.get(Team.class); shared with reflected DataPatcher fields.
+pub(crate) fn parse_team(value: &Jval) -> Result<crate::TeamId, String> {
+    Ok(match value {
+        Jval::String(name) => crate::game::Team::base_teams().iter()
+            .find(|team| team.name == *name).map(|team| team.id)
+            .ok_or_else(|| format!("Unknown team: {name}"))?,
+        Jval::Number(value) => {
+            let id = value.as_f64().unwrap() as i32;
+            if !(0..256).contains(&id) { return Err(format!("Unknown team: {value}")); }
+            crate::game::Team::get(id).id
+        }
+        value => return Err(format!("Unknown team: {}. Team must either be a string or a number.", value.to_plain())),
+    })
+}
+
+pub(super) fn resource_ref(value: &Jval, kind: ContentType, registry: &ContentRegistry) -> Result<ContentRef, String> {
+    let id = content(value, kind, registry)?;
+    Ok(match kind {
+        ContentType::Block => registry.block_reference(id),
+        ContentType::Item => registry.item_reference(id),
+        ContentType::Liquid => registry.liquid_reference(id),
+        ContentType::Status => registry.status_reference(id),
+        _ => unreachable!(),
+    })
+}
+fn resource_value(reference: ContentRef) -> crate::ctype::ContentValue {
+    match reference.key().content_type {
+        ContentType::Block => crate::ctype::ContentValue::Block(reference),
+        ContentType::Item => crate::ctype::ContentValue::Item(reference),
+        ContentType::Liquid => crate::ctype::ContentValue::Liquid(reference),
+        ContentType::Status => crate::ctype::ContentValue::Status(reference),
+        _ => unreachable!(),
+    }
+}
+fn item_stack_object(value: &Jval, registry: &ContentRegistry) -> Result<Option<ItemStackRef>, String> {
+    if matches!(value, Jval::Null) { return Ok(None); }
+    if let Jval::String(_) = value {
+        let stack = item_stack(value, registry)?;
+        return Ok(Some(ItemStackRef::from_value(stack, registry.item_reference(stack.item))));
+    }
+    // ContentParser uses the serialization-only constructor, then assigns fields.
+    let stack = ItemStackRef::serialization_default(&registry.item_builtin_reference(crate::content::Items::COPPER));
+    let Jval::Object(fields) = value else { return Err("ItemStack must be an object or item/amount string".into()); };
+    for (name, value) in fields {
+        SharedField::Stack(stack.clone(), name.clone()).with_field(|field| field.assign(value, registry))?;
+    }
+    Ok(Some(stack))
 }

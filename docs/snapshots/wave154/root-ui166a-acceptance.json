@@ -1,0 +1,62 @@
+{
+  "snapshot": "ONE166a",
+  "accepted_utc": "2026-12-12T13:14:31.763908+00:00",
+  "status": "PASS_SECTOR_STATISTICS_AND_WARNING",
+  "source_manifest_sha256": "29e54b6b70cc981a9356e9425b099d378ff41bc8c640a8cf82f3c6071fa6b833",
+  "desktop_sha256": "3d5617e2e950d3638ce36bec2da820434dbe04e3993f36760b0dcd11cdda8702",
+  "checks": {
+    "exit_zero": true,
+    "selected.png": true,
+    "stats.png": true,
+    "warning_prefix": true,
+    "stats.png_ordered": true,
+    "stats.png_separated": true,
+    "stats.png_icon_gaps": true,
+    "returned.png": true,
+    "reopened.png": true,
+    "reopened.png_ordered": true,
+    "reopened.png_separated": true,
+    "reopened.png_icon_gaps": true,
+    "same_row_after_reopen": true,
+    "same_band_rows_after_reopen": true,
+    "clean_log": true,
+    "save_preserved": true
+  },
+  "locale": "en",
+  "size": [
+    1350,
+    1050
+  ],
+  "warning": {
+    "crop": "warning.png",
+    "sha256": "88012cbbe3bb1b8049e8fd8cf5591562618b97b94ecdfb34cad3baf84f2b5eab",
+    "xywh": [
+      435,
+      350,
+      480,
+      25
+    ],
+    "red_width": 16,
+    "gold_left": 468,
+    "compact_red_before_gold": true
+  },
+  "evidence": {
+    "target\\verification\\wave154\\ui_acceptance166\\runtime\\manifest.json": "2ebcca2a6e932d1d5dcf3712cf6d695eb1f54912dafe5a4dacc34333507c6573",
+    "target\\verification\\wave154\\ui_acceptance166\\runtime\\run.json": "6980002056093fb2d7a98e2c6ef78c596226e70f9e3a67eb067e83535b85dab6",
+    "target\\verification\\wave154\\ui_acceptance166\\runtime\\observations.json": "5e8cf5229f468594d90cc4d32846d050a08a9ddca22ab0ea77fe6371e1d55de8",
+    "target\\verification\\wave154\\ui_acceptance166\\runtime\\input.events": "69a5819a73e684f41fe26d835d4bdd0975d55129ebb04fd82ff3b4b861adaf59",
+    "target\\verification\\wave154\\ui_acceptance166\\runtime\\reference.json": "e291586cecda0228d965cfba1a2d1e965683271f843cb500cefc38c3689ef95f",
+    "target\\verification\\wave154\\ui_acceptance166\\runtime\\stderr.log": "12cf03b0058d828994bc974043067d7bd4a0d3efe410835420c6c8552e29869a",
+    "target\\verification\\wave154\\ui_acceptance166\\runtime\\stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "target\\verification\\wave154\\ui_acceptance166\\runtime\\warning.png": "88012cbbe3bb1b8049e8fd8cf5591562618b97b94ecdfb34cad3baf84f2b5eab",
+    "target\\verification\\wave154\\ui_acceptance166\\runtime\\selected.png": "5878605e06b29b1265abc0e0c23f6d9dba726ad8935d90dcb56aca5b654d5b86",
+    "target\\verification\\wave154\\ui_acceptance166\\runtime\\stats.png": "7742787e270849925a13c2dbc99b6b23b228687399f65469f56249979d405100",
+    "target\\verification\\wave154\\ui_acceptance166\\runtime\\returned.png": "74c322199125db69821882883d8dffec4edc396a90913f0c250d9006fbde0c7b",
+    "target\\verification\\wave154\\ui_acceptance166\\runtime\\reopened.png": "5d50d60071c130fbf9fee57252c64e28856d3b0989befa7c24ae78ded8e04463"
+  },
+  "exit_code": 0,
+  "visual_review": "首次打开和重开 Ground Zero 统计页，说明、时间、尝试次数、波次和资源各行均清晰可读。铜、铅、废料和水的顺序一致。受袭提示显示带感叹号的红色三角图标，后接金色文字。存档未变。",
+  "limits": [
+    "本次使用单份英文战役存档和单一窗口尺寸。未测试其他语言的统计页、调整窗口、列表滚动、自定义选图和联机。"
+  ]
+}

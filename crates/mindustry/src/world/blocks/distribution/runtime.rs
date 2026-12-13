@@ -1,40 +1,65 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
+use crate::world::ItemContext;
 // Runtime ownership and dispatch for the translated distribution subclasses.
 
+#[path = "transport_update_refs.rs"]
+pub(crate) mod transport_update_refs;
+
+use super::mass_driver::{MassDriver, MassDriverBuild};
 use super::{BufferedItemBridge, BufferedItemBridgeBuild, ItemBridge, ItemBridgeBuild};
 use super::{
-    Conveyor, ConveyorActivity, ConveyorBuild, ConveyorWorld, Duct, DuctBuild, DuctJunction,
-    DuctJunctionBuild, DuctRouter, DuctRouterBuild, ItemWorld, Junction, JunctionBuild,
-    OverflowDuct, OverflowDuctBuild, OverflowGate, OverflowGateBuild, Router, RouterBuild,
-    RouterControl, Sorter, SorterBuild, TransportKind,
+    Conveyor, ConveyorBuild, Duct, DuctBuild, DuctJunction,
+    DuctJunctionBuild, DuctRouter, DuctRouterBuild, ItemWorldView, Junction,
+    JunctionBuild, OverflowDuct, OverflowDuctBuild, OverflowGate, OverflowGateBuild, Router,
+    RouterBuild, Sorter, SorterBuild, TransportKind,
 };
-use super::{DirectionBridgeBuild, DirectionLiquidBridge, DuctBridge, DuctBridgeBuild};
+use super::{DirectionBridge, DirectionBridgeBuild, DirectionLiquidBridge, DuctBridge, DuctBridgeBuild};
 use super::{DirectionalUnloader, DirectionalUnloaderBuild};
+use super::{StackConveyor, StackConveyorBuild};
 use super::{StackRouter, StackRouterBuild};
+use crate::world::blocks::campaign::{
+    Accelerator, AcceleratorBuild, LandingPad, LandingPadBuild, LandingPadQueue, LaunchPad,
+    LaunchPadBuild, LaunchPayload,
+};
 use crate::world::blocks::liquid::LiquidBridge;
 use crate::world::blocks::storage::{Unloader, UnloaderBuild};
 use crate::world::blocks::{
     liquid::{
         Conduit, ConduitBuild, LiquidJunctionBuild, LiquidRouter, LiquidRouterBuild, LiquidWorld,
+        LiquidWorldView,
     },
     power::{
-        Battery, ConsumeGenerator, ConsumeGeneratorBuild, GeneratorBuild, PowerDiode,
-        PowerEnvironment, PowerEvent, PowerGraph, PowerNode, PowerWorld, SolarGenerator,
-        ThermalGenerator, ThermalGeneratorBuild,
+        Battery, ConsumeGenerator, ConsumeGeneratorBuild, GeneratorBuild, ImpactReactor,
+        ImpactReactorBuild, VariableReactor, VariableReactorBuild, NuclearReactor, NuclearReactorBuild, PowerDiode, PowerEnvironment,
+        PowerEvent, PowerGraph, PowerNode, PowerWorld, SolarGenerator, ThermalGenerator,
+        ThermalGeneratorBuild,
     },
     production::runtime::ProductionRuntime,
     storage::{CoreBlock, CoreBuild, StorageBlock},
 };
 use crate::{
     ContentId, TeamId, TilePosition,
-    core::World,
-    world::{Block, Building, edges, meta::BlockGroup},
+    arc::math::Mathf,
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{CombatWorld, Unit, UnitCombatAccess},
+    world::{Block, Building, BuildingRef, Definition, edges, meta::BlockGroup},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum LogisticsBlock {
+    ItemSource(crate::world::blocks::sandbox::ItemSource),
+    ItemVoid(crate::world::blocks::sandbox::ItemVoid),
+    LiquidSource(crate::world::blocks::sandbox::LiquidSource),
+    LiquidVoid(crate::world::blocks::sandbox::LiquidVoid),
+    BeamNode(crate::world::blocks::power::BeamNode),
+    StackConveyor(StackConveyor),
+    MassDriver(MassDriver),
+    LaunchPad(LaunchPad),
+    LandingPad(LandingPad),
+    Accelerator(Accelerator),
+    DirectionBridge(DirectionBridge),
     DuctBridge(DuctBridge),
     DirectionLiquidBridge(DirectionLiquidBridge),
     ItemBridge(ItemBridge),
@@ -48,16 +73,25 @@ pub enum LogisticsBlock {
     Sorter(Sorter),
     Conduit(Conduit),
     ArmoredConduit(Conduit),
+    LiquidBlock,
     LiquidRouter(LiquidRouter),
     LiquidJunction,
     Storage(StorageBlock),
     Core(CoreBlock),
     PowerNode(PowerNode),
+    LongPowerNode(crate::world::blocks::power::LongPowerNode),
+    PowerSource(crate::world::blocks::sandbox::PowerSource),
+    PowerVoid(crate::world::blocks::sandbox::PowerVoid),
     PowerDiode(PowerDiode),
     Battery(Battery),
+    PowerGenerator(crate::world::blocks::power::PowerGenerator),
     SolarGenerator(SolarGenerator),
     ThermalGenerator(ThermalGenerator),
     ConsumeGenerator(ConsumeGenerator),
+    HeaterGenerator(crate::world::blocks::power::HeaterGenerator),
+    NuclearReactor(NuclearReactor),
+    ImpactReactor(ImpactReactor),
+    VariableReactor(VariableReactor),
     Duct(Duct),
     DuctJunction(DuctJunction),
     DuctRouter(DuctRouter),
@@ -66,9 +100,117 @@ pub enum LogisticsBlock {
     Unloader(Unloader),
     DirectionalUnloader(DirectionalUnloader),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LogisticsBlockKind {
+    ItemSource,
+    ItemVoid,
+    LiquidSource,
+    LiquidVoid,
+    BeamNode,
+    StackConveyor,
+    MassDriver,
+    LaunchPad,
+    LandingPad,
+    Accelerator,
+    DirectionBridge,
+    DuctBridge,
+    DirectionLiquidBridge,
+    ItemBridge,
+    BufferedItemBridge,
+    LiquidBridge,
+    Conveyor,
+    ArmoredConveyor,
+    Router,
+    Junction,
+    OverflowGate,
+    Sorter,
+    Conduit,
+    ArmoredConduit,
+    LiquidBlock,
+    LiquidRouter,
+    LiquidJunction,
+    Storage,
+    Core,
+    PowerNode,
+    LongPowerNode,
+    PowerSource,
+    PowerVoid,
+    PowerDiode,
+    Battery,
+    PowerGenerator,
+    SolarGenerator,
+    ThermalGenerator,
+    ConsumeGenerator,
+    HeaterGenerator,
+    NuclearReactor,
+    ImpactReactor,
+    VariableReactor,
+    Duct,
+    DuctJunction,
+    DuctRouter,
+    StackRouter,
+    OverflowDuct,
+    Unloader,
+    DirectionalUnloader,
+}
+
+impl LogisticsBlockKind {
+    pub(crate) fn is_bridge(self) -> bool {
+        matches!(
+            self,
+            Self::DirectionBridge | Self::DuctBridge | Self::DirectionLiquidBridge
+                | Self::ItemBridge | Self::BufferedItemBridge | Self::LiquidBridge
+        )
+    }
+
+    pub(crate) fn update_bridge_ref(
+        self,
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        receiver: &BuildingRef,
+        definition: &Definition<LogisticsBlock>,
+        delta: f32,
+        detached_unit: Option<&mut Unit>,
+    ) -> io::Result<()> {
+        match self {
+            Self::DirectionBridge => Ok(()),
+            Self::DuctBridge => transport_update_refs::duct_bridge(
+                world, combat, access, frame, receiver, definition, delta, detached_unit,
+            ),
+            Self::ItemBridge | Self::LiquidBridge | Self::BufferedItemBridge => {
+                transport_update_refs::item_bridge(
+                    world, combat, access, frame, receiver, definition, delta, detached_unit,
+                )
+            }
+            Self::DirectionLiquidBridge => {
+                let range = match &*definition.borrow() {
+                    LogisticsBlock::DirectionLiquidBridge(config) => config.bridge.range,
+                    _ => unreachable!(),
+                };
+                crate::world::blocks::liquid::update_refs::direction_bridge(
+                    world, combat, access, frame, receiver, range, delta, detached_unit,
+                )
+            }
+            _ => unreachable!("bridge dispatch requires a bridge definition"),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum LogisticsState {
+    ItemSource(crate::world::blocks::sandbox::ItemSourceBuild),
+    ItemVoid(crate::world::blocks::sandbox::ItemVoidBuild),
+    LiquidSource(crate::world::blocks::sandbox::LiquidSourceBuild),
+    LiquidVoid,
+    BeamNode(crate::world::blocks::power::BeamNodeBuild),
+    StackConveyor(StackConveyorBuild),
+    MassDriver(MassDriverBuild),
+    LaunchPad(LaunchPadBuild),
+    LandingPad(LandingPadBuild),
+    Accelerator(AcceleratorBuild),
+    DirectionBridge(DirectionBridgeBuild),
     DuctBridge(DuctBridgeBuild),
     DirectionLiquidBridge(DirectionBridgeBuild),
     ItemBridge(ItemBridgeBuild),
@@ -80,16 +222,26 @@ pub enum LogisticsState {
     OverflowGate,
     Sorter(SorterBuild),
     Conduit(ConduitBuild),
+    LiquidBlock,
     LiquidRouter,
     LiquidJunction,
-    Storage { linked_core: Option<TilePosition> },
+    Storage {
+        linked_core: Option<crate::world::BuildingRef>,
+    },
     Core(CoreBuild),
     PowerNode,
+    LongPowerNode(crate::world::blocks::power::LongPowerNodeBuild),
+    PowerVoid,
     PowerDiode,
     Battery,
+    PowerGenerator(GeneratorBuild),
     SolarGenerator(GeneratorBuild),
     ThermalGenerator(ThermalGeneratorBuild),
     ConsumeGenerator(ConsumeGeneratorBuild),
+    HeaterGenerator(crate::world::blocks::power::HeaterGeneratorBuild),
+    NuclearReactor(NuclearReactorBuild),
+    ImpactReactor(ImpactReactorBuild),
+    VariableReactor(VariableReactorBuild),
     Duct(DuctBuild),
     DuctJunction(DuctJunctionBuild),
     DuctRouter(DuctRouterBuild),
@@ -99,52 +251,71 @@ pub enum LogisticsState {
     DirectionalUnloader(DirectionalUnloaderBuild),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum LiquidEvent {
     PuddleDeposit {
         source: TilePosition,
         destination: TilePosition,
-        liquid: ContentId,
+        liquid: crate::ctype::ContentRef,
         amount: f32,
     },
     Contact {
         source: TilePosition,
         destination: TilePosition,
-        liquid: ContentId,
-        other: ContentId,
+        liquid: crate::ctype::ContentRef,
+        other: crate::ctype::ContentRef,
     },
 }
 
 #[derive(Debug, Default)]
 pub struct LogisticsRuntime {
-    pub definitions: BTreeMap<ContentId, LogisticsBlock>,
-    pub states: BTreeMap<TilePosition, LogisticsState>,
-    pub router_controls: BTreeMap<TilePosition, RouterControl>,
+    pub definitions: BTreeMap<u64, Definition<LogisticsBlock>>,
+    /// Built-in transport/campaign bases whose init waits for all content declarations
+    /// and mod field assignments, just like ContentLoader's global init pass.
+    pub(crate) pending_content_initialization: Vec<crate::ctype::ContentRef>,
+    pub mass_driver_bullets: BTreeMap<u64, ContentId>,
+    pub states: super::state_store::LogisticsStateStore,
+    pub launch_payloads: Vec<LaunchPayload>,
+    pub retired_launch_payloads: Vec<LaunchPayload>,
+    pub landing_queue: LandingPadQueue,
+    pub launch_events: Vec<super::launch_runtime::LaunchEvent>,
     pub graphs: BTreeMap<i32, PowerGraph>,
+    /// Removed updater membership does not destroy the PowerGraph object still
+    /// referenced by an old/captured Building's power module.
+    pub retired_graphs: BTreeMap<i32, PowerGraph>,
     pub power_production: BTreeMap<TilePosition, f32>,
     pub cheating_teams: BTreeSet<TeamId>,
     pub liquid_events: Vec<LiquidEvent>,
     /// Legacy overflow gates discarded their former buffered inventory on read.
-    pub clear_items_after_read: BTreeSet<TilePosition>,
-    pub core_incinerates: bool,
-    pub core_build_config: bool,
+    pub clear_items_after_read: BTreeSet<u64>,
     pub editor: bool,
     pub power_environment: PowerEnvironment,
     pub power_events: Vec<PowerEvent>,
     pub pending_power_autolinks: BTreeSet<TilePosition>,
-    pub core_spawn_events: Vec<crate::world::blocks::storage::core_block::CoreSpawnEvent>,
     pub allow_core_unloaders: bool,
-    pub item_taken_events: Vec<(TilePosition, ContentId)>,
+    /// Arc's ContainerStat pool retains lastUsed across proximity rebuilds.
+    /// The next item scan overwrites all other sort keys before comparing them.
+    unloader_free_ages: Vec<i32>,
+    /// CoreBlock.itemTaken requires the campaign SectorInfo service; its
+    /// synchronous consumer is part of the campaign runtime context wiring.
+    pub item_taken_events: Vec<(TilePosition, crate::ctype::ContentRef)>,
 }
 
 impl LogisticsRuntime {
-    pub fn create_payload_state(&self, block: &Block, item_count: usize) -> Option<LogisticsState> {
-        let definition = self.definitions.get(&block.id)?;
-        let mut state = definition.state(item_count);
-        if let LogisticsState::Core(core) = &mut state {
-            core.storage_capacity = block.item_capacity;
-        }
-        Some(state)
+    pub fn definition(&self, reference: &crate::ctype::ContentRef) -> Option<std::cell::Ref<'_, LogisticsBlock>> {
+        self.definitions.get(&reference.object_id()).map(Definition::borrow)
+    }
+    pub fn definition_handle(&self, reference: &crate::ctype::ContentRef) -> Option<Definition<LogisticsBlock>> {
+        self.definitions.get(&reference.object_id()).cloned()
+    }
+    pub fn create_payload_state(
+        &self,
+        block: &Block,
+        item_count: usize,
+        random: &mut crate::arc::math::Rand,
+    ) -> Option<LogisticsState> {
+        let definition = self.definitions.get(&block.reference().object_id())?;
+        Some(definition.borrow().state(item_count, random))
     }
     pub fn remap_item_ids(
         &mut self,
@@ -156,30 +327,32 @@ impl LogisticsRuntime {
         };
         state.remap_item_ids(map);
     }
-    pub fn read_state<R: Read>(
+    pub fn read_state_for<R: Read>(
         &mut self,
-        position: TilePosition,
-        block: ContentId,
+        reference: &crate::world::BuildingRef,
+        block: &crate::ctype::ContentRef,
         input: &mut R,
         revision: i8,
+        map_item: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
+        map_liquid: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
     ) -> io::Result<bool> {
-        if !self.definitions.contains_key(&block) {
+        if !self.definitions.contains_key(&block.object_id()) {
             return Ok(false);
         }
-        let state = self.states.get_mut(&position).unwrap();
-        state.read_saved(input, revision as u8)?;
+        let state = self.states.get_ref_mut(reference).unwrap();
+        state.read_saved(input, revision as u8, map_item, map_liquid)?;
         if matches!(state, LogisticsState::OverflowGate) {
-            self.clear_items_after_read.insert(position);
+            self.clear_items_after_read.insert(reference.object_id());
         }
         Ok(true)
     }
 
-    pub fn write_state<W: Write>(
+    pub fn write_state_for<W: Write>(
         &self,
-        position: TilePosition,
+        reference: &crate::world::BuildingRef,
         output: &mut W,
     ) -> io::Result<Option<u8>> {
-        let Some(state) = self.states.get(&position) else {
+        let Some(state) = self.states.get_ref(reference) else {
             return Ok(None);
         };
         let revision = state.write_saved(output)?;
@@ -188,9 +361,110 @@ impl LogisticsRuntime {
 }
 
 impl LogisticsBlock {
+    pub(crate) fn visit_block_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        match self {
+            Self::Conveyor(config) | Self::ArmoredConveyor(config) => {
+                for reference in [&config.junction_replacement, &config.bridge_replacement].into_iter().flatten() {
+                    visitor(reference);
+                }
+            }
+            Self::Duct(config) => {
+                for reference in [&config.junction_replacement, &config.bridge_replacement].into_iter().flatten() {
+                    visitor(reference);
+                }
+            }
+            Self::Conduit(config) | Self::ArmoredConduit(config) => {
+                for reference in [&config.junction_replacement, &config.bridge_replacement, &config.rot_bridge_replacement].into_iter().flatten() {
+                    visitor(reference);
+                }
+            }
+            Self::Accelerator(config) => visitor(&config.launch_block),
+            Self::Battery(config) => {
+                if let Some(drawer) = &config.drawer { drawer.visit_block_refs(visitor); }
+            }
+            Self::PowerGenerator(config) => config.drawer.visit_block_refs(visitor),
+            Self::SolarGenerator(config) => config.generator.drawer.visit_block_refs(visitor),
+            Self::ThermalGenerator(config) => config.generator.drawer.visit_block_refs(visitor),
+            Self::ConsumeGenerator(config) => config.generator.drawer.visit_block_refs(visitor),
+            Self::HeaterGenerator(config) => config.consumer.generator.drawer.visit_block_refs(visitor),
+            Self::NuclearReactor(config) => config.generator.drawer.visit_block_refs(visitor),
+            Self::ImpactReactor(config) => config.generator.drawer.visit_block_refs(visitor),
+            Self::VariableReactor(config) => config.generator.drawer.visit_block_refs(visitor),
+            _ => {}
+        }
+    }
+    pub(crate) fn kind(&self) -> LogisticsBlockKind {
+        match self {
+            Self::ItemSource(..) => LogisticsBlockKind::ItemSource,
+            Self::ItemVoid(..) => LogisticsBlockKind::ItemVoid,
+            Self::LiquidSource(..) => LogisticsBlockKind::LiquidSource,
+            Self::LiquidVoid(..) => LogisticsBlockKind::LiquidVoid,
+            Self::BeamNode(..) => LogisticsBlockKind::BeamNode,
+            Self::StackConveyor(..) => LogisticsBlockKind::StackConveyor,
+            Self::MassDriver(..) => LogisticsBlockKind::MassDriver,
+            Self::LaunchPad(..) => LogisticsBlockKind::LaunchPad,
+            Self::LandingPad(..) => LogisticsBlockKind::LandingPad,
+            Self::Accelerator(..) => LogisticsBlockKind::Accelerator,
+            Self::DirectionBridge(..) => LogisticsBlockKind::DirectionBridge,
+            Self::DuctBridge(..) => LogisticsBlockKind::DuctBridge,
+            Self::DirectionLiquidBridge(..) => LogisticsBlockKind::DirectionLiquidBridge,
+            Self::ItemBridge(..) => LogisticsBlockKind::ItemBridge,
+            Self::BufferedItemBridge(..) => LogisticsBlockKind::BufferedItemBridge,
+            Self::LiquidBridge(..) => LogisticsBlockKind::LiquidBridge,
+            Self::Conveyor(..) => LogisticsBlockKind::Conveyor,
+            Self::ArmoredConveyor(..) => LogisticsBlockKind::ArmoredConveyor,
+            Self::Router(..) => LogisticsBlockKind::Router,
+            Self::Junction(..) => LogisticsBlockKind::Junction,
+            Self::OverflowGate(..) => LogisticsBlockKind::OverflowGate,
+            Self::Sorter(..) => LogisticsBlockKind::Sorter,
+            Self::Conduit(..) => LogisticsBlockKind::Conduit,
+            Self::ArmoredConduit(..) => LogisticsBlockKind::ArmoredConduit,
+            Self::LiquidBlock => LogisticsBlockKind::LiquidBlock,
+            Self::LiquidRouter(..) => LogisticsBlockKind::LiquidRouter,
+            Self::LiquidJunction => LogisticsBlockKind::LiquidJunction,
+            Self::Storage(..) => LogisticsBlockKind::Storage,
+            Self::Core(..) => LogisticsBlockKind::Core,
+            Self::PowerNode(..) => LogisticsBlockKind::PowerNode,
+            Self::LongPowerNode(..) => LogisticsBlockKind::LongPowerNode,
+            Self::PowerSource(..) => LogisticsBlockKind::PowerSource,
+            Self::PowerVoid(..) => LogisticsBlockKind::PowerVoid,
+            Self::PowerDiode(..) => LogisticsBlockKind::PowerDiode,
+            Self::Battery(..) => LogisticsBlockKind::Battery,
+            Self::PowerGenerator(..) => LogisticsBlockKind::PowerGenerator,
+            Self::SolarGenerator(..) => LogisticsBlockKind::SolarGenerator,
+            Self::ThermalGenerator(..) => LogisticsBlockKind::ThermalGenerator,
+            Self::ConsumeGenerator(..) => LogisticsBlockKind::ConsumeGenerator,
+            Self::HeaterGenerator(..) => LogisticsBlockKind::HeaterGenerator,
+            Self::NuclearReactor(..) => LogisticsBlockKind::NuclearReactor,
+            Self::ImpactReactor(..) => LogisticsBlockKind::ImpactReactor,
+            Self::VariableReactor(..) => LogisticsBlockKind::VariableReactor,
+            Self::Duct(..) => LogisticsBlockKind::Duct,
+            Self::DuctJunction(..) => LogisticsBlockKind::DuctJunction,
+            Self::DuctRouter(..) => LogisticsBlockKind::DuctRouter,
+            Self::StackRouter(..) => LogisticsBlockKind::StackRouter,
+            Self::OverflowDuct(..) => LogisticsBlockKind::OverflowDuct,
+            Self::Unloader(..) => LogisticsBlockKind::Unloader,
+            Self::DirectionalUnloader(..) => LogisticsBlockKind::DirectionalUnloader,
+        }
+    }
+
+    /// Java node subclasses inherit PowerNode except for their explicit overrides.
+    pub fn power_node(&self) -> Option<&PowerNode> {
+        match self { Self::PowerNode(node) => Some(node), Self::LongPowerNode(long) => Some(&long.node), Self::PowerSource(source) => Some(&source.node), _ => None }
+    }
+
     /// Constructor defaults, applied before content-specific overrides.
     pub fn apply(&self, block: &mut Block) {
         match self {
+            Self::ItemSource(config) => config.apply(block),
+            Self::ItemVoid(config) => config.apply(block),
+            Self::BeamNode(config) => config.apply(block),
+            Self::StackConveyor(config) => config.apply(block),
+            Self::MassDriver(config) => config.apply(block),
+            Self::LaunchPad(config) => config.apply(block),
+            Self::LandingPad(config) => config.apply(block),
+            Self::Accelerator(config) => config.apply(block),
+            Self::DirectionBridge(config) => config.apply(block),
             Self::DuctBridge(config) => config.apply(block),
             Self::DirectionLiquidBridge(config) => config.apply(block),
             Self::ItemBridge(config) => config.apply(block),
@@ -207,6 +481,8 @@ impl LogisticsBlock {
                 block.priority = -1.0;
                 block.conveyor_placement = true;
                 block.under_bullets = true;
+                block.ambient_sound = "loopConveyor".into();
+                block.ambient_sound_volume = 0.0022;
                 block.unloadable = false;
                 block.no_update_disabled = false;
                 if matches!(self, Self::ArmoredConveyor(_)) {
@@ -261,7 +537,8 @@ impl LogisticsBlock {
                 block.draw_cached = true;
                 block.draw_dynamic = false;
             }
-            Self::Conduit(_)
+            Self::LiquidBlock
+            | Self::Conduit(_)
             | Self::ArmoredConduit(_)
             | Self::LiquidRouter(_)
             | Self::LiquidJunction => {
@@ -272,6 +549,7 @@ impl LogisticsBlock {
                 block.outputs_liquid = true;
                 block.env_enabled |= 2 | 4;
                 match self {
+                    Self::LiquidBlock => {},
                     Self::Conduit(_) | Self::ArmoredConduit(_) => {
                         block.rotate = true;
                         block.solid = false;
@@ -282,6 +560,8 @@ impl LogisticsBlock {
                         block.can_overdrive = false;
                         block.priority = -1.0;
                         block.draw_cached = true;
+                        block.building_cache_layer =
+                            crate::graphics::building_cache_layer::BuildingCacheLayer::Under;
                         block.timers += 1;
                     }
                     Self::LiquidRouter(_) => {
@@ -299,16 +579,26 @@ impl LogisticsBlock {
                     _ => unreachable!(),
                 }
             }
+            Self::LiquidSource(config) => config.apply(block),
+            Self::LiquidVoid(config) => config.apply(block),
             Self::Storage(config) => {
                 config.apply(block);
             }
             Self::Core(config) => config.apply(block),
             Self::PowerNode(config) => config.apply(block),
+            Self::LongPowerNode(config) => config.apply(block),
+            Self::PowerSource(config) => config.apply(block),
+            Self::PowerVoid(config) => config.apply(block),
             Self::PowerDiode(config) => config.apply(block),
             Self::Battery(config) => config.apply(block),
+            Self::PowerGenerator(config) => config.apply(block),
             Self::SolarGenerator(config) => config.apply(block),
             Self::ThermalGenerator(config) => config.apply(block),
             Self::ConsumeGenerator(config) => config.apply(block),
+            Self::HeaterGenerator(config) => config.apply(block),
+            Self::NuclearReactor(config) => config.apply(block),
+            Self::ImpactReactor(config) => config.apply(block),
+            Self::VariableReactor(config) => config.apply(block),
             Self::Duct(config) => config.apply(block),
             Self::DuctJunction(config) => config.apply(block),
             Self::DuctRouter(config) => config.apply(block),
@@ -317,8 +607,18 @@ impl LogisticsBlock {
         }
     }
 
-    pub fn state(&self, item_count: usize) -> LogisticsState {
+    pub fn state(&self, item_count: usize, random: &mut crate::arc::math::Rand) -> LogisticsState {
         match self {
+            Self::ItemSource(_) => LogisticsState::ItemSource(crate::world::blocks::sandbox::ItemSourceBuild::default()),
+            Self::ItemVoid(_) => LogisticsState::ItemVoid(crate::world::blocks::sandbox::ItemVoidBuild::new(item_count)),
+            Self::StackConveyor(_) => LogisticsState::StackConveyor(StackConveyorBuild::default()),
+            Self::MassDriver(_) => LogisticsState::MassDriver(MassDriverBuild::default()),
+            Self::LaunchPad(_) => LogisticsState::LaunchPad(LaunchPadBuild::default()),
+            Self::LandingPad(_) => LogisticsState::LandingPad(LandingPadBuild::new(random)),
+            Self::Accelerator(_) => LogisticsState::Accelerator(AcceleratorBuild::default()),
+            Self::DirectionBridge(_) => {
+                LogisticsState::DirectionBridge(DirectionBridgeBuild::default())
+            }
             Self::DuctBridge(_) => LogisticsState::DuctBridge(DuctBridgeBuild::default()),
             Self::DirectionLiquidBridge(_) => {
                 LogisticsState::DirectionLiquidBridge(DirectionBridgeBuild::default())
@@ -347,13 +647,20 @@ impl LogisticsBlock {
             Self::Conduit(_) | Self::ArmoredConduit(_) => {
                 LogisticsState::Conduit(ConduitBuild::default())
             }
+            Self::LiquidBlock => LogisticsState::LiquidBlock,
             Self::LiquidRouter(_) => LogisticsState::LiquidRouter,
+            Self::LiquidSource(_) => LogisticsState::LiquidSource(Default::default()),
+            Self::LiquidVoid(_) => LogisticsState::LiquidVoid,
             Self::LiquidJunction => LogisticsState::LiquidJunction,
             Self::Storage(_) => LogisticsState::Storage { linked_core: None },
             Self::Core(_) => LogisticsState::Core(CoreBuild::new(0)),
-            Self::PowerNode(_) => LogisticsState::PowerNode,
+            Self::PowerNode(_) | Self::PowerSource(_) => LogisticsState::PowerNode,
+            Self::LongPowerNode(_) => LogisticsState::LongPowerNode(Default::default()),
+            Self::PowerVoid(_) => LogisticsState::PowerVoid,
+            Self::BeamNode(_) => LogisticsState::BeamNode(crate::world::blocks::power::BeamNodeBuild::default()),
             Self::PowerDiode(_) => LogisticsState::PowerDiode,
             Self::Battery(_) => LogisticsState::Battery,
+            Self::PowerGenerator(_) => LogisticsState::PowerGenerator(GeneratorBuild::default()),
             Self::SolarGenerator(_) => LogisticsState::SolarGenerator(GeneratorBuild::default()),
             Self::ThermalGenerator(_) => {
                 LogisticsState::ThermalGenerator(ThermalGeneratorBuild::default())
@@ -361,19 +668,36 @@ impl LogisticsBlock {
             Self::ConsumeGenerator(_) => {
                 LogisticsState::ConsumeGenerator(ConsumeGeneratorBuild::default())
             }
+            Self::HeaterGenerator(_) => LogisticsState::HeaterGenerator(
+                crate::world::blocks::power::HeaterGeneratorBuild::default(),
+            ),
+            Self::NuclearReactor(_) => {
+                LogisticsState::NuclearReactor(NuclearReactorBuild::default())
+            }
+            Self::ImpactReactor(_) => LogisticsState::ImpactReactor(ImpactReactorBuild::default()),
+            Self::VariableReactor(_) => LogisticsState::VariableReactor(VariableReactorBuild::default()),
         }
     }
     pub fn init(&mut self, block: &mut Block) {
         match self {
+            Self::BeamNode(config) => config.init(block),
+            Self::LandingPad(config) => config.init(block),
+            Self::DirectionBridge(config) => config.init(block),
             Self::DuctBridge(config) => config.bridge.init(block),
             Self::DirectionLiquidBridge(config) => config.bridge.init(block),
             Self::ItemBridge(config) => config.init(block),
             Self::BufferedItemBridge(config) => config.bridge.init(block),
             Self::LiquidBridge(config) => config.bridge.init(block),
             Self::PowerNode(config) => config.init(block),
+            Self::LongPowerNode(config) => config.node.init(block),
+            Self::PowerSource(config) => config.node.init(block),
             Self::Battery(config) => config.init(),
             Self::ThermalGenerator(config) => config.init(block),
             Self::ConsumeGenerator(config) => config.init(block),
+            Self::HeaterGenerator(config) => config.init(block),
+            Self::NuclearReactor(config) => config.init(block),
+            Self::ImpactReactor(config) => config.init(block),
+            Self::VariableReactor(config) => config.lights_region = format!("{}-lights", block.name),
             Self::DuctJunction(config) => config.init(block),
             _ => {}
         }
@@ -381,52 +705,64 @@ impl LogisticsBlock {
 }
 
 impl World {
-    pub fn finish_logistics_read(&mut self, position: TilePosition) {
-        if matches!(
-            self.logistics.states.get(&position),
-            Some(LogisticsState::Duct(_))
-        ) {
-            let current = self
-                .build_at(position)
-                .unwrap()
-                .items
-                .as_ref()
-                .unwrap()
-                .first();
-            let Some(LogisticsState::Duct(state)) = self.logistics.states.get_mut(&position) else {
-                unreachable!()
-            };
-            state.current = current;
+    pub fn finish_logistics_read_for(&mut self, reference: &crate::world::BuildingRef) {
+        if matches!(self.logistics.states.get_ref(reference), Some(LogisticsState::Duct(_) | LogisticsState::StackConveyor(_))) {
+            let current = world_power_building(self, reference).items.as_ref().unwrap().first(&self.items);
+            match self.logistics.states.get_ref_mut(reference).unwrap() {
+                LogisticsState::Duct(state) => state.current = current,
+                LogisticsState::StackConveyor(state) => state.last_item = current,
+                _ => unreachable!(),
+            }
         }
-        if self.logistics.clear_items_after_read.remove(&position) {
-            self.build_at_mut(position)
-                .unwrap()
-                .items
-                .as_mut()
-                .unwrap()
-                .clear();
+        if self.logistics.clear_items_after_read.remove(&reference.object_id()) {
+            world_power_building_mut(self, reference).items.as_mut().unwrap().clear();
         }
     }
-    pub fn register_logistics_block(&mut self, id: ContentId, mut definition: LogisticsBlock) {
-        definition.apply(&mut self.blocks[id as usize]);
-        definition.init(&mut self.blocks[id as usize]);
-        self.logistics.definitions.insert(id, definition);
+    pub fn register_logistics_block(&mut self, reference: &crate::ctype::ContentRef, mut definition: LogisticsBlock) {
+        definition.apply(self.blocks.resolve_mut(reference));
+        if let LogisticsBlock::Accelerator(config) = &mut definition {
+            let requirements = self.blocks.resolve(&config.launch_block).requirements.clone();
+            config.init(
+                self.blocks.resolve_mut(reference),
+                &requirements,
+                &self.items,
+            );
+        }
+        definition.init(self.blocks.resolve_mut(reference));
+        self.logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), definition));
     }
 
     pub fn logistics_created(&mut self, position: TilePosition) {
-        let b = self.build_at(position).unwrap();
-        let id = b.block;
-        let has_power = b.power.is_some();
-        if let Some(definition) = self.logistics.definitions.get(&id) {
-            let mut state = definition.state(self.item_count);
-            if let LogisticsState::Core(core) = &mut state {
-                core.storage_capacity = self.block(id).item_capacity;
-            }
-            self.logistics.states.insert(position, state);
+        self.initialize_new_logistics_state(position);
+        self.initialize_logistics_power(position);
+    }
+    /// Subclass constructor only. Carried-state restore bypasses this method.
+    pub fn initialize_new_logistics_state(&mut self, position: TilePosition) {
+        self.initialize_new_logistics_state_for(self.build_at(position).unwrap().id);
+    }
+    pub fn initialize_new_logistics_state_for(&mut self, building_id: crate::EntityId) {
+        let b = &self.buildings[&building_id];
+        let position = b.tile;
+        let object_id = b.block.object_id();
+        if let Some(definition) = self.logistics.definitions.get(&object_id) {
+            let state = definition.borrow().state(self.item_count, &mut self.rng);
+            self.logistics
+                .states
+                .insert_for(&b.reference, position, state);
         }
-        if has_power {
+    }
+    /// Attach the canonical building to its world power graph, without
+    /// reconstructing subclass state or changing shared storage inventory.
+    pub fn initialize_logistics_power(&mut self, position: TilePosition) {
+        self.initialize_logistics_power_for(self.build_at(position).unwrap().id);
+    }
+    pub fn initialize_logistics_power_for(&mut self, building_id: crate::EntityId) {
+        if self.buildings[&building_id].power.is_some() {
             let mut graph = PowerGraph::new();
-            graph.add(self, position);
+            let building = self.buildings.get_mut(&building_id).unwrap();
+            let position = building.tile;
+            let block = self.blocks.resolve(&building.block);
+            graph.add_building(building, block);
             graph.check_add();
             self.logistics.graphs.insert(graph.id(), graph);
             self.logistics.power_production.insert(position, 0.0);
@@ -436,131 +772,177 @@ impl World {
         }
     }
 
-    pub fn logistics_removed(&mut self, position: TilePosition) {
-        let core_team = if matches!(
-            self.logistics.states.get(&position),
-            Some(LogisticsState::Core(_))
-        ) {
-            let team = self.build_at(position).unwrap().team;
-            self.detach_core_storage(position);
-            Some(team)
-        } else {
-            None
-        };
-        if let Some(power) = self.build_at(position).unwrap().power.as_ref() {
+    /// Membership cleanup after Core's source onRemoved already ran with GameState.
+    pub fn logistics_removed_after_core(
+        &mut self,
+        reference: &crate::world::BuildingRef,
+        delta: f32,
+    ) -> Option<LogisticsState> {
+        let building = self.buildings.values().find(|building| building.object_ref() == *reference).unwrap();
+        let position = building.tile;
+        if let Some(power) = building.power.as_ref() {
             let id = power.graph;
-            if let Some(mut graph) = self.logistics.graphs.remove(&id) {
-                for branch in graph.remove(self, position, 1.0) {
-                    self.logistics.graphs.insert(branch.id(), branch);
-                }
+            let mut graph = self.logistics.graphs.remove(&id).unwrap();
+            for branch in graph.remove(self, reference, delta) {
+                self.logistics.graphs.insert(branch.id(), branch);
             }
+            self.logistics.retired_graphs.insert(id, graph);
         }
-        self.logistics.states.remove(&position);
-        self.logistics.router_controls.remove(&position);
+        self.finish_logistics_removed(position, reference)
+    }
+
+    /// The graph view borrows the original detached body; no tile entry is made.
+    pub fn logistics_removed_detached_after_core(
+        &mut self,
+        building: &mut Building,
+        delta: f32,
+    ) -> Option<LogisticsState> {
+        let position = building.tile;
+        if let Some(power) = building.power.as_ref() {
+            let id = power.graph;
+            let mut graph = self.logistics.graphs.remove(&id).unwrap();
+            let reference = building.object_ref();
+            let branches = graph.remove(
+                &mut DetachedPowerWorld {
+                    world: self,
+                    building,
+                },
+                &reference,
+                delta,
+            );
+            for branch in branches {
+                self.logistics.graphs.insert(branch.id(), branch);
+            }
+            self.logistics.retired_graphs.insert(id, graph);
+        }
+        self.finish_logistics_removed(position, &building.reference)
+    }
+
+    fn finish_logistics_removed(
+        &mut self,
+        position: TilePosition,
+        reference: &crate::world::BuildingRef,
+    ) -> Option<LogisticsState> {
+        let removed_state = self.logistics.states.remove_ref(reference);
         self.logistics.power_production.remove(&position);
         self.logistics.pending_power_autolinks.remove(&position);
-        if let Some(team) = core_team {
-            for core in self.team_core_positions(team) {
-                self.update_core_network(core);
-            }
-        }
+        removed_state
     }
 
-    pub fn logistics_proximity_changed(&mut self, position: TilePosition) {
-        if let Some(mut state) = self.logistics.states.get(&position).cloned() {
-            match &mut state {
-                LogisticsState::Unloader(state) => {
-                    let LogisticsBlock::Unloader(config) =
-                        &self.logistics.definitions[&self.build_at(position).unwrap().block]
-                    else {
-                        unreachable!()
-                    };
-                    state.on_proximity_update(config, self, position);
-                }
-                LogisticsState::Duct(state) => {
-                    let bits = crate::world::blocks::autotiler::build_blending(
-                        self,
-                        position,
-                        self.build_at(position).unwrap().rotation,
-                    );
-                    state.on_proximity_update(self, position, bits);
-                }
-                LogisticsState::Conveyor(state) => {
-                    let bits = crate::world::blocks::autotiler::build_blending(
-                        self,
-                        position,
-                        self.build_at(position).unwrap().rotation,
-                    );
-                    state.on_proximity_update(self, position, bits);
-                }
-                LogisticsState::Conduit(state) => {
-                    let bits = crate::world::blocks::autotiler::build_blending(
-                        self,
-                        position,
-                        self.build_at(position).unwrap().rotation,
-                    );
-                    state.on_proximity_update(self, position, bits);
-                }
-                LogisticsState::ThermalGenerator(state) => {
-                    let LogisticsBlock::ThermalGenerator(config) =
-                        &self.logistics.definitions[&self.build_at(position).unwrap().block]
-                    else {
-                        unreachable!()
-                    };
-                    state.sum = self.power_attribute_sum(position, config.attribute);
-                }
-                _ => {}
-            }
-            self.logistics.states.insert(position, state);
+    pub fn logistics_proximity_changed(&mut self, position: TilePosition, access: &mut UnitCombatAccess<'_>, frame: &mut UnitFrameContext<'_, '_>) {
+        let reference = self.current_build_ref(position).unwrap();
+        self.building_proximity_added_ref(&reference, access, frame);
+        self.building_proximity_updated_ref(&reference, access, frame);
+    }
+    /// Source UnloaderBuild.onProximityUpdate using the retained receiver and
+    /// the application's current Rules. No callback runs while subtype state
+    /// is borrowed, and rebuilding the candidate list never clones that state.
+    pub fn unloader_proximity_updated_with_context(
+        &mut self,
+        receiver: &crate::world::BuildingRef,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &UnitFrameContext<'_, '_>,
+    ) {
+        use super::state_refs;
+        use crate::world::blocks::defense::block_unit_world::resolve_building;
+        let previous = state_refs::with_build_state(self, access, receiver, None, None, |building, state| {
+            building.no_sleep();
+            let LogisticsState::Unloader(state) = state.unwrap() else {
+                unreachable!("UnloaderBuild owns its original subtype state");
+            };
+            std::mem::take(&mut state.possible_blocks)
+        });
+        // Pools.freeAll visits the current sorted sequence in order. Pool.free
+        // resets the building reference and keeps up to 5000 entries per type.
+        let ages = &mut self.logistics.unloader_free_ages;
+        let remaining = 5000 - ages.len();
+        ages.extend(previous.into_iter().take(remaining).map(|entry| entry.last_used));
+        let building = resolve_building(self, access, receiver, None, None);
+        let definition = self.logistics.definitions[&building.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::Unloader(config) = &*definition_body else {
+            unreachable!("UnloaderBuild belongs to Unloader");
+        };
+        let mut candidates = UnloaderBuild::proximity_candidates(
+            config, self, access, frame, receiver, None, None,
+        );
+        drop(definition_body);
+        // Only eligible neighbors obtain a slot, in proximity order (Pool.obtain).
+        for candidate in &mut candidates {
+            let Some(age) = self.logistics.unloader_free_ages.pop() else { break };
+            candidate.last_used = age;
         }
-        if matches!(
-            self.logistics.states.get(&position),
-            Some(LogisticsState::Core(_))
-        ) {
-            self.update_core_network(position);
+        let LogisticsState::Unloader(state) = state_refs::state_mut(self, access, receiver, None, None).unwrap() else {
+            unreachable!("UnloaderBuild owns its original subtype state");
+        };
+        state.possible_blocks = candidates;
+    }
+    pub fn building_proximity_updated_ref_dispatch(
+        &mut self,
+        reference: &crate::world::BuildingRef,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        use crate::world::blocks::defense::block_unit_world::{resolve_building, resolve_building_mut};
+        resolve_building_mut(self, access, reference, None, None).no_sleep();
+        crate::world::blocks::logic::runtime::LogicRuntime::proximity_update_ref(self, access, reference, None, None);
+        ProductionRuntime::proximity_updated_ref(self, reference, access, frame);
+        crate::world::blocks::payloads::PayloadRuntime::proximity_updated_ref(self, reference, access, frame);
+        let object_id = resolve_building(self, access, reference, None, None).block.object_id();
+        if matches!(self.logistics.definitions.get(&object_id).map(Definition::borrow).as_deref(), Some(LogisticsBlock::PowerSource(_))) {
+            crate::world::blocks::defense::block_unit_world::check_allow_update(self, access, frame, reference, None, None);
         }
-        if self.build_at(position).unwrap().power.is_some() {
-            for next in PowerWorld::power_connections(self, position) {
-                let first = self
-                    .build_at(position)
-                    .unwrap()
-                    .power
-                    .as_ref()
-                    .unwrap()
-                    .graph;
-                let second = self.build_at(next).unwrap().power.as_ref().unwrap().graph;
-                if first == second {
-                    continue;
-                }
-                let mut a = self.logistics.graphs.remove(&first).unwrap();
-                let mut b = self.logistics.graphs.remove(&second).unwrap();
-                let survivor = a.merge(&mut b, self);
-                let graph = if survivor == a.id() { a } else { b };
-                self.logistics.graphs.insert(survivor, graph);
-            }
-            if self.logistics.pending_power_autolinks.remove(&position) {
-                self.auto_link_power(position);
-            }
+
+        if matches!(self.logistics.definitions.get(&object_id).map(Definition::borrow).as_deref(), Some(LogisticsBlock::StackConveyor(_))) {
+            StackConveyor::on_proximity_update_ref(self, reference, access, frame);
+            return;
         }
+        if matches!(self.logistics.definitions.get(&object_id).map(Definition::borrow).as_deref(), Some(LogisticsBlock::Unloader(_))) {
+            self.unloader_proximity_updated_with_context(reference, access, frame);
+            return;
+        }
+        super::generic_proximity::on_proximity_update(self, reference, access, frame);
+    }
+    pub fn building_proximity_added_ref(
+        &mut self,
+        reference: &crate::world::BuildingRef,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        self.power_proximity_added_ref(reference, access, frame);
+        crate::world::blocks::logic::runtime::LogicRuntime::proximity_added_ref(self, access, reference, None, None);
+        let building = crate::world::blocks::defense::block_unit_world::resolve_building(self, access, reference, None, None);
+        let attribute = self.logistics.definition(&building.block).as_deref().and_then(|definition| match definition {
+            LogisticsBlock::ThermalGenerator(config) => Some(config.attribute),
+            _ => None,
+        });
+        if let Some(attribute) = attribute {
+            let block = self.resolve_block(&building.block);
+            let sum = crate::world::blocks::production::runtime::attribute_sum(self, building, block, Some(attribute));
+            let LogisticsState::ThermalGenerator(state) = super::state_refs::state_mut(self, access, reference, None, None).unwrap() else { unreachable!() };
+            state.sum = sum;
+        }
+
     }
 
-    pub fn update_logistics(&mut self, delta: f32) {
-        self.update_power_graphs(delta);
-        self.update_logistics_buildings(delta);
+    pub fn update_logistics(
+        &mut self,
+        delta: f32,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
+        self.update_power_graphs_ref(delta, access);
+        self.update_logistics_buildings(delta, combat, access, frame)
     }
 
-    pub fn update_power_graphs(&mut self, delta: f32) {
-        let graph_ids: Vec<_> = self.logistics.graphs.keys().copied().collect();
-        for id in graph_ids {
-            let mut graph = self.logistics.graphs.remove(&id).unwrap();
-            if graph.updater_active {
-                graph.update(self, delta);
-            }
-            self.logistics.graphs.insert(id, graph);
-        }
-    }
-
-    pub fn update_logistics_buildings(&mut self, delta: f32) {
+    pub fn update_logistics_buildings(
+        &mut self,
+        delta: f32,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
         let positions: Vec<_> = self
             .buildings
             .values()
@@ -568,149 +950,167 @@ impl World {
             .map(|b| b.tile)
             .collect();
         for position in positions {
-            self.update_logistics_building(position, delta);
+            self.update_logistics_building(position, delta, combat, access, frame)?;
         }
+        Ok(())
     }
 
-    pub fn update_logistics_building(&mut self, position: TilePosition, delta: f32) {
+    pub fn update_logistics_building(
+        &mut self,
+        position: TilePosition,
+        delta: f32,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
         if !self
             .logistics
             .definitions
-            .contains_key(&self.build_at(position).unwrap().block)
+            .contains_key(&self.build_at(position).unwrap().block.object_id())
         {
-            return;
+            return Ok(());
         }
         let b = self.build_at(position).unwrap();
-        let id = b.block;
-        if b.sleeping || (!b.enabled && self.block(id).no_update_disabled) {
-            return;
+        let id = b.block.clone();
+        if b.sleeping || (!b.enabled && self.resolve_block(&id).no_update_disabled) {
+            return Ok(());
         }
-        let config = self.logistics.definitions[&id].clone();
-        // Canonical Building/inventory remains in World throughout recursive
-        // transfer dispatch. Only the subclass's per-tick work state is local.
-        let mut state = self.logistics.states[&position].clone();
-        let mut explode = false;
-        match (&config, &mut state) {
-            (LogisticsBlock::DuctBridge(config), LogisticsState::DuctBridge(state)) => {
-                state.update(config, self, position, delta)
+        let receiver = b.object_ref();
+        let definition = self.logistics.definitions[&id.object_id()].clone();
+        let kind = definition.borrow().kind();
+        match kind {
+            LogisticsBlockKind::ItemSource => return crate::world::blocks::sandbox::item_runtime::update(self, combat, access, frame, &receiver, delta),
+            LogisticsBlockKind::ItemVoid | LogisticsBlockKind::LiquidBlock | LogisticsBlockKind::LiquidVoid
+                | LogisticsBlockKind::PowerSource | LogisticsBlockKind::PowerVoid => return Ok(()),
+            LogisticsBlockKind::LiquidSource => {
+                let LogisticsState::LiquidSource(state) = self.logistics.states.get_ref(&receiver).unwrap() else { unreachable!() };
+                let source = state.source.clone();
+                return crate::world::blocks::sandbox::LiquidSource::update(self, combat, access, frame, &receiver, source, None, None);
             }
-            (
-                LogisticsBlock::DirectionLiquidBridge(config),
-                LogisticsState::DirectionLiquidBridge(state),
-            ) => config.update(state, self, position),
-            (LogisticsBlock::ItemBridge(config), LogisticsState::ItemBridge(state)) => {
-                state.update(config, self, position, delta)
+            LogisticsBlockKind::LongPowerNode => {
+                let linked = !b.power.as_ref().unwrap().links.is_empty();
+                let LogisticsState::LongPowerNode(state) = self.logistics.states.get_ref_mut(&receiver).unwrap() else { unreachable!() };
+                state.update_links(linked, delta);
+                return Ok(());
             }
-            (
-                LogisticsBlock::BufferedItemBridge(config),
-                LogisticsState::BufferedItemBridge(state),
-            ) => state.update(config, self, position, delta),
-            (LogisticsBlock::LiquidBridge(config), LogisticsState::LiquidBridge(state)) => {
-                config.update(state, self, position, delta)
+            LogisticsBlockKind::BeamNode => {
+                crate::world::blocks::power::beam_node::update(self, access, &receiver);
+                return Ok(());
             }
-            (LogisticsBlock::Unloader(config), LogisticsState::Unloader(state)) => {
-                state.update(config, self, position, delta)
+            LogisticsBlockKind::Duct => return transport_update_refs::duct(self, combat, access, frame, &receiver, &definition, delta),
+            LogisticsBlockKind::Router => return transport_update_refs::router(self, combat, access, frame, &receiver, &definition, delta),
+            LogisticsBlockKind::Conveyor | LogisticsBlockKind::ArmoredConveyor => return transport_update_refs::conveyor(self, combat, access, frame, &receiver, &definition, delta),
+            LogisticsBlockKind::DuctJunction => return transport_update_refs::duct_junction(self, combat, access, frame, &receiver, &definition, delta),
+            LogisticsBlockKind::StackConveyor => return transport_update_refs::stack_conveyor(self, combat, access, frame, &receiver, &definition, delta),
+            kind if kind.is_bridge() => {
+                return kind.update_bridge_ref(self, combat, access, frame, &receiver, &definition, delta, None);
             }
-            (
-                LogisticsBlock::DirectionalUnloader(config),
-                LogisticsState::DirectionalUnloader(state),
-            ) => state.update(config, self, position, delta),
-            (LogisticsBlock::Duct(config), LogisticsState::Duct(state)) => {
-                state.update(config, self, position, delta)
+            LogisticsBlockKind::Unloader => return transport_update_refs::unloader(self, combat, access, frame, &receiver, &definition, delta),
+            LogisticsBlockKind::DirectionalUnloader => return transport_update_refs::directional_unloader(self, combat, access, frame, &receiver, &definition, delta),
+            LogisticsBlockKind::Junction => return transport_update_refs::junction(self, combat, access, frame, &receiver, &definition),
+            LogisticsBlockKind::StackRouter => return transport_update_refs::stack_router(self, combat, access, frame, &receiver, &definition),
+            LogisticsBlockKind::DuctRouter | LogisticsBlockKind::OverflowDuct => {
+                return transport_update_refs::routing_duct(self, combat, access, frame, &receiver, &definition, delta);
             }
-            (LogisticsBlock::DuctRouter(config), LogisticsState::DuctRouter(state)) => {
-                state.update(config, self, position, delta)
+            LogisticsBlockKind::Conduit | LogisticsBlockKind::ArmoredConduit => {
+                let leaks = match &*definition.borrow() { LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config) => config.leaks, _ => unreachable!() };
+                return crate::world::blocks::liquid::update_refs::conduit(self, combat, access, frame, &receiver, leaks, delta);
             }
-            (LogisticsBlock::StackRouter(config), LogisticsState::StackRouter(state)) => {
-                state.update(config, self, position)
+            LogisticsBlockKind::LiquidRouter => return LiquidRouterBuild::update_ref(self, combat, access, frame, &receiver),
+            LogisticsBlockKind::ThermalGenerator => return self.update_thermal_generator_ref(combat, access, frame, &receiver, delta),
+            LogisticsBlockKind::LandingPad => return crate::world::blocks::campaign::landing_runtime::update(self, combat, access, frame, position, delta),
+            LogisticsBlockKind::ConsumeGenerator | LogisticsBlockKind::HeaterGenerator => return crate::world::blocks::power::consume_runtime::update(self, combat, access, frame, position, delta),
+            LogisticsBlockKind::MassDriver => return super::mass_driver_runtime::update(self, combat, access, frame, position, delta),
+            LogisticsBlockKind::NuclearReactor => return crate::world::blocks::power::reactor_runtime::update_nuclear(self, combat, access, frame, position, delta),
+            LogisticsBlockKind::VariableReactor => return crate::world::blocks::power::variable_runtime::update(self, combat, access, frame, &receiver, delta),
+            LogisticsBlockKind::ImpactReactor => return crate::world::blocks::power::reactor_runtime::update_impact(self, combat, access, frame, position, delta),
+            LogisticsBlockKind::LaunchPad => self.update_launch_pad(position, delta, frame),
+            LogisticsBlockKind::Accelerator => {
+                let config = definition.borrow();
+                let LogisticsBlock::Accelerator(config) = &*config else { unreachable!() };
+                let LogisticsState::Accelerator(state) = self.logistics.states.get_ref_mut(&receiver).unwrap() else { unreachable!() };
+                state.update(config, &self.buildings[&receiver.id()], delta);
             }
-            (LogisticsBlock::DuctJunction(config), LogisticsState::DuctJunction(state)) => {
-                state.update(config, self, position, delta)
-            }
-            (LogisticsBlock::OverflowDuct(config), LogisticsState::OverflowDuct(state)) => {
-                state.update(config, self, position, delta)
-            }
-            (
-                LogisticsBlock::Conveyor(config) | LogisticsBlock::ArmoredConveyor(config),
-                LogisticsState::Conveyor(state),
-            ) => {
-                let activity = state.update(config, self, position, delta);
-                if activity == ConveyorActivity::Sleep {
-                    self.build_at_mut(position).unwrap().sleep(delta);
-                } else {
-                    self.build_at_mut(position).unwrap().no_sleep();
-                }
-            }
-            (LogisticsBlock::Router(config), LogisticsState::Router(state)) => {
-                let control = self.logistics.router_controls.get(&position).copied();
-                state.update(config, self, position, delta, control);
-            }
-            (LogisticsBlock::Junction(config), LogisticsState::Junction(state)) => {
-                let time = self.time;
-                state.update(config, self, position, time)
-            }
-            (
-                LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config),
-                LogisticsState::Conduit(state),
-            ) => {
-                if state.update(config, self, position, delta) {
-                    self.build_at_mut(position).unwrap().no_sleep();
-                } else {
-                    self.build_at_mut(position).unwrap().sleep(delta);
-                }
-            }
-            (LogisticsBlock::LiquidRouter(_), LogisticsState::LiquidRouter) => {
-                LiquidRouterBuild::update(self, position)
-            }
-            (LogisticsBlock::Core(_), LogisticsState::Core(state)) => {
+            LogisticsBlockKind::Core => {
+                let LogisticsState::Core(state) = self.logistics.states.get_ref_mut(&receiver).unwrap() else { unreachable!() };
                 state.update(delta);
-                self.blocks[id as usize].configurable = self.logistics.core_build_config;
+                self.blocks.resolve_mut(&id).configurable = frame.state.rules.borrow().core_build_and_config;
             }
-            (LogisticsBlock::SolarGenerator(config), LogisticsState::SolarGenerator(state)) => {
-                config.update(
-                    state,
-                    self.build_at(position).unwrap().enabled,
-                    &self.logistics.power_environment,
-                )
+            // GeneratorBuild inherits the empty Building.updateTile. Keep the
+            // productionEfficiency and generateTime read from the original state.
+            LogisticsBlockKind::PowerGenerator => {}
+            LogisticsBlockKind::SolarGenerator => {
+                let enabled = b.enabled;
+                let config = definition.borrow();
+                let LogisticsBlock::SolarGenerator(config) = &*config else { unreachable!() };
+                let LogisticsState::SolarGenerator(state) = self.logistics.states.get_ref_mut(&receiver).unwrap() else { unreachable!() };
+                config.update_in_frame(state, enabled, frame.state);
             }
-            (LogisticsBlock::ThermalGenerator(config), LogisticsState::ThermalGenerator(state)) => {
-                self.update_thermal_generator(position, config, state, delta)
-            }
-            (LogisticsBlock::ConsumeGenerator(config), LogisticsState::ConsumeGenerator(state)) => {
-                explode = self.update_consume_generator(position, config, state, delta)
-            }
-            (LogisticsBlock::PowerDiode(_), LogisticsState::PowerDiode) => {
-                PowerDiode::update(self, position);
-            }
+            LogisticsBlockKind::PowerDiode => PowerDiode::update(self, position),
             _ => {}
         }
-        self.logistics.states.insert(position, state);
-        if explode {
-            let b = self.build_at_mut(position).unwrap();
-            b.dead = true;
-            let id = b.id;
-            self.remove_building(id);
+        Ok(())
+    }
+
+    fn accept_flow_liquid(
+        &mut self,
+        destination: TilePosition,
+        source: TilePosition,
+        liquid: &crate::ctype::ContentRef,
+    ) -> bool {
+        // Conduit.acceptLiquid wakes before checking liquid type or direction.
+        if LiquidWorldView::is_conduit(self, destination) {
+            self.build_at_mut(destination).unwrap().no_sleep();
         }
+        LiquidWorldView::accept_liquid(self, destination, source, liquid)
+    }
+
+    fn flow_destination(
+        &mut self,
+        destination: TilePosition,
+        source: TilePosition,
+        liquid: &crate::ctype::ContentRef,
+    ) -> TilePosition {
+        if !LiquidWorldView::is_liquid_junction(self, destination)
+            || !self.build_at(destination).unwrap().enabled
+        {
+            return destination;
+        }
+        let direction = (LiquidWorldView::relative_direction(self, source, destination) + 4) % 4;
+        let Some(next) = LiquidWorldView::nearby(self, destination, direction) else {
+            return destination;
+        };
+        if !self.accept_flow_liquid(next, destination, liquid)
+            && !LiquidWorldView::is_liquid_junction(self, next)
+        {
+            return destination;
+        }
+        self.flow_destination(next, destination, liquid)
     }
 
     pub fn transfer_liquid(
         &mut self,
         source: TilePosition,
         destination: TilePosition,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
         amount: f32,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) -> f32 {
         let next = self.build_at(destination).unwrap();
-        let flow = (self.block(next.block).liquid_capacity
-            - next.liquids.as_ref().unwrap().get(liquid))
-        .min(amount);
-        if LiquidWorld::accept_liquid(self, destination, source, liquid) {
-            if !ProductionRuntime::handle_incineration(self, destination, true) {
-                self.build_at_mut(destination)
-                    .unwrap()
-                    .handle_liquid(liquid, flow);
+        let flow = Mathf::min(
+            self.resolve_block(&next.block).liquid_capacity - next.liquids.as_ref().unwrap().get(liquid),
+            amount,
+        );
+        if self.accept_flow_liquid(destination, source, liquid) {
+            if !ProductionRuntime::handle_incineration(self, destination, true, frame) {
+                let id = self.build_at(destination).unwrap().id;
+                let building = self.buildings.get_mut(&id).unwrap();
+                if matches!(self.logistics.definition(&building.block).as_deref(),Some(LogisticsBlock::LiquidVoid(_))) {
+                    crate::world::blocks::sandbox::LiquidVoid::handle_liquid(building,liquid,flow);
+                } else if !self.defense.turrets.handle_liquid(building, liquid, flow) {
+                    building.handle_liquid(liquid, flow);
+                }
             }
-            self.build_at_mut(destination).unwrap().no_sleep();
             self.build_at_mut(source)
                 .unwrap()
                 .liquids
@@ -727,30 +1127,33 @@ impl World {
         &mut self,
         source: TilePosition,
         destination: TilePosition,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) -> f32 {
-        let destination = LiquidWorld::liquid_destination(self, destination, source, liquid);
+        let destination = self.flow_destination(destination, source, liquid);
         let a = self.build_at(source).unwrap();
         let b = self.build_at(destination).unwrap();
-        let ab = self.block(a.block);
-        let bb = self.block(b.block);
+        let ab = self.resolve_block(&a.block);
+        let bb = self.resolve_block(&b.block);
         let amount = a.liquids.as_ref().unwrap().get(liquid);
         if b.team == a.team && bb.has_liquids && amount > 0.0 {
             let other_fraction = b.liquids.as_ref().unwrap().get(liquid) / bb.liquid_capacity;
             let fraction = amount / ab.liquid_capacity * ab.liquid_pressure;
-            let flow = ((fraction - other_fraction).clamp(0.0, 1.0) * ab.liquid_capacity)
-                .min(amount)
-                .min(bb.liquid_capacity - b.liquids.as_ref().unwrap().get(liquid));
+            let flow = Mathf::min(Mathf::clamp(fraction - other_fraction) * ab.liquid_capacity, amount);
+            let flow = Mathf::min(flow, bb.liquid_capacity - b.liquids.as_ref().unwrap().get(liquid));
             if flow > 0.0
                 && other_fraction <= fraction
-                && LiquidWorld::accept_liquid(self, destination, source, liquid)
+                && self.accept_flow_liquid(destination, source, liquid)
             {
-                if !ProductionRuntime::handle_incineration(self, destination, true) {
-                    self.build_at_mut(destination)
-                        .unwrap()
-                        .handle_liquid(liquid, flow);
+                if !ProductionRuntime::handle_incineration(self, destination, true, frame) {
+                    let id = self.build_at(destination).unwrap().id;
+                    let building = self.buildings.get_mut(&id).unwrap();
+                    if matches!(self.logistics.definition(&building.block).as_deref(),Some(LogisticsBlock::LiquidVoid(_))) {
+                        crate::world::blocks::sandbox::LiquidVoid::handle_liquid(building,liquid,flow);
+                    } else if !self.defense.turrets.handle_liquid(building, liquid, flow) {
+                        building.handle_liquid(liquid, flow);
+                    }
                 }
-                self.build_at_mut(destination).unwrap().no_sleep();
                 self.build_at_mut(source)
                     .unwrap()
                     .liquids
@@ -758,15 +1161,18 @@ impl World {
                     .unwrap()
                     .remove(liquid, flow);
                 return flow;
-            } else if !bb.consumes_liquid(liquid)
+            }
+            let b = self.build_at(destination).unwrap();
+            let bb = self.resolve_block(&b.block);
+            if !bb.consumes_liquid(liquid)
                 && b.liquids.as_ref().unwrap().current_amount() / bb.liquid_capacity > 0.1
                 && fraction > 0.1
             {
-                let other = b.liquids.as_ref().unwrap().current();
+                let other = b.liquids.as_ref().unwrap().current().clone();
                 self.logistics.liquid_events.push(LiquidEvent::Contact {
                     source,
                     destination,
-                    liquid,
+                    liquid: liquid.clone(),
                     other,
                 });
             }
@@ -790,170 +1196,17 @@ impl World {
             .collect()
     }
 
-    fn core_owns_storage(&self, core: TilePosition, storage: TilePosition) -> bool {
-        let Some(LogisticsState::Storage { linked_core }) = self.logistics.states.get(&storage)
-        else {
-            return false;
-        };
-        let LogisticsBlock::Storage(config) =
-            &self.logistics.definitions[&self.build_at(storage).unwrap().block]
-        else {
-            unreachable!()
-        };
-        config.core_merge && (linked_core.is_none() || *linked_core == Some(core))
-    }
-
-    pub fn update_core_network(&mut self, position: TilePosition) {
-        let team = self.build_at(position).unwrap().team;
-        let cores = self.team_core_positions(team);
-        for &other in &cores {
-            if other != position {
-                let shared = self
-                    .build_at(other)
-                    .unwrap()
-                    .items
-                    .as_ref()
-                    .unwrap()
-                    .share();
-                self.build_at_mut(position).unwrap().items = Some(shared);
-            }
-        }
-        let building = self.build_at(position).unwrap();
-        let mut capacity = self.block(building.block).item_capacity;
-        let owned: Vec<_> = building
-            .proximity
-            .iter()
-            .copied()
-            .filter(|&other| self.core_owns_storage(position, other))
-            .collect();
-        let mut network = building.items.as_ref().unwrap().share();
-        for storage in owned {
-            let other = self.build_at(storage).unwrap();
-            capacity += self.block(other.block).item_capacity;
-            if let Some(items) = &other.items {
-                if !network.ptr_eq(items) && !self.is_generating() {
-                    network.add_module(items);
-                }
-            }
-            self.build_at_mut(storage).unwrap().items = Some(network.share());
-            let Some(LogisticsState::Storage { linked_core }) =
-                self.logistics.states.get_mut(&storage)
-            else {
-                unreachable!()
-            };
-            *linked_core = Some(position);
-        }
-        for &other in &cores {
-            if other == position {
-                continue;
-            }
-            let building = self.build_at(other).unwrap();
-            capacity += self.block(building.block).item_capacity;
-            for &storage in &building.proximity {
-                if self.core_owns_storage(other, storage) {
-                    capacity += self
-                        .block(self.build_at(storage).unwrap().block)
-                        .item_capacity;
-                }
-            }
-        }
-        if !self.is_generating() {
-            for item in 0..network.length() {
-                network.set(
-                    item as ContentId,
-                    network.get(item as ContentId).min(capacity),
-                );
-            }
-        }
-        for core in cores {
-            let Some(LogisticsState::Core(state)) = self.logistics.states.get_mut(&core) else {
-                unreachable!()
-            };
-            state.storage_capacity = capacity;
-        }
-    }
-
-    fn detach_core_storage(&mut self, position: TilePosition) {
-        let b = self.build_at(position).unwrap();
-        let mut network = b.items.as_ref().unwrap().share();
-        let shared = self.team_core_positions(b.team).into_iter().any(|other| {
-            other != position
-                && self
-                    .build_at(other)
-                    .unwrap()
-                    .items
-                    .as_ref()
-                    .unwrap()
-                    .ptr_eq(&network)
-        });
-        let owned: Vec<_> = b
-            .proximity
-            .iter()
-            .copied()
-            .filter(|&other| {
-                self.core_owns_storage(position, other)
-                    && self
-                        .build_at(other)
-                        .unwrap()
-                        .items
-                        .as_ref()
-                        .unwrap()
-                        .ptr_eq(&network)
-            })
-            .collect();
-        let total_capacity = if shared {
-            let LogisticsState::Core(state) = &self.logistics.states[&position] else {
-                unreachable!()
-            };
-            state.storage_capacity
-        } else {
-            owned
-                .iter()
-                .map(|&other| {
-                    self.block(self.build_at(other).unwrap().block)
-                        .item_capacity
-                })
-                .sum()
-        };
-        if total_capacity <= 0 {
-            return;
-        }
-        let snapshot = network.copy();
-        for storage in owned {
-            let capacity = self
-                .block(self.build_at(storage).unwrap().block)
-                .item_capacity;
-            let mut items = crate::world::modules::ItemModule::new(self.item_count);
-            for item in 0..self.item_count {
-                let amount = (capacity as f32).min(
-                    snapshot.get(item as ContentId) as f32 * capacity as f32
-                        / total_capacity as f32,
-                ) as i32;
-                items.set(item as ContentId, amount);
-                if shared {
-                    network.remove(item as ContentId, amount);
-                }
-            }
-            self.build_at_mut(storage).unwrap().items = Some(items);
-            let Some(LogisticsState::Storage { linked_core }) =
-                self.logistics.states.get_mut(&storage)
-            else {
-                unreachable!()
-            };
-            *linked_core = None;
-        }
-    }
 }
 
-impl ItemWorld for World {
+impl super::TransportWorldView for World {
     fn building(&self, position: TilePosition) -> &Building {
         self.build_at(position).unwrap()
     }
-    fn building_mut(&mut self, position: TilePosition) -> &mut Building {
-        self.build_at_mut(position).unwrap()
+    fn same_at(&self, object: TilePosition, tile: TilePosition) -> bool {
+        self.build_at(object).unwrap().tile == tile
     }
-    fn block(&self, id: ContentId) -> &Block {
-        World::block(self, id)
+    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block {
+        self.resolve_block(reference)
     }
     fn kind(&self, position: TilePosition) -> TransportKind {
         match self.logistics.states.get(&position) {
@@ -966,17 +1219,15 @@ impl ItemWorld for World {
         }
     }
     fn nearby(&self, position: TilePosition, direction: i32) -> Option<TilePosition> {
-        World::nearby(self, position, direction).map(|b| b.tile)
-    }
-    fn proximity(&self, position: TilePosition) -> Vec<TilePosition> {
-        self.build_at(position).unwrap().proximity.clone()
+        let tile = super::nearby_tile(self, self.build_at(position)?, direction)?;
+        self.build_at(tile.pos()).map(|b| b.tile)
     }
     fn facing_direction(&self, source: TilePosition, destination: TilePosition) -> i32 {
         let a = self.build_at(source).unwrap();
         let b = self.build_at(destination).unwrap();
         edges::get_facing_edge(
             &self.tiles,
-            self.block(a.block).size,
+            self.resolve_block(&a.block).size,
             a.tile_x(),
             a.tile_y(),
             b.tile_x(),
@@ -984,223 +1235,19 @@ impl ItemWorld for World {
         )
         .map_or(-1, |tile| tile.relative_to(b.tile_x(), b.tile_y()) as i32)
     }
-    fn accept_item(
-        &self,
-        destination: TilePosition,
-        source: TilePosition,
-        item: ContentId,
-    ) -> bool {
-        let b = self.build_at(destination).unwrap();
-        if let Some(accepted) = self.defense.accept_item(b, item) {
-            return accepted;
-        }
-        if let Some(accepted) = ProductionRuntime::accept_item(self, b) {
-            return accepted;
-        }
-        if let Some(accepted) = crate::world::blocks::payloads::runtime::PayloadRuntime::accept_item(
-            self, b.id, source, item,
-        ) {
-            return accepted;
-        }
-        if let (Some(config), Some(state)) = (
-            ItemBridge::definition(self, destination),
-            ItemBridge::state(self, destination),
-        ) {
-            return state.accept_item(config, self, destination, source);
-        }
-        match self.logistics.states.get(&destination) {
-            Some(LogisticsState::DuctBridge(state)) => {
-                let LogisticsBlock::DuctBridge(config) = &self.logistics.definitions[&b.block]
-                else {
-                    unreachable!()
-                };
-                state.accept_item(config, self, destination, source)
-            }
-            Some(LogisticsState::Conveyor(state)) => {
-                if matches!(
-                    self.logistics.definitions.get(&b.block),
-                    Some(LogisticsBlock::ArmoredConveyor(_))
-                ) {
-                    super::armored_conveyor::accept_item(state, self, destination, source)
-                } else {
-                    state.accept_item(self, destination, source)
-                }
-            }
-            Some(LogisticsState::Router(state)) => state.accept_item(self, destination, source),
-            Some(LogisticsState::Junction(state)) => state.accept_item(self, destination, source),
-            Some(LogisticsState::Duct(state)) => {
-                let LogisticsBlock::Duct(config) = &self.logistics.definitions[&b.block] else {
-                    unreachable!()
-                };
-                state.accept_item(config, self, destination, source)
-            }
-            Some(LogisticsState::DuctRouter(state)) => state.accept_item(self, destination, source),
-            Some(LogisticsState::StackRouter(state)) => {
-                state.accept_item(self, destination, source, item)
-            }
-            Some(LogisticsState::DuctJunction(state)) => {
-                state.accept_item(self, destination, source)
-            }
-            Some(LogisticsState::OverflowDuct(state)) => {
-                state.accept_item(self, destination, source)
-            }
-            Some(LogisticsState::OverflowGate) => {
-                let LogisticsBlock::OverflowGate(config) = &self.logistics.definitions[&b.block]
-                else {
-                    unreachable!()
-                };
-                OverflowGateBuild::accept_item(config, self, destination, source, item)
-            }
-            Some(LogisticsState::Sorter(state)) => {
-                let LogisticsBlock::Sorter(config) = &self.logistics.definitions[&b.block] else {
-                    unreachable!()
-                };
-                state.accept_item(config, self, destination, source, item)
-            }
-            Some(LogisticsState::Storage {
-                linked_core: Some(core),
-            }) => ItemWorld::accept_item(self, *core, source, item),
-            Some(LogisticsState::Storage { linked_core: None }) => {
-                b.items.as_ref().unwrap().get(item) < self.block(b.block).item_capacity
-            }
-            Some(LogisticsState::Core(state)) => state.accept_item(
-                b.items.as_ref().unwrap().get(item),
-                self.logistics.core_incinerates,
-            ),
-            _ => b.items.is_some() && b.accept_item(self.block(b.block), item),
-        }
-    }
-    fn handle_item(&mut self, destination: TilePosition, source: TilePosition, item: ContentId) {
-        let destination_id = self.build_at(destination).unwrap().id;
-        if self.defense.handle_item(
-            &self.buildings[&destination_id],
-            item,
-            item == crate::content::Items::PYRATITE,
-        ) {
-            return;
-        }
-        if ProductionRuntime::handle_incineration(self, destination, false) {
-            return;
-        }
-        let id = self.build_at(destination).unwrap().block;
-        match self.logistics.states.get(&destination).cloned() {
-            Some(LogisticsState::Duct(mut state)) => {
-                state.handle_item(self, destination, source, item);
-                self.logistics
-                    .states
-                    .insert(destination, LogisticsState::Duct(state));
-            }
-            Some(LogisticsState::DuctRouter(mut state)) => {
-                state.handle_item(self, destination, item);
-                self.logistics
-                    .states
-                    .insert(destination, LogisticsState::DuctRouter(state));
-            }
-            Some(LogisticsState::StackRouter(mut state)) => {
-                state.router.handle_item(self, destination, item);
-                self.logistics
-                    .states
-                    .insert(destination, LogisticsState::StackRouter(state));
-            }
-            Some(LogisticsState::DuctJunction(mut state)) => {
-                state.handle_item(self, destination, source, item);
-                self.logistics
-                    .states
-                    .insert(destination, LogisticsState::DuctJunction(state));
-            }
-            Some(LogisticsState::OverflowDuct(mut state)) => {
-                state.handle_item(self, destination, item);
-                self.logistics
-                    .states
-                    .insert(destination, LogisticsState::OverflowDuct(state));
-            }
-            Some(mut state @ LogisticsState::Conveyor(_)) => {
-                if let LogisticsState::Conveyor(value) = &mut state {
-                    value.handle_item(self, destination, source, item);
-                }
-                self.logistics.states.insert(destination, state);
-            }
-            Some(mut state @ LogisticsState::Router(_)) => {
-                if let LogisticsState::Router(value) = &mut state {
-                    value.handle_item(self, destination, source, item);
-                }
-                self.logistics.states.insert(destination, state);
-            }
-            Some(mut state @ LogisticsState::Junction(_)) => {
-                if let LogisticsState::Junction(value) = &mut state {
-                    value.handle_item(self, destination, source, item, self.time);
-                }
-                self.logistics.states.insert(destination, state);
-            }
-            Some(LogisticsState::OverflowGate) => {
-                let LogisticsBlock::OverflowGate(config) = self.logistics.definitions[&id].clone()
-                else {
-                    unreachable!()
-                };
-                OverflowGateBuild::handle_item(&config, self, destination, source, item);
-            }
-            Some(LogisticsState::Sorter(state)) => {
-                let LogisticsBlock::Sorter(config) = self.logistics.definitions[&id].clone() else {
-                    unreachable!()
-                };
-                state.handle_item(&config, self, destination, source, item);
-            }
-            Some(LogisticsState::Storage {
-                linked_core: Some(core),
-            }) => ItemWorld::handle_item(self, core, source, item),
-            Some(LogisticsState::Core(state)) => {
-                let LogisticsBlock::Core(config) = &self.logistics.definitions[&id] else {
-                    unreachable!()
-                };
-                let incinerate =
-                    config.incinerate_non_buildable && !self.items[item as usize].buildable;
-                if !incinerate
-                    && self
-                        .build_at(destination)
-                        .unwrap()
-                        .items
-                        .as_ref()
-                        .unwrap()
-                        .get(item)
-                        < state.storage_capacity
-                {
-                    self.build_at_mut(destination).unwrap().handle_item(item);
-                }
-            }
-            _ => self.build_at_mut(destination).unwrap().handle_item(item),
-        }
-        self.build_at_mut(destination).unwrap().no_sleep();
-    }
 }
 
-impl ConveyorWorld for World {
-    fn conveyor_min_item(&self, position: TilePosition) -> f32 {
-        let LogisticsState::Conveyor(state) = &self.logistics.states[&position] else {
-            unreachable!()
-        };
-        state.min_item
-    }
-    fn set_last_conveyor_x(&mut self, position: TilePosition, x: f32) {
-        let LogisticsState::Conveyor(state) = self.logistics.states.get_mut(&position).unwrap()
-        else {
-            unreachable!()
-        };
-        state.xs[state.last_inserted] = x;
-    }
-}
 
-impl LiquidWorld for World {
+
+impl LiquidWorldView for World {
     fn building(&self, position: TilePosition) -> &Building {
         self.build_at(position).unwrap()
     }
-    fn building_mut(&mut self, position: TilePosition) -> &mut Building {
-        self.build_at_mut(position).unwrap()
-    }
-    fn block(&self, id: ContentId) -> &Block {
-        World::block(self, id)
+    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block {
+        self.resolve_block(reference)
     }
     fn nearby(&self, position: TilePosition, direction: i32) -> Option<TilePosition> {
-        World::nearby(self, position, direction).map(|b| b.tile)
+        super::TransportWorldView::nearby(self, position, direction)
     }
     fn relative_direction(&self, source: TilePosition, destination: TilePosition) -> i32 {
         let a = self.build_at(source).unwrap();
@@ -1208,8 +1255,14 @@ impl LiquidWorld for World {
         self.tile_at(a.tile).unwrap().absolute_relative_to(
             b.tile_x(),
             b.tile_y(),
-            self.block(a.block).size,
+            self.resolve_block(&a.block).size,
         ) as i32
+    }
+    fn is_conduit(&self, position: TilePosition) -> bool {
+        matches!(
+            self.logistics.states.get(&position),
+            Some(LogisticsState::Conduit(_))
+        )
     }
     fn is_liquid_junction(&self, position: TilePosition) -> bool {
         matches!(
@@ -1221,7 +1274,7 @@ impl LiquidWorld for World {
         &self,
         destination: TilePosition,
         source: TilePosition,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
     ) -> bool {
         let b = self.build_at(destination).unwrap();
         if let Some(accepted) = self.defense.accept_liquid(b, liquid) {
@@ -1241,21 +1294,21 @@ impl LiquidWorld for World {
             ItemBridge::definition(self, destination),
             ItemBridge::state(self, destination),
         ) {
-            return self.block(b.block).has_liquids
-                && state.accept_liquid(config, self, destination, source, liquid);
+            return self.resolve_block(&b.block).has_liquids
+                && state.accept_liquid(&config, self, destination, source, liquid);
         }
         match self.logistics.states.get(&destination) {
             Some(LogisticsState::DirectionLiquidBridge(state)) => {
-                let LogisticsBlock::DirectionLiquidBridge(config) =
-                    &self.logistics.definitions[&b.block]
-                else {
+                let definition = self.logistics.definitions[&b.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::DirectionLiquidBridge(config) = &*definition_body else {
                     unreachable!()
                 };
                 config.accept_liquid(state, self, destination, source, liquid)
             }
             Some(LogisticsState::Conduit(state)) => {
                 if matches!(
-                    self.logistics.definitions.get(&b.block),
+                    self.logistics.definition(&b.block).as_deref(),
                     Some(LogisticsBlock::ArmoredConduit(_))
                 ) {
                     crate::world::blocks::liquid::armored_conduit::accept_liquid(
@@ -1269,17 +1322,18 @@ impl LiquidWorld for World {
                     state.accept_liquid(self, destination, source, liquid)
                 }
             }
+            Some(LogisticsState::LiquidVoid) => self.build_at(destination).unwrap().enabled,
             Some(LogisticsState::LiquidRouter) => {
                 LiquidRouterBuild::accept_liquid(self, destination, liquid)
             }
-            _ => b.accept_liquid(self.block(b.block), liquid),
+            _ => b.accept_liquid(self.resolve_block(&b.block), liquid),
         }
     }
     fn liquid_destination(
         &self,
         destination: TilePosition,
         source: TilePosition,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
     ) -> TilePosition {
         if matches!(
             self.logistics.states.get(&destination),
@@ -1290,22 +1344,21 @@ impl LiquidWorld for World {
             destination
         }
     }
-    fn move_liquid_forward(&mut self, position: TilePosition, leaks: bool, liquid: ContentId) {
+}
+
+impl LiquidWorld for World {
+    fn building_mut(&mut self, position: TilePosition) -> &mut Building {
+        self.build_at_mut(position).unwrap()
+    }
+    fn move_liquid_forward(&mut self, position: TilePosition, leaks: bool, liquid: &crate::ctype::ContentRef, frame: &mut UnitFrameContext<'_, '_>) {
         let b = self.build_at(position).unwrap();
-        let direction = b.rotation;
-        let (dx, dy) = match direction.rem_euclid(4) {
-            0 => (1, 0),
-            1 => (0, 1),
-            2 => (-1, 0),
-            _ => (0, -1),
-        };
-        let Some(next) = self.tile(b.tile_x() + dx, b.tile_y() + dy) else {
+        let Some(next) = super::nearby_tile(self, b, b.rotation) else {
             return;
         };
-        if let Some(id) = next.build {
+        if let Some(id) = next.build_id() {
             let destination = self.buildings[&id].tile;
-            self.move_liquid(position, destination, liquid);
-        } else if leaks && !self.block(next.block).solid && !self.block(next.block).has_liquids {
+            self.move_liquid(position, destination, liquid, frame);
+        } else if leaks && !self.resolve_block(&next.block).solid && !self.resolve_block(&next.block).has_liquids {
             let destination = next.pos();
             let amount = b.liquids.as_ref().unwrap().get(liquid) / 1.5;
             self.logistics
@@ -1313,7 +1366,7 @@ impl LiquidWorld for World {
                 .push(LiquidEvent::PuddleDeposit {
                     source: position,
                     destination,
-                    liquid,
+                    liquid: liquid.clone(),
                     amount,
                 });
             self.build_at_mut(position)
@@ -1324,142 +1377,230 @@ impl LiquidWorld for World {
                 .remove(liquid, amount);
         }
     }
-    fn dump_liquid(&mut self, position: TilePosition, liquid: ContentId) {
-        let b = self.build_at(position).unwrap();
-        if b.liquids.as_ref().unwrap().get(liquid) <= 0.0001 {
-            return;
-        }
-        let dump = b.cdump as usize;
-        let proximity = b.proximity.clone();
-        for i in 0..proximity.len() {
-            let b = self.build_at_mut(position).unwrap();
-            b.cdump = (b.cdump + 1) % proximity.len() as i32;
-            let target = LiquidWorld::liquid_destination(
-                self,
-                proximity[(i + dump) % proximity.len()],
-                position,
-                liquid,
-            );
-            let other = self.build_at(target).unwrap();
-            let other_block = self.block(other.block);
-            if other_block.has_liquids && other.liquids.is_some() {
-                let other_fraction =
-                    other.liquids.as_ref().unwrap().get(liquid) / other_block.liquid_capacity;
-                let b = self.build_at(position).unwrap();
-                let capacity = self.block(b.block).liquid_capacity;
-                let fraction = b.liquids.as_ref().unwrap().get(liquid) / capacity;
-                if other_fraction < fraction {
-                    self.transfer_liquid(
-                        position,
-                        target,
-                        liquid,
-                        (fraction - other_fraction) * capacity / 2.0,
-                    );
-                }
-            }
-        }
-    }
     fn flow_timer(&mut self, position: TilePosition, interval: f32) -> bool {
         let time = self.time;
-        let index = self.block(self.build_at(position).unwrap().block).timers as usize - 1;
+        let index = match self.logistics.states.get(&position) {
+            Some(LogisticsState::DirectionLiquidBridge(_)) => DirectionLiquidBridge::TIMER_FLOW,
+            Some(LogisticsState::Conduit(_)) => crate::world::blocks::liquid::conduit::TIMER_FLOW,
+            _ => unreachable!("flow timer belongs to a conduit or directional liquid bridge"),
+        };
         self.build_at_mut(position)
             .unwrap()
             .timer(index, interval, time)
     }
 }
 
+/// Canonical retained body lookup; carrier fields retain only PayloadRef handles.
+/// Live building bodies and subtype states remain in their ordinary World maps.
+pub(crate) fn world_power_payload<'a>(
+    world: &'a World,
+    reference: &crate::world::BuildingRef,
+) -> Option<&'a crate::world::blocks::payloads::BuildingOwnedState> {
+    world.building_owned_state(reference)
+}
+
+pub(crate) fn world_power_building<'a>(
+    world: &'a World,
+    reference: &crate::world::BuildingRef,
+) -> &'a Building {
+    if let Some(building) = world.buildings.get(&reference.id()).filter(|build| build.reference == *reference) {
+        return building;
+    }
+    &world_power_payload(world, reference).unwrap().build
+}
+
+pub(crate) fn world_power_building_mut<'a>(
+    world: &'a mut World,
+    reference: &crate::world::BuildingRef,
+) -> &'a mut Building {
+    if world.buildings.get(&reference.id()).is_some_and(|build| build.reference == *reference) {
+        return world.buildings.get_mut(&reference.id()).unwrap();
+    }
+    &mut world.building_owned_state_mut(reference).unwrap().build
+}
+
+pub(crate) fn world_power_logistics<'a>(world: &'a World, reference: &crate::world::BuildingRef) -> Option<&'a LogisticsState> {
+    world.logistics.states.get_ref(reference)
+        .or_else(|| world_power_payload(world, reference).and_then(|payload| payload.logistics.as_deref()))
+}
+
+fn world_power_payload_state<'a>(world: &'a World, building: &Building) -> &'a crate::world::blocks::payloads::runtime::PayloadState {
+    if let Some(payload) = world_power_payload(world, &building.reference) {
+        payload.payloads.as_deref().unwrap()
+    } else {
+        // The actual live/detached body still owns its registered subclass state.
+        &world.payloads.states[&building.id]
+    }
+}
+
 impl PowerWorld for World {
-    fn building(&self, position: TilePosition) -> &Building {
-        self.build_at(position).unwrap()
+    fn building(&self, reference: &crate::world::BuildingRef) -> &Building { world_power_building(self, reference) }
+    fn building_mut(&mut self, reference: &crate::world::BuildingRef) -> &mut Building { world_power_building_mut(self, reference) }
+    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block { self.resolve_block(reference) }
+    fn power_production(&self, reference: &crate::world::BuildingRef) -> f32 { power_production_of(self, world_power_building(self, reference)) }
+    fn requested_power(&self, reference: &crate::world::BuildingRef) -> f32 { requested_power_of(self, world_power_building(self, reference)) }
+    fn cheating(&self, reference: &crate::world::BuildingRef) -> bool { self.logistics.cheating_teams.contains(&world_power_building(self, reference).team) }
+    fn power_connections(&self, reference: &crate::world::BuildingRef) -> Vec<crate::world::BuildingRef> {
+        power_connections_of(self, world_power_building(self, reference), None)
     }
-    fn building_mut(&mut self, position: TilePosition) -> &mut Building {
-        self.build_at_mut(position).unwrap()
-    }
-    fn block(&self, id: ContentId) -> &Block {
-        World::block(self, id)
-    }
-    fn power_production(&self, position: TilePosition) -> f32 {
-        if let Some(production) =
-            crate::world::blocks::payloads::runtime::PayloadRuntime::power_production(
-                self, position,
-            )
-        {
+}
+
+pub(crate) fn power_production_of(world: &World, building: &Building) -> f32 {
+    if world.payloads.definitions.contains_key(&building.block.object_id()) {
+        if let Some(production) = world.payloads.payload_power_production(building, world_power_payload_state(world, building)) {
             return production;
         }
-        let b = self.build_at(position).unwrap();
-        match (
-            self.logistics.definitions.get(&b.block),
-            self.logistics.states.get(&position),
-        ) {
-            (
-                Some(LogisticsBlock::SolarGenerator(config)),
-                Some(LogisticsState::SolarGenerator(state)),
-            ) => state.power_production(&config.generator, b.enabled),
-            (
-                Some(LogisticsBlock::ThermalGenerator(config)),
-                Some(LogisticsState::ThermalGenerator(state)),
-            ) => state
-                .generator
-                .power_production(&config.generator, b.enabled),
-            (
-                Some(LogisticsBlock::ConsumeGenerator(config)),
-                Some(LogisticsState::ConsumeGenerator(state)),
-            ) => state
-                .generator
-                .power_production(&config.generator, b.enabled),
-            _ => self.logistics.power_production[&position],
+    }
+    if let Some(definition) = world.logistics.definition(&building.block) {
+        if let Some(production) = world_power_logistics(world, &building.reference).unwrap().generated_power(&definition, building) {
+            return production;
         }
     }
-    fn requested_power(&self, position: TilePosition) -> f32 {
-        if let Some(requested) =
-            crate::world::blocks::payloads::runtime::PayloadRuntime::requested_power(self, position)
-        {
+    // BuildingComp.getPowerProduction's inherited implementation.
+    0.0
+}
+
+pub(crate) fn requested_power_of(world: &World, building: &Building) -> f32 {
+    if let Some(requested) = crate::world::blocks::power::runtime::crafter_requested_power(world, building) {
+        return requested;
+    }
+    if let Some(requested) = crate::world::blocks::power::runtime::defense_requested_power(world, building) {
+        return requested;
+    }
+    if matches!(world.defense.blocks.get(&building.block.object_id()).map(Definition::borrow).as_deref(), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(_))) {
+        let state = world_power_payload(world, &building.reference)
+            .and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
+            .or_else(|| world.defense.states.get(&building.id)).unwrap();
+        let crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state) = state else { unreachable!() };
+        // ConsumePowerCondition only evaluates target != null, not shouldConsume/enabled.
+        return world.resolve_block(&building.block).cons_power.as_ref().unwrap().requested_power_with_inputs(
+            building, building.should_consume(),
+            &crate::world::consumers::consume_power_condition::PowerConditionInputs::Condition(&|| state.target.is_some()),
+        );
+    }
+    if matches!(world.defense.blocks.get(&building.block.object_id()).map(Definition::borrow).as_deref(), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))) {
+        let state = world_power_payload(world, &building.reference)
+            .and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
+            .or_else(|| world.defense.states.get(&building.id)).unwrap();
+        let crate::world::blocks::defense::runtime::DefenseState::RepairTower(state) = state else { unreachable!() };
+        return world.resolve_block(&building.block).cons_power.as_ref().unwrap()
+            .requested_power(building, state.should_consume());
+    }
+
+    if world.cargo.definitions.contains_key(&building.block.object_id()) {
+        let body = world.cargo.state_ref(&building.reference);
+        return world.resolve_block(&building.block).cons_power.as_ref().unwrap()
+            .requested_power(building, body.borrow().should_consume(building));
+    }
+    if world.payloads.definitions.contains_key(&building.block.object_id()) {
+        if let Some(requested) = world.payloads.payload_requested_power(building, world_power_payload_state(world, building), world) {
             return requested;
         }
-        let b = self.build_at(position).unwrap();
-        self.block(b.block)
-            .cons_power
-            .as_ref()
-            .unwrap()
-            .requested_power(b, self.logistics.should_consume(b))
     }
-    fn cheating(&self, position: TilePosition) -> bool {
-        self.logistics
-            .cheating_teams
-            .contains(&self.build_at(position).unwrap().team)
+    let should_consume = match (world.logistics.definition(&building.block).as_deref(), world_power_logistics(world, &building.reference)) {
+        (Some(LogisticsBlock::LaunchPad(config)), Some(LogisticsState::LaunchPad(state))) => state.should_consume(config),
+        (_, Some(state)) => state.should_consume(building),
+        _ => building.should_consume(),
+    };
+    world.resolve_block(&building.block).cons_power.as_ref().unwrap().requested_power(building, should_consume)
+}
+
+pub(crate) fn power_connections_of(world: &World, building: &Building, detached: Option<&Building>) -> Vec<crate::world::BuildingRef> {
+    let resolve = |reference: &crate::world::BuildingRef| match detached {
+        Some(original) if original.reference == *reference => original,
+        _ => world_power_building(world, reference),
+    };
+    let block = world.resolve_block(&building.block);
+    let Some(power) = building.power.as_ref() else { return Vec::new(); };
+    let mut result = Vec::new();
+    for reference in &building.proximity {
+        let other = resolve(reference);
+        let other_block = world.resolve_block(&other.block);
+        if other.power.is_some() && other.team == building.team
+            && !(block.consumes_power && other_block.consumes_power && !block.outputs_power
+                && !other_block.outputs_power && !block.conductive_power && !other_block.conductive_power)
+            && !block.insulated && !other_block.insulated && !power.links.contains(&other.pos()) {
+            result.push(reference.clone());
+        }
     }
-    fn power_connections(&self, position: TilePosition) -> Vec<TilePosition> {
-        let b = self.build_at(position).unwrap();
-        let block = self.block(b.block);
-        let Some(power) = b.power.as_ref() else {
-            return Vec::new();
+    // PowerModule.links is the original integer position sequence, unlike proximity.
+    for &link in &power.links {
+        if let Some(reference) = world.current_build_ref(link) {
+            let other = resolve(&reference);
+            if other.power.is_some() && other.team == building.team { result.push(reference); }
+        }
+    }
+    result
+}
+
+struct DetachedPowerWorld<'a> { world: &'a mut World, building: &'a mut Building }
+impl PowerWorld for DetachedPowerWorld<'_> {
+    fn building(&self, reference: &crate::world::BuildingRef) -> &Building {
+        if *reference == self.building.reference { self.building } else { world_power_building(self.world, reference) }
+    }
+    fn building_mut(&mut self, reference: &crate::world::BuildingRef) -> &mut Building {
+        if *reference == self.building.reference { self.building } else { world_power_building_mut(self.world, reference) }
+    }
+    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block { self.world.resolve_block(reference) }
+    fn power_production(&self, reference: &crate::world::BuildingRef) -> f32 { power_production_of(self.world, self.building(reference)) }
+    fn requested_power(&self, reference: &crate::world::BuildingRef) -> f32 { requested_power_of(self.world, self.building(reference)) }
+    fn cheating(&self, reference: &crate::world::BuildingRef) -> bool { self.world.logistics.cheating_teams.contains(&self.building(reference).team) }
+    fn power_connections(&self, reference: &crate::world::BuildingRef) -> Vec<crate::world::BuildingRef> {
+        power_connections_of(self.world, self.building(reference), Some(self.building))
+    }
+}
+
+impl LogisticsState {
+    /// References retained in the original transport-state body, including inactive buildings.
+    pub(crate) fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        match self {
+            Self::ItemSource(state) => { if let Some(item) = &state.output_item { visit(item); } }
+            Self::LiquidSource(state) => { if let Some(liquid) = &state.source { visit(liquid); } }
+            Self::StackConveyor(state) => { if let Some(item) = &state.last_item { visit(item); } }
+            Self::Conveyor(state) => {
+                for item in state.ids.iter().flatten() { visit(item); }
+            }
+            Self::Router(state) => { if let Some(item) = &state.last_item { visit(item); } }
+            Self::Sorter(state) => { if let Some(item) = &state.sort_item { visit(item); } }
+            Self::Duct(state) => { if let Some(item) = &state.current { visit(item); } }
+            Self::DuctRouter(state) => {
+                if let Some(item) = &state.current { visit(item); }
+                if let Some(item) = &state.sort_item { visit(item); }
+            }
+            Self::StackRouter(state) => {
+                if let Some(item) = &state.router.current { visit(item); }
+                if let Some(item) = &state.router.sort_item { visit(item); }
+            }
+            Self::OverflowDuct(state) => { if let Some(item) = &state.current { visit(item); } }
+            Self::DuctJunction(state) => {
+                for item in state.item_data.iter().flatten() { visit(item); }
+            }
+            Self::Unloader(state) => { if let Some(item) = &state.sort_item { visit(item); } }
+            Self::DirectionalUnloader(state) => { if let Some(item) = &state.unload_item { visit(item); } }
+            _ => {}
+        }
+    }
+}
+
+impl LogisticsBlock {
+    /// Direct resource edges in the one original subclass definition.
+    pub(crate) fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        let generator = match self {
+            Self::LandingPad(value) => { visit(&value.consume_liquid); None },
+            Self::Battery(value) => { if let Some(drawer) = &value.drawer { drawer.visit_resource_refs(visit); } None },
+            Self::PowerGenerator(value) => Some(value),
+            Self::SolarGenerator(value) => Some(&value.generator),
+            Self::ThermalGenerator(value) => { for output in &value.output_liquid { visit(&output.liquid); } Some(&value.generator) },
+            Self::ConsumeGenerator(value) => { for output in &value.output_liquid { visit(&output.liquid); } Some(&value.generator) },
+            Self::HeaterGenerator(value) => { for output in &value.consumer.output_liquid { visit(&output.liquid); } Some(&value.consumer.generator) },
+            Self::NuclearReactor(value) => { visit(&value.fuel_item); Some(&value.generator) },
+            Self::ImpactReactor(value) => Some(&value.generator),
+            Self::VariableReactor(value) => Some(&value.generator),
+            _ => None,
         };
-        let mut result = Vec::new();
-        for &position in &b.proximity {
-            let other = self.build_at(position).unwrap();
-            let other_block = self.block(other.block);
-            if other.power.is_some()
-                && other.team == b.team
-                && !(block.consumes_power
-                    && other_block.consumes_power
-                    && !block.outputs_power
-                    && !other_block.outputs_power
-                    && !block.conductive_power
-                    && !other_block.conductive_power)
-                && !block.insulated
-                && !other_block.insulated
-                && !power.links.contains(&position)
-            {
-                result.push(position);
-            }
+        if let Some(generator) = generator {
+            for liquid in &generator.explosion_puddle_liquid { visit(liquid); }
+            generator.drawer.visit_resource_refs(visit);
         }
-        for &link in &power.links {
-            if let Some(other) = self.build_at(link) {
-                if other.power.is_some() && other.team == b.team {
-                    result.push(other.tile);
-                }
-            }
-        }
-        result
     }
 }

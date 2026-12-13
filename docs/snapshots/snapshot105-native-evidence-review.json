@@ -1,0 +1,658 @@
+{
+  "reviewed_utc": "2026-12-04T12:24:34.196850+00:00",
+  "builds": {
+    "102": {
+      "source_manifest_sha256": "a202df45067efbf0cd6e833157caf83839520c66e60dc4111b31fd41729e71fc",
+      "executable_sha256": "90d86983cd6595611c4cb342c9ae5029c1c4de83684ae159c74d253a0f90393e",
+      "build_evidence_sha256": "1affc4c20de6c1f2437af5ae971e148a6ba4c78f71f78e875dfb72e4496d159f",
+      "workspace_check_exit": 0,
+      "desktop_build_exit": 0,
+      "check_stdout_sha256": "147cc1b5d4ec6fa2fa22a7097f4439773c928429c97d2c636aff87a9facc7595",
+      "check_stderr_sha256": "ba091614f6276ffb80139522cc635067c7a7c24517088acd8f2d0d346c792b8e",
+      "workspace_artifacts": [
+        "build-script-build",
+        "mindustry_ios",
+        "mindustry_android",
+        "freetype_sys",
+        "mindustry",
+        "mindustry-server",
+        "mindustry-desktop"
+      ]
+    },
+    "105": {
+      "source_manifest_sha256": "4ae354c8716bcb762fe822205f34184a513b2321f113de166982aa35f4c96569",
+      "executable_sha256": "28caadaabe81110e71ad051f2b241a7275dd47753df893f2dbeb6587b4555057",
+      "build_evidence_sha256": "ae9bbfc2dc16b6861b19b991d1f278a4ae2bb45579003beaffb8e2a82501e03b",
+      "desktop_build_exit": 0,
+      "separate_workspace_check_claimed": false
+    }
+  },
+  "source_scope": {
+    "method": "manifest comparison plus only eight changed source files hashed; full source audit left to publication owner",
+    "102_relative89d_manifest_counts": {
+      "modified": 187,
+      "added": 58,
+      "deleted": 0
+    },
+    "102_relative89d_manifest_paths": {
+      "modified": [
+        "crates/desktop/src/audio_backend.rs",
+        "crates/desktop/src/camera.rs",
+        "crates/desktop/src/campaign_context.rs",
+        "crates/desktop/src/data_patch_editor.rs",
+        "crates/desktop/src/effect_preview.rs",
+        "crates/desktop/src/fog_gpu.rs",
+        "crates/desktop/src/light_gpu.rs",
+        "crates/desktop/src/main.rs",
+        "crates/desktop/src/map_preview_gpu.rs",
+        "crates/desktop/src/mod_atlas.rs",
+        "crates/desktop/src/native_building_config.rs",
+        "crates/desktop/src/native_building_selection.rs",
+        "crates/desktop/src/native_campaign.rs",
+        "crates/desktop/src/native_control.rs",
+        "crates/desktop/src/native_network.rs",
+        "crates/desktop/src/native_text.rs",
+        "crates/desktop/src/native_ui_scene.rs",
+        "crates/desktop/src/planet_gpu.rs",
+        "crates/desktop/src/renderer.rs",
+        "crates/desktop/src/save_controller.rs",
+        "crates/desktop/src/ui_actions.rs",
+        "crates/mindustry/src/ai/base_builder_ai.rs",
+        "crates/mindustry/src/ai/rts_ai.rs",
+        "crates/mindustry/src/ai/types/command_ai.rs",
+        "crates/mindustry/src/ai/types/command_runtime.rs",
+        "crates/mindustry/src/ai/types/mod.rs",
+        "crates/mindustry/src/ai/types/runtime.rs",
+        "crates/mindustry/src/ai/unit_group.rs",
+        "crates/mindustry/src/ai/unit_wave_spawn_host.rs",
+        "crates/mindustry/src/ai/wave_spawner.rs",
+        "crates/mindustry/src/asyncs/unit_physics.rs",
+        "crates/mindustry/src/content/blocks.rs",
+        "crates/mindustry/src/core/logic.rs",
+        "crates/mindustry/src/core/runtime_context.rs",
+        "crates/mindustry/src/core/world.rs",
+        "crates/mindustry/src/editor/map_editor.rs",
+        "crates/mindustry/src/editor/map_load_dialog.rs",
+        "crates/mindustry/src/editor/map_locales_dialog.rs",
+        "crates/mindustry/src/editor/mod.rs",
+        "crates/mindustry/src/editor/wave_info_dialog.rs",
+        "crates/mindustry/src/entities/combat_world.rs",
+        "crates/mindustry/src/entities/combat_world/context.rs",
+        "crates/mindustry/src/entities/comp/bullet_comp.rs",
+        "crates/mindustry/src/entities/comp/payload_comp.rs",
+        "crates/mindustry/src/entities/comp/unit_comp.rs",
+        "crates/mindustry/src/entities/decals.rs",
+        "crates/mindustry/src/entities/effect.rs",
+        "crates/mindustry/src/entities/fires.rs",
+        "crates/mindustry/src/entities/mod.rs",
+        "crates/mindustry/src/entities/player_world.rs",
+        "crates/mindustry/src/entities/puddles.rs",
+        "crates/mindustry/src/entities/sync_group.rs",
+        "crates/mindustry/src/entities/unit_combat_access.rs",
+        "crates/mindustry/src/entities/unit_creation.rs",
+        "crates/mindustry/src/entities/unit_world.rs",
+        "crates/mindustry/src/entities/units/build_plan.rs",
+        "crates/mindustry/src/entities/world_labels.rs",
+        "crates/mindustry/src/game/event_type.rs",
+        "crates/mindustry/src/game/map_objectives.rs",
+        "crates/mindustry/src/game/map_objectives_json.rs",
+        "crates/mindustry/src/game/mod.rs",
+        "crates/mindustry/src/game/objective_runtime.rs",
+        "crates/mindustry/src/game/objective_text.rs",
+        "crates/mindustry/src/game/saves.rs",
+        "crates/mindustry/src/graphics/block_renderer.rs",
+        "crates/mindustry/src/graphics/building_selection.rs",
+        "crates/mindustry/src/graphics/draw.rs",
+        "crates/mindustry/src/graphics/drawf.rs",
+        "crates/mindustry/src/graphics/minimap_renderer.rs",
+        "crates/mindustry/src/graphics/mod.rs",
+        "crates/mindustry/src/input/desktop_input.rs",
+        "crates/mindustry/src/input/input_handler.rs",
+        "crates/mindustry/src/input/mod.rs",
+        "crates/mindustry/src/input/placement.rs",
+        "crates/mindustry/src/io/building_save.rs",
+        "crates/mindustry/src/io/entity_save.rs",
+        "crates/mindustry/src/io/entity_sync.rs",
+        "crates/mindustry/src/io/map_io.rs",
+        "crates/mindustry/src/io/save_io.rs",
+        "crates/mindustry/src/io/save_runtime.rs",
+        "crates/mindustry/src/maps/map.rs",
+        "crates/mindustry/src/maps/maps.rs",
+        "crates/mindustry/src/modding/block_content.rs",
+        "crates/mindustry/src/modding/block_content_fields.rs",
+        "crates/mindustry/src/modding/block_content_init.rs",
+        "crates/mindustry/src/modding/data_manager.rs",
+        "crates/mindustry/src/modding/data_patcher.rs",
+        "crates/mindustry/src/modding/mod_listing.rs",
+        "crates/mindustry/src/modding/mods.rs",
+        "crates/mindustry/src/modding/patch_blocks.rs",
+        "crates/mindustry/src/modding/patch_defense.rs",
+        "crates/mindustry/src/modding/patch_fields.rs",
+        "crates/mindustry/src/modding/patch_logistics.rs",
+        "crates/mindustry/src/net/call.rs",
+        "crates/mindustry/src/net/input_calls.rs",
+        "crates/mindustry/src/type_/unit_type.rs",
+        "crates/mindustry/src/type_/weapons/repair_beam_weapon.rs",
+        "crates/mindustry/src/type_/weather.rs",
+        "crates/mindustry/src/type_/weather/render.rs",
+        "crates/mindustry/src/ui/dialogs/about_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/banned_content_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/campaign_complete_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/controls_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/custom_game_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/discord_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/file_chooser_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/full_text_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/game_data_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/load_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/loadout_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/logic_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/map_editor_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/map_generate_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/map_list_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/mod.rs",
+        "crates/mindustry/src/ui/dialogs/mods_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/network_widgets.rs",
+        "crates/mindustry/src/ui/dialogs/paused_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/research_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/restart_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/schematics_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/sector_select_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/weather_dialog.rs",
+        "crates/mindustry/src/ui/fonts.rs",
+        "crates/mindustry/src/ui/fragments/block_config_fragment.rs",
+        "crates/mindustry/src/ui/fragments/block_inventory_fragment.rs",
+        "crates/mindustry/src/ui/fragments/building_flow_view.rs",
+        "crates/mindustry/src/ui/fragments/hud_fragment.rs",
+        "crates/mindustry/src/ui/fragments/menu_fragment.rs",
+        "crates/mindustry/src/ui/fragments/mod.rs",
+        "crates/mindustry/src/ui/fragments/placement_fragment.rs",
+        "crates/mindustry/src/ui/fragments/player_list_fragment.rs",
+        "crates/mindustry/src/ui/icon_draw.rs",
+        "crates/mindustry/src/ui/item_selection.rs",
+        "crates/mindustry/src/ui/items_display.rs",
+        "crates/mindustry/src/ui/mod.rs",
+        "crates/mindustry/src/world/block.rs",
+        "crates/mindustry/src/world/blocks/autotiler.rs",
+        "crates/mindustry/src/world/blocks/defense/runtime.rs",
+        "crates/mindustry/src/world/blocks/distribution/launch_runtime.rs",
+        "crates/mindustry/src/world/blocks/distribution/metadata.rs",
+        "crates/mindustry/src/world/blocks/distribution/payload_runtime.rs",
+        "crates/mindustry/src/world/blocks/distribution/payload_transfer.rs",
+        "crates/mindustry/src/world/blocks/distribution/plan_render.rs",
+        "crates/mindustry/src/world/blocks/distribution/render.rs",
+        "crates/mindustry/src/world/blocks/distribution/runtime.rs",
+        "crates/mindustry/src/world/blocks/distribution/state_io.rs",
+        "crates/mindustry/src/world/blocks/distribution/state_store.rs",
+        "crates/mindustry/src/world/blocks/heat/runtime.rs",
+        "crates/mindustry/src/world/blocks/logic/config.rs",
+        "crates/mindustry/src/world/blocks/mod.rs",
+        "crates/mindustry/src/world/blocks/payloads/build_payload.rs",
+        "crates/mindustry/src/world/blocks/payloads/extra_runtime.rs",
+        "crates/mindustry/src/world/blocks/payloads/mod.rs",
+        "crates/mindustry/src/world/blocks/payloads/payload.rs",
+        "crates/mindustry/src/world/blocks/payloads/payload_source.rs",
+        "crates/mindustry/src/world/blocks/payloads/update_ref.rs",
+        "crates/mindustry/src/world/blocks/power/consume_generator.rs",
+        "crates/mindustry/src/world/blocks/power/consume_runtime.rs",
+        "crates/mindustry/src/world/blocks/power/generator_explosion.rs",
+        "crates/mindustry/src/world/blocks/power/mod.rs",
+        "crates/mindustry/src/world/blocks/power/payload.rs",
+        "crates/mindustry/src/world/blocks/power/placement_callbacks.rs",
+        "crates/mindustry/src/world/blocks/power/power_node.rs",
+        "crates/mindustry/src/world/blocks/power/reactor_runtime.rs",
+        "crates/mindustry/src/world/blocks/power/render.rs",
+        "crates/mindustry/src/world/blocks/power/runtime.rs",
+        "crates/mindustry/src/world/blocks/power/variable_runtime.rs",
+        "crates/mindustry/src/world/blocks/production/runtime.rs",
+        "crates/mindustry/src/world/blocks/storage/core_block.rs",
+        "crates/mindustry/src/world/blocks/units/configuration.rs",
+        "crates/mindustry/src/world/blocks/units/mod.rs",
+        "crates/mindustry/src/world/blocks/units/reconstructor.rs",
+        "crates/mindustry/src/world/blocks/units/runtime.rs",
+        "crates/mindustry/src/world/blocks/units/sense.rs",
+        "crates/mindustry/src/world/blocks/units/unit_assembler.rs",
+        "crates/mindustry/src/world/blocks/units/unit_factory.rs",
+        "crates/mindustry/src/world/blocks/units/update_ref.rs",
+        "crates/mindustry/src/world/building_configuration.rs",
+        "crates/mindustry/src/world/mod.rs",
+        "crates/mindustry/src/world/retained_objects.rs",
+        "crates/mindustry/src/world/tile.rs",
+        "crates/mindustry/src/world/tiles.rs",
+        "crates/server/src/runtime.rs",
+        "crates/server/src/save_hooks.rs"
+      ],
+      "added": [
+        "crates/desktop/src/editor_maps.rs",
+        "crates/desktop/src/env_renderers_gpu.rs",
+        "crates/desktop/src/map_asset_audio.rs",
+        "crates/desktop/src/map_assets_editor.rs",
+        "crates/desktop/src/map_assets_icons.rs",
+        "crates/desktop/src/map_assets_runtime.rs",
+        "crates/desktop/src/map_info_editor.rs",
+        "crates/desktop/src/map_objectives_editor.rs",
+        "crates/desktop/src/map_processors_editor.rs",
+        "crates/desktop/src/map_resize_editor.rs",
+        "crates/desktop/src/mod_catalog.rs",
+        "crates/desktop/src/mod_catalog_gpu.rs",
+        "crates/desktop/src/native_command_selection.rs",
+        "crates/desktop/src/native_draw_group.rs",
+        "crates/desktop/src/pixelator_gpu.rs",
+        "crates/desktop/src/sector_generate.rs",
+        "crates/mindustry/src/ai/types/boost_ai.rs",
+        "crates/mindustry/src/ai/types/command_target.rs",
+        "crates/mindustry/src/editor/map_assets_dialog.rs",
+        "crates/mindustry/src/editor/map_assets_io.rs",
+        "crates/mindustry/src/editor/map_editor_renderer.rs",
+        "crates/mindustry/src/editor/map_info_dialog.rs",
+        "crates/mindustry/src/editor/map_objective_fields.rs",
+        "crates/mindustry/src/editor/map_objective_marker_fields.rs",
+        "crates/mindustry/src/editor/map_objectives_canvas.rs",
+        "crates/mindustry/src/editor/map_objectives_dialog.rs",
+        "crates/mindustry/src/editor/map_processors_context.rs",
+        "crates/mindustry/src/editor/map_processors_dialog.rs",
+        "crates/mindustry/src/editor/map_resize_dialog.rs",
+        "crates/mindustry/src/editor/sector_generate_dialog.rs",
+        "crates/mindustry/src/entities/draw_group.rs",
+        "crates/mindustry/src/graphics/debug_collision_renderer.rs",
+        "crates/mindustry/src/graphics/env_renderers.rs",
+        "crates/mindustry/src/graphics/pixelator.rs",
+        "crates/mindustry/src/graphics/player_renderer.rs",
+        "crates/mindustry/src/input/command_selection.rs",
+        "crates/mindustry/src/input/command_selection_keyboard.rs",
+        "crates/mindustry/src/input/command_selection_queries.rs",
+        "crates/mindustry/src/input/command_selection_render.rs",
+        "crates/mindustry/src/input/command_selection_runtime.rs",
+        "crates/mindustry/src/input/placement_hooks.rs",
+        "crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs",
+        "crates/mindustry/src/ui/dialogs/mod_content_dialog.rs",
+        "crates/mindustry/src/ui/fragments/building_bars.rs",
+        "crates/mindustry/src/ui/fragments/building_bars/crafters.rs",
+        "crates/mindustry/src/ui/fragments/building_bars/heat.rs",
+        "crates/mindustry/src/ui/fragments/building_bars/mining.rs",
+        "crates/mindustry/src/ui/fragments/building_bars/power.rs",
+        "crates/mindustry/src/world/blocks/legacy.rs",
+        "crates/mindustry/src/world/blocks/payloads/reference_update.rs",
+        "crates/mindustry/src/world/blocks/power/heater_generator.rs",
+        "crates/mindustry/src/world/blocks/power/long_power_node.rs",
+        "crates/mindustry/src/world/blocks/units/repair_turret.rs",
+        "crates/mindustry/src/world/blocks/units/repair_turret_content.rs",
+        "crates/mindustry/src/world/blocks/units/repair_turret_parent.rs",
+        "crates/mindustry/src/world/blocks/units/repair_turret_render.rs",
+        "crates/mindustry/src/world/command_building.rs"
+      ],
+      "deleted": []
+    },
+    "105_relative102_changed_files": [
+      "crates/mindustry/src/editor/map_assets_dialog.rs",
+      "crates/mindustry/src/editor/map_info_dialog.rs",
+      "crates/mindustry/src/editor/map_objective_fields.rs",
+      "crates/mindustry/src/editor/map_objectives_canvas.rs",
+      "crates/mindustry/src/editor/sector_generate_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/map_generate_dialog.rs",
+      "crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs"
+    ],
+    "105_relative102_added_deleted": [],
+    "full_source_audit_repeated": false
+  },
+  "runs": {
+    "native102-save": {
+      "record_sha256": "bbf627dcc3073fb6e486995b4bf6346ba7cac980ded6279a491572e76222ad85",
+      "source_manifest_sha256": "a202df45067efbf0cd6e833157caf83839520c66e60dc4111b31fd41729e71fc",
+      "exe_sha256": "90d86983cd6595611c4cb342c9ae5029c1c4de83684ae159c74d253a0f90393e",
+      "pid": 25672,
+      "exit_code": 0,
+      "frames": 840,
+      "start_utc": "2026-12-04T11:45:20.472462+00:00",
+      "end_utc": "2026-12-04T11:45:52.680613+00:00",
+      "input_sha256": "ac873f3a48fe8bb397aa3bdec98fb2f4fcd891884ab1d8d19d414a28279eb093",
+      "stderr_sha256": "12d2fe776b2074bbcd6c57f22fb934d488ef571a857022fee64c903a535bffc5",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "captures": {
+        "native102-save-final.png": {
+          "sha256": "6398b9ae03f0a9493d191673417f0e01084e338c91e9c3de21768164af832a7c",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-save-loaded.png": {
+          "sha256": "b3f579d5a058316362752504938d74be65f0373e033a5a55db616b44d48b1235",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-save-reset.png": {
+          "sha256": "0a73dd2d0d82695b815e16f0a23148dd6ff2e3270cd8e8544745275d12951e34",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-save-saved.png": {
+          "sha256": "82b3e0c3ebac6a24b33586b0452472a1a567051a6b1386495dfc97db0addc641",
+          "width": 1350,
+          "height": 1050
+        }
+      },
+      "ui_traces": [
+        "[UiTrace] label=\"landing-early\" frame=20 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"landing-delay\" frame=60 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"landing-finished\" frame=90 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"spawned\" frame=130 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"build-start\" frame=145 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"build-finish\" frame=230 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"paused\" frame=245 state=Paused menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=true ui_paused=true",
+        "[UiTrace] label=\"save-dialog\" frame=255 state=Paused menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=true save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=true ui_paused=true",
+        "[UiTrace] label=\"saved\" frame=340 state=Paused menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=true ui_paused=true",
+        "[UiTrace] label=\"resumed\" frame=350 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"demolished\" frame=490 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"reset\" frame=550 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"load-dialog\" frame=590 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=true load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"loaded\" frame=670 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"post-load-demolished\" frame=820 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+      ]
+    },
+    "native102-editor": {
+      "record_sha256": "802f4b121b81c77c6c090d2627f068870dcf5b701be58cb8122f14917f766807",
+      "source_manifest_sha256": "a202df45067efbf0cd6e833157caf83839520c66e60dc4111b31fd41729e71fc",
+      "exe_sha256": "90d86983cd6595611c4cb342c9ae5029c1c4de83684ae159c74d253a0f90393e",
+      "pid": 49428,
+      "exit_code": 0,
+      "frames": 560,
+      "start_utc": "2026-12-04T11:46:22.816396+00:00",
+      "end_utc": "2026-12-04T11:47:03.035832+00:00",
+      "input_sha256": "09562e575cd06126d22aac288d344c8007ae5c0ca5df0d33c6af76f45280802e",
+      "stderr_sha256": "10029faa16e77a16d14f20bae0da3e3078c50120ae3060ef36f3f42b4cf7e8da",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "captures": {
+        "native102-editor-assets-bundle.png": {
+          "sha256": "8f0ad7dc51d431d79fdc845faa2fafdb274b551c0e4cafc9e6e25139d38386b2",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-assets-content.png": {
+          "sha256": "f1f99d8f77bfbbb773bc47e9709d1d97571297435b6e41ddf0e9123c15f4fa58",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-assets-image.png": {
+          "sha256": "a6afc80192d1c543553ad4ff44dec56c0d46c7856460cae0268ef4f02158f2ee",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-assets-music.png": {
+          "sha256": "f71d41348bf232d9788adbd064dc21151b7defdcad92e8098d08e709fd7cfd0b",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-assets-patch.png": {
+          "sha256": "c525a742fc2e8c267a6aa51e0567be1f2f9f849dd48ffaad32b0b383ee0bc983",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-assets-return.png": {
+          "sha256": "7f0febec381a92841f25af19a0b585f8f37729b01657286304c92456d5e6b22b",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-assets-sound.png": {
+          "sha256": "f37c36bf079765156f034ce143cb9345938c64d7e34dc758c8a686b1152ecb5a",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-created.png": {
+          "sha256": "f7b12bd49e3d577e74e8e53e72b092fbbfa15fba6954ec3b0115b5280909909f",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-final.png": {
+          "sha256": "2fb7ee5eee5e55d849ace1409a742eeb5dfbe52351915403b0046b15efc4ea1b",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-info.png": {
+          "sha256": "c268d04cbf8e567d7d94a7e8693450c2b369d63021f7e58f0a926c91315fb0e7",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-library.png": {
+          "sha256": "dfd0af1299d8257dbed6b07b47ba1aaf47ffabc749989b432fe96a5335d66039",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-menu.png": {
+          "sha256": "1c46f2cc27284dacfa6c84c030de6269df59f866c967fd847eb16c9baa907bd1",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-metadata.png": {
+          "sha256": "bfe2d2996f209f6324ba7c7045b7c6d95c0768270faa67d63dcb63f666e49350",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-name.png": {
+          "sha256": "3eb59f687aeedf70a96d8e536ad78b7092ae4f4970d40510e932caa8c6c1745b",
+          "width": 1350,
+          "height": 1050
+        },
+        "native102-editor-saved.png": {
+          "sha256": "6d3c76eff984fc25e78471ce629f1ef5e32d6e0dae9fa7c276d8c304e52693ad",
+          "width": 1350,
+          "height": 1050
+        }
+      },
+      "ui_traces": [
+        "[UiTrace] label=\"native102-editor-library\" frame=45 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"native102-editor-created\" frame=120 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"native102-editor-assets\" frame=235 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"native102-editor-saved\" frame=520 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+      ]
+    },
+    "native105-editor": {
+      "record_sha256": "e4f2c85d77738c8fea484a85d416cbad5d17768d2de3345096883c29053da465",
+      "source_manifest_sha256": "4ae354c8716bcb762fe822205f34184a513b2321f113de166982aa35f4c96569",
+      "exe_sha256": "28caadaabe81110e71ad051f2b241a7275dd47753df893f2dbeb6587b4555057",
+      "pid": 56852,
+      "exit_code": 0,
+      "frames": 560,
+      "start_utc": "2026-12-04T12:09:02.035299+00:00",
+      "end_utc": "2026-12-04T12:09:44.550331+00:00",
+      "input_sha256": "0bde6bc2194471365d6aa88746ed7223e8cb6f3ce4dfc14c2c433ef01847dc3a",
+      "stderr_sha256": "42a1bba9c5461f22b416a6bdb32df586802718ea6036d47141e9364eff2d3e80",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "captures": {
+        "native105-editor-assets-bundle.png": {
+          "sha256": "fb2aa6da85161b49a50999e09b142438fa6821bd1c6650e7db2744ca49b44728",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-assets-content.png": {
+          "sha256": "6aaf8ca9fafceb2d009d29b06d1016e8c5e96a466067918af8a46773288e7ca7",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-assets-image.png": {
+          "sha256": "cc7effc27cdb2a0a525776ecd136b1e1d4ba6e9d1dcaf8d6af25d53cca444cd2",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-assets-music.png": {
+          "sha256": "6825d8c19c92d6c4f26ed074a6585be191ee91f2f63c169c0e71dafe8bd053ef",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-assets-patch.png": {
+          "sha256": "9eefee7af9a2d29d699557f64a987c87da6b24cef562c21bf285ea8ba0163ae3",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-assets-return.png": {
+          "sha256": "2b078db749be97aa899310d011f43976d5c26ec8889eb1c71180f7d9cdfdadf2",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-assets-sound.png": {
+          "sha256": "a59087eddd326f607098114ab6b25ae5d32732fc7825e2d1af6e42eacd60762a",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-created.png": {
+          "sha256": "2b078db749be97aa899310d011f43976d5c26ec8889eb1c71180f7d9cdfdadf2",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-final.png": {
+          "sha256": "a8f77fe14191d327f12329f9116722ff8d8135eb803e0caf9b30c5fc624e419b",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-info.png": {
+          "sha256": "e19c0523db19c19c67ba710836a7a02e662849637d59d06584306db80f4ff491",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-library.png": {
+          "sha256": "c0ffc3a31beafcdbb69453a143799b95709e4e40e87bd56c5622596c634f625f",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-menu.png": {
+          "sha256": "df3beb156670ca8cbb25d83698d40b3d8ce4dcf7f9f66552d9daac1a896fea14",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-metadata.png": {
+          "sha256": "62265752dc9d3088afcba52b4ea3fb560d645a2502ca4e71a96b33442d05e472",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-name.png": {
+          "sha256": "8b020b771ed2b48bf457534d1f717d74f0940b564860f71f5dc8999af5a9a682",
+          "width": 1350,
+          "height": 1050
+        },
+        "native105-editor-saved.png": {
+          "sha256": "d203942bc92ccc090d52fe1f9cb4f1473b042365d0c9f1382f9b2db33ba8c2b4",
+          "width": 1350,
+          "height": 1050
+        }
+      },
+      "ui_traces": [
+        "[UiTrace] label=\"native105-editor-library\" frame=45 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"native105-editor-created\" frame=120 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"native105-editor-assets\" frame=235 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"native105-editor-saved\" frame=520 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+      ]
+    }
+  },
+  "verified_png_count": 34,
+  "save102_actual_checks": {
+    "build-finish": {
+      "copper": 165,
+      "duo250hp": true,
+      "trace": "[InputTrace] label=\"build-finish\" frame=230 tick=463.99910594918765 player=Some(212) selected=Some(349) carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[(325, 0, None)] wave=1 enemies=0 bullets=0 units=[(212, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "saved": {
+      "copper": 165,
+      "duo250hp": true,
+      "trace": "[InputTrace] label=\"saved\" frame=340 tick=482.01458026864566 player=Some(212) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[(325, 0, None)] wave=1 enemies=0 bullets=0 units=[(212, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "demolished": {
+      "copper": 183,
+      "duo250hp": false,
+      "trace": "[InputTrace] label=\"demolished\" frame=490 tick=774.1515323112253 player=Some(212) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(212, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "loaded": {
+      "copper": 165,
+      "duo250hp": true,
+      "trace": "[InputTrace] label=\"loaded\" frame=670 tick=614.062658727169 player=Some(212) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[(331, 0, None)] wave=1 enemies=0 bullets=0 units=[(212, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "post-load-demolished": {
+      "copper": 183,
+      "duo250hp": false,
+      "trace": "[InputTrace] label=\"post-load-demolished\" frame=820 tick=914.209796577692 player=Some(212) selected=None carried=Some((888.0, 672.29816, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(212, 35, 1, 888.0, 672.29816, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "reset": {
+      "empty_world": true,
+      "trace": "[InputTrace] label=\"reset\" frame=550 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]"
+    }
+  },
+  "editor_metadata": {
+    "102": {
+      "record_sha256": "781d46c829bafb95e78dd8f557458ec0909b8aad822f591f2e762086fdf429df",
+      "map_path": "target\\verification\\native102-editor-data\\maps\\Native102Editor.msav",
+      "map_sha256": "454c1d8c7882cab5fb28bfcacfab1943bee7c71a4a5189235f90954906cfe46a",
+      "bytes": 5482,
+      "independently_decoded_version": 13,
+      "metadata_region_bytes": 3247,
+      "tags_without_rules": {
+        "author": "Native102Author",
+        "build": "-1",
+        "controlGroups": "[null,null,null,null,null,null,null,null,null,null]",
+        "controlledType": "null",
+        "description": "Native102Description",
+        "hasExternalAssets": "false",
+        "height": "200",
+        "locales": "{}",
+        "mapname": "unknown",
+        "mods": "[]",
+        "name": "Native102Editor",
+        "nocores": "true",
+        "playerteam": "1",
+        "playtime": "0",
+        "saved": "1796384816661",
+        "sectorPreset": "",
+        "stats": "{\"enemyUnitsDestroyed\":0,\"wavesLasted\":0,\"buildingsBuilt\":0,\"buildingsDeconstructed\":0,\"buildingsDestroyed\":0,\"unitsCreated\":0,\"placedBlockCount\":{},\"destroyedBlockCount\":{},\"coreItemCount\":{}}",
+        "tick": "0",
+        "viewpos": "(0,0)",
+        "wave": "1",
+        "wavetime": "0",
+        "width": "200"
+      },
+      "rules_json_parsed": true
+    },
+    "105": {
+      "record_sha256": "19fa452762bbfc997a9f27906ed786ec9359f981a62598797c93e0460cdd8e19",
+      "map_path": "target\\verification\\native105-editor-data\\maps\\Native105Editor.msav",
+      "map_sha256": "816e0f95082648d44aae979f0227bcfabbe757a32cde784e77a94f65293acd8c",
+      "bytes": 5482,
+      "independently_decoded_version": 13,
+      "metadata_region_bytes": 3247,
+      "tags_without_rules": {
+        "author": "Native105Author",
+        "build": "-1",
+        "controlGroups": "[null,null,null,null,null,null,null,null,null,null]",
+        "controlledType": "null",
+        "description": "Native105Description",
+        "hasExternalAssets": "false",
+        "height": "200",
+        "locales": "{}",
+        "mapname": "unknown",
+        "mods": "[]",
+        "name": "Native105Editor",
+        "nocores": "true",
+        "playerteam": "1",
+        "playtime": "0",
+        "saved": "1796386177826",
+        "sectorPreset": "",
+        "stats": "{\"enemyUnitsDestroyed\":0,\"wavesLasted\":0,\"buildingsBuilt\":0,\"buildingsDeconstructed\":0,\"buildingsDestroyed\":0,\"unitsCreated\":0,\"placedBlockCount\":{},\"destroyedBlockCount\":{},\"coreItemCount\":{}}",
+        "tick": "0",
+        "viewpos": "(0,0)",
+        "wave": "1",
+        "wavetime": "0",
+        "width": "200"
+      },
+      "rules_json_parsed": true
+    }
+  },
+  "105_input_equal102_except_prefix_and_unique_names": true,
+  "105_created_and_assets_return_png_exact_equal": true,
+  "acceptance102_sha256": "c6ce5ff2ae9bf2b2909f22364a07397db1f224fcae577511d9333bc6aa495bc0",
+  "acceptance105_sha256": "858523b195e7e3550a4a6d8fd61269c3a4a2a1d5baaed3cf7da1023385edab8e",
+  "native102_report_sha256": "5dc1c27f55e352a419b427971f3783851ae66e6c6cec889c083a3682409bd7bf",
+  "native105_report_sha256": "fc21e0b48b4c5c44ef5f35508d19f5e314b6abb82e60727a6335cf7ff72a3db1",
+  "editor_subdialog_flags_present_in_ui_trace": false,
+  "visual_inspection_performed_by_this_reviewer": false,
+  "final_pixel_metrics": "pending root path notification",
+  "scope": "102 save/editor behavior evidence separate from105 actual editor run; no all-game/all-UI claim; installed artifact and publication decisions belong to root"
+}

@@ -1,0 +1,18 @@
+[package]
+name = "mindustry-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Android platform policies for the Rust Mindustry port"
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "=0.21.1"
+mindustry-client.workspace = true
+mindustry.workspace = true
+glow.workspace = true

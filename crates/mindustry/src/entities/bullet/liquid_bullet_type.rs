@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/entities/bullet/LiquidBulletType.java
 use super::{Bullet, BulletType};
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::{graphics::Color, math::Mathf},
     graphics::DrawList,
     type_::Liquid,
@@ -9,21 +9,21 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct LiquidBulletType {
     pub base: BulletType,
-    pub liquid: Option<ContentId>,
+    pub liquid: Option<ContentRef>,
     pub puddle_size: f32,
     pub orb_size: f32,
     pub boil_time: f32,
 }
-impl Default for LiquidBulletType {
-    fn default() -> Self {
-        Self::new(None)
+impl LiquidBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(None, registry)
     }
 }
 impl LiquidBulletType {
-    pub fn new(liquid: Option<&Liquid>) -> Self {
-        let mut base = BulletType::new(3.5, 0.0);
+    pub fn new(liquid: Option<&Liquid>, registry: &crate::content::ContentRegistry) -> Self {
+        let mut base = BulletType::new(3.5, 0.0, registry);
         if let Some(liquid) = liquid {
-            base.status = liquid.effect;
+            base.status = Some(liquid.effect.clone());
             base.hit_color = liquid.color;
             base.light_color = liquid.light_color;
             base.light_opacity = liquid.light_color.a;
@@ -40,7 +40,7 @@ impl LiquidBulletType {
         base.display_ammo_multiplier = false;
         Self {
             base,
-            liquid: liquid.map(|value| value.id),
+            liquid: liquid.map(|value| value.reference()),
             puddle_size: 6.0,
             orb_size: 3.0,
             boil_time: 5.0,

@@ -1,0 +1,65 @@
+5 move 100 650
+6 left down
+7 move 900 85
+8 left up
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+210 trace loaded
+215 move 100 500
+230 key f8 down
+231 key f8 up
+240 text "RULES_BEFORE waves="+Vars.state.rules.waves
+250 key enter down
+251 key enter up
+270 capture D:/MDT/mindustryrust/target/verification/native126b-gc/rules-before.png
+280 key f8 down
+281 key f8 up
+290 key escape down
+291 key escape up
+305 move 52.5 997.5
+306 left down
+307 left up
+325 capture D:/MDT/mindustryrust/target/verification/native126b-gc/rules-open.png
+340 move 675 316.5
+341 left down
+342 left up
+355 capture D:/MDT/mindustryrust/target/verification/native126b-gc/rules-toggled.png
+370 key escape down
+371 key escape up
+380 key escape down
+381 key escape up
+390 key f8 down
+391 key f8 up
+400 text "RULES_APPLIED waves="+Vars.state.rules.waves
+410 key enter down
+411 key enter up
+430 capture D:/MDT/mindustryrust/target/verification/native126b-gc/rules-applied.png
+440 key f8 down
+441 key f8 up
+450 key escape down
+451 key escape up
+465 move 52.5 997.5
+466 left down
+467 left up
+485 capture D:/MDT/mindustryrust/target/verification/native126b-gc/rules-reopen.png
+500 move 675 316.5
+501 left down
+502 left up
+515 key escape down
+516 key escape up
+525 key escape down
+526 key escape up
+535 key f8 down
+536 key f8 up
+545 text "RULES_RESTORED waves="+Vars.state.rules.waves
+555 key enter down
+556 key enter up
+580 capture D:/MDT/mindustryrust/target/verification/native126b-gc/rules-restored.png
+590 trace final

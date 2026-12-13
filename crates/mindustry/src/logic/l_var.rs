@@ -1,26 +1,38 @@
 // Source: core/src/mindustry/logic/LVar.java
 use super::LAccess;
-use crate::{ContentId, EntityId, TeamId};
+use crate::{ContentId, TeamId, ctype::{ContentKey, ContentType}, world::BuildingRef};
 use std::rc::Rc;
 pub type VarRef = Rc<std::cell::RefCell<LVar>>;
 
-/// References to game objects remain IDs; they do not duplicate the world model.
+/// Unit and building references share canonical object identity.
 /// Java strings are UTF-16 code units, including unpaired surrogate characters.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LogicObject {
     String(Rc<[u16]>),
-    Building(EntityId),
-    Unit(EntityId),
+    Building(BuildingRef),
+    Unit(crate::entities::unit_ref::UnitRef),
+    Bullet(crate::entities::entity_pool::EntityHandle),
     Team(TeamId),
+    Item(crate::ctype::ContentRef),
+    Liquid(crate::ctype::ContentRef),
+    Status(crate::ctype::ContentRef),
+    Block(crate::ctype::ContentRef),
+    TeamEntry(crate::ctype::ContentRef),
+    Weather(crate::ctype::ContentRef),
+    UnitType(crate::ctype::ContentRef),
+    /// Content families not yet carrying an original handle retain their current representation.
     Content { kind: u8, id: ContentId },
     Access(LAccess),
     Sequence(Rc<LogicSequence>),
+    Array(Rc<LogicArray>),
     Boolean(bool),
     Data(Rc<LogicData>),
-    Object(u64),
 }
+/// Non-top-level values from TypeIO.readObjectBoxed retain their BuildingBox
+/// positions and shared UnitBox bodies. Memory/processor afterRead unboxes the
+/// top-level value only.
 #[derive(Clone, Debug)]
-pub struct LogicData(pub crate::io::type_io::Object);
+pub struct LogicData(pub crate::io::type_io::Object<crate::ctype::ContentRef, crate::TilePosition>);
 impl PartialEq for LogicData {
     fn eq(&self, other: &Self) -> bool {
         use crate::io::type_io::Object;
@@ -36,12 +48,23 @@ impl PartialEq for LogicData {
             (Object::Double(a), Object::Double(b)) => {
                 (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
             }
-            (Object::Point2(a), Object::Point2(b)) => a == b,
+            (Object::Point2(a), Object::Point2(b)) => *a.borrow() == *b.borrow(),
+            (Object::IntSeq(a), Object::IntSeq(b)) => *a.borrow() == *b.borrow(),
+            (Object::Point2Array(a), Object::Point2Array(b)) => a.ptr_eq(b),
+            (Object::Bytes(a), Object::Bytes(b)) => a.ptr_eq(b),
+            (Object::Booleans(a), Object::Booleans(b)) => a.ptr_eq(b),
+            (Object::Vec2Array(a), Object::Vec2Array(b)) => a.ptr_eq(b),
+            (Object::Ints(a), Object::Ints(b)) => a.ptr_eq(b),
+            (Object::Objects(a), Object::Objects(b)) => a.ptr_eq(b),
             (Object::Vec2(a), Object::Vec2(b)) => {
+                let a = a.borrow();
+                let b = b.borrow();
                 ((a.x.is_nan() && b.x.is_nan()) || a.x.to_bits() == b.x.to_bits())
                     && ((a.y.is_nan() && b.y.is_nan()) || a.y.to_bits() == b.y.to_bits())
             }
-            (Object::TechNode(ak, ai), Object::TechNode(bk, bi)) => ak == bk && ai == bi,
+            (Object::TechNode(a), Object::TechNode(b)) => a == b,
+            (Object::Unit(a), Object::Unit(b)) => a == b,
+            (Object::UnitBox(a), Object::UnitBox(b)) => a.ptr_eq(b),
             (Object::UnitCommand(a), Object::UnitCommand(b)) => a == b,
             _ => false,
         }
@@ -49,6 +72,26 @@ impl PartialEq for LogicData {
 }
 
 impl LogicObject {
+    pub fn content_key(&self) -> Option<ContentKey> {
+        match self {
+            Self::Item(reference) | Self::Liquid(reference) | Self::Status(reference)
+            | Self::Block(reference) | Self::TeamEntry(reference) | Self::Weather(reference)
+            | Self::UnitType(reference) => Some(reference.public_key()),
+            Self::Content { kind, id } => Some(ContentKey {
+                content_type: ContentType::ALL[*kind as usize],
+                id: *id,
+            }),
+            _ => None,
+        }
+    }
+    pub fn unlockable_key(&self) -> Option<ContentKey> {
+        self.content_key().filter(|key| matches!(
+            key.content_type,
+            ContentType::Item | ContentType::Liquid | ContentType::Status | ContentType::Block
+            | ContentType::Team | ContentType::Unit | ContentType::Weather | ContentType::Sector
+            | ContentType::Planet
+        ))
+    }
     pub fn string(value: &str) -> Self {
         Self::String(value.encode_utf16().collect::<Vec<_>>().into())
     }
@@ -59,21 +102,28 @@ impl LogicObject {
         }
     }
 }
+/// An actual Java Object[] allocation, distinct from the query Seq.
+/// The outer Rc shares identity; mutation changes this one original array.
+#[derive(Debug)]
+pub struct LogicArray {
+    pub items: std::cell::RefCell<Vec<Option<LogicObject>>>,
+}
+impl PartialEq for LogicArray {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
 // Source: Arc/arc-core/src/arc/struct/Seq.java
 #[derive(Clone, Debug)]
 pub struct LogicSequence {
     pub ordered: bool,
-    pub items: Vec<Option<LogicObject>>,
+    pub items: std::cell::RefCell<Vec<Option<LogicObject>>>,
 }
 impl PartialEq for LogicSequence {
     fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self, other) || self.ordered && other.ordered && self.items == other.items
-    }
-}
-impl std::ops::Deref for LogicSequence {
-    type Target = Vec<Option<LogicObject>>;
-    fn deref(&self) -> &Self::Target {
-        &self.items
+        std::ptr::eq(self, other)
+            || self.ordered && other.ordered && *self.items.borrow() == *other.items.borrow()
     }
 }
 
@@ -100,9 +150,9 @@ impl LVar {
             sync_time: 0,
         }
     }
-    pub fn building(&self) -> Option<EntityId> {
+    pub fn building(&self) -> Option<BuildingRef> {
         match self.obj() {
-            Some(LogicObject::Building(id)) => Some(*id),
+            Some(LogicObject::Building(reference)) => Some(reference.clone()),
             _ => None,
         }
     }

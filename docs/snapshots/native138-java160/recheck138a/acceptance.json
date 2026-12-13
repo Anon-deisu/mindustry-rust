@@ -1,0 +1,26 @@
+{
+  "status": "PASS_TARGETED_REAL_JAVA160_BUILD_AND_BREAK",
+  "snapshot": "diagnostic138a",
+  "accepted_utc": "2026-12-07T18:10:15.219867+00:00",
+  "source_manifest_sha256": "d0b73f363ca8eaca2ad0499f4beaca84fee26c1fe1763ba99f0dd7c2759faeaf",
+  "client_sha256": "45c4f87a84827cba4290cff78104d0537818df262b521c88ed3cddcb73087dde",
+  "official_java_jar_sha256": "c3e5f934f237d2383febe4ad4ea05d895aabe45a75e1181d0b4363c94f1c41d9",
+  "run_sha256": "c3abb3a2b46924b0dbefaf1bbbeeb70213070257fd4e7c33aef1d2659b3aac6a",
+  "client_exit_code": 0,
+  "server_exit_code": 0,
+  "observed": [
+    "Real Rust desktop client joins the official Java160 server via ordinary UI; actual Player212 is retained in Playing.",
+    "Frame850 client trace reads Duo at tile115,84 with250hp; Java console query reads duo while1 player remains connected.",
+    "After the two actual right-click operations, frame950 client trace has no building at115,84 and no turret; Java same-tile query reads air while1 player remains connected.",
+    "Client remains Playing through both operations and naturally exits1000 frames with0; server exits0 after explicit exit."
+  ],
+  "scope": "BeginPlace/BeginBreak repaired user chain against official160 only. No full protocol/server/playthrough compatibility assertion. Sandbox instant construction; no noninstant build progress or combat tested.",
+  "capture_review": "Captures retained with hashes in run.json; tool image delivery yielded no visible image in this agent. Acceptance is based on paired live client/server state traces, not a new visual claim.",
+  "input": "Existing --hidden --input-script only, isolated copied profiles; no socket fixture or OS foreground input.",
+  "evidence": {
+    "input.events": "1337b8c590cdeed229256c4dab473921f1e5ecad8340bdd9d282653af61aa357",
+    "client-stderr.log": "6e3451189406e96e2f3bfec61b600567fe63a805adf426acd0cccfc4afd2d212",
+    "server-stdout.log": "d5f628e6b9db2d9d19073cc031001b661cf5aaae790c711a2b0318160a7c257b",
+    "server-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}

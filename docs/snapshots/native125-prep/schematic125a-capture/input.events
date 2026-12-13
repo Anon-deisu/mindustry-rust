@@ -1,0 +1,69 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+210 trace loaded
+215 move 100 500
+240 key f8 down
+241 key f8 up
+250 text globalThis.s125seed=null; Events.on(EventType.SchematicCreateEvent,e=>{globalThis.s125seed=e.schematic;}); "schematic-listener-armed"
+260 key enter down
+261 key enter up
+280 capture D:/MDT/mindustryrust/target/verification/native125-prep/schematic125a-capture/listener-armed.png
+295 key f8 down
+296 key f8 up
+310 key escape down
+311 key escape up
+325 move 847.5 401.25
+326 left down
+327 left up
+345 move 675 513
+346 left down
+347 left up
+360 text 选择区域
+375 capture D:/MDT/mindustryrust/target/verification/native125-prep/schematic125a-capture/controls-filtered.png
+385 move 969 225
+386 left down
+387 left up
+400 key period down
+401 key period up
+415 capture D:/MDT/mindustryrust/target/verification/native125-prep/schematic125a-capture/controls-bound.png
+425 key escape down
+426 key escape up
+435 key escape down
+436 key escape up
+445 key escape down
+446 key escape up
+460 move 753 507
+461 key period down
+470 move 821 543
+475 key period up
+495 capture D:/MDT/mindustryrust/target/verification/native125-prep/schematic125a-capture/captured.png
+510 move 675 1000
+511 left down
+512 left up
+525 capture D:/MDT/mindustryrust/target/verification/native125-prep/schematic125a-capture/name-dialog.png
+535 text native125-schematic
+545 key enter down
+546 key enter up
+580 capture D:/MDT/mindustryrust/target/verification/native125-prep/schematic125a-capture/saved-ui.png
+595 key escape down
+596 key escape up
+605 key escape down
+606 key escape up
+607 move 100 650
+608 left down
+609 move 900 85
+610 left up
+615 key f8 down
+616 key f8 up
+630 text (()=>{const s=s125seed,q=s.tiles.copy(),t=new Schematic(q,s.tags,s.width,s.height);t.labels=s.labels;const x=t.tiles.first(),r=x.rotation;x.rotation=(r+1)%4;const same=s.tiles.first().rotation===x.rotation;x.rotation=r;t.labels.add("native125");t.tags.put("native125","shared");s.save();return [t!==s,t.tiles===q,q!==s.tiles,t.tags===s.tags,t.labels===s.labels,x===s.tiles.first(),same,s.labels.contains("native125"),s.tags.get("native125")].join("|")})()
+640 key enter down
+641 key enter up
+680 capture D:/MDT/mindustryrust/target/verification/native125-prep/schematic125a-capture/schematic-result.png
+695 trace final

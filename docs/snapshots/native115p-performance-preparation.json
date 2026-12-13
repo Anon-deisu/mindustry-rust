@@ -1,0 +1,95 @@
+{
+  "prepared_utc": "2026-12-05T07:48:15.381104+00:00",
+  "source_snapshot": "diagnostic115p-src",
+  "source_manifest_sha256": "9a715c9d4f6dfe5588563574e8ff44acb6c95f77b29754d5f7e377d3f9293add",
+  "source_files_checked": 1791,
+  "source_hash_mismatches": [],
+  "executable_sha256": "d00f58593a9ab2406b045132e8ef97ae009c23126cff2223ca105e99ca767f98",
+  "input_sha256": "d5a4f75aca7109601e33bcb6f297a35f531613fb058b119302a3311bd3ce51e7",
+  "profile": "native115p-performance-profile",
+  "profile_initial_files": [],
+  "preseeded_settings": false,
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115p-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native115p-performance-profile",
+    "--hidden",
+    "--frames",
+    "260",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native115p-performance-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native115p-performance.events",
+    "--map",
+    "D:\\MDT\\mindustryrust\\target\\assets\\maps\\default\\maze.msav"
+  ],
+  "root_authorization": "one real paused-maze Settings/Developer enable, FPS/title drag/plus/minus/wheel scale route; natural exit then actual settings read; minimal restart only to prove restore",
+  "geometry": {
+    "physical_viewport": [
+      1350,
+      1050
+    ],
+    "ui_scale": 1.5,
+    "paused_settings": [
+      847.5,
+      401.25
+    ],
+    "developer_entry": [
+      675,
+      693
+    ],
+    "stats_checkbox": [
+      675,
+      381
+    ],
+    "default_panel_top_left": [
+      15,
+      15
+    ],
+    "default_panel_width": 525,
+    "default_plus_center": [
+      504,
+      51
+    ],
+    "zoom1_1_minus_center": [
+      500,
+      55
+    ],
+    "title_drag_from": [
+      150,
+      51
+    ],
+    "title_drag_to": [
+      450,
+      251
+    ],
+    "wheel_pointer": [
+      450,
+      350
+    ],
+    "wheel_steps": [
+      3,
+      -2
+    ],
+    "font_measure_evidence": "Owner read actual font.woff cmap/hmtx; Ready widest Chinese row bound448px < min495px, so width525px; header42px."
+  },
+  "expected_persisted_keys": [
+    "process-performance-stats",
+    "process-performance-stats-x",
+    "process-performance-stats-y",
+    "process-performance-stats-scale"
+  ],
+  "expected_final_scale": 1.1,
+  "root_exe_sha256_before": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
+  "dist_sha256_before": "78744410f114a240386a328ff0b0ff02cd60b1c24008f757341107811c77a7ed"
+}

@@ -1,0 +1,28 @@
+{
+  "status": "ACCEPTED_TARGETED_METADATA_TEXT_FIELDS",
+  "snapshot": "diagnostic133a",
+  "pid": 16696,
+  "exit_code": 0,
+  "exe_sha256": "97c1d39d1065342e281c32ed821ce1eed95d0c3168950cbfabca83daeda2a5f9",
+  "source_manifest_sha256": "299356e52ecd60f635e3c7dfd3786763eec21c6cfe70505a10dc4d6bbe7522a6",
+  "run_sha256": "3050022af8cbf036d2876beb958ecbcb6d100ed8215012c2d23ba10a38036298",
+  "observations": [
+    "Existing native125 schematic name replaced through actual arrow selection, then abc + Left + X yields abXc.",
+    "Empty real description accepts first, Enter, last as two visible lines without submitting dialog.",
+    "Cancel returns original library; both existing .msch files remain byte-identical."
+  ],
+  "unchanged_schematic_files": {
+    "native125-schematic.msch": true,
+    "native127-preview.msch": true
+  },
+  "scope_limits": [
+    "No clipboard or IME, tag editor, persistence, Home/Delete or chat behavior is claimed."
+  ],
+  "captures": {
+    "cancel-library.png": "7be0f4886a3b9af274232efec912a1a75183b62d89b406914fc322f50d38cb9b",
+    "description.png": "3fca7eb2bb9e3f5e32be2d63fe6c8901b9f6e13940491895819954263520015c",
+    "metadata-open.png": "3bfc1c458f23c32755e03f03685ca99546271b5d1705376e4ac1164f8bcf1dc1",
+    "name-middle.png": "d6260dd2f59955bb338a3acc9d503043ab33542eb83680913aa51f9f5f459ba9"
+  },
+  "os_input_or_clipboard": false
+}

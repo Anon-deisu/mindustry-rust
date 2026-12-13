@@ -1,0 +1,57 @@
+10 capture D:/MDT/mindustryrust/target/verification/native149/runtime/menu.png
+10 trace menu
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 262.5
+36 left down
+37 left up
+65 move 675 525
+66 left down
+67 left up
+95 move 675 1006.5
+96 left down
+97 left up
+230 capture D:/MDT/mindustryrust/target/verification/native149/runtime/world.png
+230 trace world
+250 key e down
+251 key e up
+270 capture D:/MDT/mindustryrust/target/verification/native149/runtime/planet.png
+270 trace planet
+290 key e down
+291 key e up
+305 capture D:/MDT/mindustryrust/target/verification/native149/runtime/planet-after-first-close.png
+330 capture D:/MDT/mindustryrust/target/verification/native149/runtime/returned.png
+330 trace returned
+
+355 key escape down
+356 key escape up
+365 move 855 401.25
+366 left down
+367 left up
+390 move 675 693
+391 left down
+392 left up
+405 capture D:/MDT/mindustryrust/target/verification/native149/runtime/developer.png
+410 move 675 147
+411 left down
+412 left up
+425 capture D:/MDT/mindustryrust/target/verification/native149/runtime/console-enabled.png
+430 key escape down
+431 key escape up
+435 key escape down
+436 key escape up
+440 key escape down
+441 key escape up
+450 key f8 down
+451 key f8 up
+455 capture D:/MDT/mindustryrust/target/verification/native149/runtime/console-open.png
+460 text (function () { const block = Blocks.message; const original = block.configureSound; const click = Sounds.click; if (typeof click !== "object" || click === null) throw new Error("Sounds.click must be a native Sound object"); if (block.configureSound !== click) throw new Error("Message default configureSound must retain Sounds.click identity"); if (Blocks.switchBlock.configureSound !== Sounds.none) throw new Error("Switch configureSound must retain Sounds.none identity"); const registered = Sounds.getSoundId(click); if (registered < 0 || Sounds.getSound(registered) !== click) throw new Error("Generated registry must preserve Sound identity"); if (Sounds.getSound(-2147483648) !== Sounds.none) throw new Error("Unknown registry ID must return Sounds.none"); try { block.configureSound = Sounds.explosion; if (block.configureSound !== Sounds.explosion) throw new Error("Sound assignment must retain the original object"); block.configureSound = Sounds.none; if (block.configureSound !== Sounds.none) throw new Error("None is a real Sound object, not null"); } finally { block.configureSound = original; } if (block.configureSound !== original) throw new Error("Canonical configureSound restoration failed"); return "SOUND149_PASS identity assignment registry restoration"; })();
+470 key enter down
+471 key enter up
+490 capture D:/MDT/mindustryrust/target/verification/native149/runtime/sound-result.png
+490 trace sound-result
+500 key f8 down
+501 key f8 up
+520 capture D:/MDT/mindustryrust/target/verification/native149/runtime/after-console.png
+520 trace after-console

@@ -1,74 +1,145 @@
 // Source: core/src/mindustry/world/modules/ItemModule.java
 // Source: core/src/mindustry/world/modules/LiquidModule.java
-/// Per-observed-module flow samples. Java's static arrays are an allocation cache;
-/// ownership here lets independently observed inventories retain their own samples.
-#[derive(Clone, Debug)]
-pub(crate) struct Flow {
-    samples: Vec<Vec<f32>>,
-    sums: Vec<f32>,
-    display: Vec<f32>,
-    seen: Vec<bool>,
-    index: usize,
-    added: usize,
-    window: usize,
-    poll_time: f32,
-    display_time: f32,
-    active: bool,
+use crate::arc::{math::WindowedMean, util::interval::Interval};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FlowClass {
+    Items,
+    Liquids,
 }
 
-impl Flow {
-    pub fn new(count: usize, window: usize) -> Self {
+/// A module's nullable flow field points at the original shared sample array.
+/// The class owns sums, displayed values, seen bits and both timer slots.
+#[derive(Clone, Debug)]
+pub(crate) struct Flow {
+    class: FlowClass,
+    samples: Rc<RefCell<Vec<WindowedMean>>>,
+}
+struct FlowCache {
+    timer: Interval,
+    samples: Option<Rc<RefCell<Vec<WindowedMean>>>>,
+    sums: Option<Vec<f32>>,
+    display: Option<Vec<f32>>,
+    seen: BTreeSet<usize>,
+}
+impl FlowCache {
+    fn new() -> Self {
         Self {
-            samples: vec![vec![0.0; window]; count],
-            sums: vec![0.0; count],
-            display: vec![-1.0; count],
-            seen: vec![false; count],
-            index: 0,
-            added: 0,
-            window,
-            poll_time: 0.0,
-            display_time: 0.0,
-            active: false,
+            timer: Interval::new(2),
+            samples: None,
+            sums: None,
+            display: None,
+            seen: BTreeSet::new(),
         }
     }
-    pub fn add(&mut self, id: usize, amount: f32) {
-        if self.active {
-            self.sums[id] += amount;
+}
+thread_local! {
+    static ITEM_FLOW: RefCell<FlowCache> = RefCell::new(FlowCache::new());
+    static LIQUID_FLOW: RefCell<FlowCache> = RefCell::new(FlowCache::new());
+}
+impl FlowClass {
+    fn with<R>(self, action: impl FnOnce(&mut FlowCache) -> R) -> R {
+        match self {
+            Self::Items => ITEM_FLOW.with(|cache| action(&mut cache.borrow_mut())),
+            Self::Liquids => LIQUID_FLOW.with(|cache| action(&mut cache.borrow_mut())),
         }
     }
-    pub fn update(&mut self, time: f32) {
-        if time - self.poll_time < 10.0 && time >= self.poll_time {
-            return;
+    pub fn invalidate_arrays(self) {
+        self.with(|cache| {
+            cache.samples = None;
+            cache.sums = None;
+            cache.display = None;
+        });
+    }
+    fn window(self) -> usize {
+        match self {
+            Self::Items => 12,
+            Self::Liquids => 6,
         }
-        self.poll_time = time;
-        self.active = true;
-        let refresh = time - self.display_time >= 15.0 || time < self.display_time;
-        if refresh {
-            self.display_time = time;
-        }
-        self.added = (self.added + 1).min(self.window);
-        for id in 0..self.sums.len() {
-            self.samples[id][self.index] = self.sums[id];
-            self.seen[id] |= self.sums[id] > 0.0;
-            self.sums[id] = 0.0;
-            if refresh {
-                self.display[id] = if self.added == self.window {
-                    self.samples[id].iter().sum::<f32>() / self.window as f32 / 10.0
-                } else {
-                    -1.0
-                };
+    }
+}
+impl Flow {
+    /// Poll before resizing or attaching flow, exactly like updateFlow(). The
+    /// count is from the current canonical content registry, not an old module.
+    pub fn update<T: Default + Clone>(
+        slot: &mut Option<Self>,
+        values: &mut Vec<T>,
+        class: FlowClass,
+        time: f32,
+        count: usize,
+    ) {
+        class.with(|cache| {
+            if !cache.timer.get(1, 10.0, time) {
+                return;
             }
-        }
-        self.index = (self.index + 1) % self.window;
+            if values.len() != count {
+                values.resize(count, T::default());
+            }
+            let initialize = slot
+                .as_ref()
+                .is_none_or(|flow| flow.samples.borrow().len() != count)
+                || cache.sums.is_none()
+                || cache.samples.is_none();
+            if initialize {
+                if cache
+                    .samples
+                    .as_ref()
+                    .is_none_or(|samples| samples.borrow().len() != values.len())
+                {
+                    cache.samples = Some(Rc::new(RefCell::new(
+                        (0..values.len())
+                            .map(|_| WindowedMean::new(class.window()))
+                            .collect(),
+                    )));
+                    cache.sums = Some(vec![0.0; values.len()]);
+                    cache.display = Some(vec![0.0; values.len()]);
+                    // Java does not clear the static Bits on allocation.
+                } else {
+                    for mean in cache.samples.as_ref().unwrap().borrow_mut().iter_mut() {
+                        mean.reset();
+                    }
+                    cache.sums.as_mut().unwrap().fill(0.0);
+                    cache.seen.clear();
+                }
+                cache.display.as_mut().unwrap().fill(-1.0);
+                *slot = Some(Self {
+                    class,
+                    samples: Rc::clone(cache.samples.as_ref().unwrap()),
+                });
+            }
+            let refresh = cache.timer.get_first(15.0, time);
+            let mut samples = slot.as_ref().unwrap().samples.borrow_mut();
+            for id in 0..values.len() {
+                let amount = cache.sums.as_ref().unwrap()[id];
+                samples[id].add(amount);
+                if amount > 0.0 {
+                    cache.seen.insert(id);
+                }
+                cache.sums.as_mut().unwrap()[id] = 0.0;
+                if refresh {
+                    cache.display.as_mut().unwrap()[id] = if samples[id].has_enough_data() {
+                        samples[id].mean() / 10.0
+                    } else {
+                        -1.0
+                    };
+                }
+            }
+        });
+    }
+    pub fn add(&self, id: usize, amount: f32) {
+        self.class
+            .with(|cache| cache.sums.as_mut().unwrap()[id] += amount);
     }
     pub fn rate(&self, id: usize) -> f32 {
-        if self.active {
-            self.display[id] * 60.0
-        } else {
-            -1.0
-        }
+        self.class.with(|cache| {
+            cache
+                .display
+                .as_ref()
+                .map_or(-1.0, |display| display[id] * 60.0)
+        })
     }
     pub fn has(&self, id: usize) -> bool {
-        self.seen[id]
+        self.class.with(|cache| cache.seen.contains(&id))
     }
 }

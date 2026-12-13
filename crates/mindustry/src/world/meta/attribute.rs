@@ -36,6 +36,21 @@ impl Default for AttributeRegistry {
     }
 }
 impl AttributeRegistry {
+    /// ContentParser resolves the exact name before invoking Attribute.add.
+    pub(crate) fn get_or_add(&mut self, name: &str) -> &Attribute {
+        if let Some(&id) = self.map.get(name) {
+            return &self.all[id];
+        }
+        self.add(name)
+    }
+    /// Data patches only append. Keep all pre-map entries and their original IDs.
+    pub(crate) fn restore_membership(&mut self, count: usize) {
+        self.all.truncate(count);
+        self.map.clear();
+        for entry in &self.all {
+            self.map.insert(entry.name.clone(), entry.id);
+        }
+    }
     pub fn add(&mut self, name: impl Into<String>) -> &Attribute {
         let name = name.into();
         let id = self.all.len();

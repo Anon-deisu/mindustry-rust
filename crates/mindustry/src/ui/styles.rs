@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     arc::graphics::Color,
-    graphics::draw::{DrawList, FontKind, align},
+    graphics::draw::{DrawList, FontKind},
 };
 use std::collections::BTreeMap;
 
@@ -28,17 +28,7 @@ impl Drawable {
                     a: parent_alpha,
                     ..WHITE
                 };
-                list.text(
-                    code.to_string(),
-                    [
-                        bounds.x + bounds.width / 2.0,
-                        bounds.y + bounds.height / 2.0,
-                    ],
-                    scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
-                );
+                list.glyph_drawable(*code, FontKind::Icon, bounds.rect());
             }
             Self::Region(region) => {
                 list.color = Color {
@@ -85,17 +75,7 @@ impl Drawable {
                     ..WHITE
                 };
                 let code = icon_code(name).expect("Styles references a registered Icon glyph");
-                list.text(
-                    code.to_string(),
-                    [
-                        bounds.x + bounds.width / 2.0,
-                        bounds.y + bounds.height / 2.0,
-                    ],
-                    scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
-                );
+                list.glyph_drawable(code, FontKind::Icon, bounds.rect());
             }
         }
     }

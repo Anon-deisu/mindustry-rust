@@ -1,0 +1,42 @@
+{
+  "prepared_utc": "2026-12-05T07:17:08.383525+00:00",
+  "source_snapshot": "diagnostic115c-src",
+  "source_manifest_sha256": "44d2badee7c4713972e0e227db4dfb547891a2c25f358e0485b914a7b1d373b9",
+  "executable_sha256": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
+  "profile": "native115c-planet-profile",
+  "profile_initial_files": [],
+  "input_source": "native114c-campaign.events frames20-146 only; root-approved short Planet/Research route; no Launch",
+  "input_sha256": "629b8491b6c03dfc8c891dc013a2b6ec16f6c9dee75983c5c893981b3130024f",
+  "template_sha256": "363648f7d2588c8c5886168714930e97209f009a13b320768f6a4b3e2b665422",
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115c-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native115c-planet-profile",
+    "--hidden",
+    "--frames",
+    "160",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native115c-planet.events",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native115c-planet-final.png"
+  ],
+  "first_run_passed": {
+    "run": "native115c-cache-run.json",
+    "run_sha256": "4c19a67733721c43a7927a82bb6f34efcaa91c62553a81b41b8880467a982838",
+    "pid": 51552,
+    "exit_code": 0,
+    "actual_checks": "six baseline states and cached CopperWall183->177->180 passed; loaded/wall/final images viewed"
+  },
+  "root_authorization": "root explicit second160-frame route after first baseline/cache PASS",
+  "root_exe_sha256_before": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8"
+}

@@ -1,0 +1,130 @@
+{
+  "recorded_utc": "2026-12-07T09:12:00.814818+00:00",
+  "executable": "Mindustry-Bundled.exe",
+  "executable_bytes": 75440640,
+  "executable_sha256": "dfa118619571b292edd25baa47bbbf7c29dbbb524ac23cfe8b933035bb24a7aa",
+  "embedded_archive_offset": 197018,
+  "embedded_archive_bytes": 75181895,
+  "embedded_archive_sha256": "55c92064168527354ad42dfc613ce220fec8ced1344305b3a12bc65f749f42f6",
+  "embedded_files_verified": 2926,
+  "embedded_asset_files": 2881,
+  "embedded_asset_bytes": 65259103,
+  "official_asset_files_verified": 2874,
+  "game_snapshot": "diagnostic129a",
+  "embedded_game_sha256": "8d7a9a6914b457be74b955b1c0c67b663ab47f76fc4a526f703d8d015832c0bc",
+  "game_source_commit": null,
+  "game_source_base_commit": "f73c7d4fa4cff0a1e45a0037d8185b9a15acb5c1",
+  "game_source_binding": "Complete corresponding source archive, exactly matched to the immutable 129a manifest; the base commit is not represented as the bundled final source.",
+  "game_source_manifest_sha256": "6242c617d65c8b68be3835713c142ca88ff0dd439f35c3acf40ab315980443fd",
+  "source_archive": "Mindustry-Bundled-Source.zip",
+  "source_archive_bytes": 6397101,
+  "source_archive_sha256": "5289371da3fb4573f7fd01e8e09aefcad7e6e9171c86ebd197ffa58278afa6ca",
+  "game_source_files_verified": 1946,
+  "source_archive_entries_reread_verified": 2016,
+  "source_archive_complete_actual_bytes_readback": true,
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "5c8b1ef8189547306483276c6060fe9eef515ee9bc6c166b091af0f129776296"
+  },
+  "build_evidence": "target/verification/delivery129a/bundle-staging/build-evidence.json",
+  "native_acceptance": "Accepted according to the linked 129a root record; current wrapper not executed.",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native129a-acceptance.json",
+    "sha256": "d614473c70202199f064260582620f02830d5d2cb37ecf789a929e806f0190a0",
+    "verified": [
+      "128a real AirFactory plan clear/restore, silicon and power supply, visible progress growth and produced Flares; Reconstructor actual Dagger payload changes output row to Mace; idle TankAssembler Vanquish row.",
+      "128b existing processor Variables displays amber 11 and rising pulse; Sensor copper and totalItems selected through actual picker, property tooltip displayed, normal Apply/reopen and clipboard code agree.",
+      "128b normally executed mlog reads real logicids.dat counts 262/56/20/11; Globals displays four original Lookup entries.",
+      "128b real Overdrive adjacent power changes boost from 0 to 50 percent; Afflict real adjacent HeatSource changes heat from 0 to 1000 and bar from 0 to 100 percent.",
+      "129a actual headless JavaScript observes real GlobalVars/LVar/VarEntry identities and lookup, temporary changes/removals restore the original entries; normal exit 0.",
+      "129a actual desktop initializes assets and captures native menu during startup fade, normal 5-frame exit 0.",
+      "129a frozen workspace check and desktop/server builds have zero errors; root verified all 1946 source bytes against manifest and both executables once."
+    ],
+    "scope_limits": [
+      "Versioned 128a/128b observations remain those original versions, not repeated 129a gameplay tests; original record limitations apply.",
+      "Full game port and full Java/mod/network compatibility remain unfinished. No Menus wave130 code is included.",
+      "No runtime validation of new mod update download flow, client production RPCs, server menu replies, Force/TargetDummy/activation or carried-building bars.",
+      "No SetProp, parameter tooltip, mobile long press, full factory capacity cycle, custom assembler liquid plans, or external concurrent executor replacement validation.",
+      "129a public script API remains limited to the explicitly bound types/methods in its package; not complete JavaScript compatibility."
+    ]
+  },
+  "game_native_execution_evidence": {
+    "native128-bars/acceptance128a.json": {
+      "record": "target/verification/native128-bars/acceptance128a.json",
+      "sha256": "8433d545ba072573d46b5f37699b9a3724fb4824fed2177d16ead665458f0613"
+    },
+    "native128-logic128b/acceptance.json": {
+      "record": "target/verification/native128-logic128b/acceptance.json",
+      "sha256": "8150c37a626d5ba85b4db5b47e6f41bbebcdedea980596d2469f8396ddf64b08"
+    },
+    "native128-defense128b/acceptance.json": {
+      "record": "target/verification/native128-defense128b/acceptance.json",
+      "sha256": "0a6731eaf4a05bd0466e8f6ae3e6d2819bed9e0ddce7342bd8097def244d2b26"
+    },
+    "native128-server/acceptance.json": {
+      "record": "target/verification/native128-server/acceptance.json",
+      "sha256": "39eff1445793d85ad887874710f282e88b0cefe64cd477427224f49e24013af4"
+    },
+    "native129-api/acceptance.json": {
+      "record": "target/verification/native129-api/acceptance.json",
+      "sha256": "2975443488114d6076dff8d680d074b417b7ad27ca47affca45a4fdd47a1838e"
+    },
+    "native128-startup129a/acceptance.json": {
+      "record": "target/verification/native128-startup129a/acceptance.json",
+      "sha256": "9ebfc4d9fc5fdfdfb73e5071c1f90ba52e3ee4dd58192fd8df709cd81a5ad75d"
+    },
+    "root-native126c-acceptance.json": {
+      "record": "target/verification/root-native126c-acceptance.json",
+      "sha256": "b8008999ad5ba720396157289cc2299d146deaa2442cedd192c523c20fb951fe"
+    }
+  },
+  "root_artifact_record": {
+    "record": "target/verification/delivery129a/root-artifact-129a.prepared.json",
+    "sha256": "4111546d1c80894144e701e329115d88940755e4e7f723ac37f25afe25f95fe1"
+  },
+  "historical_supplements": {
+    "historical-visual-supplement122.json": {
+      "record": "target/verification/root-visual-supplement122.json",
+      "sha256": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b"
+    },
+    "historical-visual-supplement123.json": {
+      "record": "target/verification/root-visual-supplement123.json",
+      "sha256": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4"
+    },
+    "historical-game-native-acceptance123g.json": {
+      "record": "target/verification/root-native123g-acceptance.json",
+      "sha256": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b"
+    },
+    "historical-game-native-acceptance124b.json": {
+      "record": "target/verification/root-native124b-acceptance.json",
+      "sha256": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495"
+    },
+    "historical-game-native-acceptance125d.json": {
+      "record": "target/verification/root-native125d-acceptance.json",
+      "sha256": "b83c111b71a127608659bd2b6f6e77f07427149f71acb3c064c6816a6fbbfb5e"
+    },
+    "historical-game-native-acceptance125e.json": {
+      "record": "target/verification/root-native125e-acceptance.json",
+      "sha256": "9db0993b60b93a2ea928995cfe3af78619ac57e0af39d5a12fa7b8200c209ae2"
+    }
+  },
+  "versioned_native_scope": "Exact native scopes and runtime versions are listed in the root acceptance and supplied evidence records; no whole-game or all-mod API claim.",
+  "vendored_boa_gc": {
+    "source_files_verified": 28,
+    "source_archive_prefix": "game/vendor/boa_gc-0.20.0/",
+    "license_expression": "Unlicense OR MIT",
+    "embedded_licenses": [
+      "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-MIT",
+      "docs/licenses/vendor/boa_gc-0.20.0/LICENSE-UNLICENSE"
+    ],
+    "source_lock_sha256": "97d4a71e52c66935ceb4cf3129724e11c0076927dd2fe0467a0e2d51349bcd22",
+    "game_cargo_patch_and_lock_verified": true,
+    "license_review_sha256": "719bdff7c9c3c78f0235413ca1138744f1097442f2b25cac7c6ed351a1110933"
+  },
+  "current_wrapper_native_executions": 0,
+  "cache_policy": "one fixed managed cache; completion marker reuses same package; only obsolete previous-manifest files are removed on package update",
+  "user_data": "%APPDATA%/MindustryRust/user-data; outside resource cache; explicit --data-dir overrides through the original game parser",
+  "runtime_processes": "Rust bootstrap plus the unchanged embedded diagnostic129a game child; bootstrap waits for and returns the actual child exit code"
+}

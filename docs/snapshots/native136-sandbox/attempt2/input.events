@@ -1,0 +1,36 @@
+10 capture D:\MDT\mindustryrust\target\verification\native136-sandbox\attempt2\version.png
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+230 key 3 down
+231 key 3 up
+233 key 1 down
+234 key 1 up
+240 move 803 525
+260 capture D:\MDT\mindustryrust\target\verification\native136-sandbox\attempt2\conveyor-valid.png
+260 trace conveyor-valid
+270 scroll -1
+290 capture D:\MDT\mindustryrust\target\verification\native136-sandbox\attempt2\conveyor-rotated.png
+300 move 675 525
+320 capture D:\MDT\mindustryrust\target\verification\native136-sandbox\attempt2\conveyor-invalid.png
+325 right down
+326 right up
+340 key 8 down
+341 key 8 up
+343 key 2 down
+344 key 2 up
+350 move 800 650
+370 capture D:\MDT\mindustryrust\target\verification\native136-sandbox\attempt2\factory-valid.png
+370 trace factory-valid
+380 right down
+381 right up
+395 key 4 down
+396 key 4 up
+410 capture D:\MDT\mindustryrust\target\verification\native136-sandbox\attempt2\liquid-category.png
+410 trace liquid-category

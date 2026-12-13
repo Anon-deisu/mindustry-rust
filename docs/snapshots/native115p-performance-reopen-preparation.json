@@ -1,0 +1,37 @@
+{
+  "prepared_utc": "2026-12-05T07:49:54.837916+00:00",
+  "source_snapshot": "diagnostic115p-src",
+  "source_manifest_sha256": "9a715c9d4f6dfe5588563574e8ff44acb6c95f77b29754d5f7e377d3f9293add",
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115p-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native115p-performance-profile",
+    "--hidden",
+    "--frames",
+    "40",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native115p-performance-reopen-final.png"
+  ],
+  "profile": "D:\\MDT\\mindustryrust\\target\\verification\\native115p-performance-profile",
+  "uses_actual_previous_profile": true,
+  "settings_sha256_before": "b773d35788bb18982c7956fcb5e3d9f36b41062aaee2a8049f15fd96ec58a7c5",
+  "settings_values_before": {
+    "process-performance-stats": true,
+    "process-performance-stats-scale": 1.0999999046325684,
+    "process-performance-stats-x": 0.37735849618911743,
+    "process-performance-stats-y": 0.319642037153244
+  },
+  "input_script": null,
+  "manual_settings_edits": false,
+  "authorization": "Root approved shortest same-profile no-input restart to confirm restored geometry after realUI enable/drag/zoom"
+}

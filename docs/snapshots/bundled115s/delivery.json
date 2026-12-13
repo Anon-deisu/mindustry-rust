@@ -1,0 +1,350 @@
+{
+  "installed_utc": "2026-12-05T10:29:06.908265+00:00",
+  "snapshot": "diagnostic115s",
+  "authorization": "Root accepted actual115s loopback Maze, completed Duo and Builder factory initialization/generation/continuous running, then authorized bundle replacement after client/server naturalexit0.",
+  "delivered_executable": "D:\\MDT\\mindustryrust\\dist\\Mindustry-Bundled.exe",
+  "executable_bytes": 73596928,
+  "executable_sha256": "4219f4f60ced14fee7709c6c8bd7b71b2dc54c55b5427075af1944f7cc3cb84b",
+  "previous_dist_sha256": "943070bab69fae2eed6640322b596ad114b5196e8124e7c7a430bf45c50d4a7f",
+  "copied_file_count": 45,
+  "all_copied_paths_lengths_hashes_match": true,
+  "copied_files": {
+    "LICENSE": {
+      "bytes": 32422,
+      "sha256": "963392e038d7bea128e55cc67dd691c204593db3527060667f0c82f0f0a1be64"
+    },
+    "Mindustry-Bundled-manifest.json": {
+      "bytes": 13106,
+      "sha256": "0fcd3261c002156d1e1d9f2259d675492cdd90d4bfe8f0e8bbf9d1d159ff437d"
+    },
+    "Mindustry-Bundled-README.txt": {
+      "bytes": 3556,
+      "sha256": "5807b5f6963955cf13bfd68387c49d14979e89fc9c02ca7ea5da52ad3b7fdc28"
+    },
+    "Mindustry-Bundled-SHA256.txt": {
+      "bytes": 529,
+      "sha256": "732da4b52ba83bbce9b50e69536afa5f637406efcb4dc119c1feff2ea5997817"
+    },
+    "Mindustry-Bundled-Source.zip": {
+      "bytes": 5865365,
+      "sha256": "a82de6ddee91719aadc4b2c9a254e2b65806ea114bb28feb8797ed3077f9e427"
+    },
+    "Mindustry-Bundled.exe": {
+      "bytes": 73596928,
+      "sha256": "4219f4f60ced14fee7709c6c8bd7b71b2dc54c55b5427075af1944f7cc3cb84b"
+    },
+    "NOTICE": {
+      "bytes": 4929,
+      "sha256": "cc1f1db70f8dc07a1186672b729a7aeb515581962086e2fb0f466134d847d2f3"
+    },
+    "docs/licenses/ARC-LICENSE": {
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "docs/licenses/FREETYPE-LICENSE": {
+      "bytes": 6743,
+      "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f"
+    },
+    "docs/licenses/FREETYPE-SYS-SOURCES.json": {
+      "bytes": 1615,
+      "sha256": "9c0d19eb698b49304d2c6a777955524d8ca11844afa3ea77a88b83dab5e1b553"
+    },
+    "docs/licenses/OPENJDK17-LICENSE": {
+      "bytes": 19274,
+      "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726"
+    },
+    "docs/licenses/OPENJDK17-SOURCES.json": {
+      "bytes": 3240,
+      "sha256": "6c12d7ad84136430fb12c5c6c074191238f170e2f6567f59d477020e271978f1"
+    },
+    "docs/licenses/SOURCES.json": {
+      "bytes": 2247,
+      "sha256": "a6b8d6d82750dd58d7a94bc6528738083c3d7e62340f9e5620b44328618a463d"
+    },
+    "docs/licenses/bootstrap/adler2-2.0.1/LICENSE-0BSD": {
+      "bytes": 665,
+      "sha256": "861399f8c21c042b110517e76dc6b63a2b334276c8cf17412fc3c8908ca8dc17"
+    },
+    "docs/licenses/bootstrap/adler2-2.0.1/LICENSE-APACHE": {
+      "bytes": 10860,
+      "sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb"
+    },
+    "docs/licenses/bootstrap/adler2-2.0.1/LICENSE-MIT": {
+      "bytes": 1023,
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "docs/licenses/bootstrap/block-buffer-0.10.4/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/block-buffer-0.10.4/LICENSE-MIT": {
+      "bytes": 1082,
+      "sha256": "d5c22aa3118d240e877ad41c5d9fa232f9c77d757d4aac0c2f943afc0a95e0ef"
+    },
+    "docs/licenses/bootstrap/cfg-if-1.0.5/LICENSE-APACHE": {
+      "bytes": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "docs/licenses/bootstrap/cfg-if-1.0.5/LICENSE-MIT": {
+      "bytes": 1057,
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    "docs/licenses/bootstrap/cpufeatures-0.2.17/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/cpufeatures-0.2.17/LICENSE-MIT": {
+      "bytes": 1082,
+      "sha256": "ae9baa7beea910273c2f384c2a6b721fb7bd02bda3436074a1072e4ee689f985"
+    },
+    "docs/licenses/bootstrap/crc32fast-1.5.0/LICENSE-APACHE": {
+      "bytes": 11358,
+      "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    },
+    "docs/licenses/bootstrap/crc32fast-1.5.0/LICENSE-MIT": {
+      "bytes": 1097,
+      "sha256": "61d383b05b87d78f94d2937e2580cce47226d17823c0430fbcad09596537efcf"
+    },
+    "docs/licenses/bootstrap/crypto-common-0.1.7/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/crypto-common-0.1.7/LICENSE-MIT": {
+      "bytes": 1065,
+      "sha256": "3521672491a3479422d5fe1aca6645dd2984090f85da6e5205abfb18fb7a6897"
+    },
+    "docs/licenses/bootstrap/digest-0.10.7/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/digest-0.10.7/LICENSE-MIT": {
+      "bytes": 1057,
+      "sha256": "9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba"
+    },
+    "docs/licenses/bootstrap/flate2-1.1.9/LICENSE-APACHE": {
+      "bytes": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "docs/licenses/bootstrap/flate2-1.1.9/LICENSE-MIT": {
+      "bytes": 1062,
+      "sha256": "025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112"
+    },
+    "docs/licenses/bootstrap/generic-array-0.14.7/LICENSE": {
+      "bytes": 1107,
+      "sha256": "c09aae9d3c77b531f56351a9947bc7446511d6b025b3255312d3e3442a9a7583"
+    },
+    "docs/licenses/bootstrap/libc-0.2.191/LICENSE-APACHE": {
+      "bytes": 9723,
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    "docs/licenses/bootstrap/libc-0.2.191/LICENSE-MIT": {
+      "bytes": 1066,
+      "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e"
+    },
+    "docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE": {
+      "bytes": 1213,
+      "sha256": "4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b"
+    },
+    "docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE-APACHE.md": {
+      "bytes": 10174,
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    "docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE-MIT.md": {
+      "bytes": 1212,
+      "sha256": "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d"
+    },
+    "docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE-ZLIB.md": {
+      "bytes": 984,
+      "sha256": "0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39"
+    },
+    "docs/licenses/bootstrap/sha2-0.10.9/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/sha2-0.10.9/LICENSE-MIT": {
+      "bytes": 1138,
+      "sha256": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1"
+    },
+    "docs/licenses/bootstrap/simd-adler32-0.3.10/LICENSE.md": {
+      "bytes": 1078,
+      "sha256": "42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d"
+    },
+    "docs/licenses/bootstrap/typenum-1.20.0/LICENSE": {
+      "bytes": 17,
+      "sha256": "db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a"
+    },
+    "docs/licenses/bootstrap/typenum-1.20.0/LICENSE-APACHE": {
+      "bytes": 10835,
+      "sha256": "516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406"
+    },
+    "docs/licenses/bootstrap/typenum-1.20.0/LICENSE-MIT": {
+      "bytes": 1083,
+      "sha256": "a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f"
+    },
+    "docs/licenses/bootstrap/version_check-0.9.5/LICENSE-APACHE": {
+      "bytes": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "docs/licenses/bootstrap/version_check-0.9.5/LICENSE-MIT": {
+      "bytes": 1085,
+      "sha256": "b7e650f3fce5c53249d1cdc608b54df156a97edd636cf9d23498d0cfe7aec63e"
+    }
+  },
+  "manifest_sha256": "0fcd3261c002156d1e1d9f2259d675492cdd90d4bfe8f0e8bbf9d1d159ff437d",
+  "source_zip_bytes": 5865365,
+  "source_zip_sha256": "a82de6ddee91719aadc4b2c9a254e2b65806ea114bb28feb8797ed3077f9e427",
+  "source_manifest_sha256": "a29029c04be9d0370cff281d712cbc2caed751d15caca21bc76bf523a4a11c99",
+  "source_files": 1791,
+  "source_archive_complete_actual_bytes_readback": true,
+  "source_archive_entries_reread_verified": 1843,
+  "composition_record": "target/verification/bundled115s/composition-verification.json",
+  "composition_record_sha256": "320b0b8ba9326ecc9639b72f66aa97ee0acd724dec5f9912d8de928df0858b46",
+  "game_native_acceptance": {
+    "record": "target/verification/native115s-network-acceptance.json",
+    "sha256": "4020f953c15a9dcfcb8cb5e74df1f278e46204f249091029318a9555c3631eed",
+    "scope": "One115s server and one115s desktop: real Join UI, actual127.0.0.1 peer, original Maze sandbox world/player, actual completed Duo builds, PayloadSource416 configured to Evoke58, factory initialization and released-unit continuous running, real client Save UI, matching server/client map and unit evidence, then natural process exits. Known active-Quit error notice is recorded, not accepted as clean UX.",
+    "not_full_game_or_complete_ai_behavior_acceptance": true,
+    "run": {
+      "file": "network115s-run.json",
+      "sha256": "9edbf9bf0f5e26c04bff87914c6222378c4b5e7d8ea664be28a1b8ef90266b64",
+      "client_pid": 2016,
+      "server_pid": 30520,
+      "client_exit_code": 0,
+      "server_exit_code": 0,
+      "client_termination": "natural_exit",
+      "server_termination": "natural_exit",
+      "client_end_utc": "2026-12-05T09:56:05.216942+00:00",
+      "server_end_utc": "2026-12-05T09:56:05.267797+00:00",
+      "client_executable_sha256": "0197ccdfb5681fdcc59c007d2eec6ac6bd22f4a7e0a43bac92e7ccdebb729724",
+      "server_executable_sha256": "c2dfee0a86c02081f2ab055d5144c6713b96cff5aa6b04848cefe88ac75a30dc"
+    },
+    "client_start_utc": "2026-12-05T09:42:11.640558+00:00",
+    "server_start_utc": "2026-12-05T09:42:14.036715+00:00",
+    "world_readback": {
+      "file": "network115s-world-readback.json",
+      "sha256": "0a9c62a6ca370876914e43eee4896968cac7455daa14cd2cc218b3a5b7c2a7f9",
+      "checks": {
+        "dimensions_equal": true,
+        "before_after_floor_overlay_equal": true,
+        "before_client_floor_overlay_equal": true,
+        "after_client_floor_overlay_equal": true,
+        "after_client_full_block_grid_equal": true,
+        "target_before_air": true,
+        "target_after_completed_duo": true,
+        "target_client_completed_duo": true
+      },
+      "failed_checks": [],
+      "dimensions": [
+        256,
+        256
+      ],
+      "actual_duo_target": [
+        112,
+        79
+      ],
+      "actual_completed_duo_tiles": [
+        [
+          112,
+          73
+        ],
+        [
+          112,
+          74
+        ],
+        [
+          112,
+          75
+        ],
+        [
+          112,
+          76
+        ],
+        [
+          112,
+          77
+        ],
+        [
+          112,
+          78
+        ],
+        [
+          112,
+          79
+        ]
+      ],
+      "old_planned_target_114_84_not_claimed": true,
+      "build_before_air_after_client_completed": true,
+      "all_floor_overlay_sha256": "6f24e09d7b9e35799f028c85a97a155c138681c5fe7e56ec2461186866788ce3",
+      "after_client_floor_overlay_block_sha256": "9522eef552a3df391b430a492dd68bc6949903093bb02126987902f2137bb301",
+      "after_client_block_grid_differences": 0
+    },
+    "builder_readback": {
+      "file": "network115s-builder-readback.json",
+      "sha256": "e22987f60c3dc8450f8aacebc77b5922854d94ba8dfca17685dcf021b6163868",
+      "checks": {
+        "emitted_has_configured_evoke_source": true,
+        "server_emitted_has_released_evoke_world_entity": true,
+        "server_emitted_evoke_controllers_are_generic_factory_tag2": true,
+        "server_after_has_released_evoke_world_entity": true,
+        "server_after_evoke_controllers_are_generic_factory_tag2": true,
+        "server_after_same_sources_configuration_cleared": true,
+        "client_has_released_evoke_world_entity": true,
+        "client_evoke_controllers_are_generic_factory_tag2": true,
+        "client_same_sources_configuration_cleared": true
+      },
+      "failed_checks": [],
+      "source_coordinate": [
+        117,
+        90
+      ],
+      "source_block": 416,
+      "emitted_source_unit_configuration": 58,
+      "after_client_source_configuration_cleared": true,
+      "fixed_source_factory": {
+        "kind": "Builder",
+        "always_flee": true,
+        "flee_range": 500.0,
+        "only_assist": false
+      },
+      "controller_wire_boundary": "Serialized tag2 is generic factory, not the live Builder object or its internal state. Fixed115s Evoke source maps to Builder(always_flee=true,flee_range500,only_assist=false). Real source configuration, release, positions across saves and uninterrupted runtime establish the original crashing load/create/update chain, not every flee/assist/turret/plan behavior.",
+      "complete_builder_ai_behavior_tested": false
+    },
+    "released_evoke_counts": {
+      "server_emitted": 3,
+      "server_after": 8,
+      "client": 8
+    },
+    "root_visual_acceptance": "Root personally reviewed actual Source/released-unit/client-save images and both actual save readbacks; accepted initialization, generation and continuous running in this one session.",
+    "known_remaining_issues": [
+      {
+        "name": "active_quit_connection_closed_notice",
+        "actual_sequence": "Client Save UI completed, Escape to Pause, Quit and confirmation, serverplayers0, then main-menu Connection closed error notice. Server was still running. Confirming the notice and pressing menu Quit exited client0; only then server received exit and exited0.",
+        "screenshot": "network115s-disconnected-menu.png",
+        "owner": "/root/network_quit_notice120",
+        "requires_new_native_run_for_this_acceptance": false
+      },
+      {
+        "name": "minimap_shutdown_diagnostic",
+        "actual_stderr_line": "Minimap pixmap is not initialized",
+        "scope": "Observed client stderr line retained; process exit was0. No suppression or clean-log claim."
+      }
+    ],
+    "known_observation_corrections": {
+      "initial-menu": "Desktop capture was briefly occluded by unrelated desktop windows; not game-state evidence.",
+      "remote-loopback-card": "Actual next screen was already the Maze world, not a remote-server card; acceptance uses independently observed loopback sockets, actual name and server players, not this label.",
+      "duo-built": "Desktop terminal occluded part of the image; actual observed save proves seven Duo tiles112,73..79, not a single expected114,84 build.",
+      "evoke-option-hover": "No tooltip text is claimed; emitted save proves the actual selected content was evoke58.",
+      "disconnected-menu": "Main menu with actual red Connection closed error notice after active Quit; not clean-disconnect UX."
+    }
+  },
+  "current_wrapper_native_executions": 0,
+  "historical_bootstrap_native_dates_preserved": true,
+  "immutable_exe_archive_source_zip_unchanged_during_install": true,
+  "protected_root_files_unchanged": {
+    "Mindustry.exe": "b9e75957156ab0bd7b8aa5329397905054465a2d1c90c371f3be18e2c6e821b4",
+    "current-build.json": "393ec5700764853cf9c0c5de45fbdf09981baf0cc9bf8b88fe6a71584e38385c",
+    "Play-Mindustry.cmd": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c"
+  },
+  "user_cache_or_data_touched": false,
+  "new_builds_or_native_after_candidate_verification": 0
+}

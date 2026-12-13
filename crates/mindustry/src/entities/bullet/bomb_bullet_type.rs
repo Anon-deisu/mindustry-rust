@@ -4,17 +4,17 @@ use super::BasicBulletType;
 pub struct BombBulletType {
     pub basic: BasicBulletType,
 }
-impl Default for BombBulletType {
-    fn default() -> Self {
-        Self::new(1.0, 1.0)
+impl BombBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(1.0, 1.0, registry)
     }
 }
 impl BombBulletType {
-    pub fn new(damage: f32, radius: f32) -> Self {
-        Self::with_sprite(damage, radius, "shell")
+    pub fn new(damage: f32, radius: f32, registry: &crate::content::ContentRegistry) -> Self {
+        Self::with_sprite(damage, radius, "shell", registry)
     }
-    pub fn with_sprite(damage: f32, radius: f32, sprite: impl Into<String>) -> Self {
-        let mut basic = BasicBulletType::with_sprite(0.7, 0.0, sprite);
+    pub fn with_sprite(damage: f32, radius: f32, sprite: impl Into<String>, registry: &crate::content::ContentRegistry) -> Self {
+        let mut basic = BasicBulletType::with_sprite(0.7, 0.0, sprite, registry);
         basic.splash_damage_radius = radius;
         basic.splash_damage = damage;
         basic.collides_tiles = false;

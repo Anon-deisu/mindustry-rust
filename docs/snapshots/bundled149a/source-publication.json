@@ -1,0 +1,9 @@
+{
+  "display_version": "release build 160 (Rust port)",
+  "snapshot": "diagnostic149a-src",
+  "source_manifest": "target/verification/diagnostic149a-src.json",
+  "source_manifest_sha256": "9313026477e047c53bcec00079e1c06ad26a29d0ba39e5961e7d52c5f576f279",
+  "base_source_commit": "d8e4d6f51a37de20c9259f16b5ac71dec788abe3",
+  "exact_source": "Mindustry-Bundled-Source.zip/game + game-source-manifest.json",
+  "publication_status": "Complete accepted fixed149a source, including unchanged boa_gc vendor tree and source-lock, is included in the matching archive."
+}

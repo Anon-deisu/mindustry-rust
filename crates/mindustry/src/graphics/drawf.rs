@@ -9,6 +9,105 @@ use crate::arc::{graphics::Color, math::Mathf};
 pub struct Drawf;
 
 impl Drawf {
+    /// Drawf.underwater forwards the deferred body to the floor pass. No batch
+    /// color, blend, Z, or bullet data is captured by the original Runnable.
+    pub fn underwater(draw: &mut DrawList, body: super::draw::UnderwaterDraw) {
+        draw.underwater_draw.push(body);
+    }
+
+    /// ArmorPlateAbility's Shaders.armor pass. `time` is the already scaled
+    /// source shader time, not world ticks.
+    pub fn unit_armor(
+        draw: &mut DrawList,
+        region: &TextureRegion,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        progress: f32,
+        time: f32,
+        color: Color,
+    ) {
+        draw.color = color;
+        draw.push(Primitive::UnitArmor {
+            region: region.name.clone(),
+            center: [x, y],
+            size: [
+                region.width * region.scale * draw.scale[0],
+                region.height * region.scale * draw.scale[1],
+            ],
+            rotation,
+            progress,
+            time,
+        });
+    }
+    /// Drawf.construct(x, y, region, color, rotation, progress, alpha, time).
+    pub fn construct(
+        draw: &mut DrawList,
+        x: f32,
+        y: f32,
+        region: &TextureRegion,
+        color: Color,
+        rotation: f32,
+        progress: f32,
+        alpha: f32,
+        time: f32,
+    ) {
+        Self::construct_sprite(draw, x, y, region, color, rotation, progress, alpha, time);
+        draw.reset();
+    }
+    fn construct_sprite(
+        draw: &mut DrawList,
+        x: f32,
+        y: f32,
+        region: &TextureRegion,
+        mut color: Color,
+        rotation: f32,
+        progress: f32,
+        alpha: f32,
+        time: f32,
+    ) {
+        color.a = alpha;
+        draw.push(Primitive::UnitBuild {
+            region: region.name.clone(),
+            center: [x, y],
+            size: [
+                region.width * region.scale * draw.scale[0],
+                region.height * region.scale * draw.scale[1],
+            ],
+            rotation,
+            progress,
+            time: -time / 20.0,
+            color,
+        });
+    }
+    /// Building overload also draws the original vertical scan line.
+    pub fn construct_building(
+        draw: &mut DrawList,
+        building: &crate::world::Building,
+        region: &TextureRegion,
+        color: Color,
+        rotation: f32,
+        progress: f32,
+        alpha: f32,
+        time: f32,
+        size: f32,
+    ) {
+        Self::construct_sprite(
+            draw, building.x, building.y, region, color, rotation, progress, alpha, time,
+        );
+        draw.color = Color {
+            a: alpha,
+            ..Pal::ACCENT
+        };
+        line_angle_center(
+            draw,
+            building.x + Mathf::sin_scaled(time, 20.0, size / 2.0),
+            building.y,
+            90.0,
+            size,
+        );
+        draw.reset();
+    }
     pub fn light_circle(
         draw: &mut DrawList,
         x: f32,
@@ -100,10 +199,16 @@ impl Drawf {
         } else {
             1.0
         };
-        let alpha = draw.color.a;
+        // Draw.getColorAlpha reads the packed batch color before the vertex
+        // shader expands its alpha. Draw.alpha packs the faded caps again.
+        let color = draw.color;
+        let packed = color.to_float_bits();
+        let alpha = (Color::float_to_int_color(packed) >> 24) as f32 / 255.0;
         if alpha >= 1.0 / 255.0 {
+            let mix = draw.mix;
+            draw.mix = packed_vertex_color(mix.to_float_bits());
             if fade > 0.0001 {
-                draw.color.a = fade * alpha;
+                draw.color = packed_vertex_color(with_alpha(color, fade * alpha).to_float_bits());
                 draw.sprite(
                     &start.name,
                     x,
@@ -120,20 +225,13 @@ impl Drawf {
                     end.height * scale * end.scale,
                     rotation,
                 );
-                draw.color.a = alpha;
             }
+            draw.color = packed_vertex_color(packed);
             draw.stroke = 12.0 * scale;
-            let dx = x2 - x - 2.0 * vx;
-            let dy = y2 - y - 2.0 * vy;
-            draw.sprite(
-                &line.name,
-                (x + x2) / 2.0,
-                (y + y2) / 2.0,
-                (dx * dx + dy * dy).sqrt(),
-                draw.stroke,
-                Mathf::angle(dx, dy),
-            );
+            textured_line(draw, &line.name, x + vx, y + vy, x2 - vx, y2 - vy);
             draw.stroke = 1.0;
+            draw.color = color;
+            draw.mix = mix;
         }
         if light {
             Self::light_line(draw, x, y, x2, y2, 30.0, Color::ORANGE, 0.3);
@@ -150,15 +248,22 @@ impl Drawf {
         align: i32,
         ui_scale: f32,
     ) {
+        // Native glyphs already bake Scl; DrawList's normalized scale divides
+        // it once. The source FontData scale is 0.25 / Scl * scale.
+        let _ = ui_scale;
         draw.color = color;
-        draw.text(
+        let integer_positions = draw.text_integer_positions;
+        draw.text_integer_positions = false;
+        draw.text_with_rotation_alignment(
             text,
             [x, y],
-            0.25 / ui_scale * scale,
+            0.25 * scale,
             rotation,
-            align,
+            align | super::draw::align::TOP,
             FontKind::Outline,
+            Some(align),
         );
+        draw.text_integer_positions = integer_positions;
         draw.color = Color {
             r: 1.0,
             g: 1.0,
@@ -254,8 +359,9 @@ impl Drawf {
                 draw.triangle([[x, y], points[0], points[1]]);
             }
         } else {
-            draw.line([x, y], points[0]);
-            draw.line([x, y], points[1]);
+            for &[ex, ey] in &points[..2] {
+                crate::entities::effect::lines::line(draw, x, y, ex, ey, true);
+            }
         }
     }
     pub fn additive(
@@ -645,6 +751,13 @@ fn with_alpha(mut color: Color, alpha: f32) -> Color {
     color.a = alpha;
     color
 }
+// Arc SpriteBatch passes normalized ABGR bytes to the shader. DrawList
+// commands supply the shader's resulting float tint directly.
+pub(super) fn packed_vertex_color(packed: f32) -> Color {
+    let mut tint = Color::rgba8888(packed.to_bits().swap_bytes());
+    tint.a *= 255.0 / 254.0;
+    tint
+}
 fn sprite(draw: &mut DrawList, region: &TextureRegion, x: f32, y: f32, rotation: f32) {
     draw.sprite(
         &region.name,
@@ -687,13 +800,35 @@ fn rect_edges(x: f32, y: f32, w: f32, h: f32) -> [([f32; 2], [f32; 2]); 4] {
         ([x, y + h], [x, y]),
     ]
 }
+/// Arc Lines.line(region, ..., false), retaining its uncapped endpoints and UVs.
+pub(crate) fn textured_line(draw: &mut DrawList, region: &str, x: f32, y: f32, x2: f32, y2: f32) {
+    let half_stroke = draw.stroke / 2.0;
+    let length = Mathf::len(x2 - x, y2 - y);
+    let dx = (x2 - x) / length * half_stroke;
+    let dy = (y2 - y) / length * half_stroke;
+    // DrawList's UV order is bottom-left, bottom-right, top-right, top-left;
+    // Arc Fill.quad's first point is the top-left.
+    draw.textured_quad(
+        region,
+        [
+            [x + dy, y - dx],
+            [x2 + dy, y2 - dx],
+            [x2 - dy, y2 + dx],
+            [x - dy, y + dx],
+        ],
+        [draw.color; 4],
+    );
+}
+
 fn dash_line(draw: &mut DrawList, x: f32, y: f32, x2: f32, y2: f32, divisions: i32) {
     for i in (0..divisions).step_by(2) {
         let a = i as f32 / divisions as f32;
         let b = (i as f32 + 1.0) / divisions as f32;
-        draw.line(
-            [x + a * (x2 - x), y + a * (y2 - y)],
-            [x + b * (x2 - x), y + b * (y2 - y)],
+        crate::entities::effect::lines::line(
+            draw,
+            x + a * (x2 - x), y + a * (y2 - y),
+            x + b * (x2 - x), y + b * (y2 - y),
+            true,
         );
     }
 }
@@ -707,7 +842,7 @@ fn fill_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotat
             .collect(),
     ));
 }
-fn line_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotation: f32) {
+pub fn line_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotation: f32) {
     let space = 360.0 / sides as f32;
     let half = draw.stroke / 2.0 / Mathf::cos_deg(space / 2.0);
     let r1 = radius - half;
@@ -727,7 +862,7 @@ fn line_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotat
 fn line_square(draw: &mut DrawList, x: f32, y: f32, radius: f32, rotation: f32) {
     line_poly(draw, x, y, 4, radius, rotation - 45.0);
 }
-fn axis_square(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
+pub(super) fn axis_square(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
     let x = x - radius;
     let y = y - radius;
     let size = radius * 2.0;

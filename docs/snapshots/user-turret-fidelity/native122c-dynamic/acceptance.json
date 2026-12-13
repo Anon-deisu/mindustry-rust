@@ -1,0 +1,92 @@
+{
+  "status": "SALVO_CONTROLLED_FIRING_RECOIL_HEAT_CONFIRMED_ENEMY_AUTOTARGET_NOT_EXERCISED",
+  "accepted_utc": "2026-12-06T05:55:05.378935+00:00",
+  "source_snapshot": "target/verification/diagnostic122c-src",
+  "exe_sha256": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
+  "source_manifest_sha256": "95f080a90a6d3860540919685c38bcc8ffa72193e0f05d506823c6203e656589",
+  "route": "Real main menu -> Maze -> Sandbox; select/place Salvo and adjacent ItemSource; configure copper; click HUD wave button; Ctrl-click Salvo; hold left mouse to shoot; release and Ctrl-click core to return. Native input-script only dispatches ordinary handlers. No world injection.",
+  "runs": [
+    {
+      "pid": 13608,
+      "frames": 1500,
+      "exit_code": 0,
+      "result": "Copper supply filled turret30; genuine wave2 Dagger spawned/pathing but still far out of range.",
+      "user_settings_unchanged": true
+    },
+    {
+      "pid": 13616,
+      "frames": 3500,
+      "exit_code": 0,
+      "result": "Actual controlled shooting produced live bullets, muzzle flashes, side-part motion, barrel recoil and heat/cooldown; returned to core unit. Real Dagger still traversed Maze outside turret range through run end.",
+      "user_settings_unchanged": true
+    }
+  ],
+  "verified": [
+    "Actual ItemSource.output_item=Some(0) and Salvo.total_ammo=30 before shooting.",
+    "Frame701 has1 live bullet,704 has2,707 has4. The turret trace tuple second field is total_ammo, not shot count.",
+    "Framebuffer contact sheet shows cold aligned barrel before fire; separately transformed side parts, rearward barrel movement and additive orange barrel heat during burst; recovered shape and cold tip after release.",
+    "Measured barrel colored tip shifts9physical pixels at frame716 within original2.5world*camera4=10pixel maximum; cooled frame758 tip region exactly matches pre-fire698 decodedRGB.",
+    "Original user settings were unchanged within both runs; both frame-limited processes exited normally."
+  ],
+  "not_accepted": [
+    "Enemy automatic targeting/firing was not exercised; closest sampled Dagger after releasing control stayed outside190world-unit range. The manual shot route is not an autonomous-combat pass.",
+    "Exact runtime warmup/recoil/heat floats and every burst tick were not instrumented.",
+    "This covers Salvo only, not the user broad report about most turret fidelity."
+  ],
+  "production_source_changes": [],
+  "no_additional_runs_planned": true,
+  "pixel_measurement": {
+    "method": "Offline actual-framebuffer inspection and decoded RGB sampling; no simulation state injection.",
+    "same_camera_aim": true,
+    "barrel_center_column_x": 674,
+    "barrel_top_colored_edge_y_by_frame": {
+      "698": 497,
+      "716": 506,
+      "740": 503,
+      "758": 497
+    },
+    "observed_downward_recoil_pixels_frame716_vs698": 9,
+    "original_max_recoil_pixels_at_camera4": 10,
+    "frame698_cold_barrel_plateau": [
+      150,
+      111,
+      98
+    ],
+    "frame716_hot_barrel_plateau": [
+      255,
+      159,
+      98
+    ],
+    "frame758_cooled_barrel_plateau": [
+      150,
+      111,
+      98
+    ],
+    "recovered_tip_region_identical_to_pre_fire": true,
+    "closest_sampled_enemy_after_control_release": {
+      "frame": 2720,
+      "unit_id": 354,
+      "position": [
+        979.13434,
+        1057.4883
+      ],
+      "distance_from_salvo": 353.81049628879805
+    },
+    "salvo_range_world_units": 190,
+    "capture_samples_do_not_directly_measure_runtime_warmup_recoil_heat_floats": true
+  },
+  "evidence": {
+    "target\\verification\\user-turret-fidelity\\native122c-dynamic\\run.json": "6d69fbe833aa2304c64e8a76d3b514da6845934aae3fd9b7f237e7f06389ae18",
+    "target\\verification\\user-turret-fidelity\\native122c-dynamic\\stderr.log": "1ae71c1adf1378b865db8c6a4f34072fe820df5f732adc7b324ffd90e7a48949",
+    "target\\verification\\user-turret-fidelity\\native122c-dynamic\\controlled-and-wave\\run.json": "77c0ec74a57dec9f57509892009194089c1b1e110757243b7dd1b15b6dc79877",
+    "target\\verification\\user-turret-fidelity\\native122c-dynamic\\controlled-and-wave\\stderr.log": "899b0add8783cee0dc3761067d530d43e3bb45d72811ecb2a3d86e4a2294079c",
+    "target\\verification\\user-turret-fidelity\\native122c-dynamic\\controlled-and-wave\\input.events": "492824b6f4a3459d4b3c32243b9e20e29e05da88a646115148022f8a1686d696",
+    "target\\verification\\user-turret-fidelity\\native122c-dynamic\\reference.md": "bb09e2596b726ed76ba7385d3dfea91b27c72d53671217db81f5ecd7abb0d541",
+    "target\\verification\\user-turret-fidelity\\native122c-dynamic\\selected-traces.log": "0fadea2299439be102118cf83d9fe7b9227f71a7eba74817420cf77c06128d28",
+    "target\\verification\\user-turret-fidelity\\native122c-dynamic\\salvo-motion-contact.png": "a29a8e4a2b5467bd420e187f027405b684e8e2b73ad4916331897ad088e7b8ae",
+    "target\\verification\\user-turret-fidelity\\native122c-dynamic\\dynamic-pixels.json": "c9b2d3dcca7db5c139976ff45308c7a113b4eabf1b4782a5fd74677d7c11fdbd",
+    "target\\verification\\user-turret-fidelity\\native122c-dynamic\\controlled-and-wave\\firing-698.png": "6df884c987f3ef9b36a95380129c4b961028ff763f063d5336177bcc99016c99",
+    "target\\verification\\user-turret-fidelity\\native122c-dynamic\\controlled-and-wave\\firing-716.png": "215c72b2715774b8c0d57badbec92448befd0c901d7a072b07ed6a54380fafd0",
+    "target\\verification\\user-turret-fidelity\\native122c-dynamic\\controlled-and-wave\\controlled-recovered.png": "a9271d244e567bcdb34681425beb9106ab6c563b61eb1c76244e2ab6c0232844"
+  }
+}

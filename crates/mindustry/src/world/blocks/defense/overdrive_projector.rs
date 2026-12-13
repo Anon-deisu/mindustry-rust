@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/defense/OverdriveProjector.java
 use super::{lerp_delta, read_f32};
 use crate::{
-    ContentId, EntityId,
+    EntityId,
     arc::{
         graphics::Color,
         math::{Mathf, Rand},
@@ -14,9 +14,10 @@ use crate::{
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct OverdriveProjector {
-    pub block: Block,
+    pub(crate) declared_regions: Vec<String>,
+    pub(super) top_region: Option<TextureRegion>,
     pub reload: f32,
     pub range: f32,
     pub speed_boost: f32,
@@ -28,8 +29,7 @@ pub struct OverdriveProjector {
     pub phase_color: Color,
 }
 impl OverdriveProjector {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.solid = true;
         block.update = true;
         block.group = BlockGroup::Projectors;
@@ -39,8 +39,11 @@ impl OverdriveProjector {
         block.emit_light = true;
         block.light_radius = 50.0;
         block.env_enabled |= env::SPACE;
+        block.ambient_sound = "loopCircuit".into();
+        block.ambient_sound_volume = 0.13;
         Self {
-            block,
+            declared_regions: Vec::new(),
+            top_region: None,
             reload: 60.0,
             range: 80.0,
             speed_boost: 1.5,
@@ -93,7 +96,7 @@ impl OverdriveBuild {
     }
     pub fn update_tile(
         &mut self,
-        block: &OverdriveProjector,
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
         delta: f32,
         context: &mut impl OverdriveContext,
     ) {
@@ -106,27 +109,60 @@ impl OverdriveBuild {
             delta,
         );
         self.charge += self.heat * delta;
-        if block.has_boost {
+        if definition.with_overdrive(|config| config.has_boost) {
             self.phase_heat =
                 lerp_delta(self.phase_heat, self.base.optional_efficiency, 0.1, delta);
         }
-        if self.charge >= block.reload {
+        if self.charge >= definition.with_overdrive(|config| config.reload) {
+            let range = definition.with_overdrive(|config| self.real_range(config));
             self.charge = 0.0;
-            for id in context.nearby_overdrivable_buildings(&self.base, self.real_range(block)) {
-                context.apply_boost(id, self.real_boost(block), block.reload + 1.0);
+            for id in context.nearby_overdrivable_buildings(&self.base, range) {
+                let (boost, duration) = definition
+                    .with_overdrive(|config| (self.real_boost(config), config.reload + 1.0));
+                if id == self.base.id {
+                    self.base.apply_boost(boost, duration, true);
+                } else {
+                    context.apply_boost(id, boost, duration);
+                }
             }
         }
         if self.base.efficiency > 0.0 {
             self.use_progress += self.base.delta(delta);
         }
-        if self.use_progress >= block.use_time {
+        if self.use_progress >= definition.with_overdrive(|config| config.use_time) {
             context.consume(&mut self.base);
-            self.use_progress %= block.use_time;
+            self.use_progress %= definition.with_overdrive(|config| config.use_time);
         }
     }
     pub fn draw(
         &self,
         block: &OverdriveProjector,
+        base: &Block,
+        top: &TextureRegion,
+        time: f32,
+        lod_alpha: f32,
+        lod_enabled: bool,
+        draw: &mut DrawList,
+    ) {
+        Self::draw_fields(
+            &self.base,
+            block,
+            base,
+            self.heat,
+            self.phase_heat,
+            top,
+            time,
+            lod_alpha,
+            lod_enabled,
+            draw,
+        );
+    }
+    pub fn draw_fields(
+        building: &Building,
+        block: &OverdriveProjector,
+        base: &Block,
+        heat: f32,
+        phase_heat: f32,
         top: &TextureRegion,
         time: f32,
         lod_alpha: f32,
@@ -138,32 +174,32 @@ impl OverdriveBuild {
         }
         let f = 1.0 - (time / 100.0) % 1.0;
         let mut color = block.base_color;
-        color.lerp(block.phase_color, self.phase_heat);
+        color.lerp(block.phase_color, phase_heat);
         draw.color = color;
         draw.color.a =
-            self.heat * Mathf::absin(time, 50.0 / std::f32::consts::TAU, 1.0) * 0.5 * lod_alpha;
+            heat * Mathf::absin(time, 50.0 / std::f32::consts::TAU, 1.0) * 0.5 * lod_alpha;
         draw.sprite(
             &top.name,
-            self.base.x,
-            self.base.y,
+            building.x,
+            building.y,
             top.width * top.scale,
             top.height * top.scale,
             0.0,
         );
         draw.color.a = lod_alpha;
-        let size = block.block.size as f32 * 8.0;
+        let size = base.size as f32 * 8.0;
         let r = ((2.0 - f * 2.0).clamp(0.0, 1.0) * size / 2.0 - f - 0.2).max(0.0);
         let w = (0.5 - f).clamp(0.0, 1.0) * size;
         let mut points = Vec::with_capacity(8);
         for [dx, dy] in [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]] {
-            points.push([self.base.x + dx * r + dy * w, self.base.y + dy * r - dx * w]);
+            points.push([building.x + dx * r + dy * w, building.y + dy * r - dx * w]);
             if f < 0.5 {
-                points.push([self.base.x + dx * r - dy * w, self.base.y + dy * r + dx * w]);
+                points.push([building.x + dx * r - dy * w, building.y + dy * r + dx * w]);
             }
         }
         draw.push(Primitive::Polyline {
             points,
-            stroke: (2.0 * f + 0.1) * self.heat,
+            stroke: (2.0 * f + 0.1) * heat,
             closed: true,
         });
         draw.reset();

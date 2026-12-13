@@ -1,0 +1,10 @@
+{
+  "snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic136a-src",
+  "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic136a-src.json",
+  "manifest_sha256": "43e21e60fd87823157dbd744a2b731a41b5db4aa87396b2eb6f101caaac20598",
+  "source_files": 1955,
+  "changed_files": 28,
+  "ran_cargo": false,
+  "ran_tests": false,
+  "ran_native": false
+}

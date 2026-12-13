@@ -1,0 +1,18 @@
+[
+  {
+    "file": "crates/desktop/src/native_ui_scene.rs",
+    "exit_code": 0
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/content_info_dialog.rs",
+    "exit_code": 0
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+    "exit_code": 0
+  },
+  {
+    "file": "crates/mindustry/src/ui/mod.rs",
+    "exit_code": 0
+  }
+]

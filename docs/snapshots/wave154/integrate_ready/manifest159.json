@@ -1,0 +1,370 @@
+{
+  "task": "integrate_ready",
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_PASSED_PENDING_PARENT_ACCEPTANCE",
+  "snapshot": "ONE159a",
+  "baseline": "ONE158a",
+  "source_manifest": "ONE159a-final.json",
+  "source_manifest_sha256": "bd7d3051660c242b45e36c7db248950505dcaa7aed18a42493eee7ba1a12207c",
+  "files": [
+    {
+      "path": "crates/desktop/src/lib.rs",
+      "base_sha256": "947a73bed09ed7e638e7d448068b77e9cef38cf5b35129adc8bda3b07bdb5361",
+      "overlay_sha256": "6f5c9edb127c59c2abe29ba4a4ae75461b07817cf4b54dfd37af9dafe470c948"
+    },
+    {
+      "path": "crates/desktop/src/marker_runtime.rs",
+      "base_sha256": "a27cfb83708ea954301f88ffb897e212d98622c707b6fc201733970e3e8e66f4",
+      "overlay_sha256": "bdf9c3d9d09d228bd0918e04bdc04cab9ebc46f95ac366b0e90e7f74fe6ee98c"
+    },
+    {
+      "path": "crates/desktop/src/native_network.rs",
+      "base_sha256": "e6e0da6e805d3cefea2c3465aa4c316cbe77095bf20aebabd9a60dcfe2af8c6a",
+      "overlay_sha256": "a5435b91011d6c6473f4e2d32b8358fc1a61af0bc600c8e82249725d9cfd0b08"
+    },
+    {
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "base_sha256": "0381a99eaec901ed1349ea3eae942d1e5726dc6918065d9d6df933d3b52b6845",
+      "overlay_sha256": "22bbda926d28b1e09cff9e72c0d7055a661ce0ff1108e598dbd699525b0fd9de"
+    },
+    {
+      "path": "crates/desktop/src/ui_actions.rs",
+      "base_sha256": "2d685c762b7cef317b5ab8c340d31a7fd99605d5ca088e75335ab126d9e1c0be",
+      "overlay_sha256": "65e33e0cd2629eb6a78403cef17e6c95d0ce0ab51a3a0e63a2aac4e48ece30c9"
+    },
+    {
+      "path": "crates/mindustry/src/ai/types/command_runtime.rs",
+      "base_sha256": "3d6c76bfb81b28a50cd7a2ffd7456097b54f70a87e8440f24949b6f3ada53faa",
+      "overlay_sha256": "c9932d948521e9f793977a8b32400cc6d9c58abb5b32b73707f2191bba359c0e"
+    },
+    {
+      "path": "crates/mindustry/src/core/net_server.rs",
+      "base_sha256": "e79a057690d0aa35cb3d6a4eb38c43274a345b0b56b7f4b390841d869fdb28c0",
+      "overlay_sha256": "6144b39384fe6954fbac269ac94b2966f941e1d6e85f4ef9a3e42b054b21b6dd"
+    },
+    {
+      "path": "crates/mindustry/src/core/simulation_events.rs",
+      "base_sha256": "0cbfa2f75bd7a65c8797e289a10ed2c14944084aa1b012cd6ac951ec107ece7d",
+      "overlay_sha256": "255bab6464f23b3e31ee33b5d3a78cd460a3af70e1ba21473c1e4dea9cb9c1ec"
+    },
+    {
+      "path": "crates/mindustry/src/editor/map_objective_marker_fields.rs",
+      "base_sha256": "2c402861ece03abc6364b6245eae100cef8f4d436d510822624c6e873eda6413",
+      "overlay_sha256": "d65cb9c56f310bf680e86584f74427dac0a13d4b9d971f8ffa737fe35e1a1cad"
+    },
+    {
+      "path": "crates/mindustry/src/entities/comp/miner_comp.rs",
+      "base_sha256": "3291b80273e35c56920e1173bb1b7b36c9d2c48d677fb19f76682bdf2ec4d0a4",
+      "overlay_sha256": "2c6cc680d7507581f272836e5e2bcc3ffff0a2dcd2fa01372be02ce89a90fb70"
+    },
+    {
+      "path": "crates/mindustry/src/entities/comp/payload_comp.rs",
+      "base_sha256": "49c40458e420080633cc8aafa09da8591d00487e2b8814b96cbbe8929fc8d942",
+      "overlay_sha256": "087e17fdd7d56130d8efce3c87d6b87675b26aa5423b99099946a5f41c401b34"
+    },
+    {
+      "path": "crates/mindustry/src/entities/comp/player_comp.rs",
+      "base_sha256": "a18a48a4a1f39c9748b1e9feea557ef726f8ae753cc6eec83376f710aa701414",
+      "overlay_sha256": "cb7f813f2245241e6789ce262ab8d5170ae2b0047ca3f8154582f1f27216b4ff"
+    },
+    {
+      "path": "crates/mindustry/src/entities/unit_world.rs",
+      "base_sha256": "011ae2b72cb30576bfd06bee0923d04a354f7290cf649feec1b6ccf0ea785453",
+      "overlay_sha256": "6e4c019417ddb3bf2c605731ff01c47b7c290bd8cf50aae9df2310a2e5fadef7"
+    },
+    {
+      "path": "crates/mindustry/src/game/objective_markers.rs",
+      "base_sha256": "6f01d237dc5fd99eac9876239aa33556c148e0a642c4f491dba2d1fafe2accb2",
+      "overlay_sha256": "a33e6f0bd4f611d5cebd6d38c7ceb28e509a161da40689846e42bd5909b156dc"
+    },
+    {
+      "path": "crates/mindustry/src/graphics/minimap_renderer.rs",
+      "base_sha256": "d242b41021bb38bc91d0d4a50fdff4ba8b3ab26399d96be1ce3745459453c495",
+      "overlay_sha256": "f1d7bafc9cbc2773c4a5af2764382be0afbc5bc36582bcfbdeafa86476c50729"
+    },
+    {
+      "path": "crates/mindustry/src/graphics/objective_marker_renderer.rs",
+      "base_sha256": "de13597d67c4e0de17fe3a3354655d94e8e238af9864b6001261562fd3243ac4",
+      "overlay_sha256": "c170ad01ebf4598c36a61d4b7425db83d069cbaeb5b6227b8abcd60c11b6abd0"
+    },
+    {
+      "path": "crates/mindustry/src/input/input_handler.rs",
+      "base_sha256": "6db91f63e75fbf191451f7cc686f7d2762a4228ce4d38bc0eb2ba4bfc80ffc4a",
+      "overlay_sha256": "8e4c19a50dc45be9a19eef4556ac080126f609a5f89db88a936baedbadad4397"
+    },
+    {
+      "path": "crates/mindustry/src/input/remote_payload.rs",
+      "base_sha256": "0c9845bea2d48df4d064b8bf1bdfb681ed4fd8aef1b6960069dc3d4fdb3dfab9",
+      "overlay_sha256": "28c3c9924161c6479137dea9d799836c5a4821d6cd5e2e194f80498ae740cc99"
+    },
+    {
+      "path": "crates/mindustry/src/io/type_io.rs",
+      "base_sha256": "1645b5687f86f159fe5fa9f3b5ecafac53db6f65f57984bfcf292f8c322d3836",
+      "overlay_sha256": "a489cbe2d64a05252ab722b8841bb667d5fae0b82beb8f5d946363b1ae10ac42"
+    },
+    {
+      "path": "crates/mindustry/src/logic/marker_control.rs",
+      "base_sha256": "cf41020d0fb8fe15fa9ec273a6ca70851a7e9d0f12db703e4956786ed4bc5454",
+      "overlay_sha256": "ba9f7961a7087eba9a960d900fa0008c131a18fb684c506bcb5a3f0afa846be0"
+    },
+    {
+      "path": "crates/mindustry/src/logic/message_runtime.rs",
+      "base_sha256": "3ebf1708269adecd79e5db6a6193f59dbf00f1e2dd28631a634344cd9ef38e32",
+      "overlay_sha256": "6d51a0aa563f133e740f2fdc2a7d7d9ed0e2a220b85a829fcb45afa41440cd91"
+    },
+    {
+      "path": "crates/mindustry/src/logic/payload_control.rs",
+      "base_sha256": "6327f5246e1822860c68a1ddb1a7373cdb85fff7546f2ff3939e0f40a6c41793",
+      "overlay_sha256": "b83de7f25da1a451f6000f743d6a077f0f32b24db1ba863e7af58ba4a354bb60"
+    },
+    {
+      "path": "crates/mindustry/src/net/hud_calls.rs",
+      "base_sha256": "34476fae52a43cb61f5df2dc040cc66157ec8990fed9982cb51c722ccdde0909",
+      "overlay_sha256": "e9e0612e680d3979231efa3db6ab8fd00f8fc130f13a3b50ac331df6da6684f8"
+    },
+    {
+      "path": "crates/mindustry/src/net/input_calls.rs",
+      "base_sha256": "7eaca52be32e91cba55ee9d75d1af4cbe29853ae624aa12212b51b88acb53da9",
+      "overlay_sha256": "f009a4996758fe918e34e0d5d5991845d53bde545c6c7551900bd7e72837e506"
+    },
+    {
+      "path": "crates/mindustry/src/net/item_transfer_calls.rs",
+      "base_sha256": "33d8248489cfb03ffa8e696b640d3e58cd780047e7327e3a6d2e95e8d0adde39",
+      "overlay_sha256": "016a79ba5f15b9aaf0dc1fdc69dbcc314a720e81c7bcad64f914e0a213451d6a"
+    },
+    {
+      "path": "crates/mindustry/src/net/logic_media_calls.rs",
+      "base_sha256": "937cf0ad0c15e03857e40c3f1a542e145f0e1b1396f444704a1c47549f28940e",
+      "overlay_sha256": "e75ee0d6a984b1dac54e272e94a38bf4d0573c838c2f29880173ea0f310e2724"
+    },
+    {
+      "path": "crates/mindustry/src/net/tile_calls.rs",
+      "base_sha256": "3b0f07cc5a698dc10a2762945f579fd57e4d152b5ba7c0b0bc18d3cc700f1f49",
+      "overlay_sha256": "4d0733b78b4e9dfe167a1b801aa9aeed21518ea0f5647005c51820451f6fee19"
+    },
+    {
+      "path": "crates/mindustry/src/ui/announcements.rs",
+      "base_sha256": "9534761e93f3cbd53e6e53e9961ce8f6bb660b67b286699d149107889c47978d",
+      "overlay_sha256": "cfa8c0829f07b478aa19af9610c1b873b5967d8d3dcd3282043e709e42af6ef5"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/full_text_dialog.rs",
+      "base_sha256": "268b338d843b7b358516ee0ba77bd2798a73aadb2ec970efde24865d33ae88ca",
+      "overlay_sha256": "1c53577e1b35afaeaf7bbcf385ad0813213d1ec37ac83f28e756054b80ad0921"
+    },
+    {
+      "path": "crates/mindustry/src/ui/fragments/block_inventory_fragment.rs",
+      "base_sha256": "814303988adbc5ef512fd6a99036a64e932249e13d29875f59dcd8dd5d1438a4",
+      "overlay_sha256": "2cae138b8bd01214cff832aa6aeef5f380a0016cf9299133e3ed7e73fc310261"
+    },
+    {
+      "path": "crates/mindustry/src/ui/fragments/hud_fragment.rs",
+      "base_sha256": "a769f25bc0a68c80310a9a04a1dc0398f113eec1dd916f9a2969dd33fd1eb3f4",
+      "overlay_sha256": "38109e892225b72db6e5d682d7bcdc9464d17714ec1ffa4fc62d6e0b29065f50"
+    },
+    {
+      "path": "crates/mindustry/src/ui/mod.rs",
+      "base_sha256": "e134bce0f80b1a545ddab2e32eeb632e4a42c08e7d2b4f8953e8256948292dc2",
+      "overlay_sha256": "3f9077f5ae3012474090e53cc6138cf19ebb9be71185fb9bfe123783a952e278"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/logic/runtime.rs",
+      "base_sha256": "013c3e9a25157141856e7abbcc0c648b5fa3d4ef2ef1583be455487192d47a62",
+      "overlay_sha256": "3e6375890d2487e602e8d8d7c48c0806daf04ee6d09acafb89c7ff801b7de561"
+    },
+    {
+      "path": "crates/server/src/runtime.rs",
+      "base_sha256": "097f157375e42843a4eb08c90be8ad5a33835f52516668650da860f5314dd806",
+      "overlay_sha256": "d685ebe75f7ca12876b1351737ed75e086165c99c9ea876cd14d4473b37d447c"
+    }
+  ],
+  "patch": {
+    "path": "changes159.patch",
+    "sha256": "6463904f0ce09fb39ee29c0385efa6afbcc1ab45c32a0ce1000d357eaecc2e89"
+  },
+  "selected": [
+    {
+      "package": "rpc_block_snapshot",
+      "manifest_sha256": "f7ec3f0537f1c49b2db63a0a10cb5bcb0ebc53ef2c03fb53dd5d42c89953f276",
+      "patch_sha256": "fcb705370b1ffdc3f5ec9cbfa576db781698403dc72aaeb3ab796d04ecc672d8",
+      "paths": [
+        "crates/desktop/src/native_network.rs",
+        "crates/mindustry/src/core/net_server.rs",
+        "crates/server/src/runtime.rs"
+      ]
+    },
+    {
+      "package": "rpc_editor_team",
+      "manifest_sha256": "4e57da4101c69e2fcd806c7c9919018b9b727fd44e023ec4d484bf076ff3f47c",
+      "patch_sha256": "238719b43afdbc3938d0c05b337a8033e3260c64ee788ee7e7a195a785ef5112",
+      "paths": [
+        "crates/desktop/src/native_network.rs",
+        "crates/desktop/src/native_ui_scene.rs",
+        "crates/desktop/src/ui_actions.rs",
+        "crates/mindustry/src/net/input_calls.rs",
+        "crates/mindustry/src/ui/fragments/hud_fragment.rs",
+        "crates/mindustry/src/ui/mod.rs"
+      ]
+    },
+    {
+      "package": "rpc_markers",
+      "manifest_sha256": "e9030171df910d5eebba3fd09dad5e0d649620cb93e086f037fc61696be44eea",
+      "patch_sha256": "9dacf820e12ace46947f320fd8d64dad685155d64eb544c3f95c1ac7c3eee926",
+      "paths": [
+        "crates/desktop/src/native_network.rs",
+        "crates/mindustry/src/io/type_io.rs",
+        "crates/mindustry/src/logic/marker_control.rs",
+        "crates/mindustry/src/net/logic_media_calls.rs",
+        "crates/mindustry/src/world/blocks/logic/runtime.rs",
+        "crates/mindustry/src/game/objective_markers.rs",
+        "crates/mindustry/src/graphics/objective_marker_renderer.rs",
+        "crates/mindustry/src/editor/map_objective_marker_fields.rs"
+      ]
+    },
+    {
+      "package": "rpc_payload",
+      "manifest_sha256": "0c2fe562dd4dd4cb0270f0bb1e52faf5af3f60615a3c103c88b960698511126c",
+      "patch_sha256": "0fe86c7cdff687e1cd9c5e5b10d691fa5c2900d2adc7d31097812f19c06429a4",
+      "paths": [
+        "crates/mindustry/src/ai/types/command_runtime.rs",
+        "crates/mindustry/src/entities/comp/payload_comp.rs",
+        "crates/mindustry/src/entities/unit_world.rs",
+        "crates/mindustry/src/input/remote_payload.rs",
+        "crates/mindustry/src/logic/payload_control.rs"
+      ]
+    },
+    {
+      "package": "rpc_popups",
+      "manifest_sha256": "23a909363bff6d23e82ef02dd69b699e6d2b04bcd7f4744ca5c65b82761217da",
+      "patch_sha256": "3d00ae7f549ab2faf8ced2650b205717d1519cb5e52923f3cc822d1b983ae72c",
+      "paths": [
+        "crates/desktop/src/native_network.rs",
+        "crates/mindustry/src/logic/message_runtime.rs",
+        "crates/mindustry/src/net/hud_calls.rs",
+        "crates/mindustry/src/ui/announcements.rs",
+        "crates/mindustry/src/ui/dialogs/full_text_dialog.rs"
+      ]
+    },
+    {
+      "package": "rpc_research",
+      "manifest_sha256": "ee71ade40bdce43cbcf8a4cc938881b2905f7e8fe51713edcd81e6fb19d7f68a",
+      "patch_sha256": "5695eeee2b80bfabf2cc7a323a9127038854cb602766e22d32e1386ed9a6713b",
+      "paths": [
+        "crates/desktop/src/native_network.rs"
+      ]
+    },
+    {
+      "package": "rpc_tiles",
+      "manifest_sha256": "4ca2efd516513baae63bf49ec7a2b143c9733515b16f1c12caac9ab0bc263887",
+      "patch_sha256": "617b219def4cc38408803b820bb418692b13d68b96b60594cae3f25d08d2aba5",
+      "paths": [
+        "crates/desktop/src/native_network.rs",
+        "crates/mindustry/src/net/tile_calls.rs"
+      ]
+    },
+    {
+      "package": "rpc_tile_single",
+      "manifest_sha256": "17307703d9be86073f78d3ce5a2de5413822a78d94542cfac2c283bb4367fd0c",
+      "patch_sha256": "a81e0c99f12b09f572b918aa1890f862c8bfe776517f43c7b4f0c720126ad765",
+      "paths": [
+        "crates/desktop/src/marker_runtime.rs",
+        "crates/desktop/src/native_network.rs",
+        "crates/desktop/src/native_ui_scene.rs",
+        "crates/mindustry/src/core/simulation_events.rs",
+        "crates/mindustry/src/graphics/minimap_renderer.rs",
+        "crates/mindustry/src/net/tile_calls.rs",
+        "crates/mindustry/src/world/blocks/logic/runtime.rs"
+      ]
+    },
+    {
+      "package": "rpc_items",
+      "manifest_sha256": "f64958d04dc3bbdf53e8be42d6a56708e5c268887566bca66776b6b6ba4c21d1",
+      "patch_sha256": "3cfac23c81e0b9b20aa2514bdc79e7d3d54d0b1abf716373799f30dca7057b71",
+      "paths": [
+        "crates/desktop/src/lib.rs",
+        "crates/desktop/src/native_network.rs",
+        "crates/mindustry/src/entities/comp/miner_comp.rs",
+        "crates/mindustry/src/entities/comp/player_comp.rs",
+        "crates/mindustry/src/input/input_handler.rs",
+        "crates/mindustry/src/net/input_calls.rs",
+        "crates/mindustry/src/net/item_transfer_calls.rs",
+        "crates/mindustry/src/ui/fragments/block_inventory_fragment.rs"
+      ]
+    }
+  ],
+  "compile_changes": [],
+  "compilation": {
+    "check": {
+      "evidence": "159-check-20261212T172153-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "check",
+        "--workspace",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE159a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": []
+    },
+    "desktop": {
+      "evidence": "159-desktop-20261212T172234-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-desktop",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE159a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin159\\mindustry-desktop.exe",
+          "sha256": "f44301cd44a5d7f06826fcfeb6c346be6a844b216f1b20ad77e3eed78e78999a"
+        }
+      ]
+    },
+    "server": {
+      "evidence": "159-server-20261212T172610-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-server",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE159a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin159\\mindustry-server.exe",
+          "sha256": "bbd83078673c114a7a2a7ff7c81c1caea92056e9bd9dfc4bb3b580b965fd0be8"
+        }
+      ]
+    }
+  },
+  "prior_source_unchanged": true,
+  "donor_manifests_patches_unchanged": true,
+  "patch_replay_verified": true,
+  "root_source_drift": [],
+  "freeze_sha256": "bd7d3051660c242b45e36c7db248950505dcaa7aed18a42493eee7ba1a12207c",
+  "no_default_repeated": false,
+  "excluded": [
+    "mobile",
+    "memory work",
+    "new mod extensions",
+    "other RPC packages"
+  ],
+  "tests_run": false,
+  "gui_run": false,
+  "native_target_builds": false,
+  "release_authorized": false
+}

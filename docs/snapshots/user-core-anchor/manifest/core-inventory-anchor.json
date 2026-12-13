@@ -1,0 +1,30 @@
+{
+  "status": "SOURCE_READY",
+  "base_snapshot": "target/verification/diagnostic115s-src",
+  "base_manifest_sha256": "a29029c04be9d0370cff281d712cbc2caed751d15caca21bc76bf523a4a11c99",
+  "files": [
+    {
+      "path": "crates/desktop/src/main.rs",
+      "base_sha256": "b56121e3d714c0fa128d7daf7748a34c1c9862a451bc3cc390d026c58c45773f",
+      "output_sha256": "8e006bbceec65354b586bf8e6856dd139798eac5a12568645b99a1458a7d978a"
+    },
+    {
+      "path": "crates/mindustry/src/ui/fragments/block_inventory_fragment.rs",
+      "base_sha256": "32d3fea208c09b5efe877cbe505a1c601bd1e3f11a72008b925de4b12e402197",
+      "output_sha256": "0455cfa0dc86c32f264ad2519a038f68a6c112872b841482cbe8d2c1eee2933c"
+    }
+  ],
+  "patch_sha256": "20dfc70745d0244056dab569cb91721f565c74e342541d7f1c23310cbe4fe244",
+  "cause": "Inventory bounds used camera before following/zoom/shake/pixelation, while world rendered with finalized world_view.",
+  "fix": "Position-only layout with exact same frame world_view; original core upper-right world anchor and margins unchanged.",
+  "ran_cargo": false,
+  "ran_native": false,
+  "ran_tests": false,
+  "validation": "manifest/source-validation.json",
+  "source_review": {
+    "original_anchor": "BlockInventoryFragment.java:233-236 projects build upper-right world corner minus scene margins; it is not screen-locked.",
+    "ordering": "ClientLauncher.java:177-180 Control -> Renderer -> UI. Renderer.java:308 updates current camera matrix before UI.java:167-168 scene update/draw.",
+    "rust_root_cause": "main.rs inventory.update before desktop_input.update_camera and camera.update used stale projection; world commands then use finalized world_view."
+  },
+  "native_acceptance_required": "Open core inventory, move player/camera in both axes and zoom; inspect core corner and panel gap remain aligned. Verify click withdrawal follows visible cells; no full game suite."
+}

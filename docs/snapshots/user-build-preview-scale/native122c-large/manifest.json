@@ -1,0 +1,117 @@
+{
+  "status": "ACCEPTED_ACTUAL_PAYLOAD_SOURCE_MENU_HOVER_SIZE",
+  "created_utc": "2026-12-06T06:03:55.499706+00:00",
+  "scope": "Actual5x5 PayloadSource build-menu hover on122c at1350x1050/S1.5; original32*S=48px image envelope.",
+  "native_runs": 1,
+  "pid": 6632,
+  "frames": 300,
+  "exit_code": 0,
+  "source_manifest_sha256": "95f080a90a6d3860540919685c38bcc8ffa72193e0f05d506823c6203e656589",
+  "exe_sha256": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
+  "user_settings_unchanged": true,
+  "selected_block_at_hover": null,
+  "header_box_physical": [
+    904.5,
+    601.5,
+    48,
+    48
+  ],
+  "best_fit_px": 48,
+  "source_base_alpha_nonzero_bbox": [
+    0,
+    0,
+    159,
+    159
+  ],
+  "exact_base_palette_bounds": [
+    {
+      "actor": "header",
+      "bbox_inclusive": [
+        905,
+        602,
+        951,
+        648
+      ],
+      "pixels": 504
+    },
+    {
+      "actor": "grid",
+      "bbox_inclusive": [
+        1128,
+        838,
+        1175,
+        884
+      ],
+      "pixels": 520
+    }
+  ],
+  "same_grid_best_exact_rgb_pixels": 1107,
+  "same_grid_total_rgb_pixels": 2304,
+  "ocr_text": [
+    "氵 皮 次 1",
+    "等 待 中 ， ，",
+    "载 荷 源",
+    "进 程 性 能 统 计",
+    "渲 染 帧 率 FPS: 7 ø.S",
+    "PID: SS32",
+    "匚 pu: H.S% （ 彐 已 逻 辑 核 总 容 量 ）",
+    "驻 留 内 存 ： SHB.7 MiB",
+    "私 有 提 交 内 存 ： 1 ess.s M 旧",
+    "线 程 数 ： SS",
+    "进 程 》 / 0 读 取 ： 彐 7 ． 已 l<iB/s",
+    "进 程 》 / 0 写 入 ： @．@ l<iB/s",
+    "丿 0 包 含 缓 存 和 设 各 流 量",
+    "样 本 时 间 距 今 ： 1.1 5 ， 1 Hz 系 统 采 样",
+    "拖 动 标 题 移 动 · 滚 轮 或 一 ／ 缩 放"
+  ],
+  "source_selected_trace_label_is_not_selection_evidence": true,
+  "production_patch_required": false,
+  "general_report_resolved": false,
+  "prior_conveyor_repeated": false,
+  "evidence": [
+    {
+      "path": "target\\verification\\user-build-preview-scale\\native122c-large\\run.json",
+      "sha256": "1b01d0366e0e360e3cf9ee31793cd8e5596db3ef929f4913ece80bd201d1d8f7"
+    },
+    {
+      "path": "target\\verification\\user-build-preview-scale\\native122c-large\\input.events",
+      "sha256": "b432de23708258d2f1ea00c4f7234f725d8699dcd73f7bff10cbaa555f8a091a"
+    },
+    {
+      "path": "target\\verification\\user-build-preview-scale\\native122c-large\\prepared.json",
+      "sha256": "e4a3b56f18515cb21c0b96aec4f98339a893a0b3f993f4be1e436c0404c26fd7"
+    },
+    {
+      "path": "target\\verification\\user-build-preview-scale\\native122c-large\\stderr.log",
+      "sha256": "9a91bc9adffa1c531bfd369f26652a091fb797c48af0c960106ccddc7b4bf246"
+    },
+    {
+      "path": "target\\verification\\user-build-preview-scale\\native122c-large\\hover-large.png",
+      "sha256": "38908ab90095288d8d3764b941e949f152fa96daccf351d6b7c7b0395711c4b9"
+    },
+    {
+      "path": "target\\verification\\user-build-preview-scale\\native122c-large\\hover-large.ocr.json",
+      "sha256": "9a7353b5e9ce67cf04626b1c01af0caa14852abd49691a1b92dd71811983f128"
+    },
+    {
+      "path": "target\\verification\\user-build-preview-scale\\native122c-large\\no-hover.png",
+      "sha256": "106d6dc4f5c1e4929212e8cd40d64be7f8147720c8bd049a9d25c9483f1388c5"
+    },
+    {
+      "path": "target\\verification\\user-build-preview-scale\\native122c-large\\measurement.json",
+      "sha256": "01f406425bf402660b9a77bc3e3f7c43ea101d461669162028c5523165a759f2"
+    },
+    {
+      "path": "target\\verification\\user-build-preview-scale\\native122c-large\\measure_large.py",
+      "sha256": "eca130842e72d7ad3d3a7bdaa4ccf8a8539197d28271405cc4b8af1675fa9bb0"
+    },
+    {
+      "path": "target\\verification\\user-build-preview-scale\\native122c-large\\acceptance.md",
+      "sha256": "3c910b8fd1aaee01a7b4bc1cf8dc1435d6f3791070a21717cfd89f7ed6ff8824"
+    }
+  ],
+  "prior_conveyor_measurement": {
+    "path": "target/verification/user-build-preview-scale/manifest/hover-measurement115u.json",
+    "sha256": "f770587f886376df4dcbc87d304c3618c977a5fb06f50ccc80e32e11a38a396a"
+  }
+}

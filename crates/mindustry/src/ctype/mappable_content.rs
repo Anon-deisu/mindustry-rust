@@ -11,10 +11,10 @@ pub struct MappableContent {
 impl MappableContent {
     /// `name` has already been transformed by the content loader's mod namespace.
     pub fn new(id: ContentId, content_type: ContentType, name: impl Into<String>) -> Self {
-        Self {
-            content: Content::new(id, content_type),
-            name: name.into(),
-        }
+        let name = name.into();
+        let content = Content::new(id, content_type);
+        content.bind_mappable_name(name.clone());
+        Self { content, name }
     }
 }
 impl std::ops::Deref for MappableContent {

@@ -1,0 +1,49 @@
+{
+  "verified_utc": "2026-12-05T13:29:37.221930+00:00",
+  "snapshot": "diagnostic115t",
+  "sha256": "ebff95748109d97f7ba690901abdb50e0db8d722028e6eda8ff9dccf9a99e2e5",
+  "embedded_game_sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
+  "source_manifest_sha256": "37347e1ecaf4e322f1382895944e159795a11dbace68a9024cad8f31bfaa8b38",
+  "source_file_count": 1791,
+  "source_zip_sha256": "7caf400d74f590e07b1c9d147c7f2367b4e917e93618f44c7f97468d12355085",
+  "source_zip_entries_reread_verified": 1843,
+  "embedded_files_verified": 2923,
+  "unchanged_bootstrap_sources": {
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "only_changed_generated_constants": [
+    "BUNDLE_ID",
+    "GAME_SHA256"
+  ],
+  "assets_same_paths_lengths_and_hashes": true,
+  "asset_files_compared": 2881,
+  "official_asset_files_verified": 2874,
+  "root_artifact": "target/verification/root-artifact-115t.json",
+  "root_artifact_sha256": "0a7eef00a8053d13451be3fabfa247ba2e828ec25924992b4a5447250562f2ec",
+  "actual_native_runs": {
+    "join": {
+      "record": "target/verification/user-join-crash/native115t-join-fixed/run.json",
+      "sha256": "2ed15d3fe99dc2a0dcc1ae0172b02ed5e40fb8b21c942a3a91794551b83f23c2",
+      "pid": 53640,
+      "exit_code": 0
+    },
+    "core": {
+      "record": "target/verification/user-core-anchor/native115t-core-pan/run.json",
+      "sha256": "77c373b2ede2213b15945cdf43ade035424c6aef12ed0cd91922363924ef63df",
+      "pid": 12192,
+      "exit_code": 0
+    }
+  },
+  "core_relative_visual_acceptance": "PENDING",
+  "turret_fidelity_fixed": false,
+  "current_bundle_native_executions": 0,
+  "historical_bootstrap_native_acceptance": {
+    "record": "target/verification/bundled114c-native-acceptance.json",
+    "sha256": "f75d378cd181847f5e0b2ed8c994619310b788754da8030ae8cdd19c3b893173",
+    "not_relabelled_115t": true
+  },
+  "root_authority": "Parent explicitly authorized115t bundle after same-settings Join failure115s101 to115t0; root artifact records exact incomplete core visual scope."
+}

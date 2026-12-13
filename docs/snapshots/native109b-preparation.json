@@ -1,0 +1,11 @@
+{
+  "prepared_utc": "2026-12-05T03:39:47.209850+00:00",
+  "source_snapshot": "snapshot109b-src",
+  "source_manifest_sha256": "c4afb422f97a6c03cf8f6e9274241ed722ebdbc823dea858e8093a12c8d6f7a4",
+  "profile": "native109b-editor-data",
+  "profile_initial_files": [],
+  "input_source": "native105-editor.events",
+  "input_source_sha256": "0bde6bc2194471365d6aa88746ed7223e8cb6f3ce4dfc14c2c433ef01847dc3a",
+  "input_sha256": "aaa709d0206d51f68f57b317770b050c795b170660ae928334fa87e10e0c349c",
+  "input_changes": "output/trace prefix native105 -> native109b; three typed metadata strings Native105 -> Native109b; actions/timing unchanged"
+}

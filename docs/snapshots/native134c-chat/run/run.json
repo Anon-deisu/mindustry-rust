@@ -1,0 +1,38 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic134c-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native134c-chat\\run\\profile",
+    "--locale",
+    "en",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "590",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native134c-chat\\run\\input.events"
+  ],
+  "exe_sha256": "aababcf3a1f5aa39464a7cccabe944bfe45eb7460587d4577efe2d59aa158418",
+  "source_manifest_sha256": "822929ba6701927a30f145b6bd87c66f2af9af597999f465491805ff3111a2a9",
+  "input_sha256": "4e4151ef34d35bac75f2b37fa4f17ae5b0a23e11f8c88ccbd893bcc1131f8601",
+  "started_utc": "2026-12-07T12:03:42.200493+00:00",
+  "input_method": "existing hidden input-script only; no OS input, clipboard, or IME changes",
+  "pid": 9688,
+  "exit_code": 0,
+  "ended_utc": "2026-12-07T12:03:55.492376+00:00",
+  "captures": {
+    "chat-insert.png": "3c4cc4baeea78fa765b9f1ba60e6d3e8df00860b3704abc1dd317a88566102f6",
+    "chat-open.png": "33664a6730ec924a902d56e51e80d9bb0d260840a03d729d6c73ce29128283d9",
+    "chat-replaced.png": "5b86c1483574c22ad5497adb954630f1a26def2ec932938114de17e576c11b78",
+    "host-dialog.png": "82d6fb7f592fde761874155011377fbae20aa4f09fe921c5ac95a391322545a6",
+    "hosted-pause.png": "c64cf8acc7692df770b1a02e550872d6fefe48fcd785d8140cd4f48addd873b0",
+    "pause.png": "c5a28a3789be55267be15135b9f5fbdecf77c4b9d8bfa7c797f25126c19897a4"
+  }
+}

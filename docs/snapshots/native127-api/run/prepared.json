@@ -1,0 +1,34 @@
+{
+  "status": "PREPARED_NOT_RUN",
+  "source_profile": "D:\\MDT\\mindustryrust\\target\\verification\\native125-prep\\schematic125a-capture\\profile",
+  "source_settings_sha256": "f7e01541054bf2807cf06c3e2f6b1dbfa69c63ffb22a2164deee5bd05e8a3c7a",
+  "profile_settings_sha256": "f7e01541054bf2807cf06c3e2f6b1dbfa69c63ffb22a2164deee5bd05e8a3c7a",
+  "source_files": {
+    "saves\\0.msav": "04804de93b5026aa238afa5fa2bf790597c368131d5279fb0baf21a9a7c8c355",
+    "saves\\0.msav-backup.msav": "e3d3e61efa3a1c024530c4d9fa84ece76ae7a018d529d8bd6b4d79379d05a9e9",
+    "schematics\\native125-schematic.msch": "7fb2a05ab33000e89fe6f31671d16fdb8bbeca17820755de3f638de1ccaee598"
+  },
+  "commands": {
+    "listener": {
+      "source": "D:\\MDT\\mindustryrust\\target\\verification\\native127-api\\listener.js",
+      "sha256": "21a0ceeede920bc22e59899a396bce982b7b8431d219ca675fe076ffeb32ad7a"
+    },
+    "preview": {
+      "source": "D:\\MDT\\mindustryrust\\target\\verification\\native127-api\\preview.js",
+      "sha256": "762d9db6ed1c2b31b3c7ef5e0ae9b34a99a7507701811975e213124b4658e550"
+    },
+    "fi": {
+      "source": "D:\\MDT\\mindustryrust\\target\\verification\\native127-api\\fi.js",
+      "sha256": "3c638da8430b4c643ab9f8222d740fbd83974906ef89a8e3c7e1c3a78c2dc098"
+    },
+    "sector": {
+      "source": "D:\\MDT\\mindustryrust\\target\\verification\\native127-api\\sector.js",
+      "sha256": "9606066a10ff14aa91e0b2d723f5eb68b249ccf99d2328d37173850a4d264c28"
+    }
+  },
+  "frames": 760,
+  "input_events_sha256": "8550d31149e215e87a101e3ccad7d75bc0d434ad060e0ee2268780d0a7b7579d",
+  "game_started": false,
+  "source_profile_edited": false,
+  "user_profile_edited": false
+}

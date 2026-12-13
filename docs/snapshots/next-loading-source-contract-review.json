@@ -1,0 +1,117 @@
+{
+  "reviewed_utc": "2026-12-05T03:24:24.746534+00:00",
+  "review_type": "read-only narrow source contract; only review evidence files written",
+  "result": "pass",
+  "combined_manifest": "next-loading-combined-manifest.json",
+  "combined_manifest_sha256": "f871076233acfb59b614716c5201f9b187064cede0afe758355c5db8a71033bc",
+  "capture_manifest_sha256": "802d8f3bffbac823ecd619948ca9f59277c3270dc0c933de1b27b393ac3f9595",
+  "frozen_manifest_sha256": "32ed2a88e97738cc0d3e729cdfd3fd77b5a547cf30808f8494ab7e073d45ea2f",
+  "frozen_manifest_matches_combined_base": true,
+  "frozen_snapshot_check_scope": "All five source paths in the combined overlay and diagnostic106-src.json. No snapshot/source file was modified by this review.",
+  "files": [
+    {
+      "file": "crates/desktop/src/main.rs",
+      "base_sha256": "9ac7f3cf600587826e1de43b3c79fcf1592a9c437409043a902fe4dd029cecab",
+      "overlay_sha256": "7c10e03418596b60c91a574ba3a9472b8c7cbd5f0ac7e1be6883cb0ea073caf4",
+      "live_sha256": "7c10e03418596b60c91a574ba3a9472b8c7cbd5f0ac7e1be6883cb0ea073caf4",
+      "base_matches_frozen_manifest": true,
+      "base_matches_combined_manifest": true,
+      "overlay_matches_combined_manifest": true,
+      "live_equals_combined": true
+    },
+    {
+      "file": "crates/desktop/src/startup_launcher.rs",
+      "base_sha256": "d9cafe125d16b32eb6d3279fffe5f92fb68d567b8d145a32eccb77fd9a81a689",
+      "overlay_sha256": "2d063b64ba2e7339bc50ea2a6077a5c42a714091fae39df36b64ae033fa337bc",
+      "live_sha256": "2d063b64ba2e7339bc50ea2a6077a5c42a714091fae39df36b64ae033fa337bc",
+      "base_matches_frozen_manifest": true,
+      "base_matches_combined_manifest": true,
+      "overlay_matches_combined_manifest": true,
+      "live_equals_combined": true
+    },
+    {
+      "file": "crates/desktop/src/load_renderer_gpu.rs",
+      "base_sha256": "d1b78bde6506b490cadc245be38df8ba32c362c7d070573c3db58ef1366e213e",
+      "overlay_sha256": "6041637031f7b6189ca9745a5a7effbee7513fb66d7f1cbce563580b808710ec",
+      "live_sha256": "6041637031f7b6189ca9745a5a7effbee7513fb66d7f1cbce563580b808710ec",
+      "base_matches_frozen_manifest": true,
+      "base_matches_combined_manifest": true,
+      "overlay_matches_combined_manifest": true,
+      "live_equals_combined": true
+    },
+    {
+      "file": "crates/mindustry/src/graphics/load_renderer.rs",
+      "base_sha256": "66b11e46abb371fd56b03193e81637bccc4ff84853b9a945d5a860ef362fb20b",
+      "overlay_sha256": "f5fc1d9fc34e46c6d3572425400e80470c20b91e0f5dc9f8d70cf6389ee2c45e",
+      "live_sha256": "f5fc1d9fc34e46c6d3572425400e80470c20b91e0f5dc9f8d70cf6389ee2c45e",
+      "base_matches_frozen_manifest": true,
+      "base_matches_combined_manifest": true,
+      "overlay_matches_combined_manifest": true,
+      "live_equals_combined": true
+    },
+    {
+      "file": "crates/desktop/src/desktop_launcher.rs",
+      "base_sha256": "4c651d80efac1defe74fa7bd9f0874671b87fcaec02286d6937ea9e62d93f433",
+      "overlay_sha256": "4597cbdb34aeab02c12448c8369384da0657289a158cfb733b2d5bb55f6861b8",
+      "live_sha256": "4597cbdb34aeab02c12448c8369384da0657289a158cfb733b2d5bb55f6861b8",
+      "base_matches_frozen_manifest": true,
+      "base_matches_combined_manifest": true,
+      "overlay_matches_combined_manifest": true,
+      "live_equals_combined": true
+    }
+  ],
+  "capture_overlay_files": [
+    {
+      "file": "crates/desktop/src/main.rs",
+      "sha256": "7c10e03418596b60c91a574ba3a9472b8c7cbd5f0ac7e1be6883cb0ea073caf4",
+      "matches_capture_manifest": true,
+      "matches_combined": true
+    },
+    {
+      "file": "crates/desktop/src/startup_launcher.rs",
+      "sha256": "2d063b64ba2e7339bc50ea2a6077a5c42a714091fae39df36b64ae033fa337bc",
+      "matches_capture_manifest": true,
+      "matches_combined": true
+    },
+    {
+      "file": "crates/desktop/src/desktop_launcher.rs",
+      "sha256": "4597cbdb34aeab02c12448c8369384da0657289a158cfb733b2d5bb55f6861b8",
+      "matches_capture_manifest": true,
+      "matches_combined": true
+    }
+  ],
+  "resolved_findings": [
+    {
+      "finding": "queued_tasks counted the current task while tasks[].status queued excluded it",
+      "resolution": "renamed metadata field and format argument to remaining_tasks / remaining; value remains tasks.len() - completed",
+      "remaining_tasks_field_present": true,
+      "remaining_argument_present": true,
+      "old_queued_tasks_field_absent": true
+    }
+  ],
+  "contracts": {
+    "main_thread_same_world_ui_application": true,
+    "capture_after_real_gpu_render_before_swap": true,
+    "initial_startup_only": true,
+    "at_most_one_capture_per_actual_stage_plus_finish": true,
+    "actual_task_count": 31,
+    "maximum_png_json_pairs": 32,
+    "metadata_uses_actual_task_indices_names_types_statuses": true,
+    "remaining_tasks_includes_current_and_queued": true,
+    "application_frames_and_capture_logic_unchanged": true,
+    "no_capture_driven_stage_progress_render_or_wait": true,
+    "final_size_and_scale_ui_resize_after_all_loading_awaits": true,
+    "same_changes_in_live_and_combined": true,
+    "combined_contains_no_ai_or_consumer_migration_hunks": true
+  },
+  "ran_cargo": false,
+  "ran_tests": false,
+  "ran_native": false,
+  "ran_git": false,
+  "source_files_written": false,
+  "snapshot_files_written": false,
+  "evidence_files_written": [
+    "next-loading-source-contract-review.md",
+    "next-loading-source-contract-review.json"
+  ]
+}

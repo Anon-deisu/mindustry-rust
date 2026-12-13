@@ -1,0 +1,29 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-join-crash\\native115s-join-after-drag\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--frames",
+    "500",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-join-crash\\native115s-join-after-drag\\input.events"
+  ],
+  "source_settings": "C:\\Users\\yuyu\\AppData\\Roaming\\MindustryRust\\settings.bin",
+  "source_settings_sha256": "13e30407486c93ddc9d909d6651252f37a7128ad6aa2dc3bbb0daa5c1601e428",
+  "exe_sha256": "0197ccdfb5681fdcc59c007d2eec6ac6bd22f4a7e0a43bac92e7ccdebb729724",
+  "started_utc": "2026-12-05T11:55:15.249535+00:00",
+  "pid": 48228,
+  "exit_code": 101,
+  "ended_utc": "2026-12-05T11:55:20.351426+00:00",
+  "source_settings_sha256_after": "13e30407486c93ddc9d909d6651252f37a7128ad6aa2dc3bbb0daa5c1601e428"
+}

@@ -1,0 +1,51 @@
+{
+  "name": "boa_gc",
+  "version": "0.20.0",
+  "source_archive": "https://static.crates.io/crates/boa_gc/boa_gc-0.20.0.crate",
+  "cargo_registry_checksum": "2425c0b7720d42d73eaa6a883fbb77a5c920da8694964a3d79a67597ac55cce2",
+  "source_commit": "20fe60fcc6b2c738a13d9f42a125b1ec58b06ae2",
+  "source_path": "core/gc",
+  "license": "Unlicense OR MIT",
+  "licenses": {
+    "LICENSE-MIT": {
+      "source": "https://raw.githubusercontent.com/boa-dev/boa/20fe60fcc6b2c738a13d9f42a125b1ec58b06ae2/LICENSE-MIT",
+      "sha256": "60d7cf4b66cef6bab24701e25f87829c4ce01fb734def53c41e5ed79ab434cb3"
+    },
+    "LICENSE-UNLICENSE": {
+      "source": "https://raw.githubusercontent.com/boa-dev/boa/20fe60fcc6b2c738a13d9f42a125b1ec58b06ae2/LICENSE-UNLICENSE",
+      "sha256": "88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd"
+    }
+  },
+  "modification": "src/lib.rs only: three weak-phase queue drains now check and set the GcBox mark before tracing children, matching the strong phase and current upstream trace_until_empty invariant.",
+  "upstream_comparison": {
+    "revision": "084bd9e584b7ab50f620df9e4ae5fae06073143d",
+    "trace_url": "https://github.com/boa-dev/boa/blob/084bd9e584b7ab50f620df9e4ae5fae06073143d/core/gc/src/trace.rs#L44",
+    "lib_url": "https://github.com/boa-dev/boa/blob/084bd9e584b7ab50f620df9e4ae5fae06073143d/core/gc/src/lib.rs#L298"
+  },
+  "original_files": {
+    ".cargo_vcs_info.json": "b7523a5bd87649dcc790652eb4e8d3a64c057322c9239450039d068ec2b63693",
+    "ABOUT.md": "abab0e8f5f82f60fade5dba87c76d41af443864bb6a02236b3cc2c841d99bcfd",
+    "Cargo.toml": "db508a3538f620d85b4aba2051565299a90c5480f9795c14ee00a3c2e0ec7f86",
+    "Cargo.toml.orig": "0e3cacf7c5b914e4331558704dde2362549e60de00c321c1ec081f297a0ef8d1",
+    "src/cell.rs": "5a9ea0dc092582f7309191a1bc5351d49a64c6f074283e1816857ff177d32dae",
+    "src/internals/ephemeron_box.rs": "aa207bd204cc229fca2502d08619d16acef28f5551d0f7d158fc7b90ae43e6ec",
+    "src/internals/gc_box.rs": "be033c873ba2907a0f31d488c627b9a359e23afab0751c6db072ad933a2e86a3",
+    "src/internals/gc_header.rs": "1e7507dd97961735a7adcc7562a9b093142ac8b53e4bbfb795b0946acff5b80a",
+    "src/internals/mod.rs": "93a31f9d525b30a932ad5c03ce549cfa25acb8f0d2b65ef8ab30b0446f2255f8",
+    "src/internals/vtable.rs": "d9dd2d79ff016f72d47a0820fae813fa2f406d2a1f26d81c61871a0e92c8775b",
+    "src/internals/weak_map_box.rs": "2dd4a10f0d6485afb0a5c38a7f99ee55885091e847847362e2a7c83b5a774a32",
+    "src/lib.rs": "0c095edc7a4c3818b989ee0f868e4f9cb7d1a2c23695baaadc913c9163b09135",
+    "src/pointers/ephemeron.rs": "d6496c6ee703ff297dce20b96240187ebafb8d8d5c406faf320a811aebb764a3",
+    "src/pointers/gc.rs": "58f19683d3fe91a956d3ec9efdc8906063a10030673fd7390adbac89658a3f99",
+    "src/pointers/mod.rs": "ae4d01d764b1f5dadda98c8917d0013d1d67caea71ac70923953ee8873cd549f",
+    "src/pointers/weak.rs": "2d13da29779beea9cb8712adba8c1fd833f7f6f5b4a701c14bc6953b5fe0f81c",
+    "src/pointers/weak_map.rs": "4fb49e0d400d7daeb8f59b9db8ac627cd7654149b472e8b451aed753a293a2bc",
+    "src/test/allocation.rs": "9de8a06f72211ec4ee1a1fdc96c311f64c0dee91d2d0495a0dafd9aa48e1da72",
+    "src/test/cell.rs": "1f9a5396260eac01b9f723a5da2113191a2dc95f5d9e3b6395f3b1c7f5504248",
+    "src/test/mod.rs": "4c9187b8880f27e59aa643e4de8ae648a7f0318b49203d0783590c278a52679c",
+    "src/test/weak.rs": "67cd7dd6f53ff7c27808637940dd3e69a4566fdf86003a0a0dcbb689e630271e",
+    "src/test/weak_map.rs": "53adde571037b5e9abe025cc19a7ecd60b104b53c1e3d87635a97c95b899af81",
+    "src/trace.rs": "f31c4877bf3d733510e77d5c1f9d6a627e5950ac140970e6708787425e98921b"
+  },
+  "patch_sha256": "317115ea02c3a5522b2e83adb21f31c225f905053bc66ee92400205b8a44ec31"
+}

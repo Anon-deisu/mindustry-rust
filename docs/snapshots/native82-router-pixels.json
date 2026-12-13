@@ -1,0 +1,34 @@
+{
+  "source": {
+    "file": "target/verification/native82-router-data/mods/port82-router/sprites/prism-router.png",
+    "png_sha256": "b784708acb1697931fcaec1f363b9d273aa9411e804586ebfc30f59655500715",
+    "width": 32,
+    "height": 32,
+    "rgba_sha256": "86208d45aa5cc49f14509e848c9d1e634eb3faa6a1ddb6e7d6a0e0822a23378f",
+    "filters": [
+      0
+    ]
+  },
+  "published_crop": {
+    "file": "target/verification/native82-router-region.png",
+    "png_sha256": "25f92688bc56f19bf4d45ad072a75851f1576951337b4fba4d8da4028ecd89c0",
+    "width": 32,
+    "height": 32,
+    "rgba_sha256": "ff17b72c512b979e448746047ae6042ead65e7d62d64f403ca106c89b37c3a69",
+    "filters": [
+      1,
+      2,
+      4
+    ]
+  },
+  "pixels": 1024,
+  "opaque_pixels": 816,
+  "opaque_rgba_mismatches": 0,
+  "alpha_mismatches": 0,
+  "transparent_pixels": 208,
+  "transparent_rgb_differences": 208,
+  "partial_alpha_pixels": 0,
+  "partial_rgba_mismatches": 0,
+  "pixel_source": "actual live renderer published CPU crop; not GPU framebuffer readback",
+  "interpretation": "Opaque RGBA and all alpha match exactly; transparent RGB changes are atlas bleed. No visual/framebuffer fidelity claim."
+}

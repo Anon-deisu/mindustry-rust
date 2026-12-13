@@ -1,0 +1,233 @@
+{
+  "task": "integrate_ready",
+  "status": "WORKSPACE_CHECK_DESKTOP_SERVER_PASSED_PENDING_PARENT_ACCEPTANCE",
+  "snapshot": "ONE157a",
+  "baseline": "ONE156a",
+  "source_manifest": "ONE157a-final.json",
+  "source_manifest_sha256": "57496d7fc73b8ffff05d0f905cf90d2ef12107ce07283fdeb6833df9d8f51cde",
+  "files": [
+    {
+      "path": "crates/desktop/src/audio_backend.rs",
+      "base_sha256": "e4966a31f4f1b0522617b4424d639d735f222dfc6d34ee00d8e7b6dfb030e498",
+      "overlay_sha256": "056696124a71f022c838268f8da4b013ee218c9a2617e6db1ae6e7e14b3c4af3"
+    },
+    {
+      "path": "crates/desktop/src/lib.rs",
+      "base_sha256": "ed9f3962a7a0a4cb42bdab43c2d6f6bd126e3d8e8bdbfc7feaae0742ec74f3dc",
+      "overlay_sha256": "74b6a74e42580465131536afe1b707f98a6fbbbb98b6a7f3934d24fd85d58f67"
+    },
+    {
+      "path": "crates/desktop/src/native_placement.rs",
+      "base_sha256": "d2770742997b678ac3c8dd877a2a31c14757b297285a11af16537f941a0cf496",
+      "overlay_sha256": "bbdbb2784186efb2eb546815e00a1a3261c455d4c2f2a93cad208a128604e5ba"
+    },
+    {
+      "path": "crates/desktop/src/startup_launcher.rs",
+      "base_sha256": "192a03a5c3c926eec4a7c8732ac7da0dfe07489556f1951f7227501cef3caaf6",
+      "overlay_sha256": "9f91e6e610fc70c7a7aa0025c7db36d37f150e038cb28bb7b060bcea0d4f82b7"
+    },
+    {
+      "path": "crates/mindustry/src/arc/math/geom/intersector.rs",
+      "base_sha256": "62cd3741528f2b68f68386c0ac065dede10fac1f31f8dbdef31f9d56b29ca205",
+      "overlay_sha256": "6fbb5db4f67bda77159eb995147db681d1cb62b54acd99485f994e45f97e5c9f"
+    },
+    {
+      "path": "crates/mindustry/src/arc/scene/ui/text_field.rs",
+      "base_sha256": "91bc5f78d8b33a5bda7d752ab997d37c6f2900c783c4e4525dd5afd7e61e9fbd",
+      "overlay_sha256": "8d82ebf78aca089d8e01ba853b5042e4d95097c16eb135d60b17b8a3ccc54293"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/payloads/payload_ref_build_update.rs",
+      "base_sha256": "1907b27a426eb95920415d5c1b232870dc1a8733bac244042076efe984a6bed2",
+      "overlay_sha256": "53987c96aa6e9054dbc354ade443ce6eb56f185c43c47c1b08bda3121f07ae21"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/payloads/reference_update.rs",
+      "base_sha256": "b53c4930a737f2acdb3f86fb11102ad59f1ea240ceca2db8d3cb2297fe7c32c4",
+      "overlay_sha256": "d3240e7d720f3f719fed54453decc437300b228a6963898caad5417adc3c077a"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/power/power_node.rs",
+      "base_sha256": "9199eb78b07ec154799bf478158e64ccd9c58b5703372c34bc104e5cf735e482",
+      "overlay_sha256": "1ac263b5b5c19dbcdee35877ac43accd53f4c9b7af30549bef4b38d9f81123b9"
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/power/reactor_runtime.rs",
+      "base_sha256": "8ef822fc7989c9021560360e110426899ed342b15243bd8fc868ba2f61126147",
+      "overlay_sha256": "a3e32f141e85e3189dd8d993546018f3b482170125cfd58f945b49b3c758251f"
+    },
+    {
+      "path": "crates/mindustry/src/world/build.rs",
+      "base_sha256": "fef8a7eecbe61b3518cedc2baa6eade8ee819ac09e8d8dcfe524ab82cdedd401",
+      "overlay_sha256": "3c278e0918cd601d1c999db1f1831db32972ab9e2ddee296a924a1adfe55ae90"
+    }
+  ],
+  "patch": {
+    "path": "changes157.patch",
+    "sha256": "57f1833c3ac220bd50ee6683cf5f0797f9ad70c4ad4d6916b273a7343d340f48"
+  },
+  "selected": [
+    {
+      "package": "desktop_drop_ready",
+      "status": "ready_for_next_batch_contextual_integration",
+      "manifest_sha256": "aea55ea008f11d0429527570dd5a69fc94b9cb84e78edb336c1b2e875e31bfc2",
+      "patch_sha256": "301fb5326d628467ae22da2f990c29aebda257a88c86282215448d9d2d72802c",
+      "paths": [
+        "crates/desktop/src/startup_launcher.rs"
+      ],
+      "baseline": "target/verification/wave154/integrate_ready/ONE155a"
+    },
+    {
+      "package": "power_next",
+      "status": "READY_FOR_INTEGRATION",
+      "manifest_sha256": "cc654fc0a1f3b1b458e219fa78e0243bbb8065b357f7fbf97d520a1218529bea",
+      "patch_sha256": "9bbebd2a39204b31dab76198c2ea954b47883f54fe834cb0d1b7a11932bce1b7",
+      "paths": [
+        "crates/mindustry/src/world/blocks/payloads/payload_ref_build_update.rs",
+        "crates/mindustry/src/world/blocks/payloads/reference_update.rs",
+        "crates/mindustry/src/world/blocks/power/reactor_runtime.rs"
+      ],
+      "baseline": "target/verification/wave154/integrate_ready/ONE155a"
+    },
+    {
+      "package": "arc_next",
+      "status": "READY_SOURCE_ONLY",
+      "manifest_sha256": "d56fccefe7bd8271c91d1606032a02628eeda859d2cfbb3d8f4bad06f604a241",
+      "patch_sha256": "17cf8c577691f0d701ad66ecd0ebb2d91b0c630f8f67a2a78f68aa91fa035be1",
+      "paths": [
+        "crates/mindustry/src/arc/scene/ui/text_field.rs"
+      ],
+      "baseline": "target/verification/wave154/integrate_ready/ONE155a"
+    },
+    {
+      "package": "render_next",
+      "status": "ready_for_integration",
+      "manifest_sha256": "58895471094596d20bac1496030782c3a91bcdbc79804489159cfa8e41eb735d",
+      "patch_sha256": "b70ed28e9f15aa4aea27b65063cc66b6861559007af49e7060b438aeef22024e",
+      "paths": [
+        "crates/desktop/src/native_placement.rs"
+      ],
+      "baseline": "target/verification/wave154/integrate_ready/ONE155a"
+    },
+    {
+      "package": "placement_query157",
+      "status": "ready_for_integration",
+      "manifest_sha256": "ab5a7ebfd3ff3d2802dfed01cfcbb8d801881dc33a894aac6f09b64d7ffaced7",
+      "patch_sha256": "e6952205c738a4977ae3ca0ea06d67cac131e29fc02fdeacf5225f4dc8002b7b",
+      "paths": [
+        "crates/mindustry/src/world/build.rs"
+      ],
+      "baseline": "target/verification/wave154/integrate_ready/ONE156a"
+    },
+    {
+      "package": "power_nodes157",
+      "status": "READY_SOURCE_ONLY",
+      "manifest_sha256": "a40283d72defbad315be6bc3edb26b765a81f5544b51096c16cb9f652be270fe",
+      "patch_sha256": "4c30a0a40d0394bac0bf884d07feb81081a0393febe508aba167985e74ef1f95",
+      "paths": [
+        "crates/mindustry/src/arc/math/geom/intersector.rs",
+        "crates/mindustry/src/world/blocks/power/power_node.rs"
+      ],
+      "baseline": "target/verification/wave154/integrate_ready/ONE156a"
+    },
+    {
+      "package": "text_key157",
+      "status": "READY_SOURCE_ONLY",
+      "manifest_sha256": "49255851646b9e57a09b275400b135b97fea3115fe617267e223b54bae5a18fd",
+      "patch_sha256": "b601cf88dc58e1e7b99f190e8d11823fd28ea55ad424cdc6624b512d1bbd6c27",
+      "paths": [
+        "crates/desktop/src/lib.rs",
+        "crates/mindustry/src/arc/scene/ui/text_field.rs"
+      ],
+      "baseline": "prepared ONE157a with arc_next"
+    },
+    {
+      "package": "audio_storage157",
+      "status": "ready_for_integration",
+      "manifest_sha256": "cccd6edada226976fdb2efca764b8f506e62fbdfab060a3cf060ca617132b2cf",
+      "patch_sha256": "f9db5cc0aefcfaf03120c1f63ee8d57cdbb8384f64654558e7b90333fe17f26c",
+      "paths": [
+        "crates/desktop/src/audio_backend.rs"
+      ],
+      "baseline": "ONE156a"
+    }
+  ],
+  "compile_changes": [],
+  "compilation": {
+    "check": {
+      "evidence": "157-check-20261212T163304-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "check",
+        "--workspace",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE157a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": []
+    },
+    "desktop": {
+      "evidence": "157-desktop-20261212T163337-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-desktop",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE157a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin157\\mindustry-desktop.exe",
+          "sha256": "06e8355cf5fba539e00cd7677d39dc0af175c8b0b8916d8b3dacbb3b2badca7a"
+        }
+      ]
+    },
+    "server": {
+      "evidence": "157-server-20261212T163736-evidence.json",
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-server",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\ONE157a\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "artifacts": [
+        {
+          "path": "D:\\MDT\\mindustryrust\\target\\verification\\wave154\\integrate_ready\\bin157\\mindustry-server.exe",
+          "sha256": "d679eb885e59e67b28b601cd6d34194fc3bf27bce66775d340c1555b3fff1e23"
+        }
+      ]
+    }
+  },
+  "prior_source_unchanged": true,
+  "donor_manifests_patches_unchanged": true,
+  "patch_replay_verified": true,
+  "root_source_drift": [],
+  "freeze_sha256": "57496d7fc73b8ffff05d0f905cf90d2ef12107ce07283fdeb6833df9d8f51cde",
+  "interrupted_attempt": "157-check-20261212T123418 (no exit receipt; original logs retained)",
+  "no_default_repeated": false,
+  "excluded": [
+    "mobile Hide",
+    "mod group",
+    "services",
+    "partial BE",
+    "unselected predecessor overlays"
+  ],
+  "tests_run": false,
+  "gui_run": false,
+  "native_target_builds": false,
+  "release_authorized": false
+}

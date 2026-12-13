@@ -1,0 +1,12 @@
+20 trace startup
+20 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/mod-cleared/startup.png
+35 move 307.5 262.5
+36 left down
+37 left up
+55 move 652.5 472.5
+56 left down
+57 left up
+85 trace custom-open
+85 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/mod-cleared/custom-open.png
+140 trace custom-open-later
+140 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/mod-cleared/custom-open-later.png

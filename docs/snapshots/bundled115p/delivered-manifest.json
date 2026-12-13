@@ -1,0 +1,95 @@
+{
+  "recorded_utc": "2026-12-05T07:51:23.852609+00:00",
+  "executable": "Mindustry-Bundled.exe",
+  "executable_bytes": 73588224,
+  "executable_sha256": "f52de33a62e40c7f0b212d512da2ccac4be18dabe776426a7c1c31f4a271308e",
+  "embedded_archive_offset": 197018,
+  "embedded_archive_bytes": 73329380,
+  "embedded_archive_sha256": "85eadc813fac3a52a5c732430c2c55474f090a2f496b1c2126b203ced912a9e7",
+  "embedded_files_verified": 2923,
+  "embedded_asset_files": 2881,
+  "embedded_asset_bytes": 65259103,
+  "official_asset_files_verified": 2874,
+  "game_snapshot": "diagnostic115p",
+  "embedded_game_sha256": "d00f58593a9ab2406b045132e8ef97ae009c23126cff2223ca105e99ca767f98",
+  "game_source_commit": null,
+  "game_source_base_commit": "a9a30348e2ec6225ed8a61978eec14b7ed8920bf",
+  "game_source_binding": "Complete corresponding source archive, exactly matched to the immutable 115p manifest; the base commit is not represented as the bundled final source.",
+  "game_source_manifest_sha256": "9a715c9d4f6dfe5588563574e8ff44acb6c95f77b29754d5f7e377d3f9293add",
+  "source_archive": "Mindustry-Bundled-Source.zip",
+  "source_archive_bytes": 5854750,
+  "source_archive_sha256": "b1f08c59b999c843d14a189ab0964d40eb7bd10d52180bd70609dd1fc7beaf7a",
+  "game_source_files_verified": 1791,
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "aa396bef4a306e53c2a8002954d47b59155bd0a6a23cfb3b511ff44d4c11b8cb"
+  },
+  "build_evidence": "target/verification/bundled115p/build-evidence.json",
+  "native_acceptance": "not_run_for_this_bundle_update; unchanged bootstrap historical run plus independently accepted115p game and final embedded-byte verification",
+  "cache_policy": "one fixed managed cache; completion marker reuses same package; only obsolete previous-manifest files are removed on package update",
+  "user_data": "%APPDATA%/MindustryRust/user-data; outside resource cache; explicit --data-dir overrides through the original game parser",
+  "runtime_processes": "Rust bootstrap plus the unchanged embedded diagnostic115p game child; bootstrap waits for and returns the actual child exit code",
+  "bootstrap_reuse": {
+    "code_and_dependencies_byte_identical_to_bundled115c_and114c": true,
+    "unchanged_sources": {
+      "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+      "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+      "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+      "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+    },
+    "only_changed_generated_constants": [
+      "BUNDLE_ID",
+      "GAME_SHA256"
+    ],
+    "unchanged_log_tag": "[Bundled114c]",
+    "assets_byte_identical": true,
+    "asset_files_compared": 2881
+  },
+  "historical_bootstrap_native_acceptance": {
+    "record": "target/verification/bundled114c-native-acceptance.json",
+    "sha256": "f75d378cd181847f5e0b2ed8c994619310b788754da8030ae8cdd19c3b893173",
+    "start_utc": "2026-12-05T06:31:42.428461+00:00",
+    "end_utc": "2026-12-05T06:31:48.570913+00:00",
+    "bootstrap_pid": 27948,
+    "child_pid": 940,
+    "note": "Original114c evidence retained at its actual date, not represented as a new115p wrapper run."
+  },
+  "game_native_acceptance": {
+    "record": "target/verification/native115p-performance-acceptance.json",
+    "sha256": "077acfc9700a4981f58879110091b37523d6975023ebcb4c6755c92a1a5c25cf",
+    "scope": "User-requested process performance UI: true Developer enable, presentation FPS while simulation paused, title drag, plus/minus buttons, wheel resize and actual persistent geometry restoration.",
+    "primary_run": {
+      "record": "native115p-performance-run.json",
+      "record_sha256": "2b2157dd1bb2410016d0869eb3d8cbec009351616a64cbc32ef8418bddc060b8",
+      "pid": 34016,
+      "frames": 260,
+      "exit_code": 0,
+      "start_utc": "2026-12-05T07:48:15.576232+00:00",
+      "end_utc": "2026-12-05T07:48:29.031715+00:00"
+    },
+    "reopen_run": {
+      "record": "native115p-performance-reopen-run.json",
+      "record_sha256": "b608b5123ff3cedb17409ca0faf17727ac2c4ba06d42b29d384be60814923638",
+      "pid": 45748,
+      "frames": 40,
+      "exit_code": 0,
+      "start_utc": "2026-12-05T07:49:54.961515+00:00",
+      "end_utc": "2026-12-05T07:50:00.135314+00:00"
+    },
+    "root_visual_acceptance": "Root personally accepted actual performance UI graphics, paused presentation FPS, button/wheel scaling, title dragging and persisted geometry reopening."
+  },
+  "current_bundle_native_executions": 0,
+  "composition_verification": {
+    "record": "target/verification/bundled115p/composition-verification.json",
+    "sha256": "a32423f78d7cc3fbe5f9f3b0daf083204e17eccd72d378bd099584635e9b3248",
+    "policy": "Root authorized unchanged-bootstrap/assets composition plus independently native-accepted115p game, one bootstrap build and complete final EXE payload readback; no duplicate wrapper native."
+  },
+  "root_candidate_acceptance": {
+    "status": "passed",
+    "authority": "Root authorized successful composition-verified115p bundle replacement, with final metadata bound to the native owner performance and short-reopen results.",
+    "recorded_utc": "2026-12-05T07:53:13.883628+00:00"
+  },
+  "build_evidence_sha256": "84a3a7a74735bb17e9460b99368579a111fb6cab1f748c7d2f6521aa3c4eaf37"
+}

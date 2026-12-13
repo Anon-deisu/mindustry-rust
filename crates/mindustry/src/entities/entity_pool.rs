@@ -5,6 +5,7 @@
 use crate::EntityId;
 use std::{
     cell::{Cell, RefCell},
+    hash::{Hash, Hasher},
     rc::Rc,
 };
 
@@ -19,6 +20,7 @@ pub enum EntityPoolTask {
     Puddle(EntityHandle),
     Weather(EntityHandle),
     Effect(EntityHandle),
+    Decal(EntityHandle),
 }
 impl EntityHandle {
     pub fn new(id: EntityId) -> Self {
@@ -35,8 +37,22 @@ impl EntityHandle {
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.current_id, &other.current_id)
     }
+    pub fn allocation_id(&self) -> usize {
+        Rc::as_ptr(&self.current_id) as usize
+    }
     pub fn reference_count(&self) -> usize {
         Rc::strong_count(&self.current_id)
+    }
+}
+impl PartialEq for EntityHandle {
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other)
+    }
+}
+impl Eq for EntityHandle {}
+impl Hash for EntityHandle {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Rc::as_ptr(&self.current_id).hash(state);
     }
 }
 

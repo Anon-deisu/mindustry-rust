@@ -1,0 +1,45 @@
+{
+  "snapshot": "ONE159a",
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "executable_sha256": "f5f73f6f1ee5d99cb26a2df8800d8e1c4d2c80d6fbdba4862b01cb61c9b0bb39",
+  "executable_bytes": 75850752,
+  "embedded_archive_offset": 197018,
+  "embedded_archive_sha256": "12df625f1c08300ac7ea1dc1a0ba2f0720d2282329237146160d86db04c63db0",
+  "embedded_payload_matches_exact_bytes": true,
+  "embedded_files_read_back": 2926,
+  "desktop_sha256": "f44301cd44a5d7f06826fcfeb6c346be6a844b216f1b20ad77e3eed78e78999a",
+  "server_sha256": "bbd83078673c114a7a2a7ff7c81c1caea92056e9bd9dfc4bb3b580b965fd0be8",
+  "source_manifest_sha256": "bd7d3051660c242b45e36c7db248950505dcaa7aed18a42493eee7ba1a12207c",
+  "source_files": 2020,
+  "source_zip_base_sha256": "31b2ac8bd4ce4fd09ef093dda65af01744721dd515fa39986fd45d58a565ffb9",
+  "source_zip_entries_read_back": 2083,
+  "wrapper_build_evidence_sha256": "a1f755c3dca5bf9b37ab5d493e6e3081715490f00b31c895b3a16cd79aac3a59",
+  "unchanged_wrapper_files": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "default_index_unchanged": true,
+  "root_source_files_unchanged": 1766,
+  "prior_delivery_files_unchanged": 397,
+  "game_rebuilt_by_delivery": false,
+  "delivery_native_executions": 0,
+  "scope_limits": [
+    "Inventory values were observed on the connected Rust client. Stock server status reported the player and map only.",
+    "This session did not exercise every message type, multiple clients or the Rust server runtime.",
+    "Full port, visual and multiplayer parity remain incomplete. Mobile work and memory investigation remain deferred."
+  ],
+  "executable": "Mindustry-Bundled.exe",
+  "source_archive_sha256": "54d4a99b4281ddb95982a9a5b37216c14eb781fe62d1b2722e555ecc3a55a2e9",
+  "source_archive_bytes": 6910561,
+  "source_archive_entries_readback": 2093,
+  "acceptance_sha256": "d148d1ed71c09105e275138fb55a232acda1f1ad2c2d9c975100885e678a98ce",
+  "acceptance": "target/verification/wave154/root-native159a-acceptance.json",
+  "verified": [
+    "The client joined a local official Java 160 server. The server reported a live player in Maze during withdrawal.",
+    "Opening the shard showed 200 copper. Taking 30 produced 170 at the shard and 30 on the unit. Returning the 30 restored 200 at the shard and 0 on the same unit. Counts remained stable through subsequent samples.",
+    "The packaged client extracted the matching executable and assets and displayed its Chinese menu."
+  ],
+  "root_visual_approval_scope": "Reviewed initial inventory, withdrawal, deposit and fresh bundled menu captures."
+}

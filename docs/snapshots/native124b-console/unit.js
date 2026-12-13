@@ -1,0 +1,1 @@
+(()=>{const u=Vars.player.unit(),e=new EventType.ConfigEvent(Vars.player.core(),Vars.player,u),v=e.value,o=v.flag;v.flag=1234;const n=Vars.player.unit().flag;v.flag=o;return "UNIT id="+v.id+" seen="+n+" restored="+(Vars.player.unit().flag===o);})()

@@ -4,8 +4,8 @@ use super::{
     consume_liquid_filter::{apply_filter, filter_efficiency, get_consumed, update_filter},
 };
 use crate::{
-    ContentId,
-    type_::Liquid,
+    type_::LiquidRef,
+    type_::{Liquid, LiquidStore},
     world::{Block, Building},
 };
 #[derive(Clone, Debug)]
@@ -42,18 +42,18 @@ impl ConsumeCoolant {
             && liquid.temperature <= self.max_temp
             && liquid.flammability < self.max_flammability
     }
-    pub fn apply(&self, block: &mut Block, liquids: &[Liquid]) {
+    pub fn apply(&self, block: &mut Block, liquids: &LiquidStore) {
         apply_filter(block, liquids, |l| self.consumes(l));
     }
-    pub fn get_consumed(&self, build: &Building, liquids: &[Liquid]) -> Option<ContentId> {
+    pub fn get_consumed(&self, build: &Building, liquids: &LiquidStore) -> Option<LiquidRef> {
         get_consumed(build, liquids, |l| self.consumes(l))
     }
-    pub fn update(&self, build: &mut Building, delta: f32, liquids: &[Liquid]) {
+    pub fn update(&self, build: &mut Building, delta: f32, liquids: &LiquidStore) {
         update_filter(&self.base, self.amount, build, delta, liquids, |l| {
             self.consumes(l)
         });
     }
-    pub fn efficiency(&self, build: &Building, delta: f32, liquids: &[Liquid]) -> f32 {
+    pub fn efficiency(&self, build: &Building, delta: f32, liquids: &LiquidStore) -> f32 {
         filter_efficiency(&self.base, self.amount, build, delta, liquids, |l| {
             self.consumes(l)
         })

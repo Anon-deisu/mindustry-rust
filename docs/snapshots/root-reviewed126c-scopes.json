@@ -1,0 +1,86 @@
+{
+  "status": "SCOPES_VERIFIED_WAITING_MOD_GATE",
+  "reviewed_utc": "2026-12-06T14:56:46.883847+00:00",
+  "snapshot": "diagnostic126c",
+  "source_manifest_sha256": "12e1e57698303a5843d230a97aa31c1ec837421e30518f39c58e759cc1f11153",
+  "source_files_verified": 1937,
+  "desktop_sha256": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+  "scopes": {
+    "gc126b": {
+      "path": "target\\verification\\native126b-gc\\acceptance.json",
+      "sha256": "fb63ff1dea8049d282fcc8371b2e7abeecdc779661c482feb0dccd8657c60839",
+      "observed_scope": [
+        "Sameprofileinitialsettingsandinputsequence reachesthirdConsolegetternormally.",
+        "ActualRules true->false->true results visible;gamecontinuestofinal590traceandnormal610frameexit.",
+        "Former8GiBallocationabortnotreproduced;normalbuildcontainsnodiagnosticallocator.",
+        "Originalusersettingsandcurrentdeliveryunchanged."
+      ],
+      "limits": [
+        "One exactpreviousfailuresequence;not anunboundedmemory/stresstest orallGCobjecttypes acceptance.",
+        "Editor/SavePlanetStats/network andother126bnewfeatures notrerunhere;theirrecordsremainseparate."
+      ]
+    },
+    "api126b": {
+      "path": "target\\verification\\native127-api\\acceptance126b.json",
+      "sha256": "499139fa8bce2f20c9c81e11ae5e40afbf68b43fd3552671493bd79286aafc3e",
+      "observed_scope": [
+        "Actual UI-created Schematic.file exposes stable nativeFi identity; the same object invokes actualRenderer/FBO export and file copy services.",
+        "Directly viewed generated128x96PNG: real orangeItemSource and arrowConveyor images are present with transparent background; decodedPNG has6964transparent/2040opaque/3284partial-alpha pixels. PNG signature was not the sole rendering evidence.",
+        "Source/copy MSCH are byte-identical131bytes; actual file reads2x1,2tiles,item-source+conveyor. Existingnative125-schematic remains byte-identical.",
+        "NativeFi writes/reads its dedicated small sibling file, distinguishes path equality from identity, deletes exactly that file and reports absence.",
+        "SectorInfo field reads share assignedMap/ItemSeq bodies; replacing fields preserves retained oldmap/stat and sequences; entry iterator removal leaves heldStat alive; finally restores originalexport/items/lastImported allocations.",
+        "All actualConsole results directly inspected in framebuffer captures; no panic/TypeError appeared in observed command output.",
+        "760frames normalexit0, source verificationprofile unchanged; current user settings and deliveredrootEXE hashes unchanged."
+      ],
+      "limits": [
+        "Covers a two-block preview, not every block/config/shader or previeworientation case.",
+        "Fi coverage is the exercised absolute-file/path/copy/read/write/delete methods; no external/internal/classpath platform parity claim.",
+        "No Steam publishing or external communication occurred.",
+        "SectorInfo coverage is oneexportMap plus items/lastImported andEntry retention; no allmaps/nullability/WindowedMean or persistence-production claim.",
+        "labelsSame establishes getter identity only; sharedlabel mutation was already separately accepted125a and not repeated here.",
+        "This is one126bAPI scope, not unit-command UI or overallcandidate/fullgame acceptance."
+      ]
+    },
+    "command126c": {
+      "path": "target\\verification\\native127-command\\acceptance126c.json",
+      "sha256": "fb54f7fee3aaf2c1be1f0dbd49ca15fd6bd225cb551659e69f76f9f27befb3b1",
+      "observed_scope": [
+        "Saved controller binding repair restores activeMove gold border and all6Quasar stance buttons. Actualselectedtype count8 is visible.",
+        "ActualBoost button becomeschecked; readonlyConsole for savedunitIDs297..301 reads elevation1.000/isFlyingtrue after0.000/false beforeclick.",
+        "Secondclick clearsBoost checkedstate; readonlyConsole confirms all5savedunits backat0.000/false.",
+        "Rightclick actualQuasartypeicon removes selectedtype anddisplays localized no-units panel.",
+        "ReleasingCommandMode restores originalbuilding/category/toolbar pane.",
+        "810frames exited0, no panic orTypeError inobserved output; userprofile settings and currentrootEXE unchanged."
+      ],
+      "limits": [
+        "RepresentativeQuasar/Boost action only. Other commands,stances,shortcutbindings,large1000-unit chunking andmixed-type selection were not exercised.",
+        "Eightunits were selected,but exactelevation output follows only five originalsavedIDs; no claimall8wereindividuallyqueried.",
+        "No new save/load afterstancechange; sourceSave was copied from earlieractualscene.",
+        "Original126b no-stance partial remainsunchanged historicalevidence."
+      ]
+    },
+    "objective126c": {
+      "path": "target\\verification\\native127-ui-routes\\objective\\acceptance.json",
+      "sha256": "740277f7bd9a8545a775afae6a49019ecb61fe4076fd0bcf84b0a99c06b6c61c",
+      "observed_scope": [
+        "Real campaign entry displays actual GroundZero and a visible Objective button in Pause.",
+        "Actual FullText title and all three localized original SectorPreset description lines match bundle_zh_CN.",
+        "First Escape closes FullText and leaves Pause shown;second Escape restoresPlaying.",
+        "Source verificationprofile,user settings and installed EXE hashes unchanged."
+      ],
+      "limits": [
+        "Only official GroundZero presetdescription branch;no-description sectors and livepreset mutation were not exercised.",
+        "This is Objective UI scope only;mod gate has separate records."
+      ]
+    }
+  },
+  "build_records": {
+    "target\\verification\\check126c-evidence.json": "270d91f25d47c96496e6763cd39f44460dc9dd17b27f344047801fbd5d0c32d8",
+    "target\\verification\\build126c-evidence.json": "568521636497f278209f45dfe2270fd27985bfff4f073de3fe4b803c66288901",
+    "target\\verification\\build126c-server-evidence.json": "9ec993097cd115b4831e7d2f214e785d17a0b8f3b5cf598912f9a52d66653762"
+  },
+  "root_direct_visual_review": "Viewed normalGC thirdConsole true-false-true, actualGPU preview with2buildings andConsole results, Command panel/Boost0false-1true-0false, and originalGroundZero objectiveFullText. Reviewed source and actual controllerbinding fix.",
+  "pending": "Supported bad-mod native gate and clean-profile contrast; prior minGameVersion0 fixture did not exercise content parse or gate.",
+  "approved_for_delivery": false,
+  "tests_added_or_run": false
+}

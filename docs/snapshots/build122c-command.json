@@ -1,0 +1,11 @@
+[
+  "C:/Users/yuyu/.cargo/bin/cargo.exe",
+  "build",
+  "-p",
+  "mindustry-desktop",
+  "--offline",
+  "--locked",
+  "--message-format=json",
+  "--manifest-path",
+  "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic122c-src\\Cargo.toml"
+]
