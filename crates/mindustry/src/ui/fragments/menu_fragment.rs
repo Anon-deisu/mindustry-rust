@@ -5,10 +5,10 @@ use crate::graphics::draw::{DrawList, FontKind, align};
 use crate::ui::{
     UiAction, UiInput,
     bundle::Bundle,
-    element::{Bounds, WHITE, alpha, rgba},
-    fonts::icon_code,
-    menu_builder::PaneGesture,
-    styles::Styles,
+    element::{Bounds, TextMetrics, WHITE, alpha, rgba},
+    fonts::{icon_code, icon_font},
+    menu_builder::{MenuAssetSource, PaneGesture},
+    styles::{Drawable, Styles},
 };
 use std::time::Instant;
 
@@ -49,6 +49,51 @@ impl MenuButton {
             action: None,
             submenu: children,
         }
+    }
+
+    // MobileButton.java: the ImageButton's image occupies its first row.
+    // Only the wrapped label on the second row grows horizontally.
+    fn draw_mobile_content(
+        &self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+        bounds: Bounds,
+        padding: [f32; 4],
+        scale: f32,
+    ) {
+        let [left, right, top, bottom] = padding.map(|p| p * scale);
+        let width = (bounds.width - left - right - 8.0 * scale).max(0.0);
+        let height = bounds.height - top - bottom;
+        let text = bundle.resolve(&self.text);
+        let label_height = metrics.wrapped_height(text, FontKind::Default, scale, width.round());
+        let font = icon_font(&self.icon);
+        let glyph = icon_code(&self.icon);
+        let size = glyph.map_or(0.0, |ch| assets.glyph_min_size(ch, font));
+        let pad_top = 4.0 * scale;
+        let stack_height = size + pad_top + label_height;
+        let stack_bottom = bounds.y + bottom + (height - stack_height) / 2.0;
+        if let Some(ch) = glyph {
+            let image_width = size;
+            list.glyph_drawable(ch, font, [
+                bounds.x + left + width / 2.0 - image_width / 2.0,
+                stack_bottom + pad_top + label_height,
+                image_width,
+                size,
+            ]);
+        }
+        list.text_wrapped(
+            text,
+            [
+                bounds.x + left + width / 2.0,
+                stack_bottom + label_height / 2.0,
+            ],
+            width.round(),
+            scale,
+            align::CENTER,
+            FontKind::Default,
+        );
     }
 }
 
@@ -592,7 +637,14 @@ impl MenuFragment {
         )
     }
 
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+    pub fn draw(
+        &self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+    ) {
         if !self.visible {
             return;
         }
@@ -627,28 +679,18 @@ impl MenuFragment {
             } else {
                 "up"
             };
-            if let Some(drawable) = style.drawable(state) {
+            let background = style.drawable(state);
+            if let Some(drawable) = background {
                 drawable.draw(list, bounds, self.scale, opacity);
             }
             list.color = alpha(WHITE, opacity);
             if self.platform.mobile {
-                if let Some(glyph) = icon_code(&button.icon) {
-                    crate::ui::icon_draw::centered(
-                        list,
-                        glyph,
-                        [
-                            bounds.x + bounds.width / 2.0,
-                            bounds.y + bounds.height * 0.64,
-                        ],
-                    );
-                }
-                list.text(
-                    bundle.resolve(&button.text),
-                    [bounds.x + bounds.width / 2.0, bounds.y + 23.0 * self.scale],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Default,
+                let padding = match background {
+                    Some(Drawable::Atlas(name) | Drawable::Tinted(name, _)) => assets.drawable_padding(name),
+                    _ => [0.0; 4],
+                };
+                button.draw_mobile_content(
+                    list, bundle, metrics, assets, bounds, padding, self.scale,
                 );
             } else {
                 if let Some(glyph) = icon_code(&button.icon) {

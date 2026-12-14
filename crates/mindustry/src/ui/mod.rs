@@ -2145,7 +2145,7 @@ impl Ui {
     ) {
         list.z = crate::graphics::Layer::MAX + 1.0;
         list.reset();
-        self.menu.draw(list, &self.bundle, &self.styles);
+        self.menu.draw(list, &self.bundle, &self.styles, metrics, assets);
         self.draw_dialogs(list, metrics, assets);
     }
     pub fn draw_dialogs(

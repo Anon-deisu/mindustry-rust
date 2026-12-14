@@ -18,11 +18,7 @@ impl Unit {
         let invalid = self.tether_building.as_ref().is_none_or(|reference| {
             let building =
                 world.resolve_building_ref_with_detached(units, reference, &[], &[self], &[]);
-            building.dead
-                || !world
-                    .build_at(building.tile)
-                    .is_some_and(|current| current.object_ref() == *reference)
-                || building.team != self.team
+            !world.building_is_valid(building) || building.team != self.team
         });
         if invalid {
             let reference = self.unit_ref();

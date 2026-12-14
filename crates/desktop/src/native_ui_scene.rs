@@ -968,9 +968,10 @@ impl Application {
         self.draw_list.z = Layer::MAX + 1.0;
         self.draw_list.reset();
         if scene.is_none() {
-            self.ui
-                .menu
-                .draw(&mut self.draw_list, &self.ui.bundle, &self.ui.styles);
+            self.ui.menu.draw(
+                &mut self.draw_list, &self.ui.bundle, &self.ui.styles,
+                native.renderer.font_metrics(), &native.renderer,
+            );
         }
         self.ui.draw_editor_maps(&mut self.draw_list, native.renderer.font_metrics(), &native.renderer);
         if self.ui.editor.shown && self.logic.world.width() != 0 && self.logic.world.height() != 0 {
