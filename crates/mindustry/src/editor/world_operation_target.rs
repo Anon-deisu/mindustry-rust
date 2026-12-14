@@ -86,19 +86,27 @@ impl EditorOperationTarget for WorldOperationTarget<'_, '_, '_, '_> {
         *self.loading = true;
         match operation {
             OperationType::Floor => {
-                let floor = self.world.block_ref(value as i16);
-                if self.world.resolve_block(&floor).is_floor() {
+                // ContentLoader.block takes the full int and returns null for
+                // negative or out-of-range IDs, which do not match Floor.
+                if let Some(floor) = self.world.blocks
+                    .get(value as usize)
+                    .filter(|block| block.is_floor())
+                    .map(|block| block.reference())
+                {
                     self.world.set_floor_on_tile(&tile_ref, floor, self.access, self.combat, self.frame, None)?;
                 }
             }
             OperationType::Overlay => {
-                let overlay = self.world.block_ref(value as i16);
-                if self.world.resolve_block(&overlay).is_floor() {
+                if let Some(overlay) = self.world.blocks
+                    .get(value as usize)
+                    .filter(|block| block.is_floor())
+                    .map(|block| block.reference())
+                {
                     self.world.set_overlay_on_tile(&tile_ref, overlay, self.access, self.combat, self.frame, None)?;
                 }
             }
             OperationType::Block => {
-                let block = self.world.block_ref(value as i16);
+                let block = self.world.blocks[value as usize].reference();
                 let (team, rotation) = self.world.resolve_tile(&tile_ref).build.as_ref()
                     .map_or((0, 0), |reference| {
                         let building = self.world.resolve_building_ref(self.access.world, reference, None);
