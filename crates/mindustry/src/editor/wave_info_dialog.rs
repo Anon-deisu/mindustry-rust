@@ -21,10 +21,10 @@ use crate::{
         dialogs::network_widgets::DialogFrame,
         element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::{ContentIcons, icon_code, icon_font},
-        menu_builder::MenuAssetSource,
+        menu_builder::{MenuAssetSource, PaneGesture},
     },
 };
-use std::{cmp::Ordering, io};
+use std::{cmp::Ordering, io, time::Instant};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum WaveInfoCommand {
@@ -113,7 +113,6 @@ enum ScrollFocus {
 fn vertical_pane() -> ScrollPane {
     ScrollPane {
         disable: [true, false],
-        overscroll: [false; 2],
         ..ScrollPane::default()
     }
 }
@@ -140,8 +139,7 @@ pub struct WaveInfoDialog {
     pressed: Option<Hit>,
     tips: Vec<(Hit, Tooltip)>,
     middle_group: Option<SpawnGroupRef>,
-    drag: Option<(PanTarget, [f32; 2])>,
-    panning: bool,
+    drag: Option<(PanTarget, PaneGesture)>,
 }
 impl Default for WaveInfoDialog {
     fn default() -> Self {
@@ -166,7 +164,6 @@ impl Default for WaveInfoDialog {
             tips: Vec::new(),
             middle_group: None,
             drag: None,
-            panning: false,
         }
     }
 }
@@ -197,8 +194,7 @@ impl WaveInfoDialog {
         self.checked_spawns = false;
         self.popup = None;
         self.tips.clear();
-        self.group_scroll.cancel();
-        self.group_scroll.set_scroll_force(1, 0.0);
+        self.group_scroll = vertical_pane();
         self.scroll_focus = ScrollFocus::Dialog;
         // Original JsonIO.copy owns an editing copy; hidden transfers that very list to Rules.
         let original = if rules.spawns.is_empty() {
@@ -231,9 +227,24 @@ impl WaveInfoDialog {
         rules.spawns = self.graph.groups.clone();
         self.shown = false;
         self.popup = None;
+        self.drag = None;
+        self.group_scroll.cancel();
+        self.group_scroll.panning = false;
+        self.popup_scroll.cancel();
+        self.popup_scroll.panning = false;
         self.tips.clear();
         for f in &mut self.fields {
             f.field.set_focused(false);
+        }
+    }
+    pub fn act(&mut self, delta_seconds: f32) {
+        if self.shown {
+            self.layout_scroll();
+            self.group_scroll.act(delta_seconds);
+            if self.popup.is_some() {
+                self.popup_scroll.act(delta_seconds);
+            }
+            self.layout();
         }
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
@@ -386,7 +397,7 @@ impl WaveInfoDialog {
     }
     fn row_bounds(&self, row: usize) -> Bounds {
         let p = self.list_pane();
-        let top = p.y + p.height + self.group_scroll.amount[1]
+        let top = p.y + p.height + self.group_scroll.visual_scroll(1)
             - self.visible.iter().take(row).map(|group| self.row_height(group)).sum::<f32>();
         let height = self.row_height(&self.visible[row]);
         Bounds::new(
@@ -415,18 +426,15 @@ impl WaveInfoDialog {
         let list = self.list_pane();
         let total: f32 = self.visible.iter().map(|group| self.row_height(group)).sum();
         self.group_scroll.layout(list.width, list.height, [list.width, total]);
-        self.group_scroll.set_scroll(1, self.group_scroll.amount[1]);
         if matches!(self.popup, None | Some(Popup::Confirm(_) | Popup::Team(_))) {
             return;
         }
         let pane = self.choice_pane();
         let height = self.choice_height() * self.frame.scale;
         self.popup_scroll.layout(pane.width, pane.height, [pane.width, height]);
-        self.popup_scroll.set_scroll(1, self.popup_scroll.amount[1]);
     }
     fn draw_scrollbar(list: &mut DrawList, styles: &Styles, scroll: &mut ScrollPane, pane: Bounds, s: f32) {
         if scroll.scroll[1] {
-            scroll.update_visual_scroll();
             scroll.prepare_draw();
             for (key, rect) in [("vScroll", scroll.v_scroll_bounds), ("vScrollKnob", scroll.v_knob_bounds)] {
                 let bounds = Bounds::new(pane.x + rect.x, pane.y + rect.y, rect.width, rect.height);
@@ -717,6 +725,7 @@ impl WaveInfoDialog {
     }
     fn close_popup(&mut self) {
         self.popup_scroll.cancel();
+        self.popup_scroll.panning = false;
         self.drag = None;
         self.pressed = None;
         if matches!(self.popup, Some(Popup::Confirm(_))) {
@@ -793,7 +802,7 @@ impl WaveInfoDialog {
         }
         let pane = self.choice_pane();
         let width = pane.width - self.popup_scroll.scroll_bar_width();
-        let top = pane.y + pane.height + self.popup_scroll.amount[1];
+        let top = pane.y + pane.height + self.popup_scroll.visual_scroll(1);
         match self.popup.as_ref().unwrap() {
             Popup::Edit => Bounds::new(
                 b.x + 12.0 * s, top - (74.0 + index as f32 * 68.0) * s, width - 24.0 * s, 64.0 * s,
@@ -854,6 +863,7 @@ impl WaveInfoDialog {
     fn open(&mut self, popup: Popup) {
         self.graph.cancel_touch_focus();
         self.group_scroll.cancel();
+        self.group_scroll.panning = false;
         self.drag = None;
         self.pressed = None;
         self.middle_group = None;
@@ -914,7 +924,6 @@ impl WaveInfoDialog {
         let mut out = Vec::new();
         self.layout();
         if let UiInput::PointerMoved { x, y } = event {
-            let previous = self.frame.pointer;
             self.frame.pointer = [x, y];
             if self.popup.is_some() {
                 self.graph.input(UiInput::PointerMoved { x, y });
@@ -927,29 +936,36 @@ impl WaveInfoDialog {
                 self.group_scroll.pointer_dragged(x - pane.x, y - pane.y, 0);
                 self.layout();
             }
-            if let Some((target, start)) = self.drag {
-                let half = self.group_scroll.half_tap_square_size;
-                if self.panning || (x - start[0]).abs() >= half || (y - start[1]).abs() >= half {
-                    self.panning = true;
-                    let dy = y - previous[1];
-                    match target {
-                        PanTarget::Groups => {
-                            if self.group_scroll.pan(0.0, dy) {
-                                self.pressed = None;
-                                self.layout();
-                            }
-                        }
-                        PanTarget::Choices => {
-                            if self.popup_scroll.pan(0.0, dy) {
-                                self.pressed = None;
-                            }
-                        }
+            let mut moved_pane = false;
+            if let Some((target, gesture)) = &mut self.drag {
+                let scroll = match target {
+                    PanTarget::Groups => &mut self.group_scroll,
+                    PanTarget::Choices => &mut self.popup_scroll,
+                };
+                if let Some([dx, dy]) = gesture.dragged(
+                    [x, y], 0, Instant::now(), scroll.half_tap_square_size,
+                ) {
+                    scroll.panning = true;
+                    moved_pane = true;
+                    if scroll.pan(dx, dy) {
+                        self.pressed = None;
                     }
                 }
             }
+            if moved_pane {
+                self.layout();
+            }
         }
         if matches!(event, UiInput::PointerUp) {
-            self.drag = None;
+            if let Some((target, mut gesture)) = self.drag.take() {
+                let scroll = match target {
+                    PanTarget::Groups => &mut self.group_scroll,
+                    PanTarget::Choices => &mut self.popup_scroll,
+                };
+                if gesture.up(self.frame.pointer, 0, Instant::now(), scroll) {
+                    self.pressed = None;
+                }
+            }
             self.group_scroll.pointer_up(0);
             self.popup_scroll.pointer_up(0);
         }
@@ -964,7 +980,10 @@ impl WaveInfoDialog {
                     self.choose(1, units, registry, world, waves, metrics, &mut out)?;
                 }
                 UiInput::Scroll { amount } => {
-                    self.popup_scroll.wheel(0.0, amount);
+                    let pane = self.choice_pane();
+                    if pane.contains(x, y) {
+                        self.popup_scroll.wheel(0.0, amount);
+                    }
                 }
                 UiInput::PointerDown => {
                     let pane = self.choice_pane();
@@ -973,9 +992,10 @@ impl WaveInfoDialog {
                         return Ok(out);
                     }
                     self.pressed = self.popup_hit(units, world);
-                    self.panning = false;
-                    self.drag = (self.popup_scroll.scroll[1] && pane.contains(x, y))
-                        .then_some((PanTarget::Choices, [x, y]));
+                    if self.popup_scroll.scroll[1] && pane.contains(x, y) {
+                        self.popup_scroll.gesture_touch_down();
+                        self.drag = Some((PanTarget::Choices, PaneGesture::new(0, [x, y], 0, Instant::now())));
+                    }
                 }
                 UiInput::PointerUp => {
                     let p = self.pressed.take();
@@ -1110,7 +1130,6 @@ impl WaveInfoDialog {
             },
             UiInput::PointerDown => {
                 self.pressed = self.hit();
-                self.panning = false;
                 let pane = self.list_pane();
                 self.drag = if list_contains_pointer && self.group_scroll.pointer_down(x - pane.x, y - pane.y, 0, true) {
                     self.pressed = None;
@@ -1120,7 +1139,8 @@ impl WaveInfoDialog {
                     && !self.fields.iter().any(|f| f.bounds.contains(x, y))
                 {
                     // ScrollPane leaves drags that start in a TextField to text selection.
-                    Some((PanTarget::Groups, [x, y]))
+                    self.group_scroll.gesture_touch_down();
+                    Some((PanTarget::Groups, PaneGesture::new(0, [x, y], 0, Instant::now())))
                 } else {
                     None
                 };
@@ -1722,7 +1742,7 @@ impl WaveInfoDialog {
                         s, 0.0, align::CENTER, FontKind::Default);
                 } else if *total >= 20 {
                     list.text(bundle.format("waves.spawn.first", &["20".into()]),
-                        [pane.x + pane.width / 2.0, pane.y + pane.height - 20.0 * s + self.popup_scroll.amount[1]],
+                        [pane.x + pane.width / 2.0, pane.y + pane.height - 20.0 * s + self.popup_scroll.visual_scroll(1)],
                         s, 0.0, align::CENTER, FontKind::Default);
                 }
             }

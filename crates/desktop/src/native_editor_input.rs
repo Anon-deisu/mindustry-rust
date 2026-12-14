@@ -55,6 +55,7 @@ impl Application {
         );
         self.ui.editor.act_palette(delta_seconds, &self.logic.world);
         self.ui.editor.map_load.act(delta_seconds);
+        self.ui.wave_info.act(delta_seconds);
         if self.ui.editor.info.shown {
             self.ui.editor.info.update(delta_seconds);
         }

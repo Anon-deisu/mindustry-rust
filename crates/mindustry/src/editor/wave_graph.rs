@@ -450,7 +450,7 @@ impl WaveGraph {
             WaveGraphMode::Totals => self.max_total as f32,
             WaveGraphMode::Health => self.max_health as i32 as f32,
         });
-        let fh = metrics.line_height(FontKind::Outline, 1.0);
+        let fh = metrics.text_field_layout(&[b'1' as u16], FontKind::Outline, 1.0).cap_height;
         let default_space = 40.0 * s;
         let spacing = self.zoom * default_space;
         self.pan = self.pan.max(width / 2.0 / self.zoom - default_space);
