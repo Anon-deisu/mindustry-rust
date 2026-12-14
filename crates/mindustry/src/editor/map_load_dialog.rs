@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/editor/MapLoadDialog.java
 // Source: core/src/mindustry/editor/MapEditorDialog.java (createDialog/import and export choices)
 use crate::{
+    arc::scene::ui::scroll_pane::ScrollPane,
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
     maps::{Map, map::MapRef},
     ui::{
@@ -9,9 +10,10 @@ use crate::{
         dialogs::network_widgets::DialogFrame,
         element::{Bounds, WHITE, rgba},
         fonts::icon_code,
+        menu_builder::PaneGesture,
     },
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MapImportChoice {
@@ -33,7 +35,8 @@ pub struct MapLoadDialog {
     pub export_shown: bool,
     frame: DialogFrame,
     selected: Option<usize>,
-    scroll: f32,
+    scroll: ScrollPane,
+    gesture: Option<PaneGesture>,
 }
 impl MapLoadDialog {
     pub fn show_import(&mut self) {
@@ -53,7 +56,7 @@ impl MapLoadDialog {
     pub fn hide(&mut self) {
         self.shown = false;
         self.selected = None;
-        self.frame.pressed = None;
+        self.rebuild();
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
@@ -62,18 +65,27 @@ impl MapLoadDialog {
         }
     }
     fn rebuild(&mut self) {
-        self.scroll = 0.;
+        self.scroll = ScrollPane::default();
+        self.scroll.disable[0] = true;
+        self.gesture = None;
         self.frame.pressed = None;
+    }
+    pub fn act(&mut self, delta_seconds: f32) {
+        if self.shown {
+            self.scroll.act(delta_seconds);
+        }
     }
     fn columns(&self) -> usize {
         ((self.frame.width / (300. * self.frame.scale)) as usize).max(1)
+    }
+    fn content_height(&self, count: usize) -> f32 {
+        (count.div_ceil(self.columns()) as f32 * 98. + 20.) * self.frame.scale
     }
     fn pane(&self, count: usize) -> Bounds {
         let s = self.frame.scale;
         let w = (self.columns().min(count.max(1)) as f32 * 258. + 20.) * s;
         let available = self.frame.height - 160. * s;
-        let rows = count.div_ceil(self.columns());
-        let h = ((rows as f32 * 98. + 20.) * s).min(available);
+        let h = self.content_height(count).min(available);
         Bounds::new(
             (self.frame.width - w) / 2.,
             82. * s + (available - h) / 2.,
@@ -86,7 +98,8 @@ impl MapLoadDialog {
         let p = self.pane(count);
         Bounds::new(
             p.x + (14. + (index % self.columns()) as f32 * 258.) * s,
-            p.y + p.height - (104. + (index / self.columns()) as f32 * 98.) * s + self.scroll,
+            p.y + p.height - (104. + (index / self.columns()) as f32 * 98.) * s
+                + self.scroll.visual_scroll(1),
             250. * s,
             90. * s,
         )
@@ -179,11 +192,38 @@ impl MapLoadDialog {
     /// Returns the canonical catalog index. The caller invokes loader before hide,
     /// matching the source callback order; this component owns no copied Maps.
     pub fn input(&mut self, event: UiInput, maps: &[Map]) -> Option<usize> {
+        let p = self.pane(maps.len());
+        let height = self.content_height(maps.len());
+        self.scroll.layout(p.width, p.height, [p.width, height]);
         match event {
-            UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
+            UiInput::PointerMoved { x, y } => {
+                self.frame.pointer = [x, y];
+                if let Some(gesture) = &mut self.gesture {
+                    if let Some([dx, dy]) = gesture.dragged(
+                        [x, y], 0, Instant::now(), self.scroll.half_tap_square_size,
+                    ) {
+                        self.scroll.panning = true;
+                        if self.scroll.pan(dx, dy) {
+                            self.frame.pressed = None;
+                        }
+                    }
+                }
+            }
             UiInput::KeyEscape => self.hide(),
-            UiInput::PointerDown => self.frame.pressed = self.hit(maps.len()),
+            UiInput::PointerDown => {
+                self.frame.pressed = self.hit(maps.len());
+                let [x, y] = self.frame.pointer;
+                if self.scroll.scroll[1] && p.contains(x, y) {
+                    self.scroll.gesture_touch_down();
+                    self.gesture = Some(PaneGesture::new(0, [x, y], 0, Instant::now()));
+                }
+            }
             UiInput::PointerUp => {
+                if let Some(mut gesture) = self.gesture.take() {
+                    if gesture.up(self.frame.pointer, 0, Instant::now(), &mut self.scroll) {
+                        self.frame.pressed = None;
+                    }
+                }
                 let hit = self.frame.pressed.take();
                 if hit.is_some() && hit == self.hit(maps.len()) {
                     match hit.unwrap() {
@@ -194,12 +234,8 @@ impl MapLoadDialog {
                 }
             }
             UiInput::Scroll { amount } => {
-                let p = self.pane(maps.len());
                 if p.contains(self.frame.pointer[0], self.frame.pointer[1]) {
-                    let height =
-                        (maps.len().div_ceil(self.columns()) as f32 * 98. + 20.) * self.frame.scale;
-                    self.scroll = (self.scroll + amount * p.height.min(p.height * 0.9 / 4.))
-                        .clamp(0., (height - p.height).max(0.));
+                    self.scroll.wheel(0.0, amount);
                 }
             }
             _ => {}
