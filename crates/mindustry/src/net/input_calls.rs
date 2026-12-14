@@ -12,7 +12,7 @@ use crate::{
     },
     arc::{graphics::Color, math::{Vec2, geom::Point2}},
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, UnitRef, UnitWorld},
+    entities::{CombatWorld, UnitRef, UnitWorld, entity_pool::EntityHandle, sync_group::SyncEntity},
     game::{
         Teams,
         event_type::{BuildRotateEvent, BuildingCommandEvent, ConfigEvent, TapEvent, Trigger},
@@ -226,26 +226,17 @@ pub fn read_input_call(
     if crate::input::remote_payload::handles(packet.id) {
         return crate::input::remote_payload::read_call(frame, world, units, combat, connection, packet);
     }
-    let (player_reference, call) = packet.read(|input| {
-        let player = if !has_caller(packet.id) {
-            None
-        } else {
-            match connection {
-                Some(connection) => frame.services.net.connections.get(&connection).unwrap().player
-                    .map(|id| frame.players.player(id).reference.clone()),
-                None if matches!(packet.id, RpcId::RequestItem | RpcId::TransferInventory) => {
-                    match world.sync_entities.get_by_id(input.read_i32()?) {
-                        Some(crate::entities::sync_group::SyncEntity::Player(actor)) => Some(actor),
-                        None => None,
-                        Some(_) => return Err(io::Error::new(io::ErrorKind::InvalidData,
-                            "Item request caller is not a Player")),
-                    }
-                }
-                None => {
-                    let id = input.read_i32()?;
-                    frame.players.player_group.contains(id).then(|| frame.players.player(id).reference.clone())
-                }
+    let (mut player_reference, call) = packet.read(|input| {
+        // CallGenerator.handled reads a Player through TypeIO.readEntity on clients.
+        let player = if connection.is_none() && has_caller(packet.id) {
+            match world.sync_entities.get_by_id(input.read_i32()?) {
+                Some(SyncEntity::Player(actor)) => Some(actor),
+                None => None,
+                Some(_) => return Err(io::Error::new(io::ErrorKind::InvalidData,
+                    "Input caller is not a Player")),
             }
+        } else {
+            None
         };
         let call = match packet.id {
             RpcId::TileConfig => InputCall::TileConfig {
@@ -300,25 +291,23 @@ pub fn read_input_call(
                 let command_id = input.read_u8()?;
                 InputCall::SetUnitCommand {
                     unit_ids,
-                command: (command_id != u8::MAX)
-                    .then(|| world.unit_commands.get(command_id as usize).map(|command| command.id()))
-                    .flatten(),
+                    command: (command_id != u8::MAX)
+                        .then(|| world.unit_commands.get(command_id as usize).map(|command| command.id()))
+                        .flatten(),
                 }
             }
             RpcId::SetUnitStance => {
                 let unit_ids = type_io::read_ints(input)?;
-                let stance_id = input.read_u8()?;
+                let stance_id = usize::from(input.read_u8()?);
+                // TypeIO.readStance reserves 255 even when mods register that many stances.
+                let stance = if stance_id == 255 || stance_id >= world.unit_stances.all.len() {
+                    UnitStance::STOP
+                } else {
+                    world.unit_stances.all[stance_id].id()
+                };
                 InputCall::SetUnitStance {
                     unit_ids,
-                    // TypeIO.readStance maps null and unknown IDs to the stop stance.
-                    stance: Some(
-                        world
-                            .unit_stances
-                            .all
-                            .get(stance_id as usize)
-                            .map(|stance| stance.id())
-                            .unwrap_or(crate::ai::unit_stance::UnitStance::STOP),
-                    ),
+                    stance: Some(stance),
                     enable: input.read_bool()?,
                 }
             }
@@ -348,7 +337,7 @@ pub fn read_input_call(
                 let y = input.read_f32()?;
                 // Itemsc uses TypeIO.readEntity (Groups.sync), a single int without a Unit tag.
                 let to = match world.sync_entities.get_by_id(input.read_i32()?) {
-                    Some(crate::entities::sync_group::SyncEntity::Unit(unit)) => Some(unit),
+                    Some(SyncEntity::Unit(unit)) => Some(unit),
                     None => None,
                     Some(_) => return Err(io::Error::new(io::ErrorKind::InvalidData,
                         "Item transfer target does not implement Itemsc")),
@@ -414,6 +403,14 @@ pub fn read_input_call(
         };
         Ok((player, call))
     })?;
+    // The generated handleServer binds the connection's current Player after handled().
+    if let Some(connection) = connection {
+        let session = frame.services.net.connections.get(&connection).unwrap();
+        let Some(id) = session.player.filter(|_| !session.kicked) else {
+            return Ok(());
+        };
+        player_reference = Some(frame.players.player(id).reference.clone());
+    }
     input_body(frame, world, units, combat, player_reference.as_ref(), &call)?;
     if let Some(connection) = connection {
         if packet.schema().forward {
@@ -799,7 +796,7 @@ fn input_body(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
-    caller: Option<&crate::entities::entity_pool::EntityHandle>,
+    caller: Option<&EntityHandle>,
     call: &InputCall,
 ) -> io::Result<()> {
     let player = caller.map(|actor| actor.id());
@@ -847,10 +844,10 @@ fn input_body(
         }
         // HudFragment.setPlayerTeamEditor -> PlayerComp.team -> Unitc.team.
         InputCall::SetPlayerTeamEditor { team } => {
-            let Some(id) = player.filter(|_| frame.state.is_editor()) else {
+            let Some(actor) = caller.filter(|_| frame.state.is_editor()) else {
                 return Ok(());
             };
-            let actor = frame.players.player_mut(id);
+            let actor = frame.players.resolve_handle_mut(actor);
             // BlockUnitComp.team only propagates a change from a bound proxy.
             // Keep the proxy registered while Building.changeTeam fires events.
             let building = match actor.unit(world, units) {
@@ -926,7 +923,7 @@ fn input_body(
             world,
             units,
             combat,
-            player,
+            caller,
             unit_ids,
             build_target.as_ref(),
             unit_target.as_ref(),
@@ -939,18 +936,18 @@ fn input_body(
             world,
             units,
             combat,
-            player,
+            caller,
             buildings,
             target.as_ref(),
         ),
         InputCall::SetUnitCommand { unit_ids, command } => {
-            set_unit_command_body(frame, world, units, player, unit_ids, *command)
+            set_unit_command_body(frame, world, units, caller, unit_ids, *command)
         }
         InputCall::SetUnitStance {
             unit_ids,
             stance,
             enable,
-        } => set_unit_stance_body(frame, world, units, player, unit_ids, *stance, *enable),
+        } => set_unit_stance_body(frame, world, units, caller, unit_ids, *stance, *enable),
         InputCall::DeletePlans { positions } => {
             if frame.services.net.server() {
                 let mut action = action(player, ActionType::RemovePlanned);
@@ -1462,15 +1459,15 @@ fn command_building_body(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
-    player: Option<EntityId>,
+    caller: Option<&EntityHandle>,
     positions: &[i32],
     target: Option<&CommandPositionRef>,
 ) -> io::Result<()> {
-    let (Some(player), Some(target)) = (player, target) else {
+    let (Some(player_reference), Some(target)) = (caller, target) else {
         return Ok(());
     };
-    let player_reference = frame.players.player(player).reference.clone();
     if frame.services.net.server() {
+        let player = player_reference.id();
         let mut action = action(Some(player), ActionType::CommandBuilding);
         action.building_positions = Some(positions);
         if !allow_action(frame, &action)? {
@@ -1482,7 +1479,7 @@ fn command_building_body(
             continue;
         };
         let building = world.resolve_building_ref(units, &reference, None);
-        if building.team != frame.players.resolve_handle(&player_reference).team
+        if building.team != frame.players.resolve_handle(player_reference).team
             || !crate::input::command_selection_queries::is_commandable_building(
                 world, building, &frame.state.rules.borrow(),
             )
@@ -1491,9 +1488,9 @@ fn command_building_body(
         }
         crate::world::command_building::on_command(world, units, &reference, target);
         world.resolve_building_ref_mut_with_detached(units, &reference, None, None, None)
-            .update_last_access(frame.players.resolve_handle(&player_reference));
+            .update_last_access(frame.players.resolve_handle(player_reference));
         let local = frame.services.local_player_id.is_some_and(|id| {
-            frame.players.player(id).reference.ptr_eq(&player_reference)
+            frame.players.player(id).reference.ptr_eq(player_reference)
         });
         if !frame.state.is_paused() && local {
             let position = *target.borrow();
@@ -1519,7 +1516,7 @@ fn command_units_body(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
-    player: Option<EntityId>,
+    caller: Option<&EntityHandle>,
     ids: &[i32],
     build_target: Option<&BuildingRef>,
     unit_target: Option<&UnitRef>,
@@ -1527,11 +1524,11 @@ fn command_units_body(
     queue_command: bool,
     final_batch: bool,
 ) -> io::Result<()> {
-    let Some(player) = player else {
+    let Some(player_reference) = caller else {
         return Ok(());
     };
-    let player_reference = frame.players.player(player).reference.clone();
     if frame.services.net.server() {
+        let player = player_reference.id();
         let mut action = action(Some(player), ActionType::CommandUnits);
         action.unit_ids = Some(ids);
         if !allow_action(frame, &action)? {
@@ -1574,7 +1571,7 @@ fn command_units_body(
         let Some(reference) = units.unit_ref(id) else {
             continue;
         };
-        let player_team = frame.players.resolve_handle(&player_reference).team;
+        let player_team = frame.players.resolve_handle(player_reference).team;
         let unit = units.resolve_ref(world, &reference, None);
         if unit.team != player_team {
             continue;
@@ -1640,7 +1637,7 @@ fn command_units_body(
             }
         }
         units.resolve_ref_mut(world, &reference, None).last_commanded =
-            Some(frame.players.resolve_handle(&player_reference).colored_name());
+            Some(frame.players.resolve_handle(player_reference).colored_name());
         if ai.command_queue.is_empty() {
             ai.group = None;
         }
@@ -1683,7 +1680,7 @@ fn command_units_body(
     }
 
     let local = frame.services.local_player_id.is_some_and(|id| {
-        frame.players.player(id).reference.ptr_eq(&player_reference)
+        frame.players.player(id).reference.ptr_eq(player_reference)
     });
     if !ids.is_empty() && local && !frame.state.is_paused() {
         let (effect, position) = if any_commanded_target {
@@ -1710,15 +1707,16 @@ fn set_unit_stance_body(
     frame: &mut UnitFrameContext<'_, '_>,
     world: &mut World,
     units: &mut UnitWorld,
-    player: Option<EntityId>,
+    caller: Option<&EntityHandle>,
     ids: &[i32],
     stance: Option<ContentId>,
     enable: bool,
 ) -> io::Result<()> {
-    let (Some(player), Some(stance)) = (player, stance) else {
+    let (Some(caller), Some(stance)) = (caller, stance) else {
         return Ok(());
     };
     if frame.services.net.server() {
+        let player = caller.id();
         let mut action = action(Some(player), ActionType::CommandUnits);
         action.unit_ids = Some(ids);
         if !allow_action(frame, &action)? {
@@ -1728,7 +1726,7 @@ fn set_unit_stance_body(
             ));
         }
     }
-    let player = frame.players.player(player);
+    let player = frame.players.resolve_handle(caller);
     for &id in ids {
         let Some(reference) = units.unit_ref(id) else {
             continue;
@@ -1740,13 +1738,13 @@ fn set_unit_stance_body(
         let Some(ControllerState::Command(ai)) = units.controller_ref(world, &reference) else {
             continue;
         };
-        let definition = units.resolve_unit_type(unit.type_ref());
-        let allowed = definition.allow_stance(
-            unit,
-            Some(&world.unit_commands[ai.current_command() as usize]),
-            world,
-            stance,
-        );
+        let allowed = stance != UnitStance::STOP
+            && units.resolve_unit_type(unit.type_ref()).allow_stance(
+                unit,
+                Some(&world.unit_commands[ai.current_command() as usize]),
+                world,
+                stance,
+            );
         let Some(mut controller) = units.take_controller_ref(world, &reference) else {
             unreachable!()
         };
@@ -1772,14 +1770,15 @@ fn set_unit_command_body(
     frame: &mut UnitFrameContext<'_, '_>,
     world: &mut World,
     units: &mut UnitWorld,
-    player: Option<EntityId>,
+    caller: Option<&EntityHandle>,
     ids: &[i32],
     command: Option<ContentId>,
 ) -> io::Result<()> {
-    let (Some(player), Some(command)) = (player, command) else {
+    let (Some(caller), Some(command)) = (caller, command) else {
         return Ok(());
     };
     if frame.services.net.server() {
+        let player = caller.id();
         let mut action = action(Some(player), ActionType::CommandUnits);
         action.unit_ids = Some(ids);
         action.unit_command = Some(command);
@@ -1790,19 +1789,21 @@ fn set_unit_command_body(
             ));
         }
     }
-    let player = frame.players.player(player);
+    let player = frame.players.resolve_handle(caller);
     for &id in ids {
         let Some(reference) = units.unit_ref(id) else {
             continue;
         };
         let unit = units.resolve_ref(world, &reference, None);
-        let definition = units.resolve_unit_type(unit.type_ref());
-        if unit.team != player.team || !definition.allow_command(command) {
+        if unit.team != player.team {
             continue;
         }
         let Some(ControllerState::Command(ai)) = units.controller_ref(world, &reference) else {
             continue;
         };
+        if !units.resolve_unit_type(unit.type_ref()).allow_command(command) {
+            continue;
+        }
         let reset = world.unit_commands[command as usize].reset_target
             || world.unit_commands[ai.current_command() as usize].reset_target;
         let Some(mut controller) = units.take_controller_ref(world, &reference) else {
