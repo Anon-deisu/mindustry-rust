@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/mod/ContentParser.java (Weather parser)
 // Source: core/src/mindustry/type/Weather.java and type/weather/{ParticleWeather,RainWeather}.java
+// Source: core/src/mindustry/type/weather/MagneticStorm.java and SolarFlare.java
 use super::PendingContent;
 use crate::{
     content::ContentRegistry,

@@ -428,6 +428,33 @@ pub struct MenuResultBody {
 pub struct MenuResult {
     body: Rc<RefCell<MenuResultBody>>,
 }
+impl fmt::Display for MenuResult {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let body = self.body.borrow();
+        let result = body.result.as_deref().unwrap_or("null");
+        write!(formatter, "MenuResult{{token={}, result='{}', values={{", body.token, result)?;
+
+        for (index, (key, value)) in body.values.borrow().iter().enumerate() {
+            if index != 0 {
+                formatter.write_str(", ")?;
+            }
+            write!(formatter, "{key}=")?;
+            match value {
+                MenuValue::Float(value) => {
+                    let value = value.to_string();
+                    formatter.write_str(&value)?;
+                    if !value.contains('.') && !value.contains('e') {
+                        formatter.write_str(".0")?;
+                    }
+                }
+                MenuValue::Bool(value) => write!(formatter, "{value}")?,
+                MenuValue::String(value) => formatter.write_str(value)?,
+            }
+        }
+
+        formatter.write_str("}}}")
+    }
+}
 impl PartialEq for MenuResult {
     fn eq(&self, other: &Self) -> bool {
         self.ptr_eq(other)

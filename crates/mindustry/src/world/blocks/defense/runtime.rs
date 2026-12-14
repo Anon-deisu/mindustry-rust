@@ -22,6 +22,7 @@ use crate::{
     graphics::draw::{DrawList, RegionSource, TextureRegion},
     world::{
         Block, Building, Definition,
+        blocks::explosion_shield::{ExplosionShield, ForceShieldState},
         consumers::{ConsumerContext, ConsumptionState},
     },
 };
@@ -763,33 +764,26 @@ impl DefenseRuntime {
             let effect = {
                 let config = definition.borrow();
                 let DefenseBlock::Force(config) = &*config else { continue; };
-                let DefenseState::Force { broken, radscl, phase_heat, .. } =
-                    &world.defense.states[id]
-                else {
-                    unreachable!()
-                };
-                let radius = (config.radius + *phase_heat * config.phase_radius_boost) * *radscl;
-                (!*broken
-                    && crate::arc::math::geom::Intersector::is_in_regular_polygon(
-                        config.sides,
-                        building.x,
-                        building.y,
-                        radius,
-                        config.shield_rotation,
-                        x,
-                        y,
-                    ))
-                    .then(|| config.absorb_effect.clone())
-            };
-            if let Some(effect) = effect {
-                frame.emit_plain_effect(&world.timers, &effect, x, y, 0.0, Color::WHITE);
-                let DefenseState::Force { hit, buildup, .. } =
+                let DefenseState::Force { broken, buildup, radscl, hit, phase_heat, .. } =
                     world.defense.states.get_mut(id).unwrap()
                 else {
                     unreachable!()
                 };
-                *hit = 1.0;
-                *buildup += damage * definition.with_force(|config| config.crash_damage_multiplier);
+                let mut shield = ForceShieldState {
+                    center_x: building.x,
+                    center_y: building.y,
+                    broken,
+                    buildup,
+                    hit,
+                    radius_scale: *radscl,
+                    phase_heat: *phase_heat,
+                };
+                shield
+                    .absorb_explosion(config, x, y, damage)
+                    .then(|| config.absorb_effect.clone())
+            };
+            if let Some(effect) = effect {
+                frame.emit_plain_effect(&world.timers, &effect, x, y, 0.0, Color::WHITE);
                 return true;
             }
         }

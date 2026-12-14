@@ -503,7 +503,11 @@ impl Application {
         blocks.attach_block_mask_backend(startup_renderer.block_mask_backend());
         loading.stage_settings("scripts", &mut ui.settings.settings).await?;
         let mut scripts = if mods.has_scripts() {
-            Some(mindustry::modding::scripts::Scripts::new()?)
+            let mut scripts = mindustry::modding::scripts::Scripts::new()?;
+            if !loading.startup.mobile {
+                native_console::install_ui_hot_reload_api(&mut scripts)?;
+            }
+            Some(scripts)
         } else {
             None
         };
@@ -3091,7 +3095,7 @@ impl Application {
             now
         };
         self.sync_native_modal_pause()?;
-        self.update_native_ui();
+        self.update_native_ui()?;
         self.sync_native_modal_pause()?;
         self.update_native_console();
         self.update_native_chat();

@@ -5,7 +5,8 @@ use super::{
     dialogs::network_widgets::DialogFrame,
     element::{Bounds, TextMetrics, WHITE, rgba},
     menu_builder::{
-        MenuAssetSource, MenuBuilder, MenuResult, NodeBuilder, PaneTouchPhase, StreamImages, UiTree, edit_text,
+        MenuAssetSource, MenuBuilder, MenuResult, NodeBuilder, PaneTouchPhase, StreamImages, UiTree,
+        edit_text, label,
     },
 };
 use crate::{
@@ -15,7 +16,10 @@ use crate::{
     game::event_type::TextureStreamEvent,
     graphics::draw::{DrawList, FontKind, align},
 };
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc};
+
+#[path = "ui_hot_reload.rs"]
+mod ui_hot_reload;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PingTarget {
@@ -38,6 +42,7 @@ pub enum MenuCommand {
         menu_id: i32,
         result: MenuResult,
     },
+    PreviewInfo(String),
     OpenUri(String),
     CopyToClipboard(String),
 }
@@ -159,6 +164,10 @@ enum RemoteDialogKind {
         builder: MenuBuilder,
         tree: UiTree,
     },
+    Preview {
+        hot_reload: ui_hot_reload::UiHotReload,
+        tree: UiTree,
+    },
     TextInput {
         target: TextInputTarget,
         title: String,
@@ -259,6 +268,15 @@ impl Menus {
     pub fn hide_menu_builder(&mut self, menu_id: i32) -> Vec<MenuCommand> {
         self.0.borrow_mut().hide_menu_builder(menu_id)
     }
+    pub fn request_ui_hot_reload(&mut self) {
+        self.0.borrow_mut().request_ui_hot_reload();
+    }
+    pub fn take_ui_hot_reload_request(&mut self) -> bool {
+        self.0.borrow_mut().take_ui_hot_reload_request()
+    }
+    pub fn show_hot_reload(&mut self, path: PathBuf) {
+        self.0.borrow_mut().show_hot_reload(path);
+    }
     pub fn text_input(
         &mut self,
         text_input_id: i32,
@@ -332,7 +350,9 @@ struct MenusState {
     follow_up_menus: BTreeMap<i32, u64>,
     menu_dialogs: BTreeMap<i32, u64>,
     current_images: Rc<RefCell<BTreeMap<i32, StreamImages>>>,
+    preview_images: Rc<RefCell<Option<StreamImages>>>,
     listeners: MenuListeners,
+    ui_hot_reload_request: bool,
     client: bool,
     in_game: bool,
 }
@@ -348,7 +368,9 @@ impl Default for MenusState {
             follow_up_menus: BTreeMap::new(),
             menu_dialogs: BTreeMap::new(),
             current_images: Rc::new(RefCell::new(BTreeMap::new())),
+            preview_images: Rc::new(RefCell::new(None)),
             listeners: MenuListeners::default(),
+            ui_hot_reload_request: false,
             client: false,
             in_game: false,
         }
@@ -375,8 +397,12 @@ impl MenusState {
     }
     pub fn texture_listener(&self) -> EventListener<SimulationEvents, TextureStreamEvent> {
         let images = self.current_images.clone();
+        let preview_images = self.preview_images.clone();
         EventListener::new(move |_, _, event: &mut TextureStreamEvent| {
             for dialog in images.borrow().values() {
+                dialog.texture_streamed(&event.name());
+            }
+            if let Some(dialog) = preview_images.borrow().as_ref() {
                 dialog.texture_streamed(&event.name());
             }
             Ok(())
@@ -388,10 +414,43 @@ impl MenusState {
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
         for dialog in &mut self.dialogs {
-            if let RemoteDialogKind::Builder { tree, .. } = &mut dialog.kind {
-                tree.resize(width, height, scale);
+            match &mut dialog.kind {
+                RemoteDialogKind::Builder { tree, .. }
+                | RemoteDialogKind::Preview { tree, .. } => tree.resize(width, height, scale),
+                _ => {}
             }
         }
+    }
+
+    pub fn request_ui_hot_reload(&mut self) {
+        self.ui_hot_reload_request = true;
+    }
+
+    pub fn take_ui_hot_reload_request(&mut self) -> bool {
+        std::mem::take(&mut self.ui_hot_reload_request)
+    }
+
+    pub fn show_hot_reload(&mut self, path: PathBuf) {
+        let previews: Vec<_> = self.dialogs.iter().filter_map(|dialog| {
+            matches!(dialog.kind, RemoteDialogKind::Preview { .. }).then_some(dialog.identity)
+        }).collect();
+        for identity in previews {
+            self.close_preview(identity);
+        }
+
+        let mut hot_reload = ui_hot_reload::UiHotReload::new(path);
+        let builder = hot_reload.load().unwrap_or_else(preview_error_builder);
+        let tree = UiTree::new(&builder, [self.frame.width, self.frame.height], self.frame.scale);
+        *self.preview_images.borrow_mut() = Some(tree.streamed_images.clone());
+        self.push(RemoteDialogKind::Preview { hot_reload, tree });
+    }
+
+    fn close_preview(&mut self, identity: u64) {
+        let index = self.dialogs.iter().position(|dialog| dialog.identity == identity).unwrap();
+        let dialog = self.dialogs.remove(index);
+        let RemoteDialogKind::Preview { .. } = dialog.kind else { unreachable!() };
+        *self.preview_images.borrow_mut() = None;
+        self.base_dialog_hides += 1;
     }
     fn push(&mut self, kind: RemoteDialogKind) -> u64 {
         let identity = self.next_identity;
@@ -576,17 +635,40 @@ impl MenusState {
                 commands.extend(self.close_builder(identity, false));
             }
         }
+        let mut preview_images = None;
+        let viewport = [self.frame.width, self.frame.height];
+        let scale = self.frame.scale;
+        for dialog in &mut self.dialogs {
+            if let RemoteDialogKind::Preview { hot_reload, tree } = &mut dialog.kind {
+                if let Some(builder) = hot_reload.reload_if_changed() {
+                    let builder = builder.unwrap_or_else(preview_error_builder);
+                    *tree = UiTree::new(&builder, viewport, scale);
+                    preview_images = Some(tree.streamed_images.clone());
+                }
+            }
+        }
+        if preview_images.is_some() {
+            *self.preview_images.borrow_mut() = preview_images;
+        }
         commands
     }
     pub fn texture_streamed(&mut self, name: &str) {
         for dialog in self.current_images.borrow().values() {
             dialog.texture_streamed(name);
         }
+        if let Some(dialog) = self.preview_images.borrow().as_ref() {
+            dialog.texture_streamed(name);
+        }
     }
     fn cancel(&mut self) -> Vec<MenuCommand> {
         let dialog = self.dialogs.last().unwrap();
-        if matches!(dialog.kind, RemoteDialogKind::Builder { .. }) {
-            return self.close_builder(dialog.identity, false);
+        match dialog.kind {
+            RemoteDialogKind::Builder { .. } => return self.close_builder(dialog.identity, false),
+            RemoteDialogKind::Preview { .. } => {
+                self.close_preview(dialog.identity);
+                return Vec::new();
+            }
+            _ => {}
         }
         let dialog = self.dialogs.pop().unwrap();
         match dialog.kind {
@@ -606,7 +688,7 @@ impl MenusState {
                 self.base_dialog_hides += 1;
                 Vec::new()
             }
-            RemoteDialogKind::Builder { .. } => unreachable!(),
+            RemoteDialogKind::Builder { .. } | RemoteDialogKind::Preview { .. } => unreachable!(),
         }
     }
     fn activate(&mut self, id: usize) -> Vec<MenuCommand> {
@@ -625,6 +707,7 @@ impl MenusState {
                 vec![command]
             }
             RemoteDialogKind::Builder { .. } => self.cancel(),
+            RemoteDialogKind::Preview { .. } => self.cancel(),
             RemoteDialogKind::TextInput { target, text, .. } => {
                 if id == 0 {
                     return self.cancel();
@@ -647,8 +730,10 @@ impl MenusState {
     }
     pub fn act(&mut self, delta: f32) {
         for dialog in &mut self.dialogs {
-            if let RemoteDialogKind::Builder { tree, .. } = &mut dialog.kind {
-                tree.act(delta);
+            match &mut dialog.kind {
+                RemoteDialogKind::Builder { tree, .. }
+                | RemoteDialogKind::Preview { tree, .. } => tree.act(delta),
+                _ => {}
             }
         }
     }
@@ -656,13 +741,18 @@ impl MenusState {
         self.frame.pressed = None;
         self.footer_touch = None;
         for dialog in &mut self.dialogs {
-            if let RemoteDialogKind::Builder { tree, .. } = &mut dialog.kind {
-                tree.cancel_pointer();
+            match &mut dialog.kind {
+                RemoteDialogKind::Builder { tree, .. }
+                | RemoteDialogKind::Preview { tree, .. } => tree.cancel_pointer(),
+                _ => {}
             }
         }
     }
     pub fn input_scroll(&mut self, amount_x: f32, amount_y: f32, bundle: &Bundle) -> Vec<MenuCommand> {
-        if let Some(RemoteDialog { kind: RemoteDialogKind::Builder { tree, .. }, .. }) = self.dialogs.last_mut() {
+        if let Some(RemoteDialog {
+            kind: RemoteDialogKind::Builder { tree, .. } | RemoteDialogKind::Preview { tree, .. },
+            ..
+        }) = self.dialogs.last_mut() {
             tree.scroll_scene(amount_x, amount_y);
             Vec::new()
         } else {
@@ -671,7 +761,7 @@ impl MenusState {
     }
     pub fn input_touch(&mut self, id: u64, point: [f32; 2], phase: PaneTouchPhase) -> Vec<MenuCommand> {
         let Some(dialog) = self.dialogs.last() else { return Vec::new(); };
-        if !matches!(dialog.kind, RemoteDialogKind::Builder { .. }) {
+        if !matches!(dialog.kind, RemoteDialogKind::Builder { .. } | RemoteDialogKind::Preview { .. }) {
             return Vec::new();
         }
         let identity = dialog.identity;
@@ -720,6 +810,16 @@ impl MenusState {
                 return self.builder_result(identity, id, token, hide, result);
             }
         }
+        if let RemoteDialogKind::Preview { tree, .. } = &mut dialog.kind {
+            let result = tree.input_touch(id, point, phase, &mut self.button_clicked);
+            if tree.take_cancel_touch_focus() {
+                self.frame.pressed = None;
+                self.footer_touch = None;
+            }
+            if let Some(result) = result {
+                return self.preview_result(result);
+            }
+        }
         Vec::new()
     }
     fn builder_result(
@@ -735,6 +835,10 @@ impl MenusState {
             commands.extend(self.close_builder(identity, true));
         }
         commands
+    }
+
+    fn preview_result(&mut self, result: MenuResult) -> Vec<MenuCommand> {
+        vec![MenuCommand::PreviewInfo(result.to_string())]
     }
     pub fn input(&mut self, event: UiInput, _bundle: &Bundle) -> Vec<MenuCommand> {
         if self.dialogs.is_empty() {
@@ -773,6 +877,17 @@ impl MenusState {
                 let (id, token, hide) = (builder.id, builder.token, builder.hide_on_click);
                 let identity = dialog.identity;
                 return self.builder_result(identity, id, token, hide, result);
+            }
+            return Vec::new();
+        }
+        if let RemoteDialogKind::Preview { tree, .. } = &mut dialog.kind {
+            let result = tree.input(event, &mut self.button_clicked);
+            if tree.take_cancel_touch_focus() {
+                self.frame.pressed = None;
+                self.footer_touch = None;
+            }
+            if let Some(result) = result {
+                return self.preview_result(result);
             }
             return Vec::new();
         }
@@ -874,6 +989,57 @@ impl MenusState {
                             3.0 * s,
                         );
                     }
+                    let area = Bounds::new(
+                        panel.x + 16.0 * s,
+                        panel.y + footer,
+                        panel.width - 32.0 * s,
+                        panel.height - title_height - footer - 12.0 * s,
+                    );
+                    tree.layout(area, bundle, styles, atlas, metrics);
+                    tree.draw(list, bundle, styles, metrics);
+                    let close = Bounds::new(
+                        panel.x + (panel.width - 210.0 * s) / 2.0,
+                        panel.y + 8.0 * s,
+                        210.0 * s,
+                        60.0 * s,
+                    );
+                    dialog.buttons.push((0, close, true));
+                    frame.button(list, bundle, styles, 0, close, "@back", true);
+                }
+                RemoteDialogKind::Preview { tree, .. } => {
+                    let preferred =
+                        tree.preferred_size(bundle, styles, atlas, metrics, frame.width - 48.0 * s);
+                    let title_height = 58.0 * s;
+                    let footer = 76.0 * s;
+                    let width = (preferred[0] + 32.0 * s)
+                        .max(230.0 * s)
+                        .min(frame.width - 24.0 * s);
+                    let height = (preferred[1] + title_height + footer + 24.0 * s)
+                        .min(frame.height - 16.0 * s);
+                    let panel = Bounds::new(
+                        (frame.width - width) / 2.0,
+                        (frame.height - height) / 2.0,
+                        width,
+                        height,
+                    );
+                    if let Some(background) = styles.get("defaultDialog").drawable("background") {
+                        background.draw(list, panel, s, 1.0);
+                    }
+                    list.color = rgba(0xffd37fff);
+                    list.text(
+                        "Mindustry DSL Preview",
+                        [panel.x + panel.width / 2.0, panel.y + panel.height - 24.0 * s],
+                        s,
+                        0.0,
+                        align::CENTER,
+                        FontKind::Default,
+                    );
+                    list.rect(
+                        panel.x + 8.0 * s,
+                        panel.y + panel.height - 50.0 * s,
+                        panel.width - 16.0 * s,
+                        3.0 * s,
+                    );
                     let area = Bounds::new(
                         panel.x + 16.0 * s,
                         panel.y + footer,
@@ -1051,6 +1217,9 @@ impl MenusState {
         }
         list.reset();
     }
+}
+fn preview_error_builder(error: String) -> NodeBuilder {
+    NodeBuilder::table().add(label(format!("[red]Error reading file![]\n{error}")))
 }
 fn intersection_menu(a: Bounds, b: Bounds) -> Bounds {
     let x = a.x.max(b.x);

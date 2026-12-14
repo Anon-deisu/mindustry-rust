@@ -87,6 +87,8 @@ pub enum Primitive {
     /// SurfaceShader's screen-space caustics blit. Camera coordinates remain
     /// in world units; the active framebuffer/viewport supplies the geometry.
     Caustics { camera: [f32; 4], time: f32 },
+    /// ParticleRenderer point sprites. Each vertex is x, y, diameter, packed color.
+    ParticlePoints { vertices: Vec<f32>, scaling: f32 },
     Quad([[f32; 2]; 4]),
     /// Per-vertex absolute colors, ordered bottom-left, bottom-right,
     /// top-right, top-left. The region supplies its full UV rectangle.

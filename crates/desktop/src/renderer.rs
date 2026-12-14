@@ -61,6 +61,8 @@ mod floor_surface_gpu;
 mod floor_draw_frame;
 #[path = "weather_gpu.rs"]
 pub(crate) mod weather_gpu;
+#[path = "particle_gpu.rs"]
+mod particle_gpu;
 #[path = "nv_gpu_info.rs"]
 pub(crate) mod nv_gpu_info;
 use crate::font::{Fonts, font_size};
@@ -308,6 +310,7 @@ pub struct Renderer {
     floor_alpha_blending: bool,
     pub(crate) draw_weather: bool,
     construction: crate::construct_gpu::ConstructGpu,
+    particles: particle_gpu::ParticleGpu,
     effect_bubbles: Vec<TextureRegion>,
     effect_fire_regions: Option<Vec<TextureRegion>>,
     effect_draw_scale: f32,
@@ -581,6 +584,7 @@ impl Renderer {
         let environment = env_renderers_gpu::EnvironmentGpu::new(&gl, assets, files)?;
         let floor_surface = floor_surface_gpu::FloorSurfaceGpu::new(&gl, files)?;
         let construction = crate::construct_gpu::ConstructGpu::new(&gl)?;
+        let particles = particle_gpu::ParticleGpu::new(&gl)?;
         let planets = crate::planet_gpu::PlanetGpu::new(&gl, assets)?;
         let building_caches = building_cache_gpu::BuildingCacheGpu::new(std::rc::Rc::clone(&gl))?;
         let editor_caches = editor_cache_gpu::EditorCacheGpu::new(gl.clone(), files)?;
@@ -708,6 +712,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             floor_alpha_blending: false,
             draw_weather: true,
             construction,
+            particles,
             effect_bubbles: Vec::new(),
             effect_fire_regions: None,
             effect_draw_scale: 1.0,
@@ -2328,6 +2333,13 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                     self.gl.bind_vertex_array(Some(self.vao));
                 }
             }
+            Primitive::ParticlePoints { vertices, scaling } => {
+                self.particles.draw(&self.gl, vertices, *scaling, &transform);
+                unsafe {
+                    self.gl.use_program(Some(self.program));
+                    self.gl.bind_vertex_array(Some(self.vao));
+                }
+            }
             Primitive::BlockBuild {
                 region,
                 center,
@@ -3025,6 +3037,7 @@ impl Drop for Renderer {
         self.environment.dispose(&self.gl);
         self.floor_surface.dispose(&self.gl);
         self.construction.dispose(&self.gl);
+        self.particles.dispose(&self.gl);
         self.planets.dispose(&self.gl);
         self.logic_gpu.dispose();
         if let Some(vertices) = &self.marker_vertices { vertices.dispose(&self.gl); }

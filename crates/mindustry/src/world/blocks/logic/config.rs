@@ -480,6 +480,10 @@ fn configure_compressed(
     data: &[u8],
     rules: &Rules,
 ) -> Result<(), AssembleError> {
+    world
+        .processors
+        .globals
+        .register_sound_constants(&world.declared_sounds);
     let base = &world.buildings[&id];
     let (code, links) = read_compressed_links(world, base, data, true);
     match code {

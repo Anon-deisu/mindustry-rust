@@ -100,6 +100,7 @@ impl LogicRuntime {
         delta: f32,
     ) -> Result<Option<crate::logic::LExecutor>, crate::logic::LogicError> {
         let mut runtime = std::mem::take(&mut world.processors);
+        runtime.globals.register_sound_constants(&world.declared_sounds);
         runtime.globals.update(frame.state, world, frame.players, frame.services);
         // This facade keeps the original VarRef and Rand handles; it does not
         // snapshot their values while a world instruction changes state.
@@ -231,6 +232,10 @@ impl LogicRuntime {
         content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
         tech_node: &dyn Fn(&World, crate::ctype::ContentKey) -> std::io::Result<Option<crate::content::TechNodeRef>>,
     ) -> std::io::Result<bool> {
+        world
+            .processors
+            .globals
+            .register_sound_constants(&world.declared_sounds);
         let building = world.buildings[&id].clone();
         let block = world.blocks.resolve(&building.block);
         let privileged = block.privileged;
@@ -267,6 +272,7 @@ impl LogicRuntime {
         unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> std::io::Result<()> {
         self.rules = rules.clone();
+        self.globals.register_sound_constants(&world.declared_sounds);
         for (&id, state) in &mut self.states {
             let base = &world.buildings[&id];
             state
@@ -445,6 +451,7 @@ impl LogicRuntime {
         world: &World,
         rules: &Rules,
     ) -> Result<(), AssembleError> {
+        self.globals.register_sound_constants(&world.declared_sounds);
         let base = &world.buildings[&id];
         let definition_guard = self.definitions[&base.block.object_id()].borrow();
         let LogicDefinition::Processor(def) = &*definition_guard else {

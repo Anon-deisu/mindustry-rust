@@ -58,6 +58,7 @@ pub enum NativeUiFileRequest {
     SchematicImport,
     SchematicExport(SchematicHandle),
     ModsImport,
+    UiHotReload,
     DataExport,
     DataImport,
     LogsExport(String),
@@ -1123,6 +1124,9 @@ impl super::Application {
         };
         let result = (|| -> Result<(), Box<dyn Error>> {
             match purpose {
+                NativeUiFileRequest::UiHotReload => {
+                    self.ui.menus.show_hot_reload(files.into_iter().next().unwrap());
+                }
                 NativeUiFileRequest::EditorMapsImport => self.schedule_editor_load(EditorLoadTask::ImportMaps(files)),
                 NativeUiFileRequest::MapAssets(request) => self.complete_map_assets_file(request, files)?,
                 NativeUiFileRequest::EditorImport => self.schedule_editor_load(EditorLoadTask::File(files[0].clone())),
@@ -1806,6 +1810,7 @@ impl super::Application {
             } => {
                 self.submit_menu_builder_choice(menu_id, &mut result)?;
             }
+            MenuCommand::PreviewInfo(text) => self.ui.show_info(text),
             MenuCommand::OpenUri(uri) => self.services.open_uri(&uri)?,
             MenuCommand::CopyToClipboard(text) => self.copy_text(&text)?,
         }
@@ -1887,8 +1892,14 @@ impl super::Application {
         })
     }
 
-    pub(super) fn update_native_ui(&mut self) {
+    pub(super) fn update_native_ui(&mut self) -> io::Result<()> {
         self.poll_native_ui();
+        if self.ui.menus.take_ui_hot_reload_request() {
+            let request = FileChooser::open(["msui"])
+                .submit(&self.ui.bundle)
+                .map_err(io::Error::other)?;
+            self.queue_native_ui_file(request, NativeUiFileRequest::UiHotReload)?;
+        }
         self.update_native_player_list();
         let now = Instant::now();
         let mut index = 0;
@@ -1954,6 +1965,7 @@ impl super::Application {
             let (_, planet) = self.ui_actions.difficulty_guides.remove(index);
             self.ui.difficulty_guide.show(planet);
         }
+        Ok(())
     }
 
     pub(super) fn native_ui_file_cancelled(&mut self, purpose: NativeUiFileRequest) {

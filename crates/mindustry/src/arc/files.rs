@@ -11,6 +11,7 @@ use std::{
 };
 
 mod listing;
+mod deletion;
 mod traversal;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

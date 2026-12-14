@@ -30,6 +30,7 @@ pub enum TileKind {
     #[default]
     Normal,
     Editor,
+    Cached,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -141,6 +142,9 @@ impl Tile {
     }
     pub fn is_editor_tile(&self) -> bool {
         self.kind == TileKind::Editor
+    }
+    pub fn is_cached_tile(&self) -> bool {
+        self.kind == TileKind::Cached
     }
     pub fn pos(&self) -> TilePosition {
         ((self.x as i32) << 16) | (self.y as u16 as i32)

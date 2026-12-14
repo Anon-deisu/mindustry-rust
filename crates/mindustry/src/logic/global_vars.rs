@@ -22,6 +22,18 @@ pub struct GlobalVars {
     pub content_id_to_logic_id: HashMap<u8, Vec<i32>>,
 }
 impl GlobalVars {
+    pub fn register_sound_constants(
+        &mut self,
+        sounds: &crate::modding::declared_sounds::DeclaredSounds,
+    ) {
+        for (name, id) in sounds.logic_sound_constants() {
+            let name = format!("@sfx-{name}");
+            if !self.vars.contains_key(&name) {
+                self.put_number_visible(&name, id as f64, false, true);
+            }
+        }
+    }
+
     /// Registers the loader's actual content IDs. `exposed` excludes legacy
     /// blocks and internal unit types, the two runtime class checks in Java.
     pub fn register_content(

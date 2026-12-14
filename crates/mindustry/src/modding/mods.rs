@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/mod/Mods.java
 use crate::{
+    arc::files::Fi,
     arc::settings::{SettingValue, Settings},
     arc::structs::ObjectMap,
     core::{FileTree, Version},
@@ -753,10 +754,16 @@ impl Mods {
         if !file.starts_with(&directory) || file == directory {
             return Err("Mod source is not inside the mod directory".into());
         }
-        if file.is_dir() {
-            fs::remove_dir_all(file).map_err(|e| e.to_string())?;
+        let file_handle = Fi::new(file.as_path());
+        let deleted = if file.is_dir() {
+            file_handle
+                .delete_directory()
+                .map_err(|error| error.to_string())?
         } else {
-            fs::remove_file(file).map_err(|e| e.to_string())?;
+            file_handle.delete().map_err(|error| error.to_string())?
+        };
+        if !deleted {
+            return Err(format!("Could not delete mod source: {}", file.display()));
         }
         Ok(self.mods.remove(index))
     }

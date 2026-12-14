@@ -12,6 +12,7 @@ use crate::{
     },
     world::{
         Block, Building, TILE_SIZE,
+        blocks::explosion_shield::{ExplosionShield, ForceShieldState},
         consumers::{ConsumeCoolant, Consumer, ConsumerRef},
         meta::{BlockFlag, BlockGroup, env},
     },
@@ -307,20 +308,20 @@ impl ForceBuild {
         damage: f32,
         context: &mut impl ForceContext,
     ) -> bool {
-        let absorb = !self.broken
-            && Intersector::is_in_regular_polygon(
-                definition.with_force(|config| config.sides),
-                self.base.x,
-                self.base.y,
-                definition.with_force(|config| self.real_radius(config)),
-                definition.with_force(|config| config.shield_rotation),
-                x,
-                y,
-            );
+        let absorb = definition.with_force(|config| {
+            let mut shield = ForceShieldState {
+                center_x: self.base.x,
+                center_y: self.base.y,
+                broken: &mut self.broken,
+                buildup: &mut self.buildup,
+                hit: &mut self.hit,
+                radius_scale: self.radscl,
+                phase_heat: self.phase_heat,
+            };
+            shield.absorb_explosion(config, x, y, damage)
+        });
         if absorb {
             context.absorb_explosion_effect(x, y);
-            self.hit = 1.0;
-            self.buildup += damage * definition.with_force(|config| config.crash_damage_multiplier);
         }
         absorb
     }

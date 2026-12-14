@@ -108,7 +108,10 @@ impl EffectPreviewGeometry for Renderer {
         match primitive {
             // Native full-screen meshes and sorted Draw callbacks submit no
             // BoundsBatch sprite geometry while computing effect preview bounds.
-            Primitive::Caustics { .. } | Primitive::Minimap { .. } | Primitive::EditorMap { .. } => {}
+            Primitive::Caustics { .. }
+            | Primitive::Minimap { .. }
+            | Primitive::EditorMap { .. }
+            | Primitive::ParticlePoints { .. } => {}
             // Draw.rect already submitted the final dimensions to BoundsBatch.
             // The atlas trim is accounted for when reading the region size.
             Primitive::Sprite {

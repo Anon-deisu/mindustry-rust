@@ -196,7 +196,7 @@ fn preview_region<R: Read, T>(
 enum Preview<'a, 'services> {
     Catalog {
         world: &'a World,
-        tile: Tile,
+        tile: crate::world::CachedTile,
         building: Option<Building>,
     },
     Desktop {
@@ -220,14 +220,14 @@ impl Preview<'_, '_> {
 
     fn tile(&self) -> &Tile {
         match self {
-            Self::Catalog { tile, .. } => tile,
+            Self::Catalog { tile, .. } => tile.tile(),
             Self::Desktop { world, tile, .. } => world.resolve_tile(tile),
         }
     }
 
     fn tile_mut(&mut self) -> &mut Tile {
         match self {
-            Self::Catalog { tile, .. } => tile,
+            Self::Catalog { tile, .. } => tile.tile_mut(),
             Self::Desktop { world, tile, .. } => world.resolve_tile_mut(tile),
         }
     }
@@ -290,7 +290,7 @@ impl Preview<'_, '_> {
 
         let team = self.team();
         let block = self.world().block_ref(block);
-        self.tile_mut().block = block.clone();
+        crate::world::CachedTile::set_block_reference(self.tile_mut(), block.clone());
         let world = self.world();
         let definition = world.resolve_block(&block);
         // newBuilding() also constructs a real receiver for air and static walls.
@@ -323,7 +323,7 @@ impl Preview<'_, '_> {
                 building,
             } => {
                 placement_callbacks::created(world, &block);
-                tile.build = Some(reference);
+                tile.tile_mut().build = Some(reference);
                 *building = Some(state.build);
             }
             Self::Desktop {
@@ -452,7 +452,7 @@ pub fn generate_preview(
     world: &World,
     registry: &ContentRegistry,
 ) -> io::Result<crate::graphics::unit_icons::RgbaImage> {
-    let tile = Tile::new(0, 0, world.block_ref(crate::content::Blocks::AIR));
+    let tile = crate::world::CachedTile::new(world.block_ref(crate::content::Blocks::AIR));
     generate_preview_map(
         map,
         &mut Preview::Catalog {
@@ -472,7 +472,7 @@ pub fn generate_preview_runtime(
 ) -> io::Result<crate::graphics::unit_icons::RgbaImage> {
     let registry = services.registry;
     let world = &mut logic.world;
-    let cached = Tile::new(0, 0, world.block_ref(crate::content::Blocks::AIR));
+    let cached = crate::world::CachedTile::new(world.block_ref(crate::content::Blocks::AIR)).into_tile();
     let tile = cached.object_ref();
     // Retained tile storage lets callbacks resolve this exact object while
     // world.tile(x, y) keeps returning the original live-world tile.
@@ -1053,7 +1053,7 @@ pub(super) struct WorldContext {
 impl WorldContext {
     fn create(self, world: &mut World, index: usize, floor: ContentId, overlay: ContentId) {
         match self.tile_kind {
-            TileKind::Normal => world.create_map_tile(index, floor, overlay),
+            TileKind::Normal | TileKind::Cached => world.create_map_tile(index, floor, overlay),
             TileKind::Editor => {
                 let tile = Tile::with_editor_blocks(
                     index as i32 % world.width(),

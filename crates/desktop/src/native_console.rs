@@ -8,6 +8,18 @@ use mindustry::{
     ui::{UiInput, fragments::console_fragment::ConsoleCommand},
 };
 
+pub(super) const UI_HOT_RELOAD_RESULT: &str = "__mindustry_ui_hot_reload_requested__";
+
+pub(super) fn install_ui_hot_reload_api(
+    scripts: &mut Scripts,
+) -> Result<(), mindustry::modding::scripts::ScriptError> {
+    scripts.eval(
+        "globalThis.UiHotReload = Object.freeze({show: () => '__mindustry_ui_hot_reload_requested__'});",
+        "desktop-ui-hot-reload.js",
+    )?;
+    Ok(())
+}
+
 impl super::Application {
     /// Run before native TextField translation so rebound console/history keys
     /// are consumed once, rather than also inserting their printable character.
@@ -115,7 +127,13 @@ impl super::Application {
                 ConsoleCommand::Run(source) => {
                     if self.scripts.is_none() {
                         match Scripts::new() {
-                            Ok(scripts) => {
+                            Ok(mut scripts) => {
+                                if !self.ui.menu.platform.mobile
+                                    && let Err(error) = install_ui_hot_reload_api(&mut scripts)
+                                {
+                                    self.ui.console.add_result(&error.to_string());
+                                    continue;
+                                }
                                 self.script_events.bind_engine(scripts.engine());
                                 self.scripts = Some(scripts);
                             }
@@ -131,6 +149,9 @@ impl super::Application {
                     });
                     self.scripts = Some(scripts);
                     match result {
+                        Ok(result) if result == UI_HOT_RELOAD_RESULT => {
+                            self.ui.menus.request_ui_hot_reload();
+                        }
                         Ok(result) => self.ui.console.add_result(&result),
                         Err(error) => self.ui.console.add_result(&error.to_string()),
                     }

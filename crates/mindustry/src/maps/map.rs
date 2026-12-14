@@ -186,19 +186,30 @@ impl Map {
         waves: &mut Waves,
         read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<Rules, String> {
-        let serialized = self.tags.get("rules").map(String::as_str).unwrap_or("{}");
-        let value = crate::io::json_io::parse_fields(serialized)?;
-        let mut rules = Rules::from_json_base(base, &value, registry, read)?;
-        // Map.rules promotes Serpulo before resolving an explicit null planet.
-        if rules.planet == Planets::SERPULO && rules.has_env(env::SCORCHING)
-            && !value.get("planet").is_some_and(serde_json::Value::is_null)
-        {
-            rules.planet = Planets::EREKIR;
+        let result: Result<Rules, String> = (|| {
+            let serialized = self.tags.get("rules").map(String::as_str).unwrap_or("{}");
+            let value = crate::io::json_io::parse_fields(serialized)?;
+            let mut rules = Rules::from_json_base(base, &value, registry, read)?;
+            // Map.rules promotes Serpulo before resolving an explicit null planet.
+            if rules.planet == Planets::SERPULO && rules.has_env(env::SCORCHING)
+                && !value.get("planet").is_some_and(serde_json::Value::is_null)
+            {
+                rules.planet = Planets::EREKIR;
+            }
+            if rules.spawns.is_empty() {
+                rules.spawns = waves.get(registry)?;
+            }
+            Ok(rules)
+        })();
+
+        match result {
+            Ok(rules) => Ok(rules),
+            Err(error) => {
+                // Map.rules catches every failure and returns a fresh Rules instance.
+                eprintln!("[Map.rules] {error}");
+                Ok(Rules::default())
+            }
         }
-        if rules.spawns.is_empty() {
-            rules.spawns = waves.get(registry)?;
-        }
-        Ok(rules)
     }
 
     pub fn filters(

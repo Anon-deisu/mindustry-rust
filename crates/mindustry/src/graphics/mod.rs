@@ -26,6 +26,7 @@ pub mod menu_renderer;
 pub mod minimap_renderer;
 pub mod objective_marker_renderer;
 pub mod pal;
+pub mod particle_renderer;
 pub mod particle_icons;
 pub mod payload_renderer;
 pub mod pixelator;

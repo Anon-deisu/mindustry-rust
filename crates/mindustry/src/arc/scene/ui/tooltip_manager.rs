@@ -338,7 +338,7 @@ impl TooltipManager {
             let label_height = (bounds.height - 2.0 * margin).round();
             let position = [bounds.x + label_x, bounds.y + label_y + label_height / 2.0];
             let font = style.map_or(FontKind::Default, |style| style.font);
-            let text = tooltip.text.borrow();
+            let text = Tooltip(tooltip.clone()).text();
             if let Some(width) = tooltip.wrap_width {
                 list.text_wrapped(text.as_str(), position, width * self.ui_scale, self.ui_scale, align::LEFT, font);
             } else {

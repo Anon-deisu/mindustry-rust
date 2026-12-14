@@ -131,6 +131,24 @@ impl DeclaredSounds {
         self.0.borrow().sound_registry_ids.get(&sound).copied().unwrap_or(-1)
     }
 
+    /// Sound constants exposed to logic processors by GlobalVars.init.
+    pub fn logic_sound_constants(&self) -> Vec<(String, i32)> {
+        let state = self.0.borrow();
+        state
+            .loaded_names
+            .iter()
+            .filter_map(|(name, sound)| {
+                if name.contains('/') || name.contains('\\') {
+                    return None;
+                }
+                state
+                    .sound_registry_ids
+                    .get(sound)
+                    .map(|id| (name.clone(), *id))
+            })
+            .collect()
+    }
+
     /// Capture the actual Sound object when its reference is first assigned or
     /// a SoundLoop is constructed. Device loading later fills this same ID.
     pub fn reference(&self, name: &str) -> crate::audio::SoundId {

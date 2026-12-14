@@ -380,7 +380,9 @@ impl Administration {
         self.save();
     }
     pub fn remove_subnet_ban(&mut self, address: &str) {
-        self.subnet_bans.retain(|value| value != address);
+        if let Some(index) = self.subnet_bans.iter().position(|value| value == address) {
+            self.subnet_bans.remove(index);
+        }
         self.save();
     }
     pub fn is_subnet_banned(&self, address: &str) -> bool {
