@@ -2,6 +2,7 @@
 use super::patch_fields::{Field, Stored, array};
 use crate::{
     content::ContentRegistry,
+    entities::part::{DrawPart, PartArray, PartRef},
     io::json_reader::Jval,
     world::{blocks::defense::turrets::TurretCoolant, consumers::Consumer},
 };
@@ -49,6 +50,20 @@ impl DeclaredReadAssets<'_> {
         (self.effect)(value, &context, warnings)
     }
 
+    fn read_part(
+        &mut self, value: &Jval, registry: &ContentRegistry, warnings: &mut Vec<String>,
+    ) -> Result<DrawPart, String> {
+        super::patch_parts::draw_part_with(value, registry, |field, value, registry| {
+            self.assign(field, value, registry, warnings)
+        })
+    }
+
+    fn read_parts<T: From<DrawPart>>(
+        &mut self, values: &[Jval], registry: &ContentRegistry, warnings: &mut Vec<String>,
+    ) -> Result<Vec<T>, String> {
+        values.iter().map(|value| self.read_part(value, registry, warnings).map(T::from)).collect()
+    }
+
     pub(crate) fn assign(
         &mut self,
         field: Field<'_>,
@@ -56,6 +71,9 @@ impl DeclaredReadAssets<'_> {
         registry: &ContentRegistry,
         warnings: &mut Vec<String>,
     ) -> Result<(), String> {
+        if let Some(added) = super::patch_parts::added(&field, value) {
+            return self.append(field, added, registry, warnings);
+        }
         match field {
             Field::TurretCoolant(target) => {
                 match (target.as_ref(), value) {
@@ -124,6 +142,12 @@ impl DeclaredReadAssets<'_> {
             Field::WeaponRef(target) => {
                 *target = super::patch_fields::weapon_with_assets(value, registry, self, warnings)?;
             }
+            Field::Parts(target) => *target = self.read_parts(array(value)?, registry, warnings)?,
+            Field::Part(target) => *target = self.read_part(value, registry, warnings)?,
+            Field::PartArray(target) => {
+                *target = PartArray::from_refs(self.read_parts(array(value)?, registry, warnings)?);
+            }
+            Field::PartRef(target) => *target = self.read_part(value, registry, warnings)?.into(),
             Field::EffectName(target) => *target = self.read_effect(value, warnings)?,
             Field::OptionalEffectName(target) => {
                 // ContentParser invokes the class parser before Json's nullable
@@ -187,33 +211,34 @@ impl DeclaredReadAssets<'_> {
         registry: &ContentRegistry,
         warnings: &mut Vec<String>,
     ) -> Result<(), String> {
+        let values = match value {
+            Jval::Array(values) => values.as_slice(),
+            value => std::slice::from_ref(value),
+        };
         match field {
             Field::Shared(reference) => reference.with_field(|field| self.append(field, value, registry, warnings)),
+            Field::Parts(target) => {
+                target.extend(self.read_parts::<DrawPart>(values, registry, warnings)?);
+                Ok(())
+            }
+            Field::PartArray(target) => {
+                let added = self.read_parts::<PartRef>(values, registry, warnings)?;
+                target.borrow_mut().extend(added);
+                Ok(())
+            }
             Field::Weapons(target) => {
-                let values = match value {
-                    Jval::Array(values) => values.as_slice(),
-                    value => std::slice::from_ref(value),
-                };
                 target.extend(values.iter().map(|value| {
                     super::patch_fields::weapon_with_assets(value, registry, self, warnings)
                 }).collect::<Result<Vec<_>, _>>()?);
                 Ok(())
             }
             Field::Abilities(target) => {
-                let values = match value {
-                    Jval::Array(values) => values.as_slice(),
-                    value => std::slice::from_ref(value),
-                };
                 target.extend(values.iter().map(|value| {
                     super::patch_fields::ability_with_assets(value, registry, self, warnings)
                 }).collect::<Result<Vec<_>, _>>()?);
                 Ok(())
             }
             Field::ContentVec(target, crate::ctype::ContentType::Bullet) => {
-                let values = match value {
-                    Jval::Array(values) => values.as_slice(),
-                    value => std::slice::from_ref(value),
-                };
                 target.extend(self.read_bullet_array(values, registry, warnings)?);
                 Ok(())
             }

@@ -8,7 +8,7 @@ use crate::{
     arc::math::geom::Rect,
     content::ContentRegistry,
     ctype::{ContentKey, ContentRef, ContentType, UnlockableContent},
-    entities::part::{DrawPart, PartMove, PartProgress},
+    entities::part::{DrawPart, PartArray, PartMove, PartProgress, PartRef},
     graphics::draw::BlendMode,
     io::json_reader::Jval,
     type_::{
@@ -122,6 +122,8 @@ pub(crate) enum Field<'a> {
     Ability(&'a mut crate::entities::abilities::Ability),
     Parts(&'a mut Vec<DrawPart>),
     Part(&'a mut DrawPart),
+    PartArray(&'a mut PartArray),
+    PartRef(&'a mut PartRef),
     PartMoves(&'a mut Vec<PartMove>),
     PartMove(&'a mut PartMove),
     PartProgress(&'a mut PartProgress),
@@ -225,6 +227,8 @@ pub(crate) enum Stored {
     Ability(crate::entities::abilities::Ability, i32),
     Parts(Vec<DrawPart>),
     Part(DrawPart),
+    PartArray(PartArray),
+    PartRef(PartRef),
     PartMoves(Vec<PartMove>),
     PartMove(PartMove),
     PartProgress(PartProgress),
@@ -312,6 +316,7 @@ impl<'a> Field<'a> {
         match self {
             Self::CanvasPalette(array) => Some(Stored::CanvasPalette((**array).clone())),
             Self::Weapons(array) => Some(Stored::Weapons(array.source_copy_shallow())),
+            Self::PartArray(array) => Some(Stored::PartArray(array.source_copy_shallow())),
             Self::PatternArray(array) => Some(Stored::PatternArray(array.source_copy_shallow())),
             Self::BarrelArray(array) => Some(Stored::BarrelArray(array.source_copy_shallow())),
             Self::Shared(field) => field.with_field(|member| Ok(member.requirement_parent_snapshot()
@@ -452,7 +457,6 @@ impl<'a> Field<'a> {
     pub fn child(self, name: &str, registry: &ContentRegistry) -> Result<Field<'a>, String> {
         match self {
             Self::Object(object) => object.field(name),
-            Self::Color(color) => color.field(name),
             Self::Colors(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Color(&mut values[index]))
@@ -465,17 +469,14 @@ impl<'a> Field<'a> {
                 let index = index(name, values.len())?;
                 Ok(Self::OptionalBlockFlag(&mut values[index]))
             }
-            Self::OptionalColor(color) => color
-                .as_mut()
-                .ok_or("Cannot resolve field on null Color")?
-                .field(name),
             Self::Weapons(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Shared(SharedField::WeaponEntry(values.clone(), index)))
             }
             field @ (Self::ItemStackArray(_) | Self::ItemStackObject(_) | Self::WeaponRef(_) | Self::PatternRef(_) | Self::OptionalPatternRef(_)
+                | Self::PartArray(_) | Self::PartRef(_)
                 | Self::PatternArray(_) | Self::BarrelArray(_) | Self::WeaponColor(_)) => {
-                let member = super::patch_weapons::capture_child(field, name, registry)?;
+                let member = super::patch_weapons::capture_child(field, name, None)?;
                 member.with_field(|_| Ok(()))?;
                 Ok(Self::Shared(member))
             }
@@ -485,26 +486,12 @@ impl<'a> Field<'a> {
                 Ok(Self::Shared(member))
             }
             Self::TurretCoolant(None) => Err("Cannot resolve field on null turret coolant".into()),
-            Self::Shared(field) => Ok(Self::Shared(field.child(name, registry)?)),
+            Self::Shared(field) => Ok(Self::Shared(field.child(name)?)),
             Self::Abilities(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Ability(&mut values[index]))
             }
             Self::Ability(value) => ability_field(value, name),
-            Self::Parts(values) => {
-                let index = index(name, values.len())?;
-                Ok(Self::Part(&mut values[index]))
-            }
-            Self::Part(value) => value.field(name),
-            Self::PartMoves(values) => {
-                let index = index(name, values.len())?;
-                Ok(Self::PartMove(&mut values[index]))
-            }
-            Self::PartMove(value) => value.field(name),
-            Self::Regions(values) => {
-                let index = index(name, values.len())?;
-                Ok(Self::Text(&mut values[index]))
-            }
             Self::Patterns(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Pattern(&mut values[index]))
@@ -627,6 +614,30 @@ impl<'a> Field<'a> {
                     .ok_or_else(|| format!("Unknown attribute: '{name}'"))?;
                 Ok(Self::Attribute(values, key.id))
             }
+            field => field.part_child(name),
+        }
+    }
+    pub(crate) fn part_child(self, name: &str) -> Result<Field<'a>, String> {
+        match self {
+            Self::Parts(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Part(&mut values[index]))
+            }
+            Self::Part(value) => value.field(name),
+            Self::PartMoves(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::PartMove(&mut values[index]))
+            }
+            Self::PartMove(value) => value.field(name),
+            Self::Regions(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Text(&mut values[index]))
+            }
+            Self::Color(color) => color.field(name),
+            Self::OptionalColor(color) => color
+                .as_mut()
+                .ok_or("Cannot resolve field on null Color")?
+                .field(name),
             _ => Err(format!("Cannot resolve child '{name}' on this typed field")),
         }
     }
@@ -641,6 +652,8 @@ impl<'a> Field<'a> {
                 | Self::Ability(_)
                 | Self::Parts(_)
                 | Self::Part(_)
+                | Self::PartArray(_)
+                | Self::PartRef(_)
                 | Self::PartMoves(_)
                 | Self::PartMove(_)
                 | Self::Regions(_)
@@ -780,6 +793,8 @@ impl<'a> Field<'a> {
             Self::Ability(v) => Stored::Ability((**v).clone(), v.data().identity_hash),
             Self::Parts(v) => Stored::Parts((**v).clone()),
             Self::Part(v) => Stored::Part((**v).clone()),
+            Self::PartArray(v) => Stored::PartArray((**v).clone()),
+            Self::PartRef(v) => Stored::PartRef((**v).clone()),
             Self::PartMoves(v) => Stored::PartMoves((**v).clone()),
             Self::PartMove(v) => Stored::PartMove((**v).clone()),
             Self::PartProgress(v) => Stored::PartProgress((**v).clone()),
@@ -793,7 +808,7 @@ impl<'a> Field<'a> {
             Self::PatternArray(v) => Stored::PatternArray((**v).clone()),
             Self::BarrelArray(v) => Stored::BarrelArray((**v).clone()),
             Self::WeaponColor(v) => Stored::WeaponColor((**v).clone()),
-            Self::Shared(field) => Stored::Shared(field.clone(), Box::new(field.with_field(|field| field.snapshot())?)),
+            Self::Shared(field) => field.snapshot()?,
             Self::Patterns(v) => Stored::Patterns((**v).clone()),
             Self::Pattern(v) => Stored::Pattern((**v).clone()),
             Self::Engines(v) => Stored::Engines((**v).clone()),
@@ -918,6 +933,8 @@ impl<'a> Field<'a> {
             }
             (Self::Parts(v), Stored::Parts(p)) => *v = p,
             (Self::Part(v), Stored::Part(p)) => *v = p,
+            (Self::PartArray(v), Stored::PartArray(p)) => *v = p,
+            (Self::PartRef(v), Stored::PartRef(p)) => *v = p,
             (Self::PartMoves(v), Stored::PartMoves(p)) => *v = p,
             (Self::PartMove(v), Stored::PartMove(p)) => *v = p,
             (Self::PartProgress(v), Stored::PartProgress(p)) => *v = p,
@@ -1053,6 +1070,8 @@ impl<'a> Field<'a> {
                 .map(|value| super::patch_parts::draw_part(value, registry))
                 .collect::<Result<_, _>>()?,
             Self::Part(v) => *v = super::patch_parts::draw_part(value, registry)?,
+            Self::PartArray(v) => *v = PartArray::from_refs(part_refs(array(value)?, registry)?),
+            Self::PartRef(v) => *v = super::patch_parts::draw_part(value, registry)?.into(),
             Self::PartMoves(v) => *v = array(value)?.iter()
                 .map(|value| super::patch_parts::part_move(value, registry))
                 .collect::<Result<_, _>>()?,
@@ -1336,6 +1355,11 @@ impl<'a> Field<'a> {
             Self::Parts(target) => target.extend(values.iter()
                 .map(|value| super::patch_parts::draw_part(value, registry))
                 .collect::<Result<Vec<_>, _>>()?),
+            Self::PartArray(target) => {
+                // Seq.addAll mutates the sequence shared by mirrored weapons.
+                let added = part_refs(values, registry)?;
+                target.borrow_mut().extend(added);
+            }
             Self::PartMoves(target) => target.extend(values.iter()
                 .map(|value| super::patch_parts::part_move(value, registry))
                 .collect::<Result<Vec<_>, _>>()?),
@@ -1777,6 +1801,11 @@ fn liquid_stack(value: &Jval, registry: &ContentRegistry) -> Result<LiquidStack,
     let mut stack = LiquidStack::new(registry.liquid_builtin_reference(crate::content::Liquids::WATER), 0.0);
     assign_inline(&mut stack, value, registry)?;
     Ok(stack)
+}
+fn part_refs(values: &[Jval], registry: &ContentRegistry) -> Result<Vec<PartRef>, String> {
+    values.iter()
+        .map(|value| super::patch_parts::draw_part(value, registry).map(PartRef::from))
+        .collect()
 }
 fn weapon(value: &Jval, registry: &ContentRegistry) -> Result<WeaponRef, String> {
     weapon_with(value, registry, &mut |field, value| field.assign(value, registry))

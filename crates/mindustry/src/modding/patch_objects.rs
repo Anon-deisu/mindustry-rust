@@ -594,6 +594,7 @@ impl super::patch_blocks::BlockPatch for Floor {
 impl PatchObject for Weapon {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
+            "parts" => Field::PartArray(&mut self.parts),
             "shoot" => Field::PatternRef(&mut self.shoot),
             "name" => Field::Text(&mut self.name),
             "bullet" => Field::Content(&mut self.bullet, ContentType::Bullet),

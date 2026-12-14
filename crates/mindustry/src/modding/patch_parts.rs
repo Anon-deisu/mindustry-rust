@@ -11,6 +11,14 @@ use crate::{
 };
 
 pub(super) fn draw_part(value: &Jval, registry: &ContentRegistry) -> Result<DrawPart, String> {
+    draw_part_with(value, registry, assign_plain)
+}
+
+pub(super) fn draw_part_with(
+    value: &Jval,
+    registry: &ContentRegistry,
+    assign: impl FnMut(Field<'_>, &Jval, &ContentRegistry) -> Result<(), String>,
+) -> Result<DrawPart, String> {
     let Jval::Object(fields) = value else {
         return Err("DrawPart constructor requires an object".into());
     };
@@ -37,7 +45,7 @@ pub(super) fn draw_part(value: &Jval, registry: &ContentRegistry) -> Result<Draw
             RegionPart::default().into()
         }
     };
-    read_fields(&mut part, fields, registry)?;
+    read_fields(&mut part, fields, registry, assign)?;
     Ok(part)
 }
 
@@ -46,14 +54,28 @@ pub(super) fn part_move(value: &Jval, registry: &ContentRegistry) -> Result<Part
         return Err("PartMove constructor requires an object".into());
     };
     let mut movement = PartMove::default();
-    read_fields(&mut movement, fields, registry)?;
+    read_fields(&mut movement, fields, registry, assign_plain)?;
     Ok(movement)
+}
+
+pub(super) fn added<'a>(field: &Field<'_>, value: &'a Jval) -> Option<&'a Jval> {
+    let (Field::Parts(_) | Field::PartArray(_) | Field::PartMoves(_), Jval::Object(entries)) =
+        (field, value) else { return None };
+    entries.iter().find(|(key, _)| key.eq_ignore_ascii_case("add")).map(|(_, added)| added)
+}
+
+fn assign_plain(field: Field<'_>, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
+    match added(&field, value) {
+        Some(values) => field.append(values, registry),
+        None => field.assign(value, registry),
+    }
 }
 
 fn read_fields(
     object: &mut dyn PatchObject,
     fields: &[(String, Jval)],
     registry: &ContentRegistry,
+    mut assign: impl FnMut(Field<'_>, &Jval, &ContentRegistry) -> Result<(), String>,
 ) -> Result<(), String> {
     for (name, value) in fields {
         if name.eq_ignore_ascii_case("type") || name.eq_ignore_ascii_case("research") {
@@ -63,13 +85,7 @@ fn read_fields(
         for segment in name.replace(' ', "_").split('.') {
             field = field.child(segment, registry)?;
         }
-        if let (Field::Parts(_) | Field::PartMoves(_), Jval::Object(entries)) = (&field, value) {
-            if let Some((_, added)) = entries.iter().find(|(key, _)| key.eq_ignore_ascii_case("add")) {
-                field.append(added, registry)?;
-                continue;
-            }
-        }
-        field.assign(value, registry)?;
+        assign(field, value, registry)?;
     }
     Ok(())
 }

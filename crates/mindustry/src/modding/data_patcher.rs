@@ -2,7 +2,7 @@
 use super::{
     data::{AssetRef, ContentAsset},
     patch_fields::{Field, PatchObject, Stored, RequirementFieldIdentity, string},
-    patch_weapons::SharedFieldIdentity,
+    patch_weapons::{SharedField, SharedFieldIdentity},
     patch_bullets::read::{BulletReads, Phase as BulletPhase, initialize as initialize_bullets},
 };
 use crate::{
@@ -1164,47 +1164,75 @@ impl DataPatcher {
                 }
                 self.records.push(PatchRecord { content: target.clone(), path: path.clone(), previous });
             }
-            // DataPatcher.created loads only the newly constructed DrawParts.
-            // Existing entries retain their regions when a sequence is extended.
-            let field = match (&target, field) {
-                (PatchTarget::Unit(unit), Field::Parts(parts)) => {
-                    let first = if append { parts.len() } else { 0 };
-                    if append {
-                        assets.append(Field::Parts(parts), value, registry, &mut asset_warnings)?;
-                    } else {
-                        assets.assign(Field::Parts(parts), value, registry, &mut asset_warnings)?;
-                    }
-                    if !headless {
-                        for part in &mut parts[first..] {
-                            part.load(registry.unit_name(unit));
-                        }
-                    }
-                    return Ok(None);
+            let mut write = |field: Field<'_>| {
+                if append {
+                    assets.append(field, value, registry, &mut asset_warnings)
+                } else {
+                    assets.assign(field, value, registry, &mut asset_warnings)
                 }
-                (PatchTarget::Unit(unit), Field::Part(part)) if !append => {
-                    assets.assign(Field::Part(part), value, registry, &mut asset_warnings)?;
-                    if !headless {
-                        part.load(registry.unit_name(unit));
-                    }
-                    return Ok(None);
-                }
-                (_, field) => field,
             };
-            if append {
-                assets.append(field, value, registry, &mut asset_warnings).map(|()| None)
-            } else {
+            // DataPatcher.created runs only for new objects. Appends keep the
+            // existing parts' loaded regions, including mirrored sequences.
+            let created_weapon = |weapon: &mut crate::type_::Weapon| {
+                weapon.init();
+                if !headless { weapon.load_parts(); }
+            };
+            let mut write_parts = |field: Field<'_>, prefix: &str| -> Result<(), String> {
                 match field {
-                    field @ (Field::Music(_) | Field::EffectName(_) | Field::OptionalEffectName(_)
-                        | Field::SoundName(_) | Field::NullableSoundName(_) | Field::SoundChoice(_) | Field::BlockDestroySound(_, _) | Field::Weapons(_) | Field::Abilities(_) | Field::Ability(_)
-                        | Field::Consumers(_, _) | Field::Shared(_) | Field::TurretCoolant(_)) => {
-                        assets.assign(field, value, registry, &mut asset_warnings).map(|()| None)
+                    Field::Parts(parts) => {
+                        let first = if append { parts.len() } else { 0 };
+                        write(Field::Parts(parts))?;
+                        for part in &mut parts[first..] { part.load(prefix); }
                     }
-                    field if field.bullet_field() => {
-                        assets.assign(field, value, registry, &mut asset_warnings).map(|()| None)
+                    Field::Part(part) => {
+                        write(Field::Part(part))?;
+                        part.load(prefix);
                     }
-                    field => field.assign_with_assets(value, registry, &sound_assets, headless),
+                    Field::PartArray(parts) => {
+                        let first = if append { parts.len() } else { 0 };
+                        write(Field::PartArray(parts))?;
+                        for part in &parts.borrow()[first..] { part.borrow_mut().load(prefix); }
+                    }
+                    Field::PartRef(part) => {
+                        write(Field::PartRef(part))?;
+                        part.borrow_mut().load(prefix);
+                    }
+                    field => write(field)?,
                 }
+                Ok(())
+            };
+            match field {
+                Field::Weapons(weapons) => {
+                    let first = if append { weapons.len() } else { 0 };
+                    write(Field::Weapons(weapons))?;
+                    for weapon in &weapons.borrow()[first..] { weapon.write(created_weapon); }
+                }
+                Field::Shared(SharedField::WeaponEntry(weapons, index)) => {
+                    write(Field::Shared(SharedField::WeaponEntry(weapons.clone(), index)))?;
+                    weapons.get(index).write(created_weapon);
+                }
+                Field::Shared(shared) => {
+                    // Resolve the owner's name before borrowing its parts mutably.
+                    if let Some(prefix) = (!headless).then(|| shared.part_prefix()).flatten() {
+                        shared.with_field(|field| write_parts(field, &prefix))?;
+                    } else {
+                        write(Field::Shared(shared))?;
+                    }
+                }
+                field @ (Field::Parts(_) | Field::Part(_)) => {
+                    if let (false, PatchTarget::Unit(unit)) = (headless, &target) {
+                        write_parts(field, registry.unit_name(unit))?;
+                    } else {
+                        write(field)?;
+                    }
+                }
+                field @ (Field::Music(_) | Field::EffectName(_) | Field::OptionalEffectName(_)
+                    | Field::SoundName(_) | Field::NullableSoundName(_) | Field::SoundChoice(_) | Field::BlockDestroySound(_, _) | Field::Abilities(_) | Field::Ability(_)
+                    | Field::Consumers(_, _) | Field::TurretCoolant(_)) => write(field)?,
+                field if append || field.bullet_field() => write(field)?,
+                field => return field.assign_with_assets(value, registry, &sound_assets, headless),
             }
+            Ok(None)
         });
         // Release the field borrow before growing the definition vector.
         // Completed nested reads survive a later constructor error.
