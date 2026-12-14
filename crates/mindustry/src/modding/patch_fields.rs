@@ -9,7 +9,7 @@ use crate::{
     content::ContentRegistry,
     ctype::{ContentKey, ContentRef, ContentType, UnlockableContent},
     entities::part::{DrawPart, PartArray, PartMove, PartProgress, PartRef},
-    graphics::draw::BlendMode,
+    graphics::draw::{BlendMode, TextureRegion},
     io::json_reader::Jval,
     type_::{
         Category, ControllerFactory, ControllerSelection, ItemStack, ItemStackRef, ItemStackArrayRef, LiquidStack, UnitEngine, UnitEntityKind,
@@ -62,6 +62,7 @@ pub(crate) enum Field<'a> {
     EffectName(&'a mut String),
     OptionalEffectName(&'a mut Option<String>),
     OptionalText(&'a mut Option<String>),
+    TextureRegion(&'a mut Option<String>, &'a mut Option<TextureRegion>),
     Color(&'a mut Color),
     Colors(&'a mut Vec<Color>),
     OptionalColor(&'a mut Option<Color>),
@@ -175,6 +176,7 @@ pub(crate) enum Stored {
     SoundChoice(crate::audio::SoundChoice),
     BlockDestroySound(String, std::rc::Rc<[String]>),
     OptionalText(Option<String>),
+    TextureRegion(Option<String>, Option<TextureRegion>),
     Color(Color),
     Colors(Vec<Color>),
     OptionalColor(Option<Color>),
@@ -732,6 +734,7 @@ impl<'a> Field<'a> {
             Self::EffectName(v) => Stored::Text((**v).clone()),
             Self::OptionalEffectName(v) => Stored::OptionalText((**v).clone()),
             Self::OptionalText(v) => Stored::OptionalText((**v).clone()),
+            Self::TextureRegion(name, region) => Stored::TextureRegion((**name).clone(), (**region).clone()),
             Self::Color(v) => Stored::Color(**v),
             Self::Colors(v) => Stored::Colors((**v).clone()),
             Self::RectArray(v) => Stored::RectArray((**v).clone()),
@@ -862,6 +865,10 @@ impl<'a> Field<'a> {
             (Self::EffectName(v), Stored::Text(p)) => *v = p,
             (Self::OptionalEffectName(v), Stored::OptionalText(p)) => *v = p,
             (Self::OptionalText(v), Stored::OptionalText(p)) => *v = p,
+            (Self::TextureRegion(name, region), Stored::TextureRegion(old_name, old_region)) => {
+                *name = old_name;
+                *region = old_region;
+            }
             (Self::Color(v), Stored::Color(p)) => *v = p,
             (Self::Colors(v), Stored::Colors(p)) => *v = p,
             (Self::RectArray(v), Stored::RectArray(p)) => *v = p,
@@ -1016,6 +1023,10 @@ impl<'a> Field<'a> {
             Self::Controller(v) => *v = ControllerSelection::Always(controller(value)?),
             Self::AiController(v) => *v = Some(controller(value)?),
             Self::Text(v) => *v = string(value)?,
+            Self::TextureRegion(name, region) => {
+                *name = Some(string(value)?);
+                *region = None;
+            }
             Self::EffectName(v) => *v = effect_name(value)?,
             Self::OptionalEffectName(v) => {
                 *v = if matches!(value, Jval::Null) {
@@ -1904,9 +1915,8 @@ fn ability_field<'a>(
     }
     Ok(match ability {
         Ability::ArmorPlate(value) => match name {
-            "plateRegion" | "shineRegion" => return Err(format!(
-                "Ability TextureRegion field '{name}' requires an atlas-backed region resolver, not implemented"
-            )),
+            "plateRegion" => Field::TextureRegion(&mut value.plate_region_name, value.plate_region.get_mut()),
+            "shineRegion" => Field::TextureRegion(&mut value.shine_region_name, value.shine_region.get_mut()),
             "plateSuffix" => Field::Text(&mut value.plate_suffix),
             "shineSuffix" => Field::Text(&mut value.shine_suffix),
             "color" => Field::OptionalColor(&mut value.color),

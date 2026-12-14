@@ -27,6 +27,8 @@ pub struct ArmorPlateAbility {
     pub base: AbilityData,
     pub plate_region: RefCell<Option<TextureRegion>>,
     pub shine_region: RefCell<Option<TextureRegion>>,
+    pub plate_region_name: Option<String>,
+    pub shine_region_name: Option<String>,
     pub plate_suffix: String,
     pub shine_suffix: String,
     pub color: Option<Color>,
@@ -43,6 +45,8 @@ impl Default for ArmorPlateAbility {
             base: AbilityData::default(),
             plate_region: RefCell::new(None),
             shine_region: RefCell::new(None),
+            plate_region_name: None,
+            shine_region_name: None,
             plate_suffix: "-armor".into(),
             shine_suffix: "-shine".into(),
             color: None,
@@ -56,6 +60,25 @@ impl Default for ArmorPlateAbility {
     }
 }
 impl ArmorPlateAbility {
+    // UnitType.load may see a temporary packing atlas and then the published
+    // atlas. A patch applied after load leaves only its changed slot unbound.
+    pub(crate) fn bind_declared_regions(&self, atlas: &impl RegionSource, reload: bool) {
+        for (name, slot) in [
+            (&self.plate_region_name, &self.plate_region),
+            (&self.shine_region_name, &self.shine_region),
+        ] {
+            let Some(name) = name else { continue };
+            if !reload && slot.borrow().is_some() {
+                continue;
+            }
+            let region = atlas.region(name);
+            if !atlas.is_found(&region) {
+                eprintln!("Sprite not found: '{name}'");
+            }
+            *slot.borrow_mut() = Some(region);
+        }
+    }
+
     pub fn update(&self, unit: &mut impl ArmorPlateUnit, delta: f32) {
         self.warmup.set(Mathf::lerp_delta(
             self.warmup.get(),
@@ -80,6 +103,7 @@ impl ArmorPlateAbility {
             return;
         }
         if self.warmup.get() > 0.001 {
+            self.bind_declared_regions(regions, false);
             if self.plate_region.borrow().is_none() {
                 let name = format!("{}{}", unit_name, self.plate_suffix);
                 let plate = if regions.has_region(&name) {

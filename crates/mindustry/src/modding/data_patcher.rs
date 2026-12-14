@@ -1226,7 +1226,7 @@ impl DataPatcher {
                         write(field)?;
                     }
                 }
-                field @ (Field::Music(_) | Field::EffectName(_) | Field::OptionalEffectName(_)
+                field @ (Field::Music(_) | Field::TextureRegion(..) | Field::EffectName(_) | Field::OptionalEffectName(_)
                     | Field::SoundName(_) | Field::NullableSoundName(_) | Field::SoundChoice(_) | Field::BlockDestroySound(_, _) | Field::Abilities(_) | Field::Ability(_)
                     | Field::Consumers(_, _) | Field::TurretCoolant(_)) => write(field)?,
                 field if append || field.bullet_field() => write(field)?,

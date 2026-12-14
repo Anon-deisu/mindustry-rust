@@ -75,6 +75,11 @@ impl DeclaredReadAssets<'_> {
             return self.append(field, added, registry, warnings);
         }
         match field {
+            // ContentParser checks Core.atlas before reading the JSON scalar.
+            Field::TextureRegion(name, region) if self.headless => {
+                *name = None;
+                *region = None;
+            }
             Field::TurretCoolant(target) => {
                 match (target.as_ref(), value) {
                     (Some(coolant), Jval::Object(children))

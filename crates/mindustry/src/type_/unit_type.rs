@@ -813,6 +813,11 @@ impl UnitType {
         for weapon in &self.weapons {
             weapon.borrow_mut().load_parts();
         }
+        for ability in &self.abilities {
+            if let crate::entities::abilities::Ability::ArmorPlate(plate) = ability {
+                plate.bind_declared_regions(atlas, true);
+            }
+        }
         self.region = Some(atlas.region(&name));
         let preview = format!("{name}-preview");
         self.preview_region = Some(atlas.region(if atlas.has_region(&preview) {
