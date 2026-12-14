@@ -3,7 +3,7 @@ use crate::{
     ContentId,
     arc::{
         scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
-        util::strings::parse_int,
+        util::strings::{parse_int, parse_long},
     },
     content::Planets,
     graphics::{Pal, draw::{DrawList, FontKind, align}},
@@ -117,7 +117,8 @@ impl SectorGenerateDialog {
             self.fields[0].set_text("0", metrics);
             self.fields[1].set_text("0", metrics);
             self.fields[1].set_validator(Some(Rc::new(|text| {
-                parse_int(&String::from_utf16_lossy(text), i32::MIN) != i32::MIN
+                let value = parse_long(&String::from_utf16_lossy(text), i64::MIN);
+                (i32::MIN as i64..=i32::MAX as i64).contains(&value)
             })));
             self.fields_initialized = true;
         }

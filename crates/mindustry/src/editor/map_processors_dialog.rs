@@ -4,6 +4,7 @@ use crate::{
     arc::scene::ui::text_field::{
         TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle,
     },
+    editor::map_info_dialog::EditorFieldIme,
     graphics::{
         Pal,
         draw::{DrawList, FontKind, TextureRegion, align},
@@ -70,6 +71,8 @@ pub struct MapProcessorsDialog {
     page: Page,
     search: TextField,
     name: TextField,
+    search_ime: EditorFieldIme,
+    name_ime: EditorFieldIme,
     search_text: String,
     in_game_editor: bool,
     mobile: bool,
@@ -91,6 +94,8 @@ impl Default for MapProcessorsDialog {
             page: Page::Main,
             search: TextField::default(),
             name,
+            search_ime: EditorFieldIme::default(),
+            name_ime: EditorFieldIme::default(),
             search_text: String::new(),
             in_game_editor: false,
             mobile: false,
@@ -417,6 +422,20 @@ impl MapProcessorsDialog {
                 }
             }
         }
+        let composing = match self.page {
+            Page::Main => self.search.composition.is_some(),
+            Page::Rename(_) => self.name.composition.is_some(),
+            Page::Delete(_) => false,
+        };
+        let event = match event {
+            UiInput::KeyEscape if composing => UiInput::TextField(TextFieldInput::ImeCancel),
+            UiInput::KeyEnter
+            | UiInput::TextField(TextFieldInput::KeyDown {
+                key: TextFieldKey::Enter,
+                ..
+            }) if composing => return Vec::new(),
+            event => event,
+        };
         if matches!(event, UiInput::KeyEscape) {
             if matches!(self.page, Page::Main) {
                 self.hide();
@@ -450,11 +469,29 @@ impl MapProcessorsDialog {
             Page::Delete(_) => None,
         };
         let mut commands = Vec::new();
-        let mut changed = false;
         if let Some(field) = field {
             field.set_bounds(bounds, metrics);
-            let response = field.input(&event, metrics);
-            changed = response.changed;
+            if matches!(event, UiInput::PointerDown) {
+                field.input(
+                    &UiInput::PointerMoved {
+                        x: self.frame.pointer[0],
+                        y: self.frame.pointer[1],
+                    },
+                    metrics,
+                );
+            }
+            if matches!(event, UiInput::PointerDown) && field.composition.is_some() {
+                match self.page {
+                    Page::Main => self.search_ime.cancel(field, metrics),
+                    Page::Rename(_) => self.name_ime.cancel(field, metrics),
+                    Page::Delete(_) => unreachable!(),
+                }
+            }
+            let response = match self.page {
+                Page::Main => self.search_ime.input(field, &event, metrics),
+                Page::Rename(_) => self.name_ime.input(field, &event, metrics),
+                Page::Delete(_) => unreachable!(),
+            };
             let mut native = Vec::new();
             for command in response.commands {
                 match command {
@@ -470,9 +507,12 @@ impl MapProcessorsDialog {
                 commands.push(MapProcessorsCommand::TextField(native));
             }
         }
-        if changed && matches!(self.page, Page::Main) {
-            self.search_text = self.search.text().unwrap();
-            commands.push(MapProcessorsCommand::Rebuild(self.references()));
+        if matches!(self.page, Page::Main) {
+            let search_text = self.search.text().unwrap();
+            if self.search_text != search_text {
+                self.search_text = search_text;
+                commands.push(MapProcessorsCommand::Rebuild(self.references()));
+            }
         }
         match event {
             UiInput::PointerDown => {

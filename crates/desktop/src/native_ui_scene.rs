@@ -325,6 +325,7 @@ impl Application {
             )));
         }
         if self.ui.editor.processors.shown {
+            self.ui.editor.processors.resume_pointer(self.input.pointer);
             use mindustry::editor::map_processors_dialog::MapProcessorsCommand;
             if matches!(&event, UiInput::Scroll { .. }) {
                 self.ui.editor.processors.scroll_horizontal(self.input.scroll_event_x);

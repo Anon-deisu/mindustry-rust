@@ -817,8 +817,14 @@ impl MapLocalesDialog {
                 }
             }
         }
+        let previous_page = self.page.clone();
         match event {
             UiInput::KeyEscape => self.back(),
+            UiInput::KeyEnter | UiInput::KeyShiftEnter
+                if matches!(self.page, Page::ConfirmClose | Page::ConfirmDelete(_)) =>
+            {
+                self.activate(Hit::Confirm, metrics, &mut commands)?;
+            }
             UiInput::Scroll { amount } => {
                 if self.frame.pointer[0] < 300. * self.frame.scale && self.page == Page::Main {
                     self.lang_scroll = (self.lang_scroll + amount * 40. * self.frame.scale).max(0.);
@@ -839,6 +845,15 @@ impl MapLocalesDialog {
             }
             _ => {}
         }
+        if self.page != previous_page {
+            if matches!(previous_page, Page::Icons(..)) {
+                self.search.set_text(&self.model.search, metrics);
+            }
+            self.focus(None);
+            if matches!(self.page, Page::Main | Page::View(_)) {
+                self.rebuild = true;
+            }
+        }
         Ok(commands)
     }
     fn activate(
@@ -847,7 +862,6 @@ impl MapLocalesDialog {
         metrics: &impl TextMetrics,
         out: &mut Vec<MapLocalesCommand>,
     ) -> io::Result<()> {
-        let previous_page = self.page.clone();
         let text = |f: &TextField| f.text().map_err(io::Error::other);
         match h {
             Hit::Back => self.back(),
@@ -961,7 +975,8 @@ impl MapLocalesDialog {
             }
             Hit::Missing(l, k) => {
                 self.model.add_missing_view_property(&l, &k);
-                self.rebuild = true;
+                let card = self.cards.iter_mut().find(|c| c.locale == l && c.key == k).unwrap();
+                card.value.set_text(&self.model.locales[&l][&k], metrics);
             }
             Hit::PickIcon(value) => {
                 let Page::Icons(k, v) = &self.page else {
@@ -987,19 +1002,9 @@ impl MapLocalesDialog {
             },
             Hit::Cancel => {
                 if self.page == Page::ConfirmClose {
-                    self.shown = false
-                } else {
-                    self.page = Page::Main;
-                    self.rebuild = true;
+                    self.shown = false;
                 }
-            }
-        }
-        if self.page != previous_page {
-            if matches!(previous_page, Page::Icons(..)) {
-                self.search.set_text(&self.model.search, metrics);
-            }
-            self.focus(None);
-            if matches!(self.page, Page::Main | Page::View(_)) {
+                self.page = Page::Main;
                 self.rebuild = true;
             }
         }

@@ -247,7 +247,7 @@ pub fn import_files(
                         return Ok(None);
                     }
                     if let Some(other) = manager.assets.iter().chain(&report.assets).find(|asset| {
-                        matches!(&*asset.borrow(), Asset::Image(image) if !image.is_generated())
+                        matches!(&*asset.borrow(), Asset::Image(_))
                             && (eq_ignore_case(&asset.base().path, &filename)
                                 || eq_ignore_case(&asset.base().name, name))
                     }) {
