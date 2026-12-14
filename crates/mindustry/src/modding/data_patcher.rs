@@ -1112,12 +1112,24 @@ impl DataPatcher {
             bullets: context.combat.as_deref().map(|combat| BulletReads::new(combat, BulletPhase::Patch)),
         };
         let mut asset_warnings = Vec::new();
+        // Unit parts own their children by value. Keep one snapshot of the
+        // tree so later replacements cannot invalidate indexed reset paths.
+        let unit_parts = matches!(&target, PatchTarget::Unit(_))
+            && path.first().is_some_and(|name| name == "parts");
+        if unit_parts {
+            let root = path[..1].to_vec();
+            if !self.recorded.contains(&(target.clone(), root.clone())) {
+                let previous = context.with_field(&target, &root, |field| field.snapshot())?;
+                self.recorded.insert((target.clone(), root.clone()));
+                self.records.push(PatchRecord { content: target.clone(), path: root, previous });
+            }
+        }
         let result = context.with_field(&target, &path, |field| {
             let requirement_field = field.requirement_field_identity();
             let shared_field = field.shared_field_identity();
             // The parent copy already owns every primitive palette slot. A
             // later replacement can be shorter than the original index.
-            let record = if matches!(field, Field::CanvasColor(_)) {
+            let record = if unit_parts || matches!(field, Field::CanvasColor(_)) {
                 false
             } else if let Some(identity) = shared_field.as_ref() {
                 !self.recorded_shared_fields.contains(identity)
@@ -1152,6 +1164,32 @@ impl DataPatcher {
                 }
                 self.records.push(PatchRecord { content: target.clone(), path: path.clone(), previous });
             }
+            // DataPatcher.created loads only the newly constructed DrawParts.
+            // Existing entries retain their regions when a sequence is extended.
+            let field = match (&target, field) {
+                (PatchTarget::Unit(unit), Field::Parts(parts)) => {
+                    let first = if append { parts.len() } else { 0 };
+                    if append {
+                        assets.append(Field::Parts(parts), value, registry, &mut asset_warnings)?;
+                    } else {
+                        assets.assign(Field::Parts(parts), value, registry, &mut asset_warnings)?;
+                    }
+                    if !headless {
+                        for part in &mut parts[first..] {
+                            part.load(registry.unit_name(unit));
+                        }
+                    }
+                    return Ok(None);
+                }
+                (PatchTarget::Unit(unit), Field::Part(part)) if !append => {
+                    assets.assign(Field::Part(part), value, registry, &mut asset_warnings)?;
+                    if !headless {
+                        part.load(registry.unit_name(unit));
+                    }
+                    return Ok(None);
+                }
+                (_, field) => field,
+            };
             if append {
                 assets.append(field, value, registry, &mut asset_warnings).map(|()| None)
             } else {

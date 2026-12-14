@@ -8,6 +8,8 @@ use crate::{
     arc::math::geom::Rect,
     content::ContentRegistry,
     ctype::{ContentKey, ContentRef, ContentType, UnlockableContent},
+    entities::part::{DrawPart, PartMove, PartProgress},
+    graphics::draw::BlendMode,
     io::json_reader::Jval,
     type_::{
         Category, ControllerFactory, ControllerSelection, ItemStack, ItemStackRef, ItemStackArrayRef, LiquidStack, UnitEngine, UnitEntityKind,
@@ -118,6 +120,14 @@ pub(crate) enum Field<'a> {
     RequiredLiquidField(RequirementRef<LiquidStack>, RequirementMember),
     Abilities(&'a mut Vec<crate::entities::abilities::Ability>),
     Ability(&'a mut crate::entities::abilities::Ability),
+    Parts(&'a mut Vec<DrawPart>),
+    Part(&'a mut DrawPart),
+    PartMoves(&'a mut Vec<PartMove>),
+    PartMove(&'a mut PartMove),
+    PartProgress(&'a mut PartProgress),
+    OptionalPartProgress(&'a mut Option<PartProgress>),
+    Blending(&'a mut BlendMode),
+    Regions(&'a mut Vec<String>),
     Patterns(&'a mut Vec<crate::entities::pattern::Pattern>),
     Pattern(&'a mut crate::entities::pattern::Pattern),
     Weapons(&'a mut WeaponArray),
@@ -213,6 +223,14 @@ pub(crate) enum Stored {
     RequiredLiquidAmount(RequirementRef<LiquidStack>, f32),
     Abilities(Vec<crate::entities::abilities::Ability>, Vec<i32>),
     Ability(crate::entities::abilities::Ability, i32),
+    Parts(Vec<DrawPart>),
+    Part(DrawPart),
+    PartMoves(Vec<PartMove>),
+    PartMove(PartMove),
+    PartProgress(PartProgress),
+    OptionalPartProgress(Option<PartProgress>),
+    Blending(BlendMode),
+    Regions(Vec<String>),
     Patterns(Vec<crate::entities::pattern::Pattern>),
     Pattern(crate::entities::pattern::Pattern),
     Weapons(WeaponArray),
@@ -473,6 +491,20 @@ impl<'a> Field<'a> {
                 Ok(Self::Ability(&mut values[index]))
             }
             Self::Ability(value) => ability_field(value, name),
+            Self::Parts(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Part(&mut values[index]))
+            }
+            Self::Part(value) => value.field(name),
+            Self::PartMoves(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::PartMove(&mut values[index]))
+            }
+            Self::PartMove(value) => value.field(name),
+            Self::Regions(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Text(&mut values[index]))
+            }
             Self::Patterns(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Pattern(&mut values[index]))
@@ -607,6 +639,11 @@ impl<'a> Field<'a> {
             Self::Object(_)
                 | Self::Abilities(_)
                 | Self::Ability(_)
+                | Self::Parts(_)
+                | Self::Part(_)
+                | Self::PartMoves(_)
+                | Self::PartMove(_)
+                | Self::Regions(_)
                 | Self::Color(_)
                 | Self::Colors(_)
                 | Self::RectArray(_)
@@ -741,6 +778,14 @@ impl<'a> Field<'a> {
                 v.iter().map(|ability| ability.data().identity_hash).collect(),
             ),
             Self::Ability(v) => Stored::Ability((**v).clone(), v.data().identity_hash),
+            Self::Parts(v) => Stored::Parts((**v).clone()),
+            Self::Part(v) => Stored::Part((**v).clone()),
+            Self::PartMoves(v) => Stored::PartMoves((**v).clone()),
+            Self::PartMove(v) => Stored::PartMove((**v).clone()),
+            Self::PartProgress(v) => Stored::PartProgress((**v).clone()),
+            Self::OptionalPartProgress(v) => Stored::OptionalPartProgress((**v).clone()),
+            Self::Blending(v) => Stored::Blending(**v),
+            Self::Regions(v) => Stored::Regions((**v).clone()),
             Self::Weapons(v) => Stored::Weapons((**v).clone()),
             Self::WeaponRef(v) => Stored::WeaponRef((**v).clone()),
             Self::PatternRef(v) => Stored::PatternRef((**v).clone()),
@@ -871,6 +916,14 @@ impl<'a> Field<'a> {
                 *v = p;
                 v.data_mut().identity_hash = identity;
             }
+            (Self::Parts(v), Stored::Parts(p)) => *v = p,
+            (Self::Part(v), Stored::Part(p)) => *v = p,
+            (Self::PartMoves(v), Stored::PartMoves(p)) => *v = p,
+            (Self::PartMove(v), Stored::PartMove(p)) => *v = p,
+            (Self::PartProgress(v), Stored::PartProgress(p)) => *v = p,
+            (Self::OptionalPartProgress(v), Stored::OptionalPartProgress(p)) => *v = p,
+            (Self::Blending(v), Stored::Blending(p)) => *v = p,
+            (Self::Regions(v), Stored::Regions(p)) => *v = p,
             (Self::Weapons(v), Stored::Weapons(p)) => *v = p,
             (Self::WeaponRef(v), Stored::WeaponRef(p)) => *v = p,
             (Self::PatternRef(v), Stored::PatternRef(p)) => *v = p,
@@ -996,6 +1049,23 @@ impl<'a> Field<'a> {
             Self::RectArray(v) => *v = array(value)?.iter().map(rect).collect::<Result<_, _>>()?,
             Self::Abilities(v) => *v = array(value)?.iter().map(|value| ability(value, registry)).collect::<Result<_, _>>()?,
             Self::Ability(v) => *v = ability(value, registry)?,
+            Self::Parts(v) => *v = array(value)?.iter()
+                .map(|value| super::patch_parts::draw_part(value, registry))
+                .collect::<Result<_, _>>()?,
+            Self::Part(v) => *v = super::patch_parts::draw_part(value, registry)?,
+            Self::PartMoves(v) => *v = array(value)?.iter()
+                .map(|value| super::patch_parts::part_move(value, registry))
+                .collect::<Result<_, _>>()?,
+            Self::PartMove(v) => *v = super::patch_parts::part_move(value, registry)?,
+            Self::PartProgress(v) => *v = super::part_progress::part_progress(value)?,
+            Self::OptionalPartProgress(v) => *v = Some(super::part_progress::part_progress(value)?),
+            Self::Blending(v) => *v = match string(value)?.as_str() {
+                "normal" => BlendMode::Normal,
+                "additive" => BlendMode::Additive,
+                "disabled" => BlendMode::Disabled,
+                name => return Err(format!("Unknown Blending field '{name}'")),
+            },
+            Self::Regions(v) => *v = array(value)?.iter().map(string).collect::<Result<_, _>>()?,
             Self::OptionalColor(v) => {
                 *v = if matches!(value, Jval::Null) {
                     None
@@ -1263,6 +1333,13 @@ impl<'a> Field<'a> {
             Self::Abilities(target) => target.extend(
                 values.iter().map(|value| ability(value, registry)).collect::<Result<Vec<_>, _>>()?,
             ),
+            Self::Parts(target) => target.extend(values.iter()
+                .map(|value| super::patch_parts::draw_part(value, registry))
+                .collect::<Result<Vec<_>, _>>()?),
+            Self::PartMoves(target) => target.extend(values.iter()
+                .map(|value| super::patch_parts::part_move(value, registry))
+                .collect::<Result<Vec<_>, _>>()?),
+            Self::Regions(target) => target.extend(values.iter().map(string).collect::<Result<Vec<_>, _>>()?),
             Self::BlockFlags(target) => {
                 let added = super::block_content_fields::parse_flags(values)?;
                 target.extend(added);

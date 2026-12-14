@@ -298,6 +298,7 @@ impl PatchObject for UnitType {
             "homingDelay" => Field::F32(&mut self.homing_delay),
             "weapons" => Field::Weapons(&mut self.weapons),
             "abilities" => Field::Abilities(&mut self.abilities),
+            "parts" => Field::Parts(&mut self.parts),
             "engines" => Field::Engines(&mut self.engines),
             "immunities" => Field::ContentRefSet(&mut self.immunities, ContentType::Status),
             "healColor" => Field::Color(&mut self.heal_color),
