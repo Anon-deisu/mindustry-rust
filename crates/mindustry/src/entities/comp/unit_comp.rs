@@ -565,9 +565,7 @@ impl Unit {
         if self.parent_segment.is_some() {
             return -1;
         }
-        if self.entity_kind == crate::type_::UnitEntityKind::WaterMove {
-            crate::asyncs::physics_process::LAYER_UNDERWATER
-        } else if def.allow_leg_step && def.leg_physics_layer {
+        if def.allow_leg_step && def.leg_physics_layer {
             1
         } else if self.is_grounded() {
             0
