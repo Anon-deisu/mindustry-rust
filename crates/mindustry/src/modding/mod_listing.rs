@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/mod/ModListing.java
+use crate::arc::structs::ArrayMap;
 use serde::{Deserialize, Serialize};
 
 fn scalar_string<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
@@ -33,8 +34,7 @@ pub struct ModListing {
     pub legacy_compatible: bool,
     pub has_icon: bool,
     /// Source insertion order is meaningful: the first matching range wins.
-    #[serde(with = "ordered_releases")]
-    pub releases: Option<Vec<(String, ModRelease)>>,
+    pub releases: Option<ArrayMap<String, ModRelease>>,
     pub tags: Vec<String>,
     pub stars: i32,
 }
@@ -132,62 +132,5 @@ impl std::fmt::Display for ModRelease {
             "ModRelease{{id='{}', version='{}'}}",
             self.id, self.version
         )
-    }
-}
-
-mod ordered_releases {
-    use super::ModRelease;
-    use serde::de::{MapAccess, Visitor};
-    use serde::ser::SerializeMap;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-    use std::fmt;
-
-    struct Entries(Vec<(String, ModRelease)>);
-    impl Serialize for Entries {
-        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            let mut map = serializer.serialize_map(Some(self.0.len()))?;
-            for (key, value) in &self.0 {
-                map.serialize_entry(key, value)?;
-            }
-            map.end()
-        }
-    }
-    impl<'de> Deserialize<'de> for Entries {
-        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            struct EntriesVisitor;
-            impl<'de> Visitor<'de> for EntriesVisitor {
-                type Value = Entries;
-                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    f.write_str("ordered release mapping")
-                }
-                fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
-                    let mut entries: Vec<(String, ModRelease)> = Vec::new();
-                    while let Some((key, release)) = map.next_entry::<String, ModRelease>()? {
-                        // ArrayMap.put replaces a value in its original slot.
-                        if let Some((_, value)) = entries.iter_mut().find(|(name, _)| name == &key) {
-                            *value = release;
-                        } else {
-                            entries.push((key, release));
-                        }
-                    }
-                    Ok(Entries(entries))
-                }
-            }
-            deserializer.deserialize_map(EntriesVisitor)
-        }
-    }
-    pub fn serialize<S: Serializer>(
-        value: &Option<Vec<(String, ModRelease)>>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        value
-            .as_ref()
-            .map(|entries| Entries(entries.clone()))
-            .serialize(serializer)
-    }
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<Vec<(String, ModRelease)>>, D::Error> {
-        Option::<Entries>::deserialize(deserializer).map(|value| value.map(|entries| entries.0))
     }
 }

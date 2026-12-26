@@ -1,9 +1,11 @@
 // Source: core/src/mindustry/mod/Mods.java (loadAsync, packSprites, loadSync)
 // Source: core/src/mindustry/graphics/MultiPacker.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/PixmapRegion.java
 // Source: Arc/arc-core/src/arc/graphics/Pixmaps.java (bleed(Pixmap,int))
 use super::*;
 use crate::asset_runtime::PatchPacker;
 use mindustry::{
+    arc::graphics::PixmapRegion,
     ctype::ModOrigin,
     graphics::{Pal, unit_icons::RgbaImage},
     modding::{LoadedMod, Mods},
@@ -179,7 +181,14 @@ impl ContentIconPacker for ModIconPacker<'_> {
         let (page, rect) = self.packers.iter().find_map(|p| p.get_region(name))
             .or_else(|| self.packers.iter().find_map(|p| p.get_region("error")))
             .unwrap();
-        Ok(page.crop(rect.x as i32, rect.y as i32, rect.width, rect.height))
+        Ok(PixmapRegion::with_bounds(
+            page,
+            rect.x as i32,
+            rect.y as i32,
+            rect.width,
+            rect.height,
+        )
+        .crop())
     }
     fn add(
         &mut self,

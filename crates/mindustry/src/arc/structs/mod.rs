@@ -7,3 +7,5 @@ pub mod object_set;
 pub use object_set::{JavaHash, ObjectSet, ObjectSetIterator};
 pub mod object_map;
 pub use object_map::ObjectMap;
+pub mod array_map;
+pub use array_map::ArrayMap;

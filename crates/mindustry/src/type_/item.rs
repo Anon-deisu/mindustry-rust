@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/type/Item.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/Animation.java (frame clock)
+use crate::arc::graphics::Animation;
 use crate::graphics::draw::{RegionSource, TextureRegion};
 use crate::world::meta::{Stat, Stats};
 use crate::{
@@ -70,8 +72,8 @@ impl Item {
         regions
     }
     pub fn animation_frame(&self, global_time: f32) -> usize {
-        ((global_time / self.frame_time) as i32 % (self.frames * (self.transition_frames + 1)))
-            as usize
+        let frame = Animation::<TextureRegion>::frame_number(global_time, self.frame_time);
+        (frame % (self.frames * (self.transition_frames + 1))) as usize
     }
     pub fn load_icon(&mut self, atlas: &impl RegionSource) {
         self.unlockable.load_icon(atlas);
