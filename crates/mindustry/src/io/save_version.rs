@@ -405,7 +405,7 @@ pub fn write_map<W: Write>(output: &mut Writes<W>, map: &StoredMap) -> io::Resul
         )
     })?;
     let expected = checked_tile_count(map.tiles.width, map.tiles.height)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
     if map.tiles.array.len() != expected {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

@@ -117,14 +117,25 @@ pub fn get_meta_file(
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
 ) -> io::Result<super::SaveMeta> {
-    let read = |mut input| {
-        let tags = read_meta_tags(&mut input)?;
-        drain_to_end(&mut input)?;
-        meta_from_tags(tags, registry, maps)
-    };
+    // Metadata is used to decide whether a slot is loadable. Drain the
+    // decompressor after parsing it so a damaged zlib trailer cannot pass as a
+    // valid save and mask a usable backup.
     get_stream(file)
-        .and_then(read)
-        .or_else(|_| get_backup_stream(file).and_then(read))
+        .and_then(|mut input| get_meta_checked(&mut input, registry, maps))
+        .or_else(|_| {
+            get_backup_stream(file)
+                .and_then(|mut input| get_meta_checked(&mut input, registry, maps))
+        })
+}
+
+fn get_meta_checked<R: Read>(
+    input: &mut Reads<R>,
+    registry: &crate::content::ContentRegistry,
+    maps: Option<&[crate::maps::Map]>,
+) -> io::Result<super::SaveMeta> {
+    let tags = read_meta_tags(input)?;
+    drain_to_end(input)?;
+    meta_from_tags(tags, registry, maps)
 }
 
 fn drain_to_end<R: Read>(input: &mut Reads<R>) -> io::Result<()> {
