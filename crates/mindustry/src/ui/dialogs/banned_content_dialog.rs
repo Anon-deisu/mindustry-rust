@@ -6,106 +6,45 @@ use crate::ui::{
 };
 use crate::{
     ContentId,
-    ctype::{ContentRef, UnlockableContent},
+    ctype::UnlockableContent,
     graphics::draw::{DrawList, FontKind, align},
     type_::{Category, UnitType},
-    world::BlockStore,
+    world::Block,
 };
-use crate::game::rules_collections::RuleSet;
+use std::collections::HashSet;
 
 #[derive(Clone, Copy)]
 pub enum BannedCatalog<'a> {
-    Blocks(&'a BlockStore, &'a RuleSet<ContentRef>),
-    Units(
-        &'a crate::entities::unit_type_store::UnitTypeStore,
-        &'a RuleSet<ContentRef>,
-    ),
-}
-pub enum BannedCatalogMut<'a> {
-    Blocks(&'a BlockStore, &'a RuleSet<ContentRef>),
-    Units(
-        &'a crate::entities::unit_type_store::UnitTypeStore,
-        &'a RuleSet<ContentRef>,
-    ),
-}
-impl BannedCatalogMut<'_> {
-    fn view(&self) -> BannedCatalog<'_> {
-        match self {
-            Self::Blocks(blocks, set) => BannedCatalog::Blocks(blocks, set),
-            Self::Units(units, set) => BannedCatalog::Units(units, set),
-        }
-    }
-    fn set_selected(&mut self, content: BannedContent, selected: bool) {
-        match (self, content) {
-            (Self::Blocks(_, set), BannedContent::Block(reference)) => {
-                if selected {
-                    set.insert(reference);
-                } else {
-                    set.remove(&reference);
-                }
-            }
-            (Self::Units(_, set), BannedContent::Unit(id)) => {
-                if selected {
-                    set.insert(id);
-                } else {
-                    set.remove(&id);
-                }
-            }
-            _ => unreachable!("Ban selection belongs to its displayed catalogue"),
-        }
-    }
-}
-#[derive(Clone, PartialEq, Eq)]
-enum BannedContent {
-    Block(ContentRef),
-    Unit(ContentRef),
-}
-struct BannedEntry<'a> {
-    content: &'a UnlockableContent,
-    reference: BannedContent,
-    category: Option<Category>,
-    selected: bool,
+    Blocks(&'a [Block]),
+    Units(&'a std::collections::BTreeMap<ContentId, std::sync::Arc<UnitType>>),
 }
 impl<'a> BannedCatalog<'a> {
-    fn entries(self) -> Vec<BannedEntry<'a>> {
+    fn entries(self) -> Vec<(&'a UnlockableContent, Option<Category>)> {
         match self {
-            Self::Blocks(blocks, set) => blocks
+            Self::Blocks(blocks) => blocks
                 .iter()
                 .filter(|b| b.can_be_built())
-                .map(|b| {
-                    let reference = b.reference();
-                    BannedEntry {
-                        content: &b.content,
-                        selected: set.contains(&reference),
-                        reference: BannedContent::Block(reference),
-                        category: Some(b.category),
-                    }
-                })
+                .map(|b| (&b.content, Some(b.category)))
                 .collect(),
-            Self::Units(units, set) => units
+            Self::Units(units) => units
                 .values()
                 .filter(|u| !u.is_hidden())
-                .map(|u| BannedEntry {
-                    content: &u.unlockable,
-                    reference: BannedContent::Unit(u.unlockable.content.reference()),
-                    category: None,
-                    selected: set.contains(&u.unlockable.content.reference()),
-                })
+                .map(|u| (&u.unlockable, None))
                 .collect(),
         }
     }
     fn blocks(self) -> bool {
-        matches!(self, Self::Blocks(..))
+        matches!(self, Self::Blocks(_))
     }
 }
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
     Back,
     Search,
     Clear,
     Category(Category),
     All(bool),
-    Content(BannedContent, bool),
+    Content(ContentId),
 }
 
 pub struct BannedContentDialog {
@@ -232,23 +171,24 @@ impl BannedContentDialog {
             50.0 * self.scale,
         )
     }
-    fn filtered<'a>(&self, catalog: BannedCatalog<'a>) -> Vec<BannedEntry<'a>> {
+    fn filtered<'a>(&self, catalog: BannedCatalog<'a>) -> Vec<&'a UnlockableContent> {
         let mut entries: Vec<_> = catalog
             .entries()
             .into_iter()
-            .filter(|entry| {
-                entry.content.localized_name
+            .filter(|(c, category)| {
+                c.localized_name
                     .to_lowercase()
                     .contains(&self.content_search)
                     && (!catalog.blocks()
                         || self.selected_category.is_none()
-                        || self.selected_category == entry.category)
+                        || self.selected_category == *category)
             })
+            .map(|(c, _)| c)
             .collect();
-        entries.sort_by_key(|entry| entry.content.id());
+        entries.sort_by_key(|c| c.id);
         entries
     }
-    fn hit(&self, catalog: BannedCatalog<'_>) -> Option<Hit> {
+    fn hit(&self, catalog: BannedCatalog<'_>, set: &HashSet<ContentId>) -> Option<Hit> {
         let contains = |b: Bounds| b.contains(self.pointer[0], self.pointer[1]);
         if contains(self.back()) {
             return Some(Hit::Back);
@@ -269,7 +209,7 @@ impl BannedContentDialog {
         let filtered = self.filtered(catalog);
         for selected in [true, false] {
             if contains(self.all(selected, catalog.blocks()))
-                && filtered.iter().any(|entry| entry.selected != selected)
+                && filtered.iter().any(|c| set.contains(&c.id) != selected)
             {
                 return Some(Hit::All(selected));
             }
@@ -278,11 +218,11 @@ impl BannedContentDialog {
             }
             for (index, content) in filtered
                 .iter()
-                .filter(|entry| entry.selected == selected)
+                .filter(|c| set.contains(&c.id) == selected)
                 .enumerate()
             {
                 if contains(self.cell(index, selected, catalog.blocks())) {
-                    return Some(Hit::Content(content.reference.clone(), selected));
+                    return Some(Hit::Content(content.id));
                 }
             }
         }
@@ -292,18 +232,19 @@ impl BannedContentDialog {
     pub fn input(
         &mut self,
         event: UiInput,
-        mut catalog: BannedCatalogMut<'_>,
+        catalog: BannedCatalog<'_>,
+        set: &mut HashSet<ContentId>,
     ) -> bool {
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => self.shown = false,
             UiInput::PointerDown => {
-                self.pressed = self.hit(catalog.view());
+                self.pressed = self.hit(catalog, set);
                 self.searching = self.pressed == Some(Hit::Search);
             }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
-                if pressed == self.hit(catalog.view()) {
+                if pressed == self.hit(catalog, set) {
                     match pressed {
                         Some(Hit::Back) => self.shown = false,
                         Some(Hit::Clear) => {
@@ -318,17 +259,19 @@ impl BannedContentDialog {
                             };
                             self.scroll = [0.0; 2];
                         }
-                        Some(Hit::Content(content, selected)) => {
-                            catalog.set_selected(content, !selected);
+                        Some(Hit::Content(id)) => {
+                            if !set.remove(&id) {
+                                set.insert(id);
+                            }
                             return true;
                         }
                         Some(Hit::All(selected)) => {
-                            let contents = self.filtered(catalog.view())
-                                .into_iter()
-                                .map(|entry| entry.reference)
-                                .collect::<Vec<_>>();
-                            for content in contents {
-                                catalog.set_selected(content, selected);
+                            for content in self.filtered(catalog) {
+                                if selected {
+                                    set.insert(content.id);
+                                } else {
+                                    set.remove(&content.id);
+                                }
                             }
                             return true;
                         }
@@ -353,14 +296,13 @@ impl BannedContentDialog {
                 self.scroll = [0.0; 2];
             }
             UiInput::Scroll { amount } => {
-                let view = catalog.view();
-                let filtered = self.filtered(view);
+                let filtered = self.filtered(catalog);
                 for selected in [true, false] {
-                    let p = self.pane(selected, view.blocks());
+                    let p = self.pane(selected, catalog.blocks());
                     if p.contains(self.pointer[0], self.pointer[1]) {
                         let count = filtered
                             .iter()
-                            .filter(|entry| entry.selected == selected)
+                            .filter(|c| set.contains(&c.id) == selected)
                             .count();
                         let height = count.div_ceil(self.columns()) as f32 * 50.0 * self.scale;
                         let scroll = &mut self.scroll[usize::from(!selected)];
@@ -377,6 +319,7 @@ impl BannedContentDialog {
         &self,
         list: &mut DrawList,
         catalog: BannedCatalog<'_>,
+        set: &HashSet<ContentId>,
         bundle: &Bundle,
         styles: &Styles,
     ) {
@@ -433,10 +376,13 @@ impl BannedContentDialog {
             FontKind::Default,
         );
         let clear = self.clear();
-        crate::ui::icon_draw::centered(
-            list,
-            icon_code("cancel").unwrap(),
+        list.text(
+            icon_code("cancel").unwrap().to_string(),
             [clear.x + 17.5 * self.scale, clear.y + 17.5 * self.scale],
+            self.scale,
+            0.0,
+            align::CENTER,
+            FontKind::Icon,
         );
         if catalog.blocks() {
             for category in Category::ALL {
@@ -451,10 +397,13 @@ impl BannedContentDialog {
                     .unwrap()
                     .draw(list, b, self.scale, 1.0);
                 list.color = WHITE;
-                crate::ui::icon_draw::centered(
-                    list,
-                    icon_code(category.name()).unwrap(),
+                list.text(
+                    icon_code(category.name()).unwrap().to_string(),
                     [b.x + 22.5 * self.scale, b.y + 22.5 * self.scale],
+                    self.scale,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Icon,
                 );
             }
         }
@@ -493,7 +442,7 @@ impl BannedContentDialog {
             list.push_clip(pane.rect());
             let entries: Vec<_> = filtered
                 .iter()
-                .filter(|entry| entry.selected == selected)
+                .filter(|c| set.contains(&c.id) == selected)
                 .collect();
             if entries.is_empty() {
                 list.color = WHITE;
@@ -520,7 +469,6 @@ impl BannedContentDialog {
                     .draw(list, b, self.scale, 1.0);
                 list.color = WHITE;
                 let icon = content
-                    .content
                     .ui_icon
                     .as_ref()
                     .expect("Banned content icons are loaded");
@@ -539,12 +487,12 @@ impl BannedContentDialog {
                     0.0,
                 );
                 if over {
-                    tooltip = Some(&content.content.localized_name);
+                    tooltip = Some(&content.localized_name);
                 }
             }
             list.pop_clip();
             let b = self.all(selected, catalog.blocks());
-            let enabled = filtered.iter().any(|entry| entry.selected != selected);
+            let enabled = filtered.iter().any(|c| set.contains(&c.id) != selected);
             styles
                 .get("defaultt")
                 .drawable(if enabled { "up" } else { "disabled" })

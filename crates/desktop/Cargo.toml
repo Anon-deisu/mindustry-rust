@@ -7,10 +7,6 @@ license.workspace = true
 repository.workspace = true
 description = "Native desktop launcher for the Rust Mindustry port"
 
-[lib]
-name = "mindustry_client"
-path = "src/lib.rs"
-
 [[bin]]
 name = "mindustry-desktop"
 path = "src/main.rs"
@@ -28,5 +24,3 @@ flate2.workspace = true
 rodio.workspace = true
 arboard.workspace = true
 rfd.workspace = true
-ureq.workspace = true
-freetype-rs.workspace = true

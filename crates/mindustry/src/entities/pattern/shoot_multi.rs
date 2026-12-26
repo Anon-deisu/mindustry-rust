@@ -1,29 +1,25 @@
 // Source: core/src/mindustry/entities/pattern/ShootMulti.java
-use super::{Pattern, ShootPattern, Shot, ShotHandler, TryShotHandler};
+use super::{Pattern, Shot, ShotHandler, ShootPattern};
 use crate::arc::math::Rand;
 use std::rc::Rc;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ShootMulti {
     pub base: ShootPattern,
-    pub source: Option<super::PatternRef>,
-    pub dest: super::PatternArray,
+    pub source: Box<Pattern>,
+    pub dest: Vec<Pattern>,
 }
 impl ShootMulti {
     pub fn new(source: Pattern, dest: Vec<Pattern>) -> Self {
         Self {
             base: ShootPattern::default(),
-            source: Some(source.into()),
-            dest: dest.into(),
+            source: Box::new(source),
+            dest,
         }
     }
     pub fn flip(&mut self) {
-        self.source = Some(self.source.as_ref().unwrap().source_copy_shallow());
-        self.source.as_ref().unwrap().flip();
-        self.dest = self.dest.source_copy_shallow();
-        for i in 0..self.dest.len() {
-            let pattern = self.dest.get(i).source_copy_shallow();
-            self.dest.set(i, pattern.clone());
+        self.source.flip();
+        for pattern in &mut self.dest {
             pattern.flip();
         }
     }
@@ -34,32 +30,12 @@ impl ShootMulti {
         handler: &mut ShotHandler<'_>,
         increment: Option<&mut dyn FnMut()>,
     ) {
-        match self.try_shoot(
-            total_shots,
-            random,
-            &mut |shot, random| {
-                handler(shot, random);
-                Ok::<(), std::convert::Infallible>(())
-            },
-            increment,
-        ) {
-            Ok(()) => (),
-            Err(never) => match never {},
-        }
-    }
-    pub fn try_shoot<E>(
-        &self,
-        total_shots: i32,
-        random: &mut Rand,
-        handler: &mut TryShotHandler<'_, E>,
-        increment: Option<&mut dyn FnMut()>,
-    ) -> Result<(), E> {
-        self.source.as_ref().unwrap().try_shoot(
+        self.source.shoot(
             total_shots,
             random,
             &mut |source, random| {
-                for pattern in self.dest.iter() {
-                    pattern.try_shoot(
+                for pattern in &self.dest {
+                    pattern.shoot(
                         total_shots,
                         random,
                         &mut |dest, random| {
@@ -80,14 +56,13 @@ impl ShootMulti {
                                     }
                                 })),
                             };
-                            handler(shot, random)
+                            handler(shot, random);
                         },
                         None,
-                    )?;
+                    );
                 }
-                Ok(())
             },
             increment,
-        )
+        );
     }
 }

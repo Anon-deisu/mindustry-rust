@@ -1,21 +1,23 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/PointDefenseTurret.java
 use super::{ReloadTurret, ReloadTurretBuild, turret::TurretEvent};
 use crate::{
+    ContentId, EntityId,
     arc::{
         graphics::Color,
         math::{Angles, Mathf, Rect, Vec2},
     },
-    core::{World, runtime_context::UnitFrameContext},
+    core::World,
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
+    game::Rules,
     graphics::{
         Drawf,
         draw::{DrawList, RegionSource},
     },
     world::Building,
 };
-use std::{io::{Read, Write}, rc::Rc};
+use std::io::{Read, Write};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct PointDefenseTurret {
     pub base: ReloadTurret,
     pub timer_target: i32,
@@ -41,12 +43,10 @@ impl std::ops::DerefMut for PointDefenseTurret {
     }
 }
 impl PointDefenseTurret {
-    pub fn visit_block_refs(&self, _visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {}
-
-    pub fn new(block: &mut crate::world::Block) -> Self {
-        let mut base = ReloadTurret::new(block);
-        let timer_target = block.timers;
-        block.timers += 1;
+    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+        let mut base = ReloadTurret::new(id, name);
+        let timer_target = base.block.timers;
+        base.block.timers += 1;
         base.rotate_speed = 20.0;
         base.reload = 30.0;
         base.coolant_multiplier = 2.0;
@@ -64,25 +64,26 @@ impl PointDefenseTurret {
             shoot_length: 3.0,
         }
     }
-    pub fn init(&mut self, block: &mut crate::world::Block) {
-        self.base.base.init(block);
+    pub fn init(&mut self) {
+        self.base.base.init();
     }
-    pub fn base_region(&self, block: &crate::world::Block, regions: &dyn RegionSource) -> crate::graphics::draw::TextureRegion {
-        let name = format!("{}-base", block.name);
+    pub fn base_region(&self, regions: &dyn RegionSource) -> crate::graphics::draw::TextureRegion {
+        let name = format!("{}-base", self.block.name);
         if regions.has_region(&name) {
             regions.region(&name)
         } else {
-            regions.region(&format!("block-{}", block.size))
+            regions.region(&format!("block-{}", self.block.size))
         }
     }
-    pub fn icons(&self, block: &crate::world::Block, regions: &dyn RegionSource) -> Vec<crate::graphics::draw::TextureRegion> {
-        vec![self.base_region(block, regions), regions.region(&block.name)]
+    pub fn icons(&self, regions: &dyn RegionSource) -> Vec<crate::graphics::draw::TextureRegion> {
+        vec![self.base_region(regions), regions.region(&self.block.name)]
     }
 }
 #[derive(Clone, Debug, Default)]
 pub struct PointDefenseBuild {
+    pub block: ContentId,
     pub base: ReloadTurretBuild,
-    pub target: Option<crate::entities::entity_pool::EntityHandle>,
+    pub target: Option<EntityId>,
 }
 impl std::ops::Deref for PointDefenseBuild {
     type Target = ReloadTurretBuild;
@@ -101,23 +102,22 @@ impl PointDefenseBuild {
     }
     pub fn update_tile(
         &mut self,
-        definition: &crate::world::Definition<PointDefenseTurret>,
+        config: &PointDefenseTurret,
         building: &mut Building,
         world: &mut World,
         combat: &mut CombatWorld,
         units: &mut UnitWorld,
-        frame: &mut UnitFrameContext<'_, '_>,
+        rules: &Rules,
         delta: f32,
-        _events: &mut Vec<TurretEvent>,
-    ) -> std::io::Result<()> {
-        let mut config = definition.borrow();
+        events: &mut Vec<TurretEvent>,
+    ) {
         if building.timer(
             config.timer_target as usize,
             config.retarget_time,
             world.time,
         ) {
             let mut nearest = None;
-            let mut distance = f32::MAX;
+            let mut distance = f32::INFINITY;
             for id in combat.intersect_bullets(Rect::new(
                 building.x - config.range,
                 building.y - config.range,
@@ -128,8 +128,8 @@ impl PointDefenseBuild {
                 let definition = &combat.bullet_types[bullet.type_id as usize];
                 if bullet.team != building.team && definition.hittable {
                     let cost = Mathf::dst2(bullet.x, bullet.y, building.x, building.y);
-                    if cost <= distance {
-                        nearest = Some(bullet.identity.clone());
+                    if cost < distance {
+                        nearest = Some(bullet.id);
                         distance = cost;
                     }
                 }
@@ -138,34 +138,31 @@ impl PointDefenseBuild {
         }
         if self
             .target
-            .as_ref()
-            .is_some_and(|handle| !combat.captured_bullet_ref(handle).added)
+            .is_some_and(|id| combat.bullets.get(&id).is_none_or(|bullet| !bullet.added))
         {
             self.target = None;
         }
         if config.coolant.is_some() && self.reload_counter < config.reload {
-            let coolant = config.coolant.as_ref().unwrap();
-            if coolant.efficiency(building, delta, &world.items, &world.liquids) > 0.0
-                && building.efficiency > 0.0
-            {
-                let capacity = coolant.heat_capacity(building, &world.liquids);
-                let amount = coolant.amount() * coolant.efficiency(building, delta, &world.items, &world.liquids);
-                coolant.update(building, delta, &world.items, &world.liquids);
-                self.reload_counter +=
-                    amount * building.edelta(delta) * capacity * config.coolant_multiplier;
-                if world.rng.chance(0.06 * amount as f64) {
-                    let size = world.resolve_block(&building.block).size;
-                    let name = config.cool_effect.clone();
-                    let x = building.x + world.rng.range(size as f32 * 4.0);
-                    let y = building.y + world.rng.range(size as f32 * 4.0);
-                    drop(config);
-                    frame.emit_plain_effect(&world.timers, &name, x, y, 0.0, Color::WHITE);
-                    config = definition.borrow();
-                }
-            }
+            self.base.update_cooling(
+                &config.base,
+                building,
+                delta,
+                1.0,
+                &world.liquids,
+                &mut world.rng,
+                |name, x, y| {
+                    events.push(TurretEvent::Effect {
+                        name: name.into(),
+                        x,
+                        y,
+                        rotation: 0.0,
+                        color: Color::WHITE,
+                    })
+                },
+            );
         }
-        if let Some(handle) = self.target.clone() {
-            let bullet = combat.captured_bullet_ref(&handle);
+        if let Some(id) = self.target {
+            let bullet = &combat.bullets[&id];
             if Mathf::within(building.x, building.y, bullet.x, bullet.y, config.range)
                 && bullet.team != building.team
                 && combat.bullet_types[bullet.type_id as usize].hittable
@@ -180,80 +177,59 @@ impl PointDefenseBuild {
                 if Angles::within(self.rotation, destination, config.shoot_cone)
                     && self.reload_counter >= config.reload
                 {
-                    let damage =
-                        config.bullet_damage * frame.state.rules.borrow().block_damage(building.team);
+                    let position = Vec2::new(bullet.x, bullet.y);
+                    let damage = config.bullet_damage * rules.block_damage(building.team);
                     if bullet.damage > damage {
-                        combat.captured_bullet_mut(&handle).damage -= damage;
+                        combat.bullets.get_mut(&id).unwrap().damage -= damage;
                     } else {
-                        drop(config);
-                        combat.remove_captured_bullet(
-                            world,
-                            &handle,
-                            &mut UnitCombatAccess::new(units),
-                            frame,
-                        )?;
-                        config = definition.borrow();
+                        combat.remove_bullet(world, id, &mut UnitCombatAccess::new(units, rules));
                     }
-                    let offset = Vec2::new(
-                        Angles::trnsx(self.rotation, config.shoot_length),
-                        Angles::trnsy(self.rotation, config.shoot_length),
+                    let (x, y) = (
+                        building.x + Angles::trnsx(self.rotation, config.shoot_length),
+                        building.y + Angles::trnsy(self.rotation, config.shoot_length),
                     );
-                    let name = config.beam_effect.clone();
-                    let color = config.color;
-                    let target = combat.captured_bullet_ref(self.target.as_ref().unwrap());
-                    let position = Vec2::new(target.x, target.y);
-                    drop(config);
-                    frame.emit_effect_data(
-                        &world.timers,
-                        &name,
-                        building.x + offset.x,
-                        building.y + offset.y,
-                        self.rotation,
-                        color,
-                        Some(Rc::new(position)),
-                        None,
-                        None,
-                    );
-                    config = definition.borrow();
-                    let name = config.shoot_effect.clone();
-                    let color = config.color;
-                    drop(config);
-                    frame.emit_plain_effect(
-                        &world.timers,
-                        &name,
-                        building.x + offset.x,
-                        building.y + offset.y,
-                        self.rotation,
-                        color,
-                    );
-                    config = definition.borrow();
-                    let name = config.hit_effect.clone();
-                    let target = combat.captured_bullet_ref(self.target.as_ref().unwrap());
-                    let (x, y) = (target.x, target.y);
-                    let color = config.color;
-                    drop(config);
-                    frame.emit_plain_effect(&world.timers, &name, x, y, 0.0, color);
-                    config = definition.borrow();
-                    let pitch = world.rng.random(0.9, 1.1);
-                    frame.services.sound_at(
-                        &mut world.rng, &config.shoot_sound,
-                        building.x + offset.x, building.y + offset.y, pitch, 1.0,
-                    );
+                    events.push(TurretEvent::Beam {
+                        name: config.beam_effect.clone(),
+                        x,
+                        y,
+                        rotation: self.rotation,
+                        color: config.color,
+                        target: position,
+                    });
+                    events.push(TurretEvent::Effect {
+                        name: config.shoot_effect.clone(),
+                        x,
+                        y,
+                        rotation: self.rotation,
+                        color: config.color,
+                    });
+                    events.push(TurretEvent::Effect {
+                        name: config.hit_effect.clone(),
+                        x: position.x,
+                        y: position.y,
+                        rotation: 0.0,
+                        color: config.color,
+                    });
+                    events.push(TurretEvent::Sound {
+                        name: config.shoot_sound.clone(),
+                        x,
+                        y,
+                        pitch: world.rng.random(0.9, 1.1),
+                        volume: 1.0,
+                    });
                     self.reload_counter = 0.0;
                 }
             }
         }
-        Ok(())
     }
     pub fn draw(
         &self,
-        block: &crate::world::Block,
         config: &PointDefenseTurret,
         building: &Building,
         regions: &dyn RegionSource,
         draw: &mut DrawList,
     ) {
-        let base = config.base_region(block, regions);
+        let base = config.base_region(regions);
         draw.sprite(
             &base.name,
             building.x,
@@ -262,12 +238,12 @@ impl PointDefenseBuild {
             base.height * base.scale,
             0.0,
         );
-        let region = regions.region(&block.name);
+        let region = regions.region(&config.block.name);
         Drawf::shadow_region(
             draw,
             &region,
-            building.x - block.size as f32 / 2.0,
-            building.y - block.size as f32 / 2.0,
+            building.x - config.block.size as f32 / 2.0,
+            building.y - config.block.size as f32 / 2.0,
             self.rotation - 90.0,
         );
         draw.sprite(

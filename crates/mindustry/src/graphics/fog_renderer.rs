@@ -96,7 +96,7 @@ impl FogRenderer {
         for build in world.buildings.values() {
             if build.team == team
                 && world
-                    .resolve_block(&build.block)
+                    .block(build.block)
                     .flags
                     .contains(&BlockFlag::HasFogRadius)
             {
@@ -114,7 +114,7 @@ impl FogRenderer {
                     &mut dynamic,
                     unit.x,
                     unit.y,
-                    units.resolve_unit_type(unit.type_ref()).fog_radius * 8.0,
+                    units.unit_types[&unit.type_id].fog_radius * 8.0,
                 );
             }
         }
@@ -127,9 +127,9 @@ impl FogRenderer {
                 let mut offset = 0.0;
                 if let Some(tile) = world.tile(event.x(), event.y()) {
                     let center = tile
-                        .build_id()
+                        .build
                         .is_none_or(|id| world.buildings[&id].tile == tile.pos());
-                    if world.resolve_block(&tile.block).size % 2 == 0 && center {
+                    if world.block(tile.block).size % 2 == 0 && center {
                         offset = 0.5;
                     }
                 }

@@ -1,19 +1,16 @@
 // Source: core/src/mindustry/game/Schematics.java
 use super::{Schematic, Stile};
 use crate::{
-    ContentId, EntityId, TilePosition,
-    entities::UnitRef,
+    ContentId,
     arc::math::geom::Point2,
-    content::{ContentRegistry, TechNodeRef},
-    ctype::{ContentKey, ContentRef, ContentType},
+    content::ContentRegistry,
+    ctype::ContentType,
     io::{
         data::{Reads, Writes},
         json_reader,
         save_file_reader::map_fallback,
-        type_io::{self, Object, BoundWireObject},
+        type_io::{self, Object},
     },
-    type_::TeamEntryStore,
-    world::{BlockStore, BuildingRef},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
@@ -32,23 +29,6 @@ pub enum SchematicBlockKind {
     LinkConfig,
     Light,
 }
-impl SchematicBlockKind {
-    /// Fixed-source block class hierarchy used by Schematics.mapConfig.
-    pub fn for_block(block: &crate::world::Block) -> Self {
-        match block.subclass.as_deref() {
-            Some("LegacyBlock" | "LegacyCommandCenter" | "LegacyMechPad" | "LegacyUnitFactory") => {
-                Self::Legacy
-            }
-            Some("Sorter" | "Unloader" | "ItemSource") => Self::ItemConfig,
-            Some("LiquidSource") => Self::LiquidConfig,
-            Some("MassDriver" | "ItemBridge" | "BufferedItemBridge" | "LiquidBridge") => {
-                Self::LinkConfig
-            }
-            Some("LightBlock") => Self::Light,
-            _ => Self::Other,
-        }
-    }
-}
 
 pub struct Schematics;
 impl Schematics {
@@ -64,54 +44,36 @@ impl Schematics {
     pub fn read_base64(
         text: &str,
         registry: &ContentRegistry,
-        block_store: &BlockStore,
-        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
-        building: &impl Fn(TilePosition) -> Option<BuildingRef>,
-        unit: &impl Fn(EntityId) -> Option<UnitRef>,
-        team_entries: &TeamEntryStore,
-        tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
+        kind: impl Fn(ContentId) -> SchematicBlockKind,
     ) -> io::Result<Schematic> {
         let bytes = STANDARD.decode(text.trim()).map_err(invalid)?;
-        Self::read(bytes.as_slice(), registry, block_store, kind, building, unit, team_entries, tech_node)
+        Self::read(bytes.as_slice(), registry, kind)
     }
     pub fn write_base64(
         schematic: &mut Schematic,
         registry: &ContentRegistry,
-        block_store: &BlockStore,
-        position: &impl Fn(&BuildingRef) -> TilePosition,
     ) -> io::Result<String> {
         let mut bytes = Vec::new();
-        Self::write(schematic, &mut bytes, registry, block_store, position)?;
+        Self::write(schematic, &mut bytes, registry)?;
         Ok(STANDARD.encode(bytes))
     }
     pub fn read_file(
         path: &Path,
         registry: &ContentRegistry,
-        block_store: &BlockStore,
-        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
-        building: &impl Fn(TilePosition) -> Option<BuildingRef>,
-        unit: &impl Fn(EntityId) -> Option<UnitRef>,
-        team_entries: &TeamEntryStore,
-        tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
+        kind: impl Fn(ContentId) -> SchematicBlockKind,
     ) -> io::Result<Schematic> {
-        let mut schematic = Self::read(std::fs::File::open(path)?, registry, block_store, kind, building, unit, team_entries, tech_node)?;
+        let mut schematic = Self::read(std::fs::File::open(path)?, registry, kind)?;
         schematic
             .tags
-            .borrow_mut()
             .entry("name".into())
             .or_insert_with(|| path.file_stem().unwrap().to_string_lossy().into_owned());
-        schematic.file = Some(crate::arc::files::Fi::new(path));
+        schematic.file = Some(path.to_owned());
         Ok(schematic)
     }
     pub fn read(
         mut input: impl Read,
         registry: &ContentRegistry,
-        block_store: &BlockStore,
-        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
-        building: &impl Fn(TilePosition) -> Option<BuildingRef>,
-        unit: &impl Fn(EntityId) -> Option<UnitRef>,
-        team_entries: &TeamEntryStore,
-        tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
+        kind: impl Fn(ContentId) -> SchematicBlockKind,
     ) -> io::Result<Schematic> {
         let mut header = [0; 4];
         input.read_exact(&mut header)?;
@@ -165,9 +127,8 @@ impl Schematics {
             let block = registry
                 .id(ContentType::Block, map_fallback(&name))
                 .unwrap_or(0);
-            let block = block_store.current_ref(block);
-            blocks.push(if kind(&block) == SchematicBlockKind::Legacy {
-                block_store.current_ref(0)
+            blocks.push(if kind(block) == SchematicBlockKind::Legacy {
+                0
             } else {
                 block
             });
@@ -179,58 +140,44 @@ impl Schematics {
         let mut tiles = Vec::with_capacity(usize::try_from(total).map_err(invalid)?);
         for _ in 0..total {
             let index = input.read_i8()?;
-            let block = blocks
+            let block = *blocks
                 .get(index as usize)
-                .ok_or_else(|| invalid("Unknown schematic block dictionary entry"))?
-                .clone();
+                .ok_or_else(|| invalid("Unknown schematic block dictionary entry"))?;
             let position = input.read_i32()?;
             let mut config = if version[0] == 0 {
-                map_config(kind(&block), input.read_i32()?, position, registry)
+                map_config(kind(block), input.read_i32()?, position, registry)
             } else {
-                type_io::read_object_bound(&mut input, tech_node)?
+                type_io::read_object(&mut input)?
             };
             if version[0] != 0 && has_content_map {
                 remap_config(&mut config, &content_map);
             }
-            let mut config = config.resolve_blocks(block_store, Some);
-            type_io::resolve_object_content(&mut config, registry, block_store)?;
-            type_io::bind_team_entries(&mut config, team_entries)?;
             let rotation = input.read_i8()?;
-            if block != block_store.current_ref(0) {
+            if block != 0 {
                 tiles.push(Stile::new(
                     block,
                     (position >> 16) as i16 as i32,
                     position as i16 as i32,
-                    type_io::resolve_object_entities(config, building, unit),
+                    config,
                     rotation,
                 ));
             }
         }
         let mut schematic = Schematic::new(tiles, tags, width, height);
-        schematic.labels = labels.into();
+        schematic.labels = labels;
         Ok(schematic)
     }
     pub fn write_file(
         schematic: &mut Schematic,
         path: &Path,
         registry: &ContentRegistry,
-        block_store: &BlockStore,
-        position: &impl Fn(&BuildingRef) -> TilePosition,
     ) -> io::Result<()> {
-        Self::write(
-            schematic,
-            std::fs::File::create(path)?,
-            registry,
-            block_store,
-            position,
-        )
+        Self::write(schematic, std::fs::File::create(path)?, registry)
     }
     pub fn write(
         schematic: &mut Schematic,
         mut output: impl Write,
         registry: &ContentRegistry,
-        block_store: &BlockStore,
-        position: &impl Fn(&BuildingRef) -> TilePosition,
     ) -> io::Result<()> {
         output.write_all(&Self::HEADER)?;
         output.write_all(&[Self::VERSION])?;
@@ -242,35 +189,11 @@ impl Schematics {
             serde_json::to_string(&schematic.labels).map_err(invalid)?,
         );
         let mut content_map: HashMap<String, HashMap<String, ContentId>> = HashMap::new();
-        for tile in schematic.tiles.borrow().iter() {
-            let tile = tile.borrow();
-            let content = match &tile.config {
-                Object::Content(kind, id) => Some((
-                    *kind,
-                    *id,
-                    registry
-                        .name(*kind, *id)
-                        .ok_or_else(|| invalid("Unknown schematic config content"))?,
-                )),
-                Object::Block(reference) => Some((
-                    ContentType::Block,
-                    reference.id(),
-                    block_store.resolve(reference).name.as_str(),
-                )),
-                Object::Item(reference) => Some((ContentType::Item, reference.id(), reference.declared_name())),
-                Object::Liquid(reference) => Some((ContentType::Liquid, reference.id(), reference.declared_name())),
-                Object::Status(reference) => Some((ContentType::Status, reference.id(), reference.declared_name())),
-                Object::TeamEntry(reference) => Some((
-                    ContentType::Team, reference.id(), reference.declared_name(),
-                )),
-                Object::Weather(reference) => Some((
-                    ContentType::Weather,
-                    reference.id(),
-                    reference.declared_name(),
-                )),
-                _ => None,
-            };
-            if let Some((kind, id, name)) = content {
+        for tile in &schematic.tiles {
+            if let Object::Content(kind, id) = tile.config {
+                let name = registry
+                    .name(kind, id)
+                    .ok_or_else(|| invalid("Unknown schematic config content"))?;
                 content_map
                     .entry((kind as u8).to_string())
                     .or_default()
@@ -282,32 +205,34 @@ impl Schematics {
             serde_json::to_string(&content_map).map_err(invalid)?,
         );
         output.write_u8(schematic.tags.len() as u8)?;
-        for (key, value) in schematic.tags.borrow().iter() {
+        for (key, value) in &schematic.tags {
             output.write_utf(key)?;
             output.write_utf(value)?;
         }
         let mut blocks = Vec::new();
-        for tile in schematic.tiles.borrow().iter() {
-            let tile = tile.borrow();
+        for tile in &schematic.tiles {
             if !blocks.contains(&tile.block) {
-                blocks.push(tile.block.clone());
+                blocks.push(tile.block);
             }
         }
         output.write_u8(blocks.len() as u8)?;
-        for block in &blocks {
-            output.write_utf(&block_store.resolve(block).name)?;
+        for &block in &blocks {
+            output.write_utf(
+                registry
+                    .name(ContentType::Block, block)
+                    .ok_or_else(|| invalid("Unknown schematic block"))?,
+            )?;
         }
         output.write_i32(schematic.tiles.len() as i32)?;
-        for tile in schematic.tiles.borrow().iter() {
-            let tile = tile.borrow();
+        for tile in &schematic.tiles {
             output.write_u8(
                 blocks
                     .iter()
-                    .position(|block| *block == tile.block)
+                    .position(|&block| block == tile.block)
                     .unwrap() as u8,
             )?;
             output.write_i32((i32::from(tile.x) << 16) | (i32::from(tile.y) & 0xffff))?;
-            type_io::write_object(&mut output, &tile.config, position)?;
+            type_io::write_object(&mut output, &tile.config)?;
             output.write_i8(tile.rotation)?;
         }
         output.into_inner().finish()?;
@@ -319,28 +244,18 @@ fn invalid(error: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
 fn remap_config(
-    config: &mut BoundWireObject,
+    config: &mut Object,
     mapping: &HashMap<(ContentType, ContentId), Option<ContentId>>,
 ) {
-    // TypeIO's explicit ContentMapper applies only to contentType, not techNodeType
-    // or unitCommandType; those still resolve through the active content loader.
     match config {
-        BoundWireObject::Block(id) => {
-            *config = mapping
-                .get(&(ContentType::Block, *id))
-                .copied()
-                .flatten()
-                .map_or(BoundWireObject::Null, BoundWireObject::Block);
+        Object::Content(kind, id) => {
+            *config = match mapping.get(&(*kind, *id)).copied().flatten() {
+                Some(mapped) => Object::Content(*kind, mapped),
+                None => Object::Null,
+            };
         }
-        BoundWireObject::Content(kind, id) => {
-            *config = mapping
-                .get(&(*kind, *id))
-                .copied()
-                .flatten()
-                .map_or(BoundWireObject::Null, |id| BoundWireObject::Content(*kind, id));
-        }
-        BoundWireObject::Objects(objects) => {
-            for object in objects.borrow_mut().iter_mut() {
+        Object::Objects(objects) => {
+            for object in objects {
                 remap_config(object, mapping);
             }
         }
@@ -352,7 +267,7 @@ fn map_config(
     value: i32,
     position: i32,
     registry: &ContentRegistry,
-) -> BoundWireObject {
+) -> Object {
     match kind {
         SchematicBlockKind::ItemConfig | SchematicBlockKind::LiquidConfig => {
             let content_type = if kind == SchematicBlockKind::ItemConfig {
@@ -361,18 +276,18 @@ fn map_config(
                 ContentType::Liquid
             };
             if registry.name(content_type, value as ContentId).is_some() {
-                BoundWireObject::Content(content_type, value as ContentId)
+                Object::Content(content_type, value as ContentId)
             } else {
-                BoundWireObject::Null
+                Object::Null
             }
         }
         SchematicBlockKind::LinkConfig => {
             let mut point = Point2::unpack(value);
             point.x -= (position >> 16) as i16 as i32;
             point.y -= position as i16 as i32;
-            BoundWireObject::Point2(point.into())
+            Object::Point2(point)
         }
-        SchematicBlockKind::Light => BoundWireObject::Integer(value),
-        _ => BoundWireObject::Null,
+        SchematicBlockKind::Light => Object::Integer(value),
+        _ => Object::Null,
     }
 }

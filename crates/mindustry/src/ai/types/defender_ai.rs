@@ -6,10 +6,11 @@ use crate::{
         comp::unit_comp::Unit,
         units::{
             ai_controller::AIController, unit_controller::UnitControllerKind,
-            weapon_mount::WeaponTargetRef,
+            weapon_mount::WeaponTargetId,
         },
     },
     type_::UnitType,
+    world::meta::BlockFlag,
 };
 
 #[derive(Clone, Debug)]
@@ -35,32 +36,28 @@ impl DefenderAI {
         unit: &Unit,
         definition: &UnitType,
         context: &AiContext<'_>,
-    ) -> Option<WeaponTargetRef> {
+    ) -> Option<WeaponTargetId> {
         let range = definition.max_range.max(400.0);
         let ally = context.closest_ally(unit, range, |other| {
-            let other_type = context.units.resolve_unit_type(other.type_ref());
-            let controllable = other_type.player_controllable && !matches!(&other.controller, UnitControllerKind::Logic(Some(reference)) if {
-                let building = context.world.resolve_building_ref_with_detached(context.units, reference, &[], &[unit], &[]);
-                context.world.resolve_block(&building.block).privileged
-            });
-            other.type_ref.as_ref() != unit.type_ref.as_ref() && other.targetable(other_type, unit.team) && controllable
+            let other_type = context.units.unit_type(other.type_id);
+            let controllable = other_type.player_controllable && !matches!(other.controller, UnitControllerKind::Logic(Some(id)) if context.world.buildings.get(&id).is_some_and(|building| context.world.block(building.block).privileged));
+            other.type_id != unit.type_id && other.targetable(other_type, unit.team) && controllable
         }, |other| -other.max_health + Mathf::dst2(other.x, other.y, unit.x, unit.y) / 6400.0);
         if let Some(ally) = ally {
-            return Some(WeaponTargetRef::Unit(ally));
+            return Some(WeaponTargetId::Unit(ally));
         }
-        if let Some(core) = context.state.teams.closest_core(
-            unit.x,
-            unit.y,
-            unit.team,
-            context.world,
-            context.units,
-        ) {
-            return Some(WeaponTargetRef::Building(core.object_ref()));
+        if let Some(core) =
+            context
+                .state
+                .teams
+                .closest_core(unit.x, unit.y, unit.team, context.world)
+        {
+            return Some(WeaponTargetId::Building(core.id));
         }
-        if context.state.rules.borrow().waves && unit.team == context.state.rules.borrow().wave_team {
+        if context.state.rules.waves && unit.team == context.state.rules.wave_team {
             return context
                 .closest_enemy_core(unit)
-                .map(|core| WeaponTargetRef::Building(core.object_ref()));
+                .map(|core| WeaponTargetId::Building(core.id));
         }
         None
     }
@@ -70,12 +67,7 @@ impl DefenderAI {
         definition: &UnitType,
         context: &AiContext<'_>,
     ) {
-        if let Some(target) = self
-            .base
-            .target
-            .as_ref()
-            .map(|reference| context.target_with_detached(reference, Some(unit)))
-        {
+        if let Some(target) = self.base.target.and_then(|id| context.target(id)) {
             self.base.move_to(
                 unit,
                 definition,

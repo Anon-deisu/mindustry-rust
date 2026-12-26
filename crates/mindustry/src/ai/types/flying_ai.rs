@@ -8,7 +8,7 @@ use crate::{
         units::{
             ai_controller::{AIController, AITargeting},
             unit_controller::UnitController,
-            weapon_mount::WeaponTargetRef,
+            weapon_mount::WeaponTargetId,
         },
     },
     type_::UnitType,
@@ -40,8 +40,7 @@ impl FlyingAI {
         definition: &UnitType,
         context: &AiContext<'_>,
     ) {
-        if let Some(reference) = self.base.target.as_ref() {
-            let target = context.target_with_detached(reference, Some(unit));
+        if let Some(target) = self.base.target.and_then(|id| context.target(id)) {
             if !definition.weapons.is_empty() {
                 if definition.circle_target {
                     self.base.circle_attack(
@@ -71,8 +70,8 @@ impl FlyingAI {
             }
         }
         if self.base.target.is_none()
-            && context.state.rules.borrow().waves
-            && unit.team == context.state.rules.borrow().default_team
+            && context.state.rules.waves
+            && unit.team == context.state.rules.default_team
         {
             if let Some(spawner) = context.closest_spawner(unit.x, unit.y) {
                 self.base.move_to(
@@ -80,7 +79,7 @@ impl FlyingAI {
                     definition,
                     context,
                     spawner,
-                    context.state.rules.borrow().drop_zone_radius + 130.0,
+                    context.state.rules.drop_zone_radius + 130.0,
                     100.0,
                     unit.is_flying(),
                     None,
@@ -104,18 +103,17 @@ impl AITargeting for FlyingTargeting {
         range: f32,
         air: bool,
         ground: bool,
-    ) -> Option<WeaponTargetRef> {
+    ) -> Option<WeaponTargetId> {
         let core = context.target_flag(unit.team, x, y, BlockFlag::Core, true, false);
         if core
-            .as_ref()
-            .map(|reference| context.target_with_detached(reference, Some(unit)))
+            .and_then(|id| context.target(id))
             .is_some_and(|target| Mathf::within(x, y, target.position.x, target.position.y, range))
         {
             return core;
         }
-        if context.state.rules.borrow().random_wave_ai {
-            let seed = unit.type_id() as i32
-                + if context.state.rules.borrow().waves {
+        if context.state.rules.random_wave_ai {
+            let seed = unit.type_id as i32
+                + if context.state.rules.waves {
                     context.state.wave
                 } else {
                     unit.id as i32
@@ -188,9 +186,9 @@ impl AITargeting for FlyingTargeting {
         range: f32,
         air: bool,
         ground: bool,
-    ) -> Option<WeaponTargetRef> {
+    ) -> Option<WeaponTargetId> {
         let target = self.find_main_target(unit, definition, context, x, y, range, air, ground);
-        if self.check_target(context, target.as_ref(), unit, x, y, range) {
+        if self.check_target(context, target, unit, x, y, range) {
             context.find_target(
                 unit.team,
                 x,

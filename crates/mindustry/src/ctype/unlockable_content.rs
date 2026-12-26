@@ -1,7 +1,6 @@
 // Source: core/src/mindustry/ctype/UnlockableContent.java
-use super::{ContentKey, ContentType, ContentValue, MappableContent, ModOrigin};
+use super::{ContentKey, ContentType, MappableContent, ModOrigin};
 use crate::ContentId;
-use crate::game::rules_collections::RuleSet;
 use crate::graphics::draw::{RegionSource, TextureRegion};
 use crate::world::meta::Stats;
 use std::collections::{HashMap, HashSet};
@@ -10,33 +9,33 @@ use std::collections::{HashMap, HashSet};
 pub trait UnlockContext {
     fn is_campaign(&self) -> bool;
     fn is_client(&self) -> bool;
-    fn is_researched(&self, content: &ContentValue) -> bool;
+    fn is_researched(&self, content: ContentKey) -> bool;
     fn store_unlocked(&mut self, key: &str, unlocked: bool);
-    fn on_unlock(&mut self, content: ContentValue);
+    fn on_unlock(&mut self, content: ContentKey);
 }
 
 /// Binds progression queries to the real game state and Arc settings service.
-pub struct RuntimeUnlockContext<'a, F: FnMut(ContentValue)> {
+pub struct RuntimeUnlockContext<'a, F: FnMut(ContentKey)> {
     pub state: &'a crate::game::GameState,
     pub network_client: bool,
     pub settings: &'a mut crate::arc::settings::Settings,
     pub unlocked_event: F,
 }
-impl<F: FnMut(ContentValue)> UnlockContext for RuntimeUnlockContext<'_, F> {
+impl<F: FnMut(ContentKey)> UnlockContext for RuntimeUnlockContext<'_, F> {
     fn is_campaign(&self) -> bool {
         self.state.is_campaign()
     }
     fn is_client(&self) -> bool {
         self.network_client
     }
-    fn is_researched(&self, content: &ContentValue) -> bool {
-        self.state.rules.borrow().researched.contains(content)
+    fn is_researched(&self, content: ContentKey) -> bool {
+        self.state.rules.researched.contains(&content)
     }
     fn store_unlocked(&mut self, key: &str, unlocked: bool) {
         self.settings
             .put(key, crate::arc::settings::SettingValue::Bool(unlocked));
     }
-    fn on_unlock(&mut self, content: ContentValue) {
+    fn on_unlock(&mut self, content: ContentKey) {
         (self.unlocked_event)(content);
     }
 }
@@ -60,12 +59,12 @@ pub struct UnlockableContent {
     pub full_override: String,
     pub all_database_tabs: bool,
     pub shown_planets: HashSet<ContentId>,
-    pub database_tabs: HashSet<ContentValue>,
+    pub database_tabs: HashSet<ContentKey>,
     pub database_category: Option<String>,
     pub database_tag: Option<String>,
-    pub tech_node: Option<crate::content::TechNodeRef>,
-    pub tech_nodes: Vec<crate::content::TechNodeRef>,
-    unlocked: std::cell::Cell<bool>,
+    pub tech_node: Option<usize>,
+    pub tech_nodes: Vec<usize>,
+    unlocked: bool,
 }
 
 impl UnlockableContent {
@@ -94,7 +93,7 @@ impl UnlockableContent {
             database_tag: None,
             tech_node: None,
             tech_nodes: Vec::new(),
-            unlocked: std::cell::Cell::new(false),
+            unlocked: false,
         }
     }
 
@@ -124,23 +123,16 @@ impl UnlockableContent {
             .map(str::to_owned);
         self.details = bundle.get(&format!("{prefix}.details")).map(str::to_owned);
         self.credit = bundle.get(&format!("{prefix}.credit")).map(str::to_owned);
-        self.unlocked.set(settings.is_some_and(|settings| {
+        self.unlocked = settings.is_some_and(|settings| {
             settings.get_bool_or(&format!("{}-unlocked", self.name), false)
-        }));
+        });
     }
 
     pub fn load_unlock_state(&mut self, settings: &HashMap<String, bool>) {
-        self.unlocked.set(
-            settings
-                .get(&format!("{}-unlocked", self.name))
-                .copied()
-                .unwrap_or(false),
-        );
-    }
-    /// Constructor settings lookup without requiring the graphical client's localization service.
-    pub fn load_unlock_settings(&self, settings: &crate::arc::settings::Settings) {
-        self.unlocked
-            .set(settings.get_bool_or(&format!("{}-unlocked", self.name), false));
+        self.unlocked = settings
+            .get(&format!("{}-unlocked", self.name))
+            .copied()
+            .unwrap_or(false);
     }
 
     pub fn after_patch(&mut self) {
@@ -155,10 +147,10 @@ impl UnlockableContent {
             self.database_tag = Some("default".to_owned());
         }
         for &id in &self.shown_planets {
-            self.database_tabs.insert(ContentValue::Other(ContentKey {
+            self.database_tabs.insert(ContentKey {
                 content_type: ContentType::Planet,
                 id,
-            }));
+            });
         }
     }
 
@@ -210,14 +202,14 @@ impl UnlockableContent {
     }
     pub fn unlocked(&self, context: &impl UnlockContext) -> bool {
         self.always_unlocked
-            || self.unlocked.get()
-            || (context.is_client() && context.is_researched(&self.content_value()))
+            || self.unlocked
+            || (context.is_client() && context.is_researched(self.key()))
     }
     pub fn unlocked_host(&self, context: &impl UnlockContext) -> bool {
         if context.is_client() {
-            self.always_unlocked || context.is_researched(&self.content_value())
+            self.always_unlocked || context.is_researched(self.key())
         } else {
-            self.unlocked.get() || self.always_unlocked
+            self.unlocked || self.always_unlocked
         }
     }
     pub fn unlocked_now(&self, context: &impl UnlockContext) -> bool {
@@ -230,70 +222,49 @@ impl UnlockableContent {
         &self,
         campaign: bool,
         client: bool,
-        researched: &RuleSet<ContentValue>,
+        researched: &HashSet<ContentKey>,
     ) -> bool {
         !campaign
             || self.always_unlocked
             || if client {
-                researched.contains(&self.content_value())
+                researched.contains(&self.key())
             } else {
-                self.unlocked.get()
+                self.unlocked
             }
     }
     pub fn unlocked_now_rules(
         &self,
         campaign: bool,
         client: bool,
-        researched: &RuleSet<ContentValue>,
+        researched: &HashSet<ContentKey>,
     ) -> bool {
         !campaign
             || self.always_unlocked
-            || self.unlocked.get()
-            || (client && researched.contains(&self.content_value()))
+            || self.unlocked
+            || (client && researched.contains(&self.key()))
     }
-    pub fn unlocked_rules(&self, client: bool, researched: &RuleSet<ContentValue>) -> bool {
-        self.always_unlocked || self.unlocked.get() || (client && researched.contains(&self.content_value()))
-    }
-
-    /// A Block's current value retains this original body, not its reusable ID.
-    pub fn content_value(&self) -> ContentValue {
-        if self.content_type == ContentType::Item {
-            ContentValue::Item(self.reference())
-        } else if self.content_type == ContentType::Liquid {
-            ContentValue::Liquid(self.reference())
-        } else if self.content_type == ContentType::Status {
-            ContentValue::Status(self.reference())
-        } else if self.content_type == ContentType::Block {
-            ContentValue::Block(self.reference())
-        } else if self.content_type == ContentType::Weather {
-            ContentValue::Weather(self.reference())
-        } else if self.content_type == ContentType::Team {
-            ContentValue::TeamEntry(self.reference())
-        } else if self.content_type == ContentType::Unit {
-            ContentValue::Unit(self.reference())
-        } else {
-            ContentValue::Other(self.key())
-        }
+    pub fn unlocked_rules(&self, client: bool, researched: &HashSet<ContentKey>) -> bool {
+        self.always_unlocked || self.unlocked || (client && researched.contains(&self.key()))
     }
     pub fn locked(&self, context: &impl UnlockContext) -> bool {
         !self.unlocked(context)
     }
-    pub fn unlock(&self, context: &mut impl UnlockContext) {
-        if !self.unlocked.get() && !self.always_unlocked {
-            self.unlocked.set(true);
+    pub fn unlock(&mut self, context: &mut impl UnlockContext) {
+        if !self.unlocked && !self.always_unlocked {
+            self.unlocked = true;
             context.store_unlocked(&format!("{}-unlocked", self.name), true);
-            context.on_unlock(self.content_value());
+            context.on_unlock(self.key());
         }
     }
-    pub fn quiet_unlock(&self, context: &mut impl UnlockContext) {
+    pub fn quiet_unlock(&mut self, context: &mut impl UnlockContext) {
         if !self.unlocked(context) {
-            self.unlocked.set(true);
+            self.unlocked = true;
             context.store_unlocked(&format!("{}-unlocked", self.name), true);
         }
     }
-    pub fn clear_unlock(&self, context: &mut impl UnlockContext) {
-        if self.unlocked.get() {
-            self.unlocked.set(false);
+    pub fn clear_unlock(&mut self, context: &mut impl UnlockContext) {
+        if self.unlocked {
+            self.unlocked = false;
             context.store_unlocked(&format!("{}-unlocked", self.name), false);
         }
     }

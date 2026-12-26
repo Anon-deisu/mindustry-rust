@@ -1,85 +1,50 @@
-# Latest release: build 160 (Rust port)
+# Mindustry Rust
 
-Internal snapshot149a delivers fixed1973-file source and matched embedded-assets/source packages. Accepted observations cover149a Sound object identity and normalized desktop input, retained141b Loadout editing and148a DesktopSurface startup. Java160 construction evidence remains explicitly versioned138a. [Scope, artifacts and limits](docs/SNAPSHOT149A.md). The complete game port remains in progress; direct visual approval is false.
+以 [Anuken/Mindustry](https://github.com/Anuken/Mindustry) 为基准的逐文件 Rust 移植。目标包含全部游戏功能和前端 UI；当前处于移植阶段，不是已完成的游戏发行版。
 
-# Latest release: build 160 (Rust port)
+远端 `main` 已先单独清空：清理提交 `9807e23be02c947028d2e9ac0ec9e0afd4c2962e` 对应 Git 空树（0 个文件），保留原提交作为历史父节点。此后从零开始的新实现只参考官方 Mindustry 和 Arc，不复用残留实现。清理与后续同步记录见 `docs/REPOSITORY.md`。
 
-Internal source snapshot136a delivers placement previews, animated LiquidSource graphics and bounded Fi APIs. The real same-version local desktop/server join and one construction are accepted; this does not establish Java-server or complete multiplayer compatibility. All1955 fixed source files have a matched embedded-assets build/source ZIP. [Exact scope and delivery](docs/SNAPSHOT136A.md). The complete game port remains in progress.
+## 工作区
 
-# Latest checkpoint: 134c
+- `crates/mindustry`：按上游包组织的核心实现。
+- `crates/desktop`：原生桌面入口。
+- `docs/PORT_STATUS.md`：自动生成的逐模块移植状态。
+- `docs/port-manifest.json`：上游全部文件及 Java → Rust 关联清单。
+- `docs/arc-manifest.json`：固定 Arc 依赖的完整文件与实现关联清单。
+- `docs/PORTING.md`：来源标记和逐文件验收约定。
+- `docs/FEATURE_MATRIX.md`：原版完整功能范围、现有证据与尚未完成/验证的行为。
+- `reference/`：本地固定版本的上游参考与资源，不提交到此仓库。
 
-Menu/Call bridges, text editing, editor terrain rendering and Chat focus have exact versioned130a?134c acceptance. This one1952-file fixed-source delivery has a matched embedded-assets build/source ZIP. Final desktop134c builds successfully; byte-identical non-desktop sources reuse134a workspace/server evidence. [Exact scope and delivery](docs/SNAPSHOT134C.md). Full game compatibility remains in progress.
+Rust 工具链要求见根目录 `Cargo.toml`。必要构建检查：
 
-# Latest checkpoint: 129a
+```powershell
+cargo check --workspace
+```
 
-Production/defense bars and logic editing retain their accepted128a/128b observations; the bounded GlobalVars script bridge and startup have actual129a records. This single delivery has1946 fixed-source paths, a matched embedded-assets build and source ZIP. [Exact versioned scope and delivery](docs/SNAPSHOT129A.md). The complete game port remains in progress.
+编译通过只证明当前代码可编译，不代表游戏功能或 UI 已完成。运行与资源要求见 `docs/ASSETS.md`；实际完成范围以逐文件状态和验收记录为准。
 
-# Latest checkpoint: 126c
+首批进度已同步到 `16051693ac722bc13ddb347aee82d1edf42668e7`（check10 / build02）。第二阶段已通过 check14 / build06，原生隐藏窗口的英文菜单、`fork.msav` 和 `maze.msav` 均完成 3 帧运行并生成截图；此前 build03 的英文、中文菜单也已运行并经主线程查看画面。完整游戏与全部原版 UI 仍在实现和验收中。
 
-Unit Boost/selection, GroundZero Objective and supported-mod content-error menu gates passed actual126c runs. Historical126b GC/API and126a desktop/network scopes retain their versions. The fixed1937-file source includes the locked Boa GC patch and both upstream licenses. [Exact acceptance and delivery](docs/SNAPSHOT126C.md). Root and embedded-assets builds are126c.
+第三阶段固定源码目录已隔离 check / build 成功。实际输入在原版地图上建造并拆除4个传送带，铜资源200→196→200；尚未捕获慢施工中间进度，方块选择 UI 存在缺失图标，Duo 战斗和波次未验收。这些局部结果不代表完整游戏已可玩。
 
-# Latest checkpoint: 125e
+同一快照的后续 Duo 运行捕获到一次施工中间进度，但因尚未调用原部件加载流程而退出101；该失败未被计作战斗功能通过，修复属于之后的工作。
 
-The original ItemTurret ammo hover bar is restored. Actual Salvo ammo0/30/26 and proportional orange fill passed the960-frame run. One source file changed over125d. [Scope, evidence and delivery](docs/SNAPSHOT125E.md). Root and embedded-assets builds are125e.
+第四阶段固定 `snapshot04a` 已构建成功：686 个源码/Cargo 路径中有 682 个 Rust 文件；871 个 Java 来源为 525 项部分移植、6 项验收通过、340 项未移植。真实输入已完成 Duo 施工（35 铜）、从核心取出30铜并向炮塔投入15铜（ammo=30）；Duo / Conveyor 图标已修复。仍有20个环境方块图标缺失，开火、波次与完整战斗尚未验收。
 
-# Latest checkpoint: 125d
+第五阶段固定 `snapshot05a` 已构建并完成4200帧原生窄交战：Duo真实开火击杀一名Dagger，炮塔与核心也受到还击。此前因缺少裂纹图退出的Battle17失败记录保留，裂纹生成修复后Battle18退出0。本次清单为727个Rust文件、549项Java部分移植、6项验收通过、316项未移植；包级通配注释不计逐文件覆盖。20个环境图标和3个效果实现仍缺，完整游戏与UI未完成。
 
-The fixed1902-file desktop/server source integrates campaign lifecycle UI and shared Console APIs. [Actual versioned acceptance and delivery](docs/SNAPSHOT125D.md) distinguishes125d campaign observations from125a API/schematic and125c Sector runs. Root and embedded-assets builds are125d; this checkpoint does not claim full campaign or API parity.
+仅 `Layer`、`Lod`、`Category`、`PlaceMode`、`BlockGroup`、`SectorDifficulty` 六个文件获逐文件验收；其他来源关联保持部分移植，且包含尚未接入编译模块树的文件。具体构建/运行结果见 `docs/FEATURE_MATRIX.md`，远端同步状态以 `docs/REPOSITORY.md` 和实际分支为准。
 
-# Latest checkpoint: 124b
+新工作目录获取固定官方源码和资源的步骤见 `docs/BOOTSTRAP.md`。
 
-Six actual native Console expressions read live objects and confirmed reversible Rules, Content id and retained Unit mutations. The fixed1890-file source includes shared objects, child paths and ordinary F8 dispatch. [Exact acceptance and delivery](docs/SNAPSHOT124B.md). Prior123g Console NOT_SENT and save/load/Join records retain their original scopes. Root and embedded-assets builds are124b.
+## 更新移植清单
 
-# Latest checkpoint: 123g
+```powershell
+python tools/port_inventory.py
+```
 
-The fixed1884-file desktop/server source integrates shared runtime objects and PayloadSource continuation. Actual save/quit/load restored Quasar IDs297..301, with new production distinguished; the Join page opened without a click crash. [Exact runtime acceptance and delivery](docs/SNAPSHOT123G.md). Console read/write commands were NOT_SENT; no native Console pass is claimed. Root and embedded-assets builds are123g.
+需要 Python 3.10+、固定官方提交的完整 Git tree/提交元数据及本地官方源码。清单覆盖全部上游路径，未下载的文件明确标为缺失。清单只盘点来源与实现关联，不执行测试；自动关联标为 `partial`，完整移植需要逐文件人工验收。
 
-# Latest checkpoint: 122c
+## 许可与来源
 
-Quasar shield interiors are transparent with working hover bars, and the main-menu Join page stayed open in actual122c runs. The fixed1859-file desktop/server source includes Ability references, shield composition, mod-atlas load order and Host/Menu/Schematic owners; event/save semantics and successful server connections remain unverified. [Actual runtime acceptance, delivery and remaining scope](docs/SNAPSHOT122C.md). Root and embedded-asset builds are 122c.
-
-# Latest checkpoint: 117e
-
-Fixed 1856-file source built for desktop and server. Actual Maze construction/copper transport, minimap and developer performance display passed the recorded 760-frame run. A subsequent review of existing 115t movement captures measured zero core-panel drift; 117e retains that repair. Root and embedded-asset builds are 117e. [Scope, evidence and remaining work](docs/SNAPSHOT117E.md).
-
-# Latest checkpoint:115u (wheel direction; conveyor item geometry)
-
-Exact6-file increment over115t. Graphics-list wheel down/up verified by actual framebuffer/OCR. Conveyor item size restored to original5 world units; carried-item visual acceptance remains pending. Hover-preview dimensions, core anchor drift and turret fidelity remain unresolved. Root/bundle115u. See [scope and evidence](docs/SNAPSHOT115U.md).
-
-# Latest checkpoint:115t (Join crash fix; core projection correction)
-
-Exact3-file increment over115s. Join first-click with actual settings reaches the server browser and exits normally. Core projection source fix is included, but visual acceptance is pending; turret-detail work is not included. Root/bundle115t. See [scope and evidence](docs/SNAPSHOT115T.md).
-
-# Latest checkpoint:115s (Builder runtime and real network build/save)
-
-Exact52-file increment over115r. Fixed workspace check and desktop/server builds passed. Actual loopback Maze build, Evoke factory/release/continued runtime, both saved worlds and natural exits0/0 accepted. This is not complete AI behavior approval. Active-Quit Connection closed notice remains a known UI issue. Root/bundle are115s; no new wrapper native. See [115s scope and evidence](docs/SNAPSHOT115S.md). Earlier FPS/resize/native records retain their original dates and scopes.
-
-# Latest checkpoint:115r (sprite batching and frame pacing)
-
-Exact two-file increment over115p: consecutive equal-state sprite batching and real cap deadlines. Fixed check/build and actual focused cap/VSync UI plus visible Wasteland world passed with natural exit0. Cap120 displayed78.5FPS, not120FPS; no unfocused-baseline speedup multiplier. Root and bundle are115r, with no new wrapper native. See [115r scope and evidence](docs/SNAPSHOT115R.md). Earlier records retain original dates/scopes.
-
-# Latest checkpoint:115p (performance FPS, drag and resize)
-
-Fixed115p check/build and actual performance UI acceptance passed: true Developer enable, presentation FPS while simulation stays paused, +/- buttons, title dragging, wheel scaling and same-profile geometry restoration. Installed root and delivered bundle are115p. No new wrapper native or campaign run. See [115p scope and evidence](docs/SNAPSHOT115P.md). Earlier records retain original dates/scopes.
-
-# Latest checkpoint: 115c (fixed source and accepted native scopes)
-
-Fixed115c check/build passed. The actual1100-frame original build/save/reset/load plus cached CopperWall route and separate160-frame Planet/Research-return route passed. Root EXE is115c; the delivered bundle remains114c. No115c Campaign Launch was run. See [115c scope and evidence](docs/SNAPSHOT115C.md). Earlier records below retain their original dates/scopes.
-
-# Latest checkpoint: 114c (source and accepted runtime milestone)
-
-Fixed114c workspace check/build passed. The actual Campaign entry/Universe progression and existing840-frame build/save/reset/load baseline passed on the same EXE; root and bundled installations now match114c. SpawnWave, SetRule, Cutscene and darkness connections are implemented. See [114c scope, evidence and remaining work](docs/SNAPSHOT114C.md). Earlier checkpoint sections below retain their original dates and scopes.
-
-# Latest checkpoint: 114b (source-only)
-
-固定114b源码已通过全工作区检查；未发布114b可执行版本。当前可运行产物仍为112。113c已到战役选择与科技树，但进入零号地区仍缺 `spawnwave`、`setrule`、`cutscene`，正在实现。见 [114b范围与证据](docs/SNAPSHOT114B.md)。
-
-# Mindustry Rust port
-
-**Unfinished full-port project: snapshot112 Windows source checkpoint.**
-
-**Source implementation:** this fixed checkpoint integrates original-reference UnitGroup membership, shared ConsumerRef ownership, target/logic/weapon/payload references, actual-frame effect dispatch, transport initialization and placement/builder-plan/build-turret paths. Its full offline/locked workspace check and desktop build passed. [Fixed-source scope](docs/snapshots/snapshot112-source-scope.md) separates compiled implementation from actual behavioral coverage.
-
-**Actual native acceptance:** one necessary 840-frame run passed the existing construction/save/demolish/reset/load/post-load-demolish route on112. Root inspected the restored Duo and subsequent demolition frames. The eight accepted109b UI files are byte-identical; earlier109b editor and109a staged-startup acceptance remain separately dated, not repeated or relabelled112. Specialized new-family behavior, full gameplay and original-UI fidelity remain unfinished.
-
-See [exact checkpoint and evidence](docs/SNAPSHOT112.md), [source inventory](docs/PORT_STATUS.md), [asset staging](docs/ASSETS.md), and [licenses](NOTICE). File associations are not completion percentages. Executables and generated assets remain separate local deliverables.
+本项目移植自 Anuken 及 Mindustry 贡献者的原始实现，沿用上游 GPL-3.0 许可；完整文本见 `LICENSE`。第三方资源保持各自许可和归属，见 `NOTICE` 及资源中的说明文件。项目不是 Anuken 官方发行版。

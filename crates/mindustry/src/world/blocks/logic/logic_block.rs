@@ -4,10 +4,10 @@ use crate::{
     core::World,
     game::Rules,
     logic::{
-        AssembleError, GlobalVars, LAssembler, LExecutor, LVar, LogicObject, VarRef,
+        AssembleError, GlobalVars, LAssembler, LExecutor, LVar, LogicHost, LogicObject, VarRef,
     },
     world::{
-        Block, Building, BuildingRef,
+        Block, Building,
         meta::{BlockGroup, env},
     },
 };
@@ -46,8 +46,8 @@ impl LogicBlock {
         block.draw_dynamic = false;
         block.env_enabled = env::ANY;
     }
-    pub fn accessible(block: &Block, rules: &Rules, playtesting: bool) -> bool {
-        !block.privileged || rules.editor || playtesting || rules.allow_edit_world_processors
+    pub fn accessible(block: &Block, rules: &Rules) -> bool {
+        !block.privileged || rules.editor || rules.allow_edit_world_processors
     }
     pub fn link_name(block: &Block) -> &str {
         let split: Vec<_> = block.name.split('-').collect();
@@ -115,12 +115,12 @@ impl LogicBlock {
         let Some(other) = other else {
             return false;
         };
-        let own = world.resolve_block(&base.block);
-        let block = world.resolve_block(&other.block);
+        let own = world.block(base.block);
+        let block = world.block(other.block);
         let range = self.range + block.size as f32 * 4.0;
         let dx = other.x - base.x;
         let dy = other.y - base.y;
-        world.building_is_valid(other)
+        !other.dead
             && (own.privileged
                 || !block.privileged
                     && other.team == base.team
@@ -137,7 +137,8 @@ pub struct LogicLink {
     pub x: i32,
     pub y: i32,
     pub name: String,
-    pub last_build: Option<BuildingRef>,
+    pub last_build: Option<EntityId>,
+    pub last_block: Option<i16>,
     pub logic_var: Option<VarRef>,
 }
 impl LogicLink {
@@ -148,10 +149,11 @@ impl LogicLink {
             y,
             name,
             last_build: None,
+            last_block: None,
             logic_var: None,
         }
     }
-    pub fn try_set(&mut self, executor: &LExecutor, value: Option<BuildingRef>) {
+    pub fn try_set(&mut self, executor: &LExecutor, value: Option<EntityId>) {
         if self.logic_var.is_none() {
             self.logic_var = executor.optional_var_named(&self.name);
         }
@@ -177,7 +179,7 @@ pub struct LogicBuild {
 }
 pub(super) struct PreparedLogicCode {
     assembler: LAssembler,
-    connections: Vec<Option<BuildingRef>>,
+    connections: Vec<Option<EntityId>>,
     links_var: VarRef,
     old_unit: Option<LogicObject>,
     code: String,
@@ -260,23 +262,16 @@ impl LogicBuild {
         links: &mut [LogicLink],
     ) -> Result<PreparedLogicCode, AssembleError> {
         let mut assembler =
-            LAssembler::assemble(
-                code,
-                world.resolve_block(&base.block).privileged,
-                globals,
-                rules.allow_logic_data,
-            )?;
+            LAssembler::assemble(code, world.block(base.block).privileged, globals)?;
         let mut connections = Vec::new();
         for link in links {
             let target = world.build(link.x, link.y);
             link.valid = definition.valid_link(base, world, target, rules);
             if link.valid {
                 let target = target.unwrap();
-                link.logic_var = Some(assembler.put_object(
-                    &link.name,
-                    Some(LogicObject::Building(target.object_ref())),
-                ));
-                connections.push(Some(target.object_ref()));
+                link.logic_var =
+                    Some(assembler.put_object(&link.name, Some(LogicObject::Building(target.id))));
+                connections.push(Some(target.id));
             }
         }
         let links_var = assembler.put_number("@links", connections.len() as f64);
@@ -300,7 +295,7 @@ impl LogicBuild {
             .get_var("@this")
             .unwrap()
             .borrow_mut()
-            .setconst(Some(LogicObject::Building(base.object_ref())));
+            .setconst(Some(LogicObject::Building(base.id)));
         assembler.put_number("@thisx", World::conv(base.x) as f64);
         assembler.put_number("@thisy", World::conv(base.y) as f64);
         Ok(PreparedLogicCode {
@@ -339,7 +334,6 @@ impl LogicBuild {
         definition: &LogicBlock,
         base: &Building,
         world: &World,
-        units: &crate::entities::UnitWorld,
         rules: &Rules,
     ) {
         if !self.checked_duplicates {
@@ -357,22 +351,22 @@ impl LogicBuild {
             for index in 0..self.links.len() {
                 let current = world.build(self.links[index].x, self.links[index].y);
                 let valid = definition.valid_link(base, world, current, rules);
-                let current_reference = current.map(Building::object_ref);
-                let last_block = self.links[index].last_build.as_ref().map(|reference| {
-                    world.resolve_building_ref(units, reference, None).block.clone()
-                });
+                let current_id = current.map(|b| b.id);
+                let last_block = self.links[index].last_block;
                 if self.links[index].last_build.is_none() {
-                    self.links[index].last_build = current_reference.clone();
+                    self.links[index].last_build = current_id;
+                    self.links[index].last_block = current.map(|b| b.block);
                 }
-                if valid != self.links[index].valid || self.links[index].last_build != current_reference {
+                if valid != self.links[index].valid || self.links[index].last_build != current_id {
                     changed = true;
                     self.links[index].valid = valid;
-                    self.links[index].last_build = current_reference;
+                    self.links[index].last_build = current_id;
+                    self.links[index].last_block = current.map(|b| b.block);
                     self.links[index].try_set(&self.executor, None);
                     if valid {
                         let current = current.unwrap();
-                        let block = world.resolve_block(&current.block);
-                        if last_block.as_ref().is_some_and(|old| old != &current.block)
+                        let block = world.block(current.block);
+                        if last_block.is_some_and(|old| old != current.block)
                             || last_block.is_none()
                                 && !self.links[index]
                                     .name
@@ -387,20 +381,20 @@ impl LogicBuild {
                             .filter(|other| {
                                 world
                                     .build(other.x, other.y)
-                                    .is_some_and(|b| b.object_ref() == current.object_ref())
+                                    .is_some_and(|b| b.id == current.id)
                             })
                             .count();
                         let mut link = self.links.remove(index);
                         self.links.retain_mut(|other| {
                             let remove = world
                                 .build(other.x, other.y)
-                                .is_some_and(|b| b.object_ref() == current.object_ref());
+                                .is_some_and(|b| b.id == current.id);
                             if remove {
                                 other.try_set(&self.executor, None);
                             }
                             !remove
                         });
-                        link.try_set(&self.executor, Some(current.object_ref()));
+                        link.try_set(&self.executor, Some(current.id));
                         self.links.insert(index - removed_before, link);
                         restart = true;
                         break;
@@ -421,10 +415,38 @@ impl LogicBuild {
                 .links
                 .iter()
                 .filter(|link| link.valid)
-                .map(|link| world.build(link.x, link.y).map(Building::object_ref))
+                .map(|link| world.build(link.x, link.y).map(|b| b.id))
                 .collect();
             var.borrow_mut().numval = self.executor.links.len() as f64;
         }
+    }
+    pub fn update(
+        &mut self,
+        definition: &LogicBlock,
+        base: &Building,
+        disable_world_processors: bool,
+        host: &mut dyn LogicHost,
+        delta: f32,
+    ) -> Result<(), crate::logic::LogicExecutionError> {
+        self.executor.team = base.team;
+        if disable_world_processors && self.executor.privileged {
+            return Ok(());
+        }
+        if base.enabled && self.executor.initialized() {
+            self.accumulator = self
+                .accumulator
+                .min((definition.max_instruction_scale * self.ipt) as f32);
+            while self.accumulator >= 1.0 {
+                self.executor.run_once(host, delta)?;
+                if self.executor.yield_now {
+                    self.executor.yield_now = false;
+                    break;
+                }
+                self.accumulator -= 1.0;
+            }
+            self.accumulator += base.edelta(delta) * self.ipt as f32;
+        }
+        Ok(())
     }
     pub fn read(&self, position: &LVar, output: &mut LVar) {
         if let Some(LogicObject::String(name)) = position.obj() {
@@ -438,7 +460,7 @@ impl LogicBuild {
                     self.links
                         .iter()
                         .find(|link| link.name == name && link.valid)
-                        .and_then(|link| link.last_build.clone())
+                        .and_then(|link| link.last_build)
                         .map(LogicObject::Building),
                 );
             }
@@ -450,7 +472,7 @@ impl LogicBuild {
                 self.executor
                     .links
                     .get(index as usize)
-                    .cloned()
+                    .copied()
                     .flatten()
                     .map(LogicObject::Building)
             });
@@ -489,7 +511,6 @@ impl LogicBuild {
         revision: u8,
         definition: &LogicBlock,
         privileged: bool,
-        tech_node: &dyn Fn(crate::ctype::ContentKey) -> io::Result<Option<crate::content::TechNodeRef>>,
     ) -> io::Result<()> {
         use crate::io::type_io;
         if revision >= 1 {
@@ -508,7 +529,7 @@ impl LogicBuild {
         for _ in 0..var_count {
             variables.push((
                 input.read_utf()?,
-                crate::logic::value_io::SavedValue::read(input, tech_node)?,
+                crate::logic::value_io::SavedValue::read(input)?,
             ));
         }
         let memory = input.read_i32()?;
@@ -541,7 +562,7 @@ impl LogicBuild {
         output: &mut crate::io::data::Writes<W>,
         definition: &LogicBlock,
         privileged: bool,
-        position: &impl Fn(&BuildingRef) -> crate::TilePosition,
+        position: &impl Fn(EntityId) -> Option<crate::TilePosition>,
     ) -> io::Result<()> {
         use crate::io::type_io;
         use crate::logic::value_io;
@@ -607,8 +628,7 @@ impl LogicBuild {
         rules: &Rules,
         globals: &GlobalVars,
         content: &impl Fn(crate::ctype::ContentType, i16) -> Option<i16>,
-        reference: &impl Fn(crate::ctype::ContentType, i16) -> Option<crate::ctype::ContentRef>,
-        unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
+        unit_exists: &impl Fn(EntityId) -> bool,
     ) -> Result<(), AssembleError> {
         let Some(pending) = self.pending_load.take() else {
             return Ok(());
@@ -621,7 +641,7 @@ impl LogicBuild {
         });
         for index in 0..self.links.len() {
             if let Some(building) = world.build(self.links[index].x, self.links[index].y) {
-                let block = world.resolve_block(&building.block);
+                let block = world.block(building.block);
                 if !self.links[index]
                     .name
                     .starts_with(LogicBlock::link_name(block))
@@ -651,8 +671,7 @@ impl LogicBuild {
                     value
                         .resolve(
                             content,
-                            reference,
-                            &|position| world.build_at(position).map(Building::object_ref),
+                            &|position| world.build_at(position).map(|b| b.id),
                             unit_exists,
                         )
                         .apply(&mut var);

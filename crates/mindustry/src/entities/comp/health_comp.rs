@@ -1,5 +1,4 @@
 // Source: core/src/mindustry/entities/comp/HealthComp.java
-use crate::arc::math::Mathf;
 /// The entity owner consumes Killed by running killed hooks and removing the entity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
@@ -40,7 +39,7 @@ impl HealthComp {
         if self.dead {
             return HealthEvent::Unchanged;
         }
-        self.health = Mathf::min(self.health, 0.0);
+        self.health = if self.health.is_nan() { f32::NAN } else { self.health.min(0.0) };
         self.dead = true;
         HealthEvent::Killed
     }
@@ -101,9 +100,10 @@ impl HealthComp {
         )
     }
     pub fn clamp_health(&mut self) {
-        self.health = Mathf::min(self.health, self.max_health);
-        if self.health.is_nan() {
+        if self.health.is_nan() || self.max_health.is_nan() {
             self.health = 0.0;
+        } else {
+            self.health = self.health.min(self.max_health);
         }
     }
     pub fn heal(&mut self, amount: f32) {

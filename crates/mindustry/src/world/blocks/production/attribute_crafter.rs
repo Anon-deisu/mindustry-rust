@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/production/AttributeCrafter.java
-use super::{CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionBlock, ProductionContext};
-use crate::world::{Block, Definition};
+use super::{CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionContext};
 
+#[derive(Clone)]
 pub struct AttributeCrafter {
     pub crafter: GenericCrafter,
     pub attribute: usize,
@@ -15,9 +15,9 @@ pub struct AttributeCrafter {
     pub boost_scale: f32,
 }
 impl AttributeCrafter {
-    pub fn new(block: &mut Block) -> Self {
+    pub fn new(crafter: GenericCrafter) -> Self {
         Self {
-            crafter: GenericCrafter::new(block),
+            crafter,
             attribute: crate::world::meta::Attribute::HEAT,
             base_efficiency: 1.0,
             max_boost: 1.0,
@@ -90,18 +90,13 @@ impl AttributeCrafterBuild {
     }
     pub fn update_tile(
         &mut self,
-        definition: &Definition<ProductionBlock>,
+        block: &AttributeCrafter,
         delta: f32,
         environment_attribute: f32,
         context: &mut impl ProductionContext,
-    ) -> std::io::Result<()> {
-        let modifiers = {
-            let config = definition.borrow();
-            let ProductionBlock::AttributeCrafter(block) = &*config else { unreachable!() };
-            self.modifiers(block, environment_attribute)
-        };
+    ) {
+        let modifiers = self.modifiers(block, environment_attribute);
         self.crafter
-            .update_tile(definition, delta, modifiers, context)?;
-        Ok(())
+            .update_tile(&block.crafter, delta, modifiers, context);
     }
 }

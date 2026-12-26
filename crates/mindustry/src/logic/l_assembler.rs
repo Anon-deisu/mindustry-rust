@@ -31,7 +31,6 @@ impl From<ParseError> for AssembleError {
 }
 
 pub struct LAssembler {
-    logic_fx: super::logic_fx::LogicFxRef,
     pub privileged: bool,
     pub vars: Vec<VarRef>,
     pub instructions: Vec<LInstruction>,
@@ -42,7 +41,6 @@ pub struct LAssembler {
 impl LAssembler {
     pub fn new(privileged: bool, globals: &GlobalVars) -> Self {
         let mut out = Self {
-            logic_fx: globals.logic_fx.clone(),
             privileged,
             vars: Vec::new(),
             instructions: Vec::new(),
@@ -63,7 +61,6 @@ impl LAssembler {
         text: &str,
         privileged: bool,
         globals: &GlobalVars,
-        allow_logic_data: bool,
     ) -> Result<Self, AssembleError> {
         let mut parser = LParser::new(text, privileged);
         parser.status_names = globals
@@ -74,10 +71,6 @@ impl LAssembler {
         let statements = parser.parse()?;
         let mut assembler = Self::new(privileged, globals);
         for statement in statements {
-            // ClientDataStatement.build returns null before creating its variables.
-            if statement.opcode == "clientdata" && !allow_logic_data {
-                continue;
-            }
             let instruction = assembler.build(&statement)?;
             assembler.instructions.push(instruction);
         }
@@ -193,167 +186,6 @@ impl LAssembler {
     fn build(&mut self, s: &LStatement) -> Result<LInstruction, AssembleError> {
         let f = &s.fields;
         Ok(match s.opcode.as_str() {
-            "cutscene" => LInstruction::Cutscene {
-                action: super::CutsceneAction::from_name(&f[0]).unwrap(),
-                params: std::array::from_fn(|index| self.var(&f[index + 1])),
-            },
-            "explosion" => LInstruction::Explosion {
-                team: self.var(&f[0]),
-                x: self.var(&f[1]),
-                y: self.var(&f[2]),
-                radius: self.var(&f[3]),
-                damage: self.var(&f[4]),
-                air: self.var(&f[5]),
-                ground: self.var(&f[6]),
-                pierce: self.var(&f[7]),
-                effect: self.var(&f[8]),
-            },
-            "spawn" => LInstruction::Spawn {
-                unit_type: self.var(&f[0]),
-                x: self.var(&f[1]),
-                y: self.var(&f[2]),
-                rotation: self.var(&f[3]),
-                team: self.var(&f[4]),
-                result: self.var(&f[5]),
-                effect: self.var(&f[6]),
-            },
-            "spawnwave" => LInstruction::SpawnWave {
-                natural: self.var(&f[2]),
-                x: self.var(&f[0]),
-                y: self.var(&f[1]),
-            },
-            "setrule" => LInstruction::SetRule {
-                rule: super::LogicRule::from_name(&f[0]).unwrap(),
-                value: self.var(&f[1]),
-                params: std::array::from_fn(|index| self.var(&f[index + 2])),
-            },
-            "query" => LInstruction::Query {
-                shape: super::QueryShape::from_name(&f[0]).unwrap(),
-                kind: super::QueryType::from_name(&f[1]).unwrap(),
-                team: self.var(&f[2]),
-                x: self.var(&f[3]),
-                y: self.var(&f[4]),
-                width: self.var(&f[5]),
-                height: self.var(&f[6]),
-            },
-            "setprop" => LInstruction::SetProp {
-                property: self.var(&f[0]),
-                of: self.var(&f[1]),
-                value: self.var(&f[2]),
-            },
-            "bullet" => LInstruction::SpawnBullet {
-                result: self.var(&f[0]),
-                from: self.var(&f[1]),
-                weapon: self.var(&f[2]),
-                x: self.var(&f[3]),
-                y: self.var(&f[4]),
-                rotation: self.var(&f[5]),
-                team: self.var(&f[6]),
-                owner: self.var(&f[7]),
-                damage: self.var(&f[8]),
-                velocity_scl: self.var(&f[9]),
-                life_scl: self.var(&f[10]),
-                aim_x: self.var(&f[11]),
-                aim_y: self.var(&f[12]),
-            },
-            "weathersense" => LInstruction::WeatherSense {
-                weather: self.var(&f[1]),
-                result: self.var(&f[0]),
-            },
-            "weatherset" => LInstruction::WeatherSet {
-                weather: self.var(&f[0]),
-                state: self.var(&f[1]),
-            },
-            "sync" => LInstruction::Sync {
-                variable: self.var(&f[0]),
-            },
-            "clientdata" => LInstruction::ClientData {
-                channel: self.var(&f[0]),
-                value: self.var(&f[1]),
-                reliable: self.var(&f[2]),
-            },
-            "playsound" => LInstruction::PlaySound {
-                positional: f[0] == "true",
-                id: self.var(&f[1]),
-                volume: self.var(&f[2]),
-                pitch: self.var(&f[3]),
-                pan: self.var(&f[4]),
-                x: self.var(&f[5]),
-                y: self.var(&f[6]),
-                limit: self.var(&f[7]),
-            },
-            "playmusic" => LInstruction::PlayMusic {
-                name: self.var(&f[0]),
-                interrupt: self.var(&f[1]),
-            },
-            "message" => LInstruction::Message {
-                kind: super::MessageType::from_name(&f[0]).unwrap(),
-                duration: self.var(&f[1]),
-                success: self.var(&f[2]),
-            },
-            "localeprint" => LInstruction::LocalePrint { name: self.var(&f[0]) },
-            "setmarker" => LInstruction::SetMarker {
-                kind: super::LMarkerControl::from_name(&f[0]).unwrap(),
-                id: self.var(&f[1]),
-                params: std::array::from_fn(|index| self.var(&f[index + 2])),
-            },
-            "makemarker" => LInstruction::MakeMarker {
-                kind: f[0].clone(),
-                id: self.var(&f[1]),
-                x: self.var(&f[2]),
-                y: self.var(&f[3]),
-                replace: self.var(&f[4]),
-            },
-            "fetch" => LInstruction::Fetch {
-                kind: super::FetchType::from_name(&f[0]).unwrap(),
-                result: self.var(&f[1]),
-                team: self.var(&f[2]),
-                index: self.var(&f[3]),
-                extra: self.var(&f[4]),
-            },
-            "status" => LInstruction::Status {
-                clear: f[0] == "true",
-                effect: self.var(&f[1]),
-                unit: self.var(&f[2]),
-                duration: self.var(&f[3]),
-            },
-            "setflag" => LInstruction::SetFlag {
-                flag: self.var(&f[0]),
-                value: self.var(&f[1]),
-            },
-            "ulocate" => {
-                let locate = super::LLocate::from_name(&f[0]).unwrap();
-                let flag = crate::world::meta::BlockFlag::ALL[super::l_statements::enum_values(
-                    "BlockFlag",
-                )
-                .iter()
-                .position(|name| *name == f[1])
-                .unwrap()];
-                let enemy = self.var(&f[2]);
-                let ore = self.var(&f[3]);
-                let outputs = std::array::from_fn(|index| self.var(&f[index + 4]));
-                LInstruction::UnitLocate(Rc::new(super::unit_locate::UnitLocateInstruction::new(
-                    locate, flag, enemy, ore, outputs,
-                )))
-            }
-            "getflag" => LInstruction::GetFlag {
-                result: self.var(&f[0]),
-                flag: self.var(&f[1]),
-            },
-            "setrate" => LInstruction::SetRate {
-                amount: self.var(&f[0]),
-            },
-            "radar" | "uradar" => {
-                let targets =
-                    std::array::from_fn(|index| super::RadarTarget::from_name(&f[index]).unwrap());
-                let sort = super::RadarSort::from_name(&f[3]).unwrap();
-                let radar = self.var(if s.opcode == "uradar" { "@unit" } else { &f[4] });
-                let order = self.var(&f[5]);
-                let output = self.var(&f[6]);
-                LInstruction::Radar(Rc::new(RefCell::new(super::radar::RadarInstruction::new(
-                    targets, sort, radar, order, output,
-                ))))
-            }
             "ubind" => LInstruction::UnitBind {
                 kind: self.var(&f[0]),
             },
@@ -372,6 +204,12 @@ impl LAssembler {
             }
             "control" => {
                 let access = super::LAccess::from_name(&f[0]).unwrap();
+                if matches!(access, super::LAccess::Color) {
+                    return Err(AssembleError::UnimplementedInstruction(format!(
+                        "control {}",
+                        f[0]
+                    )));
+                }
                 LInstruction::Control {
                     access,
                     target: self.var(&f[1]),
@@ -383,10 +221,6 @@ impl LAssembler {
                     ],
                 }
             }
-            "effect" => {
-                let effect = self.logic_fx.borrow().get(&f[0]);
-                LInstruction::Effect { effect, x: self.var(&f[1]), y: self.var(&f[2]), rotation: self.var(&f[3]), color: self.var(&f[4]), data: self.var(&f[5]) }
-            },
             "getblock" => LInstruction::GetBlock {
                 layer: super::TileLayer::from_name(&f[0]).unwrap(),
                 dest: self.var(&f[1]),

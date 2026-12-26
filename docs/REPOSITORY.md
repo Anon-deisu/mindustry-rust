@@ -1,41 +1,3 @@
-> Latest release build160 (Rust port), internal snapshot149a: fixed1973-file source; versioned desktop/Sound, Loadout and Surface acceptance. [SNAPSHOT149A](SNAPSHOT149A.md) records exact scope and matched delivery. Whole-game parity remains unfinished; visual approval is false.
-
-> Latest release build160 (Rust port), internal snapshot136a: placement previews, representative liquid graphics, same-version local join/construction and bounded Fi operations have explicit acceptance. Snapshot136a is not the game build number. [SNAPSHOT136A](SNAPSHOT136A.md) records exact scope, limits and its own successful workspace/desktop/server builds.
-
-> Latest134c: menu/Call, text editing, editor terrain and Chat observations retain their original130a?134c versions. Desktop134c and proven134a server/workspace reuse are separate evidence. [SNAPSHOT134C](SNAPSHOT134C.md) records exact scope and limits.
-
-> Latest129a: production/defense and logic UI observations remain128a/128b; bounded GlobalVars API and startup are129a. [SNAPSHOT129A](SNAPSHOT129A.md) records exact scope, unverified branches and matched delivery.
-
-> Latest126c: versioned GC/API/desktop evidence and actual command, Objective and mod-gate UI acceptance. [SNAPSHOT126C](SNAPSHOT126C.md). Full-game/all-mod parity remains incomplete.
-
-> Latest125e: original ItemTurret ammo bar restored; actual Salvo empty/full/consumed states accepted. [SNAPSHOT125E](SNAPSHOT125E.md).
-
-> Latest125d: campaign lifecycle UI and shared Console API increment; exact versioned native scope is in [SNAPSHOT125D](SNAPSHOT125D.md).
-
-> Latest124b: six native Console read/mutation expressions accepted with changes restored; named-field scope and build reuse are documented in [SNAPSHOT124B](SNAPSHOT124B.md). Historical123g NOT_SENT remains unchanged.
-
-> Latest123g: shared runtime objects and payload save/load work; exact current runtime acceptance and remaining scope are in [SNAPSHOT123G](SNAPSHOT123G.md). Console read/write was NOT_SENT.
-
-> Latest 122c: Quasar transparent shields/hover and immediate Join opening accepted; HTTP server-list success, server connection, shield depletion and event/save semantics remain unverified. [SNAPSHOT122C](SNAPSHOT122C.md).
-
-> Latest 117e: fixed desktop/server builds and actual Maze copper transport, minimap and developer phase counters accepted. Subsequent review of existing 115t captures measured zero core-panel drift; the repair is retained in 117e. General turret fidelity remains open. [SNAPSHOT117E](SNAPSHOT117E.md).
-
-> Latest115u: actual Graphics-list wheel direction passed; conveyor source size corrected, carried-item visual acceptance pending. Hover/core/turret visuals remain unresolved. Root/bundle115u. [SNAPSHOT115U](SNAPSHOT115U.md).
-
-> Latest115t: same-settings Join crash replay passed; core projection source fix included, visual acceptance pending; turret detail not fixed. Root/bundle115t. [SNAPSHOT115T](SNAPSHOT115T.md).
-
-> Latest115s: fixed Builder runtime dependency closure; actual loopback Maze construction, Evoke factory/release/continued runtime, both saved worlds and natural exits0/0. Complete AI behavior is not asserted; active-Quit Connection closed UI issue remains. Root/bundle115s, no new wrapper native. See [SNAPSHOT115S](SNAPSHOT115S.md); prior FPS and native scopes retain their original dates.
-
-> Latest115r: two-file sprite-batching/cap-deadline correction; focused cap/VSync UI and real Wasteland scene accepted with natural exit0. Root/bundle115r; no new wrapper native. Cap120 observed78.5FPS. See [SNAPSHOT115R](SNAPSHOT115R.md); older scopes retain original dates.
-
-> Latest115p: accepted presentation FPS during pause, title drag, +/- and wheel scaling, persistent geometry. Root and bundle115p; no repeated wrapper native. See [SNAPSHOT115P](SNAPSHOT115P.md). Older records retain original dates and scopes.
-
-> Latest115c: fixed check/build, original build/save/reset/load plus cached CopperWall, and Planet/Research-return passed. Root EXE115c; bundle114c. No115c Launch. See [SNAPSHOT115C](SNAPSHOT115C.md); older records below retain their original dates and scopes.
-
-> Latest114c: fixed check/build, actual Campaign-entry/Universe progression and existing build/save/reset/load baseline passed; installed root and bundle are114c. See [SNAPSHOT114C](SNAPSHOT114C.md) for exact evidence, preserved historical failures and remaining work. Older records below retain their original dates and scopes.
-
-> 最新114b仅为源码进度检查点：workspace check通过，未build/native；根EXE与内嵌版保持112。具体新范围、历史失败和脚本缺口见 [SNAPSHOT114B](SNAPSHOT114B.md)。以下旧记录保留原时间及范围。
-
 # 仓库重建与同步
 
 目标：<https://github.com/Anon-deisu/mindustry-rust>，默认分支 `main`。
@@ -158,14 +120,3 @@ git ls-tree -r --name-only HEAD
 同步工具仅访问目标仓库的 `api.github.com` 接口。认证从 Git Credential Manager 读入内存，不输出或写入凭据。远端分支有新进展时，先核对并重新整理父提交，不覆盖远端历史。
 
 当前同步结果以远端分支和验收记录为准；初始化完成不代表完整游戏移植完成。
-
-## Proposed unfinished source checkpoint diagnostic43
-
-This checkpoint is prepared from fixed diagnostic43 bytes, not the moving working tree. Workspace check failed (13 errors); no new native executable is approved. See `WIP43.md`. Publication SHA must be recorded only after root approval and remote tree verification.
-
-Root runnable-artifact policy: keep `Mindustry.exe` and its launcher on the local workspace, excluding the binary from Git. Only replace it after a successful new build and verified native startup; retain the old executable otherwise. Startup alone does not prove complete game/UI fidelity.
-
-
-## Snapshot89a fixed source checkpoint
-
-Parent is published snapshot81c `a6fb437c2666e75ffa4b1f0d81179d919ea4e7f7`. Candidate source is the exact1,664-file snapshot89a manifest; non-source history and unchanged licensed/vendor metadata are inherited from that parent. Base89 workspace check and desktop build passed, and its actual Maze save/liquid routes passed. Exact89a adds only two read-only inspection overlays and has a successful desktop build. Its new Mod-family results are separately recorded, never inferred from base89. See `SNAPSHOT89A.md`. This preparation uses a separate Git index and does not itself commit, update refs or push. Publication is established only by root approval and complete remote-tree verification.

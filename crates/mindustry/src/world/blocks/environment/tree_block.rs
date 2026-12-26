@@ -7,23 +7,26 @@ use crate::{
         layer::Layer,
     },
     world::{draw::sprite, Block, Tile},
+    ContentId,
 };
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct TreeBlock {
+    pub block: Block,
     pub shadow_offset: f32,
 }
 impl TreeBlock {
-    pub fn new(block: &mut Block) -> Self {
+    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+        let mut block = Block::new(id, name);
         block.solid = true;
         block.clip_size = 90.0;
         block.custom_shadow = true;
         Self {
+            block,
             shadow_offset: -4.0,
         }
     }
     pub fn draw_base(
         &self,
-        block: &Block,
         tile: &Tile,
         time: f32,
         regions: &impl RegionSource,
@@ -34,8 +37,8 @@ impl TreeBlock {
             + Mathf::sin_scaled(time + x, 50.0, 0.5)
             + Mathf::sin_scaled(time - y, 65.0, 0.9)
             + Mathf::sin_scaled(time + y - x, 85.0, 0.9);
-        let region = regions.region(&block.name);
-        let shadow = shadow_name(block, tile);
+        let region = regions.region(&self.block.name);
+        let shadow = shadow_name(&self.block, tile);
         if regions.has_region(&shadow) {
             draw.z = Layer::POWER - 1.0;
             sprite(
@@ -46,7 +49,7 @@ impl TreeBlock {
                 rotation,
             );
         }
-        let variant = variant_region(block, tile, regions);
+        let variant = variant_region(&self.block, tile, regions);
         draw.z = Layer::POWER + 1.0;
         wobble(
             draw,

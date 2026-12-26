@@ -10,8 +10,7 @@ use crate::{
     },
     ui::{
         Bundle, UiAction, UiInput,
-        fonts::ContentIcons,
-        element::TextMetrics,
+        core_items_display::CoreItemsDisplay,
         element::{Bounds, WHITE, alpha, lerp_color},
         fonts::icon_code,
         format::format_time,
@@ -129,13 +128,16 @@ pub struct HudPlayerDisplay<'a> {
 
 pub struct HudFragment {
     pub shown: bool,
-    pub cutscene: crate::input::LogicCutscene,
+    pub logic_hide_hud: bool,
     pub mobile: bool,
     pub network_active: bool,
     pub network_server: bool,
     pub player_admin: bool,
     pub waiting_for_players: bool,
-    pub core_info: super::hud_core_info::CoreInfo,
+    pub core_items: CoreItemsDisplay,
+    hud_text: String,
+    show_hud_text: bool,
+    hud_alpha: f32,
     width: f32,
     height: f32,
     scale: f32,
@@ -150,13 +152,16 @@ impl Default for HudFragment {
     fn default() -> Self {
         Self {
             shown: true,
-            cutscene: crate::input::LogicCutscene::default(),
+            logic_hide_hud: false,
             mobile: false,
             network_active: false,
             network_server: false,
             player_admin: false,
             waiting_for_players: false,
-            core_info: super::hud_core_info::CoreInfo::default(),
+            core_items: CoreItemsDisplay::default(),
+            hud_text: String::new(),
+            show_hud_text: false,
+            hud_alpha: 0.0,
             width: 0.0,
             height: 0.0,
             scale: 1.0,
@@ -171,17 +176,17 @@ impl Default for HudFragment {
 }
 impl HudFragment {
     pub fn shown(&self) -> bool {
-        self.shown && !self.cutscene.hide_hud()
+        self.shown && !self.logic_hide_hud
     }
-    pub fn core_info_view(&self) -> std::rc::Rc<dyn crate::ui::announcements::CoreInfoView> { self.core_info.view() }
     pub fn toggle_menus(&mut self) {
         self.shown = !self.shown;
     }
     pub fn set_hud_text(&mut self, text: impl Into<String>) {
-        self.core_info.set_text(text.into());
+        self.show_hud_text = true;
+        self.hud_text = text.into();
     }
     pub fn toggle_hud_text(&mut self, shown: bool) {
-        self.core_info.show_text(shown);
+        self.show_hud_text = shown;
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
@@ -190,10 +195,12 @@ impl HudFragment {
     }
     pub fn update(&mut self, delta_seconds: f32) {
         self.delta = delta_seconds * 60.0;
+        let target = if self.show_hud_text { 1.0 } else { 0.0 };
+        self.hud_alpha += (target - self.hud_alpha) * (0.2 * self.delta).clamp(0.0, 1.0);
     }
     pub fn can_skip_wave(&self, logic: &Logic) -> bool {
-        logic.state.rules.borrow().waves
-            && logic.state.rules.borrow().wave_sending
+        logic.state.rules.waves
+            && logic.state.rules.wave_sending
             && (self.network_server || self.player_admin || !self.network_active)
             && logic.state.enemies == 0
             && !logic.spawner.is_spawning(logic.network_client)
@@ -206,7 +213,7 @@ impl HudFragment {
         objective_texts: &[String],
     ) -> String {
         let state = &logic.state;
-        if let Some(mission) = &state.rules.borrow().mission {
+        if let Some(mission) = &state.rules.mission {
             if !mission.is_empty() {
                 return mission.clone();
             }
@@ -221,7 +228,7 @@ impl HudFragment {
             return objectives;
         }
         let mut result = String::new();
-        let activation = state.rules.borrow().unit_activation_delay(logic.player_team);
+        let activation = state.rules.unit_activation_delay(logic.player_team);
         if state.tick < f64::from(activation) {
             result.push_str("[lightgray]");
             result.push_str(&bundle.format(
@@ -233,7 +240,7 @@ impl HudFragment {
             ));
             result.push_str("[white]\n");
         }
-        if !state.rules.borrow().waves && state.rules.borrow().attack_mode {
+        if !state.rules.waves && state.rules.attack_mode {
             let count = state
                 .teams
                 .present
@@ -255,17 +262,17 @@ impl HudFragment {
         if state.after_game_over && state.is_campaign() {
             return result;
         }
-        if !state.rules.borrow().waves && state.is_campaign() {
+        if !state.rules.waves && state.is_campaign() {
             result.push_str("[lightgray]");
             result.push_str(bundle.get("sector.curcapture").unwrap());
         }
-        if !state.rules.borrow().waves {
+        if !state.rules.waves {
             return result;
         }
-        if state.rules.borrow().win_wave > 1 && state.rules.borrow().win_wave >= state.wave {
+        if state.rules.win_wave > 1 && state.rules.win_wave >= state.wave {
             result.push_str(&bundle.format(
                 "wave.cap",
-                &[&state.wave.to_string(), &state.rules.borrow().win_wave.to_string()],
+                &[&state.wave.to_string(), &state.rules.win_wave.to_string()],
             ));
         } else {
             result.push_str(&bundle.format("wave", &[&state.wave.to_string()]));
@@ -282,7 +289,7 @@ impl HudFragment {
             ));
             result.push('\n');
         }
-        if state.rules.borrow().wave_timer {
+        if state.rules.wave_timer {
             if logic.is_waiting_wave() {
                 result.push_str(bundle.get("wave.waveInProgress").unwrap());
             } else {
@@ -309,33 +316,19 @@ impl HudFragment {
             80.0 * self.scale,
         )
     }
-    /// makeStatusTable is touchable even without an enabled skip action; both
-    /// the original wave pane and its button prevent clicks reaching the world.
-    pub fn has_mouse(&self, point: [f32; 2], logic: &Logic) -> bool {
-        if !self.shown() || logic.state.is_menu() { return false; }
-        if self.core_info.has_mouse(point) { return true; }
-        if logic.state.is_editor() { return false; }
-        let skip = self.skip_bounds();
-        Bounds::new(0.0, skip.y, skip.x + skip.width, skip.height).contains(point[0], point[1])
-    }
-    /// The skip Button's ClickListener accepts left down even while disabled.
-    /// The wave-status background is touchable but has no active click listener.
-    pub fn consumes_pointer_down(&self, point: [f32; 2], logic: &Logic) -> bool {
-        self.shown() && !logic.state.is_menu()
-            && (self.core_info.attack_hit(point) || (!logic.state.is_editor() && self.skip_bounds().contains(point[0], point[1])))
-    }
     pub fn input(&mut self, event: &UiInput, logic: &Logic) -> Vec<UiAction> {
-        if !self.shown() || logic.state.is_menu() { return Vec::new(); }
+        if !self.shown() || logic.state.is_editor() || logic.state.is_menu() {
+            return Vec::new();
+        }
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [*x, *y],
             UiInput::PointerDown => {
-                self.core_info.pointer_down(self.pointer);
-                self.pressed = !logic.state.is_editor() && self.skip_bounds().contains(self.pointer[0], self.pointer[1])
+                self.pressed = self.can_skip_wave(logic)
+                    && self
+                        .skip_bounds()
+                        .contains(self.pointer[0], self.pointer[1])
             }
             UiInput::PointerUp => {
-                if let Some(core) = self.core_info.pointer_up(self.pointer) {
-                    return vec![UiAction::PanToCore(core)];
-                }
                 let pressed = std::mem::take(&mut self.pressed);
                 if pressed
                     && self.can_skip_wave(logic)
@@ -361,9 +354,6 @@ impl HudFragment {
         bundle: &Bundle,
         objective_texts: &[String],
         player: Option<&HudPlayerDisplay<'_>>,
-        metrics: &impl TextMetrics,
-        icons: &ContentIcons,
-        bar_top_width: f32,
     ) {
         if !self.shown() || logic.state.is_menu() {
             return;
@@ -461,10 +451,13 @@ impl HudFragment {
             };
             list.nine_patch(region, skip.rect(), self.scale);
             if enabled {
-                crate::ui::icon_draw::centered(
-                    list,
-                    icon_code("play").unwrap(),
+                list.text(
+                    icon_code("play").unwrap().to_string(),
                     [skip.x + skip.width / 2.0, skip.y + skip.height / 2.0],
+                    self.scale,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Icon,
                 );
             }
         }
@@ -498,7 +491,17 @@ impl HudFragment {
                 FontKind::Outline,
             );
         }
-        self.core_info.draw(list, logic, bundle, metrics, icons, self.delta, bar_top_width);
+        if self.hud_alpha >= 0.001 {
+            list.color = alpha(WHITE, self.hud_alpha);
+            list.text(
+                &self.hud_text,
+                [self.width / 2.0, self.height - 70.0 * self.scale],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Outline,
+            );
+        }
         list.reset();
     }
 }

@@ -423,13 +423,16 @@ impl MenuFragment {
             list.color = alpha(WHITE, opacity);
             if self.platform.mobile {
                 if let Some(glyph) = icon_code(&button.icon) {
-                    crate::ui::icon_draw::centered(
-                        list,
-                        glyph,
+                    list.text(
+                        glyph.to_string(),
                         [
                             bounds.x + bounds.width / 2.0,
                             bounds.y + bounds.height * 0.64,
                         ],
+                        self.scale,
+                        0.0,
+                        align::CENTER,
+                        FontKind::Icon,
                     );
                 }
                 list.text(
@@ -442,10 +445,13 @@ impl MenuFragment {
                 );
             } else {
                 if let Some(glyph) = icon_code(&button.icon) {
-                    crate::ui::icon_draw::centered(
-                        list,
-                        glyph,
+                    list.text(
+                        glyph.to_string(),
                         [bounds.x + 26.0 * self.scale, bounds.y + bounds.height / 2.0],
+                        self.scale,
+                        0.0,
+                        align::CENTER,
+                        FontKind::Icon,
                     );
                 }
                 list.text(
@@ -490,13 +496,16 @@ impl MenuFragment {
                 bounds.height,
                 0.0,
             );
-            crate::ui::icon_draw::centered(
-                list,
-                icon_code("discord").unwrap(),
+            list.text(
+                icon_code("discord").unwrap().to_string(),
                 [
                     bounds.x + bounds.width / 2.0 + 5.0 * self.scale,
                     bounds.y + bounds.height / 2.0 - 4.5 * self.scale,
                 ],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Icon,
             );
         }
         list.reset();

@@ -1,44 +1,4 @@
-> Latest release build160 (Rust port), internal snapshot149a: fixed1973-file source; versioned desktop/Sound, Loadout and Surface acceptance. [SNAPSHOT149A](SNAPSHOT149A.md) records exact scope and matched delivery. Whole-game parity remains unfinished; visual approval is false.
-
-> Latest release build160 (Rust port), internal snapshot136a: placement previews, representative liquid graphics, same-version local join/construction and bounded Fi operations have explicit acceptance. Snapshot136a is not the game build number. [SNAPSHOT136A](SNAPSHOT136A.md) records exact scope, limits and its own successful workspace/desktop/server builds.
-
-> Latest134c: menu/Call, text editing, editor terrain and Chat observations retain their original130a?134c versions. Desktop134c and proven134a server/workspace reuse are separate evidence. [SNAPSHOT134C](SNAPSHOT134C.md) records exact scope and limits.
-
-> Latest129a: production/defense and logic UI observations remain128a/128b; bounded GlobalVars API and startup are129a. [SNAPSHOT129A](SNAPSHOT129A.md) records exact scope, unverified branches and matched delivery.
-
-> Latest126c: versioned GC/API/desktop evidence and actual command, Objective and mod-gate UI acceptance. [SNAPSHOT126C](SNAPSHOT126C.md). Full-game/all-mod parity remains incomplete.
-
-> Latest125e: original ItemTurret ammo bar restored; actual Salvo empty/full/consumed states accepted. [SNAPSHOT125E](SNAPSHOT125E.md).
-
-> Latest125d: campaign lifecycle UI and shared Console API increment; exact versioned native scope is in [SNAPSHOT125D](SNAPSHOT125D.md).
-
-> Latest124b: six native Console read/mutation expressions accepted with changes restored; named-field scope and build reuse are documented in [SNAPSHOT124B](SNAPSHOT124B.md). Historical123g NOT_SENT remains unchanged.
-
-> Latest123g: shared runtime objects and payload save/load work; exact current runtime acceptance and remaining scope are in [SNAPSHOT123G](SNAPSHOT123G.md). Console read/write was NOT_SENT.
-
-> Latest 122c: Quasar transparent shields/hover and immediate Join opening accepted; HTTP server-list success, server connection, shield depletion and event/save semantics remain unverified. [SNAPSHOT122C](SNAPSHOT122C.md).
-
-> Latest 117e: fixed desktop/server builds and actual Maze copper transport, minimap and developer phase counters accepted. Subsequent review of existing 115t captures measured zero core-panel drift; the repair is retained in 117e. General turret fidelity remains open. [SNAPSHOT117E](SNAPSHOT117E.md).
-
-> Latest115u: actual Graphics-list wheel direction passed; conveyor source size corrected, carried-item visual acceptance pending. Hover/core/turret visuals remain unresolved. Root/bundle115u. [SNAPSHOT115U](SNAPSHOT115U.md).
-
-> Latest115t: same-settings Join crash replay passed; core projection source fix included, visual acceptance pending; turret detail not fixed. Root/bundle115t. [SNAPSHOT115T](SNAPSHOT115T.md).
-
-> Latest115s: fixed Builder runtime dependency closure; actual loopback Maze construction, Evoke factory/release/continued runtime, both saved worlds and natural exits0/0. Complete AI behavior is not asserted; active-Quit Connection closed UI issue remains. Root/bundle115s, no new wrapper native. See [SNAPSHOT115S](SNAPSHOT115S.md); prior FPS and native scopes retain their original dates.
-
-> Latest115r: two-file sprite-batching/cap-deadline correction; focused cap/VSync UI and real Wasteland scene accepted with natural exit0. Root/bundle115r; no new wrapper native. Cap120 observed78.5FPS. See [SNAPSHOT115R](SNAPSHOT115R.md); older scopes retain original dates.
-
-> Latest115p: accepted presentation FPS during pause, title drag, +/- and wheel scaling, persistent geometry. Root and bundle115p; no repeated wrapper native. See [SNAPSHOT115P](SNAPSHOT115P.md). Older records retain original dates and scopes.
-
-> Latest115c: fixed check/build, original build/save/reset/load plus cached CopperWall, and Planet/Research-return passed. Root EXE115c; bundle114c. No115c Launch. See [SNAPSHOT115C](SNAPSHOT115C.md); older records below retain their original dates and scopes.
-
-> Latest114c: fixed check/build, actual Campaign-entry/Universe progression and existing build/save/reset/load baseline passed; installed root and bundle are114c. See [SNAPSHOT114C](SNAPSHOT114C.md) for exact evidence, preserved historical failures and remaining work. Older records below retain their original dates and scopes.
-
-> 最新114b仅为源码进度检查点：workspace check通过，未build/native；根EXE与内嵌版保持112。具体新范围、历史失败和脚本缺口见 [SNAPSHOT114B](SNAPSHOT114B.md)。以下旧记录保留原时间及范围。
-
 # 原版完整功能验收矩阵
-
-> Historical document retained from snapshot05a. Its feature, ownership and approval statements describe that published snapshot, not diagnostic43. Current checkpoint limits and changed module-chain review status are documented in WIP43.md.
 
 本矩阵面向 `upstream-lock.json` 固定版本的完整 Mindustry，不把已经写出的模块重新定义为最终范围。证据来自当前源码、模块实施记录和实际构建/运行结果；文件映射数量不是游戏功能完成率。
 

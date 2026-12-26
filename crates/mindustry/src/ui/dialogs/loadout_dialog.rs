@@ -1,14 +1,13 @@
 // Source: core/src/mindustry/ui/dialogs/LoadoutDialog.java
 use crate::ui::{
     Bundle, Styles, UiInput,
-    element::{Bounds, TextMetrics, WHITE},
-    menu_builder::MenuAssetSource,
+    element::{Bounds, WHITE},
     fonts::icon_code,
 };
 use crate::{
-    arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldFilter, TextFieldInput, TextFieldKey, TextFieldStyle},
+    ContentId,
     graphics::draw::{DrawList, FontKind, align},
-    type_::{Item, ItemSeq, ItemStackRef, ItemStackSeqRef, ItemStore},
+    type_::{Item, ItemSeq, ItemStack},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -32,11 +31,8 @@ pub struct LoadoutDialog {
     pub shown: bool,
     pub mobile: bool,
     capacity: i32,
-    stacks: ItemStackSeqRef,
+    stacks: Vec<ItemStack>,
     editing: Option<(usize, String)>,
-    amount_editor: Option<TextField>,
-    field_style: TextFieldStyle,
-    text_commands: Vec<TextFieldCommand>,
     width: f32,
     height: f32,
     scale: f32,
@@ -50,11 +46,8 @@ impl Default for LoadoutDialog {
             shown: false,
             mobile: false,
             capacity: 0,
-            stacks: ItemStackSeqRef::new(),
+            stacks: Vec::new(),
             editing: None,
-            amount_editor: None,
-            field_style: TextFieldStyle::default(),
-            text_commands: Vec::new(),
             width: 0.0,
             height: 0.0,
             scale: 1.0,
@@ -65,62 +58,13 @@ impl Default for LoadoutDialog {
     }
 }
 impl LoadoutDialog {
-    pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
-        self.field_style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.scale);
-    }
-    pub fn focused_text_field_id(&self) -> Option<u64> {
-        if !self.shown || self.editing.is_none() { return None; }
-        self.amount_editor.as_ref().filter(|field| field.focused()).map(TextField::instance_id)
-    }
-    pub fn cancel_native_repeat(&mut self, field_id: u64) {
-        if let Some(field) = &mut self.amount_editor { field.cancel_native_repeat(field_id); }
-    }
-    pub fn take_text_commands(&mut self) -> Vec<TextFieldCommand> {
-        std::mem::take(&mut self.text_commands)
-    }
-    fn field_bounds(&self) -> Bounds {
-        Bounds::new(self.width / 2.0 - 200.0 * self.scale,
-            self.height / 2.0 - 20.0 * self.scale, 400.0 * self.scale, 50.0 * self.scale)
-    }
-    pub fn prepare_text(&mut self, metrics: &impl TextMetrics) {
-        let bounds = self.field_bounds();
-        if let Some(field) = &mut self.amount_editor {
-            field.style = self.field_style.clone();
-            field.scale = self.scale;
-            field.mobile = self.mobile;
-            field.set_focused(self.shown && self.editing.is_some());
-            field.set_bounds(bounds, metrics);
-            field.prepare(metrics);
-            field.input(&UiInput::PointerMoved { x: self.pointer[0], y: self.pointer[1] }, metrics);
-        }
-    }
-    fn close_editor(&mut self) {
-        self.editing = None;
-        self.amount_editor = None;
-    }
-    fn input_text(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> bool {
-        let Some(field) = &mut self.amount_editor else { return false; };
-        let response = field.input(event, metrics);
-        if response.changed { self.editing.as_mut().unwrap().1 = field.text().unwrap(); }
-        for command in response.commands {
-            match command {
-                TextFieldCommand::Typed(_) => {},
-                // Only one field belongs to this modal popup.
-                TextFieldCommand::TraverseFocus { .. } =>
-                    self.text_commands.push(TextFieldCommand::OnscreenKeyboard(false)),
-                command => self.text_commands.push(command),
-            }
-        }
-        response.handled
-    }
     pub fn show(
         &mut self,
         capacity: i32,
-        original: &ItemStackSeqRef,
-        items: &ItemStore,
+        original: &[ItemStack],
+        items: &[Item],
         validator: impl Fn(&Item) -> bool,
     ) {
-        self.close_editor();
         self.capacity = capacity;
         self.reseed(original, items, validator);
         self.shown = true;
@@ -128,31 +72,31 @@ impl LoadoutDialog {
     }
     pub fn reseed(
         &mut self,
-        original: &ItemStackSeqRef,
-        items: &ItemStore,
+        original: &[ItemStack],
+        items: &[Item],
         validator: impl Fn(&Item) -> bool,
     ) {
-        self.stacks = ItemStackSeqRef::from_stacks(original.iter().map(|stack| stack.copy(&crate::content::Items::copper_reference())).collect());
+        self.stacks = original.to_vec();
         for item in items {
             if validator(item)
                 && !item.is_hidden()
-                && !self.stacks.iter().any(|stack| stack.borrow().item.as_ref() == Some(&item.reference()))
+                && !self.stacks.iter().any(|stack| stack.item == item.id)
             {
-                self.stacks.push(ItemStackRef::from_item(item.reference(), 0));
+                self.stacks.push(ItemStack::new(item.id, 0));
             }
         }
-        self.stacks.sort_by_key(|stack| items.resolve(stack.borrow().item.as_ref().unwrap()).id());
+        self.stacks.sort_by_key(|stack| stack.item);
     }
-    pub fn hide(&mut self, original: &mut ItemStackSeqRef) {
+    pub fn hide(&mut self, original: &mut Vec<ItemStack>) {
         original.clear();
-        original.extend(self.stacks.iter().filter(|stack| stack.amount() > 0));
+        original.extend(self.stacks.iter().copied().filter(|stack| stack.amount > 0));
         self.shown = false;
-        self.close_editor();
     }
-    pub fn max_items(&mut self, total: Option<&ItemSeq>, items: &ItemStore) {
-        for stack in &self.stacks {
-            let amount = total.map_or(self.capacity, |total| self.capacity.min(total.get(items.resolve(stack.borrow().item.as_ref().unwrap()).id())).max(0));
-            stack.borrow_mut().amount = amount;
+    pub fn max_items(&mut self, total: Option<&ItemSeq>) {
+        for stack in &mut self.stacks {
+            stack.amount = total.map_or(self.capacity, |total| {
+                self.capacity.min(total.get(stack.item)).max(0)
+            });
         }
     }
     pub fn step(amount: i32) -> i32 {
@@ -267,19 +211,10 @@ impl LoadoutDialog {
         None
     }
     pub fn enter(&mut self) -> Option<LoadoutAction> {
-        if self
-            .editing
-            .as_ref()
-            .is_none_or(|(_, text)| text.is_empty())
-        {
-            return None;
-        }
         let (index, text) = self.editing.take()?;
-        self.amount_editor = None;
-        let amount = crate::arc::util::strings::parse_int(&text, i32::MIN);
-        match amount {
-            amount if amount >= 0 && amount <= self.capacity => {
-                self.stacks.get(index).unwrap().borrow_mut().amount = amount;
+        match text.parse::<i32>() {
+            Ok(amount) if amount >= 0 && amount <= self.capacity => {
+                self.stacks[index].amount = amount;
                 Some(LoadoutAction::Updated)
             }
             _ => Some(LoadoutAction::InvalidAmount(self.capacity)),
@@ -288,23 +223,14 @@ impl LoadoutDialog {
     pub fn input(
         &mut self,
         event: UiInput,
-        original: &mut ItemStackSeqRef,
+        original: &mut Vec<ItemStack>,
         total: Option<&ItemSeq>,
-        items: &ItemStore,
-        metrics: &impl TextMetrics,
     ) -> Option<LoadoutAction> {
-        if let UiInput::PointerMoved { x, y } = &event { self.pointer = [*x, *y]; }
-        self.prepare_text(metrics);
-        if matches!(&event, UiInput::KeyEnter | UiInput::KeyShiftEnter
-            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }))
-        { return self.enter(); }
-        if !matches!(&event, UiInput::KeyEscape) && self.input_text(&event, metrics) { return None; }
         match event {
-            UiInput::KeyEnter => return self.enter(),
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => {
                 if self.editing.is_some() {
-                    self.close_editor();
+                    self.editing = None;
                 } else {
                     self.hide(original);
                     return Some(LoadoutAction::Hidden);
@@ -320,21 +246,19 @@ impl LoadoutDialog {
                             return Some(LoadoutAction::Hidden);
                         }
                         Some(Hit::Max) => {
-                            self.max_items(total, items);
+                            self.max_items(total);
                             return Some(LoadoutAction::Updated);
                         }
                         Some(Hit::Reset) => return Some(LoadoutAction::Reset),
-                        Some(Hit::Cancel) => self.close_editor(),
+                        Some(Hit::Cancel) => self.editing = None,
                         Some(Hit::Accept) => return self.enter(),
                         Some(Hit::Minus(index)) => {
-                            let reference = self.stacks.get(index).unwrap();
-                            let mut stack = reference.borrow_mut();
+                            let stack = &mut self.stacks[index];
                             stack.amount = (stack.amount - Self::step(stack.amount)).max(0);
                             return Some(LoadoutAction::Updated);
                         }
                         Some(Hit::Plus(index)) => {
-                            let reference = self.stacks.get(index).unwrap();
-                            let mut stack = reference.borrow_mut();
+                            let stack = &mut self.stacks[index];
                             stack.amount = stack
                                 .amount
                                 .wrapping_add(Self::step(stack.amount))
@@ -342,15 +266,7 @@ impl LoadoutDialog {
                             return Some(LoadoutAction::Updated);
                         }
                         Some(Hit::Edit(index)) => {
-                            let text = self.stacks.get(index).unwrap().amount().to_string();
-                            let mut field = TextField::new(&text, metrics);
-                            field.max_length = 10;
-                            field.filter = Some(TextFieldFilter::DigitsOnly);
-                            field.set_cursor_position(text.encode_utf16().count());
-                            field.set_focused(true);
-                            self.amount_editor = Some(field);
-                            self.editing = Some((index, text));
-                            self.prepare_text(metrics);
+                            self.editing = Some((index, self.stacks[index].amount.to_string()))
                         }
                         None => {}
                     }
@@ -361,17 +277,31 @@ impl LoadoutDialog {
                 self.scroll = (self.scroll + amount * 40.0 * self.scale)
                     .clamp(0.0, (height - self.pane().height).max(0.0));
             }
+            UiInput::Text(text) => {
+                if let Some((_, value)) = &mut self.editing {
+                    for character in text.chars().filter(char::is_ascii_digit) {
+                        if value.len() == 10 {
+                            break;
+                        }
+                        value.push(character);
+                    }
+                }
+            }
+            UiInput::KeyBackspace => {
+                if let Some((_, value)) = &mut self.editing {
+                    value.pop();
+                }
+            }
             _ => {}
         }
         None
     }
-    pub fn edited_item(&self) -> Option<crate::ctype::ContentRef> {
+    pub fn edited_item(&self) -> Option<ContentId> {
         self.editing
             .as_ref()
-            .map(|(index, _)| self.stacks.get(*index).unwrap().borrow().item.as_ref().unwrap().clone())
+            .map(|(index, _)| self.stacks[*index].item)
     }
-    pub fn draw(&mut self, list: &mut DrawList, items: &ItemStore, bundle: &Bundle, styles: &Styles, metrics: &impl TextMetrics) {
-        self.prepare_text(metrics);
+    pub fn draw(&self, list: &mut DrawList, items: &[Item], bundle: &Bundle, styles: &Styles) {
         list.z = crate::graphics::Layer::MAX + 1.0;
         styles
             .get("defaultDialog")
@@ -420,22 +350,26 @@ impl LoadoutDialog {
                     .unwrap()
                     .draw(list, bounds, self.scale, 1.0);
                 list.color = WHITE;
-                let center = [bounds.x + 20.0 * self.scale, bounds.y + 20.0 * self.scale];
-                if i == 2 {
-                    crate::ui::icon_draw::centered(list, icon_code("pencil").unwrap(), center);
-                } else {
-                    list.text(
-                        if i == 0 { "-" } else { "+" },
-                        center,
-                        self.scale,
-                        0.0,
-                        align::CENTER,
-                        FontKind::Default,
-                    );
-                }
+                list.text(
+                    if i == 0 {
+                        "-".into()
+                    } else if i == 1 {
+                        "+".into()
+                    } else {
+                        icon_code("pencil").unwrap().to_string()
+                    },
+                    [bounds.x + 20.0 * self.scale, bounds.y + 20.0 * self.scale],
+                    self.scale,
+                    0.0,
+                    align::CENTER,
+                    if i == 2 {
+                        FontKind::Icon
+                    } else {
+                        FontKind::Default
+                    },
+                );
             }
-            let item_ref = stack.borrow().item.as_ref().unwrap().clone();
-            let item = items.resolve(&item_ref);
+            let item = &items[stack.item as usize];
             let icon = item
                 .ui_icon
                 .as_ref()
@@ -450,7 +384,7 @@ impl LoadoutDialog {
                 0.0,
             );
             list.text(
-                stack.amount().to_string(),
+                stack.amount.to_string(),
                 [row.x + 156.0 * self.scale, row.y + 24.0 * self.scale],
                 self.scale,
                 0.0,
@@ -495,14 +429,33 @@ impl LoadoutDialog {
             );
             list.color = WHITE;
             list.text(
-                &items.resolve(self.stacks.get(*index).unwrap().borrow().item.as_ref().unwrap()).localized_name,
+                &items[self.stacks[*index].item as usize].localized_name,
                 [self.width / 2.0, self.height / 2.0 + 55.0 * self.scale],
                 self.scale,
                 0.0,
                 align::CENTER,
                 FontKind::Default,
             );
-            self.amount_editor.as_mut().unwrap().draw(list, metrics, 1.0);
+            let field = Bounds::new(
+                self.width / 2.0 - 200.0 * self.scale,
+                self.height / 2.0 - 20.0 * self.scale,
+                400.0 * self.scale,
+                50.0 * self.scale,
+            );
+            styles
+                .get("defaultField")
+                .drawable("background")
+                .unwrap()
+                .draw(list, field, self.scale, 1.0);
+            list.color = WHITE;
+            list.text(
+                text,
+                [field.x + 4.0 * self.scale, field.y + 25.0 * self.scale],
+                self.scale,
+                0.0,
+                align::LEFT,
+                FontKind::Default,
+            );
             for accept in [false, true] {
                 let bounds = self.popup_button(accept);
                 let enabled = !accept || !text.is_empty();

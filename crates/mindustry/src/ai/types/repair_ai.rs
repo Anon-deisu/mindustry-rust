@@ -1,13 +1,13 @@
 // Source: core/src/mindustry/ai/types/RepairAI.java
 use super::AiContext;
 use crate::{
+    EntityId,
     arc::math::{Angles, Vec2},
     entities::{
         comp::unit_comp::Unit,
-        units::{ai_controller::AIController, weapon_mount::WeaponTargetRef},
+        units::{ai_controller::AIController, weapon_mount::WeaponTargetId},
     },
     type_::UnitType,
-    world::BuildingRef,
 };
 
 pub const RETREAT_DISTANCE: f32 = 160.0;
@@ -16,9 +16,9 @@ pub const RETREAT_DELAY: f32 = 180.0;
 #[derive(Clone, Debug)]
 pub struct RepairAI {
     pub base: AIController,
-    pub avoid: Option<WeaponTargetRef>,
+    pub avoid: Option<WeaponTargetId>,
     pub retreat_timer: f32,
-    pub damaged_target: Option<BuildingRef>,
+    pub damaged_target: Option<EntityId>,
 }
 impl RepairAI {
     pub fn new(base: AIController) -> Self {
@@ -36,22 +36,15 @@ impl RepairAI {
         context: &AiContext<'_>,
     ) {
         if self.base.timer_get(0, context.time, 15.0) {
-            self.damaged_target = context
-                .world
-                .block_indexer
-                .find_damaged(context.world, unit.team, unit.x, unit.y)
-                .map(|id| context.world.buildings[&id].object_ref());
-            if self.damaged_target.as_ref().is_some_and(|reference| {
-                let building = context.world.resolve_building_ref_with_detached(
-                    context.units,
-                    reference,
-                    &[],
-                    &[unit],
-                    &[],
-                );
+            self.damaged_target =
                 context
                     .world
-                    .resolve_block(&building.block)
+                    .block_indexer
+                    .find_damaged(context.world, unit.team, unit.x, unit.y);
+            if self.damaged_target.is_some_and(|id| {
+                context
+                    .world
+                    .block(context.world.buildings[&id].block)
                     .subclass
                     .as_deref()
                     == Some("ConstructBlock")
@@ -59,8 +52,8 @@ impl RepairAI {
                 self.damaged_target = None;
             }
         }
-        if let Some(reference) = &self.damaged_target {
-            self.base.target = Some(WeaponTargetRef::Building(reference.clone()));
+        if let Some(id) = self.damaged_target {
+            self.base.target = Some(WeaponTargetId::Building(id));
         } else {
             self.base.update_targeting(unit, definition, context);
         }
@@ -72,15 +65,8 @@ impl RepairAI {
         context: &AiContext<'_>,
         hold_position: bool,
     ) {
-        let target = self
-            .base
-            .target
-            .as_ref()
-            .map(|reference| context.target_with_detached(reference, Some(unit)));
-        let building = matches!(
-            self.base.target.as_ref(),
-            Some(WeaponTargetRef::Building(_))
-        );
+        let target = self.base.target.and_then(|id| context.target(id));
+        let building = matches!(self.base.target, Some(WeaponTargetId::Building(_)));
         if building {
             let shoot = target.as_ref().is_some_and(|target| {
                 unit.within(target.position.x, target.position.y, definition.range)
@@ -151,8 +137,7 @@ impl RepairAI {
                         false,
                         false,
                     )
-                    .as_ref()
-                    .map(|reference| context.target_with_detached(reference, Some(unit)))
+                    .and_then(|id| context.target(id))
                 {
                     if !unit.within(core.position.x, core.position.y, RETREAT_DISTANCE) {
                         self.base.move_to(

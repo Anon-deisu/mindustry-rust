@@ -135,23 +135,12 @@ impl FileChooserRequest {
                                 .any(|allowed| allowed.eq_ignore_ascii_case(extension))
                         });
                 if !matches {
-                    replace_extension(file, &self.extensions[0]);
+                    file.set_extension(&self.extensions[0]);
                 }
             }
         }
         self.handle_choose_result(files)
     }
-}
-
-/// Fi.nameWithoutExtension removes the final dot even for names such as `.save`.
-pub(super) fn replace_extension(path: &mut PathBuf, extension: &str) {
-    let name = path.file_name().unwrap().to_string_lossy();
-    let stem = match name.rfind('.') {
-        Some(index) => &name[..index],
-        None => &name,
-    };
-    let replacement = format!("{stem}.{extension}");
-    path.set_file_name(replacement);
 }
 
 /// Arc Strings.sanitizeFilename: Windows reserved basenames plus the exact forbidden character set.

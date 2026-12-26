@@ -189,7 +189,7 @@ impl WeatherDialog {
             let visible: Vec<_> = weather.iter().filter(|w| !w.hidden).collect();
             for (index, w) in visible.iter().enumerate() {
                 if has(self.option(index, visible.len())) {
-                    return Some(Hit::Weather(w.id()));
+                    return Some(Hit::Weather(w.id));
                 }
             }
             return None;
@@ -372,10 +372,13 @@ impl WeatherDialog {
                     "imageUpColor"
                 })
                 .unwrap();
-            crate::ui::icon_draw::centered(
-                list,
-                icon_code("cancel").unwrap(),
+            list.text(
+                icon_code("cancel").unwrap().to_string(),
                 [delete.x + 21.0 * self.scale, delete.y + 21.0 * self.scale],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Icon,
             );
             for field in Field::ALL {
                 let b = self.field(index, field);

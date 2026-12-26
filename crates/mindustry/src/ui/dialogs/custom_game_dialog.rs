@@ -42,17 +42,17 @@ impl CustomGameDialog {
         }
         if let Some(index) = self.list.input(event) {
             let map = self.list.maps[index].clone();
-            let preview = self.list.previews.get(&map.reference()).cloned();
+            let preview = self.list.previews.get(&map.file).cloned();
             self.play.show(map, preview);
         }
         Vec::new()
     }
-    pub fn draw(&mut self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, metrics: &impl crate::ui::element::TextMetrics) {
+    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
         if self.list.shown {
             self.list.draw(list, bundle, styles);
         }
         if self.play.shown {
-            self.play.draw(list, bundle, styles, metrics);
+            self.play.draw(list, bundle, styles);
         }
     }
 }

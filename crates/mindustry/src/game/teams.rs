@@ -1,12 +1,9 @@
 // Source: core/src/mindustry/game/Teams.java
 use super::{
-    Rules, TeamUnitCount, TeamUnitCountRef, TeamUnitCounts,
+    Rules,
     team::{CRUX, DERELICT, NEOPLASTIC},
 };
-use crate::entities::unit_ref::UnitRef;
-use crate::ctype::ContentRef;
-use crate::{ContentId, EntityId, TeamId};
-use crate::{entities::UnitWorld, world::BuildingRef};
+use crate::{ContentId, EntityId, TeamId, TilePosition};
 use std::collections::{HashMap, VecDeque};
 use std::{
     cell::{Ref, RefCell, RefMut},
@@ -20,7 +17,7 @@ pub type TeamBuildingIndices = [TeamBuildingIndexRef; 256];
 #[derive(Debug, Default)]
 pub struct TeamBuildingIndex {
     pub buildings: Vec<EntityId>,
-    pub building_types: HashMap<ContentRef, Vec<EntityId>>,
+    pub building_types: HashMap<ContentId, Vec<EntityId>>,
     pub unit_cap: i32,
     indices: HashMap<EntityId, (usize, usize)>,
 }
@@ -33,8 +30,8 @@ impl TeamBuildingIndex {
     }
 
     /// BlockIndexer.process: append to both unordered sequences and cache their indices.
-    pub fn process(&mut self, id: EntityId, block: &ContentRef, unit_cap_modifier: i32) {
-        let target_types = self.building_types.entry(block.clone()).or_default();
+    pub fn process(&mut self, id: EntityId, block: ContentId, unit_cap_modifier: i32) {
+        let target_types = self.building_types.entry(block).or_default();
         self.indices
             .insert(id, (self.buildings.len(), target_types.len()));
         self.buildings.push(id);
@@ -43,7 +40,7 @@ impl TeamBuildingIndex {
     }
 
     /// BlockIndexer.removeIndex: use the cached index, then the source identity search.
-    pub fn remove(&mut self, id: EntityId, block: &ContentRef, unit_cap_modifier: i32) {
+    pub fn remove(&mut self, id: EntityId, block: ContentId, unit_cap_modifier: i32) {
         // A newly created Java Building has both cached index fields initialized to zero.
         let (build_index, type_index) = self.indices.remove(&id).unwrap_or((0, 0));
         let index = if self.buildings.get(build_index) == Some(&id) {
@@ -57,7 +54,7 @@ impl TeamBuildingIndex {
                 self.indices.get_mut(&moved).unwrap().0 = index;
             }
         }
-        let target_types = self.building_types.entry(block.clone()).or_default();
+        let target_types = self.building_types.entry(block).or_default();
         let index = if target_types.get(type_index) == Some(&id) {
             Some(type_index)
         } else {
@@ -78,13 +75,14 @@ pub struct TeamData {
     pub team: TeamId,
     pub core_enemies: Vec<TeamId>,
     pub plans: RefCell<VecDeque<BlockPlanRef>>,
-    pub cores: Vec<BuildingRef>,
-    pub last_core: Option<BuildingRef>,
+    pub cores: Vec<TilePosition>,
+    pub last_core: Option<TilePosition>,
     pub building_index: TeamBuildingIndexRef,
-    pub unit_counts: TeamUnitCountRef,
-    pub units: Vec<UnitRef>,
+    pub unit_count: i32,
+    pub type_counts: Vec<i32>,
+    pub units: Vec<EntityId>,
     pub players: Vec<EntityId>,
-    pub units_by_type: HashMap<ContentId, Vec<UnitRef>>,
+    pub units_by_type: HashMap<ContentId, Vec<EntityId>>,
     present_flag: bool,
     clustered_counts: HashMap<i32, i32>,
     last_cluster_update_timer: f32,
@@ -98,7 +96,8 @@ impl TeamData {
             cores: Vec::new(),
             last_core: None,
             building_index: Rc::new(RefCell::new(TeamBuildingIndex::default())),
-            unit_counts: Rc::new(RefCell::new(TeamUnitCount::default())),
+            unit_count: 0,
+            type_counts: Vec::new(),
             units: Vec::new(),
             players: Vec::new(),
             units_by_type: HashMap::new(),
@@ -110,34 +109,37 @@ impl TeamData {
     pub fn buildings(&self) -> Ref<'_, Vec<EntityId>> {
         Ref::map(self.building_index.borrow(), |index| &index.buildings)
     }
-    pub fn get_buildings(&self, block: &ContentRef) -> RefMut<'_, Vec<EntityId>> {
+    pub fn get_buildings(&self, block: ContentId) -> RefMut<'_, Vec<EntityId>> {
         RefMut::map(self.building_index.borrow_mut(), |index| {
-            index.building_types.entry(block.clone()).or_default()
+            index.building_types.entry(block).or_default()
         })
     }
-    pub fn get_count(&self, block: &ContentRef) -> usize {
+    pub fn get_count(&self, block: ContentId) -> usize {
         self.building_index
             .borrow()
             .building_types
-            .get(block)
+            .get(&block)
             .map_or(0, Vec::len)
     }
     pub fn unit_cap(&self) -> i32 {
         self.building_index.borrow().unit_cap
     }
-    pub fn unit_cache(&self, unit_type: ContentId) -> Option<&[UnitRef]> {
+    pub fn unit_cache(&self, unit_type: ContentId) -> Option<&[EntityId]> {
         self.units_by_type.get(&unit_type).map(Vec::as_slice)
     }
     pub fn update_count(&mut self, unit_type: ContentId, amount: i32, content_unit_count: usize) {
-        self.unit_counts
-            .borrow_mut()
-            .update_count(Some(unit_type), amount, content_unit_count);
+        self.unit_count = self.unit_count.wrapping_add(amount).max(0);
+        if self.type_counts.len() <= unit_type as usize {
+            self.type_counts.resize(content_unit_count, 0);
+        }
+        let value = &mut self.type_counts[unit_type as usize];
+        *value = value.wrapping_add(amount).max(0);
     }
     pub fn count_type(&self, unit_type: ContentId) -> i32 {
-        self.unit_counts.borrow().count_type(unit_type)
-    }
-    pub fn unit_count(&self) -> i32 {
-        self.unit_counts.borrow().unit_count
+        self.type_counts
+            .get(unit_type as usize)
+            .copied()
+            .unwrap_or(0)
     }
     pub fn active(&self, rules: &Rules) -> bool {
         (self.team == rules.wave_team && rules.waves)
@@ -154,8 +156,8 @@ impl TeamData {
     pub fn no_cores(&self) -> bool {
         self.cores.is_empty()
     }
-    pub fn core(&self) -> Option<&BuildingRef> {
-        self.cores.first()
+    pub fn core(&self) -> Option<TilePosition> {
+        self.cores.first().copied()
     }
     pub fn has_ai(&self, rules: &Rules) -> bool {
         let rule = rules.teams.get(self.team);
@@ -166,12 +168,12 @@ impl TeamData {
         x: f32,
         y: f32,
         time: f32,
-        mut unit_location: impl FnMut(&UnitRef) -> (f32, f32, bool),
+        mut unit_location: impl FnMut(EntityId) -> (f32, f32, bool),
     ) -> i32 {
         if time > self.last_cluster_update_timer + 10.0 {
             self.last_cluster_update_timer = time;
             self.clustered_counts.clear();
-            for unit in &self.units {
+            for &unit in &self.units {
                 let (x, y, flying) = unit_location(unit);
                 if !flying {
                     *self
@@ -196,7 +198,7 @@ pub struct Teams {
     map: Box<[Option<Box<TeamData>>; 256]>,
     pub active: Vec<TeamId>,
     pub present: Vec<TeamId>,
-    pub bosses: Vec<UnitRef>,
+    pub bosses: Vec<EntityId>,
 }
 impl Default for Teams {
     fn default() -> Self {
@@ -215,24 +217,19 @@ impl Teams {
     pub fn building_indices(&mut self) -> TeamBuildingIndices {
         std::array::from_fn(|id| Rc::clone(&self.get_mut(id as TeamId).building_index))
     }
-    /// Bind the same counts to UnitWorld before its source add/remove lifecycle can run.
-    pub fn unit_counts(&mut self) -> TeamUnitCounts {
-        std::array::from_fn(|id| Rc::clone(&self.get_mut(id as TeamId).unit_counts))
-    }
     pub fn closest_enemy_core<'a>(
         &self,
         x: f32,
         y: f32,
         team: TeamId,
         world: &'a crate::core::World,
-        units: &'a UnitWorld,
     ) -> Option<&'a crate::world::Building> {
         let mut closest = None;
         let mut closest_distance = f32::MAX;
         if let Some(data) = self.get(team) {
             for &enemy in &data.core_enemies {
-                for reference in self.cores(enemy) {
-                    let core = world.resolve_building_ref(units, reference, None);
+                for &position in self.cores(enemy) {
+                    let core = world.build_at(position).unwrap();
                     let distance = (x - core.x) * (x - core.x) + (y - core.y) * (y - core.y);
                     if closest_distance > distance {
                         closest = Some(core);
@@ -249,12 +246,11 @@ impl Teams {
         y: f32,
         team: TeamId,
         world: &'a crate::core::World,
-        units: &'a UnitWorld,
     ) -> Option<&'a crate::world::Building> {
         let mut closest = None;
         let mut closest_distance = f32::MAX;
-        for reference in self.cores(team) {
-            let core = world.resolve_building_ref(units, reference, None);
+        for &position in self.cores(team) {
+            let core = world.build_at(position).unwrap();
             let distance = (x - core.x) * (x - core.x) + (y - core.y) * (y - core.y);
             if closest_distance > distance {
                 closest = Some(core);
@@ -270,7 +266,6 @@ impl Teams {
         y: f32,
         rules: &Rules,
         world: &crate::core::World,
-        units: &UnitWorld,
     ) -> bool {
         self.active
             .iter()
@@ -278,8 +273,8 @@ impl Teams {
             .filter(|&other| other != team && rules.teams.get(other).protect_cores)
             .any(|other| {
                 let radius = rules.build_radius(other) + crate::world::TILE_SIZE;
-                self.cores(other).iter().any(|reference| {
-                    let core = world.resolve_building_ref(units, reference, None);
+                self.cores(other).iter().any(|&position| {
+                    let core = world.build_at(position).unwrap();
                     (core.x - x) * (core.x - x) + (core.y - y) * (core.y - y) <= radius * radius
                 })
             })
@@ -292,15 +287,14 @@ impl Teams {
         radius: f32,
         rules: &Rules,
         world: &crate::core::World,
-        units: &UnitWorld,
     ) -> bool {
         self.active
             .iter()
             .copied()
             .filter(|&other| other != team && rules.teams.get(other).protect_cores)
             .any(|other| {
-                self.cores(other).iter().any(|reference| {
-                    let core = world.resolve_building_ref(units, reference, None);
+                self.cores(other).iter().any(|&position| {
+                    let core = world.build_at(position).unwrap();
                     (core.x - x) * (core.x - x) + (core.y - y) * (core.y - y) <= radius * radius
                 })
             })
@@ -310,12 +304,11 @@ impl Teams {
         team: TeamId,
         world: &crate::core::World,
         mut visit: impl FnMut(&crate::world::Building),
-        units: &UnitWorld,
     ) {
         for &other in &self.active {
             if other != team {
-                for reference in self.cores(other) {
-                    visit(world.resolve_building_ref(units, reference, None));
+                for &position in self.cores(other) {
+                    visit(world.build_at(position).unwrap());
                 }
             }
         }
@@ -326,10 +319,10 @@ impl Teams {
     pub fn get_mut(&mut self, team: TeamId) -> &mut TeamData {
         self.map[usize::from(team)].get_or_insert_with(|| Box::new(TeamData::new(team)))
     }
-    pub fn cores(&self, team: TeamId) -> &[BuildingRef] {
+    pub fn cores(&self, team: TeamId) -> &[TilePosition] {
         self.get(team).map_or(&[], |data| data.cores.as_slice())
     }
-    pub fn player_cores(&self, rules: &Rules) -> &[BuildingRef] {
+    pub fn player_cores(&self, rules: &Rules) -> &[TilePosition] {
         self.cores(rules.default_team)
     }
     pub fn is_active(&self, team: TeamId, rules: &Rules) -> bool {
@@ -356,18 +349,16 @@ impl Teams {
             self.update_enemies(rules);
         }
     }
-    pub fn register_core(&mut self, team: TeamId, core: BuildingRef, rules: &Rules) {
+    pub fn register_core(&mut self, team: TeamId, core: TilePosition, rules: &Rules) {
         let data = self.get_mut(team);
         if !data.cores.contains(&core) {
             data.cores.push(core);
         }
         self.update_active(team, rules);
     }
-    pub fn unregister_core(&mut self, team: TeamId, core: &BuildingRef, rules: &Rules) {
+    pub fn unregister_core(&mut self, team: TeamId, core: TilePosition, rules: &Rules) {
         let data = self.get_mut(team);
-        if let Some(index) = data.cores.iter().position(|reference| reference == core) {
-            data.cores.remove(index);
-        }
+        data.cores.retain(|&id| id != core);
         if !data.active(rules) {
             self.active.retain(|&id| id != team);
             self.update_enemies(rules);
@@ -393,12 +384,13 @@ impl Teams {
         for id in 0..=255u8 {
             let data = self.get_mut(id);
             data.present_flag = !data.building_index.borrow().buildings.is_empty();
-            data.unit_counts.borrow_mut().begin_stats_update();
+            data.unit_count = 0;
             data.units.clear();
             data.players.clear();
             if let Some(core) = data.core() {
-                data.last_core = Some(core.clone());
+                data.last_core = Some(core);
             }
+            data.type_counts.fill(0);
             for units in data.units_by_type.values_mut() {
                 units.clear();
             }
@@ -407,19 +399,19 @@ impl Teams {
     pub fn record_unit(
         &mut self,
         team: TeamId,
-        unit: UnitRef,
+        id: EntityId,
         unit_type: ContentId,
         is_boss: bool,
         rules: &Rules,
         unit_type_count: usize,
     ) {
         let data = self.get_mut(team);
-        data.units.push(unit.clone());
+        data.units.push(id);
         data.present_flag = true;
-        data.units_by_type.entry(unit_type).or_default().push(unit.clone());
+        data.units_by_type.entry(unit_type).or_default().push(id);
         data.update_count(unit_type, 1, unit_type_count);
         if team == rules.wave_team && is_boss {
-            self.bosses.push(unit);
+            self.bosses.push(id);
         }
     }
     pub fn record_payload_unit(
@@ -450,7 +442,7 @@ pub struct BlockPlan {
     pub x: i16,
     pub y: i16,
     pub rotation: i16,
-    pub block: crate::ctype::ContentRef,
+    pub block: ContentId,
     pub config: Option<Rc<crate::io::type_io::Object>>,
     pub removed: bool,
 }
@@ -459,7 +451,7 @@ impl BlockPlan {
         x: i32,
         y: i32,
         rotation: i16,
-        block: crate::ctype::ContentRef,
+        block: ContentId,
         config: crate::io::type_io::Object,
     ) -> Self {
         Self {
@@ -492,12 +484,6 @@ impl BlockPlanRef {
     }
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
-    }
-    pub fn allocation_id(&self) -> usize {
-        Rc::as_ptr(&self.0) as usize
-    }
-    pub fn reference_count(&self) -> usize {
-        Rc::strong_count(&self.0)
     }
 }
 impl From<BlockPlan> for BlockPlanRef {

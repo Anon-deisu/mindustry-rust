@@ -3,11 +3,11 @@ use crate::world::meta::{Stat, Stats};
 use crate::{
     ContentId,
     arc::graphics::Color,
-    ctype::{ContentRef, ContentType, UnlockableContent},
+    ctype::{ContentType, UnlockableContent},
 };
 use std::collections::HashSet;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Liquid {
     pub unlockable: UnlockableContent,
     pub gas: bool,
@@ -24,7 +24,7 @@ pub struct Liquid {
     pub coolant: bool,
     pub move_through_blocks: bool,
     pub incinerable: bool,
-    pub effect: ContentRef,
+    pub effect: ContentId,
     /// Symbolic Fx names are resolved by the visual-effect registry, not ContentType IDs.
     pub particle_effect: String,
     pub particle_spacing: f32,
@@ -32,14 +32,14 @@ pub struct Liquid {
     pub cap_puddles: bool,
     pub vapor_effect: String,
     pub hidden: bool,
-    pub can_stay_on: HashSet<ContentRef>,
+    pub can_stay_on: HashSet<ContentId>,
     pub cell: Option<super::CellLiquid>,
 }
 impl Liquid {
     pub const ANIMATION_FRAMES: i32 = 50;
     pub const ANIMATION_SCALE_GAS: f32 = 190.0;
     pub const ANIMATION_SCALE_LIQUID: f32 = 230.0;
-    pub fn new(id: ContentId, name: impl Into<String>, color: Color, effect_none: ContentRef) -> Self {
+    pub fn new(id: ContentId, name: impl Into<String>, color: Color) -> Self {
         Self {
             unlockable: UnlockableContent::new(id, ContentType::Liquid, name),
             gas: false,
@@ -56,7 +56,7 @@ impl Liquid {
             coolant: true,
             move_through_blocks: false,
             incinerable: true,
-            effect: effect_none,
+            effect: 0,
             particle_effect: "none".to_owned(),
             particle_spacing: 60.0,
             boil_point: 2.0,
@@ -92,7 +92,7 @@ impl Liquid {
     }
     pub fn animation_frame_scaled(&self, time: f32, gas_scale: f32, liquid_scale: f32) -> i32 {
         (time / if self.gas { gas_scale } else { liquid_scale } * Self::ANIMATION_FRAMES as f32
-            + self.id() as f32 * 5.0) as i32
+            + self.id as f32 * 5.0) as i32
             % Self::ANIMATION_FRAMES
     }
     pub fn will_boil(&self, environment_heat: f32) -> bool {
@@ -158,7 +158,7 @@ impl crate::logic::Senseable for Liquid {
         match sensor {
             crate::logic::LAccess::Color => self.color.to_double_bits(),
             crate::logic::LAccess::Id => {
-                globals.lookup_logic_id(ContentType::Liquid as u8, self.id()) as f64
+                globals.lookup_logic_id(ContentType::Liquid as u8, self.id) as f64
             }
             _ => f64::NAN,
         }

@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/type/Planet.java
-use super::{Sector, SectorId, SectorPreset, SectorRef};
+use super::{Sector, SectorId, SectorPreset};
 use crate::{
     ContentId, TeamId,
     arc::{
@@ -7,11 +7,11 @@ use crate::{
         math::{Angles, Mathf, Vec3},
         settings::Settings,
     },
-    content::ContentRegistry,
-    ctype::{ContentRef, ContentType, ContentValue, UnlockableContent},
+    content::{Blocks, ContentRegistry},
+    ctype::{ContentKey, ContentType, UnlockableContent},
     game::{CampaignRules, CampaignStats, GameState, Rules},
     graphics::g3d::planet_grid::PlanetGrid,
-    world::{BlockStore, blocks::Attributes, meta::env},
+    world::{blocks::Attributes, meta::env},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -59,8 +59,8 @@ pub enum PlanetMeshSpec {
         pieces: i32,
         scale: f32,
         tint_threshold: f32,
-        base: ContentRef,
-        tint: ContentRef,
+        base: ContentId,
+        tint: ContentId,
     },
 }
 #[derive(Clone, Debug)]
@@ -91,7 +91,7 @@ pub struct Planet {
     pub generator: Option<PlanetGeneratorKind>,
     pub mesh_loader: PlanetMeshSpec,
     pub cloud_mesh_loader: Vec<CloudMeshSpec>,
-    pub sectors: Vec<SectorRef>,
+    pub sectors: Vec<Sector>,
     pub orbit_spacing: f32,
     pub radius: f32,
     pub cam_radius: f32,
@@ -148,19 +148,19 @@ pub struct Planet {
     pub launch_music: String,
     pub ambient_music: Option<Vec<String>>,
     pub dark_music: Option<Vec<String>>,
-    pub default_core: ContentRef,
+    pub default_core: ContentId,
     pub parent: Option<ContentId>,
     pub solar_system: ContentId,
     pub children: Vec<ContentId>,
     pub tech_tree: Option<usize>,
     pub launch_candidates: Vec<ContentId>,
-    pub unlocked_on_land: Vec<ContentValue>,
+    pub unlocked_on_land: Vec<ContentKey>,
     pub stat_parent: Option<ContentId>,
     pub update_group: HashSet<ContentId>,
     pub campaign_rules: CampaignRules,
     pub campaign_rule_defaults: CampaignRules,
     pub rule_setter: fn(&mut Rules),
-    pub sector_capture_replacements: HashMap<ContentRef, ContentRef>,
+    pub sector_capture_replacements: HashMap<ContentId, ContentId>,
     pub data: Option<PlanetData>,
     pub campaign_stats: CampaignStats,
 }
@@ -172,7 +172,6 @@ impl Planet {
         parent: Option<ContentId>,
         radius: f32,
         existing: &mut [Planet],
-        default_core: ContentRef,
     ) -> Self {
         let orbit_radius = parent.map_or(0.0, |parent| {
             let parent = &existing[parent as usize];
@@ -258,7 +257,7 @@ impl Planet {
             launch_music: "launch".into(),
             ambient_music: None,
             dark_music: None,
-            default_core,
+            default_core: Blocks::CORE_SHARD,
             parent,
             solar_system,
             children: Vec::new(),
@@ -282,36 +281,35 @@ impl Planet {
         planet.allow_campaign_rules = planet.is_vanilla();
         planet
     }
-    pub fn set_sector_grid(&mut self, sector_size: usize, item_count: usize, core_shard: ContentRef) {
+    pub fn set_sector_grid(&mut self, sector_size: usize, item_count: usize) {
         if sector_size > 0 {
             let grid = PlanetGrid::create(sector_size);
             self.sectors = grid
                 .tiles
                 .iter()
                 .cloned()
-                .map(|tile| SectorRef::new(Sector::new(self.id(), self.radius, tile, &grid, item_count, core_shard.clone())))
+                .map(|tile| Sector::new(self.id, self.radius, tile, &grid, item_count))
                 .collect();
-            let first = self.sectors[0].borrow();
-            let first = &first.tile;
+            let first = &self.sectors[0].tile;
             self.sector_approx_radius = first.v.dst(grid.corners[first.corners[0]].v);
             self.grid = Some(grid);
         }
     }
-    pub fn get_start_sector(&self) -> Option<std::cell::Ref<'_, Sector>> {
+    pub fn get_start_sector(&self) -> Option<&Sector> {
         if self.sectors.is_empty() {
             None
         } else {
-            Some(self.sectors[self.start_sector as usize].borrow())
+            Some(&self.sectors[self.start_sector as usize])
         }
     }
-    pub fn get_last_sector(&self, settings: &Settings) -> Option<std::cell::Ref<'_, Sector>> {
+    pub fn get_last_sector(&self, settings: &Settings) -> Option<&Sector> {
         if self.sectors.is_empty() {
             return None;
         }
         let index = settings
             .get_int_or(&format!("{}-last-sector", self.name), self.start_sector)
             .min(self.sectors.len() as i32 - 1);
-        Some(self.sectors[index as usize].borrow())
+        Some(&self.sectors[index as usize])
     }
     pub fn set_last_sector(&self, sector: SectorId, settings: &mut Settings) {
         settings.put(
@@ -327,9 +325,7 @@ impl Planet {
     }
     /// Source PlanetGenerator.getSectorSize, including the concrete generators' overrides.
     pub fn sector_size(&self, sector: &Sector) -> i32 {
-        let Some(generator) = &self.generator else {
-            return 1;
-        };
+        let Some(generator) = &self.generator else { return 1; };
         let scale = match generator {
             PlanetGeneratorKind::Serpulo => 3200.0,
             PlanetGeneratorKind::Erekir => 2000.0 * 1.07 * 6.0 / 5.0,
@@ -339,17 +335,14 @@ impl Planet {
         let size = (sector.rect.radius * scale) as i32;
         if size % 2 == 0 { size } else { size + 1 }
     }
-    pub fn get_sector(&self, id: i32) -> std::cell::Ref<'_, Sector> {
-        self.sectors[id as usize].borrow()
+    pub fn get_sector(&self, id: i32) -> &Sector {
+        &self.sectors[id as usize]
     }
-    pub fn get_sector_mut(&self, id: i32) -> std::cell::RefMut<'_, Sector> {
-        self.sectors[id as usize].borrow_mut()
-    }
-    pub fn sector_ref(&self, id: i32) -> SectorRef {
-        self.sectors[id as usize].clone()
+    pub fn get_sector_mut(&mut self, id: i32) -> &mut Sector {
+        &mut self.sectors[id as usize]
     }
     pub fn preset(&mut self, index: i32, preset: ContentId) {
-        self.sectors[index as usize].borrow_mut().preset = Some(preset);
+        self.sectors[index as usize].preset = Some(preset);
     }
     pub fn get_orbit_angle(&self, seconds: f32) -> f32 {
         (self.orbit_offset + seconds / (self.orbit_time / 360.0)) % 360.0
@@ -358,7 +351,7 @@ impl Planet {
         if self.tidal_lock {
             -self.get_orbit_angle(seconds) + 90.0
         } else {
-            (Mathf::random_seed_max(self.id() as i64 + 1, 360.0)
+            (Mathf::random_seed_max(self.id as i64 + 1, 360.0)
                 + seconds / (self.rotate_time / 360.0))
                 % 360.0
         }
@@ -379,7 +372,7 @@ impl Planet {
     }
     pub fn get_world_position(&self, planets: &[Planet], seconds: f32) -> Vec3 {
         let mut result = Vec3::ZERO;
-        let mut current = Some(self.id());
+        let mut current = Some(self.id);
         while let Some(id) = current {
             planets[id as usize].add_parent_offset(&mut result, seconds);
             current = planets[id as usize].parent;
@@ -407,19 +400,15 @@ impl Planet {
         is_game: bool,
         reset_controllers: impl FnMut(TeamId),
     ) {
-        self.apply_custom_rules(rules);
-        if !custom_game {
-            self.campaign_rules
-                .apply(self.show_rts_ai_rule, rules, is_game, reset_controllers);
-        }
-    }
-    /// The source's customGame branch does not apply campaign rules or reset controllers.
-    pub fn apply_custom_rules(&self, rules: &mut Rules) {
         (self.rule_setter)(rules);
         rules.attributes.clear();
         rules.attributes.add(&self.default_attributes);
         rules.env = self.default_env;
-        rules.planet = self.id();
+        rules.planet = self.id;
+        if !custom_game {
+            self.campaign_rules
+                .apply(self.show_rts_ai_rule, rules, is_game, reset_controllers);
+        }
     }
     pub fn apply_default_rules(&self, rules: &mut CampaignRules) {
         *rules = self.campaign_rule_defaults.clone();
@@ -454,65 +443,31 @@ impl Planet {
         }
         Ok(())
     }
-    /// Planet.init before technology-root resolution and automatic database/planet association.
-    pub fn initialize_rules_and_stats(
-        &mut self,
-        settings: &Settings,
-        registry: &ContentRegistry,
-    ) -> io::Result<()> {
+    /// The persistent-data portion of Planet.init. Technology bindings are resolved by the shared TechTree owner.
+    pub fn initialize_progression(&mut self, settings: &Settings, registry: &ContentRegistry,
+        state: &GameState, presets: &[SectorPreset]) -> io::Result<()> {
         self.campaign_rules = self.campaign_rule_defaults.clone();
         self.load_rules(settings);
         self.load_stats(settings, registry)?;
-        Ok(())
-    }
-    /// Planet.init after the shared TechTree owner has resolved this planet's root.
-    pub fn initialize_sector_progression(
-        &mut self,
-        settings: &Settings,
-        registry: &ContentRegistry,
-        state: &GameState,
-        presets: &[SectorPreset],
-        item_defs: &super::ItemStore,
-    ) -> io::Result<()> {
         let name = self.name.clone();
-        for sector in &mut self.sectors {
-            sector.borrow_mut().load_info(&name, settings, registry, item_defs)?;
-        }
+        for sector in &mut self.sectors { sector.load_info(&name, settings, registry)?; }
         // All four built-in generator classes inherit PlanetGenerator.generateSector's empty hook.
-        if self.generator.is_some() {
-            self.update_base_coverage(state, presets);
-        }
-        self.clip_radius = self
-            .clip_radius
-            .max(self.radius + self.atmosphere_rad_out + 0.5);
+        if self.generator.is_some() { self.update_base_coverage(state, presets); }
+        self.clip_radius = self.clip_radius.max(self.radius + self.atmosphere_rad_out + 0.5);
         Ok(())
-    }
-    /// Reloads persistence independently of the technology graph. Full content initialization uses
-    /// the two stages above with TechTree::initialize_planet between them.
-    pub fn initialize_progression(
-        &mut self,
-        settings: &Settings,
-        registry: &ContentRegistry,
-        state: &GameState,
-        presets: &[SectorPreset],
-        item_defs: &super::ItemStore,
-    ) -> io::Result<()> {
-        self.initialize_rules_and_stats(settings, registry)?;
-        self.initialize_sector_progression(settings, registry, state, presets, item_defs)
     }
     pub fn save_stats(
         &self,
         planets: &[Planet],
         settings: &mut Settings,
         registry: &ContentRegistry,
-        blocks: &BlockStore,
     ) -> io::Result<()> {
-        if let Some(parent) = self.stat_parent.filter(|&id| id != self.id()) {
-            planets[parent as usize].save_stats(planets, settings, registry, blocks)
+        if let Some(parent) = self.stat_parent.filter(|&id| id != self.id) {
+            planets[parent as usize].save_stats(planets, settings, registry)
         } else {
             let value = self
                 .campaign_stats
-                .to_json(registry, blocks)
+                .to_json(registry)
                 .map_err(io::Error::other)?;
             settings.put_json(&format!("{}-campaign-stats", self.name), &value)
         }
@@ -522,24 +477,23 @@ impl Planet {
         planets: &mut [Planet],
         settings: &mut Settings,
         registry: &ContentRegistry,
-        blocks: &BlockStore,
     ) -> io::Result<()> {
         if let Some(parent) = planets[id as usize]
             .stat_parent
             .filter(|&parent| parent != id)
         {
-            Self::clear_stats(parent, planets, settings, registry, blocks)
+            Self::clear_stats(parent, planets, settings, registry)
         } else {
             planets[id as usize].campaign_stats = CampaignStats::default();
-            planets[id as usize].save_stats(planets, settings, registry, blocks)
+            planets[id as usize].save_stats(planets, settings, registry)
         }
     }
     pub fn update_base_coverage(&mut self, state: &GameState, presets: &[SectorPreset]) {
         for id in 0..self.sectors.len() {
-            let sector = self.sectors[id].borrow();
+            let sector = &self.sectors[id];
             let mut sum = 1.0f32;
             for other in sector.near() {
-                if self.sectors[other.id as usize].borrow().generate_enemy_base {
+                if self.sectors[other.id as usize].generate_enemy_base {
                     sum += 0.9;
                 }
             }
@@ -554,8 +508,7 @@ impl Planet {
                 }
                 Some(preset) => Mathf::clamp(preset.difficulty / 10.0),
             };
-            drop(sector);
-            self.sectors[id].borrow_mut().threat = threat;
+            self.sectors[id].threat = threat;
         }
     }
     pub fn load_data(&mut self, assets: &Path) -> io::Result<Option<&PlanetData>> {
@@ -567,7 +520,7 @@ impl Planet {
                 let data: PlanetData = serde_json::from_value(value).map_err(io::Error::other)?;
                 for &id in &data.attack_sectors {
                     if id >= 0 && (id as usize) < self.sectors.len() {
-                        self.sectors[id as usize].borrow_mut().generate_enemy_base = true;
+                        self.sectors[id as usize].generate_enemy_base = true;
                     }
                 }
                 self.data = Some(data);

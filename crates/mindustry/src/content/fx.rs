@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/content/Fx.java
-//! All Fx definitions retain their original construction IDs and renderers.
+//! Implemented definitions retain their original Fx construction IDs. Unported
+//! definitions remain absent, not mapped to a generic replacement effect.
 use crate::{
     arc::{
         graphics::Color,
@@ -12,22 +13,6 @@ use crate::{
     },
 };
 use std::cell::RefCell;
-
-mod ambient;
-mod block;
-mod combat;
-mod data;
-mod explosion;
-mod firing;
-mod heavy;
-mod movement;
-mod naval;
-mod positional;
-mod production;
-mod projectile;
-mod resources;
-mod unit;
-mod weapon;
 
 pub struct Fx;
 impl Fx {
@@ -103,33 +88,15 @@ impl Fx {
             }
             system.register_at(id, effect);
         }
-        block::load(system);
-        data::load(system);
-        ambient::load(system);
-        combat::load(system);
-        explosion::load(system);
-        heavy::load(system);
-        firing::load(system);
-        movement::load(system);
-        naval::load(system);
-        positional::load(system);
-        projectile::load(system);
-        production::load(system);
-        resources::load(system);
-        unit::load(system);
-        weapon::load(system);
         system.reserve_ids(Self::BUILTIN_COUNT);
-        *system.logic_fx.borrow_mut() = crate::logic::LogicFx::from_effects(system);
     }
 }
 
 fn none(_: &mut EffectContainer, _: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {}
 fn unit_spawn(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
-    let Some(reference) = e.data::<crate::ctype::ContentRef>()
-        .filter(|reference| reference.key().content_type == crate::ctype::ContentType::Unit) else {
+    let Some(unit) = e.data::<std::sync::Arc<crate::type_::UnitType>>() else {
         return;
     };
-    let unit = e.units.resolve_unit_type(reference);
     let region = unit
         .full_icon
         .as_ref()
@@ -201,23 +168,14 @@ fn absorb(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &
 }
 fn shield_break(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
     use crate::entities::abilities::ShieldEffectData;
-    use crate::entities::effect::BlockEffectData;
-    use crate::world::blocks::defense::runtime::DefenseBlock;
     d.color = e.color;
     d.stroke = 3.0 * e.fout();
-    let projector = e.data::<BlockEffectData>().and_then(|data| {
-        let definition = e.world.defense.blocks.get(&data.block.object_id())?;
-        match &*definition.borrow() {
-            DefenseBlock::Force(projector) => Some((projector.sides, projector.shield_rotation)),
-            _ => None,
-        }
-    });
-    let (sides, rotation) = if let Some(projector) = projector {
-        projector
-    } else if let Some(ShieldEffectData::ForceField { sides, rotation }) =
+    let (sides, rotation) = if let Some(ShieldEffectData::ForceField { sides, rotation }) =
         e.data::<ShieldEffectData>()
     {
         (*sides, *rotation)
+    } else if let Some(projector) = e.data::<crate::world::blocks::defense::ForceProjector>() {
+        (projector.sides, projector.shield_rotation)
     } else {
         (6, 6.0)
     };
@@ -274,9 +232,7 @@ fn lightning(e: &mut EffectContainer, draw: &mut DrawList, _: &mut LightRenderer
     draw.stroke = 3.0 * e.fout();
     draw.color = lerp(e.color, Color::WHITE, e.fin());
     for pair in lines.windows(2) {
-        crate::entities::effect::lines::line(
-            draw, pair[0].x, pair[0].y, pair[1].x, pair[1].y, false,
-        );
+        draw.line([pair[0].x, pair[0].y], [pair[1].x, pair[1].y]);
     }
     for point in lines {
         circle(draw, point.x, point.y, draw.stroke / 2.0);
@@ -629,7 +585,13 @@ fn square(d: &mut DrawList, x: f32, y: f32, radius: f32, rotation: f32) {
     );
 }
 fn line_angle(d: &mut DrawList, x: f32, y: f32, angle: f32, length: f32) {
-    crate::entities::effect::lines::line_angle(d, x, y, angle, length, true);
+    d.line(
+        [x, y],
+        [
+            x + Mathf::cos_deg(angle) * length,
+            y + Mathf::sin_deg(angle) * length,
+        ],
+    );
 }
 fn ring(d: &mut DrawList, x: f32, y: f32, radius: f32) {
     let count = 11 + (radius * 0.4) as i32;

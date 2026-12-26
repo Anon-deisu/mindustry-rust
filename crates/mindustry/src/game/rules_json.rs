@@ -1,12 +1,12 @@
 // Source: core/src/mindustry/game/Rules.java
 // Source: core/src/mindustry/io/JsonIO.java
-use super::{Rules, rules_collections::RuleSet};
+use super::Rules;
 use crate::{
     ContentId,
     content::ContentRegistry,
-    ctype::{ContentRef, ContentType, ContentValue},
-    type_::{ItemStackRef, ItemStackSeqRef, SectorId, WeatherEntry},
-    world::{BlockStore, meta::AttributeRegistry},
+    ctype::{ContentKey, ContentType},
+    type_::{ItemStack, SectorId, WeatherEntry},
+    world::meta::AttributeRegistry,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -90,6 +90,7 @@ macro_rules! scalar_fields {
             always_play_music => "alwaysPlayMusic",
             disable_music => "disableMusic",
             music_volume => "musicVolume",
+            objective_flags => "objectiveFlags",
             fog => "fog",
             static_fog => "staticFog",
             static_color => "staticColor",
@@ -132,15 +133,13 @@ macro_rules! read_scalars {
 }
 
 impl Rules {
-    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore, position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition) -> Result<Value, String> {
-        self.to_json_with_attributes(registry, blocks, &AttributeRegistry::default(), position)
+    pub fn to_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
+        self.to_json_with_attributes(registry, &AttributeRegistry::default())
     }
     pub fn to_json_with_attributes(
         &self,
         registry: &ContentRegistry,
-        blocks: &BlockStore,
         attributes: &AttributeRegistry,
-        position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition,
     ) -> Result<Value, String> {
         let rules = self;
         let mut object = Map::new();
@@ -165,22 +164,21 @@ impl Rules {
         );
         object.insert(
             "spawns".into(),
-            if self.spawns.is_null() {
-                Value::Null
-            } else {
-                Value::Array(self.spawns.iter().map(|spawn| spawn.to_json(registry))
-                    .collect::<Result<_, _>>()?)
-            },
+            Value::Array(
+                self.spawns
+                    .iter()
+                    .map(|spawn| spawn.to_json(registry))
+                    .collect::<Result<_, _>>()?,
+            ),
         );
         object.insert(
             "loadout".into(),
-            if self.loadout.is_null() {
-                Value::Null
-            } else {
-                Value::Array(self.loadout.borrow().iter()
-                    .map(|stack| stack.as_ref().map_or(Value::Null, ItemStackRef::to_json))
-                    .collect())
-            },
+            Value::Array(
+                self.loadout
+                    .iter()
+                    .map(|stack| stack.to_json(registry))
+                    .collect::<Result<_, _>>()?,
+            ),
         );
         object.insert(
             "weather".into(),
@@ -191,61 +189,36 @@ impl Rules {
                     .collect::<Result<_, _>>()?,
             ),
         );
-        for (field, values) in [
-            ("bannedBlocks", &self.banned_blocks),
-            ("revealedBlocks", &self.revealed_blocks),
+        for (field, kind, values) in [
+            ("bannedBlocks", ContentType::Block, &self.banned_blocks),
+            ("bannedUnits", ContentType::Unit, &self.banned_units),
+            ("revealedBlocks", ContentType::Block, &self.revealed_blocks),
         ] {
             object.insert(
                 field.into(),
-                object_set_json(
+                Value::Array(
                     values
-                        .borrow()
                         .iter()
-                        .map(|reference| Value::from(blocks.resolve(reference).name.as_str()))
-                        .collect(),
+                        .map(|&id| name(registry, kind, id).map(Value::from))
+                        .collect::<Result<_, _>>()?,
                 ),
             );
         }
         object.insert(
-            "bannedUnits".into(),
-            object_set_json(
-                self.banned_units
-                    .borrow()
-                    .iter()
-                    .map(|reference| Value::from(registry.unit_name(reference)))
-                    .collect(),
-            ),
-        );
-        object.insert(
             "researched".into(),
-            object_set_json(
+            Value::Array(
                 self.researched
-                    .borrow()
                     .iter()
-                    .map(|value| match value {
-                        ContentValue::Block(reference) => {
-                            Ok(Value::from(blocks.resolve(reference).name.as_str()))
-                        }
-                        ContentValue::Item(reference) => Ok(Value::from(reference.declared_name())),
-                        ContentValue::Liquid(reference) => Ok(Value::from(reference.declared_name())),
-                        ContentValue::Status(reference) => Ok(Value::from(reference.declared_name())),
-                        ContentValue::Weather(reference) => Ok(Value::from(reference.declared_name())),
-                        ContentValue::TeamEntry(reference) => Ok(Value::from(reference.declared_name())),
-                        ContentValue::Unit(reference) => Ok(Value::from(registry.unit_name(reference))),
-                        ContentValue::Other(key) => {
-                            name(registry, key.content_type, key.id).map(Value::from)
-                        }
-                    })
+                    .map(|&key| name(registry, key.content_type, key.id).map(Value::from))
                     .collect::<Result<_, _>>()?,
             ),
         );
-        object.insert(
-            "objectiveFlags".into(),
-            object_set_json(self.objective_flags.borrow().iter().cloned().map(Value::String).collect()),
-        );
         let mut limits = Map::new();
-        for (block, &limit) in self.block_limits.borrow().iter() {
-            limits.insert(blocks.resolve(block).name.clone(), limit.into());
+        for (&block, &limit) in &self.block_limits {
+            limits.insert(
+                name(registry, ContentType::Block, block)?.into(),
+                limit.into(),
+            );
         }
         object.insert("blockLimits".into(), Value::Object(limits));
         let names: Vec<&str> = attributes
@@ -258,7 +231,7 @@ impl Rules {
             serde_json::to_value(self.attributes.clone().write_values(&names))
                 .map_err(|e| e.to_string())?,
         );
-        object.insert("objectives".into(), self.objectives.to_json(registry, blocks, position)?);
+        object.insert("objectives".into(), self.objectives.to_json(registry)?);
         object.insert(
             "planetBackground".into(),
             match &self.planet_background {
@@ -269,66 +242,30 @@ impl Rules {
         Ok(Value::Object(object))
     }
 
-    pub fn from_json(value: &Value, registry: &ContentRegistry, read: &crate::io::json_io::JsonReadContext<'_>) -> Result<Self, String> {
-        Self::from_json_with_attributes(value, registry, &AttributeRegistry::default(), read)
+    pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
+        Self::from_json_with_attributes(value, registry, &AttributeRegistry::default())
     }
     pub fn from_json_base(
         base: Self,
         value: &Value,
         registry: &ContentRegistry,
-        read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<Self, String> {
-        Self::from_json_base_with_attributes(base, value, registry, &AttributeRegistry::default(), read)
+        Self::from_json_base_with_attributes(base, value, registry, &AttributeRegistry::default())
     }
     pub fn from_json_with_attributes(
         value: &Value,
         registry: &ContentRegistry,
         attributes: &AttributeRegistry,
-        read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<Self, String> {
-        Self::from_json_base_with_attributes(Self::default(), value, registry, attributes, read)
+        Self::from_json_base_with_attributes(Self::default(), value, registry, attributes)
     }
     pub fn from_json_base_with_attributes(
         mut rules: Self,
         value: &Value,
         registry: &ContentRegistry,
         attributes: &AttributeRegistry,
-        read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<Self, String> {
-        rules.read_json_fields_with_attributes(value, registry, attributes, read)?;
-        Ok(rules)
-    }
-    pub(crate) fn read_json_fields(
-        &mut self,
-        value: &Value,
-        registry: &ContentRegistry,
-        read: &crate::io::json_io::JsonReadContext<'_>,
-    ) -> Result<(), String> {
-        self.read_json_fields_with_attributes(value, registry, &AttributeRegistry::default(), read)
-    }
-    fn read_json_fields_with_attributes(
-        &mut self,
-        value: &Value,
-        registry: &ContentRegistry,
-        attributes: &AttributeRegistry,
-        read: &crate::io::json_io::JsonReadContext<'_>,
-    ) -> Result<(), String> {
-        let fields = value.as_object().ok_or("Rules must be an object")?;
-        for (name, value) in fields {
-            self.read_json_field(name, value, registry, attributes, read)?;
-        }
-        Ok(())
-    }
-    fn read_json_field(
-        &mut self,
-        name: &str,
-        value: &Value,
-        registry: &ContentRegistry,
-        attributes: &AttributeRegistry,
-    read: &crate::io::json_io::JsonReadContext<'_>,
-) -> Result<(), String> {
-        let rules = self;
-        let object = RuleJsonField { name, value };
+        let object = value.as_object().ok_or("Rules must be an object")?;
         scalar_fields!(read_scalars, rules, object);
         if let Some(value) = object.get("defaultTeam") {
             rules.default_team =
@@ -370,23 +307,16 @@ impl Rules {
             };
         }
         if let Some(value) = object.get("spawns") {
-            rules.spawns = if value.is_null() {
-                super::SpawnGroups::null()
-            } else {
-                array(value, "spawns")?.iter()
-                    .map(|value| super::SpawnGroup::from_json(value, registry, read.unit_internal).map(super::SpawnGroupRef::new))
-                    .collect::<Result<super::SpawnGroups, _>>()?
-            };
+            rules.spawns = array(value, "spawns")?
+                .iter()
+                .map(|value| super::SpawnGroup::from_json(value, registry))
+                .collect::<Result<_, _>>()?;
         }
         if let Some(value) = object.get("loadout") {
-            rules.loadout = if value.is_null() {
-                ItemStackSeqRef::null()
-            } else {
-                ItemStackSeqRef::from_entries(array(value, "loadout")?.iter()
-                    .map(|value| if value.is_null() { Ok(None) } else {
-                        ItemStackRef::from_json(value, registry).map(Some)
-                    }).collect::<Result<_, String>>()?)
-            };
+            rules.loadout = array(value, "loadout")?
+                .iter()
+                .map(|value| ItemStack::from_json(value, registry))
+                .collect::<Result<_, _>>()?;
         }
         if let Some(value) = object.get("weather") {
             rules.weather = array(value, "weather")?
@@ -394,37 +324,31 @@ impl Rules {
                 .map(|value| weather_from_json(value, registry))
                 .collect::<Result<_, _>>()?;
         }
-        for (field, values) in [
-            ("bannedBlocks", &mut rules.banned_blocks),
-            ("revealedBlocks", &mut rules.revealed_blocks),
+        for (field, kind, values) in [
+            ("bannedBlocks", ContentType::Block, &mut rules.banned_blocks),
+            ("bannedUnits", ContentType::Unit, &mut rules.banned_units),
+            (
+                "revealedBlocks",
+                ContentType::Block,
+                &mut rules.revealed_blocks,
+            ),
         ] {
             if let Some(value) = object.get(field) {
-                *values = read_block_set(value, field, registry)?;
+                *values = read_content_set(value, field, kind, registry)?;
             }
         }
-        if let Some(value) = object.get("bannedUnits") {
-            rules.banned_units =
-                read_content_set(value, "bannedUnits", ContentType::Unit, registry)?
-                    .into_iter().map(|id| registry.unit_reference(id)).collect();
-        }
         if let Some(value) = object.get("researched") {
-            rules.researched = object_set_values(value, "researched")?
+            rules.researched = array(value, "researched")?
+                .iter()
                 .map(|value| {
                     let value = value
                         .as_str()
                         .ok_or("Rules.researched entries must be content names")?;
                     registry
-                        .by_name_value(value)
+                        .by_name(value)
                         .ok_or_else(|| format!("Unknown research content {value}"))
                 })
-                .collect::<Result<RuleSet<ContentValue>, String>>()?;
-        }
-        if let Some(value) = object.get("objectiveFlags") {
-            rules.objective_flags = object_set_values(value, "objectiveFlags")?
-                .map(|value| serde_json::from_value(value.clone()).map_err(|error| {
-                    format!("Rules.objectiveFlags: {error}")
-                }))
-                .collect::<Result<_, _>>()?;
+                .collect::<Result<HashSet<ContentKey>, String>>()?;
         }
         if let Some(value) = object.get("blockLimits") {
             let entries = value
@@ -434,7 +358,7 @@ impl Rules {
                 .iter()
                 .map(|(block, value)| {
                     Ok((
-                        registry.block_reference(read_block_id(registry, block)),
+                        read_block_id(registry, block),
                         serde_json::from_value(value.clone()).map_err(|e| e.to_string())?,
                     ))
                 })
@@ -458,21 +382,9 @@ impl Rules {
             };
         }
         if let Some(value) = object.get("objectives") {
-            rules.objectives = super::MapObjectives::from_json(value, registry, read)?;
+            rules.objectives = super::MapObjectives::from_json(value, registry)?;
         }
-        Ok(())
-    }
-}
-
-// A borrowed single-field view keeps readFields order without copying JSON or
-// serializing any untouched runtime fields through the current registry.
-struct RuleJsonField<'a> {
-    name: &'a str,
-    value: &'a Value,
-}
-impl<'a> RuleJsonField<'a> {
-    fn get(&self, name: &str) -> Option<&'a Value> {
-        (self.name == name).then_some(self.value)
+        Ok(rules)
     }
 }
 
@@ -486,56 +398,23 @@ fn array<'a>(value: &'a Value, field: &str) -> Result<&'a Vec<Value>, String> {
         .as_array()
         .ok_or_else(|| format!("Rules.{field} must be an array"))
 }
-// Arc Json.writeValue(ObjectSet) writes an object with a values child array.
-fn object_set_json(values: Vec<Value>) -> Value {
-    let mut object = Map::new();
-    object.insert("values".into(), Value::Array(values));
-    Value::Object(object)
-}
-
-// Json.readValue(ObjectSet) also accepts a bare array. The object branch uses
-// JsonValue.getChild("values"): iterate its children, including object members;
-// an absent/scalar values member has no children. A bare scalar is not a set.
-fn object_set_values<'a>(
-    value: &'a Value,
-    field: &str,
-) -> Result<impl Iterator<Item = &'a Value>, String> {
-    let children = match value {
-        Value::Array(_) => Some(value),
-        Value::Object(fields) => fields.get("values"),
-        _ => return Err(format!("Rules.{field} must be an ObjectSet object or array")),
-    };
-    Ok(children.and_then(Value::as_array).into_iter().flatten().chain(
-        children.and_then(Value::as_object).into_iter().flat_map(|fields| fields.values()),
-    ))
-}
-
 fn read_content_set(
     value: &Value,
     field: &str,
     kind: ContentType,
     registry: &ContentRegistry,
 ) -> Result<HashSet<ContentId>, String> {
-    object_set_values(value, field)?
+    array(value, field)?
+        .iter()
         .map(|value| {
             let name = value
                 .as_str()
                 .ok_or_else(|| format!("Rules.{field} entries must be content names"))?;
-            Ok(registry.id(kind, name).unwrap_or(0))
-        })
-        .collect()
-}
-fn read_block_set(
-    value: &Value,
-    field: &str,
-    registry: &ContentRegistry,
-) -> Result<RuleSet<ContentRef>, String> {
-    object_set_values(value, field)?
-        .map(|value| {
-            let name = value
-                .as_str()
-                .ok_or_else(|| format!("Rules.{field} entries must be content names"))?;
-            Ok(registry.block_reference(read_block_id(registry, name)))
+            Ok(if kind == ContentType::Block {
+                read_block_id(registry, name)
+            } else {
+                registry.id(kind, name).unwrap_or(0)
+            })
         })
         .collect()
 }

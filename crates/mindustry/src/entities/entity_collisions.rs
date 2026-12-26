@@ -40,12 +40,20 @@ impl CollisionSnapshot {
 
 #[derive(Default)]
 pub struct EntityCollisions {
-    scratch_rect: std::cell::Cell<Rect>,
-    scratch_rect2: std::cell::Cell<Rect>,
+    scratch_rect: Rect,
 }
 impl EntityCollisions {
+    pub fn move_entity(
+        position: &mut Vec2,
+        hit_size: f32,
+        delta_x: f32,
+        delta_y: f32,
+        solid: impl FnMut(i32, i32) -> bool,
+    ) {
+        Self::default().move_with_state(position, hit_size, delta_x, delta_y, solid);
+    }
     pub fn move_check(
-        &self,
+        &mut self,
         position: &mut Vec2,
         hit_size: f32,
         delta_x: f32,
@@ -57,7 +65,7 @@ impl EntityCollisions {
         }
     }
     pub fn move_with_state(
-        &self,
+        &mut self,
         position: &mut Vec2,
         hit_size: f32,
         mut delta_x: f32,
@@ -73,9 +81,9 @@ impl EntityCollisions {
         }
         delta_x = delta_x.clamp(-1000.0, 1000.0);
         delta_y = delta_y.clamp(-1000.0, 1000.0);
-        let size = Mathf::min(hit_size * 0.66, 7.8);
-        self.scratch_rect.set(tile_hitbox(*position, size));
-        let radius = round(self.scratch_rect.get().width / 8.0).max(1);
+        let size = (hit_size * 0.66).min(7.8);
+        self.scratch_rect = tile_hitbox(*position, size);
+        let radius = round(self.scratch_rect.width / 8.0).max(1);
         let mut moved_x = false;
         while delta_x.abs() > 0.0 || !moved_x {
             moved_x = true;
@@ -114,7 +122,7 @@ impl EntityCollisions {
         }
     }
     fn move_delta(
-        &self,
+        &mut self,
         position: &mut Vec2,
         size: f32,
         delta_x: f32,
@@ -124,30 +132,26 @@ impl EntityCollisions {
         solid: &mut impl FnMut(i32, i32) -> bool,
     ) {
         let previous = tile_hitbox(*position, size);
-        self.scratch_rect2.set(previous);
-        let mut scratch = previous;
-        scratch.x += delta_x;
-        scratch.y += delta_y;
-        self.scratch_rect.set(scratch);
-        let tile_x = round((scratch.x + scratch.width / 2.0) / 8.0);
-        let tile_y = round((scratch.y + scratch.height / 2.0) / 8.0);
+        self.scratch_rect = previous;
+        self.scratch_rect.x += delta_x;
+        self.scratch_rect.y += delta_y;
+        let tile_x = round((self.scratch_rect.x + self.scratch_rect.width / 2.0) / 8.0);
+        let tile_y = round((self.scratch_rect.y + self.scratch_rect.height / 2.0) / 8.0);
         for dx in -radius..=radius {
             for dy in -radius..=radius {
                 let (x, y) = (tile_x + dx, tile_y + dy);
                 if solid(x, y) {
                     let tile = Rect::new(x as f32 * 8.0 - 4.0, y as f32 * 8.0 - 4.0, 8.0, 8.0);
-                    let mut scratch = self.scratch_rect.get();
-                    if tile.overlaps(scratch) {
-                        let correction = Geometry::overlap(scratch, tile, x_axis);
-                        scratch.x += correction.x;
-                        scratch.y += correction.y;
-                        self.scratch_rect.set(scratch);
+                    if tile.overlaps(self.scratch_rect) {
+                        let correction = Geometry::overlap(self.scratch_rect, tile, x_axis);
+                        self.scratch_rect.x += correction.x;
+                        self.scratch_rect.y += correction.y;
                     }
                 }
             }
         }
-        position.x += self.scratch_rect.get().x - self.scratch_rect2.get().x;
-        position.y += self.scratch_rect.get().y - self.scratch_rect2.get().y;
+        position.x += self.scratch_rect.x - previous.x;
+        position.y += self.scratch_rect.y - previous.y;
     }
     pub fn overlaps_tile(
         &self,
@@ -158,48 +162,28 @@ impl EntityCollisions {
             return false;
         };
         // Upstream intentionally uses the scratch r1 width from the preceding movement query.
-        let radius = round(self.scratch_rect.get().width / 8.0).max(1);
+        let radius = round(self.scratch_rect.width / 8.0).max(1);
         let center = rect.center();
         let tile_x = round(center.x / 8.0);
         let tile_y = round(center.y / 8.0);
         for dx in -radius..=radius {
             for dy in -radius..=radius {
                 let (x, y) = (tile_x + dx, tile_y + dy);
-                if solid(x, y) {
-                    let tile = Rect::new(x as f32 * 8.0 - 4.0, y as f32 * 8.0 - 4.0, 8.0, 8.0);
-                    self.scratch_rect2.set(tile);
-                    if tile.overlaps(rect) {
-                        return true;
-                    }
+                if solid(x, y)
+                    && Rect::new(x as f32 * 8.0 - 4.0, y as f32 * 8.0 - 4.0, 8.0, 8.0)
+                        .overlaps(rect)
+                {
+                    return true;
                 }
             }
         }
         false
     }
     /// Narrow-phase collision after both entities' collides filters have accepted the pair.
-    pub fn update_collision_bounds(&self, entity: CollisionSnapshot) -> Rect {
-        self.scratch_rect.set(entity.previous_hitbox());
-        self.scratch_rect2.set(entity.swept_bounds());
-        self.scratch_rect2.get()
-    }
-    pub fn current_collision_bounds(&self) -> Rect {
-        self.scratch_rect2.get()
-    }
-    pub fn candidate_hitbox(&self, entity: CollisionSnapshot) -> Rect {
-        let rect = entity.hitbox();
-        self.scratch_rect.set(rect);
-        rect
-    }
-    pub fn check_collision_point(
-        &self,
-        a: CollisionSnapshot,
-        b: CollisionSnapshot,
-    ) -> Option<Vec2> {
-        self.scratch_rect.set(a.previous_hitbox());
-        self.scratch_rect2.set(b.previous_hitbox());
-        Self::collision_point(a, b)
-    }
     pub fn collision_point(a: CollisionSnapshot, b: CollisionSnapshot) -> Option<Vec2> {
+        if a.id == b.id {
+            return None;
+        }
         let a_rect = a.previous_hitbox();
         let b_rect = b.previous_hitbox();
         if a_rect.overlaps(b_rect) {

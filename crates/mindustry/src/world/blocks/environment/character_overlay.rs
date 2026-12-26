@@ -1,13 +1,13 @@
 // Source: core/src/mindustry/world/blocks/environment/CharacterOverlay.java
 use super::OverlayFloor;
 use crate::{
+    ContentId,
     arc::graphics::Color,
     graphics::draw::{DrawList, RegionSource},
     world::{Tile, draw::sprite},
 };
-use crate::{ctype::ContentRef, world::Block};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct CharacterOverlay {
     pub overlay: OverlayFloor,
     pub color: Color,
@@ -16,8 +16,9 @@ pub struct CharacterOverlay {
 impl CharacterOverlay {
     pub const CHARS: &'static str =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890\"!?.,;:()[]{}<>|/@\\^-%+=#_&~";
-    pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
-        let overlay = OverlayFloor::new(block, air, registry);
+    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+        let mut overlay = OverlayFloor::new(id, name);
+        let block = &mut overlay.floor.block;
         block.save_data = true;
         block.variants = 0;
         block.rotate = true;

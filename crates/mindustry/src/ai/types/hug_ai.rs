@@ -5,7 +5,7 @@ use crate::{
     core::World,
     entities::{
         comp::unit_comp::Unit,
-        units::{ai_controller::AIController, weapon_mount::WeaponTargetRef},
+        units::{ai_controller::AIController, weapon_mount::WeaponTargetId},
     },
     type_::UnitType,
 };
@@ -28,37 +28,31 @@ impl HugAI {
             if unit.within(
                 core.x,
                 core.y,
-                definition.max_range / 1.1
-                    + context.world.resolve_block(&core.block).size as f32 * 4.0,
+                definition.max_range / 1.1 + context.world.block(core.block).size as f32 * 4.0,
             ) {
-                self.base.target = Some(WeaponTargetRef::Building(core.object_ref()));
-                for reference in &unit.mounts {
-                    let weapon_ref = reference.borrow().weapon.clone();
-                    let weapon = weapon_ref.borrow();
+                self.base.target = Some(WeaponTargetId::Building(core.id));
+                for mount in &mut unit.mounts {
+                    let weapon = &definition.weapons[mount.weapon_index];
                     if weapon.controllable
                         && context.combat.bullet_types[weapon.bullet as usize].collides_ground
                     {
-                        reference.borrow_mut().target = self.base.target.clone();
+                        mount.target = self.base.target;
                     }
                 }
             }
         }
-        let do_move = !(context.state.rules.borrow().waves
-            && unit.team == context.state.rules.borrow().default_team
+        let do_move = !(context.state.rules.waves
+            && unit.team == context.state.rules.default_team
             && context
                 .closest_spawner(unit.x, unit.y)
                 .is_some_and(|spawn| {
                     unit.within(
                         spawn.x,
                         spawn.y,
-                        context.state.rules.borrow().drop_zone_radius + 120.0,
+                        context.state.rules.drop_zone_radius + 120.0,
                     )
                 }));
-        let target = self
-            .base
-            .target
-            .as_ref()
-            .map(|reference| context.target_with_detached(reference, Some(unit)));
+        let target = self.base.target.and_then(|id| context.target(id));
         if let Some(target) = target.filter(|target| {
             unit.within(target.position.x, target.position.y, definition.range)
                 && !World::raycast(

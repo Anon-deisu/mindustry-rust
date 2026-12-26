@@ -10,12 +10,11 @@ use crate::{
             BuildPlan, BuildPlanRef,
             ai_controller::{AIController, AITargeting},
             unit_controller::UnitController,
-            weapon_mount::WeaponTargetRef,
+            weapon_mount::WeaponTargetId,
         },
     },
     logic::LUnitControl,
     type_::UnitType,
-    world::BuildingRef,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -27,12 +26,12 @@ pub struct LocateCache {
     pub x: f32,
     pub y: f32,
     pub found: bool,
-    pub building: Option<BuildingRef>,
+    pub building: Option<EntityId>,
 }
 #[derive(Clone, Debug)]
 pub enum ExecutionCache {
     Locate(LocateCache),
-    Radar(Option<crate::entities::unit_ref::UnitRef>),
+    Radar(Option<EntityId>),
 }
 #[derive(Clone, Debug)]
 pub struct LogicAI {
@@ -43,12 +42,12 @@ pub struct LogicAI {
     pub move_radius: f32,
     pub control_timer: f32,
     pub target_timer: f32,
-    pub controller: Option<BuildingRef>,
+    pub controller: Option<EntityId>,
     pub plan: BuildPlanRef,
     pub execution_cache: HashMap<u64, ExecutionCache>,
     pub aim_control: LUnitControl,
     pub boost: bool,
-    pub main_target: Option<WeaponTargetRef>,
+    pub main_target: Option<WeaponTargetId>,
     pub shoot: bool,
     pub position_target: Vec2,
     radars: HashSet<u64>,
@@ -87,12 +86,12 @@ impl LogicAI {
         context: &AiContext<'_>,
     ) {
         let target = match self.aim_control {
-            LUnitControl::Target => Some(WeaponTargetRef::Position {
+            LUnitControl::Target => Some(WeaponTargetId::Position {
                 team: 0,
                 x_bits: self.position_target.x.to_bits(),
                 y_bits: self.position_target.y.to_bits(),
             }),
-            LUnitControl::Targetp => self.main_target.clone(),
+            LUnitControl::Targetp => self.main_target,
             _ => None,
         };
         let targeting = LogicTargeting {
@@ -128,17 +127,8 @@ impl LogicAI {
         if self.control_timer > 0.0
             && self
                 .controller
-                .as_ref()
-                .is_some_and(|reference| {
-                    let building = context.world.resolve_building_ref_with_detached(
-                        context.units,
-                        reference,
-                        &[],
-                        &[unit],
-                        &[],
-                    );
-                    context.world.building_is_valid(building)
-                })
+                .and_then(|id| context.world.buildings.get(&id))
+                .is_some_and(|b| !b.dead)
         {
             self.control_timer -= context.delta;
         } else {
@@ -206,13 +196,13 @@ impl LogicAI {
                 {
                     let mut do_move = true;
                     let mut spawner = None;
-                    if context.state.rules.borrow().waves && unit.team == context.state.rules.borrow().default_team {
+                    if context.state.rules.waves && unit.team == context.state.rules.default_team {
                         spawner = context.closest_spawner(unit.x, unit.y);
                         if spawner.is_some_and(|position| {
                             unit.within(
                                 position.x,
                                 position.y,
-                                context.state.rules.borrow().drop_zone_radius + 120.0,
+                                context.state.rules.drop_zone_radius + 120.0,
                             )
                         }) {
                             do_move = false;
@@ -271,14 +261,9 @@ impl LogicAI {
                 context.delta,
             );
         } else if let Some(mount) = unit.mounts.first() {
-            let weapon = mount.borrow().weapon.clone();
-            if !weapon.borrow().ignore_rotation {
-                let angle = {
-                    let mount = mount.borrow();
-                    Angles::angle_between(unit.x, unit.y, mount.aim_x, mount.aim_y)
-                };
+            if !definition.weapons[mount.weapon_index].ignore_rotation {
                 unit.look_at(
-                    angle,
+                    Angles::angle_between(unit.x, unit.y, mount.aim_x, mount.aim_y),
                     definition,
                     context.delta,
                 );
@@ -288,7 +273,7 @@ impl LogicAI {
     }
 }
 struct LogicTargeting {
-    target: Option<WeaponTargetRef>,
+    target: Option<WeaponTargetId>,
     shoot: bool,
 }
 impl AITargeting for LogicTargeting {
@@ -302,8 +287,8 @@ impl AITargeting for LogicTargeting {
         _range: f32,
         _air: bool,
         _ground: bool,
-    ) -> Option<WeaponTargetRef> {
-        self.target.clone()
+    ) -> Option<WeaponTargetId> {
+        self.target
     }
     fn retarget_override(&self) -> Option<bool> {
         Some(true)
@@ -311,7 +296,7 @@ impl AITargeting for LogicTargeting {
     fn invalid(
         &self,
         _context: &AiContext<'_>,
-        _target: Option<&WeaponTargetRef>,
+        _target: Option<WeaponTargetId>,
         _unit: &Unit,
     ) -> bool {
         false
@@ -319,7 +304,7 @@ impl AITargeting for LogicTargeting {
     fn check_target(
         &self,
         _context: &AiContext<'_>,
-        _target: Option<&WeaponTargetRef>,
+        _target: Option<WeaponTargetId>,
         _unit: &Unit,
         _x: f32,
         _y: f32,

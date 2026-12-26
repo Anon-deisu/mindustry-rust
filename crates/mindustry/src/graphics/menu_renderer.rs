@@ -179,10 +179,9 @@ impl MenuRenderer {
                         wall = Blocks::SPORE_WALL;
                     }
                 }
-                let tile = Tile::with_blocks(
-                    x, y, world.block_ref(floor), world.block_ref(ore), world.block_ref(wall),
-                );
-                world.tiles.set(x, y, tile);
+                world
+                    .tiles
+                    .set(x, y, Tile::with_blocks(x, y, floor, ore, wall));
                 if wall != Blocks::AIR {
                     let index = (((self.height - 1 - y) * self.width + x) * 4) as usize;
                     self.shadow_pixels[index + 3] = 255;
@@ -198,19 +197,17 @@ impl MenuRenderer {
         for tile in &world.tiles {
             FloorRenderer::draw_base(
                 world,
-                world.resolve_block(&tile.floor),
-                &world.floor(&tile.floor).unwrap(),
+                &world.floors[&tile.floor],
                 tile,
                 regions,
                 &mut self.floor_cache,
             );
         }
         for tile in &world.tiles {
-            if !world.resolve_block(&tile.overlay).is_air() {
+            if tile.overlay != Blocks::AIR {
                 FloorRenderer::draw_base(
                     world,
-                    world.resolve_block(&tile.overlay),
-                    &world.floor(&tile.overlay).unwrap(),
+                    &world.floors[&tile.overlay],
                     tile,
                     regions,
                     &mut self.floor_cache,
@@ -219,7 +216,7 @@ impl MenuRenderer {
         }
         self.wall_cache.z = Layer::BACKGROUND + 0.2;
         for tile in &world.tiles {
-            if !world.resolve_block(&tile.block).is_air() {
+            if tile.block != Blocks::AIR {
                 BlockRenderer::draw_default_tile(world, tile, regions, &mut self.wall_cache);
             }
         }

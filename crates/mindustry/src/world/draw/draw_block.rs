@@ -8,7 +8,7 @@ use super::{
     DrawSoftParticles, DrawSpikes, DrawTurret, DrawWarmupRegion, DrawWeave,
 };
 use crate::{
-    ctype::ContentRef,
+    ContentId,
     arc::math::Rand,
     core::World,
     graphics::{
@@ -16,10 +16,7 @@ use crate::{
         light_renderer::{LightRenderer, Lighting},
     },
     type_::LiquidStack,
-    world::{
-        Block, Building,
-        blocks::defense::turrets::{TurretBuild, TurretDefinition},
-    },
+    world::{Block, Building},
 };
 
 pub struct DrawContext<'a> {
@@ -34,7 +31,7 @@ pub struct DrawContext<'a> {
     pub heat_requirement: f32,
     pub lod: crate::graphics::lod::Lod,
     pub side_heat: [f32; 4],
-    pub liquid_drop: Option<ContentRef>,
+    pub liquid_drop: Option<ContentId>,
     pub output_liquids: &'a [LiquidStack],
     pub liquid_output_directions: &'a [i32],
 }
@@ -118,40 +115,6 @@ impl Default for Drawer {
     }
 }
 impl Drawer {
-    pub fn visit_resource_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
-        match &self.kind {
-            DrawerKind::Multi(multi) => { for drawer in &multi.drawers { drawer.visit_resource_refs(visitor); } },
-            DrawerKind::LiquidRegion(value) => { for liquid in &value.draw_liquid { visitor(liquid); } },
-            DrawerKind::LiquidTile(value) => { for liquid in &value.draw_liquid { visitor(liquid); } },
-            DrawerKind::Turret(value) => {
-                for liquid in &value.liquid_draw { visitor(liquid); }
-                for content in value.ammo_parts.keys() {
-                    match content {
-                        crate::ctype::ContentValue::Item(reference) | crate::ctype::ContentValue::Liquid(reference) | crate::ctype::ContentValue::Status(reference) => visitor(reference),
-                        _ => {},
-                    }
-                }
-            },
-            _ => {},
-        }
-    }
-    pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
-        match &self.kind {
-            DrawerKind::Multi(multi) => {
-                for drawer in &multi.drawers {
-                    drawer.visit_block_refs(visitor);
-                }
-            }
-            DrawerKind::Turret(turret) => {
-                for content in turret.ammo_parts.keys() {
-                    if let crate::ctype::ContentValue::Block(block) = content {
-                        visitor(block);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
     pub fn new(kind: DrawerKind) -> Self {
         Self {
             kind,
@@ -266,34 +229,6 @@ impl Drawer {
     ) {
         self.behavior().draw(context, regions, draw, random);
     }
-    /// Uses the exact turret state held by the caller, including a carried
-    /// Building's DefensePayloadState. No live-world state lookup is needed.
-    pub fn draw_with_turret(
-        &self,
-        context: &DrawContext<'_>,
-        config: &TurretDefinition,
-        state: &TurretBuild,
-        regions: &dyn RegionSource,
-        draw: &mut DrawList,
-        random: &mut Rand,
-    ) {
-        match &self.kind {
-            DrawerKind::Multi(multi) => {
-                for drawer in &multi.drawers {
-                    drawer.draw_with_turret(context, config, state, regions, draw, random);
-                }
-            }
-            DrawerKind::Turret(turret) => turret.draw_turret(
-                config,
-                state,
-                context.building,
-                context.world,
-                regions,
-                draw,
-            ),
-            _ => self.draw(context, regions, draw, random),
-        }
-    }
     pub fn draw_plan(
         &self,
         context: &PlanContext<'_>,
@@ -311,34 +246,6 @@ impl Drawer {
     ) {
         self.behavior()
             .draw_light(context, regions, lights, lighting);
-    }
-    pub fn draw_light_with_turret(
-        &self,
-        context: &DrawContext<'_>,
-        config: &TurretDefinition,
-        state: &TurretBuild,
-        regions: &dyn RegionSource,
-        lights: &mut LightRenderer,
-        lighting: &Lighting,
-    ) {
-        match &self.kind {
-            DrawerKind::Multi(multi) => {
-                for drawer in &multi.drawers {
-                    drawer
-                        .draw_light_with_turret(context, config, state, regions, lights, lighting);
-                }
-            }
-            DrawerKind::Turret(turret) => turret.draw_turret_light(
-                config,
-                state,
-                context.building,
-                context.world,
-                regions,
-                lights,
-                lighting,
-            ),
-            _ => self.draw_light(context, regions, lights, lighting),
-        }
     }
     pub fn icons(&self, block: &Block, regions: &dyn RegionSource) -> Vec<TextureRegion> {
         self.behavior().icons(block, regions)

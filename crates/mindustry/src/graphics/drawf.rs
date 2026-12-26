@@ -9,105 +9,6 @@ use crate::arc::{graphics::Color, math::Mathf};
 pub struct Drawf;
 
 impl Drawf {
-    /// Drawf.underwater forwards the deferred body to the floor pass. No batch
-    /// color, blend, Z, or bullet data is captured by the original Runnable.
-    pub fn underwater(draw: &mut DrawList, body: super::draw::UnderwaterDraw) {
-        draw.underwater_draw.push(body);
-    }
-
-    /// ArmorPlateAbility's Shaders.armor pass. `time` is the already scaled
-    /// source shader time, not world ticks.
-    pub fn unit_armor(
-        draw: &mut DrawList,
-        region: &TextureRegion,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        progress: f32,
-        time: f32,
-        color: Color,
-    ) {
-        draw.color = color;
-        draw.push(Primitive::UnitArmor {
-            region: region.name.clone(),
-            center: [x, y],
-            size: [
-                region.width * region.scale * draw.scale[0],
-                region.height * region.scale * draw.scale[1],
-            ],
-            rotation,
-            progress,
-            time,
-        });
-    }
-    /// Drawf.construct(x, y, region, color, rotation, progress, alpha, time).
-    pub fn construct(
-        draw: &mut DrawList,
-        x: f32,
-        y: f32,
-        region: &TextureRegion,
-        color: Color,
-        rotation: f32,
-        progress: f32,
-        alpha: f32,
-        time: f32,
-    ) {
-        Self::construct_sprite(draw, x, y, region, color, rotation, progress, alpha, time);
-        draw.reset();
-    }
-    fn construct_sprite(
-        draw: &mut DrawList,
-        x: f32,
-        y: f32,
-        region: &TextureRegion,
-        mut color: Color,
-        rotation: f32,
-        progress: f32,
-        alpha: f32,
-        time: f32,
-    ) {
-        color.a = alpha;
-        draw.push(Primitive::UnitBuild {
-            region: region.name.clone(),
-            center: [x, y],
-            size: [
-                region.width * region.scale * draw.scale[0],
-                region.height * region.scale * draw.scale[1],
-            ],
-            rotation,
-            progress,
-            time: -time / 20.0,
-            color,
-        });
-    }
-    /// Building overload also draws the original vertical scan line.
-    pub fn construct_building(
-        draw: &mut DrawList,
-        building: &crate::world::Building,
-        region: &TextureRegion,
-        color: Color,
-        rotation: f32,
-        progress: f32,
-        alpha: f32,
-        time: f32,
-        size: f32,
-    ) {
-        Self::construct_sprite(
-            draw, building.x, building.y, region, color, rotation, progress, alpha, time,
-        );
-        draw.color = Color {
-            a: alpha,
-            ..Pal::ACCENT
-        };
-        line_angle_center(
-            draw,
-            building.x + Mathf::sin_scaled(time, 20.0, size / 2.0),
-            building.y,
-            90.0,
-            size,
-        );
-        draw.reset();
-    }
     pub fn light_circle(
         draw: &mut DrawList,
         x: f32,
@@ -249,22 +150,15 @@ impl Drawf {
         align: i32,
         ui_scale: f32,
     ) {
-        // Native glyphs already bake Scl; DrawList's normalized scale divides
-        // it once. The source FontData scale is 0.25 / Scl * scale.
-        let _ = ui_scale;
         draw.color = color;
-        let integer_positions = draw.text_integer_positions;
-        draw.text_integer_positions = false;
-        draw.text_with_rotation_alignment(
+        draw.text(
             text,
             [x, y],
-            0.25 * scale,
+            0.25 / ui_scale * scale,
             rotation,
-            align | super::draw::align::TOP,
+            align,
             FontKind::Outline,
-            Some(align),
         );
-        draw.text_integer_positions = integer_positions;
         draw.color = Color {
             r: 1.0,
             g: 1.0,
@@ -813,7 +707,7 @@ fn fill_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotat
             .collect(),
     ));
 }
-pub fn line_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotation: f32) {
+fn line_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotation: f32) {
     let space = 360.0 / sides as f32;
     let half = draw.stroke / 2.0 / Mathf::cos_deg(space / 2.0);
     let r1 = radius - half;

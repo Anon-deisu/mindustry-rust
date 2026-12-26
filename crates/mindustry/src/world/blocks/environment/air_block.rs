@@ -1,28 +1,27 @@
 // Source: core/src/mindustry/world/blocks/environment/AirBlock.java
 use super::Floor;
-use crate::world::Block;
+use crate::ContentId;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct AirBlock {
     pub floor: Floor,
 }
 impl AirBlock {
-    pub fn new(block: &mut Block, registry: &crate::content::ContentRegistry) -> Self {
-        let air = block.reference();
-        let mut floor = Floor::new(block, &air, registry);
-        block.always_replace = true;
-        block.has_shadow = false;
-        block.use_color = false;
-        floor.wall = Some(air);
-        block.generate_icons = false;
+    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+        let mut floor = Floor::new(id, name);
+        floor.block.always_replace = true;
+        floor.block.has_shadow = false;
+        floor.block.use_color = false;
+        floor.wall = id;
+        floor.block.generate_icons = false;
         floor.needs_surface = false;
         floor.can_shadow = false;
-        block.draw_cached = false;
-        block.draw_dynamic = false;
+        floor.block.draw_cached = false;
+        floor.block.draw_dynamic = false;
         Self { floor }
     }
-    pub fn init(&mut self, block: &Block) {
-        self.floor.decoration = Some(block.reference());
+    pub fn init(&mut self) {
+        self.floor.decoration = Some(self.floor.block.id);
     }
     pub fn is_hidden(&self) -> bool {
         true

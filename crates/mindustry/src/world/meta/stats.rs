@@ -19,13 +19,6 @@ impl Default for Stats {
     }
 }
 impl Stats {
-    pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
-        for category in self.map.values() {
-            for values in category.values() {
-                for value in values { value.visit_block_refs(visitor); }
-            }
-        }
-    }
     pub fn add(&mut self, stat: Stat, value: StatValue) {
         self.map
             .entry(stat.category.clone())
@@ -52,13 +45,13 @@ impl Stats {
     pub fn add_bool(&mut self, stat: Stat, value: bool) {
         self.add(stat, StatValue::Bool(value));
     }
-    pub fn add_item(&mut self, stat: Stat, item: crate::ctype::ContentRef) {
-        self.add(stat, stat_values::items(crate::type_::ItemStackArrayRef::from_stacks(vec![crate::type_::ItemStackRef::from_item(item, 1)])));
+    pub fn add_item(&mut self, stat: Stat, item: ContentId) {
+        self.add(stat, stat_values::items(vec![ItemStack::new(item, 1)]));
     }
-    pub fn add_item_stack(&mut self, stat: Stat, item: crate::type_::ItemStackRef) {
-        self.add(stat, stat_values::items(crate::type_::ItemStackArrayRef::from_stacks(vec![item])));
+    pub fn add_item_stack(&mut self, stat: Stat, item: ItemStack) {
+        self.add(stat, stat_values::items(vec![item]));
     }
-    pub fn add_liquid(&mut self, stat: Stat, liquid: crate::type_::LiquidRef, amount: f32, per_second: bool) {
+    pub fn add_liquid(&mut self, stat: Stat, liquid: ContentId, amount: f32, per_second: bool) {
         self.add(stat, stat_values::liquid(liquid, amount, per_second));
     }
     pub fn add_attribute(

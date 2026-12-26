@@ -1,1 +1,0 @@
-(()=>{const r=Vars.state.rules,o=r.buildSpeedMultiplier;r.buildSpeedMultiplier=1.25;const v=Vars.state.rules.buildSpeedMultiplier;r.buildSpeedMultiplier=o;return "SCALAR seen="+v+" restored="+Vars.state.rules.buildSpeedMultiplier;})()

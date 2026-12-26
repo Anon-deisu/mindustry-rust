@@ -1,23 +1,28 @@
 // Source: core/src/mindustry/world/TileGen.java
-use crate::{content::Blocks, ctype::ContentRef, world::BlockStore};
+use crate::{ContentId, content::Blocks};
 
-/// Mutable output reused by procedural tile passes. Each layer retains the
-/// actual content object selected by the generator.
-#[derive(Clone, Debug)]
+/// Mutable output reused by procedural tile passes.
+#[derive(Clone, Copy, Debug)]
 pub struct TileGen {
-    pub floor: ContentRef,
-    pub block: ContentRef,
-    pub overlay: ContentRef,
+    pub floor: ContentId,
+    pub block: ContentId,
+    pub overlay: ContentId,
 }
-impl TileGen {
-    pub fn new(blocks: &BlockStore) -> Self {
+
+impl Default for TileGen {
+    fn default() -> Self {
         Self {
-            floor: blocks.current_ref(Blocks::STONE),
-            block: blocks.current_ref(Blocks::AIR),
-            overlay: blocks.current_ref(Blocks::AIR),
+            floor: Blocks::STONE,
+            block: Blocks::AIR,
+            overlay: Blocks::AIR,
         }
     }
-    pub fn reset(&mut self, blocks: &BlockStore) {
-        *self = Self::new(blocks);
+}
+impl TileGen {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn reset(&mut self) {
+        *self = Self::default();
     }
 }

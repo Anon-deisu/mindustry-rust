@@ -1,10 +1,11 @@
 // Source: core/src/mindustry/entities/comp/MechComp.java
-use super::unit_comp::Unit;
+use super::unit_comp::{Unit, UnitEvent};
 use crate::{
     arc::math::{Angles, Mathf, Vec2, geom::Geometry},
-    core::{World, runtime_context::UnitFrameContext},
+    core::World,
+    entities::units::weapon_mount::WeaponEvent,
     type_::UnitType,
-    ctype::ContentRef,
+    world::blocks::environment::Floor,
 };
 
 impl Unit {
@@ -43,9 +44,7 @@ impl Unit {
     }
 
     pub fn approach(&mut self, vector: Vec2, definition: &UnitType, floor_speed: f32, delta: f32) {
-        if (self.is_mech || self.entity_kind == crate::type_::UnitEntityKind::Tank)
-            && !vector.is_zero_margin(0.001)
-        {
+        if self.is_mech && !vector.is_zero_margin(0.001) {
             self.walked = true;
         }
         let acceleration = definition.accel * self.speed(definition, floor_speed);
@@ -59,8 +58,7 @@ impl Unit {
         client: bool,
         headless: bool,
         delta: f32,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) {
+    ) -> Vec<WeaponEvent> {
         if self.walked || client || self.is_remote() {
             let length = self.hitbox.delta_len();
             self.base_rotation = Angles::move_toward(
@@ -76,11 +74,12 @@ impl Unit {
         let extend = self.walk_extend(definition, false);
         let base = self.walk_extend(definition, true);
         let scaled = base % 1.0;
+        let mut events = Vec::new();
         if !headless
             && scaled < self.walk_extension
             && base % 2.0 > 1.0
             && !self.is_flying()
-            && !self.in_fog_to_player(frame)
+            && !self.hidden_in_fog
         {
             let side = -Mathf::sign(extend);
             let width = self.hit_size / 2.0 * side as f32;
@@ -88,41 +87,43 @@ impl Unit {
             let x = self.x + Angles::trnsx_xy(self.base_rotation, length, width);
             let y = self.y + Angles::trnsy_xy(self.base_rotation, length, width);
             if definition.step_shake > 0.0 {
-                frame.services.shake_at(
-                    definition.step_shake, definition.step_shake, x, y,
-                );
+                events.push(WeaponEvent::Shake {
+                    intensity: definition.step_shake,
+                    duration: definition.step_shake,
+                    x,
+                    y,
+                });
             }
             if definition.mech_step_particles {
                 if let Some(tile) = world.tile_world(x, y) {
-                    frame.emit_plain_effect(
-                        &world.timers,
-                        "unitLand",
+                    self.events.push(UnitEvent::Effect {
+                        unit: self.id,
+                        name: "unitLand".into(),
                         x,
                         y,
-                        self.hit_size / 8.0,
-                        crate::graphics::minimap_renderer::block_color(world, tile, &tile.floor),
-                    );
+                        rotation: self.hit_size / 8.0,
+                        color: world.block(tile.floor).map_color,
+                        parentize: false,
+                    });
                 }
             }
-            let pitch = definition.step_sound_pitch + world.rng.range(0.1);
-            frame.services.sound_at(
-                &mut world.rng,
-                &definition.step_sound,
+            events.push(WeaponEvent::Sound {
+                name: definition.step_sound.clone(),
                 x,
                 y,
-                pitch,
-                definition.step_sound_volume,
-            );
+                pitch: definition.step_sound_pitch + world.rng.range(0.1),
+                volume: definition.step_sound_volume,
+            });
         }
         self.walk_extension = scaled;
+        events
     }
 
-    pub fn mech_drown_floor(
+    pub fn mech_drown_floor<'a>(
         &self,
         definition: &UnitType,
-        world: &World,
-    ) -> Option<ContentRef> {
-        let air = world.block_ref(crate::content::Blocks::AIR);
+        world: &'a World,
+    ) -> Option<&'a Floor> {
         if self.hit_size >= 12.0 && self.is_grounded() && definition.can_drown {
             for offset in Geometry::D8 {
                 let floor = world
@@ -130,8 +131,8 @@ impl Unit {
                         self.x + offset.x as f32 * 8.0,
                         self.y + offset.y as f32 * 8.0,
                     )
-                    .map_or(&air, |tile| &tile.floor);
-                if !world.floor(floor).unwrap().is_deep() {
+                    .map_or(&world.floors[&0], |tile| &world.floors[&tile.floor]);
+                if !floor.is_deep() {
                     return None;
                 }
             }
@@ -139,8 +140,7 @@ impl Unit {
         Some(
             world
                 .tile_world(self.x, self.y)
-                .filter(|tile| tile.block == air)
-                .map_or_else(|| air.clone(), |tile| tile.floor.clone()),
+                .map_or(&world.floors[&0], |tile| &world.floors[&tile.floor]),
         )
     }
 }

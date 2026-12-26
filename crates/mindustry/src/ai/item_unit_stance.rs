@@ -9,23 +9,23 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct ItemUnitStance {
     pub stance: UnitStance,
-    /// The final original Item object, independent of current loader membership.
-    pub item: crate::type_::ItemRef,
+    /// ID of the shared live item, not a copy of its localized name or icon.
+    pub item: ContentId,
 }
 impl ItemUnitStance {
     pub fn new(id: ContentId, name: String, item: &Item, mine_auto: &UnitStance) -> Self {
         let mut stance = UnitStance::new(id, name, format!("item-{}", item.name), None, true);
-        stance.incompatible_stances.push(mine_auto.id());
+        stance.incompatible_stances.push(mine_auto.id);
         stance
             .incompatible_stances
             .extend_from_slice(&mine_auto.incompatible_stances);
         Self {
             stance,
-            item: item.reference(),
+            item: item.id,
         }
     }
 
-    pub fn get_by_item<'a>(stances: &'a UnitStances, item: Option<&crate::type_::ItemRef>) -> Option<&'a Self> {
+    pub fn get_by_item(stances: &UnitStances, item: Option<ContentId>) -> Option<&Self> {
         stances.get_by_item(item)
     }
 
@@ -33,13 +33,13 @@ impl ItemUnitStance {
         stances.item_stances()
     }
 
-    pub fn localized(&self, bundle: &Bundle, items: &crate::type_::ItemStore) -> String {
-        bundle.format("stance.mine", &[&items.resolve(&self.item).localized_name])
+    pub fn localized(&self, bundle: &Bundle, items: &[Item]) -> String {
+        bundle.format("stance.mine", &[&items[self.item as usize].localized_name])
     }
 
-    pub fn get_icon(&self, items: &crate::type_::ItemStore) -> Drawable {
+    pub fn get_icon(&self, items: &[Item]) -> Drawable {
         Drawable::Region(
-            items.resolve(&self.item)
+            items[self.item as usize]
                 .ui_icon
                 .as_ref()
                 .expect("Item UI icons are loaded before drawing item stances")

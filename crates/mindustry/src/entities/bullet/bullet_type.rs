@@ -11,9 +11,7 @@ use crate::{
 
 #[derive(Clone, Debug)]
 pub struct BulletType {
-    pub show_stats: bool,
-    pub stat_liquid_consumed: f32,
-    pub(crate) cached_dps: std::cell::Cell<f32>,
+    pub(crate) cached_dps:std::cell::Cell<f32>,
     pub lifetime: f32,
     pub speed: f32,
     pub damage: f32,
@@ -49,10 +47,6 @@ pub struct BulletType {
     pub range: f32,
     pub heal_percent: f32,
     pub heal_amount: f32,
-    pub heal_color: Color,
-    pub heal_effect: String,
-    pub heal_sound: String,
-    pub heal_sound_volume: f32,
     pub frag_bullet: Option<ContentId>,
     pub frag_on_absorb: bool,
     pub frag_on_hit: bool,
@@ -100,25 +94,16 @@ pub struct BulletType {
     pub homing_power: f32,
     pub homing_range: f32,
     pub homing_delay: f32,
-    pub follow_aim_speed: f32,
-    pub suppression_range: f32,
-    pub suppression_duration: f32,
-    pub suppression_effect_chance: f32,
-    pub suppress_color: Color,
     pub splash_damage: f32,
     pub splash_damage_radius: f32,
     pub splash_damage_pierce: bool,
     pub spawn_bullets: Vec<ContentId>,
-    pub spawn_unit: Option<crate::ctype::ContentRef>,
-    pub despawn_unit: Option<crate::ctype::ContentRef>,
-    pub despawn_unit_chance: f32,
-    pub despawn_unit_count: i32,
-    pub despawn_unit_radius: f32,
-    pub face_outwards: bool,
-    pub puddles: i32,
-    pub puddle_range: f32,
-    pub puddle_amount: f32,
-    pub puddle_liquid: Option<crate::ctype::ContentRef>,
+    pub spawn_unit:Option<ContentId>,
+    pub despawn_unit:Option<ContentId>,
+    pub despawn_unit_chance:f32,
+    pub despawn_unit_count:i32,
+    pub despawn_unit_radius:f32,
+    pub face_outwards:bool,
     pub spawn_bullet_random_spread: f32,
     pub layer: f32,
     pub trail_length: i32,
@@ -140,7 +125,7 @@ pub struct BulletType {
     pub lifesteal: f32,
     pub knockback: f32,
     pub impact: bool,
-    pub status: Option<crate::type_::StatusEffectRef>,
+    pub status: ContentId,
     pub status_duration: f32,
     pub status_chance: f32,
     pub ammo_multiplier: f32,
@@ -186,12 +171,10 @@ pub struct BulletType {
     pub incend_spread: f32,
     pub incend_chance: f32,
 }
-impl BulletType {
-    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+impl Default for BulletType {
+    fn default() -> Self {
         Self {
-            show_stats: false,
-            stat_liquid_consumed: 0.0,
-            cached_dps: std::cell::Cell::new(-1.0),
+            cached_dps:std::cell::Cell::new(-1.0),
             lifetime: 40.0,
             speed: 1.0,
             damage: 1.0,
@@ -227,10 +210,6 @@ impl BulletType {
             range: 0.0,
             heal_percent: 0.0,
             heal_amount: 0.0,
-            heal_color: Pal::HEAL,
-            heal_effect: "healBlockFull".into(),
-            heal_sound: "blockHeal".into(),
-            heal_sound_volume: 0.9,
             frag_bullet: None,
             frag_on_absorb: true,
             frag_on_hit: true,
@@ -278,25 +257,11 @@ impl BulletType {
             homing_power: 0.0,
             homing_range: 50.0,
             homing_delay: -1.0,
-            follow_aim_speed: 0.0,
-            suppression_range: -1.0,
-            suppression_duration: 60.0 * 8.0,
-            suppression_effect_chance: 50.0,
-            suppress_color: Pal::SAP_BULLET,
             splash_damage: 0.0,
             splash_damage_radius: -1.0,
             splash_damage_pierce: false,
             spawn_bullets: Vec::new(),
-            spawn_unit: None,
-            despawn_unit: None,
-            despawn_unit_chance: 1.0,
-            despawn_unit_count: 1,
-            despawn_unit_radius: 0.1,
-            face_outwards: false,
-            puddles: 0,
-            puddle_range: 0.0,
-            puddle_amount: 5.0,
-            puddle_liquid: Some(registry.liquid_builtin_reference(crate::content::Liquids::WATER)),
+            spawn_unit:None,despawn_unit:None,despawn_unit_chance:1.0,despawn_unit_count:1,despawn_unit_radius:0.1,face_outwards:false,
             spawn_bullet_random_spread: 0.0,
             layer: Layer::BULLET,
             trail_length: -1,
@@ -318,7 +283,7 @@ impl BulletType {
             lifesteal: 0.0,
             knockback: 0.0,
             impact: false,
-            status: Some(registry.status_builtin_reference(crate::content::StatusEffects::NONE)),
+            status: 0,
             status_duration: 60.0 * 8.0,
             status_chance: 1.0,
             ammo_multiplier: 2.0,
@@ -376,11 +341,11 @@ pub struct Fragment {
     pub lifetime_scale: f32,
 }
 impl BulletType {
-    pub fn new(speed: f32, damage: f32, registry: &crate::content::ContentRegistry) -> Self {
+    pub fn new(speed: f32, damage: f32) -> Self {
         Self {
             speed,
             damage,
-            ..Self::with_defaults(registry)
+            ..Self::default()
         }
     }
     pub fn heals(&self) -> bool {
@@ -524,7 +489,7 @@ impl BulletType {
             }
         }
     }
-    pub fn init(&mut self, registry: &crate::content::ContentRegistry) {
+    pub fn init(&mut self) {
         if self.light_radius <= -1.0 {
             self.light_radius = 18.0f32.max(self.hit_size * 5.0);
         }
@@ -536,10 +501,8 @@ impl BulletType {
         {
             self.despawn_hit = true;
         }
-        if self.set_defaults && self.lightning > 0
-            && self.status.as_ref() == Some(&registry.status_builtin_reference(crate::content::StatusEffects::NONE))
-        {
-            self.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::SHOCKED));
+        if self.set_defaults && self.lightning > 0 && self.status == 0 {
+            self.status = crate::content::StatusEffects::SHOCKED;
         }
         self.draw_size = self
             .draw_size

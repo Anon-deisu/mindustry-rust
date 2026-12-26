@@ -1,13 +1,9 @@
 // Source: tools/src/mindustry/tools/Generators.java
 // Source: tools/src/mindustry/tools/ImagePacker.java
 // Source: core/src/mindustry/world/Block.java
-// Source: core/src/mindustry/core/ContentLoader.java
 //! Vanilla pack-time block icons. Input layers come from getGeneratedIcons,
 //! not from content-name guesses. Pixel operations retain Arc integer blending.
-use super::{
-    draw::{RegionSource, TextureRegion},
-    unit_icons::RgbaImage,
-};
+use super::{draw::TextureRegion, unit_icons::RgbaImage};
 use crate::{arc::graphics::Color, game::Team, world::Block};
 
 pub const MAX_UI_ICON: u32 = 128;
@@ -28,12 +24,6 @@ impl std::fmt::Display for MissingIconRegion {
 }
 impl std::error::Error for MissingIconRegion {}
 
-pub struct GeneratedBlockIcons {
-    pub images: Vec<(String, RgbaImage)>,
-    /// Original block_colors pixel: alpha encodes squareSprite until loadColors.
-    pub map_color: Option<Color>,
-}
-
 /// Ordered generated files: team regions/outlines, optional replaced source,
 /// composed full icon and the exact square UI-size icon.
 pub fn generate(
@@ -41,35 +31,30 @@ pub fn generate(
     icons: &[TextureRegion],
     make_icon_regions: &[TextureRegion],
     outline_regions: &[TextureRegion],
-    floor: Option<&crate::world::blocks::environment::Floor>,
-    generated_preview: Option<&RgbaImage>,
-    atlas: &impl RegionSource,
     read: impl Fn(&str) -> Option<RgbaImage>,
-) -> Result<GeneratedBlockIcons, MissingIconRegion> {
-    let required = |region: &TextureRegion| {
-        if !atlas.is_found(region) {
+) -> Result<Vec<(String, RgbaImage)>, MissingIconRegion> {
+    let required = |name: &str| {
+        if name == "error" {
             return Err(MissingIconRegion {
                 block: block.name.clone(),
-                region: format!("unresolved atlas region ({})", region.name),
+                region: "unresolved atlas region (error)".into(),
             });
         }
-        read(&region.name).ok_or_else(|| MissingIconRegion {
+        read(name).ok_or_else(|| MissingIconRegion {
             block: block.name.clone(),
-            region: region.name.clone(),
+            region: name.into(),
         })
     };
     let mut output = Vec::new();
     for region in make_icon_regions {
         output.push((
             format!("{}-outline", region.name),
-            required(region)?.outline(block.outline_color, block.outline_radius),
+            required(&region.name)?.outline(block.outline_color, block.outline_radius),
         ));
     }
     let team_name = format!("{}-team", block.name);
     let mut sharded_top = None;
-    let team_region = atlas.region(&team_name);
-    if atlas.is_found(&team_region) {
-        let team_region = required(&team_region)?;
+    if let Some(team_region) = read(&team_name) {
         for team in Team::all() {
             if team.has_palette {
                 let mut image = RgbaImage::new(team_region.width, team_region.height);
@@ -102,14 +87,11 @@ pub fn generate(
     for region in outline_regions {
         output.push((
             format!("{}-outline", region.name),
-            required(region)?.outline(block.outline_color, block.outline_radius),
+            required(&region.name)?.outline(block.outline_color, block.outline_radius),
         ));
     }
     if icons.is_empty() {
-        return Ok(GeneratedBlockIcons {
-            images: output,
-            map_color: None,
-        });
+        return Ok(output);
     }
     let source = |region: &TextureRegion| -> Result<RgbaImage, MissingIconRegion> {
         if region.name == format!("{}-team-sharded", block.name) {
@@ -117,7 +99,7 @@ pub fn generate(
                 return Ok(top.clone());
             }
         }
-        required(region)
+        required(&region.name)
     };
     let mut last = None;
     if block.outline_icon {
@@ -142,21 +124,6 @@ pub fn generate(
             padded.outline(block.outline_color, block.outline_radius),
         ));
     }
-    // Generators only composes full/UI icons when the first region is found.
-    // Autotile StaticWall inherits Block.icons (name1), while its generated
-    // name.png is used by UnlockableContent.loadIcon and by the gens color pass.
-    if !atlas.is_found(&icons[0]) {
-        return Ok(GeneratedBlockIcons {
-            images: output,
-            map_color: generated_preview.map(|image| {
-                map_color(
-                    image,
-                    floor.is_some(),
-                    floor.is_some_and(|floor| floor.wall_ore),
-                )
-            }),
-        });
-    }
     let mut image = source(&icons[0])?;
     for (index, region) in icons.iter().enumerate() {
         if index + 1 == icons.len() && last.is_some() {
@@ -170,36 +137,14 @@ pub fn generate(
             }
         }
     }
-    if !(icons.len() == 1
-        && icons[0].identity == atlas.region(&block.name).identity
-        && sharded_top.is_none())
-    {
+    if !(icons.len() == 1 && icons[0].name == block.name && sharded_top.is_none()) {
         output.push((format!("block-{}-full", block.name), image.clone()));
     }
     output.push((
         format!("block-{}-ui", block.name),
         scale_square(&image, image.width.min(MAX_UI_ICON)),
     ));
-    Ok(GeneratedBlockIcons {
-        images: output,
-        map_color: Some(map_color(
-            &image,
-            floor.is_some(),
-            floor.is_some_and(|floor| floor.wall_ore),
-        )),
-    })
-}
-
-/// ContentLoader.loadColors applies the encoded palette identically for raw
-/// generation and packed block_colors.png. Zero and opaque black are skipped.
-pub fn load_color(block: &mut Block, color: u32) {
-    if color == 0 || color == 255 {
-        return;
-    }
-    block.map_color = Color::rgba8888(color);
-    block.square_sprite = block.map_color.a > 0.5;
-    block.map_color.a = 1.0;
-    block.has_color = true;
+    Ok(output)
 }
 
 /// ImagePacker.saveScaled: Arc Pixmap's bilinear stretch, deliberately not fit.

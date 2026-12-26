@@ -1,6 +1,0 @@
-sensor itemValue @this @copper
-sensor propertyValue @this @totalItems
-set bc @blockCount
-set uc @unitCount
-set ic @itemCount
-set lc @liquidCount

@@ -7,12 +7,7 @@ use crate::{
     ctype::{ContentType, UnlockableContent},
 };
 
-/// The same original Content identity used by the canonical ItemStore.
-pub type ItemRef = crate::ctype::ContentRef;
-/// Original mutable ObjectFloatMap<Item>, shared by generators and their consumers.
-pub type ItemMultiplierMap = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<ItemRef, f32>>>;
-
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Item {
     pub unlockable: UnlockableContent,
     pub color: Color,
@@ -155,7 +150,7 @@ impl crate::logic::Senseable for Item {
         match sensor {
             crate::logic::LAccess::Color => self.color.to_double_bits(),
             crate::logic::LAccess::Id => {
-                globals.lookup_logic_id(ContentType::Item as u8, self.id()) as f64
+                globals.lookup_logic_id(ContentType::Item as u8, self.id) as f64
             }
             _ => f32::NAN as f64,
         }

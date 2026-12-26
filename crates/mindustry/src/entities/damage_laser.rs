@@ -19,43 +19,14 @@ pub struct LineUnit {
 }
 pub trait LineDamageContext: BulletContext {
     fn line_units(&self, team: TeamId, rect: Rect, air: bool, ground: bool) -> Vec<LineUnit>;
-    fn line_building_at(
-        &self,
-        x: i32,
-        y: i32,
-    ) -> Option<(crate::world::BuildingRef, BulletBuilding)>;
-    fn line_building(&self, reference: &crate::world::BuildingRef) -> BulletBuilding;
-    fn unit_collision(
-        &mut self,
-        unit: EntityId,
-        bullet: &mut Bullet,
-        x: f32,
-        y: f32,
-    ) -> std::io::Result<()>;
+    fn line_building(&self, id: EntityId) -> BulletBuilding;
+    fn unit_collision(&mut self, unit: EntityId, bullet: EntityId, x: f32, y: f32);
 }
-/// The original length calculations only query world objects. Rendering uses
-/// these same algorithms without inventing mutation hooks for a read-only view.
-pub trait LineQueryContext {
-    fn query_building_at(&self, x: i32, y: i32) -> Option<BulletBuilding>;
-    fn query_building_collides(&mut self, bullet: &Bullet, building: EntityId) -> bool;
-    fn query_aim_building(&self, tile: crate::TilePosition) -> Option<EntityId>;
-    fn query_units(&self, team: TeamId, rect: Rect, air: bool, ground: bool) -> Vec<LineUnit>;
-}
-impl<T: LineDamageContext> LineQueryContext for T {
-    fn query_building_at(&self, x: i32, y: i32) -> Option<BulletBuilding> {
-        self.building_at(x, y)
-    }
-    fn query_building_collides(&mut self, bullet: &Bullet, building: EntityId) -> bool {
-        self.building_collides(bullet, building)
-    }
-    fn query_aim_building(&self, tile: crate::TilePosition) -> Option<EntityId> {
-        self.aim_building(tile)
-    }
-    fn query_units(&self, team: TeamId, rect: Rect, air: bool, ground: bool) -> Vec<LineUnit> {
-        self.line_units(team, rect, air, ground)
-    }
-}
-pub fn find_laser_length(context: &mut impl LineQueryContext, bullet: &Bullet, length: f32) -> f32 {
+pub fn find_laser_length(
+    context: &mut impl LineDamageContext,
+    bullet: &Bullet,
+    length: f32,
+) -> f32 {
     let mut vector = Vec2::ZERO;
     vector.trns_exact(bullet.rotation(), length);
     let mut hit = None;
@@ -65,7 +36,7 @@ pub fn find_laser_length(context: &mut impl LineQueryContext, bullet: &Bullet, l
         World::to_tile(bullet.x + vector.x),
         World::to_tile(bullet.y + vector.y),
         |x, y| {
-            if let Some(building) = context.query_building_at(x, y) {
+            if let Some(building) = context.building_at(x, y) {
                 if building.target.team != Some(bullet.team) && building.absorb_lasers {
                     hit = Some(Vec2::new(x as f32 * 8.0, y as f32 * 8.0));
                     return true;
@@ -79,7 +50,7 @@ pub fn find_laser_length(context: &mut impl LineQueryContext, bullet: &Bullet, l
     })
 }
 pub fn find_pierce_length(
-    context: &mut impl LineQueryContext,
+    context: &mut impl LineDamageContext,
     bullet: &Bullet,
     definition: &BulletType,
     pierce_cap: i32,
@@ -101,14 +72,12 @@ pub fn find_pierce_length(
             World::to_tile(end.x),
             World::to_tile(end.y),
             |x, y| {
-                if let Some(building) = context.query_building_at(x, y) {
+                if let Some(building) = context.building_at(x, y) {
                     if building.target.team != Some(bullet.team)
-                        && context.query_building_collides(bullet, building.target.id)
-                        && bullet.check_under_build_with_aim(
+                        && context.building_collides(bullet, building.target.id)
+                        && bullet.check_under_build(
                             definition,
-                            bullet
-                                .aim_tile
-                                .and_then(|tile| context.query_aim_building(tile)),
+                            context,
                             building,
                             x as f32 * 8.0,
                             y as f32 * 8.0,
@@ -131,7 +100,7 @@ pub fn find_pierce_length(
             },
         );
     }
-    for unit in context.query_units(
+    for unit in context.line_units(
         bullet.team,
         rect,
         definition.collides_air,
@@ -158,7 +127,7 @@ pub fn find_pierce_length(
     .min(max_distance)
 }
 pub fn find_length(
-    context: &mut impl LineQueryContext,
+    context: &mut impl LineDamageContext,
     bullet: &Bullet,
     definition: &BulletType,
     length: f32,
@@ -181,7 +150,7 @@ pub fn collide_laser(
     large: bool,
     laser: bool,
     pierce_cap: i32,
-) -> std::io::Result<f32> {
+) -> f32 {
     let result = find_pierce_length(context, bullet, definition, pierce_cap, laser, length);
     collide_line(
         context,
@@ -194,16 +163,16 @@ pub fn collide_laser(
         large,
         laser,
         pierce_cap,
-    )?;
+    );
     bullet.fdata = result;
-    Ok(result)
+    result
 }
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 enum CollisionTarget {
     Unit(BulletTarget),
-    Building(crate::world::BuildingRef),
+    Building(EntityId),
 }
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct LineCollision {
     x: f32,
     y: f32,
@@ -220,7 +189,7 @@ pub fn collide_line(
     large: bool,
     laser: bool,
     pierce_cap: i32,
-) -> std::io::Result<()> {
+) {
     let length = find_length(context, bullet, definition, length, laser, pierce_cap);
     bullet.fdata = length;
     let mut vector = Vec2::ZERO;
@@ -236,8 +205,9 @@ pub fn collide_line(
             World::to_tile(end.x),
             World::to_tile(end.y),
             |cx, cy| {
-                if let Some((reference, building)) = context.line_building_at(cx, cy) {
-                    let collide = context.building_collides_ref(bullet, &reference)
+                if let Some(building) = context.building_at(cx, cy) {
+                    let id = building.target.id;
+                    let collide = context.building_collides(bullet, id)
                         && bullet.check_under_build(
                             definition,
                             context,
@@ -246,14 +216,14 @@ pub fn collide_line(
                             cy as f32 * 8.0,
                         )
                         && ((building.target.team != Some(bullet.team)
-                            && context.building_collides_ref(bullet, &reference))
-                            || context.type_test_collision_ref(bullet, &reference))
+                            && context.building_collides(bullet, id))
+                            || context.type_test_collision(bullet, id))
                         && blocks.insert(building.tile_position);
                     if collide {
                         collided.push(LineCollision {
                             x: cx as f32 * 8.0,
                             y: cy as f32 * 8.0,
-                            target: CollisionTarget::Building(reference),
+                            target: CollisionTarget::Building(id),
                         });
                         for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
                             let (tx, ty) = (cx + dx, cy + dy);
@@ -270,7 +240,7 @@ pub fn collide_line(
                                         ),
                                     ))
                             {
-                                if let Some((reference, other)) = context.line_building_at(tx, ty) {
+                                if let Some(other) = context.building_at(tx, ty) {
                                     if bullet.check_under_build(
                                         definition,
                                         context,
@@ -283,7 +253,7 @@ pub fn collide_line(
                                         collided.push(LineCollision {
                                             x: dx as f32 + cx as f32 * 8.0,
                                             y: (dy + cy) as f32 * 8.0,
-                                            target: CollisionTarget::Building(reference),
+                                            target: CollisionTarget::Building(other.target.id),
                                         });
                                     }
                                 }
@@ -324,35 +294,33 @@ pub fn collide_line(
         if bullet.damage > 0.0 && (pierce_cap <= 0 || count < pierce_cap) {
             match collision.target {
                 CollisionTarget::Unit(target) => {
-                    context.unit_collision(target.id, bullet, collision.x, collision.y)?;
-                    let target = context.target(target.id).unwrap();
-                    bullet.collision(definition, context, target, collision.x, collision.y)?;
+                    context.unit_collision(target.id, bullet.id, collision.x, collision.y);
+                    bullet.collision(definition, context, target, collision.x, collision.y);
                     count += 1;
                 }
-                CollisionTarget::Building(reference) => {
-                    let building = context.line_building(&reference);
+                CollisionTarget::Building(id) => {
+                    let building = context.line_building(id);
                     let health = building.target.health.unwrap();
                     if building.target.team != Some(bullet.team)
-                        && context.building_collides_ref(bullet, &reference)
+                        && context.building_collides(bullet, id)
                     {
-                        context.building_collision_ref(bullet, &reference)?;
-                        context.hit(bullet, definition, collision.x, collision.y)?;
+                        context.building_collision(bullet, id);
+                        context.hit(bullet, definition, collision.x, collision.y);
                         count += 1;
                     }
-                    if context.type_test_collision_ref(bullet, &reference) {
-                        context.hit_tile_ref(
+                    if context.type_test_collision(bullet, id) {
+                        context.hit_tile(
                             bullet,
                             definition,
-                            &reference,
+                            id,
                             collision.x,
                             collision.y,
                             health,
                             false,
-                        )?;
+                        );
                     }
                 }
             }
         }
     }
-    Ok(())
 }
