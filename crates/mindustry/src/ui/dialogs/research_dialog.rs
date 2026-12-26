@@ -22,8 +22,9 @@ use crate::{
     type_::{ItemRef, ItemSeq, ItemStore, Sector, SectorId, SectorRef},
     ui::{
         Bundle, Styles, UiInput,
-        element::{Bounds, TextMetrics, WHITE, lerp_color, rgba},
+        element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::{ContentIconSource, icon_code},
+        items_display::AmountColor,
         menu_builder::{MenuAssetSource, PaneGesture, pane_bounds},
         layout::{
             branch_tree_layout::{BranchTreeLayout, TreeLocation},
@@ -411,7 +412,7 @@ struct ViewNode {
 // View.rebuild captures the remaining amounts and progress together. Inventory
 // labels still read the dialog's ItemSeq, including items absent from ItemsDisplay.
 struct RequirementRow {
-    index: usize,
+    color: AmountColor,
     item: ItemRef,
     amount: i32,
 }
@@ -420,11 +421,14 @@ struct NodePanel {
     selectable: bool,
     unlocked: bool,
     objectives: Vec<Objective>,
-    progress: Option<i32>,
+    progress: Option<(i32, AmountColor)>,
     rows: Vec<RequirementRow>,
 }
 impl NodePanel {
-    fn rebuild_requirements(&mut self, node: &TechNode, items: &ItemStore, debug: bool) {
+    fn rebuild_requirements(
+        &mut self, node: &TechNode, items: &ItemStore, inventory: &ItemSeq,
+        debug: bool, shine: Option<&[bool]>,
+    ) {
         let has_progress = node.finished_requirements.iter().any(|stack| stack.amount() > 0);
         let (mut sum, mut used) = (0.0_f32, 0.0_f32);
         self.rows.clear();
@@ -438,14 +442,18 @@ impl NodePanel {
                 used += items.resolve(finished.item.as_ref().unwrap()).cost * finished.amount as f32;
             }
             if debug || required.amount > finished.amount {
+                let target = if inventory.has(item.id()) { Color::LIGHT_GRAY } else { Color::SCARLET };
                 self.rows.push(RequirementRow {
-                    index,
+                    color: AmountColor::new(target, shine.is_some_and(|flags| flags[index])),
                     item: item.clone(),
                     amount: if debug { required.amount } else { required.amount.wrapping_sub(finished.amount) },
                 });
             }
         }
-        self.progress = has_progress.then(|| ((used / sum * 100.0) as i32).min(99));
+        self.progress = has_progress.then(|| {
+            let shiny = shine.is_some_and(|flags| flags.contains(&true));
+            (((used / sum * 100.0) as i32).min(99), AmountColor::new(Color::LIGHT_GRAY, shiny))
+        });
     }
 }
 
@@ -463,7 +471,6 @@ pub struct ResearchDialog {
     item_header: Bounds,
     preferred_root: Option<TechNodeId>,
     panel: NodePanel,
-    requirement_shine: Option<(TechNodeId, Vec<bool>, f32)>,
     nodes: Vec<ViewNode>,
     bounds: Bounds,
     viewport: [f32; 2],
@@ -504,7 +511,6 @@ impl Default for ResearchDialog {
             item_header: Bounds::default(),
             preferred_root: None,
             panel: NodePanel::default(),
-            requirement_shine: None,
             nodes: Vec::new(),
             bounds: Bounds::default(),
             viewport: [0.0; 2],
@@ -560,8 +566,11 @@ impl ResearchDialog {
             if self.select_tree {
                 self.root_pane.act(delta_seconds);
             }
-            if let Some((_, _, age)) = &mut self.requirement_shine {
-                *age += delta_seconds;
+            if let Some((_, color)) = &mut self.panel.progress {
+                color.update(delta_seconds);
+            }
+            for row in &mut self.panel.rows {
+                row.color.update(delta_seconds);
             }
             for (distance, age) in &mut self.mobile_pans {
                 let next = (*age + delta_seconds / 0.1).min(1.0);
@@ -623,10 +632,7 @@ impl ResearchDialog {
         // View.spend runs scene.act after node.save, then rebuilds the current hover.
         self.update_hover(view);
         if let Some(id) = self.hover_node {
-            self.show_info(view, id);
-            if id == node {
-                self.requirement_shine = Some((id, outcome.shine, 0.0));
-            }
+            self.show_info(view, id, (id == node).then_some(&outcome.shine));
         }
         self.refresh_items(view.logic, Some(&outcome.used_items));
     }
@@ -793,10 +799,9 @@ impl ResearchDialog {
         self.reveal_mobile_info = None;
         self.measured_description = None;
         self.measured_info_width = None;
-        self.requirement_shine = None;
         self.panel = NodePanel::default();
     }
-    fn show_info(&mut self, view: &CampaignView<'_>, id: TechNodeId) {
+    fn show_info(&mut self, view: &CampaignView<'_>, id: TechNodeId, shine: Option<&[bool]>) {
         self.clear_info();
         self.hover_node = Some(id);
         self.panel.unlocked = view.node_unlocked(id);
@@ -804,31 +809,22 @@ impl ResearchDialog {
         if self.shows_requirements(view) {
             let node = view.tree.get(id);
             if self.panel.selectable {
-                self.panel.rebuild_requirements(&node, &view.logic.world.items, self.debug_show_requirements);
+                self.panel.rebuild_requirements(
+                    &node, &view.logic.world.items, &self.inventory.as_ref().unwrap().total,
+                    self.debug_show_requirements, shine,
+                );
             } else {
                 self.panel.objectives = node.objectives.iter()
                     .filter(|objective| !objective.complete(view)).cloned().collect();
             }
         }
     }
-    fn requirement_label(&self, row: &RequirementRow, bundle: &Bundle) -> (String, bool) {
+    fn requirement_label(&self, row: &RequirementRow, bundle: &Bundle) -> String {
         let items = &self.inventory.as_ref().unwrap().total;
         let item = row.item.id();
-        let label = format!(" {} / {}",
+        format!(" {} / {}",
             crate::ui::format::format_amount(items.get(item).min(row.amount) as i64, bundle),
-            crate::ui::format::format_amount(row.amount as i64, bundle));
-        (label, items.has(item))
-    }
-    fn requirement_color(&self, id: TechNodeId, index: Option<usize>, target: Color) -> Color {
-        if let Some((_, flags, age)) = self.requirement_shine.as_ref().filter(|(node, _, _)| *node == id) {
-            let shiny = index.map_or_else(|| flags.iter().any(|flag| *flag), |index| flags[index]);
-            if shiny {
-                let p = (*age / 0.75).clamp(0.0, 1.0);
-                let fade = p * p * p * (p * (p * 6.0 - 15.0) + 10.0);
-                return lerp_color(rgba(0xffd37fff), target, fade);
-            }
-        }
-        target
+            crate::ui::format::format_amount(row.amount as i64, bundle))
     }
     fn selector_back(&self) -> Bounds {
         let s = self.scale;
@@ -1021,7 +1017,7 @@ impl ResearchDialog {
                 32.0 * scale, 32.0 * scale);
             let actor = (id, image.contains(x, y));
             if self.mouse_over_node.replace(actor) != Some(actor) && self.hover_node != Some(id) {
-                self.show_info(view, id);
+                self.show_info(view, id, None);
             }
             return;
         }
@@ -1185,7 +1181,7 @@ impl ResearchDialog {
                             return Some(ResearchCommand::ContentInfo(view.tree.get(id).content.clone()));
                         }
                         Some(Hit::Node(id)) if self.mobile && !view.logic.network_client => {
-                            self.show_info(view, id);
+                            self.show_info(view, id, None);
                             self.reveal_mobile_info = Some(id);
                         }
                         Some(Hit::Node(id) | Hit::Research(id)) if view.can_research(id) => {
@@ -1258,12 +1254,12 @@ impl ResearchDialog {
                 body_width = body_width.max(width(view.bundle.resolve(
                     if unlocked { "@completed" } else { "@locked" })));
             } else if selectable {
-                if let Some(progress) = self.panel.progress {
+                if let Some((progress, _)) = &self.panel.progress {
                     body_width = body_width.max(width(&view.bundle.format("research.progress", &[&progress.to_string()])));
                 }
                 for row in &self.panel.rows {
                     let item = view.logic.world.items.resolve(&row.item);
-                    let (label, _) = self.requirement_label(row, view.bundle);
+                    let label = self.requirement_label(row, view.bundle);
                     body_width = body_width.max(27.0 * scale + width(&item.localized_name) + width(&label));
                 }
             } else {
@@ -1496,8 +1492,8 @@ impl ResearchDialog {
                     FontKind::Default,
                 );
             } else if selectable {
-                if let Some(progress) = self.panel.progress {
-                    list.color = self.requirement_color(id, None, rgba(0xbfbfbfff));
+                if let Some((progress, color)) = &self.panel.progress {
+                    list.color = color.value;
                     list.text(
                         view.bundle.format("research.progress", &[&progress.to_string()]),
                         [text_x, y], scale, 0.0, align::LEFT, FontKind::Default,
@@ -1512,9 +1508,8 @@ impl ResearchDialog {
                     list.color = rgba(0xbfbfbfff);
                     list.text(&item.localized_name, [text_x + 27.0 * scale, y], scale,
                         0.0, align::LEFT, FontKind::Default);
-                    let (label, has_item) = self.requirement_label(row, view.bundle);
-                    list.color = self.requirement_color(id, Some(row.index),
-                        if has_item { Color::LIGHT_GRAY } else { Color::SCARLET });
+                    let label = self.requirement_label(row, view.bundle);
+                    list.color = row.color.value;
                     list.text(
                         label,
                         [text_x + 27.0 * scale + metrics.width(&item.localized_name, FontKind::Default, scale), y],

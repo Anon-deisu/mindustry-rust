@@ -1,12 +1,17 @@
 // Source: core/src/mindustry/ui/ItemsDisplay.java
 use super::{
     Bundle, Styles,
-    element::{Bounds, TextMetrics, WHITE, alpha, lerp_color, rgba},
+    element::{Bounds, TextMetrics, WHITE, alpha, rgba},
     fonts::icon_code,
     format::format_amount,
 };
 use crate::{
-    arc::scene::ui::scroll_pane::{DrawableMetrics, ScrollPane},
+    arc::{
+        graphics::Color,
+        math::Interp,
+        scene::{actions::ColorAction, ui::scroll_pane::{DrawableMetrics, ScrollPane}},
+    },
+    graphics::Pal,
     graphics::draw::{DrawList, FontKind, align},
     input::Key,
     type_::ItemSeq,
@@ -14,10 +19,31 @@ use crate::{
 };
 use std::time::Instant;
 
+/// The amount labels in ItemsDisplay and ResearchDialog use the same shine.
+pub(crate) struct AmountColor {
+    pub value: Color,
+    shine: Option<ColorAction>,
+}
+
+impl AmountColor {
+    pub fn new(target: Color, shiny: bool) -> Self {
+        Self {
+            value: if shiny { Pal::ACCENT } else { target },
+            shine: shiny.then(|| ColorAction::new(target, 0.75, Interp::FADE)),
+        }
+    }
+
+    pub fn update(&mut self, delta: f32) {
+        if self.shine.as_mut().is_some_and(|action| action.act(delta, &mut self.value)) {
+            self.shine = None;
+        }
+    }
+}
+
 pub struct DisplayRow {
     pub item: crate::type_::ItemRef,
     pub amount: i32,
-    pub shine_age: Option<f32>,
+    color: AmountColor,
 }
 
 pub struct ItemsDisplay {
@@ -68,7 +94,9 @@ impl ItemsDisplay {
                     self.rows.push(DisplayRow {
                         item: view.reference(),
                         amount: items.get(view.id()),
-                        shine_age: shine.filter(|flags| flags[view.id() as usize]).map(|_| 0.0),
+                        color: AmountColor::new(
+                            WHITE, shine.is_some_and(|flags| flags[view.id() as usize]),
+                        ),
                     });
                 }
             }
@@ -145,9 +173,7 @@ impl ItemsDisplay {
             })
         .clamp(0.0, 1.0);
         for row in &mut self.rows {
-            if let Some(age) = &mut row.shine_age {
-                *age += delta_seconds;
-            }
+            row.color.update(delta_seconds);
         }
     }
     pub fn draw(
@@ -238,15 +264,7 @@ impl ItemsDisplay {
             let view = items.resolve(&row.item);
             let x = bounds.x + 12.0 * scale;
             let y = header.y - 4.0 * scale - row_height * (index as f32 + 0.5) + self.pane.visual_scroll(1);
-            let color = match row.shine_age {
-                Some(age) => {
-                    let p = (age / 0.75).clamp(0.0, 1.0);
-                    let fade = p * p * p * (p * (p * 6.0 - 15.0) + 10.0);
-                    lerp_color(rgba(0xffd37fff), WHITE, fade)
-                }
-                None => WHITE,
-            };
-            list.color = alpha(color, parent_alpha);
+            list.color = alpha(row.color.value, parent_alpha);
             list.text(
                 format_amount(row.amount as i64, bundle),
                 [x, y],
