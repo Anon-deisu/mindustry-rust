@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/graphics/g3d/PlanetRenderer.java
 // Source: core/src/mindustry/graphics/g3d/MeshBuilder.java
+// Source: core/src/mindustry/graphics/g3d/GenericMesh.java
 // Source: core/src/mindustry/graphics/CubemapMesh.java
 // Source: core/src/mindustry/graphics/Shaders.java
 // Source: core/assets/shaders/planet.vert

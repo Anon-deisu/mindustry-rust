@@ -1,5 +1,6 @@
 // Source: Arc/arc-core/src/arc/util/
 pub mod command_handler;
+pub mod io;
 pub(crate) mod fd_big_integer;
 pub mod floating_decimal;
 pub mod interval;

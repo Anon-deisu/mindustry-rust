@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/graphics/g3d/MeshBuilder.java
+// Source: core/src/mindustry/graphics/g3d/HexMesher.java
 // Source: Arc/extensions/g3d/src/arc/math/geom/Icosphere.java
 use super::planet_grid::PlanetGrid;
 use crate::arc::{graphics::Color, math::Vec3};
@@ -56,10 +57,20 @@ impl MeshData {
 }
 
 pub trait HexMesher {
-    fn height(&self, position: Vec3) -> f32;
-    fn color(&self, position: Vec3) -> Color;
+    /// Returns the radial displacement for a sampled corner.
+    fn height(&self, _position: Vec3) -> f32 {
+        0.0
+    }
+    /// Returns the tile color. Arc's builder initializes this to white before
+    /// invoking the Java callback, so white is the Rust default as well.
+    fn color(&self, _position: Vec3) -> Color {
+        Color::WHITE
+    }
     fn emissive(&self, _position: Vec3) -> Color {
         Color::CLEAR
+    }
+    fn is_emissive(&self) -> bool {
+        false
     }
     fn skip(&self, _position: Vec3) -> bool {
         false
@@ -76,6 +87,7 @@ pub struct HexSamples {
 impl HexSamples {
     pub fn sample(mesher: &impl HexMesher, divisions: usize, radius: f32, intensity: f32) -> Self {
         let grid = PlanetGrid::create(divisions);
+        let is_emissive = mesher.is_emissive();
         let heights = grid
             .corners
             .iter()
@@ -84,7 +96,17 @@ impl HexSamples {
         let colors = grid
             .tiles
             .iter()
-            .map(|t| (!mesher.skip(t.v)).then(|| (mesher.color(t.v), mesher.emissive(t.v))))
+            .map(|t| {
+                (!mesher.skip(t.v)).then(|| {
+                    let color = mesher.color(t.v);
+                    let emissive = if is_emissive {
+                        mesher.emissive(t.v)
+                    } else {
+                        Color::CLEAR
+                    };
+                    (color, emissive)
+                })
+            })
             .collect();
         Self {
             grid,
@@ -94,6 +116,7 @@ impl HexSamples {
     }
     pub fn build(self) -> MeshData {
         let mut mesh = MeshData::new(MeshPrimitive::Triangles);
+        let indexed = self.grid.tiles.len() * 6 < u16::MAX as usize;
         for tile in &self.grid.tiles {
             let Some((color, emissive)) = self.colors[tile.id] else {
                 continue;
@@ -105,18 +128,23 @@ impl HexSamples {
             let a = point(0);
             let mut normal = point(2);
             normal.sub(a).crs(*point(4).sub(a)).nor();
-            let offset = mesh.vertices.len() as u32;
-            for i in 0..tile.corners.len() {
-                mesh.vertices.push(MeshVertex {
-                    position: point(i),
-                    normal,
-                    color,
-                    emissive,
-                });
-            }
-            for i in 1..tile.corners.len() - 1 {
-                mesh.indices
-                    .extend([offset, offset + i as u32, offset + i as u32 + 1]);
+            let vertex = |i| MeshVertex {
+                position: point(i),
+                normal,
+                color,
+                emissive,
+            };
+            let corners = tile.corners.len();
+            if indexed {
+                let offset = mesh.vertices.len() as u32;
+                mesh.vertices.extend((0..corners).map(vertex));
+                for i in 1..corners as u32 - 1 {
+                    mesh.indices.extend([offset, offset + i, offset + i + 1]);
+                }
+            } else {
+                for i in 1..corners - 1 {
+                    mesh.vertices.extend([vertex(0), vertex(i), vertex(i + 1)]);
+                }
             }
         }
         mesh

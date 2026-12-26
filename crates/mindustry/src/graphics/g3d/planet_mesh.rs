@@ -85,6 +85,9 @@ impl HexMesher for GeneratorMesher {
         }
         color
     }
+    fn is_emissive(&self) -> bool {
+        matches!(self, Self::Serpulo(_))
+    }
 }
 
 struct SunMesher {
@@ -280,7 +283,7 @@ impl PlanetMeshJob {
             }
             PlanetMeshSpec::Hex { divisions } => {
                 let mesher = self.generator.unwrap();
-                let material = if matches!(mesher, GeneratorMesher::Serpulo(_)) {
+                let material = if mesher.is_emissive() {
                     PlanetMaterial::Emissive
                 } else {
                     PlanetMaterial::Lit

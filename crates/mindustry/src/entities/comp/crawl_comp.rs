@@ -63,7 +63,7 @@ impl CrawlComp {
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
     ) -> io::Result<()> {
-        if unit.moving() {
+        if unit.moving_with_delta(delta) {
             let def = units.resolve_unit_type(unit.type_ref());
             unit.crawl.as_mut().unwrap().segment_rot = Angles::move_toward(
                 unit.crawl.as_ref().unwrap().segment_rot,

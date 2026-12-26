@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/comp/LegsComp.java
+// Source: core/src/mindustry/entities/Leg.java
 use crate::{
     ctype::ContentRef,
     arc::math::{Angles, Mathf, Rand, Vec2},
@@ -154,7 +155,7 @@ impl LegsComp {
             distance
         };
         let trns = legs.move_space * 0.85 * def.leg_forward_scl;
-        let moving = unit.moving();
+        let moving = unit.moving_with_delta(delta);
         let movement = if moving {
             Vec2::new(
                 Angles::trnsx(Mathf::angle(unit.delta_x, unit.delta_y), trns),

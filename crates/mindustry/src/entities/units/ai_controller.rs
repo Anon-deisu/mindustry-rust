@@ -390,14 +390,14 @@ impl AIController {
                     definition,
                     context.delta,
                 );
-            } else if unit.moving() {
+            } else if unit.moving_with_delta(context.delta) {
                 unit.look_at(unit.vel.angle(), definition, context.delta);
             }
         }
     }
     pub fn face_movement(&self, unit: &mut Unit, definition: &UnitType, delta: f32) {
         if (definition.omni_movement || definition.constructor == UnitEntityKind::Mech)
-            && unit.moving()
+            && unit.moving_with_delta(delta)
         {
             unit.look_at(unit.vel.angle(), definition, delta);
         }

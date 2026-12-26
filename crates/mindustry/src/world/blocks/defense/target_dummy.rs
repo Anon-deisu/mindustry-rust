@@ -220,7 +220,7 @@ impl TargetDummyBuild {
                 context.move_unit(reference, impulse.x, impulse.y);
             }
             let unit = context.unit(reference);
-            if unit.moving() {
+            if unit.moving_with_delta(delta) {
                 let angle = unit.vel.angle();
                 context.look_at(reference, angle);
             }

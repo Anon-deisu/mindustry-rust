@@ -1,5 +1,6 @@
 //! Rendering submission shared by the source-level graphics and scene ports.
 //! Positions use Arc's bottom-left coordinate system; angles are degrees.
+// Source: Arc/arc-core/src/arc/util/Align.java
 use crate::arc::{graphics::Color, math::Mat};
 use std::{cell::Cell, rc::Rc};
 
@@ -69,6 +70,52 @@ pub mod align {
     pub const BOTTOM: i32 = 4;
     pub const LEFT: i32 = 8;
     pub const RIGHT: i32 = 16;
+    pub const TOP_LEFT: i32 = TOP | LEFT;
+    pub const TOP_RIGHT: i32 = TOP | RIGHT;
+    pub const BOTTOM_LEFT: i32 = BOTTOM | LEFT;
+    pub const BOTTOM_RIGHT: i32 = BOTTOM | RIGHT;
+
+    pub fn is_left(alignment: i32) -> bool {
+        alignment & LEFT != 0
+    }
+
+    pub fn is_right(alignment: i32) -> bool {
+        alignment & RIGHT != 0
+    }
+
+    pub fn is_top(alignment: i32) -> bool {
+        alignment & TOP != 0
+    }
+
+    pub fn is_bottom(alignment: i32) -> bool {
+        alignment & BOTTOM != 0
+    }
+
+    pub fn is_center_vertical(alignment: i32) -> bool {
+        alignment & (TOP | BOTTOM) == 0
+    }
+
+    pub fn is_center_horizontal(alignment: i32) -> bool {
+        alignment & (LEFT | RIGHT) == 0
+    }
+
+    pub fn to_string(alignment: i32) -> String {
+        let vertical = if is_top(alignment) {
+            "top"
+        } else if is_bottom(alignment) {
+            "bottom"
+        } else {
+            "center"
+        };
+        let horizontal = if is_left(alignment) {
+            "left"
+        } else if is_right(alignment) {
+            "right"
+        } else {
+            "center"
+        };
+        format!("{vertical},{horizontal}")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

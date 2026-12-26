@@ -1,4 +1,6 @@
 //! Java DataInput/DataOutput wire primitives used by Mindustry save files and packets.
+// Source: Arc/arc-core/src/arc/util/io/Reads.java
+// Source: Arc/arc-core/src/arc/util/io/Writes.java
 use std::io::{self, Read, Write};
 
 pub struct Reads<R> {

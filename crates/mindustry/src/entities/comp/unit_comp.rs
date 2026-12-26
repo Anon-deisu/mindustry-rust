@@ -1,6 +1,9 @@
 // Source: core/src/mindustry/entities/comp/UnitComp.java
 // Source: core/src/mindustry/entities/comp/WeaponsComp.java
 // Source: core/src/mindustry/entities/comp/ItemsComp.java
+// Source: core/src/mindustry/entities/comp/PosTeamDef.java
+// Source: core/src/mindustry/entities/comp/TeamComp.java
+// Source: core/src/mindustry/entities/comp/TimedKillComp.java
 use crate::{
     ContentId, EntityId, TeamId,
     arc::{
@@ -683,6 +686,15 @@ impl Unit {
     pub fn moving(&self) -> bool {
         !self.vel.is_zero_margin(0.01)
     }
+    /// SegmentComp.moving measures a linked segment's displacement over the
+    /// current simulation delta. Heads and ordinary units continue using velocity.
+    pub fn moving_with_delta(&self, delta: f32) -> bool {
+        if self.parent_segment.is_some() {
+            self.hitbox.delta_len() / delta >= 0.01
+        } else {
+            self.moving()
+        }
+    }
     pub fn can_shoot(&self, def: &UnitType) -> bool {
         !self.disarmed && !(def.can_boost && self.is_flying())
     }
@@ -829,7 +841,7 @@ impl Unit {
                 (tile as i16) as f32 * 8.0 - self.y,
             );
         }
-        if self.moving() && def.omni_movement {
+        if self.moving_with_delta(world.simulation_delta) && def.omni_movement {
             return self.vel.angle();
         }
         self.rotation

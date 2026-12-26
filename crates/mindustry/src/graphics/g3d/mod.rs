@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/graphics/g3d/PlanetRenderer.java
+// Source: core/src/mindustry/graphics/g3d/GenericMesh.java (render/dispose lifecycle is split across PlanetRenderer and native GPU meshes)
 pub mod camera;
 pub mod mesh_builder;
 pub mod planet_grid;
