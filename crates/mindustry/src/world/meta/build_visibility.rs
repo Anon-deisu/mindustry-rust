@@ -29,7 +29,11 @@ pub enum BuildVisibility {
     Custom(fn(Option<&VisibilityContext>, bool) -> bool),
 }
 impl BuildVisibility {
-    pub fn visible(self, state: Option<&VisibilityContext>, advanced_launch_pad_unlocked: bool) -> bool {
+    pub fn visible(
+        self,
+        state: Option<&VisibilityContext>,
+        advanced_launch_pad_unlocked: bool,
+    ) -> bool {
         match self {
             Self::Hidden | Self::DebugOnly => false,
             Self::Shown => true,

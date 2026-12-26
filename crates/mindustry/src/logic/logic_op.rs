@@ -332,32 +332,7 @@ fn java_pow(a: f64, b: f64) -> f64 {
     }
 }
 pub fn java_double_string(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".into();
-    }
-    if value == f64::INFINITY {
-        return "Infinity".into();
-    }
-    if value == f64::NEG_INFINITY {
-        return "-Infinity".into();
-    }
-    if value != 0.0 && (value.abs() < 0.001 || value.abs() >= 10_000_000.0) {
-        let text = format!("{value:e}");
-        let (mantissa, exponent) = text.split_once('e').unwrap();
-        let mantissa = if mantissa.contains('.') {
-            mantissa.to_owned()
-        } else {
-            format!("{mantissa}.0")
-        };
-        format!("{mantissa}E{exponent}")
-    } else {
-        let text = value.to_string();
-        if text.contains('.') {
-            text
-        } else {
-            format!("{text}.0")
-        }
-    }
+    crate::arc::util::floating_decimal::double_to_java_string(value)
 }
 fn java_max(a: f64, b: f64) -> f64 {
     if a.is_nan() {

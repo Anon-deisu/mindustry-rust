@@ -44,33 +44,29 @@ impl ShieldRegenFieldAbility {
             ..Self::default()
         }
     }
-    pub fn update(
-        &mut self,
-        unit: &mut impl AbilityUnit,
-        world: &mut impl AbilityWorld,
-        delta: f32,
-    ) {
+    pub fn update<W: AbilityWorld>(&mut self, unit: &mut W::Unit, world: &mut W, delta: f32) {
         self.timer += delta;
         if self.timer >= self.reload {
             self.applied = false;
             let (x, y) = unit.position();
-            for other in world.nearby_allied(unit.team(), x, y, self.range) {
+            for other in world.nearby_allied(unit, unit.team(), x, y, self.range) {
                 if other.shield < self.max {
                     let shield = (other.shield + self.amount).min(self.max);
-                    if other.id == unit.id() {
+                    if other.reference == unit.unit_ref() {
                         unit.set_shield(shield);
                         unit.set_shield_alpha(1.0);
                     } else {
-                        world.set_unit_shield(other.id, shield, 1.0);
+                        world.set_unit_shield(&other.reference, shield, 1.0);
                     }
                     world.colored_effect(
+                        unit,
                         &self.apply_effect,
                         other.x,
                         other.y,
                         0.0,
                         other.shield_color,
                         if self.parentize_effects {
-                            Some(other.id)
+                            Some(other.reference.clone())
                         } else {
                             None
                         },
@@ -81,11 +77,12 @@ impl ShieldRegenFieldAbility {
             }
             if self.applied {
                 world.colored_effect(
+                    unit,
                     &self.active_effect,
                     x,
                     y,
                     0.0,
-                    unit.shield_color(),
+                    world.unit_shield_color(unit),
                     None,
                     None,
                 );

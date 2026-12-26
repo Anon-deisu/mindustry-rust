@@ -437,6 +437,7 @@ impl PausedDialog {
     }
     pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
         match event {
+            UiInput::KeyEnter if self.confirming_quit => return self.run_exit_save(true),
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => {
                 if self.confirming_quit {
@@ -557,13 +558,10 @@ impl PausedDialog {
             };
             let b = button.bounds;
             if self.mobile && !self.confirming_quit {
-                list.text(
-                    icon_code(button.icon).unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code(button.icon).unwrap(),
                     [b.x + b.width / 2.0, b.y + b.height * 0.65],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
                 list.text_wrapped(
                     bundle.resolve(button.text),
@@ -574,13 +572,10 @@ impl PausedDialog {
                     FontKind::Default,
                 );
             } else {
-                list.text(
-                    icon_code(button.icon).unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code(button.icon).unwrap(),
                     [b.x + 26.0 * self.scale, b.y + b.height / 2.0],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
                 list.text(
                     bundle.resolve(button.text),

@@ -6,26 +6,30 @@ use crate::{
     arc::math::{Mathf, Vec2},
     core::World,
     entities::unit_world::UnitWorld,
-    game::{GameState, Rules},
+    game::Rules,
     type_::ItemStack,
     world::{
-        Block, Building,
+        Block, Building, BuildingCreateContext,
         consumers::{ConsumeItems, ConsumeMultiplier, Consumer},
     },
 };
-use std::io::{self, Read, Write};
+use std::{
+    collections::BTreeMap,
+    io::{self, Read, Write},
+    sync::Arc,
+};
 
 #[derive(Clone, Debug)]
 pub struct UnitPlan {
     pub unit: ContentId,
-    pub requirements: Vec<ItemStack>,
+    pub requirements: crate::world::consumers::RequirementArray<ItemStack>,
     pub time: f32,
 }
 impl UnitPlan {
     pub fn new(unit: ContentId, time: f32, requirements: Vec<ItemStack>) -> Self {
         Self {
             unit,
-            requirements,
+            requirements: requirements.into(),
             time,
         }
     }
@@ -40,9 +44,8 @@ pub struct UnitFactory {
     pub create_sound_volume: f32,
 }
 impl UnitFactory {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut unit = UnitBlock::new(id, name);
-        let block = &mut unit.payload.block;
+    pub fn new(block: &mut Block) -> Self {
+        let unit = UnitBlock::new(block);
         block.update = true;
         block.has_power = true;
         block.has_items = true;
@@ -64,12 +67,12 @@ impl UnitFactory {
             create_sound_volume: 1.0,
         }
     }
-    pub fn init_capacities(&mut self, item_count: usize) {
+    pub fn init_capacities(&mut self, block: &mut Block, item_count: usize) {
         self.capacities = vec![0; item_count];
-        let block = &mut self.unit.payload.block;
         block.item_capacity = 10;
         for plan in &self.plans {
-            for stack in &plan.requirements {
+            for stack in plan.requirements.borrow().iter() {
+                let stack = stack.borrow();
                 self.capacities[stack.item as usize] =
                     self.capacities[stack.item as usize].max(stack.amount * 2);
                 block.item_capacity = block.item_capacity.max(stack.amount * 2);
@@ -82,7 +85,7 @@ impl UnitFactory {
     pub fn outputs_items(&self) -> bool {
         false
     }
-    pub fn plan_configs(&self, rules: &Rules) -> impl Iterator<Item = ContentId> + '_ {
+    pub fn plan_configs<'a>(&'a self, rules: &'a Rules) -> impl Iterator<Item = ContentId> + 'a {
         self.plans
             .iter()
             .filter(|plan| !rules.is_unit_banned(plan.unit))
@@ -90,28 +93,24 @@ impl UnitFactory {
     }
     /// ConsumeItemDynamic reads the live plan on every efficiency/trigger call.
     /// UnitFactory.initCapacities overrides every consumer multiplier with unitCost(team).
-    pub fn consumption_block(
+    pub fn consumption_inputs(
         &self,
         state: &UnitFactoryBuild,
         rules: &Rules,
         team: TeamId,
-    ) -> Block {
-        let mut block = self.unit.payload.block.clone();
-        let requirements = if state.current_plan == -1 {
-            Vec::new()
+    ) -> crate::world::consumers::ConsumptionInputs {
+        let items = if state.current_plan == -1 {
+            crate::world::consumers::empty_item_requirements()
         } else {
-            self.plans[(state.current_plan as usize).min(self.plans.len() - 1)]
+            self.plans[state.current_plan.min((self.plans.len() - 1) as i32) as usize]
                 .requirements
                 .clone()
         };
-        block
-            .consumers
-            .push(Consumer::Items(ConsumeItems::new(requirements)));
-        for consumer in &mut block.consumers {
-            consumer.base_mut().multiplier = ConsumeMultiplier::Constant(rules.unit_cost(team));
+        crate::world::consumers::ConsumptionInputs {
+            items: Some(items),
+            liquids: None,
+            multiplier: Some(rules.unit_cost(team)),
         }
-        block.has_consumers = true;
-        block
     }
     pub fn maximum_accepted(&self, item: ContentId, team: TeamId, rules: &Rules) -> i32 {
         (self.capacities[item as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
@@ -120,7 +119,7 @@ impl UnitFactory {
 
 pub struct UnitFactoryBuild {
     pub unit: UnitBuild,
-    pub command_position: Option<Vec2>,
+    pub command_position: Option<crate::world::command_building::CommandPositionRef>,
     pub command: Option<ContentId>,
     pub current_plan: i32,
 }
@@ -154,23 +153,31 @@ impl UnitFactoryBuild {
     }
     /// Must be called synchronously at the original created() lifecycle point,
     /// before placement configuration or saved subclass data is applied.
-    pub fn created(&mut self, factory: &UnitFactory, units: &UnitWorld, game: &GameState) {
+    pub fn created(&mut self, factory: &UnitFactory, context: BuildingCreateContext<'_>) {
         if self.current_plan == -1 {
             self.current_plan = factory
                 .plans
                 .iter()
                 .position(|plan| {
-                    units.unit_type(plan.unit).unlockable.unlocked_now_rules(
-                        game.is_campaign(),
-                        units.network_client,
-                        &game.rules.researched,
-                    )
+                    context.unit_types[&plan.unit]
+                        .unlockable
+                        .unlocked_now_rules(
+                            context.state.is_campaign(),
+                            context.network_client,
+                            &context.state.rules.researched,
+                        )
                 })
                 .map_or(-1, |index| index as i32);
         }
     }
-    pub fn configure_plan(&mut self, factory: &UnitFactory, units: &UnitWorld, plan: i32) {
-        if !factory.unit.payload.block.configurable || self.current_plan == plan {
+    pub fn configure_plan(
+        &mut self,
+        factory: &UnitFactory,
+        base: &Block,
+        unit_types: &BTreeMap<ContentId, Arc<crate::type_::UnitType>>,
+        plan: i32,
+    ) {
+        if !base.configurable || self.current_plan == plan {
             return;
         }
         self.current_plan = if plan < 0 || plan >= factory.plans.len() as i32 {
@@ -182,14 +189,20 @@ impl UnitFactoryBuild {
         if let Some(command) = self.command {
             if self
                 .unit_type(factory)
-                .is_none_or(|unit| !units.unit_type(unit).commands.contains(&command))
+                .is_none_or(|unit| !unit_types[&unit].commands.contains(&command))
             {
                 self.command = None;
             }
         }
     }
-    pub fn configure_unit(&mut self, factory: &UnitFactory, units: &UnitWorld, unit: ContentId) {
-        if !factory.unit.payload.block.configurable {
+    pub fn configure_unit(
+        &mut self,
+        factory: &UnitFactory,
+        base: &Block,
+        unit_types: &BTreeMap<ContentId, Arc<crate::type_::UnitType>>,
+        unit: ContentId,
+    ) {
+        if !base.configurable {
             return;
         }
         let next = factory
@@ -204,7 +217,7 @@ impl UnitFactoryBuild {
         self.unit.progress = 0.0;
         if self
             .command
-            .is_some_and(|command| !units.unit_type(unit).commands.contains(&command))
+            .is_some_and(|command| !unit_types[&unit].commands.contains(&command))
         {
             self.command = None;
         }
@@ -215,21 +228,19 @@ impl UnitFactoryBuild {
     pub fn on_command(
         &mut self,
         world: &World,
+        units: &UnitWorld,
         building: &Building,
-        commands: &[UnitCommand],
-        target: Vec2,
+        _commands: &[UnitCommand],
+        target: &crate::world::command_building::CommandPositionRef,
     ) {
-        self.command_position = Some(target);
-        if self
-            .command
-            .is_some_and(|command| commands[command as usize].snap_to_building)
-        {
-            if let Some(other) = world.build_world(target.x, target.y) {
-                if other.team == building.team {
-                    self.command_position = Some(Vec2::new(other.x, other.y));
-                }
-            }
-        }
+        self.command_position = Some(target.clone());
+        crate::world::command_building::snap_to_building(
+            world,
+            units,
+            building.team,
+            self.command,
+            target,
+        );
     }
     pub fn should_consume(&self, building: &Building, rules: &Rules, tick: f64) -> bool {
         self.current_plan != -1
@@ -249,18 +260,20 @@ impl UnitFactoryBuild {
                 < factory.maximum_accepted(item, building.team, rules)
             && factory.plans[self.current_plan as usize]
                 .requirements
+                .borrow()
                 .iter()
-                .any(|stack| stack.item == item)
+                .any(|stack| stack.borrow().item == item)
     }
     /// First half of updateTile, before the shared moveOutPayload operation.
     pub fn advance(
         &mut self,
         factory: &UnitFactory,
+        base: &Block,
         building: &Building,
         rules: &Rules,
         delta: f32,
     ) {
-        if !factory.unit.payload.block.configurable {
+        if !base.configurable {
             self.current_plan = 0;
         }
         if self.current_plan < 0 || self.current_plan >= factory.plans.len() as i32 {
@@ -282,7 +295,8 @@ impl UnitFactoryBuild {
         output.write_all(&(self.current_plan as i16).to_be_bytes())?;
         let position = self
             .command_position
-            .unwrap_or(Vec2::new(f32::NAN, f32::NAN));
+            .as_ref()
+            .map_or(Vec2::new(f32::NAN, f32::NAN), |position| *position.borrow());
         output.write_all(&position.x.to_be_bytes())?;
         output.write_all(&position.y.to_be_bytes())?;
         output.write_all(&[self.command.map_or(255, |command| command as u8)])
@@ -307,7 +321,7 @@ impl UnitFactoryBuild {
             self.command_position = if x.is_nan() || y.is_nan() {
                 None
             } else {
-                Some(Vec2::new(x, y))
+                Some(std::rc::Rc::new(std::cell::RefCell::new(Vec2::new(x, y))))
             };
         }
         if revision >= 3 {

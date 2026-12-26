@@ -15,7 +15,8 @@ pub fn generate_cracks() -> Vec<(String, RgbaImage)> {
             let mut image = RgbaImage::new(dim as u32, dim as u32);
             for x in 0..dim {
                 for y in 0..dim {
-                    let dst = Mathf::dst(x as f32 / dim as f32, y as f32 / dim as f32, 0.5, 0.5) * 2.0;
+                    let dst =
+                        Mathf::dst(x as f32 / dim as f32, y as f32 / dim as f32, 0.5, 0.5) * 2.0;
                     if dst < 1.2
                         && Ridged::noise2d(1, x as f64, y as f64, 3, 0.5, (1.0f32 / 40.0) as f64)
                             - dst * (1.0 - fract)
@@ -43,7 +44,11 @@ pub fn generate_cracks() -> Vec<(String, RgbaImage)> {
                             }
                         }
                     }
-                    output.set_raw(x as u32, y as u32, if whites >= clears { [255; 4] } else { [0; 4] });
+                    output.set_raw(
+                        x as u32,
+                        y as u32,
+                        if whites >= clears { [255; 4] } else { [0; 4] },
+                    );
                 }
             }
             regions.push((format!("cracks-{size}-{stage}"), output));

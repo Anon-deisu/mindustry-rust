@@ -90,24 +90,25 @@ impl Unit {
             let Some(tile) = world.tile(plan.x, plan.y) else {
                 return false;
             };
-            let build = tile.build.and_then(|id| world.buildings.get(&id));
+            let build = tile.build_id().and_then(|id| world.buildings.get(&id));
             let same_derelict = build.is_some_and(|b| {
-                Some(tile.block) == plan.block
+                plan.block.as_ref() == Some(&tile.block)
                     && b.tile_x() == plan.x
                     && b.tile_y() == plan.y
                     && b.team == 0
             });
             if plan.breaking {
-                return tile.block != 0;
+                return tile.block != world.block_ref(crate::content::Blocks::AIR);
             }
-            let block = world.block(plan.block.unwrap());
+            let reference = plan.block.as_ref().unwrap();
+            let block = world.resolve_block(reference);
             let same_rotation = build
                 .is_some_and(|b| b.rotation == plan.rotation && !same_derelict)
                 || !block.rotate;
             !(same_rotation
-                && ((tile.block == block.id && !same_derelict)
-                    || (block.is_overlay() && tile.overlay == block.id)
-                    || (block.is_floor() && tile.floor == block.id)))
+                && ((&tile.block == reference && !same_derelict)
+                    || (block.is_overlay() && &tile.overlay == reference)
+                    || (block.is_floor() && &tile.floor == reference)))
         });
     }
     pub fn should_skip_build(
@@ -126,7 +127,7 @@ impl Unit {
             return false;
         }
         let items = world.buildings[&core.unwrap()].items.as_ref().unwrap();
-        let block = world.block(plan.block.unwrap());
+        let block = world.resolve_block(plan.block.as_ref().unwrap());
         plan.stuck && !items.has_stacks(&block.requirements, 1.0)
             || block.requirements.iter().any(|stack| {
                 !items.has_amount(stack.item, stack.amount.min(15))
@@ -141,12 +142,13 @@ impl Unit {
         &mut self,
         definition: &UnitType,
         world: &mut World,
-        units: &crate::entities::UnitWorld,
-        environment: &crate::world::build::BuildEnvironment<'_>,
+        units: &mut crate::entities::UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         delta: f32,
         headless: bool,
         network_client: bool,
-    ) {
+    ) -> std::io::Result<()> {
         use crate::{
             arc::math::Mathf,
             world::{
@@ -158,16 +160,20 @@ impl Unit {
             },
         };
         if definition.build_speed <= 0.0 {
-            return;
+            return Ok(());
         }
-        let rules = &environment.state.rules;
         if !headless {
             if self.last_active_plan.is_some() && self.build_alpha <= 0.01 {
                 self.last_active_plan = None;
             }
             self.build_alpha = Mathf::lerp_delta(
                 self.build_alpha,
-                if self.actively_building(definition, world, rules, environment.state.is_editor()) {
+                if self.actively_building(
+                    definition,
+                    world,
+                    &frame.state.rules,
+                    frame.state.is_editor(),
+                ) {
                     1.0
                 } else {
                     0.0
@@ -178,33 +184,36 @@ impl Unit {
         }
         self.validate_plans(world);
         if !self.update_building || !self.can_build(definition) {
-            return;
+            return Ok(());
         }
-        let range = if rules.infinite_resources {
+        let range = if frame.state.rules.infinite_resources {
             f32::MAX
         } else {
             definition.build_range
         };
-        let infinite = rules.is_infinite_resources(self.team);
+        let infinite = frame.state.rules.is_infinite_resources(self.team);
         self.build_counter += delta;
         if !self.build_counter.is_finite() {
             self.build_counter = 0.0;
         }
         self.build_counter = self.build_counter.min(10.0);
-        let instant = rules.instant_build && rules.infinite_resources;
+        let instant = frame.state.rules.instant_build && frame.state.rules.infinite_resources;
         let max_per_frame = if instant { self.plans.len() } else { 10 };
-        let core = environment
+        let core = frame
             .state
             .teams
             .get(self.team)
             .and_then(|data| data.core())
-            .and_then(|pos| world.build_at(pos))
+            .map(|reference| {
+                world.resolve_building_ref_with_detached(units, reference, &[], &[self], &[])
+            })
             .map(|build| build.id);
         if core.is_none() && !infinite {
-            return;
+            return Ok(());
         }
         let actor = ConstructActor {
             id: self.id,
+            unit: self.unit_ref(),
             team: self.team,
             is_player: self.is_player(),
         };
@@ -213,6 +222,12 @@ impl Unit {
             && count < max_per_frame
             && !self.plans.is_empty()
         {
+            let visibility = crate::core::logic::frame_build_visibility(world, frame);
+            let advanced_launch_pad_unlocked = crate::core::logic::advanced_launch_pad_unlocked_for(
+                world,
+                frame.state,
+                network_client,
+            );
             count += 1;
             self.build_counter -= 1.0;
             if self.plans.len() > 1 {
@@ -225,7 +240,7 @@ impl Unit {
                     let distance =
                         Mathf::dst2(plan.draw_x(world), plan.draw_y(world), self.x, self.y);
                     let within = distance <= range * range;
-                    if within && !self.should_skip_build(&plan, core, world, rules) {
+                    if within && !self.should_skip_build(&plan, core, world, &frame.state.rules) {
                         found = true;
                         break;
                     } else if within && distance < best_dst {
@@ -251,7 +266,7 @@ impl Unit {
             let tile = world.tile(current.x, current.y).unwrap();
             self.build_alpha = 1.0;
             if current.breaking {
-                self.last_build_size = world.block(tile.block).size;
+                self.last_build_size = world.resolve_block(&tile.block).size;
             }
             if !self.within(tile.worldx(), tile.worldy(), range) {
                 continue;
@@ -263,39 +278,42 @@ impl Unit {
                     volume: 1.3,
                 });
             }
-            let allow = current.block.is_some_and(|id| {
-                let block = world.block(id);
-                environment.state.is_editor()
-                    || (rules.waves
-                        && self.team == rules.wave_team
+            let allow = current.block.as_ref().is_some_and(|reference| {
+                let block = world.resolve_block(reference);
+                frame.state.is_editor()
+                    || (frame.state.rules.waves
+                        && self.team == frame.state.rules.wave_team
                         && block.is_visible(
-                            rules,
-                            Some(environment.visibility),
-                            environment.advanced_launch_pad_unlocked,
+                            &frame.state.rules,
+                            Some(&visibility),
+                            advanced_launch_pad_unlocked,
                         ))
                     || (block.unlocked_now_host_rules(
-                        environment.state.is_campaign(),
+                        frame.state.is_campaign(),
                         network_client,
-                        &rules.researched,
-                    ) && block.environment_buildable(Some(rules.planet), environment.sun_id)
-                        && block.is_placeable(
-                            rules,
-                            Some(environment.visibility),
-                            environment.advanced_launch_pad_unlocked,
-                        ))
+                        &frame.state.rules.researched,
+                    ) && block.environment_buildable(
+                        Some(frame.state.rules.planet),
+                        crate::content::Planets::SUN,
+                    ) && block.is_placeable(
+                        &frame.state.rules,
+                        Some(&visibility),
+                        advanced_launch_pad_unlocked,
+                    ))
             });
-            let construction = tile.build.and_then(|id| {
+            let construction = tile.build_id().and_then(|id| {
                 world
                     .construction
                     .states
                     .get(&id)
-                    .map(|state| (id, state.current))
+                    .map(|state| (id, &state.current))
             });
             if let Some((id, target)) = construction {
                 let building = &world.buildings[&id];
                 if (building.team != self.team && building.team != 0)
                     || (!current.breaking
-                        && (Some(target) != current.block || building.tile != tile.pos()))
+                        && (current.block.as_ref() != Some(target)
+                            || building.tile_ref() != &tile.object_ref()))
                 {
                     self.plans.pop_front();
                     continue;
@@ -304,8 +322,15 @@ impl Unit {
                 && !current.breaking
                 && allow
                 && Build::valid_place_ignore_units(
-                    &environment.context(world, units),
-                    current.block.unwrap(),
+                    &crate::world::build::BuildEnvironment {
+                        state: &*frame.state,
+                        fog: &*frame.fog,
+                        visibility: &visibility,
+                        advanced_launch_pad_unlocked,
+                        sun_id: crate::content::Planets::SUN,
+                    }
+                    .context(world, units),
+                    current.block.as_ref().unwrap(),
                     self.team,
                     current.x,
                     current.y,
@@ -314,19 +339,20 @@ impl Unit {
                     true,
                 )
             {
-                let block = world.block(current.block.unwrap());
-                let bounds = Build::bounds(block, current.x, current.y);
-                let self_overlap = self.is_grounded()
-                    && !definition.allow_leg_step
-                    && (block.solid || block.solidifes)
-                    && bounds.overlaps(self.hitbox.hitbox_tile(self.x, self.y));
-                if !self_overlap && Build::check_no_unit_overlap(block, current.x, current.y, units)
-                {
+                let block = world.resolve_block(current.block.as_ref().unwrap());
+                if Build::check_no_unit_overlap_with(
+                    block,
+                    current.x,
+                    current.y,
+                    world,
+                    units,
+                    Some(self),
+                ) {
                     let derelict = world.build(current.x, current.y).is_some_and(|build| {
                         build.team == 0
-                            && build.block == block.id
+                            && current.block.as_ref() == Some(&build.block)
                             && block.allow_derelict_repair
-                            && rules.derelict_repair
+                            && frame.state.rules.derelict_repair
                     });
                     let has_all = infinite
                         || current.is_rotation(self.team, world)
@@ -338,29 +364,47 @@ impl Unit {
                                 .unwrap()
                                 .has_amount(
                                     stack.item,
-                                    Mathf::round(stack.amount as f32 * rules.build_cost_multiplier)
-                                        .min(1),
+                                    Mathf::round(
+                                        stack.amount as f32
+                                            * frame.state.rules.build_cost_multiplier,
+                                    )
+                                    .min(1),
                                 )
                         });
                     if has_all {
                         let instant_block = block.instant_build;
-                        Build::begin_place(
-                            world,
-                            units,
-                            environment,
-                            Some(actor),
-                            current.block.unwrap(),
-                            self.team,
+                        let (x, y, rotation, result, config) = (
                             current.x,
                             current.y,
                             current.rotation,
+                            current.block.as_ref().unwrap().clone(),
                             if instant_block {
                                 current.config.clone()
                             } else {
                                 None
                             },
                         );
-                        if !network_client && instant_block {
+                        drop(current);
+                        Build::begin_place(
+                            world,
+                            &mut crate::entities::UnitCombatAccess::new(units),
+                            Some(actor.clone()),
+                            result,
+                            self.team,
+                            x,
+                            y,
+                            rotation,
+                            config,
+                            combat,
+                            frame,
+                            Some(self),
+                        )?;
+                        current = current_handle.borrow_mut();
+                        if !network_client
+                            && world
+                                .resolve_block(current.block.as_ref().unwrap())
+                                .instant_build
+                        {
                             self.plans.pop_front();
                             continue;
                         }
@@ -375,21 +419,33 @@ impl Unit {
             } else if !current.initialized
                 && current.breaking
                 && Build::valid_break(
-                    &environment.context(world, units),
+                    &crate::world::build::BuildEnvironment {
+                        state: &*frame.state,
+                        fog: &*frame.fog,
+                        visibility: &visibility,
+                        advanced_launch_pad_unlocked,
+                        sun_id: crate::content::Planets::SUN,
+                    }
+                    .context(world, units),
                     self.team,
                     current.x,
                     current.y,
                 )
             {
+                let (x, y) = (current.x, current.y);
+                drop(current);
                 Build::begin_break(
                     world,
-                    units,
-                    environment,
-                    Some(actor),
+                    &mut crate::entities::UnitCombatAccess::new(units),
+                    Some(actor.clone()),
                     self.team,
-                    current.x,
-                    current.y,
-                );
+                    x,
+                    y,
+                    combat,
+                    frame,
+                    Some(self),
+                )?;
+                current = current_handle.borrow_mut();
             } else {
                 self.plans.pop_front();
                 continue;
@@ -414,7 +470,7 @@ impl Unit {
             let bs = 1.0 / build_cost
                 * definition.build_speed
                 * self.build_speed_multiplier
-                * rules.build_speed(self.team);
+                * frame.state.rules.build_speed(self.team);
             let finished = if current.breaking {
                 let capacity = core.map_or(0, |id| {
                     match &world.logistics.states[&world.buildings[&id].tile] {
@@ -427,39 +483,60 @@ impl Unit {
                     .iter()
                     .map(|item| {
                         item.unlocked_now_host_rules(
-                            environment.state.is_campaign(),
+                            frame.state.is_campaign(),
                             network_client,
-                            &rules.researched,
+                            &frame.state.rules.researched,
                         )
                     })
                     .collect();
-                ConstructRuntime::deconstruct(
-                    world, id, actor, core, capacity, bs, rules, &unlocked,
-                )
+                drop(current);
+                let finished = ConstructRuntime::deconstruct(
+                    world,
+                    id,
+                    actor.clone(),
+                    core,
+                    capacity,
+                    bs,
+                    &unlocked,
+                    combat,
+                    &mut crate::entities::UnitCombatAccess::new(units),
+                    frame,
+                    Some(self),
+                )?;
+                current = current_handle.borrow_mut();
+                finished
             } else if allow {
-                let block = world.block(current.block.unwrap());
-                let placed = environment
+                let reference = current.block.as_ref().unwrap();
+                let block = world.resolve_block(reference);
+                let placed = frame
                     .state
                     .teams
                     .get(self.team)
-                    .map_or(0, |data| data.get_count(block.id));
+                    .map_or(0, |data| data.get_count(reference));
                 let over = block.is_over_placement_limit(
                     self.team,
-                    rules,
-                    environment.state.is_campaign(),
+                    &frame.state.rules,
+                    frame.state.is_campaign(),
                     placed,
                 );
-                ConstructRuntime::construct(
+                let config = current.config.clone();
+                drop(current);
+                let finished = ConstructRuntime::construct(
                     world,
                     id,
-                    actor,
+                    actor.clone(),
                     core,
                     bs,
-                    current.config.clone(),
-                    rules,
+                    config,
                     over,
                     network_client,
-                )
+                    combat,
+                    &mut crate::entities::UnitCombatAccess::new(units),
+                    frame,
+                    Some(self),
+                )?;
+                current = current_handle.borrow_mut();
+                finished
             } else {
                 false
             };
@@ -471,6 +548,7 @@ impl Unit {
             current.stuck = Mathf::equal(current.progress, progress);
             current.progress = progress;
         }
+        Ok(())
     }
 }
 #[derive(Clone, Debug)]
@@ -531,12 +609,12 @@ impl Unit {
         }
         let size = if plan.breaking {
             if active {
-                world.block(tile.block).size
+                world.resolve_block(&tile.block).size
             } else {
                 self.last_build_size
             }
         } else {
-            world.block(plan.block.unwrap()).size
+            world.resolve_block(plan.block.as_ref().unwrap()).size
         };
         let (tx, ty) = (plan.draw_x(world), plan.draw_y(world));
         draw.stroke = 1.0;
@@ -549,7 +627,7 @@ impl Unit {
         draw.color.a = self.build_alpha;
         if !active
             && !tile
-                .build
+                .build_id()
                 .is_some_and(|id| world.construction.states.contains_key(&id))
         {
             let radius = size as f32 * 4.0;

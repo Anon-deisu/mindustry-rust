@@ -1,17 +1,15 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
 use super::Payload;
 use crate::{
-    ContentId, EntityId,
-    arc::math::Mathf,
+    arc::math::{Mathf, Vec2},
     world::{
-        Block, Building, TILE_SIZE,
+        Block, BlockStore, Building, TILE_SIZE,
         meta::{BlockGroup, env},
     },
 };
 
 #[derive(Clone, Debug)]
 pub struct PayloadConveyor {
-    pub block: Block,
     pub move_time: f32,
     pub move_force: f32,
     pub interp: fn(f32) -> f32,
@@ -19,8 +17,7 @@ pub struct PayloadConveyor {
     pub push_units: bool,
 }
 impl PayloadConveyor {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.group = BlockGroup::Payloads;
         block.size = 3;
         block.rotate = true;
@@ -32,7 +29,6 @@ impl PayloadConveyor {
         block.sync = true;
         block.under_bullets = true;
         Self {
-            block,
             move_time: 45.0,
             move_force: 201.0,
             interp: |value| {
@@ -46,11 +42,8 @@ impl PayloadConveyor {
             push_units: true,
         }
     }
-    pub fn init(&mut self) {
-        self.block.clip_size = self
-            .block
-            .clip_size
-            .max(self.block.size as f32 * TILE_SIZE * 2.1);
+    pub fn init(&mut self, block: &mut Block) {
+        block.clip_size = block.clip_size.max(block.size as f32 * TILE_SIZE * 2.1);
     }
 }
 pub struct PayloadConveyorState {
@@ -60,7 +53,7 @@ pub struct PayloadConveyorState {
     pub animation: f32,
     pub cur_interp: f32,
     pub last_interp: f32,
-    pub next: Option<EntityId>,
+    pub next: Option<crate::world::BuildingRef>,
     pub blocked: bool,
     pub step: i32,
     pub step_accepted: i32,
@@ -82,6 +75,23 @@ impl Default for PayloadConveyorState {
     }
 }
 impl PayloadConveyorState {
+    pub fn unit_movement(
+        &self,
+        block: &PayloadConveyor,
+        building: &Building,
+        base: &Block,
+        mass: f32,
+    ) -> Option<Vec2> {
+        if !block.push_units || !building.enabled || self.last_interp == 0.0 {
+            return None;
+        }
+        let delta = (self.cur_interp - self.last_interp) * base.size as f32 * TILE_SIZE;
+        let mut movement = Vec2::ZERO;
+        movement
+            .trns(building.rotation as f32 * 90.0, delta * block.move_force)
+            .scl(1.0 / mass.max(201.0));
+        Some(movement)
+    }
     pub fn cur_step(block: &PayloadConveyor, time: f32) -> i32 {
         (time / block.move_time) as i32
     }
@@ -92,26 +102,27 @@ impl PayloadConveyorState {
         &self,
         block: &PayloadConveyor,
         building: &Building,
-        source: EntityId,
+        source_is_self: bool,
         payload: &Payload,
-        blocks: &[Block],
+        blocks: &BlockStore,
     ) -> bool {
         self.item.is_none()
             && payload.fits(block.payload_limit, blocks)
-            && (source == building.id || (building.enabled && self.progress <= 5.0))
+            && (source_is_self || (building.enabled && self.progress <= 5.0))
     }
     pub fn handle_payload(
         &mut self,
         block: &PayloadConveyor,
         building: &Building,
-        source: EntityId,
+        base: &Block,
+        source_is_self: bool,
         source_position: (f32, f32),
         payload: Payload,
         time: f32,
     ) {
         self.item = Some(payload);
         self.step_accepted = Self::cur_step(block, time);
-        self.item_rotation = if source == building.id {
+        self.item_rotation = if source_is_self {
             building.rotation as f32 * 90.0
         } else {
             Mathf::angle(
@@ -120,9 +131,9 @@ impl PayloadConveyorState {
             )
         };
         self.animation = 0.0;
-        self.update_payload(block, building);
+        self.update_payload(block, building, base);
     }
-    pub fn update_payload(&mut self, block: &PayloadConveyor, building: &Building) {
+    pub fn update_payload(&mut self, block: &PayloadConveyor, building: &Building, base: &Block) {
         let fraction = self.fract(block);
         if self.item.is_some() {
             if self.animation > fraction {
@@ -138,12 +149,12 @@ impl PayloadConveyorState {
             let (angle, distance) = if fraction < 0.5 {
                 (
                     self.item_rotation + 180.0,
-                    (0.5 - fraction) * TILE_SIZE * block.block.size as f32,
+                    (0.5 - fraction) * TILE_SIZE * base.size as f32,
                 )
             } else {
                 (
                     building.rotation as f32 * 90.0,
-                    (fraction - 0.5) * TILE_SIZE * block.block.size as f32,
+                    (fraction - 0.5) * TILE_SIZE * base.size as f32,
                 )
             };
             self.item.as_mut().unwrap().set(

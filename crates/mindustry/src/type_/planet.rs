@@ -7,11 +7,11 @@ use crate::{
         math::{Angles, Mathf, Vec3},
         settings::Settings,
     },
-    content::{Blocks, ContentRegistry},
-    ctype::{ContentKey, ContentType, UnlockableContent},
+    content::ContentRegistry,
+    ctype::{ContentRef, ContentType, ContentValue, UnlockableContent},
     game::{CampaignRules, CampaignStats, GameState, Rules},
     graphics::g3d::planet_grid::PlanetGrid,
-    world::{blocks::Attributes, meta::env},
+    world::{BlockStore, blocks::Attributes, meta::env},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -59,8 +59,8 @@ pub enum PlanetMeshSpec {
         pieces: i32,
         scale: f32,
         tint_threshold: f32,
-        base: ContentId,
-        tint: ContentId,
+        base: ContentRef,
+        tint: ContentRef,
     },
 }
 #[derive(Clone, Debug)]
@@ -148,19 +148,19 @@ pub struct Planet {
     pub launch_music: String,
     pub ambient_music: Option<Vec<String>>,
     pub dark_music: Option<Vec<String>>,
-    pub default_core: ContentId,
+    pub default_core: ContentRef,
     pub parent: Option<ContentId>,
     pub solar_system: ContentId,
     pub children: Vec<ContentId>,
     pub tech_tree: Option<usize>,
     pub launch_candidates: Vec<ContentId>,
-    pub unlocked_on_land: Vec<ContentKey>,
+    pub unlocked_on_land: Vec<ContentValue>,
     pub stat_parent: Option<ContentId>,
     pub update_group: HashSet<ContentId>,
     pub campaign_rules: CampaignRules,
     pub campaign_rule_defaults: CampaignRules,
     pub rule_setter: fn(&mut Rules),
-    pub sector_capture_replacements: HashMap<ContentId, ContentId>,
+    pub sector_capture_replacements: HashMap<ContentRef, ContentRef>,
     pub data: Option<PlanetData>,
     pub campaign_stats: CampaignStats,
 }
@@ -172,6 +172,7 @@ impl Planet {
         parent: Option<ContentId>,
         radius: f32,
         existing: &mut [Planet],
+        default_core: ContentRef,
     ) -> Self {
         let orbit_radius = parent.map_or(0.0, |parent| {
             let parent = &existing[parent as usize];
@@ -257,7 +258,7 @@ impl Planet {
             launch_music: "launch".into(),
             ambient_music: None,
             dark_music: None,
-            default_core: Blocks::CORE_SHARD,
+            default_core,
             parent,
             solar_system,
             children: Vec::new(),
@@ -281,14 +282,28 @@ impl Planet {
         planet.allow_campaign_rules = planet.is_vanilla();
         planet
     }
-    pub fn set_sector_grid(&mut self, sector_size: usize, item_count: usize) {
+    pub fn set_sector_grid(
+        &mut self,
+        sector_size: usize,
+        item_count: usize,
+        core_shard: ContentRef,
+    ) {
         if sector_size > 0 {
             let grid = PlanetGrid::create(sector_size);
             self.sectors = grid
                 .tiles
                 .iter()
                 .cloned()
-                .map(|tile| Sector::new(self.id, self.radius, tile, &grid, item_count))
+                .map(|tile| {
+                    Sector::new(
+                        self.id,
+                        self.radius,
+                        tile,
+                        &grid,
+                        item_count,
+                        core_shard.clone(),
+                    )
+                })
                 .collect();
             let first = &self.sectors[0].tile;
             self.sector_approx_radius = first.v.dst(grid.corners[first.corners[0]].v);
@@ -325,7 +340,9 @@ impl Planet {
     }
     /// Source PlanetGenerator.getSectorSize, including the concrete generators' overrides.
     pub fn sector_size(&self, sector: &Sector) -> i32 {
-        let Some(generator) = &self.generator else { return 1; };
+        let Some(generator) = &self.generator else {
+            return 1;
+        };
         let scale = match generator {
             PlanetGeneratorKind::Serpulo => 3200.0,
             PlanetGeneratorKind::Erekir => 2000.0 * 1.07 * 6.0 / 5.0,
@@ -400,15 +417,19 @@ impl Planet {
         is_game: bool,
         reset_controllers: impl FnMut(TeamId),
     ) {
+        self.apply_custom_rules(rules);
+        if !custom_game {
+            self.campaign_rules
+                .apply(self.show_rts_ai_rule, rules, is_game, reset_controllers);
+        }
+    }
+    /// The source's customGame branch does not apply campaign rules or reset controllers.
+    pub fn apply_custom_rules(&self, rules: &mut Rules) {
         (self.rule_setter)(rules);
         rules.attributes.clear();
         rules.attributes.add(&self.default_attributes);
         rules.env = self.default_env;
         rules.planet = self.id;
-        if !custom_game {
-            self.campaign_rules
-                .apply(self.show_rts_ai_rule, rules, is_game, reset_controllers);
-        }
     }
     pub fn apply_default_rules(&self, rules: &mut CampaignRules) {
         *rules = self.campaign_rule_defaults.clone();
@@ -443,31 +464,63 @@ impl Planet {
         }
         Ok(())
     }
-    /// The persistent-data portion of Planet.init. Technology bindings are resolved by the shared TechTree owner.
-    pub fn initialize_progression(&mut self, settings: &Settings, registry: &ContentRegistry,
-        state: &GameState, presets: &[SectorPreset]) -> io::Result<()> {
+    /// Planet.init before technology-root resolution and automatic database/planet association.
+    pub fn initialize_rules_and_stats(
+        &mut self,
+        settings: &Settings,
+        registry: &ContentRegistry,
+    ) -> io::Result<()> {
         self.campaign_rules = self.campaign_rule_defaults.clone();
         self.load_rules(settings);
         self.load_stats(settings, registry)?;
-        let name = self.name.clone();
-        for sector in &mut self.sectors { sector.load_info(&name, settings, registry)?; }
-        // All four built-in generator classes inherit PlanetGenerator.generateSector's empty hook.
-        if self.generator.is_some() { self.update_base_coverage(state, presets); }
-        self.clip_radius = self.clip_radius.max(self.radius + self.atmosphere_rad_out + 0.5);
         Ok(())
+    }
+    /// Planet.init after the shared TechTree owner has resolved this planet's root.
+    pub fn initialize_sector_progression(
+        &mut self,
+        settings: &Settings,
+        registry: &ContentRegistry,
+        state: &GameState,
+        presets: &[SectorPreset],
+    ) -> io::Result<()> {
+        let name = self.name.clone();
+        for sector in &mut self.sectors {
+            sector.load_info(&name, settings, registry)?;
+        }
+        // All four built-in generator classes inherit PlanetGenerator.generateSector's empty hook.
+        if self.generator.is_some() {
+            self.update_base_coverage(state, presets);
+        }
+        self.clip_radius = self
+            .clip_radius
+            .max(self.radius + self.atmosphere_rad_out + 0.5);
+        Ok(())
+    }
+    /// Reloads persistence independently of the technology graph. Full content initialization uses
+    /// the two stages above with TechTree::initialize_planet between them.
+    pub fn initialize_progression(
+        &mut self,
+        settings: &Settings,
+        registry: &ContentRegistry,
+        state: &GameState,
+        presets: &[SectorPreset],
+    ) -> io::Result<()> {
+        self.initialize_rules_and_stats(settings, registry)?;
+        self.initialize_sector_progression(settings, registry, state, presets)
     }
     pub fn save_stats(
         &self,
         planets: &[Planet],
         settings: &mut Settings,
         registry: &ContentRegistry,
+        blocks: &BlockStore,
     ) -> io::Result<()> {
         if let Some(parent) = self.stat_parent.filter(|&id| id != self.id) {
-            planets[parent as usize].save_stats(planets, settings, registry)
+            planets[parent as usize].save_stats(planets, settings, registry, blocks)
         } else {
             let value = self
                 .campaign_stats
-                .to_json(registry)
+                .to_json(registry, blocks)
                 .map_err(io::Error::other)?;
             settings.put_json(&format!("{}-campaign-stats", self.name), &value)
         }
@@ -477,15 +530,16 @@ impl Planet {
         planets: &mut [Planet],
         settings: &mut Settings,
         registry: &ContentRegistry,
+        blocks: &BlockStore,
     ) -> io::Result<()> {
         if let Some(parent) = planets[id as usize]
             .stat_parent
             .filter(|&parent| parent != id)
         {
-            Self::clear_stats(parent, planets, settings, registry)
+            Self::clear_stats(parent, planets, settings, registry, blocks)
         } else {
             planets[id as usize].campaign_stats = CampaignStats::default();
-            planets[id as usize].save_stats(planets, settings, registry)
+            planets[id as usize].save_stats(planets, settings, registry, blocks)
         }
     }
     pub fn update_base_coverage(&mut self, state: &GameState, presets: &[SectorPreset]) {

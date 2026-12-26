@@ -1,12 +1,11 @@
 // Source: core/src/mindustry/entities/Effect.java
 // Source: core/src/mindustry/entities/comp/EffectStateComp.java
 // Source: core/src/mindustry/audio/SoundControl.java
-//! Visual event delivery from canonical simulation stores. Events with game or
-//! network meaning are returned to their original queues, never consumed here.
+//! Synchronous environment effects and deferred audio/camera-shake delivery.
+//! Gameplay and network events remain in their original simulation queues.
 use crate::audio_backend::NativeAudio;
 use mindustry::{
     EntityId,
-    ai::WaveSpawnEvent,
     arc::graphics::Color,
     audio::{SoundControl, SoundLoop},
     content::{Blocks, Fx, UnitTypes},
@@ -16,7 +15,6 @@ use mindustry::{
         comp::unit_comp::UnitEvent,
         effect::{EffectData, EffectSpawn},
         fires::FireEvent,
-        puddles::PuddleEvent,
         unit_abilities::AbilityEvent,
         units::weapon_mount::WeaponEvent,
     },
@@ -25,15 +23,13 @@ use mindustry::{
         light_renderer::{LightRenderer, Lighting},
     },
     world::blocks::{
-        defense::turrets::turret::TurretEvent, power::runtime::PowerEvent,
-        production::runtime::ProductionEvent, storage::core_block::CoreSpawnEvent,
+        defense::{runtime::DefenseEvent, turrets::turret::TurretEvent},
+        distribution::launch_runtime::LaunchEvent,
+        payloads::update::PayloadEvent,
+        production::runtime::ProductionEvent,
     },
 };
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct PendingEffect {
     pub name: String,
@@ -75,8 +71,10 @@ pub struct VisualEffects {
 impl VisualEffects {
     pub fn new(logic: &mut Logic) -> Self {
         Fx::load(&mut logic.effects);
+        mindustry::world::blocks::power::VariableReactor::register_effect(&mut logic.effects);
+        logic.world.processors.globals.logic_fx = logic.effects.logic_fx.clone();
         UnitTypes::load_effects(&mut logic.effects);
-        Blocks::load_effects(&mut logic.effects);
+        Blocks::load_effects(&mut logic.effects, &logic.world.liquids);
         Self {
             unsupported: Vec::new(),
             reported: BTreeSet::new(),
@@ -94,18 +92,46 @@ impl VisualEffects {
         self.unsupported.clear();
         self.shakes.clear();
     }
-    fn emit(&mut self, event: PendingEffect, logic: &mut Logic, view: Viewport, enabled: bool) {
-        let Some(effect) = logic.effects.find(&event.name).map(|effect| effect.id) else {
+    /// BlockRenderer.processBlocks invokes this at the original renderUpdate
+    /// phase; creation is immediate and never waits in a second visual queue.
+    pub fn emit_environment(
+        &mut self,
+        event: mindustry::world::blocks::environment::runtime::EnvironmentEffect,
+        world: &mindustry::core::World,
+        units: &mindustry::entities::UnitWorld,
+        combat: &mindustry::entities::CombatWorld,
+        system: &mut mindustry::entities::effect::EffectSystem,
+        view: Viewport,
+        enabled: bool,
+    ) {
+        self.emit_in_world(
+            PendingEffect::plain(event.effect, event.x, event.y, event.rotation, event.color),
+            world,
+            units,
+            combat,
+            system,
+            view,
+            enabled,
+        );
+    }
+    fn emit_in_world(
+        &mut self,
+        event: PendingEffect,
+        world: &mindustry::core::World,
+        units: &mindustry::entities::UnitWorld,
+        combat: &mindustry::entities::CombatWorld,
+        system: &mut mindustry::entities::effect::EffectSystem,
+        view: Viewport,
+        enabled: bool,
+    ) {
+        let Some(effect) = system.find(&event.name).map(|effect| effect.id) else {
             if self.reported.insert(event.name.clone()) {
                 eprintln!("[Effects] Missing source implementation: {}", event.name);
             }
             self.unsupported.push(event);
             return;
         };
-        let world = &logic.world;
-        let units = &logic.units;
-        let combat = &logic.combat;
-        logic.effects.create(
+        system.create(
             EffectSpawn {
                 effect,
                 x: event.x,
@@ -122,88 +148,90 @@ impl VisualEffects {
             |id| effect_parent(world, units, combat, id),
         );
     }
-    /// Call after simulation updates, before SoundControl's per-frame loop flush.
+    /// Consume only audio and camera shakes after simulation updates.
+    /// Effect creation belongs to the synchronous source calls, not this pass.
     pub fn consume(
         &mut self,
         logic: &mut Logic,
         audio: &mut Option<NativeAudio>,
         sound: &mut SoundControl,
-        view: Viewport,
+        camera_x: f32,
+        camera_y: f32,
         delta: f32,
-        enabled: bool,
     ) {
-        for event in std::mem::take(&mut logic.wave_events) {
+        for event in std::mem::take(&mut logic.world.payloads.events) {
             match event {
-                WaveSpawnEvent::Shockwave { x, y, radius } => self.emit(
-                    PendingEffect::plain("spawnShockwave", x, y, radius, Color::WHITE),
-                    logic,
-                    view,
-                    enabled,
-                ),
-                WaveSpawnEvent::SpawnEffect {
-                    x,
-                    y,
-                    rotation,
-                    unit_type,
-                } => {
-                    let mut e = PendingEffect::plain("unitSpawn", x, y, rotation, Color::WHITE);
-                    e.data = Some(Rc::new(logic.units.unit_types[&unit_type].clone()));
-                    self.emit(e, logic, view, enabled);
+                PayloadEvent::UnitCreated(event) => {
+                    play(
+                        audio,
+                        &event.sound,
+                        event.x,
+                        event.y,
+                        event.pitch,
+                        event.volume,
+                    );
+                    if event.reconstruction {
+                        self.shakes.push(CameraShake {
+                            x: event.x,
+                            y: event.y,
+                            intensity: 2.0,
+                            duration: 3.0,
+                        });
+                    }
                 }
-                WaveSpawnEvent::Spawn { x, y } => self.emit(
-                    PendingEffect::plain("spawn", x, y, 0.0, Color::WHITE),
-                    logic,
-                    view,
-                    enabled,
-                ),
-                other => logic.wave_events.push(other),
+                PayloadEvent::UnitAux(event) => {
+                    use mindustry::world::blocks::units::UnitAuxEvent;
+                    match event {
+                        UnitAuxEvent::PayloadDeposited {
+                            pitch,
+                            sound_x,
+                            sound_y,
+                            ..
+                        } => play(audio, "shootPayload", sound_x, sound_y, pitch, 1.0),
+                    }
+                }
+                PayloadEvent::Extra(event) => {
+                    use mindustry::world::blocks::payloads::{
+                        extra_runtime::PayloadExtraEvent, payload_mass_driver::PayloadDriverEvent,
+                    };
+                    match event {
+                        PayloadExtraEvent::Driver(PayloadDriverEvent::Sound {
+                            sound,
+                            x,
+                            y,
+                            pitch,
+                            volume,
+                        }) => play(audio, &sound, x, y, pitch, volume),
+                        PayloadExtraEvent::Driver(PayloadDriverEvent::Shake {
+                            x,
+                            y,
+                            intensity,
+                            duration,
+                        }) => self.shakes.push(CameraShake {
+                            x,
+                            y,
+                            intensity,
+                            duration,
+                        }),
+                    }
+                }
+                PayloadEvent::Incinerate {
+                    sound: name, x, y, ..
+                } => {
+                    play(audio, &name, x, y, 1.0, 1.0);
+                }
+                other => logic.world.payloads.events.push(other),
             }
         }
         for event in std::mem::take(&mut logic.world.production.events) {
             match event {
-                ProductionEvent::Effect {
-                    effect_name,
-                    x,
-                    y,
-                    item,
-                    ..
-                } => {
-                    let color =
-                        item.map_or(Color::WHITE, |id| logic.world.items[id as usize].color);
-                    self.emit(
-                        PendingEffect::plain(effect_name, x, y, 0.0, color),
-                        logic,
-                        view,
-                        enabled,
-                    );
-                }
-                ProductionEvent::WallDrill {
-                    effect_name,
-                    tile,
-                    x,
-                    y,
-                    ..
-                } => {
-                    let tile = logic.world.tile_at(tile).unwrap();
-                    let color = logic.world.block(tile.block).map_color;
-                    self.emit(
-                        PendingEffect::plain(effect_name, x, y, 0.0, color),
-                        logic,
-                        view,
-                        enabled,
-                    );
-                }
                 ProductionEvent::BurstDrill {
-                    effect_name,
                     sound_name,
                     x,
                     y,
                     shake,
                     pitch,
                     volume,
-                    effect_x,
-                    effect_y,
-                    item,
                     ..
                 } => {
                     play(audio, &sound_name, x, y, pitch, volume);
@@ -213,136 +241,59 @@ impl VisualEffects {
                         intensity: shake,
                         duration: shake,
                     });
-                    self.emit(
-                        PendingEffect::plain(
-                            effect_name,
-                            effect_x,
-                            effect_y,
-                            0.0,
-                            logic.world.items[item as usize].color,
-                        ),
-                        logic,
-                        view,
-                        enabled,
-                    );
                 }
                 other => logic.world.production.events.push(other),
             }
         }
         for event in std::mem::take(&mut logic.combat.events) {
             match event {
-                CombatEvent::Effect {
-                    name,
-                    x,
-                    y,
-                    rotation,
-                    color,
-                } => self.emit(
-                    PendingEffect::plain(name, x, y, rotation, color),
-                    logic,
-                    view,
-                    enabled,
-                ),
-                CombatEvent::EffectNumber {
-                    name,
-                    x,
-                    y,
-                    rotation,
-                    color,
-                    data,
-                } => {
-                    let mut e = PendingEffect::plain(name, x, y, rotation, color);
-                    e.data = Some(Rc::new(data));
-                    self.emit(e, logic, view, enabled);
-                }
-                CombatEvent::Lightning {
-                    x,
-                    y,
-                    rotation,
-                    color,
-                    lines,
-                } => {
-                    let mut e = PendingEffect::plain("lightning", x, y, rotation, color);
-                    e.data = Some(Rc::new(lines));
-                    self.emit(e, logic, view, enabled);
-                }
-                CombatEvent::TrailFade {
-                    x,
-                    y,
-                    width,
-                    color,
-                    trail,
-                } => {
-                    let mut e = PendingEffect::plain("trailFade", x, y, width, color);
-                    e.data = Some(Rc::new(RefCell::new(trail)));
-                    self.emit(e, logic, view, enabled);
-                }
                 CombatEvent::Sound {
                     name,
                     x,
                     y,
                     pitch,
                     volume,
-                } => play(audio, &name, x, y, pitch, volume),
+                } => {
+                    play(audio, &name, x, y, pitch, volume);
+                }
+                CombatEvent::SoundGlobal {
+                    name,
+                    pitch,
+                    volume,
+                    pan,
+                } => {
+                    if let Some(audio) = audio {
+                        let id = audio.sound_id(&name);
+                        audio.play_sound(id, volume * audio.sfx_volume, pitch, pan, false, true);
+                    }
+                }
                 CombatEvent::Shake {
                     x,
                     y,
                     intensity,
                     duration,
-                } => self.shakes.push(CameraShake {
-                    x,
-                    y,
-                    intensity,
-                    duration,
-                }),
+                } => {
+                    self.shakes.push(CameraShake {
+                        x,
+                        y,
+                        intensity,
+                        duration,
+                    });
+                }
                 other => logic.combat.events.push(other),
             }
         }
         for event in std::mem::take(&mut logic.units.weapon_events) {
             match event {
-                WeaponEvent::Effect {
-                    name,
-                    x,
-                    y,
-                    rotation,
-                    color,
-                    parent,
-                } => {
-                    let mut e = PendingEffect::plain(name, x, y, rotation, color);
-                    e.parent = parent;
-                    self.emit(e, logic, view, enabled);
-                }
-                WeaponEvent::BeamEffect {
-                    name,
-                    x,
-                    y,
-                    rotation,
-                    color,
-                    target,
-                } => {
-                    let mut e = PendingEffect::plain(name, x, y, rotation, color);
-                    e.data = Some(Rc::new(target));
-                    self.emit(e, logic, view, enabled);
-                }
-                WeaponEvent::BlockEffect {
-                    name,
-                    x,
-                    y,
-                    rotation,
-                    color,
-                    block,
-                } => {
-                    let mut e = PendingEffect::plain(name, x, y, rotation, color);
-                    e.data = Some(Rc::new(logic.world.block(block).clone()));
-                    self.emit(e, logic, view, enabled);
-                }
                 WeaponEvent::Sound {
                     name,
                     x,
                     y,
                     pitch,
                     volume,
-                } => play(audio, &name, x, y, pitch, volume),
+                } => {
+                    play(audio, &name, x, y, pitch, volume);
+                }
                 WeaponEvent::SoundLoop {
                     name,
                     unit,
@@ -351,7 +302,9 @@ impl VisualEffects {
                     y,
                     playing,
                     volume,
-                } => self.loop_sound(audio, (0, unit, mount), &name, x, y, playing, volume, delta),
+                } => {
+                    self.loop_sound(audio, (0, unit, mount), &name, x, y, playing, volume, delta);
+                }
                 WeaponEvent::ActiveSound { name, unit, volume } => {
                     if let Some(u) = logic.units.units.get(&unit) {
                         add_loop(audio, sound, &name, u.x, u.y, volume);
@@ -362,93 +315,71 @@ impl VisualEffects {
                     y,
                     intensity,
                     duration,
-                } => self.shakes.push(CameraShake {
-                    x,
-                    y,
-                    intensity,
-                    duration,
-                }),
+                } => {
+                    self.shakes.push(CameraShake {
+                        x,
+                        y,
+                        intensity,
+                        duration,
+                    });
+                }
             }
         }
         for event in std::mem::take(&mut logic.units.ability_events) {
             match event {
-                AbilityEvent::Effect {
-                    name,
-                    x,
-                    y,
-                    rotation,
-                    color,
-                    parent,
-                    data,
-                } => {
-                    let mut e = PendingEffect::plain(name, x, y, rotation, color);
-                    e.parent = parent;
-                    e.data = data.map(|data| Rc::new(data) as EffectData);
-                    self.emit(e, logic, view, enabled);
-                }
                 AbilityEvent::Sound {
                     name,
                     x,
                     y,
                     pitch,
                     volume,
-                } => play(audio, &name, x, y, pitch, volume),
+                } => {
+                    play(audio, &name, x, y, pitch, volume);
+                }
             }
         }
         for event in std::mem::take(&mut logic.units.events) {
             match event {
-                UnitEvent::Effect {
-                    unit,
+                UnitEvent::Sound {
+                    name, x, y, volume, ..
+                } => {
+                    play(audio, &name, x, y, 1.0, volume);
+                }
+                UnitEvent::WeaponSoundStop { unit, mount } => {
+                    if let Some(mut sound) = self.loops.remove(&(0, unit, mount)) {
+                        if let Some(audio) = audio {
+                            sound.stop(audio);
+                        }
+                    }
+                }
+                other => logic.units.events.push(other),
+            }
+        }
+        for event in std::mem::take(&mut logic.world.defense.events) {
+            match event {
+                DefenseEvent::Sound {
                     name,
                     x,
                     y,
-                    rotation,
-                    color,
-                    parentize,
+                    pitch,
+                    volume,
                 } => {
-                    let mut e = PendingEffect::plain(name, x, y, rotation, color);
-                    e.parent = parentize.then_some(unit);
-                    self.emit(e, logic, view, enabled);
+                    play(audio, &name, x, y, pitch, volume);
                 }
-                UnitEvent::Sound {
-                    name, x, y, volume, ..
-                } => play(audio, &name, x, y, 1.0, volume),
-                other => logic.units.events.push(other),
+                other => logic.world.defense.events.push(other),
             }
         }
         for event in std::mem::take(&mut logic.world.defense.turrets.events) {
             match event {
-                TurretEvent::Effect {
-                    name,
-                    x,
-                    y,
-                    rotation,
-                    color,
-                } => self.emit(
-                    PendingEffect::plain(name, x, y, rotation, color),
-                    logic,
-                    view,
-                    enabled,
-                ),
-                TurretEvent::Beam {
-                    name,
-                    x,
-                    y,
-                    rotation,
-                    color,
-                    target,
-                } => {
-                    let mut e = PendingEffect::plain(name, x, y, rotation, color);
-                    e.data = Some(Rc::new(target));
-                    self.emit(e, logic, view, enabled);
-                }
                 TurretEvent::Sound {
                     name,
                     x,
                     y,
                     pitch,
                     volume,
-                } => play(audio, &name, x, y, pitch, volume),
+                } => {
+                    play(audio, &name, x, y, pitch, volume);
+                }
                 TurretEvent::Loop {
                     building,
                     name,
@@ -456,66 +387,48 @@ impl VisualEffects {
                     y,
                     playing,
                     volume,
-                } => self.loop_sound(audio, (1, building, 0), &name, x, y, playing, volume, delta),
+                } => {
+                    self.loop_sound(audio, (1, building, 0), &name, x, y, playing, volume, delta);
+                }
                 other => logic.world.defense.turrets.events.push(other),
             }
         }
         for event in std::mem::take(&mut logic.world.fires.events) {
             match event {
-                FireEvent::Effect {
-                    name,
-                    x,
-                    y,
-                    rotation,
-                } => self.emit(
-                    PendingEffect::plain(name, x, y, rotation, Color::WHITE),
-                    logic,
-                    view,
-                    enabled,
-                ),
                 FireEvent::SoundLoop { x, y, volume } => {
-                    add_loop(audio, sound, "loopFire", x, y, volume)
+                    add_loop(audio, sound, "loopFire", x, y, volume);
                 }
                 other => logic.world.fires.events.push(other),
             }
         }
-        for event in std::mem::take(&mut logic.world.puddles.events) {
+        for event in std::mem::take(&mut logic.weather.events) {
             match event {
-                PuddleEvent::Effect {
-                    name,
+                // Weather.loop(sound, volume) uses the current camera position
+                // as its source, so feed the same position into the spatial
+                // mixer instead of treating weather as a one-shot sound.
+                mindustry::entities::WeatherEvent::SoundLoop {
+                    sound: name,
+                    volume,
+                } => {
+                    add_loop_at(audio, sound, &name, camera_x, camera_y, volume);
+                }
+                other => logic.weather.events.push(other),
+            }
+        }
+        for event in std::mem::take(&mut logic.world.logistics.launch_events) {
+            match event {
+                LaunchEvent::Sound { name, x, y, pitch } => play(audio, &name, x, y, pitch, 1.0),
+                LaunchEvent::Shake {
                     x,
                     y,
-                    rotation,
-                    color,
-                } => self.emit(
-                    PendingEffect::plain(name, x, y, rotation, color),
-                    logic,
-                    view,
-                    enabled,
-                ),
-                other => logic.world.puddles.events.push(other),
-            }
-        }
-        for event in std::mem::take(&mut logic.world.logistics.power_events) {
-            match event {
-                PowerEvent::Effect { name, x, y, .. } => self.emit(
-                    PendingEffect::plain(name, x, y, 0.0, Color::WHITE),
-                    logic,
-                    view,
-                    enabled,
-                ),
-                other => logic.world.logistics.power_events.push(other),
-            }
-        }
-        for event in std::mem::take(&mut logic.world.logistics.core_spawn_events) {
-            match event {
-                CoreSpawnEvent::Effect { x, y } => self.emit(
-                    PendingEffect::plain("spawn", x, y, 0.0, Color::WHITE),
-                    logic,
-                    view,
-                    enabled,
-                ),
-                other => logic.world.logistics.core_spawn_events.push(other),
+                    amount,
+                    duration,
+                } => self.shakes.push(CameraShake {
+                    x,
+                    y,
+                    intensity: amount,
+                    duration,
+                }),
             }
         }
         if let Some(audio) = audio {
@@ -559,13 +472,25 @@ impl VisualEffects {
     pub fn draw(
         &mut self,
         logic: &mut Logic,
+        assets: &dyn mindustry::entities::effect::EffectRenderAssets,
         draw: &mut DrawList,
         lights: &mut LightRenderer,
         lighting: &Lighting,
         delta: f32,
         paused: bool,
+        animate_shields: bool,
     ) {
-        logic.effects.draw(draw, lights, lighting, delta, paused);
+        logic.effects.draw(
+            &logic.world,
+            &logic.units,
+            assets,
+            draw,
+            lights,
+            lighting,
+            delta,
+            paused,
+            animate_shields,
+        );
     }
 }
 fn play(audio: &mut Option<NativeAudio>, name: &str, x: f32, y: f32, pitch: f32, volume: f32) {
@@ -578,6 +503,23 @@ fn play(audio: &mut Option<NativeAudio>, name: &str, x: f32, y: f32, pitch: f32,
     }
 }
 fn add_loop(
+    audio: &mut Option<NativeAudio>,
+    sound: &mut SoundControl,
+    name: &str,
+    x: f32,
+    y: f32,
+    volume: f32,
+) {
+    if name == "none" {
+        return;
+    }
+    if let Some(audio) = audio {
+        let id = audio.sound_id(name);
+        sound.add_loop(audio, id, x, y, volume, 1.0);
+    }
+}
+
+fn add_loop_at(
     audio: &mut Option<NativeAudio>,
     sound: &mut SoundControl,
     name: &str,

@@ -1,11 +1,11 @@
 // Source: core/src/mindustry/entities/comp/MechComp.java
-use super::unit_comp::{Unit, UnitEvent};
+use super::unit_comp::Unit;
 use crate::{
     arc::math::{Angles, Mathf, Vec2, geom::Geometry},
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentRef,
     entities::units::weapon_mount::WeaponEvent,
     type_::UnitType,
-    world::blocks::environment::Floor,
 };
 
 impl Unit {
@@ -58,6 +58,7 @@ impl Unit {
         client: bool,
         headless: bool,
         delta: f32,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) -> Vec<WeaponEvent> {
         if self.walked || client || self.is_remote() {
             let length = self.hitbox.delta_len();
@@ -96,15 +97,14 @@ impl Unit {
             }
             if definition.mech_step_particles {
                 if let Some(tile) = world.tile_world(x, y) {
-                    self.events.push(UnitEvent::Effect {
-                        unit: self.id,
-                        name: "unitLand".into(),
+                    frame.emit_plain_effect(
+                        &world.timers,
+                        "unitLand",
                         x,
                         y,
-                        rotation: self.hit_size / 8.0,
-                        color: world.block(tile.floor).map_color,
-                        parentize: false,
-                    });
+                        self.hit_size / 8.0,
+                        crate::graphics::minimap_renderer::block_color(world, tile, &tile.floor),
+                    );
                 }
             }
             events.push(WeaponEvent::Sound {
@@ -119,11 +119,8 @@ impl Unit {
         events
     }
 
-    pub fn mech_drown_floor<'a>(
-        &self,
-        definition: &UnitType,
-        world: &'a World,
-    ) -> Option<&'a Floor> {
+    pub fn mech_drown_floor(&self, definition: &UnitType, world: &World) -> Option<ContentRef> {
+        let air = world.block_ref(crate::content::Blocks::AIR);
         if self.hit_size >= 12.0 && self.is_grounded() && definition.can_drown {
             for offset in Geometry::D8 {
                 let floor = world
@@ -131,8 +128,8 @@ impl Unit {
                         self.x + offset.x as f32 * 8.0,
                         self.y + offset.y as f32 * 8.0,
                     )
-                    .map_or(&world.floors[&0], |tile| &world.floors[&tile.floor]);
-                if !floor.is_deep() {
+                    .map_or(&air, |tile| &tile.floor);
+                if !world.floor(floor).unwrap().is_deep() {
                     return None;
                 }
             }
@@ -140,7 +137,8 @@ impl Unit {
         Some(
             world
                 .tile_world(self.x, self.y)
-                .map_or(&world.floors[&0], |tile| &world.floors[&tile.floor]),
+                .filter(|tile| tile.block == air)
+                .map_or_else(|| air.clone(), |tile| tile.floor.clone()),
         )
     }
 }

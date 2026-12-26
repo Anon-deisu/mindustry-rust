@@ -373,17 +373,14 @@ impl MapFiltersDialog {
                 button.bounds.y + button.bounds.height / 2.0,
             ];
             if let Some(icon) = button.icon {
-                list.text(
-                    icon_code(icon).expect("Map filter icon exists").to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code(icon).expect("Map filter icon exists"),
                     if button.text.is_empty() {
                         center
                     } else {
                         [button.bounds.x + 28.0 * self.scale, center[1]]
                     },
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
             }
             if !button.text.is_empty() {

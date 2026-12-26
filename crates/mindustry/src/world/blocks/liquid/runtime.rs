@@ -3,7 +3,7 @@ use crate::world::blocks::distribution::runtime::LiquidEvent;
 use crate::{
     arc::graphics::Color,
     core::World,
-    entities::{PuddleContext, PuddleEvent, Puddles},
+    entities::{PuddleContext, Puddles},
 };
 
 impl World {
@@ -12,8 +12,10 @@ impl World {
     pub fn process_logistics_liquid_events(
         &mut self,
         combat: &mut crate::entities::CombatWorld,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         context: PuddleContext,
-    ) {
+    ) -> std::io::Result<()> {
         let events = std::mem::take(&mut self.logistics.liquid_events);
         for event in events {
             match event {
@@ -25,6 +27,8 @@ impl World {
                 } => Puddles::deposit(
                     self,
                     combat,
+                    access,
+                    frame,
                     destination,
                     source,
                     liquid,
@@ -32,7 +36,8 @@ impl World {
                     true,
                     true,
                     context,
-                ),
+                    None,
+                )?,
                 LiquidEvent::Contact {
                     source,
                     destination,
@@ -48,29 +53,30 @@ impl World {
                         || (current.flammability > 0.3 && other.temperature > 0.7);
                     let steams = (current.temperature > 0.7 && other.temperature < 0.55)
                         || (other.temperature > 0.7 && current.temperature < 0.55);
-                    // An earlier reaction in the same building update can destroy an
-                    // endpoint; Java still has that dead object, but it no longer reacts.
+                    // This legacy queue still identifies its initial endpoints by tile.
+                    // The synchronous transfer adapter replaces that enqueue boundary.
                     let Some(a) = self.build_at(source) else {
                         continue;
                     };
                     let Some(b) = self.build_at(destination) else {
                         continue;
                     };
-                    let (a_id, b_id, x, y) = (a.id, b.id, (a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+                    let (a_ref, b_ref, x, y) = (
+                        a.object_ref(),
+                        b.object_ref(),
+                        (a.x + b.x) / 2.0,
+                        (a.y + b.y) / 2.0,
+                    );
                     if burns {
-                        self.damage_building(a_id, context.delta);
-                        if b_id != a_id {
-                            self.damage_building(b_id, context.delta);
-                        }
+                        crate::world::blocks::defense::block_unit_world::damage_building_direct_ref(
+                            self, combat, access, frame, &a_ref, context.delta, None, None,
+                        )?;
+                        crate::world::blocks::defense::block_unit_world::damage_building_direct_ref(
+                            self, combat, access, frame, &b_ref, context.delta, None, None,
+                        )?;
                         if crate::arc::math::Mathf::chance_delta(&mut self.rng, 0.1, context.delta)
                         {
-                            self.puddles.events.push(PuddleEvent::Effect {
-                                name: "fire".into(),
-                                x,
-                                y,
-                                rotation: 0.0,
-                                color: Color::WHITE,
-                            });
+                            frame.emit_plain_effect(&self.timers, "fire", x, y, 0.0, Color::WHITE);
                         }
                     } else if steams {
                         let inventory =
@@ -81,17 +87,12 @@ impl World {
                             0.2f32 as f64,
                             context.delta,
                         ) {
-                            self.puddles.events.push(PuddleEvent::Effect {
-                                name: "steam".into(),
-                                x,
-                                y,
-                                rotation: 0.0,
-                                color: Color::WHITE,
-                            });
+                            frame.emit_plain_effect(&self.timers, "steam", x, y, 0.0, Color::WHITE);
                         }
                     }
                 }
             }
         }
+        Ok(())
     }
 }

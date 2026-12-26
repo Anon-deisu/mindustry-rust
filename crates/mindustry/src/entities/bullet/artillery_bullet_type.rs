@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/entities/bullet/ArtilleryBulletType.java
 use super::{BasicBulletType, Bullet};
-use crate::{arc::math::Mathf, entities::CombatEvent};
+use crate::arc::{graphics::Color, math::Mathf};
 #[derive(Clone, Debug)]
 pub struct ArtilleryBulletType {
     pub basic: BasicBulletType,
@@ -36,22 +36,27 @@ impl ArtilleryBulletType {
             trail_size: 4.0,
         }
     }
-    pub fn update_subclass(&self, bullet: &mut Bullet, time: f32, events: &mut Vec<CombatEvent>) {
+    pub fn update_subclass(
+        &self,
+        bullet: &mut Bullet,
+        time: f32,
+        mut effect: impl FnMut(&str, f32, f32, f32, Color),
+    ) {
         let slope = Mathf::slope(bullet.fin());
         let interval = (3.0 + slope * 2.0) * self.trail_mult;
         if time - bullet.timers[0] >= interval || time < bullet.timers[0] {
             bullet.timers[0] = time;
-            events.push(CombatEvent::Effect {
-                name: self.trail_effect.clone(),
-                x: bullet.x,
-                y: bullet.y,
-                rotation: if self.trail_rotation {
+            effect(
+                &self.trail_effect,
+                bullet.x,
+                bullet.y,
+                if self.trail_rotation {
                     bullet.rotation()
                 } else {
                     slope * self.trail_size
                 },
-                color: self.back_color,
-            });
+                self.back_color,
+            );
         }
     }
 }

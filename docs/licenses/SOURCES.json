@@ -14,5 +14,44 @@
     "source": "LICENSE",
     "git_blob_sha1": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
     "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+  },
+  {
+    "path": "docs/licenses/OPENJDK17-LICENSE",
+    "repository": "https://github.com/openjdk/jdk17u",
+    "revision": "dfacda488bfbe2e11e8d607a6d08527710286982",
+    "tag": "jdk-17+35",
+    "source": "LICENSE",
+    "git_blob_sha1": "8b400c7ab81b7b18baff3f81d597f5e511883134",
+    "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726",
+    "license": "GPL-2.0-only WITH Classpath-exception-2.0",
+    "scope": [
+      "crates/mindustry/src/arc/util/floating_decimal.rs",
+      "crates/mindustry/src/arc/util/fd_big_integer.rs"
+    ]
+  },
+  {
+    "path": "docs/licenses/FREETYPE-LICENSE",
+    "repository": "https://github.com/freetype/freetype",
+    "revision": "0a0221a1347e2f1e07c395263540026e9a0aa7c7",
+    "tag": "VER-2-14-3",
+    "source": "docs/FTL.TXT",
+    "git_blob_sha1": "b9e8cbd66ffff526113350953f4a2f4252a92f49",
+    "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f",
+    "license": "FTL",
+    "scope": [
+      "vendor/freetype-2.14.3/include/",
+      "vendor/freetype-2.14.3/src/"
+    ],
+    "source_lock": "vendor/freetype-2.14.3/source-lock.json"
+  },
+  {
+    "path": "crates/native/freetype-sys/LICENSE",
+    "repository": "https://github.com/PistonDevelopers/freetype-sys",
+    "revision": "9040df60c41b76aeaa19c231d488e79d91e666fe",
+    "crate": "freetype-sys 0.23.0",
+    "source": "LICENSE",
+    "sha256": "8911cb953a89daca54f0ab96616f5e447e2b1399fba7ec098872cfdacde5354b",
+    "license": "MIT",
+    "source_lock": "docs/licenses/FREETYPE-SYS-SOURCES.json"
   }
 ]

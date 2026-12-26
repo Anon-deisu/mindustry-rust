@@ -4,8 +4,9 @@ use super::{
     logic_op::java_round,
 };
 use crate::{
-    EntityId, TeamId,
+    TeamId,
     arc::{graphics::Color, math::Rand},
+    world::BuildingRef,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -14,6 +15,45 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub enum LInstruction {
+    SpawnWave {
+        natural: VarRef,
+        x: VarRef,
+        y: VarRef,
+    },
+    Fetch {
+        kind: super::FetchType,
+        result: VarRef,
+        team: VarRef,
+        index: VarRef,
+        extra: VarRef,
+    },
+    Status {
+        clear: bool,
+        effect: VarRef,
+        unit: VarRef,
+        duration: VarRef,
+    },
+    Effect {
+        effect: Option<super::EffectEntryRef>,
+        x: VarRef,
+        y: VarRef,
+        rotation: VarRef,
+        color: VarRef,
+        data: VarRef,
+    },
+    SetFlag {
+        flag: VarRef,
+        value: VarRef,
+    },
+    UnitLocate(Rc<super::unit_locate::UnitLocateInstruction>),
+    GetFlag {
+        result: VarRef,
+        flag: VarRef,
+    },
+    Radar(Rc<RefCell<super::radar::RadarInstruction>>),
+    SetRate {
+        amount: VarRef,
+    },
     UnitBind {
         kind: VarRef,
     },
@@ -124,16 +164,55 @@ pub enum LInstruction {
     },
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct LogicAccess {
     pub team: TeamId,
     pub privileged: bool,
-    pub processor: Option<EntityId>,
+    pub processor: Option<BuildingRef>,
 }
 
 /// Implemented by the live world. Permission checks here correspond to
 /// LReadable/LWritable/LPrintable/Senseable, not a second simulation model.
 pub trait LogicHost {
+    fn spawn_wave(
+        &mut self,
+        natural: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
+    fn fetch(
+        &mut self,
+        kind: super::FetchType,
+        team: TeamId,
+        index: i32,
+        extra: Option<&LogicObject>,
+        result: &mut LVar,
+    );
+    fn status(&mut self, clear: bool, effect: &VarRef, unit: &VarRef, duration: &VarRef);
+    fn effect(
+        &mut self,
+        effect: i32,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        color: Color,
+        data: Option<LogicObject>,
+    );
+    fn set_objective_flag(&mut self, name: &[u16], value: bool) -> Result<(), LogicExecutionError>;
+    fn unit_locate(
+        &mut self,
+        instruction: &super::unit_locate::UnitLocateInstruction,
+        bound: Option<&crate::entities::unit_ref::UnitRef>,
+        access: LogicAccess,
+    );
+    fn objective_flag(&self, name: &[u16]) -> bool;
+    fn radar(
+        &mut self,
+        instruction: &mut super::radar::RadarInstruction,
+        bound: Option<&crate::entities::unit_ref::UnitRef>,
+        access: LogicAccess,
+    );
+    fn instruction_rate(&self, amount: i32, access: LogicAccess) -> Option<i32>;
     fn unit_bind(
         &mut self,
         kind: &LVar,
@@ -148,22 +227,28 @@ pub trait LogicHost {
         params: &[VarRef; 5],
         access: LogicAccess,
     ) -> Result<(), LogicExecutionError>;
-    fn control(&mut self, target: EntityId, kind: LAccess, params: &[LVar; 4], access: LogicAccess);
+    fn control(
+        &mut self,
+        target: &BuildingRef,
+        kind: LAccess,
+        params: &[LVar; 4],
+        access: LogicAccess,
+    ) -> Result<(), LogicExecutionError>;
     fn get_block(&self, x: i32, y: i32, layer: super::TileLayer) -> Option<LogicObject>;
     fn set_block(
         &mut self,
         x: i32,
         y: i32,
         layer: super::TileLayer,
-        block: crate::ContentId,
+        block: &crate::ctype::ContentRef,
         team: TeamId,
         rotation: i32,
-    );
+    ) -> Result<(), LogicExecutionError>;
     fn headless(&self) -> bool;
     fn logic_font_metrics(&self) -> (i32, i32);
     fn logic_font_has_glyph(&self, character: u16) -> bool;
-    fn display_root_index(&self, building: EntityId) -> Option<i32>;
-    fn draw(&mut self, target: EntityId, commands: &[i64], access: LogicAccess);
+    fn display_root_index(&self, building: &BuildingRef) -> Option<i32>;
+    fn draw(&mut self, target: &BuildingRef, commands: &[i64], access: LogicAccess);
     fn read(
         &mut self,
         target: &LogicObject,
@@ -172,7 +257,7 @@ pub trait LogicHost {
         access: LogicAccess,
     );
     fn write(&mut self, target: &LogicObject, position: &LVar, value: &LVar, access: LogicAccess);
-    fn print(&mut self, target: EntityId, text: &[u16], access: LogicAccess);
+    fn print(&mut self, target: &BuildingRef, text: &[u16], access: LogicAccess);
     fn sense(
         &mut self,
         target: &LogicObject,
@@ -181,7 +266,7 @@ pub trait LogicHost {
         access: LogicAccess,
     );
     fn name(&self, object: &LogicObject) -> Vec<u16>;
-    fn emoji(&self, kind: u8, id: i16) -> Option<u16>;
+    fn emoji(&self, object: &LogicObject) -> Option<u16>;
     fn lookup_content(&self, kind: u8, id: i32) -> Option<LogicObject>;
 }
 
@@ -198,12 +283,14 @@ pub struct LExecutor {
     pub stop: bool,
     pub graphics_buffer: Vec<i64>,
     pub text_buffer: Vec<u16>,
-    pub links: Vec<Option<EntityId>>,
+    pub links: Vec<Option<BuildingRef>>,
     pub team: TeamId,
     pub privileged: bool,
-    pub processor: Option<EntityId>,
+    pub processor: Option<BuildingRef>,
     pub random: Rc<RefCell<Rand>>,
     pub binds: Vec<i32>,
+    /// SetRateI mutates the owning LogicBuild before its next instruction.
+    pub rate_change: Option<i32>,
 }
 impl LExecutor {
     pub fn run_logic_script(
@@ -271,6 +358,7 @@ impl LExecutor {
             processor: None,
             random: builder.random,
             binds: Vec::new(),
+            rate_change: None,
         }
     }
     pub fn initialized(&self) -> bool {
@@ -293,7 +381,7 @@ impl LExecutor {
         LogicAccess {
             team: self.team,
             privileged: self.privileged,
-            processor: self.processor,
+            processor: self.processor.clone(),
         }
     }
     pub fn run_once(
@@ -323,6 +411,102 @@ impl LExecutor {
         delta: f32,
     ) -> Result<(), LogicExecutionError> {
         match instruction {
+            LInstruction::SpawnWave { natural, x, y } => {
+                host.spawn_wave(&natural, &x, &y)?;
+            }
+            LInstruction::Fetch {
+                kind,
+                result,
+                team,
+                index,
+                extra,
+            } => {
+                let index = index.borrow().numi();
+                let team = team.borrow().team();
+                let Some(team) = team else {
+                    return Ok(());
+                };
+                let extra = match kind {
+                    super::FetchType::Unit
+                    | super::FetchType::UnitCount
+                    | super::FetchType::Build
+                    | super::FetchType::BuildCount => extra.borrow().obj().cloned(),
+                    _ => None,
+                };
+                host.fetch(kind, team, index, extra.as_ref(), &mut result.borrow_mut());
+            }
+            LInstruction::Status {
+                clear,
+                effect,
+                unit,
+                duration,
+            } => {
+                host.status(clear, &effect, &unit, &duration);
+            }
+            LInstruction::Effect {
+                effect,
+                x,
+                y,
+                rotation,
+                color,
+                data,
+            } => {
+                if let Some(effect) = effect {
+                    let effect = effect.borrow();
+                    let color = Color::from_double(color.borrow().num());
+                    let rotation = rotation.borrow().numf();
+                    let rotation = if effect.rotate || rotation.is_nan() {
+                        rotation
+                    } else {
+                        rotation.min(1000.0)
+                    };
+                    host.effect(
+                        effect.effect,
+                        x.borrow().numf_world(),
+                        y.borrow().numf_world(),
+                        rotation,
+                        color,
+                        data.borrow().obj().cloned(),
+                    );
+                }
+            }
+            LInstruction::SetFlag { flag, value } => {
+                let flag = flag.borrow().obj().cloned();
+                let value = value.borrow().bool();
+                if let Some(LogicObject::String(name)) = flag {
+                    if host.objective_flag(&name) != value {
+                        host.set_objective_flag(&name, value)?;
+                    }
+                }
+            }
+            LInstruction::UnitLocate(instruction) => {
+                let bound = match self.unit.borrow().obj() {
+                    Some(LogicObject::Unit(reference)) => Some(reference.clone()),
+                    _ => None,
+                };
+                host.unit_locate(&instruction, bound.as_ref(), self.access());
+            }
+            LInstruction::GetFlag { result, flag } => {
+                let flag = flag.borrow().obj().cloned();
+                if let Some(LogicObject::String(name)) = flag {
+                    result.borrow_mut().setbool(host.objective_flag(&name));
+                } else {
+                    result.borrow_mut().setobj(None);
+                }
+            }
+            LInstruction::Radar(instruction) => {
+                let bound = match self.unit.borrow().obj() {
+                    Some(LogicObject::Unit(reference)) => Some(reference.clone()),
+                    _ => None,
+                };
+                host.radar(&mut instruction.borrow_mut(), bound.as_ref(), self.access());
+            }
+            LInstruction::SetRate { amount } => {
+                if let Some(rate) = host.instruction_rate(amount.borrow().numi(), self.access()) {
+                    self.ipt.borrow_mut().numval = rate as f64;
+                    self.rate_change = Some(rate);
+                }
+            }
             LInstruction::UnitBind { kind } => {
                 let kind = kind.borrow().clone();
                 let access = self.access();
@@ -340,7 +524,7 @@ impl LExecutor {
                 let target = target.borrow().building();
                 if let Some(target) = target {
                     let params = params.each_ref().map(|p| p.borrow().clone());
-                    host.control(target, access, &params, self.access());
+                    host.control(&target, access, &params, self.access())?;
                 }
             }
             LInstruction::GetBlock { layer, dest, x, y } => {
@@ -357,21 +541,21 @@ impl LExecutor {
                 rotation,
             } => {
                 let block = block.borrow().obj().cloned();
-                if let Some(LogicObject::Content { kind: 1, id }) = block {
+                if let Some(LogicObject::Block(reference)) = block {
                     host.set_block(
                         x.borrow().numi(),
                         y.borrow().numi(),
                         layer,
-                        id,
+                        &reference,
                         team.borrow().team().unwrap_or(0),
                         rotation.borrow().numi().clamp(0, 3),
-                    );
+                    )?;
                 }
             }
             LInstruction::Draw { kind, values } => self.draw(kind, &values, host),
             LInstruction::DrawFlush { target } => {
                 if let Some(target) = target.borrow().building() {
-                    host.draw(target, &self.graphics_buffer, self.access());
+                    host.draw(&target, &self.graphics_buffer, self.access());
                 }
                 self.graphics_buffer.clear();
             }
@@ -434,14 +618,14 @@ impl LExecutor {
                 }
                 let value = value.borrow();
                 let text = print_value(&value, host);
-                if value.isobj {
-                    let amount = text
-                        .len()
-                        .min(Self::MAX_TEXT_BUFFER - self.text_buffer.len());
-                    self.text_buffer.extend_from_slice(&text[..amount]);
-                } else {
-                    self.text_buffer.extend_from_slice(&text);
-                }
+                // `print` is bounded by the processor text buffer regardless of
+                // whether the value is an object or a numeric value.  The old
+                // numeric branch appended the complete representation and could
+                // grow the buffer past MAX_TEXT_BUFFER for very large numbers.
+                let amount = text
+                    .len()
+                    .min(Self::MAX_TEXT_BUFFER - self.text_buffer.len());
+                self.text_buffer.extend_from_slice(&text[..amount]);
             }
             LInstruction::PrintChar { value } => {
                 if self.text_buffer.len() >= Self::MAX_TEXT_BUFFER {
@@ -449,8 +633,8 @@ impl LExecutor {
                 }
                 let value = value.borrow();
                 if value.isobj {
-                    if let Some(LogicObject::Content { kind, id }) = value.obj() {
-                        if let Some(emoji) = host.emoji(*kind, *id) {
+                    if let Some(object) = value.obj() {
+                        if let Some(emoji) = host.emoji(object) {
                             self.text_buffer.push(emoji);
                         }
                     }
@@ -478,7 +662,7 @@ impl LExecutor {
             }
             LInstruction::PrintFlush { target } => {
                 if let Some(building) = target.borrow().building() {
-                    host.print(building, &self.text_buffer, self.access());
+                    host.print(&building, &self.text_buffer, self.access());
                 }
                 self.text_buffer.clear();
             }
@@ -489,7 +673,7 @@ impl LExecutor {
                 } else {
                     self.links
                         .get(index as usize)
-                        .copied()
+                        .cloned()
                         .flatten()
                         .map(LogicObject::Building)
                 };
@@ -677,11 +861,15 @@ impl LExecutor {
             );
             if kind == 10 {
                 let packed = match p1.obj() {
+                    // DisplayCmd is the source's numeric graphics protocol.
+                    Some(LogicObject::Block(reference)) => {
+                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Block as i32
+                    }
                     Some(LogicObject::Content { kind, id }) => {
                         (*id as i32) << 5 | (*kind as i32 & 31)
                     }
-                    Some(LogicObject::Building(id)) => host
-                        .display_root_index(*id)
+                    Some(LogicObject::Building(reference)) => host
+                        .display_root_index(reference)
                         .map(|index| index << 5 | 30)
                         .unwrap_or(-1),
                     _ => -1,

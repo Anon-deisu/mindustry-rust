@@ -1,28 +1,38 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 use super::{
     Block, Tile,
-    consumers::{ConsumerContext, ConsumptionState},
+    consumers::{ConsumerContext, ConsumptionInputs, ConsumptionState},
     modules::{BlockModule, ItemModule, LiquidModule, PowerModule},
 };
-use crate::{ContentId, EntityId, TeamId, TilePosition};
+use crate::{ContentId, EntityId, TeamId, TilePosition, ctype::ContentRef};
 use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_BUILDING_OBJECT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
 pub struct Building {
     pub id: EntityId,
+    pub object_id: u64,
+    pub reference: super::building_ref::BuildingRef,
     pub tile: TilePosition,
-    pub block: ContentId,
+    tile_reference: Option<super::TileRef>,
+    /// The Block captured by Building.create; Tile remapping does not replace it.
+    pub block: ContentRef,
     pub team: TeamId,
     pub x: f32,
     pub y: f32,
     pub health: f32,
     pub max_health: f32,
     pub dead: bool,
-    pub proximity: Vec<TilePosition>,
+    /// EntityComp.added; independent of tile validity and updated by add/remove.
+    pub added: bool,
+    pub proximity: Vec<super::BuildingRef>,
     pub cdump: i32,
     pub rotation: i32,
     pub enabled: bool,
     pub last_disabler: Option<TilePosition>,
+    pub last_accessed: Option<String>,
     pub visual_liquid: f32,
     pub visible_flags: i64,
     pub was_visible: bool,
@@ -36,6 +46,7 @@ pub struct Building {
     pub time_scale: f32,
     pub time_scale_duration: f32,
     pub heal_suppression_time: f32,
+    pub suppress_color: crate::arc::graphics::Color,
     pub last_heal_time: f32,
     pub last_damage_time: f32,
     pub sleeping: bool,
@@ -51,21 +62,27 @@ impl Building {
     }
 
     pub fn new(block: &Block, team: TeamId, content_counts: (usize, usize), graph_id: i32) -> Self {
+        let object_id = NEXT_BUILDING_OBJECT.fetch_add(1, Ordering::Relaxed);
         Self {
             id: 0,
+            object_id,
+            reference: super::building_ref::BuildingRef::new(object_id, 0),
             tile: 0,
-            block: block.id,
+            tile_reference: None,
+            block: block.reference(),
             team,
             x: 0.0,
             y: 0.0,
             health: block.health as f32,
             max_health: block.health as f32,
             dead: false,
+            added: false,
             proximity: Vec::new(),
             cdump: 0,
             rotation: 0,
             enabled: true,
             last_disabler: None,
+            last_accessed: None,
             visual_liquid: 0.0,
             visible_flags: 0,
             was_visible: false,
@@ -81,6 +98,7 @@ impl Building {
             time_scale: 1.0,
             time_scale_duration: 0.0,
             heal_suppression_time: -1.0,
+            suppress_color: crate::graphics::Pal::SAP_BULLET,
             last_heal_time: -1200.0,
             last_damage_time: -300.0,
             sleeping: false,
@@ -90,12 +108,32 @@ impl Building {
             timers: vec![0.0; block.timers as usize],
         }
     }
+    pub fn object_ref(&self) -> super::building_ref::BuildingRef {
+        self.reference.clone()
+    }
+    pub fn update_last_access(&mut self, player: &crate::entities::comp::player_comp::Player) {
+        self.last_accessed = Some(player.colored_name());
+    }
+    pub fn set_id(&mut self, id: EntityId) {
+        self.id = id;
+        self.reference.set_id(id);
+    }
     pub fn set_tile(&mut self, tile: &Tile, block: &Block, rotation: i32) {
-        self.tile = tile.pos();
+        self.bind_tile_ref(tile.object_ref());
         self.x = tile.drawx(block);
         self.y = tile.drawy(block);
         self.rotation = rotation;
         self.proximity.clear();
+    }
+    pub fn tile_ref(&self) -> &super::TileRef {
+        self.tile_reference.as_ref().unwrap()
+    }
+    pub fn tile_ref_opt(&self) -> Option<&super::TileRef> {
+        self.tile_reference.as_ref()
+    }
+    pub fn bind_tile_ref(&mut self, tile: super::TileRef) {
+        self.tile = tile.pos();
+        self.tile_reference = Some(tile);
     }
     pub fn pos(&self) -> TilePosition {
         self.tile
@@ -153,7 +191,16 @@ impl Building {
         }
     }
     pub fn apply_heal_suppression(&mut self, amount: f32, time: f32) {
+        self.apply_heal_suppression_color(amount, time, crate::graphics::Pal::SAP_BULLET);
+    }
+    pub fn apply_heal_suppression_color(
+        &mut self,
+        amount: f32,
+        time: f32,
+        color: crate::arc::graphics::Color,
+    ) {
         self.heal_suppression_time = self.heal_suppression_time.max(time + amount);
+        self.suppress_color = color;
     }
     pub fn is_heal_suppressed(&self, suppressable: bool, time: f32) -> bool {
         suppressable && time <= self.heal_suppression_time
@@ -167,19 +214,27 @@ impl Building {
     pub fn no_sleep(&mut self) {
         self.sleep_time = 0.0;
         if self.sleeping {
-            self.sleeping = false;
-            if let Some(group) = &self.update_group {
-                group.add(self.id);
+            // BuildingComp.noSleep calls generated add before clearing sleeping.
+            if !self.added {
+                if let Some(group) = &self.update_group {
+                    group.add(self.id);
+                }
+                self.added = true;
             }
+            self.sleeping = false;
         }
     }
     pub fn sleep(&mut self, delta: f32) {
         self.sleep_time += delta;
         if self.sleep_time >= 60.0 && !self.sleeping {
-            self.sleeping = true;
-            if let Some(group) = &self.update_group {
-                group.remove(self.id);
+            // BuildingComp.sleep calls generated remove before setting sleeping.
+            if self.added {
+                if let Some(group) = &self.update_group {
+                    group.remove(self.id);
+                }
+                self.added = false;
             }
+            self.sleeping = true;
         }
     }
     pub fn timer(&mut self, index: usize, interval: f32, time: f32) -> bool {
@@ -215,9 +270,18 @@ impl Building {
         self.liquids.as_mut().unwrap().add(liquid, amount);
     }
     pub fn consume(&mut self, block: &Block, content: ConsumerContext<'_>) {
+        self.consume_inputs(block, content, ConsumptionInputs::default());
+    }
+    pub fn consume_inputs(
+        &mut self,
+        block: &Block,
+        content: ConsumerContext<'_>,
+        inputs: ConsumptionInputs,
+    ) {
         for consumer in &block.consumers {
-            consumer.trigger(self, content);
+            consumer.trigger_with_multiplier(self, content, inputs.multiplier);
         }
+        inputs.trigger(self);
     }
     pub fn can_consume(&self) -> bool {
         self.potential_efficiency > 0.0
@@ -256,7 +320,12 @@ impl Building {
             delta,
             state,
             content,
+            ConsumptionInputs::default(),
             None::<fn(&Building) -> f32>,
+            |building| {
+                building.efficiency *= state.efficiency_scale;
+                building.optional_efficiency *= state.efficiency_scale;
+            },
         );
     }
     pub fn update_consumption_with_extra(
@@ -267,7 +336,61 @@ impl Building {
         content: ConsumerContext<'_>,
         extra: impl FnOnce(&Building) -> f32,
     ) {
-        self.update_consumption_internal(block, delta, state, content, Some(extra));
+        self.update_consumption_internal(
+            block,
+            delta,
+            state,
+            content,
+            ConsumptionInputs::default(),
+            Some(extra),
+            |building| {
+                building.efficiency *= state.efficiency_scale;
+                building.optional_efficiency *= state.efficiency_scale;
+            },
+        );
+    }
+    /// The original updateEfficiencyMultiplier virtual call, after consumer
+    /// efficiencies are known and before the consumer update pass.
+    pub fn update_consumption_with_multiplier(
+        &mut self,
+        block: &Block,
+        delta: f32,
+        state: ConsumptionState,
+        content: ConsumerContext<'_>,
+        multiplier: impl FnOnce(&mut Building),
+    ) {
+        self.update_consumption_internal(
+            block,
+            delta,
+            state,
+            content,
+            ConsumptionInputs::default(),
+            None::<fn(&Building) -> f32>,
+            multiplier,
+        );
+    }
+    /// Dynamic requirements borrow the original plan; the Block and its consumers stay canonical.
+    pub fn update_consumption_inputs(
+        &mut self,
+        block: &Block,
+        delta: f32,
+        state: ConsumptionState,
+        content: ConsumerContext<'_>,
+        inputs: ConsumptionInputs,
+        extra: Option<f32>,
+    ) {
+        self.update_consumption_internal(
+            block,
+            delta,
+            state,
+            content,
+            inputs,
+            extra.map(|value| move |_: &Building| value),
+            |building| {
+                building.efficiency *= state.efficiency_scale;
+                building.optional_efficiency *= state.efficiency_scale;
+            },
+        );
     }
     fn update_consumption_internal(
         &mut self,
@@ -275,9 +398,51 @@ impl Building {
         delta: f32,
         state: ConsumptionState,
         content: ConsumerContext<'_>,
+        inputs: ConsumptionInputs,
         extra: Option<impl FnOnce(&Building) -> f32>,
+        multiplier: impl FnOnce(&mut Building),
     ) {
-        if (!block.has_consumers && extra.is_none()) || state.cheating {
+        if self
+            .prepare_consumption_internal(block, delta, state, content, &inputs, extra, multiplier)
+        {
+            for consumer in &block.update_consumers {
+                consumer.update_with_multiplier(self, delta, content, inputs.multiplier);
+            }
+            inputs.update(self, delta);
+        }
+    }
+    /// The updateConsumption efficiency phase, before invoking any consumer.
+    /// Reference-owned callers execute the returned update pass with world
+    /// callbacks between consumers, without retaining a Building/Block borrow.
+    pub fn prepare_consumption_with_multiplier(
+        &mut self,
+        block: &Block,
+        delta: f32,
+        state: ConsumptionState,
+        content: ConsumerContext<'_>,
+        multiplier: impl FnOnce(&mut Building),
+    ) -> bool {
+        self.prepare_consumption_internal(
+            block,
+            delta,
+            state,
+            content,
+            &ConsumptionInputs::default(),
+            None::<fn(&Building) -> f32>,
+            multiplier,
+        )
+    }
+    fn prepare_consumption_internal(
+        &mut self,
+        block: &Block,
+        delta: f32,
+        state: ConsumptionState,
+        content: ConsumerContext<'_>,
+        inputs: &ConsumptionInputs,
+        extra: Option<impl FnOnce(&Building) -> f32>,
+        multiplier: impl FnOnce(&mut Building),
+    ) -> bool {
+        if (!block.has_consumers && !inputs.has_consumers() && extra.is_none()) || state.cheating {
             self.potential_efficiency = if self.enabled && state.production_valid {
                 1.0
             } else {
@@ -290,16 +455,15 @@ impl Building {
             };
             self.optional_efficiency = self.efficiency;
             self.should_consume_power = true;
-            self.efficiency *= state.efficiency_scale;
-            self.optional_efficiency *= state.efficiency_scale;
-            return;
+            multiplier(self);
+            return false;
         }
         if !self.enabled {
             self.potential_efficiency = 0.0;
             self.efficiency = 0.0;
             self.optional_efficiency = 0.0;
             self.should_consume_power = false;
-            return;
+            return false;
         }
         let update = state.should_consume && state.production_valid;
         self.efficiency = 1.0;
@@ -311,46 +475,40 @@ impl Building {
             if result <= 0.0000001 {
                 self.should_consume_power = false;
             }
-            min_efficiency = min_efficiency.min(result);
+            min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
         }
-        for consumer in block
-            .consumers
-            .iter()
-            .filter(|c| !c.ignore() && !c.base().optional)
-        {
-            let result = consumer.efficiency(self, delta, state, content);
+        for consumer in &block.non_optional_consumers {
+            let result =
+                consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier);
             if !consumer.is_power() && result <= 0.0000001 {
                 self.should_consume_power = false;
             }
-            min_efficiency = min_efficiency.min(result);
+            min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
         }
-        for consumer in block
-            .consumers
-            .iter()
-            .filter(|c| !c.ignore() && c.base().optional)
-        {
-            self.optional_efficiency = self
-                .optional_efficiency
-                .min(consumer.efficiency(self, delta, state, content));
+        for consumer in &block.optional_consumers {
+            self.optional_efficiency = crate::arc::math::Mathf::min(
+                self.optional_efficiency,
+                consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier),
+            );
+        }
+        if inputs.has_consumers() {
+            let result =
+                inputs.efficiency(self, delta, state.trigger_valid, state.efficiency_scale);
+            if result <= 0.0000001 {
+                self.should_consume_power = false;
+            }
+            min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
         }
         self.efficiency = min_efficiency;
-        self.optional_efficiency = self.optional_efficiency.min(min_efficiency);
+        self.optional_efficiency =
+            crate::arc::math::Mathf::min(self.optional_efficiency, min_efficiency);
         self.potential_efficiency = self.efficiency;
         if !update {
             self.efficiency = 0.0;
             self.optional_efficiency = 0.0;
         }
-        self.efficiency *= state.efficiency_scale;
-        self.optional_efficiency *= state.efficiency_scale;
-        if update && self.efficiency > 0.0 {
-            for consumer in block
-                .consumers
-                .iter()
-                .filter(|c| !c.ignore() && c.base().update)
-            {
-                consumer.update(self, delta, content);
-            }
-        }
+        multiplier(self);
+        update && self.efficiency > 0.0
     }
     pub fn module_bitmask(&self) -> u8 {
         u8::from(self.items.is_some())

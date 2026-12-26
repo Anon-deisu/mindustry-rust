@@ -67,7 +67,7 @@ GitHub 的创建树接口拒绝空条目列表；清空提交直接引用标准�
 
 `reference/` 是本地官方源码参考，`target/` 是构建输出，`dist/` 是打包输出，均不提交。`Cargo.lock` 随源代码提交。Python 缓存不提交。
 
-原版资源通过 `python tools/port_inventory.py --stage-assets target/assets` 从锁定的官方资源准备，桌面启动器默认读取 `target/assets`，打包后通过 `--assets dist/assets` 指定资源目录。提交资源获取/校验工具、上游锁和授权说明，不提交这些生成目录里的大体积原版二进制。根目录没有需要提交的 `assets/`，不采用会误排除未来源码资源的全局 `assets/` 忽略规则。
+原版资源通过 `python tools/port_inventory.py --stage-assets target/assets` 从锁定的官方资源准备，桌面启动器未指定参数时优先读取可执行文件旁的 `assets/`，开发环境回退到 `target/assets`，打包时也可通过 `--assets <目录>` 显式指定。提交资源获取/校验工具、上游锁和授权说明，不提交这些生成目录里的大体积原版二进制。根目录没有需要提交的 `assets/`，不采用会误排除未来源码资源的全局 `assets/` 忽略规则。
 
 ## 第四阶段快照（partial）
 
@@ -96,6 +96,8 @@ GitHub 的创建树接口拒绝空条目列表；清空提交直接引用标准�
 - `battle-17` 首次 HP 150→141 的命中后因缺裂纹资源退出，失败记录保留，不改写为完整通过。05a 与 battle18 是后续独立修复证据。
 - 仍有 20 项原图标缺失；未完成全部功能或 UI 验收。运行 seed 来自系统时间且未记录，不声称确定性回放。
 
+第五阶段发布结果：提交 `8aa928f9b2cf92881ed7159960ee1a5b1c490a34`，树 `f70a2eb172d9b7e1c35ef09b47e640530a04ca6c`，756 文件；远端 ref、commit、完整路径及 blob SHA 已核对。审计文件为 `target/verification/fifth-rust-{source-audit,commit,published}.json`。
+
 此次使用独立 `GIT_INDEX_FILE` 固定不可变源码，再纳入明确的 snapshot-scoped 文档/清单；不会 `git add` 根移动树、checkout 或回滚其他代理的修改。后续 OpenJDK formatter 及其他新 leaf 不在此源码快照，新增的 OpenJDK 许可与 NOTICE 工作树改动留待对应源码发布，不能提前混入本次已验实现。提交与远端同步仍为单父、`force:false`，发布后核对 ref/commit/完整 tree 路径及 blob SHA。
 
 ## 验收删除范围
@@ -110,6 +112,14 @@ git ls-tree -r --name-only HEAD
 不要对重建前提交执行内容 diff 或 `--stat`：本地没有旧源码 blob，这类命令会触发 Git 按需下载。
 
 ## 同步流程
+
+### 根目录可运行版本保留规则
+
+按用户要求，`D:\MDT\mindustryrust` 根目录始终保留最近一次已验证可运行的 `Mindustry.exe`，通过 `Play-Mindustry.cmd` 指定资产路径启动。当前保留版本为第五阶段 `snapshot05a`；对应源码提交、可执行文件 SHA256、资产路径和验证记录见根目录 `current-build.json`。这份程序不等同于持续修改中的最新工作树。
+
+只有新版可执行文件构建成功，并通过原生启动验证后，才替换根目录版本并同步更新 `current-build.json`。没有可运行的新产物时保留旧版，不先删除旧程序，也不将失败或尚未验证的构建覆盖进去。根目录二进制由 `.gitignore` 的 `/Mindustry.exe` 排除，不进入源码提交。启动验证只证明程序可以启动，不能据此宣称全部游戏功能或 UI 已通过验收。
+
+### 源码发布步骤
 
 1. 主线程完成源码和必要构建验收后，统一暂存并建立单父提交；父提交必须是远端当前 `main`。
 2. 使用未签名提交和 UTC 作者/提交者时间，以便 Git Data API 精确复现提交对象。

@@ -372,13 +372,10 @@ impl WeatherDialog {
                     "imageUpColor"
                 })
                 .unwrap();
-            list.text(
-                icon_code("cancel").unwrap().to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code("cancel").unwrap(),
                 [delete.x + 21.0 * self.scale, delete.y + 21.0 * self.scale],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
             for field in Field::ALL {
                 let b = self.field(index, field);

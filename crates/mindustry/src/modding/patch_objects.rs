@@ -325,10 +325,10 @@ impl PatchObject for UnitType {
             "segmentEndUnit" => {
                 Field::OptionalContent(&mut self.segment_end_unit, ContentType::Unit)
             }
-            "buildTime" => Field::F32(&mut self.build_time),
-            "totalRequirements" => Field::OptionalItemStacks(&mut self.total_requirements),
-            "cachedRequirements" => Field::OptionalItemStacks(&mut self.cached_requirements),
-            "firstRequirements" => Field::OptionalItemStacks(&mut self.first_requirements),
+            "buildTime" => Field::F32Cell(&self.build_time),
+            "totalRequirements" => Field::OptionalItemStacks(self.total_requirements.get_mut()),
+            "cachedRequirements" => Field::OptionalItemStacks(self.cached_requirements.get_mut()),
+            "firstRequirements" => Field::OptionalItemStacks(self.first_requirements.get_mut()),
             _ => return unlockable_field(&mut self.unlockable, name),
         })
     }
@@ -524,8 +524,12 @@ impl PatchObject for Block {
     }
 }
 
-impl PatchObject for Floor {
-    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+impl super::patch_blocks::BlockPatch for Floor {
+    fn block_field<'a>(
+        &'a mut self,
+        canonical: &'a mut Block,
+        name: &str,
+    ) -> Result<Field<'a>, String> {
         Ok(match name {
             "edge" => Field::Text(&mut self.edge),
             "speedMultiplier" => Field::F32(&mut self.speed_multiplier),
@@ -547,12 +551,12 @@ impl PatchObject for Floor {
             "supportsOverlay" => Field::Bool(&mut self.supports_overlay),
             "supportsBeingOverlaid" => Field::Bool(&mut self.supports_being_overlaid),
             "shallow" => Field::Bool(&mut self.shallow),
-            "blendGroup" => Field::Content(&mut self.blend_group, ContentType::Block),
+            "blendGroup" => Field::Block(&mut self.blend_group),
             "oreDefault" => Field::Bool(&mut self.ore_default),
             "oreScale" => Field::F32(&mut self.ore_scale),
             "oreThreshold" => Field::F32(&mut self.ore_threshold),
-            "wall" => Field::Content(&mut self.wall, ContentType::Block),
-            "decoration" => Field::OptionalContent(&mut self.decoration, ContentType::Block),
+            "wall" => Field::OptionalBlock(&mut self.wall),
+            "decoration" => Field::OptionalBlock(&mut self.decoration),
             "canShadow" => Field::Bool(&mut self.can_shadow),
             "forceDrawLight" => Field::Bool(&mut self.force_draw_light),
             "needsSurface" => Field::Bool(&mut self.needs_surface),
@@ -565,7 +569,7 @@ impl PatchObject for Floor {
             "autotileVariants" => Field::I32(&mut self.autotile_variants),
             "drawEdgeIn" => Field::Bool(&mut self.draw_edge_in),
             "drawEdgeOut" => Field::Bool(&mut self.draw_edge_out),
-            _ => return self.block.field(name),
+            _ => return canonical.field(name),
         })
     }
 }
@@ -573,7 +577,7 @@ impl PatchObject for Floor {
 impl PatchObject for Weapon {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
-            "shoot" => Field::Object(&mut self.shoot),
+            "shoot" => Field::Pattern(&mut self.shoot),
             "name" => Field::Text(&mut self.name),
             "bullet" => Field::Content(&mut self.bullet, ContentType::Bullet),
             "ejectEffect" => Field::EffectName(&mut self.eject_effect),
@@ -642,7 +646,7 @@ impl PatchObject for Weapon {
             "shootStatusDuration" => Field::F32(&mut self.shoot_status_duration),
             "shootOnDeath" => Field::Bool(&mut self.shoot_on_death),
             "shootOnDeathEffect" => Field::OptionalEffectName(&mut self.shoot_on_death_effect),
-            _ => return Err(format!("Unknown or not-yet-mapped Weapon field '{name}'")),
+            _ => return super::patch_fields::weapon_subtype_field(&mut self.behavior, name),
         })
     }
 }

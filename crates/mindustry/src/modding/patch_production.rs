@@ -142,6 +142,7 @@ impl BlockPatch for BurstDrill {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
             "shake" => Field::F32(&mut self.shake),
+            "speedCurve" => Field::Interp(&mut self.speed_curve),
             "invertedTime" => Field::F32(&mut self.inverted_time),
             "arrowSpacing" => Field::F32(&mut self.arrow_spacing),
             "arrowOffset" => Field::F32(&mut self.arrow_offset),

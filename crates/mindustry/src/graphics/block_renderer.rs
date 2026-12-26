@@ -20,21 +20,31 @@ use crate::{
     world::{Block, Building, Tile},
 };
 
+struct UpdateRenderState {
+    tile: crate::TilePosition,
+    floor: crate::ctype::ContentRef,
+    data: f32,
+}
 pub struct BlockRenderer {
+    update_floors: Vec<UpdateRenderState>,
     pub floor: FloorRenderer,
     pub lod: Lod,
     pub random: Rand,
     pub laser_opacity: f32,
     pub bridge_opacity: f32,
+    /// Visible dynamic GPU-backed building draws in this pass's canonical order.
+    pub logic_draw_requests: Vec<crate::EntityId>,
 }
 impl Default for BlockRenderer {
     fn default() -> Self {
         Self {
+            update_floors: Vec::new(),
             floor: FloorRenderer::new(),
             lod: Lod::default(),
             random: Rand::new(0),
             laser_opacity: 0.5,
             bridge_opacity: 0.75,
+            logic_draw_requests: Vec::new(),
         }
     }
 }
@@ -61,73 +71,233 @@ impl BlockRenderer {
     }
     pub fn reload(&mut self, world: &World, regions: &impl RegionSource) {
         self.floor.reload(world, regions, false);
+        self.update_floors.clear();
+        for tile in &world.tiles {
+            for floor in [&tile.floor, &tile.overlay] {
+                if world.environment.update_render(world, tile, floor) {
+                    self.update_floors.push(UpdateRenderState {
+                        tile: tile.pos(),
+                        floor: floor.clone(),
+                        data: 0.0,
+                    });
+                }
+            }
+        }
     }
-    pub fn draw_world(
+    fn update_render(
         &mut self,
         world: &World,
-        regions: &impl RegionSource,
+        delta: f32,
+        paused: bool,
+        emit: &mut impl FnMut(&World, crate::world::blocks::environment::runtime::EnvironmentEffect),
+    ) {
+        if !paused {
+            for state in &mut self.update_floors {
+                let tile = world.tile_at(state.tile).unwrap();
+                if let Some(effect) = world.environment.render_update(
+                    world,
+                    tile,
+                    &state.floor,
+                    &mut state.data,
+                    delta,
+                ) {
+                    emit(world, effect);
+                }
+            }
+        }
+    }
+    pub fn draw_world<R: RegionSource>(
+        &mut self,
+        world: &mut World,
+        units: &mut crate::entities::UnitWorld,
+        regions: &mut R,
         view: Viewport,
         draw: &mut DrawList,
-    ) {
+        delta: f32,
+        paused: bool,
+        rules: &Rules,
+        editor: bool,
+        animate_shields: bool,
+        emit: &mut impl FnMut(
+            &World,
+            &crate::entities::UnitWorld,
+            crate::world::blocks::environment::runtime::EnvironmentEffect,
+        ),
+        payload_draw: &mut impl FnMut(
+            &mut World,
+            &mut crate::entities::UnitWorld,
+            &mut R,
+            &mut Rand,
+            &mut DrawList,
+        ) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.update_render(world, delta, paused, &mut |world, event| {
+            emit(world, units, event)
+        });
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
-        self.draw_blocks(world, regions, view, draw);
+        self.draw_blocks_visible(
+            world,
+            units,
+            regions,
+            view,
+            draw,
+            delta,
+            paused,
+            rules,
+            editor,
+            animate_shields,
+            payload_draw,
+            |_, _| true,
+        )
     }
-    pub fn draw_world_fog(
+    pub fn draw_world_fog<R: RegionSource>(
         &mut self,
-        world: &World,
-        regions: &impl RegionSource,
+        world: &mut World,
+        units: &mut crate::entities::UnitWorld,
+        regions: &mut R,
         view: Viewport,
         draw: &mut DrawList,
         fog: &FogControl,
         rules: &Rules,
         player_team: crate::TeamId,
         campaign: bool,
-    ) {
+        delta: f32,
+        paused: bool,
+        editor: bool,
+        animate_shields: bool,
+        emit: &mut impl FnMut(
+            &World,
+            &crate::entities::UnitWorld,
+            crate::world::blocks::environment::runtime::EnvironmentEffect,
+        ),
+        payload_draw: &mut impl FnMut(
+            &mut World,
+            &mut crate::entities::UnitWorld,
+            &mut R,
+            &mut Rand,
+            &mut DrawList,
+        ) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.update_render(world, delta, paused, &mut |world, event| {
+            emit(world, units, event)
+        });
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
-        self.draw_blocks_visible(world, regions, view, draw, |build| {
-            !fog.building_in_fog(build, player_team, world, rules, campaign) || build.was_visible
-        });
+        self.draw_blocks_visible(
+            world,
+            units,
+            regions,
+            view,
+            draw,
+            delta,
+            paused,
+            rules,
+            editor,
+            animate_shields,
+            payload_draw,
+            |world, build| {
+                !world
+                    .defense
+                    .in_fog_to(build, player_team)
+                    .unwrap_or_else(|| {
+                        fog.building_in_fog(build, player_team, world, rules, campaign)
+                    })
+                    || build.was_visible
+            },
+        )
     }
-    pub fn draw_blocks(
+    pub fn draw_blocks<R: RegionSource>(
         &mut self,
-        world: &World,
-        regions: &impl RegionSource,
+        world: &mut World,
+        units: &mut crate::entities::UnitWorld,
+        regions: &mut R,
         view: Viewport,
         draw: &mut DrawList,
-    ) {
-        self.draw_blocks_visible(world, regions, view, draw, |_| true);
+        delta: f32,
+        paused: bool,
+        rules: &Rules,
+        editor: bool,
+        animate_shields: bool,
+        payload_draw: &mut impl FnMut(
+            &mut World,
+            &mut crate::entities::UnitWorld,
+            &mut R,
+            &mut Rand,
+            &mut DrawList,
+        ) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.draw_blocks_visible(
+            world,
+            units,
+            regions,
+            view,
+            draw,
+            delta,
+            paused,
+            rules,
+            editor,
+            animate_shields,
+            payload_draw,
+            |_, _| true,
+        )
     }
-    fn draw_blocks_visible(
+    fn draw_blocks_visible<R: RegionSource>(
         &mut self,
-        world: &World,
-        regions: &impl RegionSource,
+        world: &mut World,
+        units: &mut crate::entities::UnitWorld,
+        regions: &mut R,
         view: Viewport,
         draw: &mut DrawList,
-        visible: impl Fn(&Building) -> bool,
-    ) {
-        for tile in &world.tiles {
-            if tile.block == 0 {
-                continue;
-            }
-            let block = world.block(tile.block);
-            if block.cache_layer == CacheLayer::WALLS {
-                continue;
-            }
-            if let Some(id) = tile.build {
-                if world.buildings[&id].tile != tile.pos() {
+        delta: f32,
+        paused: bool,
+        rules: &Rules,
+        editor: bool,
+        animate_shields: bool,
+        payload_draw: &mut impl FnMut(
+            &mut World,
+            &mut crate::entities::UnitWorld,
+            &mut R,
+            &mut Rand,
+            &mut DrawList,
+        ) -> Result<(), String>,
+        visible: impl Fn(&World, &Building) -> bool,
+    ) -> Result<(), String> {
+        use crate::world::blocks::distribution::runtime::LogisticsRuntime;
+        self.logic_draw_requests.clear();
+        for tile_index in 0..world.tiles.array.len() {
+            // Retain only addresses/coordinates across a mutable subclass draw;
+            // the Building and runtime state remain their canonical objects.
+            let (block_id, build_id, x, y, clip) = {
+                let tile = world.tiles.geti(tile_index);
+                if world.resolve_block(&tile.block).is_air() {
                     continue;
                 }
-                if !visible(&world.buildings[&id]) {
+                let content = tile.build_id().map_or_else(
+                    || tile.block.clone(),
+                    |id| world.buildings[&id].block.clone(),
+                );
+                let block = world.resolve_block(&content);
+                if block.cache_layer == CacheLayer::WALLS {
                     continue;
                 }
-            }
-            let x = tile.drawx(block);
-            let y = tile.drawy(block);
-            let clip = block.clip_size / 2.0;
+                if let Some(id) = tile.build_id() {
+                    if world.buildings[&id].tile != tile.pos()
+                        || !visible(world, &world.buildings[&id])
+                    {
+                        continue;
+                    }
+                }
+                (
+                    content,
+                    tile.build_id(),
+                    tile.drawx(block),
+                    tile.drawy(block),
+                    block.clip_size / 2.0,
+                )
+            };
             if x + clip < view.x - view.width / 2.0
                 || x - clip > view.x + view.width / 2.0
                 || y + clip < view.y - view.height / 2.0
@@ -136,24 +306,74 @@ impl BlockRenderer {
                 continue;
             }
             draw.z = Layer::BLOCK;
-            let handled = tile.build.is_some_and(|id| {
-                if let Some(state) = world.construction.states.get(&id) {
-                    let icons = Self::generated_icons(world, state.current, regions);
-                    return world.construction.draw(
-                        world,
-                        &world.buildings[&id],
-                        regions,
-                        &icons,
-                        draw,
+            let mut payload_result = Ok(());
+            let handled =
+                build_id.is_some_and(|id| {
+                    if let Some(state) = world.construction.states.get(&id) {
+                        let icons = Self::generated_icons(world, &state.current, regions);
+                        return world.construction.draw(
+                            world,
+                            &world.buildings[&id],
+                            regions,
+                            &icons,
+                            draw,
+                        );
+                    }
+                    if world.cargo.definitions.contains_key(&block_id.object_id()) {
+                        let building = &world.buildings[&id];
+                        let state = world.cargo.state_ref(&building.object_ref());
+                        crate::world::blocks::units::cargo_render::draw(
+                            world, building, &state, units, regions, draw,
+                        );
+                        return true;
+                    }
+                    if world
+                        .payloads
+                        .definitions
+                        .contains_key(&block_id.object_id())
+                    {
+                        draw.defer_payload_holder(&world.buildings[&id].object_ref());
+                        payload_result =
+                            payload_draw(world, units, regions, &mut self.random, draw);
+                        return true;
+                    }
+                    let gpu_base = world.processors.handles_building_draw(&block_id);
+                    let display = matches!(
+                        world
+                            .processors
+                            .definitions
+                            .get(&block_id.object_id())
+                            .map(|definition| definition.borrow())
+                            .as_deref(),
+                        Some(crate::world::blocks::logic::runtime::LogicDefinition::Display(_))
                     );
-                }
-                crate::world::blocks::defense::turrets::runtime::TurretRuntime::draw_building(
+                    if gpu_base || display {
+                        self.logic_draw_requests.push(id);
+                        if gpu_base {
+                            return true;
+                        }
+                    }
+                    crate::world::blocks::defense::runtime::DefenseRuntime::draw_repair_turret(
+                        world, units, id, regions, draw, &self.lod,
+                    ) || LogisticsRuntime::draw_reactor(
+                    world,
+                    id,
+                    delta,
+                    paused,
+                    regions,
+                    draw,
+                    &mut self.random,
+                    &self.lod,
+                ) || crate::world::blocks::defense::turrets::runtime::TurretRuntime::draw_building(
                     world,
                     &world.buildings[&id],
                     regions,
                     draw,
                     &mut self.random,
                     self.lod,
+                ) || crate::world::blocks::defense::runtime::DefenseRuntime::draw_building(
+                    world, units, &world.buildings[&id], regions, draw, &mut self.random, self.lod,
+                    rules, editor, animate_shields,
                 ) || world.production.draw(
                     world,
                     &world.buildings[&id],
@@ -161,8 +381,16 @@ impl BlockRenderer {
                     draw,
                     &mut self.random,
                     &self.lod,
-                ) || crate::world::blocks::distribution::runtime::LogisticsRuntime::draw_item_bridge(world,&world.buildings[&id],regions,draw,&self.lod,self.bridge_opacity) || crate::world::blocks::distribution::runtime::LogisticsRuntime::draw(
+                ) || LogisticsRuntime::draw_item_bridge(
                     world,
+                    &world.buildings[&id],
+                    regions,
+                    draw,
+                    &self.lod,
+                    self.bridge_opacity,
+                ) || LogisticsRuntime::draw(
+                    world,
+                    units,
                     &world.buildings[&id],
                     regions,
                     draw,
@@ -170,11 +398,14 @@ impl BlockRenderer {
                     &self.lod,
                     self.laser_opacity,
                 )
-            });
+                });
+            payload_result?;
+            let tile = world.tiles.geti(tile_index);
+            let block = world.resolve_block(&block_id);
             if !handled {
                 Self::draw_default_tile(world, tile, regions, draw);
             }
-            if block.custom_shadow {
+            if block.custom_shadow && !world.environment.draws_own_shadow(&block_id) {
                 draw.z = Layer::BLOCK - 1.0;
                 draw.color = Self::SHADOW_COLOR;
                 let name = if block.variants == 0 {
@@ -185,10 +416,14 @@ impl BlockRenderer {
                 sprite(regions, draw, &name, x, y, 0.0);
                 draw.reset();
             }
-            if let Some(id) = tile.build {
+            if let Some(id) = build_id {
                 let building = &world.buildings[&id];
                 if building.health < building.max_health
-                    && !world.production.draws_own_cracks(building.block)
+                    && world
+                        .defense
+                        .draws_cracks(building)
+                        .unwrap_or(block.draw_cracks)
+                    && !world.production.draws_own_cracks(&building.block)
                 {
                     draw.z = Layer::BLOCK_CRACKS;
                     Self::draw_cracks(building, block, regions, draw);
@@ -197,32 +432,53 @@ impl BlockRenderer {
             draw.reset();
             draw.z = Layer::BLOCK;
         }
+        Ok(())
     }
     /// Source Block.getGeneratedIcons dispatch, preserving subclass layer order.
     pub fn generated_icons(
         world: &World,
-        id: crate::ContentId,
+        reference: &crate::ctype::ContentRef,
         regions: &impl RegionSource,
     ) -> Vec<super::draw::TextureRegion> {
-        let block = world.block(id);
-        if let Some(config) = world.defense.turrets.point_blocks.get(&id) {
-            return config.icons(regions);
+        let block = world.resolve_block(reference);
+        if let Some(icons) = world.defense.generated_icons(block, regions) {
+            return icons;
         }
-        if let Some(config) = world.defense.turrets.blocks.get(&id) {
-            return config.drawer.final_icons(block, regions);
+        if let Some(config) = world
+            .defense
+            .turrets
+            .point_blocks
+            .get(&reference.object_id())
+        {
+            return config.borrow().icons(block, regions);
         }
-        if let Some(mut drawer) = Self::content_turret_drawer(block) {
-            drawer.load(&mut block.clone(), regions);
-            return drawer.final_icons(block, regions);
+        if let Some(config) = world
+            .defense
+            .turrets
+            .tractor_blocks
+            .get(&reference.object_id())
+        {
+            return config.borrow().icons(block, regions);
         }
-        if let Some(icons) = world.production.generated_icons(id, regions) {
+        if let Some(config) = world.defense.turrets.blocks.get(&reference.object_id()) {
+            return config.borrow().drawer.final_icons(block, regions);
+        }
+        if let Some(icons) = world.production.generated_icons(block, regions) {
+            return icons;
+        }
+        if let Some(icons) = world.payloads.generated_icons(block, regions) {
             return icons;
         }
         if let Some(icons) =
             crate::world::blocks::distribution::runtime::LogisticsRuntime::generated_icons(
-                world, id, regions,
+                world, reference, regions,
             )
         {
+            return icons;
+        }
+        if let Some(icons) = crate::world::blocks::environment::EnvironmentRuntime::generated_icons(
+            world, reference, regions,
+        ) {
             return icons;
         }
         let name = if block.variants > 0 {
@@ -232,7 +488,7 @@ impl BlockRenderer {
         };
         let mut result = vec![regions.region(&name)];
         let team = format!("{}-team", block.name);
-        if regions.has_region(&team) {
+        if block.minfo.origin.is_none() && regions.has_region(&team) {
             let sharded = format!("{}-team-sharded", block.name);
             result.push(regions.region(if regions.has_region(&sharded) {
                 &sharded
@@ -246,35 +502,18 @@ impl BlockRenderer {
     /// including content whose combat subclass is not registered yet.
     pub fn outline_regions(
         world: &World,
-        id: crate::ContentId,
+        reference: &crate::ctype::ContentRef,
         regions: &impl RegionSource,
     ) -> Vec<super::draw::TextureRegion> {
-        let block = world.block(id);
-        let mut outlines = world.production.outline_regions(id, regions);
-        if let Some(config) = world.defense.turrets.blocks.get(&id) {
-            outlines.extend(config.drawer.outline_regions(block, regions));
-        } else if let Some(mut drawer) = Self::content_turret_drawer(block) {
-            drawer.load(&mut block.clone(), regions);
-            outlines.extend(drawer.outline_regions(block, regions));
+        let block = world.resolve_block(reference);
+        let mut outlines = world.production.outline_regions(block, regions);
+        if let Some(regions) = world.defense.outline_regions(block, regions) {
+            outlines.extend(regions);
+        }
+        if let Some(config) = world.defense.turrets.blocks.get(&reference.object_id()) {
+            outlines.extend(config.borrow().drawer.outline_regions(block, regions));
         }
         outlines
-    }
-    fn content_turret_drawer(block: &Block) -> Option<crate::world::draw::Drawer> {
-        match block.subclass.as_deref() {
-            Some(
-                "ItemTurret"
-                | "LiquidTurret"
-                | "PowerTurret"
-                | "LaserTurret"
-                | "ContinuousTurret"
-                | "ContinuousLiquidTurret",
-            ) => Some(
-                crate::content::turret_drawers::drawer(block.id).unwrap_or_else(|| {
-                    panic!("Missing canonical Turret.drawer for {}", block.name)
-                }),
-            ),
-            _ => None,
-        }
     }
     pub fn draw_default_tile(
         world: &World,
@@ -284,13 +523,13 @@ impl BlockRenderer {
     ) {
         if world
             .environment
-            .draw(world, tile, tile.block, regions, draw)
+            .draw(world, tile, &tile.block, regions, draw)
         {
             return;
         }
-        let block = world.block(tile.block);
-        if let Some(wall) = world.static_walls.get(&tile.block) {
-            Self::draw_static_wall(world, wall, tile, regions, draw);
+        let block = world.resolve_block(&tile.block);
+        if let Some(wall) = world.static_wall(&tile.block) {
+            Self::draw_static_wall(world, block, &wall, tile, regions, draw);
             return;
         }
         let name = if block.variants == 0 {
@@ -298,16 +537,20 @@ impl BlockRenderer {
         } else {
             format!("{}{}", block.name, variant(tile, block) + 1)
         };
-        if let Some(id) = tile.build {
+        if let Some(id) = tile.build_id() {
             let building = &world.buildings[&id];
-            let name = world.defense.wall_region(world, building).unwrap_or(name);
-            let rotation = if block.rotate && block.rotate_draw {
-                building.rotation as f32 * 90.0
+            let block = world.resolve_block(&building.block);
+            if let Some(name) = world.defense.wall_region(world, building) {
+                let rotation = if block.rotate && block.rotate_draw {
+                    building.rotation as f32 * 90.0
+                } else {
+                    0.0
+                };
+                sprite(regions, draw, &name, building.x, building.y, rotation);
+                Self::draw_team_top(building, block, regions, draw);
             } else {
-                0.0
-            };
-            sprite(regions, draw, &name, building.x, building.y, rotation);
-            Self::draw_team_top(building, block, regions, draw);
+                Self::draw_building_default(building, block, regions, draw);
+            }
         } else {
             sprite(
                 regions,
@@ -321,12 +564,12 @@ impl BlockRenderer {
     }
     pub fn draw_static_wall(
         world: &World,
+        block: &Block,
         wall: &crate::world::blocks::environment::StaticWall,
         tile: &Tile,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        let block = &wall.prop.block;
         if wall.autotile {
             let mut bits = 0;
             for (i, [dx, dy]) in [
@@ -342,10 +585,14 @@ impl BlockRenderer {
             .into_iter()
             .enumerate()
             {
-                if world
-                    .tile(tile.x as i32 + dx, tile.y as i32 + dy)
-                    .is_some_and(|other| other.block == block.id)
-                {
+                let other = world.tile(tile.x as i32 + dx, tile.y as i32 + dy);
+                let same = world
+                    .environment
+                    .check_wall_autotile_same(&block.reference(), tile, other)
+                    .unwrap_or_else(|| {
+                        other.is_some_and(|other| other.block.object_id() == block.object_id())
+                    });
+                if same {
                     bits |= 1 << i;
                 }
             }
@@ -365,9 +612,14 @@ impl BlockRenderer {
             let rx = tile.x as i32 / 2 * 2;
             let ry = tile.y as i32 / 2 * 2;
             let large = format!("{}-large", block.name);
-            let equal = wall.large_region_matches(rx, ry, world.width(), world.height(), |x, y| {
-                world.raw_tile(x, y).block
-            });
+            let equal = wall.large_region_matches(
+                &block.reference(),
+                rx,
+                ry,
+                world.width(),
+                world.height(),
+                |x, y| world.raw_tile(x, y).block.clone(),
+            );
             if regions.has_region(&large)
                 && equal
                 && Mathf::random_seed((((rx as i16 as i32) << 16) | (ry as u16 as i32)) as i64)
@@ -401,8 +653,17 @@ impl BlockRenderer {
                 Self::draw_static_variant(block, tile, regions, draw);
             }
         }
-        if tile.overlay != 0 && world.floors[&tile.overlay].wall_ore {
-            FloorRenderer::draw_base(world, &world.floors[&tile.overlay], tile, regions, draw);
+        if !world.resolve_block(&tile.overlay).is_air()
+            && world.floor(&tile.overlay).unwrap().wall_ore
+        {
+            FloorRenderer::draw_base(
+                world,
+                world.resolve_block(&tile.overlay),
+                &world.floor(&tile.overlay).unwrap(),
+                tile,
+                regions,
+                draw,
+            );
         }
     }
     fn draw_static_variant(
@@ -418,10 +679,34 @@ impl BlockRenderer {
         };
         sprite(regions, draw, &name, tile.worldx(), tile.worldy(), 0.0);
     }
+    /// BuildingComp.draw, also used by real subclass super.draw calls.
+    pub fn draw_building_default(
+        building: &Building,
+        block: &Block,
+        regions: &(impl RegionSource + ?Sized),
+        draw: &mut DrawList,
+    ) {
+        let name = if block.variants == 0 {
+            block.name.clone()
+        } else {
+            format!(
+                "{}{}",
+                block.name,
+                Mathf::random_seed_int(building.tile as i64, 0, (block.variants - 1).max(0)) + 1
+            )
+        };
+        let rotation = if block.rotate && block.rotate_draw {
+            building.rotation as f32 * 90.0
+        } else {
+            0.0
+        };
+        sprite(regions, draw, &name, building.x, building.y, rotation);
+        Self::draw_team_top(building, block, regions, draw);
+    }
     pub fn draw_team_top(
         building: &Building,
         block: &Block,
-        regions: &impl RegionSource,
+        regions: &(impl RegionSource + ?Sized),
         draw: &mut DrawList,
     ) {
         let basic = format!("{}-team", block.name);
@@ -435,7 +720,7 @@ impl BlockRenderer {
                 basic
             };
             sprite(regions, draw, &name, building.x, building.y, 0.0);
-            draw.reset();
+            draw.color = Color::WHITE;
         }
     }
     pub fn draw_team(
@@ -491,7 +776,7 @@ fn variant(tile: &Tile, block: &Block) -> i32 {
     Mathf::random_seed_int(tile.pos() as i64, 0, (block.variants - 1).max(0))
 }
 fn sprite(
-    regions: &impl RegionSource,
+    regions: &(impl RegionSource + ?Sized),
     draw: &mut DrawList,
     name: &str,
     x: f32,

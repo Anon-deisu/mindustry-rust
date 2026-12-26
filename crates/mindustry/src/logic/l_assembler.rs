@@ -31,6 +31,7 @@ impl From<ParseError> for AssembleError {
 }
 
 pub struct LAssembler {
+    logic_fx: super::logic_fx::LogicFxRef,
     pub privileged: bool,
     pub vars: Vec<VarRef>,
     pub instructions: Vec<LInstruction>,
@@ -41,6 +42,7 @@ pub struct LAssembler {
 impl LAssembler {
     pub fn new(privileged: bool, globals: &GlobalVars) -> Self {
         let mut out = Self {
+            logic_fx: globals.logic_fx.clone(),
             privileged,
             vars: Vec::new(),
             instructions: Vec::new(),
@@ -186,6 +188,61 @@ impl LAssembler {
     fn build(&mut self, s: &LStatement) -> Result<LInstruction, AssembleError> {
         let f = &s.fields;
         Ok(match s.opcode.as_str() {
+            "spawnwave" => LInstruction::SpawnWave {
+                natural: self.var(&f[2]),
+                x: self.var(&f[0]),
+                y: self.var(&f[1]),
+            },
+            "fetch" => LInstruction::Fetch {
+                kind: super::FetchType::from_name(&f[0]).unwrap(),
+                result: self.var(&f[1]),
+                team: self.var(&f[2]),
+                index: self.var(&f[3]),
+                extra: self.var(&f[4]),
+            },
+            "status" => LInstruction::Status {
+                clear: f[0] == "true",
+                effect: self.var(&f[1]),
+                unit: self.var(&f[2]),
+                duration: self.var(&f[3]),
+            },
+            "setflag" => LInstruction::SetFlag {
+                flag: self.var(&f[0]),
+                value: self.var(&f[1]),
+            },
+            "ulocate" => {
+                let locate = super::LLocate::from_name(&f[0]).unwrap();
+                let flag = crate::world::meta::BlockFlag::ALL[super::l_statements::enum_values(
+                    "BlockFlag",
+                )
+                .iter()
+                .position(|name| *name == f[1])
+                .unwrap()];
+                let enemy = self.var(&f[2]);
+                let ore = self.var(&f[3]);
+                let outputs = std::array::from_fn(|index| self.var(&f[index + 4]));
+                LInstruction::UnitLocate(Rc::new(super::unit_locate::UnitLocateInstruction::new(
+                    locate, flag, enemy, ore, outputs,
+                )))
+            }
+            "getflag" => LInstruction::GetFlag {
+                result: self.var(&f[0]),
+                flag: self.var(&f[1]),
+            },
+            "setrate" => LInstruction::SetRate {
+                amount: self.var(&f[0]),
+            },
+            "radar" | "uradar" => {
+                let targets =
+                    std::array::from_fn(|index| super::RadarTarget::from_name(&f[index]).unwrap());
+                let sort = super::RadarSort::from_name(&f[3]).unwrap();
+                let radar = self.var(if s.opcode == "uradar" { "@unit" } else { &f[4] });
+                let order = self.var(&f[5]);
+                let output = self.var(&f[6]);
+                LInstruction::Radar(Rc::new(RefCell::new(super::radar::RadarInstruction::new(
+                    targets, sort, radar, order, output,
+                ))))
+            }
             "ubind" => LInstruction::UnitBind {
                 kind: self.var(&f[0]),
             },
@@ -204,12 +261,6 @@ impl LAssembler {
             }
             "control" => {
                 let access = super::LAccess::from_name(&f[0]).unwrap();
-                if matches!(access, super::LAccess::Color) {
-                    return Err(AssembleError::UnimplementedInstruction(format!(
-                        "control {}",
-                        f[0]
-                    )));
-                }
                 LInstruction::Control {
                     access,
                     target: self.var(&f[1]),
@@ -219,6 +270,17 @@ impl LAssembler {
                         self.var(&f[4]),
                         self.var(&f[5]),
                     ],
+                }
+            }
+            "effect" => {
+                let effect = self.logic_fx.borrow().get(&f[0]);
+                LInstruction::Effect {
+                    effect,
+                    x: self.var(&f[1]),
+                    y: self.var(&f[2]),
+                    rotation: self.var(&f[3]),
+                    color: self.var(&f[4]),
+                    data: self.var(&f[5]),
                 }
             }
             "getblock" => LInstruction::GetBlock {

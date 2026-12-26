@@ -73,20 +73,38 @@ pub fn get_meta<R: Read>(
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
 ) -> io::Result<super::SaveMeta> {
-    let (_, tags) = read_metadata(input)?;
+    meta_from_tags(read_meta_tags(input)?, registry, maps)
+}
+
+/// The IO-only part of SaveVersion.getMeta. Its StringMap can cross the loading
+/// worker boundary without moving runtime content or objective objects.
+pub(crate) fn read_meta_tags<R: Read>(
+    input: &mut Reads<R>,
+) -> io::Result<BTreeMap<String, String>> {
+    read_header(input)?;
+    read_version(input)?;
+    input.read_i32()?; // SaveVersion.getMeta deliberately ignores the metadata region length.
+    read_string_map(input)
+}
+
+/// Complete metadata construction on the thread that owns canonical game data.
+/// Parsing Rules and mods is part of getMeta success, not merely reading tags.
+pub(crate) fn meta_from_tags(
+    tags: BTreeMap<String, String>,
+    registry: &crate::content::ContentRegistry,
+    maps: Option<&[crate::maps::Map]>,
+) -> io::Result<super::SaveMeta> {
     let rules = super::json_io::read(tags.get("rules").map_or("{}", String::as_str), registry)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    let version = tags
-        .get("version")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let saved = tags.get("saved").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let playtime = tags
-        .get("playtime")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let build = tags.get("build").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let wave = tags.get("wave").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let integer =
+        |key| crate::arc::util::strings::parse_int(tags.get(key).map_or("", String::as_str), 0);
+    let long =
+        |key| crate::arc::util::strings::parse_long(tags.get(key).map_or("", String::as_str), 0);
+    let version = integer("version");
+    let saved = long("saved");
+    let playtime = long("playtime");
+    let build = integer("build");
+    let wave = integer("wave");
     let name = tags.get("mapname").cloned().unwrap_or_default();
     super::SaveMeta::new(
         version, saved, playtime, build, &name, wave, rules, tags, maps,
@@ -99,9 +117,20 @@ pub fn get_meta_file(
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
 ) -> io::Result<super::SaveMeta> {
+    let read = |mut input| {
+        let tags = read_meta_tags(&mut input)?;
+        drain_to_end(&mut input)?;
+        meta_from_tags(tags, registry, maps)
+    };
     get_stream(file)
-        .and_then(|mut input| get_meta(&mut input, registry, maps))
-        .or_else(|_| get_meta(&mut get_backup_stream(file)?, registry, maps))
+        .and_then(read)
+        .or_else(|_| get_backup_stream(file).and_then(read))
+}
+
+fn drain_to_end<R: Read>(input: &mut Reads<R>) -> io::Result<()> {
+    let mut bytes = [0; 8192];
+    while input.read(&mut bytes)? != 0 {}
+    Ok(())
 }
 
 pub fn is_save_valid(
@@ -168,6 +197,15 @@ pub fn read_document<R: Read>(input: &mut Reads<R>) -> io::Result<SaveDocument> 
             bytes: input.read_bytes(length)?,
         });
     }
+    // Consume the decoder to its end.  Besides rejecting bytes after the last
+    // save region, this makes zlib verify its checksum; stopping exactly at the
+    // final region otherwise lets a damaged trailer pass as a valid save.
+    if input.has_remaining()? {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "trailing bytes after save regions",
+        ));
+    }
     Ok(SaveDocument { version, regions })
 }
 pub fn read_file(file: &Path) -> io::Result<SaveDocument> {
@@ -196,9 +234,15 @@ pub fn write_document<W: Write>(output: &mut Writes<W>, document: &SaveDocument)
     Ok(())
 }
 pub fn write_file(file: &Path, document: &SaveDocument) -> io::Result<()> {
-    let encoder = ZlibEncoder::new(File::create(file)?, Compression::default());
-    let mut output = Writes::new(encoder);
+    let mut output = open_output(file)?;
     write_document(&mut output, document)?;
     output.into_inner().finish()?;
     Ok(())
+}
+
+pub(crate) fn open_output(file: &Path) -> io::Result<Writes<ZlibEncoder<File>>> {
+    Ok(Writes::new(ZlibEncoder::new(
+        File::create(file)?,
+        Compression::default(),
+    )))
 }

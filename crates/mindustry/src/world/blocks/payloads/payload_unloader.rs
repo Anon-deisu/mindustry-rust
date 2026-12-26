@@ -1,14 +1,20 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadUnloader.java
 use super::payload_loader::{PayloadLoader, PayloadLoaderState};
-use super::{Payload, PayloadBlock};
+use super::{Payload, PayloadDefinition};
 use crate::{
-    core::World,
+    ContentId,
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{CombatWorld, Unit, UnitCombatAccess},
     world::{
-        blocks::{distribution::ItemWorld, liquid::LiquidWorld},
-        Block, Building,
+        Block, BlockStore, Building, BuildingRef, Definition,
+        blocks::{
+            defense::block_unit_world::resolve_building,
+            distribution::transfer_refs::dump_accumulate_ref,
+            liquid::transfer_refs::dump_liquid_ref,
+        },
     },
-    ContentId, EntityId,
 };
+use std::io;
 
 #[derive(Clone, Debug)]
 pub struct PayloadUnloader {
@@ -17,9 +23,8 @@ pub struct PayloadUnloader {
     pub max_power_unload: f32,
 }
 impl PayloadUnloader {
-    pub fn new(payload: PayloadBlock) -> Self {
-        let mut loader = PayloadLoader::new(payload);
-        let block = &mut loader.payload.block;
+    pub fn new(block: &mut Block) -> Self {
+        let mut loader = PayloadLoader::new(block);
         block.outputs_power = true;
         block.consumes_power = true;
         block.outputs_liquid = true;
@@ -48,18 +53,18 @@ impl PayloadUnloader {
     pub fn unload_contents(
         &self,
         building: &mut Building,
+        base: &Block,
         state: &mut PayloadUnloaderState,
-        blocks: &[Block],
+        blocks: &BlockStore,
         time: f32,
         delta: f32,
     ) {
-        let full = |building: &Building| {
-            building.items.as_ref().unwrap().total() >= self.loader.payload.block.item_capacity
-        };
+        let full =
+            |building: &Building| building.items.as_ref().unwrap().total() >= base.item_capacity;
         let Payload::Build(payload) = state.loader.base.payload.as_mut().unwrap() else {
             unreachable!("unloader accepts building payloads only")
         };
-        let block = &blocks[payload.build.block as usize];
+        let block = blocks.resolve(&payload.build.block);
         if block.has_items
             && !full(building)
             && building.efficiency > 0.01
@@ -90,35 +95,78 @@ impl PayloadUnloader {
                 || building.liquids.as_ref().unwrap().current_amount() <= 0.2)
         {
             let liquid = payload.build.liquids.as_ref().unwrap().current();
-            let remaining = self.loader.payload.block.liquid_capacity
-                - building.liquids.as_ref().unwrap().current_amount();
+            let remaining =
+                base.liquid_capacity - building.liquids.as_ref().unwrap().current_amount();
             let flow = (self.loader.liquids_loaded * building.edelta(delta))
                 .min(remaining)
                 .min(payload.build.liquids.as_ref().unwrap().current_amount());
             building.liquids.as_mut().unwrap().add(liquid, flow);
             payload.build.liquids.as_mut().unwrap().remove(liquid, flow);
         }
-        if let Some(power) = block.cons_power.as_ref().filter(|power| power.buffered) {
+        if let Some(power) = block
+            .cons_power
+            .as_ref()
+            .filter(|power| power.power().buffered)
+        {
             let status = &mut payload.build.power.as_mut().unwrap().status;
-            let total = *status * power.capacity;
+            let total = *status * power.power().capacity;
             let unloaded = (self.max_power_unload * building.edelta(delta)).min(total);
             state.last_output_power = unloaded;
-            *status -= unloaded / power.capacity;
+            *status -= unloaded / power.power().capacity;
         }
     }
-    pub fn dump_contents(&self, world: &mut World, id: EntityId, delta: f32) {
-        let base = &world.buildings[&id];
-        let position = base.tile;
-        let liquid = base.liquids.as_ref().unwrap().current();
-        LiquidWorld::dump_liquid(world, position, liquid);
-        for _ in 0..self.offload_speed {
-            let building = world.buildings.get_mut(&id).unwrap();
-            building.dump_accum += building.delta(delta);
-            while world.buildings[&id].dump_accum >= 1.0 {
-                dump_item(world, id);
-                world.buildings.get_mut(&id).unwrap().dump_accum -= 1.0;
-            }
+    /// Executes the original dump tail on the retained allocation, including
+    /// live, carried and retired receivers. Transfer callbacks resolve that
+    /// same reference again before continuing the source operation.
+    pub fn dump_contents(
+        definition: &Definition<PayloadDefinition>,
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        receiver: &BuildingRef,
+        delta: f32,
+        mut detached: Option<&mut Unit>,
+    ) -> io::Result<()> {
+        let liquid = resolve_building(world, access, receiver, detached.as_deref(), None)
+            .liquids
+            .as_ref()
+            .unwrap()
+            .current();
+        dump_liquid_ref(
+            world,
+            combat,
+            access,
+            frame,
+            receiver,
+            liquid,
+            2.0,
+            -1,
+            detached.as_deref_mut(),
+            None,
+        )?;
+        let mut index = 0;
+        while index < {
+            let guard = definition.borrow();
+            let PayloadDefinition::Unloader(config) = &*guard else {
+                unreachable!("unloader operation uses its original definition")
+            };
+            config.offload_speed
+        } {
+            dump_accumulate_ref(
+                world,
+                combat,
+                access,
+                frame,
+                receiver,
+                None,
+                delta,
+                detached.as_deref_mut(),
+                None,
+            )?;
+            index += 1;
         }
+        Ok(())
     }
 }
 #[derive(Default)]
@@ -127,49 +175,18 @@ pub struct PayloadUnloaderState {
     pub last_output_power: f32,
 }
 impl PayloadUnloaderState {
-    pub fn full(&self, building: &Building, block: &PayloadUnloader) -> bool {
-        building.items.as_ref().unwrap().total() >= block.loader.payload.block.item_capacity
+    pub fn full(&self, building: &Building, base: &Block) -> bool {
+        building.items.as_ref().unwrap().total() >= base.item_capacity
     }
-    pub fn should_export(&self, blocks: &[Block]) -> bool {
+    pub fn should_export(&self, blocks: &BlockStore) -> bool {
         let Some(Payload::Build(payload)) = &self.loader.base.payload else {
             return false;
         };
-        let block = &blocks[payload.build.block as usize];
+        let block = blocks.resolve(&payload.build.block);
         (!block.has_items || payload.build.items.as_ref().unwrap().total() == 0)
             && (!block.has_liquids
                 || payload.build.liquids.as_ref().unwrap().current_amount() <= 0.011)
             && (!self.loader.has_battery(blocks)
                 || payload.build.power.as_ref().unwrap().status <= 0.0000001)
     }
-}
-fn dump_item(world: &mut World, id: EntityId) -> bool {
-    let building = &world.buildings[&id];
-    if building.items.as_ref().unwrap().total() == 0 || building.proximity.is_empty() {
-        return false;
-    }
-    let position = building.tile;
-    let proximity = building.proximity.clone();
-    let dump = building.cdump as usize;
-    for index in 0..proximity.len() {
-        let other = proximity[(index + dump) % proximity.len()];
-        for item in 0..world.item_count {
-            let item = item as ContentId;
-            if world.buildings[&id].items.as_ref().unwrap().get(item) > 0
-                && ItemWorld::accept_item(world, other, position, item)
-            {
-                ItemWorld::handle_item(world, other, position, item);
-                let building = world.buildings.get_mut(&id).unwrap();
-                building.items.as_mut().unwrap().remove(item, 1);
-                if !building.proximity.is_empty() {
-                    building.cdump = (building.cdump + 1) % building.proximity.len() as i32;
-                }
-                return true;
-            }
-        }
-        let building = world.buildings.get_mut(&id).unwrap();
-        if !building.proximity.is_empty() {
-            building.cdump = (building.cdump + 1) % building.proximity.len() as i32;
-        }
-    }
-    false
 }

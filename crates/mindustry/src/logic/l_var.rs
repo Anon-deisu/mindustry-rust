@@ -1,26 +1,33 @@
 // Source: core/src/mindustry/logic/LVar.java
 use super::LAccess;
-use crate::{ContentId, EntityId, TeamId};
+use crate::{ContentId, TeamId, world::BuildingRef};
 use std::rc::Rc;
 pub type VarRef = Rc<std::cell::RefCell<LVar>>;
 
-/// References to game objects remain IDs; they do not duplicate the world model.
+/// Unit and building references share canonical object identity.
 /// Java strings are UTF-16 code units, including unpaired surrogate characters.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LogicObject {
     String(Rc<[u16]>),
-    Building(EntityId),
-    Unit(EntityId),
+    Building(BuildingRef),
+    Unit(crate::entities::unit_ref::UnitRef),
     Team(TeamId),
-    Content { kind: u8, id: ContentId },
+    Block(crate::ctype::ContentRef),
+    /// Non-Block content retains its current numeric representation.
+    Content {
+        kind: u8,
+        id: ContentId,
+    },
     Access(LAccess),
     Sequence(Rc<LogicSequence>),
     Boolean(bool),
     Data(Rc<LogicData>),
     Object(u64),
 }
+/// Non-top-level values from TypeIO.readObjectBoxed retain their BuildingBox
+/// positions. Memory/processor afterRead unboxes the top-level value only.
 #[derive(Clone, Debug)]
-pub struct LogicData(pub crate::io::type_io::Object);
+pub struct LogicData(pub crate::io::type_io::Object<crate::ctype::ContentRef, crate::TilePosition>);
 impl PartialEq for LogicData {
     fn eq(&self, other: &Self) -> bool {
         use crate::io::type_io::Object;
@@ -42,6 +49,7 @@ impl PartialEq for LogicData {
                     && ((a.y.is_nan() && b.y.is_nan()) || a.y.to_bits() == b.y.to_bits())
             }
             (Object::TechNode(ak, ai), Object::TechNode(bk, bi)) => ak == bk && ai == bi,
+            (Object::BlockTechNode(a), Object::BlockTechNode(b)) => a == b,
             (Object::UnitCommand(a), Object::UnitCommand(b)) => a == b,
             _ => false,
         }
@@ -100,9 +108,9 @@ impl LVar {
             sync_time: 0,
         }
     }
-    pub fn building(&self) -> Option<EntityId> {
+    pub fn building(&self) -> Option<BuildingRef> {
         match self.obj() {
-            Some(LogicObject::Building(id)) => Some(*id),
+            Some(LogicObject::Building(reference)) => Some(reference.clone()),
             _ => None,
         }
     }

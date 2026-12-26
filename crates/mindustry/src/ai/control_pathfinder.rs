@@ -3,10 +3,10 @@
 use super::pathfinder::IMPASSABLE;
 use super::{PathTile, PathfindQueue};
 use crate::{
-    EntityId, TeamId,
+    TeamId,
     arc::math::{Vec2, geom::Intersector},
     core::World,
-    entities::{comp::unit_comp::Unit, unit_world::UnitWorld},
+    entities::{comp::unit_comp::Unit, unit_ref::UnitRef, unit_world::UnitWorld},
     game::{GameState, Rules, Team},
     type_::UnitType,
 };
@@ -393,9 +393,9 @@ pub struct ControlPathfinder {
     pub clusters_to_update: BTreeSet<i32>,
     pub clusters_to_inner_update: BTreeSet<i32>,
     pub fields: BTreeMap<i64, Rc<RefCell<FieldCache>>>,
-    pub requests: BTreeMap<EntityId, PathRequest>,
-    pending_requests: BTreeSet<EntityId>,
-    invalid_requests: BTreeSet<EntityId>,
+    pub requests: BTreeMap<u64, PathRequest>,
+    pending_requests: BTreeSet<u64>,
+    invalid_requests: BTreeSet<u64>,
     last_invalid_check: u64,
     world_tile_changes: i32,
     world_floor_changes: i32,
@@ -742,7 +742,7 @@ pub struct FieldCache {
 
 #[derive(Clone, Debug)]
 pub struct PathRequest {
-    pub unit: EntityId,
+    pub unit: UnitRef,
     pub destination: i32,
     pub team: TeamId,
     pub cost: ControlPathCost,
@@ -758,7 +758,7 @@ pub struct PathRequest {
 }
 impl PathRequest {
     fn new(
-        unit: EntityId,
+        unit: UnitRef,
         destination: i32,
         team: TeamId,
         cost: ControlPathCost,
@@ -811,9 +811,9 @@ impl ControlPathfinder {
         if self.width != world.width() || self.height != world.height() {
             *self = Self::new(world.width(), world.height());
         }
-        self.requests.retain(|id, request| {
+        self.requests.retain(|_, request| {
             request.last_update_id > state.update_id - 10
-                && units.units.get(id).is_some_and(|unit| unit.added)
+                && units.resolve_ref(world, &request.unit, None).added
         });
         self.fields
             .retain(|_, field| field.borrow().last_update_id > state.update_id - 30);
@@ -822,7 +822,7 @@ impl ControlPathfinder {
             let Some(mut request) = self.requests.remove(&id) else {
                 continue;
             };
-            let unit = &units.units[&id];
+            let unit = units.resolve_ref(world, &request.unit, None);
             let grid =
                 ControlPathGrid::for_team(world, &state.rules, tiles, request.team, request.cost);
             let goal = (
@@ -962,7 +962,7 @@ impl ControlPathfinder {
             result.unreachable = true;
             return result;
         }
-        let mut request = self.requests.remove(&unit.id);
+        let mut request = self.requests.remove(&unit.object_id);
         let rectangle_size = 8.0 + unit.hitbox.hitbox_tile(unit.x, unit.y).height;
         let previous_tile = request
             .as_ref()
@@ -994,7 +994,7 @@ impl ControlPathfinder {
             result.destination = destination;
             result.move_unit = true;
             if let Some(request) = request {
-                self.requests.insert(unit.id, request);
+                self.requests.insert(unit.object_id, request);
             }
             return result;
         }
@@ -1008,7 +1008,7 @@ impl ControlPathfinder {
         });
         if !reuse {
             let mut new = PathRequest::new(
-                unit.id,
+                unit.unit_ref(),
                 goal_position,
                 unit.team,
                 grid.path_cost,
@@ -1024,8 +1024,8 @@ impl ControlPathfinder {
                     _ => previous.old_cache.or_else(|| current.cloned()),
                 };
             }
-            self.requests.insert(unit.id, new);
-            self.pending_requests.insert(unit.id);
+            self.requests.insert(unit.object_id, new);
+            self.pending_requests.insert(unit.object_id);
             return result;
         }
         let mut request = request.unwrap();
@@ -1064,7 +1064,7 @@ impl ControlPathfinder {
         if !result.move_unit {
             result.unreachable = request.not_found;
         }
-        self.requests.insert(unit.id, request);
+        self.requests.insert(unit.object_id, request);
         result
     }
 }

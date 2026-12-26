@@ -72,6 +72,7 @@ impl Liquids {
         };
         all[3].boil_point = 0.55;
         all[3].gas_color = Color::rgba8888(0xc1e8f5ff);
+        // neoplasm is a CellLiquid; keep its source-order fields on ID 4.
         all[4].heat_capacity = 0.4;
         all[4].temperature = 0.54;
         all[4].viscosity = 0.85;
@@ -89,6 +90,8 @@ impl Liquids {
             color_to: Color::rgba8888(0x8c1225ff),
             ..CellLiquid::default()
         });
+        // arkycite can coexist on neoplasm; this is the only field set by its
+        // source initializer beyond flammability and viscosity.
         all[5].flammability = 0.4;
         all[5].viscosity = 0.7;
         all[4].can_stay_on.insert(Self::ARKYCITE);

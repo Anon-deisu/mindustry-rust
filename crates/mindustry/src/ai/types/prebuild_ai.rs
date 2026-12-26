@@ -4,6 +4,7 @@ use crate::{
     ContentId, TilePosition,
     arc::math::{Angles, Mathf, Rect, Vec2},
     core::World,
+    ctype::ContentRef,
     entities::{
         comp::unit_comp::Unit,
         units::{BuildPlan, ai_controller::AIController},
@@ -21,7 +22,7 @@ use std::collections::VecDeque;
 pub struct PrebuildAI {
     pub base: AIController,
     last_plan: Option<BlockPlanRef>,
-    collect_block: Option<ContentId>,
+    collect_block: Option<ContentRef>,
     collecting_items: bool,
     mining: bool,
     last_target_item: Option<ContentId>,
@@ -39,6 +40,14 @@ impl PrebuildAI {
             ore: None,
         }
     }
+    pub(crate) fn visit_block_refs(&self, visitor: &mut dyn FnMut(&ContentRef)) {
+        if let Some(block) = &self.collect_block {
+            visitor(block);
+        }
+    }
+    pub(crate) fn last_plan_ref(&self) -> Option<&BlockPlanRef> {
+        self.last_plan.as_ref()
+    }
     fn priority(category: Category) -> f32 {
         match category {
             Category::Production => 11.0,
@@ -51,8 +60,8 @@ impl PrebuildAI {
     pub fn sort_plans(plans: &mut VecDeque<BlockPlanRef>, world: &World) {
         let mut copy: Vec<_> = plans.drain(..).collect();
         copy.sort_by(|a, b| {
-            let a = world.block(a.borrow().block);
-            let b = world.block(b.borrow().block);
+            let a = world.resolve_block(&a.borrow().block);
+            let b = world.resolve_block(&b.borrow().block);
             Self::priority(a.category)
                 .total_cmp(&Self::priority(b.category))
                 .then_with(|| a.build_time.total_cmp(&b.build_time))
@@ -64,21 +73,23 @@ impl PrebuildAI {
     fn can_build(
         unit: &Unit,
         core: &Building,
-        block: ContentId,
+        block: &ContentRef,
         world: &World,
         rules: &Rules,
     ) -> bool {
         rules.infinite_resources
             || rules.teams.get(unit.team).infinite_resources
             || core.items.as_ref().unwrap().has_stacks(
-                &world.block(block).requirements,
+                &world.resolve_block(block).requirements,
                 rules.build_cost_multiplier,
             )
     }
     fn find_next_plan(&self, unit: &Unit, context: &AiContext<'_>) -> Option<BlockPlanRef> {
         let world = context.world;
         let data = context.state.teams.get(unit.team).unwrap();
-        let core = data.core().and_then(|position| world.build_at(position));
+        let core = data
+            .core()
+            .map(|reference| world.resolve_building_ref(context.units, reference, None));
         if !world.block_indexer.has_building_tree(unit.team) || core.is_none() {
             return None;
         }
@@ -86,8 +97,8 @@ impl PrebuildAI {
         let plans = data.plans.borrow();
         let candidates = plans.iter().filter(|plan| {
             let plan = plan.borrow();
-            let block = world.block(plan.block);
-            (Self::can_build(unit, core, plan.block, world, &context.state.rules)
+            let block = world.resolve_block(&plan.block);
+            (Self::can_build(unit, core, &plan.block, world, &context.state.rules)
                 || !block
                     .requirements
                     .iter()
@@ -111,7 +122,7 @@ impl PrebuildAI {
         for handle in candidates {
             let plan = handle.borrow();
             let score = Mathf::dst(unit.x, unit.y, plan.x as f32 * 8.0, plan.y as f32 * 8.0)
-                - Self::priority(world.block(plan.block).category) * 200.0;
+                - Self::priority(world.resolve_block(&plan.block).category) * 200.0;
             if score <= minimum {
                 minimum = score;
                 result = Some(handle.clone());
@@ -127,8 +138,8 @@ impl PrebuildAI {
         environment: &BuildEnvironment<'_>,
     ) -> Option<MinerTransfer> {
         let world = context.world;
-        if self.base.target.is_some() {
-            let target = context.target(self.base.target.unwrap()).unwrap();
+        if let Some(reference) = self.base.target.as_ref() {
+            let target = context.target_with_detached(reference, Some(unit));
             unit.look_at(
                 Angles::angle_between(unit.x, unit.y, target.position.x, target.position.y),
                 definition,
@@ -156,13 +167,13 @@ impl PrebuildAI {
                 && (world
                     .build(plan.x, plan.y)
                     .and_then(|building| world.construction.states.get(&building.id))
-                    .is_some_and(|construct| Some(construct.current) == plan.block)
+                    .is_some_and(|construct| Some(&construct.current) == plan.block.as_ref())
                     || if plan.breaking {
                         Build::valid_break(&build_context, unit.team, plan.x, plan.y)
                     } else {
                         Build::valid_place(
                             &build_context,
-                            plan.block.unwrap(),
+                            plan.block.as_ref().unwrap(),
                             unit.team,
                             plan.x,
                             plan.y,
@@ -204,7 +215,7 @@ impl PrebuildAI {
                 let plan = plan_ref.borrow();
                 if Build::valid_place(
                     &environment.context(world, context.units),
-                    plan.block,
+                    &plan.block,
                     unit.team,
                     plan.x as i32,
                     plan.y as i32,
@@ -212,12 +223,14 @@ impl PrebuildAI {
                     true,
                     true,
                 ) {
-                    let core = world
-                        .build_at(context.state.teams.get(unit.team).unwrap().core().unwrap())
-                        .unwrap();
-                    if !Self::can_build(unit, core, plan.block, world, &context.state.rules) {
+                    let core = world.resolve_building_ref(
+                        context.units,
+                        context.state.teams.get(unit.team).unwrap().core().unwrap(),
+                        None,
+                    );
+                    if !Self::can_build(unit, core, &plan.block, world, &context.state.rules) {
                         self.collecting_items = true;
-                        self.collect_block = Some(plan.block);
+                        self.collect_block = Some(plan.block.clone());
                         self.last_target_item = None;
                         self.ore = None;
                         self.base.timers[0] = context.time;
@@ -228,7 +241,7 @@ impl PrebuildAI {
                             plan.x as i32,
                             plan.y as i32,
                             plan.rotation as i32,
-                            world.block(plan.block),
+                            world.resolve_block(&plan.block),
                             plan.config.clone(),
                         ),
                         true,
@@ -239,17 +252,19 @@ impl PrebuildAI {
             }
         }
         if !definition.flying {
-            let floor_id = world
+            let air = world.block_ref(crate::content::Blocks::AIR);
+            let floor_ref = world
                 .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == crate::content::Blocks::AIR)
-                .map_or(crate::content::Blocks::AIR, |tile| tile.floor);
-            let floor = &world.floors[&floor_id];
-            unit.update_boosting(
-                definition.boost_when_building
-                    || moving
-                    || world.block(floor_id).is_duct
+                .filter(|tile| tile.block == air)
+                .map_or_else(|| air.clone(), |tile| tile.floor.clone());
+            let boost_floor = {
+                let floor = world.floor(&floor_ref).unwrap();
+                world.resolve_block(&floor_ref).is_duct
                     || floor.damage_taken > 0.0
-                    || floor.is_deep(),
+                    || floor.is_deep()
+            };
+            unit.update_boosting(
+                definition.boost_when_building || moving || boost_floor,
                 false,
                 definition,
                 world,
@@ -264,12 +279,18 @@ impl PrebuildAI {
         &mut self,
         unit: &Unit,
         context: &AiContext<'_>,
-        building: crate::EntityId,
+        building: &crate::world::BuildingRef,
     ) {
         if Self::can_build(
             unit,
-            &context.world.buildings[&building],
-            self.collect_block.unwrap(),
+            context.world.resolve_building_ref_with_detached(
+                context.units,
+                building,
+                &[],
+                &[unit],
+                &[],
+            ),
+            self.collect_block.as_ref().unwrap(),
             context.world,
             &context.state.rules,
         ) {
@@ -283,10 +304,11 @@ impl PrebuildAI {
         context: &AiContext<'_>,
     ) -> Option<MinerTransfer> {
         let world = context.world;
-        let core = context
-            .state
-            .teams
-            .closest_core(unit.x, unit.y, unit.team, world);
+        let core =
+            context
+                .state
+                .teams
+                .closest_core(unit.x, unit.y, unit.team, world, context.units);
         if !unit.can_mine_any(definition, &context.state.rules)
             || core.is_none()
             || self.collect_block.is_none()
@@ -294,7 +316,7 @@ impl PrebuildAI {
             return None;
         }
         let core = core.unwrap();
-        let block = self.collect_block.unwrap();
+        let block = self.collect_block.as_ref().unwrap();
         if !unit.valid_mine(
             unit.mine_tile.and_then(|position| world.tile_at(position)),
             true,
@@ -306,7 +328,7 @@ impl PrebuildAI {
         let mut transfer = None;
         if self.mining {
             let mut item = world
-                .block(block)
+                .resolve_block(block)
                 .requirements
                 .iter()
                 .find(|stack| {
@@ -328,8 +350,18 @@ impl PrebuildAI {
                     return None;
                 }
             }
-            if item.is_some_and(|item| world.accept_stack(core.tile, item, 1, Some(unit.team)) == 0)
-            {
+            if item.is_some_and(|item| {
+                crate::entities::comp::miner_comp::core_accept_stack(
+                    world,
+                    context.units,
+                    &context.state.rules,
+                    core,
+                    item,
+                    1,
+                    unit.team,
+                    Some(unit),
+                ) == 0
+            }) {
                 unit.clear_item();
                 unit.mine_tile = None;
                 return None;
@@ -389,15 +421,19 @@ impl PrebuildAI {
                 return None;
             }
             if unit.within(core.x, core.y, definition.range) {
-                if world.accept_stack(
-                    core.tile,
+                if crate::entities::comp::miner_comp::core_accept_stack(
+                    world,
+                    context.units,
+                    &context.state.rules,
+                    core,
                     unit.stack.item,
                     unit.stack.amount,
-                    Some(unit.team),
+                    unit.team,
+                    Some(unit),
                 ) > 0
                 {
                     transfer = Some(MinerTransfer {
-                        building: core.id,
+                        building: core.object_ref(),
                         item: unit.stack.item,
                         amount: unit.stack.amount,
                         x: unit.x,

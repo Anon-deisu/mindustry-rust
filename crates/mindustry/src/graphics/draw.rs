@@ -1,6 +1,6 @@
 //! Rendering submission shared by the source-level graphics and scene ports.
 //! Positions use Arc's bottom-left coordinate system; angles are degrees.
-use crate::arc::graphics::Color;
+use crate::arc::{graphics::Color, math::Mat};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BlendMode {
@@ -32,6 +32,21 @@ pub mod align {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Primitive {
+    /// A standalone Texture drawn by Draw.wrap, including repeating UVs.
+    /// Unlike Sprite, this is not resolved through the sprite atlas.
+    TextureSprite {
+        texture_path: String,
+        center: [f32; 2],
+        size: [f32; 2],
+        uv: [f32; 4],
+        rotation: f32,
+    },
+    /// SurfaceShader's screen-space caustics blit. Camera coordinates remain
+    /// in world units; the active framebuffer/viewport supplies the geometry.
+    Caustics {
+        camera: [f32; 4],
+        time: f32,
+    },
     Quad([[f32; 2]; 4]),
     /// Per-vertex absolute colors, ordered bottom-left, bottom-right,
     /// top-right, top-left. The region supplies its full UV rectangle.
@@ -50,6 +65,25 @@ pub enum Primitive {
         progress: f32,
         time: f32,
         alpha: f32,
+    },
+    /// Shaders.UnitBuildShader: progress alpha and source sinusoidal scan tint.
+    UnitBuild {
+        region: String,
+        center: [f32; 2],
+        size: [f32; 2],
+        rotation: f32,
+        progress: f32,
+        time: f32,
+        color: Color,
+    },
+    /// Shaders.UnitArmorShader, using the current batch tint and original scan.
+    UnitArmor {
+        region: String,
+        center: [f32; 2],
+        size: [f32; 2],
+        rotation: f32,
+        progress: f32,
+        time: f32,
     },
     Polygon(Vec<[f32; 2]>),
     Polyline {
@@ -85,6 +119,10 @@ pub enum Primitive {
         rotation: f32,
         align: i32,
         font: FontKind,
+        integer_positions: bool,
+        markup: bool,
+        /// Some preserves FontCache.setRotation's original alignment pivot.
+        rotation_alignment: Option<i32>,
     },
     TextWrapped {
         text: String,
@@ -93,9 +131,50 @@ pub enum Primitive {
         scale: f32,
         align: i32,
         font: FontKind,
+        integer_positions: bool,
+        markup: bool,
+    },
+    /// Glyph bitmap: Fonts.getGlyph's native Drawable, or its TextureRegion
+    /// displayed by an Image with Scaling.fit.
+    GlyphDrawable {
+        character: char,
+        font: FontKind,
+        bounds: [f32; 4],
+        fit: bool,
     },
     PushClip([f32; 4]),
     PopClip,
+}
+
+/// Shared bitmap geometry for native drawing and effect bounds. Image.layout
+/// truncates its local centered offsets, whereas Fonts.getGlyph truncates the
+/// absolute lower-left bitmap position. The captured parent transform is applied
+/// only after this local geometry is computed.
+pub fn glyph_drawable_rect(bounds: [f32; 4], min_size: [f32; 2], fit: bool) -> [f32; 4] {
+    let [width, height] = min_size;
+    if fit {
+        // Arc Scaling.fit chooses which dimension limits the aspect-preserving size.
+        let scale = if bounds[3] / bounds[2] > height / width {
+            bounds[2] / width
+        } else {
+            bounds[3] / height
+        };
+        let image_width = width * scale;
+        let image_height = height * scale;
+        [
+            bounds[0] + (bounds[2] / 2.0 - image_width / 2.0) as i32 as f32,
+            bounds[1] + (bounds[3] / 2.0 - image_height / 2.0) as i32 as f32,
+            image_width,
+            image_height,
+        ]
+    } else {
+        [
+            (bounds[0] + bounds[2] / 2.0 - width / 2.0) as i32 as f32,
+            (bounds[1] + bounds[3] / 2.0 - height / 2.0) as i32 as f32,
+            width,
+            height,
+        ]
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,19 +183,132 @@ pub struct DrawCommand {
     pub color: Color,
     pub mix: Color,
     pub blend: BlendMode,
+    /// Batch transform captured at submission, independent of Z sort order.
+    pub transform: Mat,
     pub primitive: Primitive,
+}
+
+/// Draw.zTransform source mapping, applied when a draw is submitted, while
+/// DrawList.z remains the untransformed value returned by Draw.z().
+#[derive(Clone, Copy, Debug)]
+pub enum ZTransform {
+    BuildPayload { base_z: f32 },
+}
+impl ZTransform {
+    fn apply(self, z: f32) -> f32 {
+        match self {
+            Self::BuildPayload { base_z } => {
+                if z >= super::Layer::FLYING_UNIT_LOW + 1.0 {
+                    z
+                } else {
+                    0.0011
+                        + (((z - base_z) / 100.0).clamp(-0.0009, 0.9) + base_z)
+                            .min(super::Layer::FLYING_UNIT_LOW - 1.0)
+                }
+            }
+        }
+    }
+}
+
+/// BuilderComp.drawBuilding's UI-dependent plan passes retain the original unit
+/// and submission transform until the client supplies its live input plans.
+#[derive(Clone, Debug)]
+pub struct BuilderPlanDraw {
+    pub unit: crate::entities::unit_ref::UnitRef,
+    pub command_index: usize,
+    transform: Mat,
+    z_transform: Option<ZTransform>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PayloadDrawState {
+    z: f32,
+    color: Color,
+    mix: Color,
+    blend: BlendMode,
+    stroke: f32,
+    scale: [f32; 2],
+    transform: Mat,
+    z_transform: Option<ZTransform>,
+    text_integer_positions: bool,
+    text_markup: bool,
+}
+impl PayloadDrawState {
+    pub fn capture(draw: &DrawList) -> Self {
+        Self {
+            z: draw.z,
+            color: draw.color,
+            mix: draw.mix,
+            blend: draw.blend,
+            stroke: draw.stroke,
+            scale: draw.scale,
+            transform: draw.transform,
+            z_transform: draw.z_transform,
+            text_integer_positions: draw.text_integer_positions,
+            text_markup: draw.text_markup,
+        }
+    }
+    pub fn draw_list(&self) -> DrawList {
+        let mut draw = DrawList::new();
+        self.apply(&mut draw);
+        draw
+    }
+    pub fn apply(&self, draw: &mut DrawList) {
+        draw.z = self.z;
+        draw.color = self.color;
+        draw.mix = self.mix;
+        draw.blend = self.blend;
+        draw.stroke = self.stroke;
+        draw.scale = self.scale;
+        draw.transform = self.transform;
+        draw.z_transform = self.z_transform;
+        draw.text_integer_positions = self.text_integer_positions;
+        draw.text_markup = self.text_markup;
+    }
+}
+#[derive(Clone, Debug)]
+pub struct PayloadTransferDraw {
+    pub data:
+        std::rc::Rc<crate::world::blocks::payloads::payload_mass_driver::PayloadMassDriverData>,
+    pub progress: f32,
+    pub rotation: f32,
+    pub command_index: usize,
+    pub state: PayloadDrawState,
+}
+#[derive(Clone, Debug)]
+pub struct PayloadHolderDraw {
+    pub building: crate::world::BuildingRef,
+    pub command_index: usize,
+    pub state: PayloadDrawState,
+}
+impl BuilderPlanDraw {
+    pub fn draw_list(&self) -> DrawList {
+        let mut draw = DrawList::new();
+        draw.transform = self.transform;
+        draw.z_transform = self.z_transform;
+        draw
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct DrawList {
     pub commands: Vec<DrawCommand>,
     pub lights: Vec<super::light_renderer::LightRequest>,
+    pub builder_plans: Vec<BuilderPlanDraw>,
+    pub payload_transfers: Vec<PayloadTransferDraw>,
+    pub payload_holders: Vec<PayloadHolderDraw>,
     pub z: f32,
     pub color: Color,
     pub mix: Color,
     pub blend: BlendMode,
     pub stroke: f32,
     pub scale: [f32; 2],
+    pub transform: Mat,
+    /// UI.loadSync enables integer glyph geometry; world font helpers opt out.
+    pub text_integer_positions: bool,
+    pub text_markup: bool,
+    transform_stack: Vec<Mat>,
+    z_transform: Option<ZTransform>,
 }
 
 impl Default for DrawList {
@@ -124,6 +316,9 @@ impl Default for DrawList {
         Self {
             commands: Vec::new(),
             lights: Vec::new(),
+            builder_plans: Vec::new(),
+            payload_transfers: Vec::new(),
+            payload_holders: Vec::new(),
             z: 0.0,
             color: Color {
                 r: 1.0,
@@ -135,6 +330,11 @@ impl Default for DrawList {
             blend: BlendMode::Normal,
             stroke: 1.0,
             scale: [1.0, 1.0],
+            transform: Mat::new(),
+            text_integer_positions: true,
+            text_markup: true,
+            transform_stack: Vec::new(),
+            z_transform: None,
         }
     }
 }
@@ -145,12 +345,79 @@ impl DrawList {
     }
     pub fn push(&mut self, primitive: Primitive) {
         self.commands.push(DrawCommand {
-            z: self.z,
+            z: self
+                .z_transform
+                .map_or(self.z, |transform| transform.apply(self.z)),
             color: self.color,
             mix: self.mix,
             blend: self.blend,
+            transform: self.transform,
             primitive,
         });
+    }
+    pub fn set_z_transform(&mut self, transform: Option<ZTransform>) {
+        self.z_transform = transform;
+    }
+    pub fn defer_builder_plan(&mut self, unit: &crate::entities::unit_ref::UnitRef) {
+        self.builder_plans.push(BuilderPlanDraw {
+            unit: unit.clone(),
+            command_index: self.commands.len(),
+            transform: self.transform,
+            z_transform: self.z_transform,
+        });
+    }
+    pub fn defer_payload_transfer(
+        &mut self,
+        data: std::rc::Rc<
+            crate::world::blocks::payloads::payload_mass_driver::PayloadMassDriverData,
+        >,
+        progress: f32,
+        rotation: f32,
+    ) {
+        self.payload_transfers.push(PayloadTransferDraw {
+            data,
+            progress,
+            rotation,
+            command_index: self.commands.len(),
+            state: PayloadDrawState::capture(self),
+        });
+    }
+    pub fn defer_payload_holder(&mut self, building: &crate::world::BuildingRef) {
+        self.payload_holders.push(PayloadHolderDraw {
+            building: building.clone(),
+            command_index: self.commands.len(),
+            state: PayloadDrawState::capture(self),
+        });
+    }
+    /// Inserts a synchronous mutable draw at its original read-only submission
+    /// position, including the nested builder passes and generated lights.
+    pub fn insert_submission(&mut self, index: usize, mut submission: DrawList) -> usize {
+        let count = submission.commands.len();
+        for request in &mut self.builder_plans {
+            // Existing markers at this exact boundary were submitted before
+            // the synchronous payload request and remain before its commands.
+            if request.command_index > index {
+                request.command_index += count;
+            }
+        }
+        for request in &mut submission.builder_plans {
+            request.command_index += index;
+        }
+        self.builder_plans.append(&mut submission.builder_plans);
+        self.builder_plans
+            .sort_by_key(|request| request.command_index);
+        self.lights.append(&mut submission.lights);
+        self.commands.splice(index..index, submission.commands);
+        count
+    }
+    /// Group.applyTransform composes the parent's transform with its local
+    /// affine transform. Commands keep that matrix when later sorted by Z.
+    pub fn push_transform(&mut self, local: Mat) {
+        self.transform_stack.push(self.transform);
+        self.transform.mul(&local);
+    }
+    pub fn pop_transform(&mut self) {
+        self.transform = self.transform_stack.pop().unwrap();
     }
     pub fn reset(&mut self) {
         self.color = Color {
@@ -257,6 +524,23 @@ impl DrawList {
             rotation,
         });
     }
+    pub fn glyph_drawable(&mut self, character: char, font: FontKind, bounds: [f32; 4]) {
+        self.push(Primitive::GlyphDrawable {
+            character,
+            font,
+            bounds,
+            fit: false,
+        });
+    }
+    /// Icon.getRegion displayed as an Image with Scaling.fit and center alignment.
+    pub fn glyph_region_fit(&mut self, character: char, font: FontKind, bounds: [f32; 4]) {
+        self.push(Primitive::GlyphDrawable {
+            character,
+            font,
+            bounds,
+            fit: true,
+        });
+    }
     pub fn push_clip(&mut self, rect: [f32; 4]) {
         self.push(Primitive::PushClip(rect));
     }
@@ -272,6 +556,18 @@ impl DrawList {
         align: i32,
         font: FontKind,
     ) {
+        self.text_with_rotation_alignment(text, position, scale, rotation, align, font, None);
+    }
+    pub fn text_with_rotation_alignment(
+        &mut self,
+        text: impl Into<String>,
+        position: [f32; 2],
+        scale: f32,
+        rotation: f32,
+        align: i32,
+        font: FontKind,
+        rotation_alignment: Option<i32>,
+    ) {
         self.push(Primitive::Text {
             text: text.into(),
             position,
@@ -279,6 +575,9 @@ impl DrawList {
             rotation,
             align,
             font,
+            integer_positions: self.text_integer_positions,
+            markup: self.text_markup,
+            rotation_alignment,
         });
     }
     pub fn text_wrapped(
@@ -297,13 +596,27 @@ impl DrawList {
             scale,
             align,
             font,
+            integer_positions: self.text_integer_positions,
+            markup: self.text_markup,
         });
+    }
+}
+
+/// Atlas object identity is independent of its name and pixel contents.
+/// Clones retain identity; a new region allocation receives a fresh identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RegionIdentity(u64);
+impl RegionIdentity {
+    pub fn fresh() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
 }
 
 /// Texture metadata passed to Drawf helpers. Atlas lookup owns the UVs/page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextureRegion {
+    pub identity: RegionIdentity,
     pub name: String,
     pub width: f32,
     pub height: f32,
@@ -313,7 +626,16 @@ pub struct TextureRegion {
 
 impl TextureRegion {
     pub fn new(name: impl Into<String>, width: f32, height: f32) -> Self {
+        Self::with_identity(name, width, height, RegionIdentity::fresh())
+    }
+    pub fn with_identity(
+        name: impl Into<String>,
+        width: f32,
+        height: f32,
+        identity: RegionIdentity,
+    ) -> Self {
         Self {
+            identity,
             name: name.into(),
             width,
             height,
@@ -326,4 +648,6 @@ impl TextureRegion {
 pub trait RegionSource {
     fn region(&self, name: &str) -> TextureRegion;
     fn has_region(&self, name: &str) -> bool;
+    /// Arc TextureAtlas.isFound compares the object with the atlas error region.
+    fn is_found(&self, region: &TextureRegion) -> bool;
 }

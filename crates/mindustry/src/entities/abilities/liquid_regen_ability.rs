@@ -27,7 +27,7 @@ impl Default for LiquidRegenAbility {
     }
 }
 impl LiquidRegenAbility {
-    pub fn update(&self, unit: &mut impl AbilityUnit, world: &mut impl AbilityWorld, delta: f32) {
+    pub fn update<W: AbilityWorld>(&self, unit: &mut W::Unit, world: &mut W, delta: f32) {
         if unit.health() < unit.max_health() && !unit.is_flying() {
             let mut healed = false;
             let (tx, ty) = unit.tile_position();
@@ -55,11 +55,12 @@ impl LiquidRegenAbility {
                 offset.set(Mathf::cos(angle) * length, Mathf::sin(angle) * length);
                 let (x, y) = unit.position();
                 world.effect(
+                    unit,
                     &self.slurp_effect,
                     x + offset.x,
                     y + offset.y,
                     unit.rotation(),
-                    Some(unit.id()),
+                    Some(unit.unit_ref()),
                 );
             }
         }

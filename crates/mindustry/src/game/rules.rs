@@ -5,7 +5,10 @@ use crate::graphics::g3d::PlanetParams;
 use crate::type_::{ItemStack, SectorId, WeatherEntry};
 use crate::world::blocks::Attributes;
 use crate::{ContentId, TeamId};
-use crate::{audio::MusicContainer, ctype::ContentKey};
+use crate::{
+    audio::MusicContainer,
+    ctype::{ContentKey, ContentRef, ContentValue},
+};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -102,11 +105,11 @@ rules! {
     spawns: Vec<SpawnGroup> = Vec::new(),
     loadout: Vec<ItemStack> = vec![ItemStack::new(0, 100)],
     weather: Vec<WeatherEntry> = Vec::new(),
-    block_limits: HashMap<ContentId, i32> = HashMap::new(),
-    banned_blocks: HashSet<ContentId> = HashSet::new(),
+    block_limits: HashMap<ContentRef, i32> = HashMap::new(),
+    banned_blocks: HashSet<ContentRef> = HashSet::new(),
     banned_units: HashSet<ContentId> = HashSet::new(),
-    revealed_blocks: HashSet<ContentId> = HashSet::new(),
-    researched: HashSet<ContentKey> = HashSet::new(),
+    revealed_blocks: HashSet<ContentRef> = HashSet::new(),
+    researched: HashSet<ContentValue> = HashSet::new(),
     objectives: MapObjectives = MapObjectives::default(),
     objective_flags: HashSet<String> = HashSet::new(),
     fog: bool = false,
@@ -142,40 +145,43 @@ rules! {
 }
 
 impl Rules {
-    pub fn copy(&self, registry: &crate::content::ContentRegistry) -> Result<Self, String> {
-        Self::from_json(&self.to_json(registry)?, registry)
+    pub fn copy(
+        &self,
+        registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
+    ) -> Result<Self, String> {
+        Self::from_json(&self.to_json(registry, blocks)?, registry)
     }
     /// Transfers map-only content fields after patched content is loaded.
     pub fn retain_content_fields(
         &mut self,
         source: Self,
-        mut is_patch: impl FnMut(ContentKey) -> bool,
+        mut is_patch: impl FnMut(&ContentValue) -> bool,
     ) {
         use crate::ctype::ContentType;
         self.spawns = source.spawns;
         self.objectives = source.objectives;
         self.weather = source.weather;
-        if source.banned_blocks.iter().any(|&id| {
-            is_patch(ContentKey {
-                content_type: ContentType::Block,
-                id,
-            })
-        }) {
+        if source
+            .banned_blocks
+            .iter()
+            .any(|reference| is_patch(&ContentValue::Block(reference.clone())))
+        {
             self.banned_blocks = source.banned_blocks;
         }
         if source.banned_units.iter().any(|&id| {
-            is_patch(ContentKey {
+            is_patch(&ContentValue::Other(ContentKey {
                 content_type: ContentType::Unit,
                 id,
-            })
+            }))
         }) {
             self.banned_units = source.banned_units;
         }
         if source.loadout.iter().any(|stack| {
-            is_patch(ContentKey {
+            is_patch(&ContentValue::Other(ContentKey {
                 content_type: ContentType::Item,
                 id: stack.item,
-            })
+            }))
         }) {
             self.loadout = source.loadout;
         }
@@ -238,8 +244,8 @@ impl Rules {
     pub fn build_speed(&self, team: TeamId) -> f32 {
         self.build_speed_multiplier * self.teams.get(team).build_speed_multiplier
     }
-    pub fn is_block_banned(&self, block: ContentId) -> bool {
-        self.block_whitelist != self.banned_blocks.contains(&block)
+    pub fn is_block_banned(&self, block: &ContentRef) -> bool {
+        self.block_whitelist != self.banned_blocks.contains(block)
     }
     pub fn is_unit_banned(&self, unit: ContentId) -> bool {
         self.unit_whitelist != self.banned_units.contains(&unit)
@@ -252,7 +258,7 @@ impl Rules {
     }
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TeamRule {
     pub ai_core_spawn: bool,
@@ -320,6 +326,67 @@ impl TeamRule {
             rule.check_placement = false;
         }
         rule
+    }
+}
+
+impl serde::Serialize for TeamRule {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        // JsonIO uses Arc Json's default prototypes. TeamRule's prototype is
+        // its no-argument constructor, not the team-specific constructor.
+        let prototype = Self::default();
+        let mut map = serializer.serialize_map(None)?;
+        macro_rules! field {
+            ($member:ident, $name:literal) => {
+                if self.$member != prototype.$member {
+                    map.serialize_entry($name, &self.$member)?;
+                }
+            };
+            ($member:ident, $name:literal, float) => {
+                // Java Float.equals distinguishes signed zero. All prototype
+                // values are finite, so an actual NaN always differs as well.
+                if self.$member.to_bits() != prototype.$member.to_bits() {
+                    map.serialize_entry($name, &self.$member)?;
+                }
+            };
+        }
+        field!(ai_core_spawn, "aiCoreSpawn");
+        field!(protect_cores, "protectCores");
+        field!(check_placement, "checkPlacement");
+        field!(cheat, "cheat");
+        field!(fill_items, "fillItems");
+        field!(infinite_resources, "infiniteResources");
+        field!(prebuild_ai, "prebuildAi");
+        field!(build_ai, "buildAi");
+        field!(build_ai_tier, "buildAiTier", float);
+        field!(rts_ai, "rtsAi");
+        field!(rts_min_squad, "rtsMinSquad");
+        field!(rts_max_squad, "rtsMaxSquad");
+        field!(rts_min_weight, "rtsMinWeight", float);
+        field!(
+            unit_factory_activation_delay,
+            "unitFactoryActivationDelay",
+            float
+        );
+        field!(
+            unit_build_speed_multiplier,
+            "unitBuildSpeedMultiplier",
+            float
+        );
+        field!(unit_damage_multiplier, "unitDamageMultiplier", float);
+        field!(
+            unit_crash_damage_multiplier,
+            "unitCrashDamageMultiplier",
+            float
+        );
+        field!(unit_mine_speed_multiplier, "unitMineSpeedMultiplier", float);
+        field!(unit_cost_multiplier, "unitCostMultiplier", float);
+        field!(unit_health_multiplier, "unitHealthMultiplier", float);
+        field!(block_health_multiplier, "blockHealthMultiplier", float);
+        field!(block_damage_multiplier, "blockDamageMultiplier", float);
+        field!(build_speed_multiplier, "buildSpeedMultiplier", float);
+        field!(extra_core_build_radius, "extraCoreBuildRadius", float);
+        map.end()
     }
 }
 

@@ -1,26 +1,21 @@
 // Source: core/src/mindustry/world/blocks/production/Incinerator.java
 use super::{BuildingLease, ProductionContext, ProductionEffect, approach};
 use crate::{
-    ContentId,
     arc::graphics::Color,
     world::{Block, Building, meta::BlockStatus},
 };
 
-#[derive(Clone)]
 pub struct Incinerator {
-    pub block: Block,
     pub effect: String,
     pub flame_color: Color,
 }
 impl Incinerator {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.has_power = true;
         block.has_liquids = true;
         block.update = true;
         block.solid = true;
         Self {
-            block,
             effect: "fuelburn".into(),
             flame_color: Color::new(1.0, 173.0 / 255.0, 157.0 / 255.0, 1.0),
         }

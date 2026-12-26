@@ -50,6 +50,18 @@ Canonical item inventories can be shared by cores and linked storage, matching
 upstream object-reference semantics. An explicit deep copy is distinct from
 sharing an inventory.
 
+`Logic.players` owns the single `PlayerWorld`. The desktop retains only its
+local player's identity; `Groups.player` order comes from `EntityIdGroup`, not
+the backing map's key order. Player updates occur after unit/bullet physics and
+before effects and the miscellaneous entity group.
+
+`BuildPlanRef` shares a plan's identity across a builder queue and its assisting
+units. Its explicit `copy()` creates a new plan, whereas `clone()` retains the
+same plan. Unit allocation identity is separately represented by `UnitRef`:
+network IDs may change during payload transitions. Consumers are being migrated
+to this provider; ID-based weapon targets and other unmigrated references remain
+tracked work, not equivalent object references.
+
 ## Integration checks
 
 One coordinator runs Cargo commands for the shared worktree. Module authors
@@ -63,3 +75,11 @@ cargo build --workspace --locked
 Build logs belong under `target/verification`. Compilation establishes type and
 link consistency only. Game-feature, file-format, and UI equivalence still
 require their own concrete runtime evidence and remain tracked separately.
+
+For a runtime verification, briefly stop source writes, copy both manifests,
+the lockfile and all crate files, verify their SHA256 values, then release the
+worktree. Build the immutable copy with a separate target directory. Runtime
+logs record that executable's hash, input script and captured frames. Corrections
+produce a new named snapshot; they never silently alter a previously verified
+snapshot. Files present in a snapshot but not exported by a module are not
+counted as compiled implementations.

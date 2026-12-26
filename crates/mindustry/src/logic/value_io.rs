@@ -4,11 +4,12 @@
 use super::{LAccess, LVar, LogicObject, l_var::LogicData};
 use crate::{
     ContentId, EntityId, TilePosition,
-    ctype::ContentType,
+    ctype::{ContentRef, ContentType},
     io::{
         data::{Reads, Writes},
-        type_io::{self, Object},
+        type_io::{self, Object, WireObject},
     },
+    world::building_ref::BuildingRef,
 };
 use std::{
     io::{self, Read, Write},
@@ -19,7 +20,7 @@ use std::{
 pub enum SavedValue {
     Number(f64),
     String(Vec<u16>),
-    Object(Object),
+    Object(WireObject),
 }
 impl SavedValue {
     pub fn read_memory<R: Read>(input: &mut Reads<R>) -> io::Result<Self> {
@@ -58,8 +59,9 @@ impl SavedValue {
     pub fn resolve(
         &self,
         content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
-        building: &impl Fn(TilePosition) -> Option<EntityId>,
-        unit: &impl Fn(EntityId) -> bool,
+        block: &impl Fn(ContentId) -> Option<ContentRef>,
+        building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+        unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> ResolvedValue {
         match self {
             Self::Number(value) => ResolvedValue::Number(*value),
@@ -67,7 +69,7 @@ impl SavedValue {
                 ResolvedValue::Object(Some(LogicObject::String(value.clone().into())))
             }
             Self::Object(object) => {
-                ResolvedValue::Object(resolve_object(object, content, building, unit))
+                ResolvedValue::Object(resolve_object(object, content, block, building, unit))
             }
         }
     }
@@ -91,36 +93,54 @@ impl ResolvedValue {
     }
 }
 fn resolve_object(
-    object: &Object,
+    object: &WireObject,
     content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
-    building: &impl Fn(TilePosition) -> Option<EntityId>,
-    unit: &impl Fn(EntityId) -> bool,
+    block: &impl Fn(ContentId) -> Option<ContentRef>,
+    building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+    unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
 ) -> Option<LogicObject> {
     Some(match object {
         Object::Null => return None,
         Object::String(s) => LogicObject::string(s),
+        Object::StringUtf16(units) => LogicObject::String(units.clone().into()),
         Object::Boolean(value) => LogicObject::Boolean(*value),
         Object::Building(position) => return building(*position).map(LogicObject::Building),
-        Object::Unit(id) => return unit(*id).then_some(LogicObject::Unit(*id)),
+        Object::Unit(id) => return unit(*id).map(LogicObject::Unit),
         Object::Team(id) => LogicObject::Team(*id),
+        Object::Block(id) => return block(*id).map(LogicObject::Block),
         Object::Content(kind, id) => {
             return content(*kind, *id).map(|id| LogicObject::Content {
                 kind: *kind as u8,
                 id,
             });
         }
+        Object::UnitCommand(id) => {
+            return content(ContentType::UnitCommand, *id as ContentId).map(|id| {
+                LogicObject::Content {
+                    kind: ContentType::UnitCommand as u8,
+                    id,
+                }
+            });
+        }
         Object::LAccess(id) => LogicObject::Access(LAccess::ALL[*id as usize]),
+        Object::BlockTechNode(id) => {
+            return block(*id).map(|reference| {
+                LogicObject::Data(Rc::new(LogicData(Object::BlockTechNode(reference))))
+            });
+        }
         Object::TechNode(kind, id) => {
             return content(*kind, *id)
                 .map(|id| LogicObject::Data(Rc::new(LogicData(Object::TechNode(*kind, id)))));
         }
-        object => LogicObject::Data(Rc::new(LogicData(object.clone()))),
+        object => LogicObject::Data(Rc::new(LogicData(
+            object.clone().map_blocks(&mut |id| block(id)),
+        ))),
     })
 }
 pub fn write_var<W: Write>(
     output: &mut Writes<W>,
     value: &LVar,
-    position: &impl Fn(EntityId) -> Option<TilePosition>,
+    position: &impl Fn(&BuildingRef) -> TilePosition,
 ) -> io::Result<()> {
     if value.isobj {
         write_object(output, value.objval.as_ref(), position)
@@ -132,7 +152,7 @@ pub fn write_var<W: Write>(
 pub fn write_object<W: Write>(
     output: &mut Writes<W>,
     value: Option<&LogicObject>,
-    position: &impl Fn(EntityId) -> Option<TilePosition>,
+    position: &impl Fn(&BuildingRef) -> TilePosition,
 ) -> io::Result<()> {
     match value {
         None | Some(LogicObject::Sequence(_)) => output.write_u8(0),
@@ -141,22 +161,22 @@ pub fn write_object<W: Write>(
             output.write_u8(1)?;
             output.write_utf16(value)
         }
-        Some(LogicObject::Building(id)) => {
+        Some(LogicObject::Building(reference)) => {
             output.write_u8(12)?;
-            output.write_i32(position(*id).ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("Building {id} has no saved tile position"),
-                )
-            })?)
+            output.write_i32(position(reference))
         }
-        Some(LogicObject::Unit(id)) => {
+        Some(LogicObject::Unit(reference)) => {
             output.write_u8(17)?;
-            output.write_i32(*id)
+            output.write_i32(reference.current_id())
         }
         Some(LogicObject::Team(id)) => {
             output.write_u8(20)?;
             output.write_u8(*id)
+        }
+        Some(LogicObject::Block(reference)) => {
+            output.write_u8(5)?;
+            output.write_u8(ContentType::Block as u8)?;
+            output.write_i16(reference.id())
         }
         Some(LogicObject::Content { kind, id }) => {
             output.write_u8(5)?;
@@ -171,7 +191,9 @@ pub fn write_object<W: Write>(
             output.write_u8(10)?;
             output.write_bool(*value)
         }
-        Some(LogicObject::Data(data)) => type_io::write_object(output, &data.0),
+        Some(LogicObject::Data(data)) => {
+            type_io::write_object_with_buildings(output, &data.0, &|position| *position)
+        }
         Some(LogicObject::Object(id)) => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("Unknown object type: logic object {id}"),

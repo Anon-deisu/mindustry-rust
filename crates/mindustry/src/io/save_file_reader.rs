@@ -87,6 +87,12 @@ pub fn read_chunk<R: Read>(
     runner: impl FnOnce(&mut Reads<R>, i32) -> io::Result<()>,
 ) -> io::Result<i32> {
     let length = input.read_i32()?;
+    if length < 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("negative chunk length: {length}"),
+        ));
+    }
     runner(input, length)?;
     Ok(length)
 }
@@ -140,11 +146,13 @@ pub fn skip_legacy_short_chunk<R: Read>(input: &mut Reads<R>) -> io::Result<()> 
 }
 
 fn skip<R: Read>(input: &mut Reads<R>, length: i32) -> io::Result<()> {
-    let skipped = if length > 0 {
-        input.skip_bytes(length as usize)?
-    } else {
-        0
-    };
+    if length < 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("negative chunk length: {length}"),
+        ));
+    }
+    let skipped = input.skip_bytes(length as usize)?;
     if length as i64 != skipped as i64 {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,

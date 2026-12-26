@@ -11,6 +11,27 @@ impl Intersector {
         let length = ((dx * dx + dy * dy) as f64).sqrt() as f32;
         ((point.x - start.x) * dy - (point.y - start.y) * dx).abs() / length
     }
+    pub fn nearest_segment_point(start: Vec2, end: Vec2, point: Vec2) -> Vec2 {
+        let length2 = start.dst2(end);
+        if length2 == 0.0 {
+            return start;
+        }
+        let t = ((point.x - start.x) * (end.x - start.x) + (point.y - start.y) * (end.y - start.y))
+            / length2;
+        if t < 0.0 {
+            return start;
+        }
+        if t > 1.0 {
+            return end;
+        }
+        Vec2::new(
+            start.x + t * (end.x - start.x),
+            start.y + t * (end.y - start.y),
+        )
+    }
+    pub fn distance_segment_point(start: Vec2, end: Vec2, point: Vec2) -> f32 {
+        Self::nearest_segment_point(start, end, point).dst(point)
+    }
     pub fn intersect_segments(
         a: Vec2,
         b: Vec2,

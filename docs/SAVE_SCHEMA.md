@@ -14,7 +14,7 @@
 - `core/src/mindustry/content/UnitTypes.java`：当前有效 `EntityDef` 和 legacy 定义。
 - `core/src/mindustry/io/{SaveVersion,TypeIO}.java` 与 `entities/comp/`：实际保存对象选择、值编码及加载后处理。
 
-`EntityProcess` 收集组件的非 `@Import` 字段；`EntityIO` 从生成字段中排除 transient/static/final，按字段名排序。新 revision 的比较依据是字段 **name + type**。`@NoSerialize` 在实际 save 读写时跳过字段，不从 revision 元数据中删除字段，也不单独触发 revision 更新。
+`EntityProcess` 收集组件的非 `@Import` 字段；`EntityIO` 从生成字段中排除 transient/static/final，按字段名排序。`Revision.equal` 实际比较字段数量和排序后各位置的 **type**（先去掉 `mindustry.gen.` 前缀），不直接比较字段名；相同类型的重命名未必新增 revision。`@NoSerialize` 在实际 save 读写时跳过字段，不从 revision 元数据中删除字段，也不单独触发 revision 更新。
 
 当前 Rust `io/entity_schema.rs` 枚举 **25 个有效单位类、169 个 class/revision 组合、44 组实际 save 字段布局**。这些数字描述格式表，不是已通过加载的存档数量。当前组件联合与下表最新 revision 的字段 name/type 一致。
 
@@ -112,8 +112,9 @@ abilities 编码：有符号 byte 数量，每项仅 float `data`。长度不同
 
 基础单位与建筑 codec 已进入 `snapshot04-src`；第五不可变 `snapshot05a-src` 已导出 metadata、非单位实体、UBJSON 与 `save_runtime.rs` 运行时后端。该模块树已随第五阶段实际 build 编译；完整保存/加载行为仍以实际 provider 和往返结果为准。Battle18交战不证明存档互操作，格式映射也不是运行验收。
 
-- LaunchPayload 尚缺可保存的完整运行实体，不能写空数据冒充支持。
-- 同 tile 重复 Fire/Puddle 的读取、afterRead 注册与延迟重复 ID 重分配顺序仍须闭合。
+- 第五快照之后，LaunchPayload class15 的真实 canonical 实体与 revision0 codec 已落，待下一次统一编译/实际运行；不能倒计为第五快照已支持。`Seq<ItemStack>` 长度是 int，每项 short item + int amount，不是 `ItemStack[]` 的 short 长度。新建 ItemStack 的原构造器在 item 为 null 时选择 copper；已有对象 mutator 的 set 路径不同。
+- 第五快照之后，同 tile 重复 Fire/Puddle 的最终注册已用真实 EntityHandle 记录 read 顺序，在重复 ID 重分配后恢复；allBuildings 已用强引用记录每个中心的原创建对象，跨 filter 保持身份，并在 afterReadAll 阶段访问同一 live/retired/carried 对象。上述新接线待集中编译；旧格式6–9的重复 ID 和 LaunchPayload reset/remove 账目仍由对应 owner 收口。
+- 当前 UnitCommand 继承 MappableContent；TypeIO.writeObject 的 Content 分支优先，因此新写入使用 tag5 + content kind16，不能仍写旧 tag23。旧 tag23 的读取保留并归一为同一 UnitCommand 对象。
 - 单位 controller、payload、建筑子状态、内容映射、自定义 class 名称、区域/标记/补丁等完整 v13 路径均须由真实 provider 贯通。
 - Puddle 的 null liquid 使用精确的 `-1` 内容 ID 状态；不能换成液体 0。原 afterRead 的 tile 注册不带 null 检查，不能凭空改为默认 tile。
 - 池化 fresh/reset、全局 entity ID、随机数消耗和混合实体的 deferred free 顺序属于加载后的真实行为，不由 wire schema 自动保证。

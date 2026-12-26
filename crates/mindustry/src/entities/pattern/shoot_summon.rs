@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/entities/pattern/ShootSummon.java
-use super::{ShootPattern, Shot, ShotHandler};
+use super::{ShootPattern, Shot, ShotHandler, TryShotHandler};
 use crate::arc::math::{Rand, Vec2};
 
 #[derive(Clone, Debug, Default)]
@@ -22,11 +22,31 @@ impl ShootSummon {
     }
     pub fn shoot(
         &self,
-        _total_shots: i32,
+        total_shots: i32,
         random: &mut Rand,
         handler: &mut ShotHandler<'_>,
-        _increment: Option<&mut dyn FnMut()>,
+        increment: Option<&mut dyn FnMut()>,
     ) {
+        match self.try_shoot(
+            total_shots,
+            random,
+            &mut |shot, random| {
+                handler(shot, random);
+                Ok::<(), std::convert::Infallible>(())
+            },
+            increment,
+        ) {
+            Ok(()) => (),
+            Err(never) => match never {},
+        }
+    }
+    pub fn try_shoot<E>(
+        &self,
+        _total_shots: i32,
+        random: &mut Rand,
+        handler: &mut TryShotHandler<'_, E>,
+        _increment: Option<&mut dyn FnMut()>,
+    ) -> Result<(), E> {
         for i in 0..self.base.shots {
             let angle = random.random_max(360.0);
             let length = random.random_max(self.radius);
@@ -41,7 +61,8 @@ impl ShootSummon {
                     self.base.first_shot_delay + self.base.shot_delay * i as f32,
                 ),
                 random,
-            );
+            )?;
         }
+        Ok(())
     }
 }

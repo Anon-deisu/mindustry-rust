@@ -7,7 +7,7 @@ use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use std::{
     collections::BTreeMap,
     fs,
-    io::{self, Cursor, Read, Write},
+    io::{self, BufReader, BufWriter, Cursor, Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
     time::{SystemTime, UNIX_EPOCH},
@@ -32,7 +32,7 @@ pub struct Settings {
     loaded: bool,
     should_autosave: bool,
     write_compressed: bool,
-    last_backup_time: u128,
+    last_backup_time: i64,
     error_handler: Option<Box<dyn FnMut(&io::Error)>>,
     has_errored: bool,
     io_lock: Arc<Mutex<()>>,
@@ -42,7 +42,6 @@ pub struct Settings {
 struct BackupTask {
     file: PathBuf,
     folder: PathBuf,
-    time: u128,
 }
 
 impl Default for Settings {
@@ -53,7 +52,7 @@ impl Default for Settings {
 
 impl Settings {
     pub const MAX_BACKUPS: usize = 10;
-    pub const MIN_BACKUP_INTERVAL_MS: u128 = 120_000;
+    pub const MIN_BACKUP_INTERVAL_MS: i64 = 120_000;
 
     pub fn new() -> Self {
         Self {
@@ -197,16 +196,18 @@ impl Settings {
             name,
             match self.defaults.get(name) {
                 Some(SettingValue::Bool(value)) => *value,
-                _ => false,
+                None => false,
+                _ => panic!("Default setting {name} is not a boolean"),
             },
         )
     }
     pub fn get_int(&self, name: &str) -> i32 {
-        match self.get(name) {
+        let default = match self.defaults.get(name) {
             Some(SettingValue::Int(value)) => *value,
             None => 0,
-            _ => panic!("Setting {name} is not an integer"),
-        }
+            _ => panic!("Default setting {name} is not an integer"),
+        };
+        self.get_int_or(name, default)
     }
     pub fn get_int_or(&self, name: &str, default: i32) -> i32 {
         match self.values.get(name) {
@@ -230,11 +231,12 @@ impl Settings {
         }
     }
     pub fn get_float(&self, name: &str) -> f32 {
-        match self.get(name) {
+        let default = match self.defaults.get(name) {
             Some(SettingValue::Float(value)) => *value,
             None => 0.0,
-            _ => panic!("Setting {name} is not a float"),
-        }
+            _ => panic!("Default setting {name} is not a float"),
+        };
+        self.get_float_or(name, default)
     }
     pub fn get_float_or(&self, name: &str, default: f32) -> f32 {
         match self.values.get(name) {
@@ -258,16 +260,26 @@ impl Settings {
         }
     }
     pub fn get_string(&self, name: &str) -> Option<&str> {
-        match self.get(name) {
-            Some(SettingValue::String(value)) => Some(value),
+        let default = match self.defaults.get(name) {
+            Some(SettingValue::String(value)) => Some(value.as_str()),
             None => None,
+            _ => panic!("Default setting {name} is not a string"),
+        };
+        match self.values.get(name) {
+            Some(SettingValue::String(value)) => Some(value),
+            None => default,
             _ => panic!("Setting {name} is not a string"),
         }
     }
     pub fn get_bytes(&self, name: &str) -> Option<&[u8]> {
-        match self.get(name) {
-            Some(SettingValue::Binary(value)) => Some(value),
+        let default = match self.defaults.get(name) {
+            Some(SettingValue::Binary(value)) => Some(value.as_slice()),
             None => None,
+            _ => panic!("Default setting {name} is not binary"),
+        };
+        match self.values.get(name) {
+            Some(SettingValue::Binary(value)) => Some(value),
+            None => default,
             _ => panic!("Setting {name} is not binary"),
         }
     }
@@ -287,15 +299,12 @@ impl Settings {
     }
 
     pub fn load(&mut self) -> io::Result<()> {
-        let result = self.load_values();
-        self.loaded = true;
-        match result {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                eprintln!("Error loading settings: {error}");
-                self.handle_error(error)
-            }
+        if let Err(error) = self.load_values() {
+            eprintln!("Error loading settings: {error}");
+            self.handle_error(error)?;
         }
+        self.loaded = true;
+        Ok(())
     }
     pub fn load_values(&mut self) -> io::Result<()> {
         let lock = self.io_lock.clone();
@@ -313,13 +322,7 @@ impl Settings {
             Err(error) => {
                 eprintln!("Failed to load base settings file, attempting to load backup: {error}");
                 let folder = self.get_backup_folder();
-                let mut attempts = if folder.exists() {
-                    fs::read_dir(folder)?
-                        .map(|entry| entry.map(|entry| entry.path()))
-                        .collect::<io::Result<Vec<_>>>()?
-                } else {
-                    Vec::new()
-                };
+                let mut attempts = list_settings_files(&folder);
                 attempts.push(backup);
                 attempts.sort_by_key(|path| {
                     std::cmp::Reverse(
@@ -349,18 +352,24 @@ impl Settings {
         }
     }
     pub fn load_values_file(&mut self, path: &Path) -> io::Result<()> {
-        self.read_values(&fs::read(path)?)
+        let mut header = [0; 2];
+        fs::File::open(path)?.read_exact(&mut header)?;
+        let input = BufReader::new(fs::File::open(path)?);
+        if compressed_settings_header(&header) {
+            self.read_values_stream(ZlibDecoder::new(input))
+        } else {
+            self.read_values_stream(input)
+        }
     }
     pub fn read_values(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let compressed = matches!(bytes.get(..2), Some([0x78, 0x01 | 0x5e | 0x9c | 0xda]));
-        let data = if compressed {
-            let mut data = Vec::new();
-            ZlibDecoder::new(bytes).read_to_end(&mut data)?;
-            data
+        if compressed_settings_header(bytes) {
+            self.read_values_stream(ZlibDecoder::new(bytes))
         } else {
-            bytes.to_vec()
-        };
-        let mut input = Reads::new(Cursor::new(data));
+            self.read_values_stream(bytes)
+        }
+    }
+    fn read_values_stream(&mut self, input: impl Read) -> io::Result<()> {
+        let mut input = Reads::new(input);
         let amount = input.read_i32()?;
         if amount <= 0 {
             return Err(io::Error::new(
@@ -403,7 +412,22 @@ impl Settings {
         Ok(())
     }
     pub fn write_values(&self) -> io::Result<Vec<u8>> {
-        let mut output = Writes::new(Vec::new());
+        let mut output = Vec::new();
+        self.write_values_stream(&mut output)?;
+        Ok(output)
+    }
+    fn write_values_stream(&self, output: impl Write) -> io::Result<()> {
+        if self.write_compressed {
+            let mut output = Writes::new(ZlibEncoder::new(output, Compression::default()));
+            self.write_values_data(&mut output)?;
+            output.into_inner().finish()?.flush()
+        } else {
+            let mut output = Writes::new(output);
+            self.write_values_data(&mut output)?;
+            output.flush()
+        }
+    }
+    fn write_values_data(&self, output: &mut Writes<impl Write>) -> io::Result<()> {
         output.write_i32(self.values.len() as i32)?;
         for (name, value) in &self.values {
             output.write_utf(name)?;
@@ -435,14 +459,7 @@ impl Settings {
                 }
             }
         }
-        let bytes = output.into_inner();
-        if self.write_compressed {
-            let mut compressed = ZlibEncoder::new(Vec::new(), Compression::default());
-            compressed.write_all(&bytes)?;
-            compressed.finish()
-        } else {
-            Ok(bytes)
-        }
+        Ok(())
     }
     pub fn force_save(&mut self) -> io::Result<()> {
         if !self.loaded {
@@ -469,20 +486,17 @@ impl Settings {
         let lock = self.io_lock.clone();
         let _guard = lock.lock().unwrap();
         let file = self.get_settings_file();
-        fs::create_dir_all(self.get_data_directory())?;
-        let data = self.write_values()?;
-        if let Err(error) = fs::write(&file, data) {
-            if file.exists() {
-                fs::remove_file(&file)?;
-            }
+        let result = (|| {
+            fs::create_dir_all(self.get_data_directory())?;
+            let output = BufWriter::new(fs::File::create(&file)?);
+            self.write_values_stream(output)
+        })();
+        if let Err(error) = result {
+            delete_settings_file(&file);
             return Err(error);
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis();
-        if now - self.last_backup_time > Self::MIN_BACKUP_INTERVAL_MS {
-            self.last_backup_time = now;
+        if settings_millis().wrapping_sub(self.last_backup_time) > Self::MIN_BACKUP_INTERVAL_MS {
+            self.last_backup_time = settings_millis();
             let folder = self.get_backup_folder();
             if self.backup_sender.is_none() {
                 let (sender, receiver) = mpsc::channel::<BackupTask>();
@@ -502,11 +516,7 @@ impl Settings {
             self.backup_sender
                 .as_ref()
                 .unwrap()
-                .send(BackupTask {
-                    file,
-                    folder,
-                    time: now,
-                })
+                .send(BackupTask { file, folder })
                 .map_err(io::Error::other)?;
         }
         Ok(())
@@ -514,10 +524,7 @@ impl Settings {
 }
 
 fn create_backup(task: BackupTask) -> io::Result<()> {
-    fs::create_dir_all(&task.folder)?;
-    let mut previous = fs::read_dir(&task.folder)?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<io::Result<Vec<_>>>()?;
+    let mut previous = list_settings_files(&task.folder);
     previous.sort_by_key(|path| {
         std::cmp::Reverse(
             path.metadata()
@@ -525,11 +532,45 @@ fn create_backup(task: BackupTask) -> io::Result<()> {
                 .unwrap_or(UNIX_EPOCH),
         )
     });
-    fs::copy(&task.file, task.folder.join(format!("{}.bin", task.time)))?;
+    let path = task.folder.join(format!("{}.bin", settings_millis()));
+    fs::create_dir_all(&task.folder)?;
+    fs::copy(&task.file, path)?;
     while previous.len() >= Settings::MAX_BACKUPS {
-        fs::remove_file(previous.pop().unwrap())?;
+        delete_settings_file(&previous.pop().unwrap());
     }
     Ok(())
+}
+
+fn compressed_settings_header(bytes: &[u8]) -> bool {
+    matches!(bytes.get(..2), Some([0x78, 0x01 | 0x5e | 0x9c | 0xda]))
+}
+
+fn settings_millis() -> i64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_millis() as i64,
+        Err(error) => (error.duration().as_millis() as i64).wrapping_neg(),
+    }
+}
+
+// Source: Arc/arc-core/src/arc/files/Fi.java (list/delete)
+// Fi.list returns an empty array when File.list fails; Fi.delete returns a boolean
+// which Settings intentionally ignores for corrupt files and expired backups.
+fn list_settings_files(path: &Path) -> Vec<PathBuf> {
+    fs::read_dir(path)
+        .and_then(|entries| {
+            entries
+                .map(|entry| entry.map(|entry| entry.path()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn delete_settings_file(path: &Path) {
+    let _ = if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        fs::remove_dir(path)
+    } else {
+        fs::remove_file(path)
+    };
 }
 
 // Source: Arc/arc-core/src/arc/util/serialization/UBJsonReader.java
@@ -611,9 +652,16 @@ pub fn decode_ubjson_value(bytes: &[u8]) -> io::Result<UbjsonValue> {
 /// Reads one value without closing or consuming the bytes following it.
 pub fn decode_ubjson_value_prefix(bytes: &[u8]) -> io::Result<(UbjsonValue, usize)> {
     let mut input = Reads::new(Cursor::new(bytes));
-    let kind = input.read_u8()?;
-    let value = read_ubjson(&mut input, kind)?;
+    let value = read_ubjson_value(&mut input)?;
     Ok((value, input.position() as usize))
+}
+
+/// Reads one UBJSON value from a shared stream, as UBJsonReader.parseWihoutClosing.
+/// Keep using the same Reads for following network sections: the original
+/// available-before-closing-marker check may leave one lookahead byte buffered.
+pub fn read_ubjson_value<R: Read>(input: &mut Reads<R>) -> io::Result<UbjsonValue> {
+    let kind = input.read_u8()?;
+    read_ubjson(input, kind)
 }
 
 /// Unlike a JSON Value intermediate, this retains f32/f64 and integer widths.
@@ -629,6 +677,16 @@ impl Settings {
         Ok(())
     }
     pub fn read_json_value(&self, name: &str) -> io::Result<UbjsonValue> {
+        if self
+            .defaults
+            .get(name)
+            .is_some_and(|value| !matches!(value, SettingValue::Binary(_)))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Default setting {name} is not binary"),
+            ));
+        }
         let bytes = match self.get(name) {
             Some(SettingValue::Binary(bytes)) => bytes,
             Some(_) => {
@@ -655,7 +713,7 @@ impl Settings {
         name: &str,
         default: impl FnOnce() -> T,
     ) -> T {
-        self.get_json_with(name, serde_json::from_value, default)
+        self.get_ubjson_with(name, crate::io::ubjson::deserialize, default)
     }
 
     /// Settings.java `getJson`: parsing and conversion to the requested domain type
@@ -667,12 +725,29 @@ impl Settings {
         decode: impl FnOnce(serde_json::Value) -> Result<T, E>,
         default: impl FnOnce() -> T,
     ) -> T {
+        self.get_ubjson_with(
+            name,
+            |value| {
+                let value = value.into_json().map_err(|error| error.to_string())?;
+                decode(value).map_err(|error| error.to_string())
+            },
+            default,
+        )
+    }
+
+    /// Native Arc DOM decoding keeps non-finite values inside the same Settings
+    /// getJson parse/domain-error boundary as its JSON-value adapter.
+    pub fn get_ubjson_with<T, E: std::fmt::Display>(
+        &self,
+        name: &str,
+        decode: impl FnOnce(UbjsonValue) -> Result<T, E>,
+        default: impl FnOnce() -> T,
+    ) -> T {
         if !self.has(name) {
             return default();
         }
         let value = self
             .read_json_value(name)
-            .and_then(UbjsonValue::into_json)
             .map_err(|error| error.to_string())
             .and_then(|value| decode(value).map_err(|error| error.to_string()));
         match value {
@@ -735,9 +810,11 @@ fn write_ubjson(value: &UbjsonValue, output: &mut Writes<Vec<u8>>) -> io::Result
     Ok(())
 }
 
-type UbjsonInput<'a> = Reads<Cursor<&'a [u8]>>;
-
-fn read_ubjson_size(input: &mut UbjsonInput<'_>, kind: u8, legacy_int: bool) -> io::Result<usize> {
+fn read_ubjson_size<R: Read>(
+    input: &mut Reads<R>,
+    kind: u8,
+    legacy_int: bool,
+) -> io::Result<usize> {
     let value = match kind {
         b'i' => input.read_u8()? as i64,
         b'I' => input.read_u16()? as i64,
@@ -755,8 +832,8 @@ fn read_ubjson_size(input: &mut UbjsonInput<'_>, kind: u8, legacy_int: bool) -> 
     };
     usize::try_from(value).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
-fn read_ubjson_string(
-    input: &mut UbjsonInput<'_>,
+fn read_ubjson_string<R: Read>(
+    input: &mut Reads<R>,
     kind: u8,
     optional_s: bool,
 ) -> io::Result<String> {
@@ -774,10 +851,13 @@ fn read_ubjson_string(
             ));
         }
     };
+    // UBJsonReader.readString narrows its long size to Java's signed array length.
+    let length = usize::try_from(length as i32)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     // java.lang.String(byte[], UTF_8) replaces malformed sequences.
     Ok(String::from_utf8_lossy(&input.read_bytes(length)?).into_owned())
 }
-fn read_ubjson(input: &mut UbjsonInput<'_>, kind: u8) -> io::Result<UbjsonValue> {
+fn read_ubjson<R: Read>(input: &mut Reads<R>, kind: u8) -> io::Result<UbjsonValue> {
     Ok(match kind {
         b'Z' => UbjsonValue::Null,
         b'T' => UbjsonValue::Bool(true),
@@ -794,10 +874,9 @@ fn read_ubjson(input: &mut UbjsonInput<'_>, kind: u8) -> io::Result<UbjsonValue>
         b'a' | b'A' => {
             let value_type = input.read_u8()?;
             let count = if kind == b'A' {
-                usize::try_from(input.read_i32()?)
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+                input.read_i32()?
             } else {
-                input.read_u8()? as usize
+                input.read_u8()? as i32
             };
             let mut values = Vec::new();
             for _ in 0..count {
@@ -839,7 +918,7 @@ fn read_ubjson(input: &mut UbjsonInput<'_>, kind: u8) -> io::Result<UbjsonValue>
                 };
             }
             let mut seen = 0;
-            while input.position() < input.get_ref().get_ref().len() as u64 && next != closing {
+            while input.has_remaining()? && next != closing {
                 if object {
                     let name = read_ubjson_string(input, next, true)?;
                     let kind = match value_type {

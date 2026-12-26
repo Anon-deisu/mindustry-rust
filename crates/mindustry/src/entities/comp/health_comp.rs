@@ -39,7 +39,11 @@ impl HealthComp {
         if self.dead {
             return HealthEvent::Unchanged;
         }
-        self.health = if self.health.is_nan() { f32::NAN } else { self.health.min(0.0) };
+        self.health = if self.health.is_nan() {
+            f32::NAN
+        } else {
+            self.health.min(0.0)
+        };
         self.dead = true;
         HealthEvent::Killed
     }

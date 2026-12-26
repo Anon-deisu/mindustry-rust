@@ -1,13 +1,17 @@
 // Source: core/src/mindustry/entities/bullet/FireBulletType.java
 use super::{Bullet, BulletType};
 use crate::{
-    arc::{
-        graphics::Color,
-        math::{Mathf, Rand},
-    },
-    entities::CombatEvent,
+    arc::{graphics::Color, math::Rand},
     graphics::{DrawList, Pal},
 };
+
+/// Synchronous calls made by FireBulletType.update after its base update.
+/// Each random draw and Fire/effect creation completes before the next call.
+pub trait FireBulletContext {
+    fn fire_chance_delta(&mut self, chance: f32, delta: f32) -> bool;
+    fn fire_create(&mut self, x: f32, y: f32);
+    fn fire_effect(&mut self, name: &str, x: f32, y: f32, rotation: f32, color: Color);
+}
 
 #[derive(Clone, Debug)]
 pub struct FireBulletType {
@@ -74,35 +78,28 @@ impl FireBulletType {
         );
         draw.reset();
     }
-    /// Invoke after base update. A true result creates a real Fire on tileOn().
-    #[must_use]
+    /// Invoke after base update, preserving Fire creation before both effects.
     pub fn update_subclass(
         &self,
         bullet: &Bullet,
         delta: f32,
-        random: &mut Rand,
-        events: &mut Vec<CombatEvent>,
-    ) -> bool {
-        let create_fire = Mathf::chance_delta(random, self.fire_trail_chance as f64, delta);
-        if Mathf::chance_delta(random, self.fire_effect_chance as f64, delta) {
-            events.push(CombatEvent::Effect {
-                name: self.base.trail_effect.clone(),
-                x: bullet.x,
-                y: bullet.y,
-                rotation: 0.0,
-                color: Color::WHITE,
-            });
+        context: &mut impl FireBulletContext,
+    ) {
+        if context.fire_chance_delta(self.fire_trail_chance, delta) {
+            context.fire_create(bullet.x, bullet.y);
         }
-        if Mathf::chance_delta(random, self.fire_effect_chance2 as f64, delta) {
-            events.push(CombatEvent::Effect {
-                name: self.trail_effect2.clone(),
-                x: bullet.x,
-                y: bullet.y,
-                rotation: 0.0,
-                color: Color::WHITE,
-            });
+        if context.fire_chance_delta(self.fire_effect_chance, delta) {
+            context.fire_effect(
+                &self.base.trail_effect,
+                bullet.x,
+                bullet.y,
+                0.0,
+                Color::WHITE,
+            );
         }
-        create_fire
+        if context.fire_chance_delta(self.fire_effect_chance2, delta) {
+            context.fire_effect(&self.trail_effect2, bullet.x, bullet.y, 0.0, Color::WHITE);
+        }
     }
 }
 impl std::ops::Deref for FireBulletType {

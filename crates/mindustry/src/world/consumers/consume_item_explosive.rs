@@ -21,6 +21,16 @@ impl Default for ConsumeItemExplosive {
     }
 }
 impl ConsumeItemExplosive {
+    pub fn display(&self, stats: &mut crate::world::meta::Stats, items: &[Item]) {
+        super::consume_item_efficiency::display_efficiency(
+            &self.base,
+            stats,
+            items,
+            |item| self.consumes(item),
+            |item| item.explosiveness,
+            self.item_duration_multipliers.as_ref(),
+        );
+    }
     pub fn new(min_explosiveness: f32) -> Self {
         Self {
             base: Consume::default(),

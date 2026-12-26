@@ -3,11 +3,11 @@ use super::{GameState, Schematic, Stile};
 use crate::{
     ContentId, TeamId,
     arc::{
-        math::{Mathf, Rand, Vec3},
+        math::{Mathf, Vec3},
         settings::{SettingValue, Settings},
     },
     content::ContentRegistry,
-    ctype::ContentType,
+    ctype::{ContentRef, ContentType},
     type_::{ItemSeq, Planet, Sector, SectorId, SectorPreset},
 };
 use std::{cell::RefCell, collections::HashMap, io, rc::Rc};
@@ -20,6 +20,16 @@ pub enum UniverseEvent {
     Turn,
     RulesChanged,
     ResetTeamControllers(TeamId),
+}
+
+/// Short borrows of the original campaign owners at a synchronous event point.
+pub struct UniverseEventScope<'a> {
+    pub universe: &'a mut Universe,
+    pub planets: &'a mut [Planet],
+    pub state: &'a mut GameState,
+    pub world: &'a mut crate::core::World,
+    pub units: &'a mut crate::entities::UnitWorld,
+    pub settings: &'a mut Settings,
 }
 
 /// Persistent campaign clock and turn state. Planet/Sector objects remain in Planets.
@@ -119,7 +129,7 @@ impl Universe {
     }
     pub fn update_loadout_core(
         &mut self,
-        core: ContentId,
+        core: ContentRef,
         core_size: i32,
         core_name: &str,
         settings: &mut Settings,
@@ -204,12 +214,12 @@ impl Universe {
         presets: &[SectorPreset],
         state: &mut GameState,
         world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
         settings: &mut Settings,
         registry: &ContentRegistry,
-        random: &mut Rand,
         network_client: bool,
         network_server: bool,
-        mut event: impl FnMut(UniverseEvent, &mut GameState),
+        mut event: impl FnMut(UniverseEvent, UniverseEventScope<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
         if !network_client {
             self.second_counter += delta / 60.0;
@@ -221,9 +231,9 @@ impl Universe {
                     presets,
                     state,
                     world,
+                    units,
                     settings,
                     registry,
-                    random,
                     network_client,
                     network_server,
                     &mut event,
@@ -267,12 +277,12 @@ impl Universe {
         presets: &[SectorPreset],
         state: &mut GameState,
         world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
         settings: &mut Settings,
         registry: &ContentRegistry,
-        random: &mut Rand,
         network_client: bool,
         network_server: bool,
-        mut event: impl FnMut(UniverseEvent, &mut GameState),
+        mut event: impl FnMut(UniverseEvent, UniverseEventScope<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
         self.turn = self.turn.wrapping_add(1);
         let new_seconds_passed = (Self::TURN_DURATION / 60.0) as i32;
@@ -318,6 +328,7 @@ impl Universe {
                         &items,
                         state,
                         world,
+                        units,
                         network_client,
                         settings,
                         registry,
@@ -374,7 +385,7 @@ impl Universe {
                         }
                     }
                     sector.info.items.check_negative();
-                    save_info(sector, registry, settings)?;
+                    save_info(sector, registry, settings, &world.blocks)?;
                 }
                 if planets[planet_id].campaign_rules.sector_invasion
                     && planets[planet_id].sectors[index].info.minutes_captured
@@ -394,7 +405,7 @@ impl Universe {
                         })
                         .count();
                     if count > 0
-                        && random.chance(
+                        && world.rng.chance(
                             (Self::BASE_INVASION_CHANCE * (0.8 + (count - 1) as f32 * 0.3)) as f64,
                         )
                     {
@@ -408,38 +419,81 @@ impl Universe {
                             } else {
                                 sector.info.wave
                             })
-                            .wrapping_add(random.random_int(2, 4) * 5);
+                            .wrapping_add(world.rng.random_int(2, 4) * 5);
                         if playing {
                             state.rules.win_wave = wave_max;
                             state.rules.waves = true;
                             state.rules.attack_mode = false;
-                            let mut reset_team = None;
                             let is_game = state.is_game();
-                            planets[planet_id].campaign_rules.apply(
-                                planets[planet_id].show_rts_ai_rule,
-                                &mut state.rules,
-                                is_game,
-                                |team| reset_team = Some(team),
-                            );
+                            let reset_team = planets[planet_id]
+                                .campaign_rules
+                                .apply_before_controller_reset(
+                                    planets[planet_id].show_rts_ai_rule,
+                                    &mut state.rules,
+                                    is_game,
+                                );
                             if let Some(team) = reset_team {
-                                event(UniverseEvent::ResetTeamControllers(team), state);
+                                event(
+                                    UniverseEvent::ResetTeamControllers(team),
+                                    UniverseEventScope {
+                                        universe: self,
+                                        planets,
+                                        state,
+                                        world,
+                                        units,
+                                        settings,
+                                    },
+                                )?;
                             }
+                            planets[planet_id]
+                                .campaign_rules
+                                .apply_after_controller_reset(&mut state.rules);
                             if network_server {
-                                event(UniverseEvent::RulesChanged, state);
+                                event(
+                                    UniverseEvent::RulesChanged,
+                                    UniverseEventScope {
+                                        universe: self,
+                                        planets,
+                                        state,
+                                        world,
+                                        units,
+                                        settings,
+                                    },
+                                )?;
                             }
                         } else {
                             let sector = &mut planets[planet_id].sectors[index];
                             sector.info.win_wave = wave_max;
                             sector.info.waves = true;
                             sector.info.attack = false;
-                            save_info(sector, registry, settings)?;
+                            save_info(sector, registry, settings, &world.blocks)?;
                         }
-                        event(UniverseEvent::SectorInvasion(key), state);
+                        event(
+                            UniverseEvent::SectorInvasion(key),
+                            UniverseEventScope {
+                                universe: self,
+                                planets,
+                                state,
+                                world,
+                                units,
+                                settings,
+                            },
+                        )?;
                     }
                 }
             }
         }
-        event(UniverseEvent::Turn, state);
+        event(
+            UniverseEvent::Turn,
+            UniverseEventScope {
+                universe: self,
+                planets,
+                state,
+                world,
+                units,
+                settings,
+            },
+        )?;
         self.save(settings);
         Ok(())
     }
@@ -462,27 +516,32 @@ fn add_sector_items(
     items: &ItemSeq,
     state: &GameState,
     world: &mut crate::core::World,
+    units: &mut crate::entities::UnitWorld,
     network_client: bool,
     settings: &mut Settings,
     registry: &ContentRegistry,
 ) -> io::Result<()> {
-    let position = if sector.is_being_played(state, network_client) {
-        state.teams.cores(state.rules.default_team).first().copied()
+    let reference = if sector.is_being_played(state, network_client) {
+        state.teams.cores(state.rules.default_team).first()
     } else {
         None
     };
-    let core = position.map(|position| {
-        let capacity = super::sector_info::core_storage_capacity(world, position);
-        (
-            world
-                .build_at_mut(position)
-                .unwrap()
-                .items
-                .as_mut()
-                .unwrap(),
-            capacity,
-        )
-    });
+    let core = match reference {
+        Some(reference) => {
+            let capacity = super::sector_info::core_storage_capacity(world, units, reference);
+            let building = crate::world::building_ref::BuildingRefPartsMut {
+                buildings: &mut world.buildings,
+                retired_buildings: &mut world.retired_buildings,
+                payloads: &mut world.payloads.states,
+                units: &mut units.units,
+                block_units: &mut units.block_units,
+                retired_units: &mut units.retired_units,
+            }
+            .resolve(reference, None);
+            Some((building.items.as_mut().unwrap(), capacity))
+        }
+        None => None,
+    };
     let planet_name = registry
         .name(ContentType::Planet, sector.key.planet)
         .ok_or_else(|| io::Error::other("Sector planet is not registered"))?;
@@ -494,15 +553,17 @@ fn add_sector_items(
         planet_name,
         settings,
         registry,
+        &world.blocks,
     )
 }
 fn save_info(
     sector: &Sector,
     registry: &ContentRegistry,
     settings: &mut Settings,
+    blocks: &crate::world::BlockStore,
 ) -> io::Result<()> {
     let planet_name = registry
         .name(ContentType::Planet, sector.key.planet)
         .ok_or_else(|| io::Error::other("Sector planet is not registered"))?;
-    sector.save_info(planet_name, settings, registry)
+    sector.save_info(planet_name, settings, registry, blocks)
 }

@@ -11,6 +11,12 @@ pub struct WeatherState {
     pub identity: crate::entities::entity_pool::EntityHandle,
     pub x: f32,
     pub y: f32,
+    pub last_updated: i64,
+    pub update_spacing: i64,
+    pub x_last: f32,
+    pub x_target: f32,
+    pub y_last: f32,
+    pub y_target: f32,
     pub weather: ContentId,
     pub intensity: f32,
     pub opacity: f32,
@@ -30,6 +36,12 @@ impl WeatherState {
             identity: crate::entities::entity_pool::EntityHandle::new(id),
             x: 0.0,
             y: 0.0,
+            last_updated: 0,
+            update_spacing: 0,
+            x_last: 0.0,
+            x_target: 0.0,
+            y_last: 0.0,
+            y_target: 0.0,
             weather: -1,
             intensity: 1.0,
             opacity: 0.0,
@@ -47,6 +59,10 @@ impl WeatherState {
         self.set_id(super::super::entity_group::next_id());
         self.x = 0.0;
         self.y = 0.0;
+        self.last_updated = 0;
+        self.update_spacing = 0;
+        // EntityProcess adds interpolation fields after allFieldSpecs, so its
+        // generated reset does not include the four last/target values.
         self.weather = -1;
         self.intensity = 1.0;
         self.opacity = 0.0;
@@ -57,12 +73,7 @@ impl WeatherState {
     }
     pub fn update_lifetime(&mut self, delta: f32) {
         if self.life < Self::FADE_TIME {
-            let value = self.life / Self::FADE_TIME;
-            self.opacity = if value.is_nan() || self.opacity.is_nan() {
-                f32::NAN
-            } else {
-                value.min(self.opacity)
-            };
+            self.opacity = Mathf::min(self.life / Self::FADE_TIME, self.opacity);
         } else {
             self.opacity = Mathf::lerp_delta(self.opacity, 1.0, 0.004, delta);
         }

@@ -74,6 +74,7 @@ impl MapPlayDialog {
     pub fn prepare_rules(
         &mut self,
         registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
         waves: &mut crate::game::Waves,
     ) -> Result<(), String> {
         if self.shown && self.prepared_rules.is_none() {
@@ -82,7 +83,7 @@ impl MapPlayDialog {
                 registry,
                 waves,
             )?;
-            self.reset_rules = Some(rules.copy(registry)?);
+            self.reset_rules = Some(rules.copy(registry, blocks)?);
             self.prepared_rules = Some(rules);
         }
         Ok(())
@@ -100,6 +101,32 @@ impl MapPlayDialog {
             self.custom_rules
                 .open_content_child(self.prepared_rules.as_mut().unwrap(), logic);
         }
+    }
+    pub fn copy_rules_text(
+        &self,
+        registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
+    ) -> Result<String, String> {
+        let mut rules = self.prepared_rules.as_ref().unwrap().clone();
+        rules.spawns.clear();
+        crate::io::json_io::write(&rules, registry, blocks)
+    }
+    pub fn paste_rules_text(
+        &mut self,
+        text: &str,
+        registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
+    ) -> Result<(), String> {
+        self.custom_rules.clipboard_completed();
+        let mut rules: crate::game::Rules = crate::io::json_io::read(text, registry)?;
+        let previous = self.prepared_rules.as_ref().unwrap();
+        rules.spawns = previous.spawns.clone();
+        rules.objectives = previous.objectives.clone();
+        let rules = rules.copy(registry, blocks)?;
+        self.custom_rules.changed = true;
+        self.custom_rules.show(&rules);
+        self.prepared_rules = Some(rules);
+        Ok(())
     }
     pub fn input_rules_content(
         &mut self,
@@ -236,7 +263,15 @@ impl MapPlayDialog {
                 self.reset_rules.as_ref().unwrap(),
                 bundle,
             );
-            return Vec::new();
+            if let Some(id) = self.custom_rules.take_planet_choice() {
+                return vec![UiAction::RulesPlanet(id)];
+            }
+            return self
+                .custom_rules
+                .take_clipboard_command()
+                .map(UiAction::RulesClipboard)
+                .into_iter()
+                .collect();
         }
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
@@ -277,6 +312,10 @@ impl MapPlayDialog {
             _ => {}
         }
         Vec::new()
+    }
+    pub fn apply_rules_planet(&mut self, planet: &crate::type_::Planet) {
+        self.custom_rules
+            .apply_planet(self.prepared_rules.as_mut().unwrap(), planet);
     }
     pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
         list.color = crate::arc::graphics::Color {

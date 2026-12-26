@@ -7,6 +7,7 @@ use crate::{
 
 pub mod particle_weather;
 pub mod rain_weather;
+pub mod render;
 pub use particle_weather::ParticleWeather;
 pub use rain_weather::RainWeather;
 

@@ -1,8 +1,8 @@
 // Source: core/src/mindustry/graphics/g3d/PlanetParams.java
 use crate::{ContentId, arc::math::Vec3};
 
-/// Persistent planet view and non-persistent viewport state. The renderer
-/// interface is owned by the eventual PlanetRenderer rather than serialized.
+/// Persistent planet view and non-persistent viewport state. Interface geometry
+/// is submitted through PlanetScene, separately from the serialized view.
 #[derive(Clone, Debug)]
 pub struct PlanetParams {
     pub cam_pos: Vec3,

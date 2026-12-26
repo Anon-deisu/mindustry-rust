@@ -7,8 +7,9 @@ use super::{
 use crate::{
     ContentId,
     content::ContentRegistry,
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
     ctype::ContentType,
+    entities::{CombatWorld, UnitCombatAccess},
     maps::Map,
     world::{Building, meta::BlockFlag, modules::BlockModule},
 };
@@ -47,11 +48,18 @@ fn map_content(
     document: &save_io::SaveDocument,
     world: &World,
     registry: &ContentRegistry,
+    installed_header: Option<&ContentHeader>,
 ) -> io::Result<(ContentHeader, StoredMap)> {
     let content = document
         .region("content")
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing content region"))?;
-    let header = save_version::read_content_header(&mut Reads::new(content))?;
+    let header = if let Some(header) = installed_header {
+        header.clone()
+    } else {
+        let mut header = save_version::read_content_header(&mut Reads::new(content))?;
+        header.install_mapper(registry);
+        header
+    };
     let bytes = document
         .region("map")
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing map region"))?;
@@ -76,17 +84,20 @@ fn map_content(
     }
     Ok((header, map))
 }
+fn read_installed_header(
+    document: &save_io::SaveDocument,
+    registry: &ContentRegistry,
+) -> io::Result<ContentHeader> {
+    let content = document
+        .region("content")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing content region"))?;
+    let mut header = save_version::read_content_header(&mut Reads::new(content))?;
+    header.install_mapper(registry);
+    Ok(header)
+}
 fn resolve_block(header: &ContentHeader, registry: &ContentRegistry, id: ContentId) -> ContentId {
     // SaveVersion maps removed blocks to air; old official names use its migration table.
-    header
-        .name(ContentType::Block, id)
-        .and_then(|name| {
-            registry.id(
-                ContentType::Block,
-                super::save_file_reader::map_fallback(name),
-            )
-        })
-        .unwrap_or(0)
+    header.map_id(registry, ContentType::Block, id).unwrap_or(0)
 }
 fn info(
     file: &Path,
@@ -138,14 +149,181 @@ fn info(
 /// Reads exact spawn and core-team information without mutating the active world.
 pub fn read_map_info(file: &Path, world: &World, registry: &ContentRegistry) -> io::Result<Map> {
     let document = save_io::read_file(file)?;
-    let (header, stored) = map_content(&document, world, registry)?;
+    let (header, stored) = map_content(&document, world, registry, None)?;
     info(file, &document, &header, &stored, world, registry)
+}
+
+/// MapIO.generatePreview(Map): separate floor/wall pixmaps, never a live-world load.
+/// The preview content header resolves names but does not apply the map patch region.
+pub fn generate_preview(
+    map: &mut Map,
+    world: &World,
+    registry: &ContentRegistry,
+) -> io::Result<crate::graphics::unit_icons::RgbaImage> {
+    use crate::graphics::{
+        minimap_renderer::{block_minimap_color, map_color_for},
+        unit_icons::RgbaImage,
+    };
+    let document = save_io::read_file(&map.file)?;
+    let (header, stored) = map_content(&document, world, registry, None)?;
+    let mut floors = RgbaImage::new(map.width as u32, map.height as u32);
+    let mut walls = RgbaImage::new(map.width as u32, map.height as u32);
+    let mut floor_ids = Vec::with_capacity(stored.tiles.array.len());
+    let mut overlays = Vec::with_capacity(stored.tiles.array.len());
+    map.spawns = 0;
+    map.teams.clear();
+    for tile in &stored.tiles {
+        let floor = resolve_block(&header, registry, tile.floor);
+        let floor = if floor == crate::content::Blocks::AIR {
+            crate::content::Blocks::STONE
+        } else {
+            floor
+        };
+        let overlay = resolve_block(&header, registry, tile.overlay);
+        floor_ids.push(floor);
+        overlays.push(overlay != crate::content::Blocks::AIR);
+        if overlay == crate::content::Blocks::SPAWN {
+            map.spawns += 1;
+        }
+        floors.set_raw(
+            tile.x as u32,
+            floors.height - 1 - tile.y as u32,
+            map_color_for(
+                world,
+                &world.block_ref(crate::content::Blocks::AIR),
+                &world.block_ref(floor),
+                &world.block_ref(overlay),
+                crate::game::team::DERELICT,
+            )
+            .to_be_bytes(),
+        );
+    }
+    // Original CachedTile is reused; only coordinates, block and present data
+    // fields are changed while reading. Its floor remains the constructor air.
+    let air = world.block_ref(crate::content::Blocks::AIR);
+    let mut cached = crate::world::Tile::with_blocks(0, 0, air.clone(), air.clone(), air.clone());
+    let mut team = crate::game::team::DERELICT;
+    for (index, tile) in stored.tiles.array.iter().enumerate() {
+        cached.set_coordinates(tile.x as i32, tile.y as i32);
+        let block = resolve_block(&header, registry, tile.block);
+        let x = tile.x as i32;
+        let y = floors.height as i32 - 1 - tile.y as i32;
+        if !stored.linked_building_tiles.contains(&index) {
+            cached.block = world.block_ref(block);
+            let color = map_color_for(world, &cached.block, &air, &air, team);
+            if color != 255 {
+                preview_set(&mut walls, x, y, color);
+                preview_set(
+                    &mut floors,
+                    x,
+                    y + 1,
+                    crate::arc::graphics::Color::new(0.0, 0.0, 0.0, 0.5).rgba(),
+                );
+            }
+        }
+        if stored.data_tiles.contains(&index) {
+            cached.data = tile.data;
+            cached.floor_data = tile.floor_data;
+            cached.overlay_data = tile.overlay_data;
+            cached.extra_data = tile.extra_data;
+            if !world.resolve_block(&cached.block).synthetic() && cached.block != air {
+                let color = block_minimap_color(world, &cached, &cached.block);
+                if color != 0 {
+                    preview_set(&mut walls, x, y, color);
+                }
+            } else if !overlays[index] && cached.block == air {
+                let color = block_minimap_color(world, &cached, &world.block_ref(floor_ids[index]));
+                if color != 0 {
+                    preview_set(&mut floors, x, y, color);
+                }
+            }
+        }
+        if let Some(building) = stored.buildings.get(&index) {
+            if world.block(block).has_building() {
+                let mut input = Reads::new(building.data.as_slice());
+                team = if document.version <= 3 {
+                    input.read_u16()?;
+                    let packed = input.read_u8()?;
+                    if packed >> 4 == 8 {
+                        input.read_u8()?
+                    } else {
+                        packed >> 4
+                    }
+                } else {
+                    input.read_f32()?;
+                    input.read_u8()?;
+                    input.read_u8()?
+                };
+                let color = crate::game::Team::get(team as i32).color.rgba();
+                let size = world.block(block).size;
+                let offset = -(size - 1) / 2;
+                for dx in 0..size {
+                    for dy in 0..size {
+                        preview_set(&mut walls, x + dx + offset, y - dy - offset, color);
+                    }
+                }
+                if world.block(block).flags.contains(&BlockFlag::Core) {
+                    map.teams.insert(team as i32);
+                }
+            }
+        }
+    }
+    floors.draw(&walls, 0, 0, true);
+    Ok(floors)
+}
+
+/// Pixmap.set clips at the image edge; setRaw is used only for known floor cells.
+/// MapIO.generatePreview(Tiles): the live editor grid, without minimap fog,
+/// darkness or entity overlays. Tile and Building definitions remain original.
+pub fn generate_preview_tiles(
+    world: &World,
+    units: &crate::entities::unit_world::UnitWorld,
+) -> crate::graphics::unit_icons::RgbaImage {
+    use crate::graphics::minimap_renderer::{block_minimap_color, map_color_for};
+    let mut image =
+        crate::graphics::unit_icons::RgbaImage::new(world.width() as u32, world.height() as u32);
+    let air = world.block_ref(crate::content::Blocks::AIR);
+    for x in 0..world.width() {
+        for y in 0..world.height() {
+            let tile = world.tiles.getn(x, y);
+            let mut color = 0;
+            if !world.resolve_block(&tile.block).synthetic() && tile.block != air {
+                color = block_minimap_color(world, tile, &tile.block);
+            } else if tile.overlay == air && tile.block == air {
+                color = block_minimap_color(world, tile, &tile.floor);
+            }
+            if color == 0 {
+                let team = tile
+                    .build
+                    .as_ref()
+                    .map_or(crate::game::team::DERELICT, |reference| {
+                        world.resolve_building_ref(units, reference, None).team
+                    });
+                color = map_color_for(world, &tile.block, &tile.floor, &tile.overlay, team);
+            }
+            image.set_raw(x as u32, image.height - 1 - y as u32, color.to_be_bytes());
+        }
+    }
+    image
+}
+
+fn preview_set(image: &mut crate::graphics::unit_icons::RgbaImage, x: i32, y: i32, rgba: u32) {
+    if x >= 0 && y >= 0 && x < image.width as i32 && y < image.height as i32 {
+        image.set_raw(x as u32, y as u32, rgba.to_be_bytes());
+    }
 }
 
 /// Installs the map region into the authoritative world and restores implemented block state.
 /// Campaign/entity/rule regions are handled by their respective game loaders.
-pub fn load_map(file: &Path, world: &mut World, registry: &ContentRegistry) -> io::Result<Map> {
-    load_map_with(file, world, registry, None)
+pub fn load_map(
+    file: &Path,
+    world: &mut World,
+    registry: &ContentRegistry,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+) -> io::Result<Map> {
+    load_map_with(file, world, registry, None, combat, access, frame)
 }
 /// FilterContext supplies its post-load work here; editor loads pass no hook.
 pub fn load_map_with(
@@ -153,8 +331,13 @@ pub fn load_map_with(
     world: &mut World,
     registry: &ContentRegistry,
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
 ) -> io::Result<Map> {
-    load_map_context(file, world, registry, before_end, true)
+    load_map_context(
+        file, world, registry, before_end, true, combat, access, frame,
+    )
 }
 
 /// FileMapGenerator keeps the outer world's generation lifecycle open after filters.
@@ -164,6 +347,9 @@ pub fn load_map_context(
     registry: &ContentRegistry,
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     finish_load: bool,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
 ) -> io::Result<Map> {
     let document = save_io::read_file(file)?;
     install_document(
@@ -175,16 +361,14 @@ pub fn load_map_context(
         finish_load,
         false,
         None,
+        combat,
+        access,
+        frame,
     )
 }
 
 /// Persistent owner: switching maps must restore definitions changed by the last map.
-#[derive(Default)]
-pub struct MapPatchState {
-    pub patcher: crate::modding::data_patcher::DataPatcher,
-    pub assets: Vec<crate::modding::data::Asset>,
-    pub warnings: Vec<String>,
-}
+pub type MapPatchState = crate::modding::data_manager::DataManager;
 
 pub struct MapPatchContext<'a> {
     pub state: &'a mut MapPatchState,
@@ -193,6 +377,11 @@ pub struct MapPatchContext<'a> {
     pub combat: Option<&'a mut crate::entities::CombatWorld>,
     pub headless: bool,
     pub random_uuid: &'a mut dyn FnMut() -> String,
+    pub planet: Option<&'a str>,
+    pub runtime: Option<&'a mut dyn crate::modding::data_manager::DataAssetRuntime>,
+    /// Runtime loads dispatch the original synchronous, mutable-asset event here.
+    /// Standalone map tools have no event listeners.
+    pub on_load: Option<&'a mut dyn FnMut(&mut Vec<crate::modding::data::Asset>) -> io::Result<()>>,
 }
 
 /// Decodes and applies the original asset patch region before resolving world content.
@@ -203,18 +392,33 @@ pub fn load_map_patched(
     context: MapPatchContext<'_>,
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     finish_load: bool,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
 ) -> io::Result<Map> {
     let document = save_io::read_file(file)?;
+    // Save11 and earlier install the temporary content mapper before firing
+    // DataPatchLoadEvent. Preserve that ID mapping while the callback applies
+    // its assets; v12 moved the patch region ahead of the content header.
+    let early_header = if document.version <= 11 {
+        Some(read_installed_header(&document, registry)?)
+    } else {
+        None
+    };
     apply_document_patches(world, registry, &document, context)?;
-    install_document(
+    install_document_with_header(
         file,
         world,
         registry,
         &document,
+        early_header.as_ref(),
         before_end,
         finish_load,
         true,
         None,
+        combat,
+        access,
+        frame,
     )
 }
 
@@ -225,7 +429,7 @@ pub fn apply_document_patches(
     document: &save_io::SaveDocument,
     context: MapPatchContext<'_>,
 ) -> io::Result<()> {
-    use crate::modding::{data::Asset, data_patcher::PatchContext};
+    use crate::modding::data_patcher::PatchContext;
     let mut assets = if let Some(bytes) = document.region("patches") {
         let mut input = Reads::new(bytes);
         let assets = super::data_patches::read_data_patches(
@@ -244,35 +448,8 @@ pub fn apply_document_patches(
     } else {
         Vec::new()
     };
-    let tags = document.metadata()?;
-    let rule_value = super::json_reader::parse(tags.get("rules").map_or("{}", String::as_str))
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    let planet = rule_value
-        .get("planet")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("serpulo");
-    let mut patches = Vec::new();
-    let mut content = Vec::new();
-    let mut other = Vec::new();
-    for asset in assets.drain(..) {
-        match asset {
-            Asset::Patch(value) => patches.push(value),
-            Asset::Content(value) => content.push(value),
-            value => other.push(value),
-        }
-    }
-    if !other.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!(
-                "map asset installation requires renderer/audio hooks: {}",
-                other
-                    .iter()
-                    .map(Asset::full_path)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        ));
+    if let Some(on_load) = context.on_load {
+        on_load(&mut assets)?;
     }
     let mut patch_context = PatchContext {
         world,
@@ -281,25 +458,31 @@ pub fn apply_document_patches(
         registry,
         headless: context.headless,
         editor: false,
-        planet: Some(planet),
+        planet: context.planet,
+        world_lifecycle: None,
+        content_array_fix: context.state.content_array_fix.clone(),
     };
-    let report = context
-        .state
-        .patcher
-        .apply(&mut patches, &mut content, &mut patch_context)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    context.state.warnings = report.warnings;
-    context.state.assets = patches
-        .into_iter()
-        .map(Asset::Patch)
-        .chain(content.into_iter().map(Asset::Content))
-        .collect();
-    if !report.unimplemented.is_empty() {
-        context
+    let mut runtime = context.runtime;
+    let report = match runtime.as_mut() {
+        Some(backend) => context.state.load(
+            assets,
+            &mut patch_context,
+            context.cache,
+            Some(&mut **backend),
+        ),
+        None => context
             .state
-            .patcher
-            .unapply(&mut patch_context)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            .load(assets, &mut patch_context, context.cache, None),
+    }
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    if !report.unimplemented.is_empty() {
+        match runtime.as_mut() {
+            Some(backend) => context
+                .state
+                .unload(&mut patch_context, Some(&mut **backend)),
+            None => context.state.unload(&mut patch_context, None),
+        }
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             report.unimplemented.join("; "),
@@ -309,10 +492,19 @@ pub fn apply_document_patches(
 }
 
 pub struct MapEntityContext<'a> {
-    pub units: &'a crate::entities::UnitWorld,
+    pub units: &'a mut crate::entities::UnitWorld,
     pub rules: &'a crate::game::Rules,
-    pub stances: &'a crate::ai::unit_stance::UnitStances,
+    pub header: &'a ContentHeader,
     pub time: f32,
+    pub read_buildings: Option<&'a mut Vec<crate::world::building_ref::BuildingRef>>,
+}
+
+/// SaveReadState's map-to-entities phase retains only mapper, clock and object
+/// identities. Rules and unit content are borrowed after each synchronous created().
+pub struct MapReadState<'a> {
+    pub header: &'a ContentHeader,
+    pub time: f32,
+    pub read_buildings: &'a mut Vec<crate::world::building_ref::BuildingRef>,
 }
 
 pub fn install_document(
@@ -323,19 +515,54 @@ pub fn install_document(
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     finish_load: bool,
     patches_applied: bool,
-    mut entities: Option<MapEntityContext<'_>>,
+    entities: Option<MapReadState<'_>>,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
 ) -> io::Result<Map> {
-    let (header, stored) = map_content(&document, world, registry)?;
+    install_document_with_header(
+        file,
+        world,
+        registry,
+        document,
+        None,
+        before_end,
+        finish_load,
+        patches_applied,
+        entities,
+        combat,
+        access,
+        frame,
+    )
+}
+
+fn install_document_with_header(
+    file: &Path,
+    world: &mut World,
+    registry: &ContentRegistry,
+    document: &save_io::SaveDocument,
+    installed_header: Option<&ContentHeader>,
+    before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
+    finish_load: bool,
+    patches_applied: bool,
+    entities: Option<MapReadState<'_>>,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+) -> io::Result<Map> {
+    let installed_header = entities
+        .as_ref()
+        .map(|context| context.header)
+        .or(installed_header);
+    let (header, stored) = map_content(&document, world, registry, installed_header)?;
     let map = info(file, &document, &header, &stored, world, registry)?;
-    let rules = if let Some(context) = &entities {
-        context.rules.clone()
-    } else {
-        super::json_io::read::<crate::game::Rules>(
+    if entities.is_none() {
+        frame.state.rules = super::json_io::read::<crate::game::Rules>(
             map.tags.get("rules").map_or("{}", String::as_str),
             registry,
         )
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
-    };
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    }
     if let Some(bytes) = document.region("patches").filter(|_| !patches_applied) {
         let mut input = Reads::new(bytes);
         let amount = if document.version == 11 {
@@ -357,7 +584,56 @@ pub fn install_document(
             ));
         }
     }
-    world.begin_map_load();
+    match before_end {
+        Some(before_end) => install_stored_map(
+            world,
+            registry,
+            &header,
+            &stored,
+            document.version,
+            Some(&mut |world| before_end(&map, world)),
+            finish_load,
+            entities,
+            combat,
+            access,
+            frame,
+        )?,
+        None => install_stored_map(
+            world,
+            registry,
+            &header,
+            &stored,
+            document.version,
+            None,
+            finish_load,
+            entities,
+            combat,
+            access,
+            frame,
+        )?,
+    }
+    Ok(map)
+}
+
+/// Shared SaveVersion/NetworkIO map installation. The caller owns the surrounding
+/// region stream and lifecycle; no metadata or synthetic document is fabricated.
+pub fn install_stored_map(
+    world: &mut World,
+    registry: &ContentRegistry,
+    header: &ContentHeader,
+    stored: &StoredMap,
+    version: i32,
+    before_end: Option<&mut dyn FnMut(&mut World) -> io::Result<()>>,
+    finish_load: bool,
+    mut entities: Option<MapReadState<'_>>,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+) -> io::Result<()> {
+    let opened_load = !world.is_generating();
+    if opened_load {
+        world.begin_map_load();
+    }
     world.resize(stored.tiles.width, stored.tiles.height);
     let result = (|| -> io::Result<()> {
         let stone = registry
@@ -365,15 +641,11 @@ pub fn install_document(
             .expect("official content registers stone");
         for (index, tile) in stored.tiles.iter().enumerate() {
             let floor = resolve_block(&header, registry, tile.floor);
-            let live = world.tiles.geti_mut(index);
-            live.floor = if floor == 0 { stone } else { floor };
-            live.overlay = resolve_block(&header, registry, tile.overlay);
-            live.block = 0;
-            live.build = None;
-            live.data = 0;
-            live.floor_data = 0;
-            live.overlay_data = 0;
-            live.extra_data = 0;
+            world.create_map_tile(
+                index,
+                if floor == 0 { stone } else { floor },
+                resolve_block(&header, registry, tile.overlay),
+            );
         }
         for (index, tile) in stored.tiles.iter().enumerate() {
             if stored.linked_building_tiles.contains(&index) {
@@ -381,103 +653,53 @@ pub fn install_document(
             }
             let block = resolve_block(&header, registry, tile.block);
             // Legacy air entries do not overwrite cells already occupied by a multiblock.
-            if document.version <= 3
+            if version <= 3
                 && world.tiles.geti(index).build.is_some()
-                && (block == 0 || world.tiles.geti(index).block == block)
+                && (block == 0 || world.tiles.geti(index).block == world.block_ref(block))
             {
                 continue;
             }
-            let building_id = world.set_block(tile.x as i32, tile.y as i32, block, 0, 0);
+            world.set_block(
+                tile.x as i32,
+                tile.y as i32,
+                block,
+                0,
+                0,
+                combat,
+                access,
+                frame,
+            )?;
+            // created() and its synchronous listeners can replace tile.build.
+            // SaveVersion reads the tile's object after setBlock, not its return value.
+            let building_id = world.tiles.geti(index).build_id();
+            if let Some(id) = building_id {
+                if let Some(context) = entities.as_mut() {
+                    context
+                        .read_buildings
+                        .push(world.buildings[&id].object_ref());
+                }
+                world.buildings.get_mut(&id).unwrap().enabled = true;
+            }
             if let (Some(id), Some(saved)) = (building_id, stored.buildings.get(&index)) {
                 let mut input = Reads::new(saved.data.as_slice());
-                let building = world.buildings.get_mut(&id).unwrap();
-                if document.version <= 3 {
-                    read_legacy_base(building, &mut input, &header, registry)?;
-                } else {
-                    building.read_base_mapped(
-                        &mut input,
-                        &world.blocks[block as usize],
-                        (world.item_count, world.liquid_count),
-                        |id| header.map_id(registry, ContentType::Item, id),
-                        |id| header.map_id(registry, ContentType::Liquid, id),
-                    )?;
-                }
-                let position = building.tile;
-                if !world
-                    .logistics
-                    .read_state(position, block, &mut input, saved.revision)?
-                    && !world
-                        .production
-                        .read_state(id, block, &mut input, saved.revision)?
-                    && !world.defense.read_state_mapped(
-                        id,
-                        block,
-                        &mut input,
-                        saved.revision,
-                        &mut world.rng,
-                        |id| header.map_id(registry, ContentType::Item, id),
-                    )?
-                {
-                    let handled = world.processors.read_state(
-                        building,
-                        &world.blocks[block as usize],
-                        &mut input,
-                        saved.revision,
-                    )?;
-                    if !handled && world.payloads.definitions.contains_key(&block) {
-                        let context = entities.as_mut().ok_or_else(|| {
-                            io::Error::new(
-                                io::ErrorKind::Unsupported,
-                                "payload-bearing map buildings require the entity-aware loader",
-                            )
-                        })?;
-                        let rotation = world.buildings[&id].rotation;
-                        let mut random =
-                            std::mem::replace(&mut world.rng, crate::arc::math::Rand::new(0));
-                        let mut reader = super::entity_save::EntityReader {
-                            world,
-                            units: context.units,
-                            registry,
-                            header: &header,
-                            stances: context.stances,
-                            random: &mut random,
-                            time: context.time,
-                        };
-                        let state = world.payloads.read_payload_state(
-                            block,
-                            rotation,
-                            &mut input,
-                            saved.revision,
-                            &mut |input| reader.read_payload(input),
-                            &mut |kind, id| header.map_id(registry, kind, id),
-                        );
-                        world.rng = random;
-                        let state = state?.unwrap();
-                        world.payloads.states.insert(id, state);
-                    }
-                    if !handled
-                        && world.blocks[block as usize].subclass.as_deref()
-                            == Some("ConstructBlock")
-                    {
-                        let mut state =
-                            crate::world::blocks::construct_block::ConstructState::default();
-                        state.read_state_mapped(
-                            &mut input,
-                            saved.revision,
-                            &world.blocks,
-                            &rules,
-                            |id| {
-                                header.name(ContentType::Block, id).and_then(|name| {
-                                    registry.id(
-                                        ContentType::Block,
-                                        super::save_file_reader::map_fallback(name),
-                                    )
-                                })
-                            },
-                        )?;
-                        world.construction.states.insert(id, state);
-                    }
-                }
+                let mut entity_context = MapEntityContext {
+                    units: &mut *access.world,
+                    rules: &frame.state.rules,
+                    header,
+                    time: entities.as_ref().map_or(world.time, |context| context.time),
+                    read_buildings: None,
+                };
+                super::building_save::read_building_all(
+                    &mut input,
+                    world,
+                    registry,
+                    header,
+                    &frame.state.rules,
+                    id,
+                    saved.revision,
+                    version <= 3,
+                    Some(&mut entity_context),
+                )?;
                 if input.position() as usize != saved.data.len() {
                     return Err(io::Error::new(
                         io::ErrorKind::Unsupported,
@@ -489,10 +711,6 @@ pub fn install_document(
                         ),
                     ));
                 }
-                world.logistics.remap_item_ids(position, |id| {
-                    header.map_id(registry, ContentType::Item, id)
-                });
-                world.finish_logistics_read(position);
             }
         }
         // Setting blocks may reset packed data, so apply it after all multiblocks exist.
@@ -509,25 +727,24 @@ pub fn install_document(
             let mut processors = std::mem::take(&mut world.processors);
             let finish = processors.after_read_all(
                 world,
-                &rules,
+                &frame.state.rules,
                 &|kind, id| header.map_id(registry, kind, id),
-                &|_| false,
+                &|id| access.world.unit_ref(id),
             );
             world.processors = processors;
             finish?;
         }
         if let Some(before_end) = before_end {
-            before_end(&map, world)?;
+            before_end(world)?;
         }
         Ok(())
     })();
-    if finish_load {
-        world.end_map_load();
+    if finish_load && opened_load {
+        world.end_map_load(combat, access, frame)?;
     }
-    result?;
-    Ok(map)
+    result
 }
-fn read_legacy_base<R: Read>(
+pub(super) fn read_legacy_base<R: Read>(
     building: &mut Building,
     input: &mut Reads<R>,
     header: &ContentHeader,

@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/content/Loadouts.java
 use super::ContentRegistry;
 use crate::game::{SchematicBlockKind, SchematicHandle, Schematics};
+use crate::{core::World, world::Building};
 use std::{cell::RefCell, io, rc::Rc};
 
 /// The source embeds complete msch files, including their tags and exact tile placement.
@@ -11,11 +12,17 @@ pub struct Loadouts {
     pub basic_bastion: SchematicHandle,
 }
 impl Loadouts {
-    pub fn load(registry: &ContentRegistry) -> io::Result<Self> {
+    pub fn load(registry: &ContentRegistry, world: &World) -> io::Result<Self> {
         let read = |encoded: &str| {
             // All four original files contain a CoreBlock, not a legacy block or v0 configuration.
-            Schematics::read_base64(encoded, registry, |_| SchematicBlockKind::Other)
-                .map(|schematic| Rc::new(RefCell::new(schematic)))
+            Schematics::read_base64(
+                encoded,
+                registry,
+                &world.blocks,
+                |_| SchematicBlockKind::Other,
+                &|position| world.build_at(position).map(Building::object_ref),
+            )
+            .map(|schematic| Rc::new(RefCell::new(schematic)))
         };
         Ok(Self {
             basic_shard: read(

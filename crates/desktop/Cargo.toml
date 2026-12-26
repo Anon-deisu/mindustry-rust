@@ -24,3 +24,5 @@ flate2.workspace = true
 rodio.workspace = true
 arboard.workspace = true
 rfd.workspace = true
+ureq.workspace = true
+freetype-rs.workspace = true

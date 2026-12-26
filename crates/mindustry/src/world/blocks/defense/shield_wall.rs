@@ -7,10 +7,11 @@ use crate::{
         draw::{BlendMode, DrawList, Primitive, TextureRegion},
         layer::Layer,
     },
+    world::Block,
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ShieldWall {
     pub wall: Wall,
     pub shield_health: f32,
@@ -21,9 +22,9 @@ pub struct ShieldWall {
     pub glow_scl: f32,
 }
 impl ShieldWall {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut wall = Wall::new(id, name);
-        wall.block.update = true;
+    pub fn new(block: &mut Block) -> Self {
+        let wall = Wall::new(block);
+        block.update = true;
         Self {
             wall,
             shield_health: 900.0,
@@ -34,9 +35,9 @@ impl ShieldWall {
             glow_scl: 8.0,
         }
     }
-    pub fn init(&mut self) {
-        self.wall.init();
-        self.wall.block.draw_dynamic = true;
+    pub fn init(&mut self, block: &mut Block) {
+        self.wall.init(block);
+        block.draw_dynamic = true;
     }
 }
 
@@ -81,18 +82,44 @@ impl ShieldWallBuild {
     pub fn draw(
         &self,
         block: &ShieldWall,
+        base: &Block,
         glow: &TextureRegion,
         team_color: Color,
         time: f32,
         animate: bool,
         draw: &mut DrawList,
     ) {
-        if self.shield_radius > 0.0 {
-            let radius = self.shield_radius * block.wall.block.size as f32 * 4.0;
-            let (x, y) = (self.wall.base.x, self.wall.base.y);
+        Self::draw_fields(
+            &self.wall.base,
+            block,
+            base,
+            self.wall.hit,
+            self.shield_radius,
+            glow,
+            team_color,
+            time,
+            animate,
+            draw,
+        );
+    }
+    pub fn draw_fields(
+        building: &crate::world::Building,
+        block: &ShieldWall,
+        base: &Block,
+        hit: f32,
+        shield_radius: f32,
+        glow: &TextureRegion,
+        team_color: Color,
+        time: f32,
+        animate: bool,
+        draw: &mut DrawList,
+    ) {
+        if shield_radius > 0.0 {
+            let radius = shield_radius * base.size as f32 * 4.0;
+            let (x, y) = (building.x, building.y);
             draw.z = Layer::SHIELDS;
             draw.color = team_color;
-            draw.color.lerp(Color::WHITE, self.wall.hit.clamp(0.0, 1.0));
+            draw.color.lerp(Color::WHITE, hit.clamp(0.0, 1.0));
             let square = vec![
                 [x - radius, y - radius],
                 [x + radius, y - radius],
@@ -102,7 +129,7 @@ impl ShieldWallBuild {
             if animate {
                 draw.push(Primitive::Polygon(square));
             } else {
-                draw.color.a = 0.09 + (0.08 * self.wall.hit).clamp(0.0, 1.0);
+                draw.color.a = 0.09 + (0.08 * hit).clamp(0.0, 1.0);
                 draw.push(Primitive::Polygon(square));
                 draw.color.a = 1.0;
                 let points = (0..4)
@@ -128,7 +155,7 @@ impl ShieldWallBuild {
             draw.color = block.glow_color;
             draw.color.a = (1.0 - block.glow_mag
                 + Mathf::absin(time, block.glow_scl, block.glow_mag))
-                * self.shield_radius
+                * shield_radius
                 * block.glow_color.a;
             draw.sprite(
                 &glow.name,
@@ -148,7 +175,7 @@ impl ShieldWallBuild {
         let taken = if self.broken(can_consume) {
             0.0
         } else {
-            self.shield.min(damage)
+            Mathf::min(self.shield, damage)
         };
         self.shield -= taken;
         if taken > 0.0 {
@@ -157,7 +184,7 @@ impl ShieldWallBuild {
         if self.shield <= 0.00001 && taken > 0.0 {
             self.break_timer = block.break_cooldown;
         }
-        (damage - taken).max(0.0)
+        damage - taken
     }
     pub fn write_state(&self, write: &mut impl Write) -> std::io::Result<()> {
         write.write_all(&self.shield.to_be_bytes())

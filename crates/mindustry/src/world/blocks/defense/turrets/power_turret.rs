@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/PowerTurret.java
 use super::Turret;
 use crate::{ContentId, entities::bullet::BulletDefinition, world::Building};
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PowerTurret {
     pub turret: Turret,
     pub shoot_type: ContentId,
@@ -18,16 +18,16 @@ impl std::ops::DerefMut for PowerTurret {
     }
 }
 impl PowerTurret {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut turret = Turret::new(id, name);
-        turret.block.has_power = true;
+    pub fn new(block: &mut crate::world::Block) -> Self {
+        let turret = Turret::new(block);
+        block.has_power = true;
         Self {
             turret,
             shoot_type: 0,
         }
     }
-    pub fn init(&mut self, _bullets: &[BulletDefinition]) {
-        self.turret.init();
+    pub fn init(&mut self, block: &mut crate::world::Block, _bullets: &[BulletDefinition]) {
+        self.turret.init(block);
     }
     pub fn limit_range(&self, bullets: &mut [BulletDefinition], margin: f32) {
         self.turret

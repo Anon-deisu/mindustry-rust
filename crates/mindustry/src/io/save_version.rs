@@ -4,9 +4,7 @@ use super::{
     save_file_reader::{map_fallback, write_chunk},
     type_io,
 };
-use crate::{
-    ContentId, content::ContentRegistry, ctype::ContentType, game::BlockPlan, world::Tiles,
-};
+use crate::{ContentId, content::ContentRegistry, ctype::ContentType, game::BlockPlan};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Read, Write},
@@ -15,29 +13,14 @@ use std::{
 #[derive(Clone, Debug)]
 pub struct ContentHeader {
     pub entries: Vec<(ContentType, Vec<String>)>,
+    pub mapped: Option<BTreeMap<ContentType, Vec<Option<ContentId>>>>,
 }
 impl ContentHeader {
-    pub fn map_object(&self, registry: &ContentRegistry, object: &mut type_io::Object) {
-        use type_io::Object;
-        match object {
-            Object::Content(kind, id) | Object::TechNode(kind, id) => {
-                match self.map_id(registry, *kind, *id) {
-                    Some(mapped) => *id = mapped,
-                    None => *object = Object::Null,
-                }
-            }
-            Object::UnitCommand(id) => {
-                *object = self
-                    .map_id(registry, ContentType::UnitCommand, *id as ContentId)
-                    .map_or(Object::Null, |id| Object::UnitCommand(id as u16));
-            }
-            Object::Objects(values) => {
-                for value in values {
-                    self.map_object(registry, value);
-                }
-            }
-            _ => {}
-        }
+    pub fn install_mapper(&mut self, registry: &ContentRegistry) {
+        self.mapped = Some(self.resolve(registry));
+    }
+    pub fn map_object(&self, registry: &ContentRegistry, object: &mut type_io::WireObject) {
+        type_io::map_wire_content(object, &|kind, id| self.map_id(registry, kind, id));
     }
     /// ContentLoader.getByID with SaveVersion's temporary mapper installed.
     /// Missing mapped names resolve to live ID 0; negative references remain null.
@@ -49,6 +32,12 @@ impl ContentHeader {
     ) -> Option<ContentId> {
         if id < 0 {
             return None;
+        }
+        if let Some(mapped) = &self.mapped {
+            if let Some(values) = mapped.get(&kind).filter(|values| !values.is_empty()) {
+                return Some(values.get(id as usize).copied().flatten().unwrap_or(0));
+            }
+            return ((id as usize) < registry.count(kind)).then_some(id);
         }
         match self
             .entries
@@ -129,7 +118,10 @@ pub fn read_content_header<R: Read>(input: &mut Reads<R>) -> io::Result<ContentH
             .collect::<io::Result<_>>()?;
         entries.push((kind, names));
     }
-    Ok(ContentHeader { entries })
+    Ok(ContentHeader {
+        entries,
+        mapped: None,
+    })
 }
 pub fn write_content_header<W: Write>(
     output: &mut Writes<W>,
@@ -146,15 +138,100 @@ pub fn write_content_header<W: Write>(
     Ok(())
 }
 
+/// SaveVersion's undecoded scalar tile values. These are not live Tile objects.
+#[derive(Clone, Debug)]
+pub struct StoredTile {
+    pub x: i16,
+    pub y: i16,
+    pub block: ContentId,
+    pub floor: ContentId,
+    pub overlay: ContentId,
+    pub data: i8,
+    pub floor_data: i8,
+    pub overlay_data: i8,
+    pub extra_data: i32,
+}
+#[derive(Clone, Debug)]
+pub struct StoredTiles {
+    pub width: i32,
+    pub height: i32,
+    pub array: Vec<StoredTile>,
+}
+impl StoredTiles {
+    pub fn new(width: i32, height: i32) -> Self {
+        let count = width
+            .checked_mul(height)
+            .expect("stored map dimensions exceed the save format size");
+        Self {
+            width,
+            height,
+            array: (0..count)
+                .map(|index| StoredTile {
+                    x: (index % width) as i16,
+                    y: (index / width) as i16,
+                    block: 0,
+                    floor: 0,
+                    overlay: 0,
+                    data: 0,
+                    floor_data: 0,
+                    overlay_data: 0,
+                    extra_data: 0,
+                })
+                .collect(),
+        }
+    }
+    pub fn iter(&self) -> std::slice::Iter<'_, StoredTile> {
+        self.array.iter()
+    }
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, StoredTile> {
+        self.array.iter_mut()
+    }
+}
+
+fn checked_tile_count(width: i32, height: i32) -> io::Result<usize> {
+    if width < 0 || height < 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("negative map dimensions: {width}x{height}"),
+        ));
+    }
+    width
+        .checked_mul(height)
+        .and_then(|count| usize::try_from(count).ok())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("map dimensions overflow tile storage: {width}x{height}"),
+            )
+        })
+}
+impl<'a> IntoIterator for &'a StoredTiles {
+    type Item = &'a StoredTile;
+    type IntoIter = std::slice::Iter<'a, StoredTile>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+/// Team-plan wire fields are bound only when installed into the active world.
+#[derive(Clone, Debug)]
+pub struct WireBlockPlan {
+    pub x: i16,
+    pub y: i16,
+    pub rotation: i16,
+    pub block: ContentId,
+    pub config: type_io::WireObject,
+}
+
 /// Building chunks are handed to the corresponding block's readAll implementation.
 #[derive(Clone, Debug)]
 pub struct StoredBuilding {
     pub revision: i8,
     pub data: Vec<u8>,
 }
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct StoredMap {
-    pub tiles: Tiles,
+    pub tiles: StoredTiles,
     pub buildings: BTreeMap<usize, StoredBuilding>,
     pub linked_building_tiles: BTreeSet<usize>,
     /// Tiles whose floor, overlay, or block declares saveData, even when all data is zero.
@@ -177,7 +254,8 @@ pub fn read_legacy_map<R: Read>(
 ) -> io::Result<StoredMap> {
     let width = input.read_u16()? as i32;
     let height = input.read_u16()? as i32;
-    let mut tiles = Tiles::new(width, height);
+    checked_tile_count(width, height)?;
+    let mut tiles = StoredTiles::new(width, height);
     let mut index = 0;
     while index < tiles.array.len() {
         let floor = input.read_i16()?;
@@ -228,7 +306,8 @@ pub fn read_legacy_map<R: Read>(
 fn read_map_format<R: Read>(input: &mut Reads<R>, legacy_short: bool) -> io::Result<StoredMap> {
     let width = input.read_u16()? as i32;
     let height = input.read_u16()? as i32;
-    let mut tiles = Tiles::new(width, height);
+    checked_tile_count(width, height)?;
+    let mut tiles = StoredTiles::new(width, height);
     let mut index = 0;
     while index < tiles.array.len() {
         let floor = input.read_i16()?;
@@ -307,9 +386,38 @@ fn read_map_format<R: Read>(input: &mut Reads<R>, legacy_short: bool) -> io::Res
 
 /// Emits the current seven-byte tile-data and 32-bit building-chunk format.
 pub fn write_map<W: Write>(output: &mut Writes<W>, map: &StoredMap) -> io::Result<()> {
+    let width = u16::try_from(map.tiles.width).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "map width is outside the u16 save range: {}",
+                map.tiles.width
+            ),
+        )
+    })?;
+    let height = u16::try_from(map.tiles.height).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "map height is outside the u16 save range: {}",
+                map.tiles.height
+            ),
+        )
+    })?;
+    let expected = checked_tile_count(map.tiles.width, map.tiles.height)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    if map.tiles.array.len() != expected {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "map tile count does not match dimensions: {} != {expected}",
+                map.tiles.array.len()
+            ),
+        ));
+    }
     let tiles = &map.tiles.array;
-    output.write_u16(map.tiles.width as u16)?;
-    output.write_u16(map.tiles.height as u16)?;
+    output.write_u16(width)?;
+    output.write_u16(height)?;
     let mut index = 0;
     while index < tiles.len() {
         let tile = &tiles[index];
@@ -365,7 +473,9 @@ pub fn write_map<W: Write>(output: &mut Writes<W>, map: &StoredMap) -> io::Resul
     Ok(())
 }
 
-pub fn read_team_blocks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<(i32, Vec<BlockPlan>)>> {
+pub fn read_team_blocks<R: Read>(
+    input: &mut Reads<R>,
+) -> io::Result<Vec<(i32, Vec<WireBlockPlan>)>> {
     let count = input.read_i32()?;
     let mut teams = Vec::new();
     for _ in 0..count {
@@ -380,7 +490,13 @@ pub fn read_team_blocks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<(i32, V
             let block = input.read_i16()?;
             let config = type_io::read_object(input)?;
             if used.insert((x, y)) {
-                plans.push(BlockPlan::new(x as i32, y as i32, rotation, block, config));
+                plans.push(WireBlockPlan {
+                    x,
+                    y,
+                    rotation,
+                    block,
+                    config,
+                });
             }
         }
         teams.push((team, plans));
@@ -390,6 +506,7 @@ pub fn read_team_blocks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<(i32, V
 pub fn write_team_blocks<W: Write>(
     output: &mut Writes<W>,
     teams: &[(i32, Vec<BlockPlan>)],
+    position: &impl Fn(&crate::world::BuildingRef) -> crate::TilePosition,
 ) -> io::Result<()> {
     output.write_i32(teams.len() as i32)?;
     for (team, plans) in teams {
@@ -399,10 +516,11 @@ pub fn write_team_blocks<W: Write>(
             output.write_i16(plan.x)?;
             output.write_i16(plan.y)?;
             output.write_i16(plan.rotation)?;
-            output.write_i16(plan.block)?;
+            output.write_i16(plan.block.id())?;
             type_io::write_object(
                 output,
                 plan.config.as_deref().unwrap_or(&type_io::Object::Null),
+                position,
             )?;
         }
     }

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/heat/HeatConductor.java
 use super::{HeatBlock, HeatConsumer};
 use crate::{
-    ContentId, EntityId,
+    EntityId,
     world::{Block, Building},
 };
 use std::collections::BTreeSet;
@@ -15,16 +15,13 @@ pub trait HeatContext {
         came_from: &mut BTreeSet<EntityId>,
     ) -> f32;
 }
-#[derive(Clone)]
 pub struct HeatConductor {
     pub drawer: crate::world::draw::Drawer,
-    pub block: Block,
     pub visual_max_heat: f32,
     pub split_heat: bool,
 }
 impl HeatConductor {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.update = true;
         block.solid = true;
         block.rotate = true;
@@ -33,7 +30,6 @@ impl HeatConductor {
         block.no_update_disabled = true;
         Self {
             drawer: crate::world::draw::Drawer::default(),
-            block,
             visual_max_heat: 15.0,
             split_heat: false,
         }

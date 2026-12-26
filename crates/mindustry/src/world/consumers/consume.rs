@@ -1,8 +1,9 @@
 // Source: core/src/mindustry/world/consumers/Consume.java
 use super::{
-    ConsumeCoolant, ConsumeItemEfficiency, ConsumeItemExplosive, ConsumeItemFilter,
-    ConsumeItemFlammable, ConsumeItemRadioactive, ConsumeItems, ConsumeLiquid, ConsumeLiquidFilter,
-    ConsumeLiquidFlammable, ConsumeLiquids, ConsumePower,
+    ConsumeCoolant, ConsumeItemCharged, ConsumeItemEfficiency, ConsumeItemExplode,
+    ConsumeItemExplosive, ConsumeItemFilter, ConsumeItemFlammable, ConsumeItemList,
+    ConsumeItemRadioactive, ConsumeItems, ConsumeLiquid, ConsumeLiquidFilter,
+    ConsumeLiquidFlammable, ConsumeLiquids, ConsumePower, LandingPadLiquid,
 };
 use crate::world::{Block, Building};
 use crate::{
@@ -82,22 +83,129 @@ impl ConsumptionState {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum Consumer {
+    LandingPadLiquid(LandingPadLiquid),
     Power(ConsumePower),
     Items(ConsumeItems),
     Liquid(ConsumeLiquid),
     Liquids(ConsumeLiquids),
     ItemFilter(ConsumeItemFilter),
     ItemEfficiency(ConsumeItemEfficiency),
+    ItemExplode(ConsumeItemExplode),
     ItemFlammable(ConsumeItemFlammable),
     ItemExplosive(ConsumeItemExplosive),
     ItemRadioactive(ConsumeItemRadioactive),
+    ItemCharged(ConsumeItemCharged),
+    ItemList(ConsumeItemList),
     LiquidFilter(ConsumeLiquidFilter),
     LiquidFlammable(ConsumeLiquidFlammable),
     Coolant(ConsumeCoolant),
 }
 impl Consumer {
+    pub fn efficiency_with_multiplier(
+        &self,
+        build: &Building,
+        delta: f32,
+        state: ConsumptionState,
+        content: ConsumerContext<'_>,
+        multiplier: Option<f32>,
+    ) -> f32 {
+        let Some(multiplier) = multiplier else {
+            return self.efficiency(build, delta, state, content);
+        };
+        use super::consume_liquid_filter::filter_efficiency_with_multiplier;
+        match self {
+            Self::Items(c) => c.efficiency_with_multiplier(build, state.trigger_valid, multiplier),
+            Self::Liquid(c) => {
+                c.efficiency_with_multiplier(build, delta, state.efficiency_scale, multiplier)
+            }
+            Self::Liquids(c) => {
+                c.efficiency_with_multiplier(build, delta, state.efficiency_scale, multiplier)
+            }
+            Self::LiquidFilter(c) => filter_efficiency_with_multiplier(
+                c.amount,
+                build,
+                delta,
+                content.liquids,
+                c.filter,
+                multiplier,
+            ),
+            Self::LiquidFlammable(c) => filter_efficiency_with_multiplier(
+                c.amount,
+                build,
+                delta,
+                content.liquids,
+                |liquid| c.consumes(liquid),
+                multiplier,
+            ),
+            Self::Coolant(c) => filter_efficiency_with_multiplier(
+                c.amount,
+                build,
+                delta,
+                content.liquids,
+                |liquid| c.consumes(liquid),
+                multiplier,
+            ),
+            _ => self.efficiency(build, delta, state, content),
+        }
+    }
+    pub fn update_with_multiplier(
+        &self,
+        build: &mut Building,
+        delta: f32,
+        content: ConsumerContext<'_>,
+        multiplier: Option<f32>,
+    ) {
+        let Some(multiplier) = multiplier else {
+            self.update(build, delta, content);
+            return;
+        };
+        use super::consume_liquid_filter::update_filter_with_multiplier;
+        match self {
+            Self::LandingPadLiquid(c) => c.liquid.update_with_multiplier(build, delta, multiplier),
+            Self::Liquid(c) => c.update_with_multiplier(build, delta, multiplier),
+            Self::Liquids(c) => c.update_with_multiplier(build, delta, multiplier),
+            Self::LiquidFilter(c) => update_filter_with_multiplier(
+                c.amount,
+                build,
+                delta,
+                content.liquids,
+                c.filter,
+                multiplier,
+            ),
+            Self::LiquidFlammable(c) => update_filter_with_multiplier(
+                c.amount,
+                build,
+                delta,
+                content.liquids,
+                |liquid| c.consumes(liquid),
+                multiplier,
+            ),
+            Self::Coolant(c) => update_filter_with_multiplier(
+                c.amount,
+                build,
+                delta,
+                content.liquids,
+                |liquid| c.consumes(liquid),
+                multiplier,
+            ),
+            _ => self.update(build, delta, content),
+        }
+    }
+    pub fn trigger_with_multiplier(
+        &self,
+        build: &mut Building,
+        content: ConsumerContext<'_>,
+        multiplier: Option<f32>,
+    ) {
+        match (self, multiplier) {
+            (Self::Items(consumer), Some(multiplier)) => {
+                consumer.trigger_with_multiplier(build, multiplier)
+            }
+            _ => self.trigger(build, content),
+        }
+    }
     pub fn display(&self, stats: &mut crate::world::meta::Stats, content: ConsumerContext<'_>) {
         use crate::world::meta::{Stat, StatUnit, StatValue, stat_values};
         let stat = if self.base().booster {
@@ -106,6 +214,7 @@ impl Consumer {
             Stat::INPUT
         };
         match self {
+            Self::LandingPadLiquid(c) => c.display(stats),
             Self::Power(c) => {
                 if c.buffered {
                     stats.add_value(Stat::POWER_CAPACITY, c.capacity);
@@ -115,23 +224,27 @@ impl Consumer {
             }
             Self::Items(c) => stats.add(
                 stat,
-                StatValue::Items {
-                    stacks: c.items.clone(),
-                    display_name: true,
-                    time_period: if stats.time_period < 0.0 {
+                stat_values::required_items(
+                    c.items.clone(),
+                    true,
+                    if stats.time_period < 0.0 {
                         None
                     } else {
                         Some(stats.time_period)
                     },
-                },
+                ),
             ),
             Self::Liquid(c) => stats.add_liquid(stat, c.liquid, c.amount * 60.0, true),
-            Self::Liquids(c) => stats.add(stat, stat_values::liquids(1.0, true, &c.liquids)),
-            Self::ItemFilter(_)
-            | Self::ItemEfficiency(_)
-            | Self::ItemFlammable(_)
-            | Self::ItemExplosive(_)
-            | Self::ItemRadioactive(_) => {
+            Self::Liquids(c) => stats.add(
+                stat,
+                stat_values::required_liquids(1.0, true, c.liquids.clone()),
+            ),
+            Self::ItemEfficiency(c) => c.display(stats, content.items),
+            Self::ItemExplode(c) => c.display(stats),
+            Self::ItemFlammable(c) => c.display(stats, content.items),
+            Self::ItemExplosive(c) => c.display(stats, content.items),
+            Self::ItemRadioactive(c) => c.display(stats, content.items),
+            Self::ItemFilter(_) => {
                 let stacks = content
                     .items
                     .iter()
@@ -150,6 +263,39 @@ impl Consumer {
                     },
                 );
             }
+            Self::ItemList(c) => stats.add(
+                stat,
+                StatValue::ItemFilter {
+                    items: content
+                        .items
+                        .iter()
+                        .filter(|item| c.consumes(item))
+                        .map(|item| item.id)
+                        .collect(),
+                    time_period: stats.time_period,
+                },
+            ),
+            Self::ItemCharged(c) => stats.add(
+                stat,
+                StatValue::ItemEfficiency {
+                    entries: content
+                        .items
+                        .iter()
+                        .filter(|item| c.consumes(item))
+                        .map(|item| {
+                            (
+                                item.id,
+                                c.item_efficiency_multiplier(item),
+                                c.item_duration_multipliers
+                                    .as_ref()
+                                    .and_then(|multipliers| multipliers.get(&item.id).copied())
+                                    .unwrap_or(1.0),
+                            )
+                        })
+                        .collect(),
+                    time_period: stats.time_period,
+                },
+            ),
             Self::LiquidFilter(c) => stats.add(
                 stat,
                 StatValue::Sequence(
@@ -187,15 +333,19 @@ impl Consumer {
     }
     pub fn base(&self) -> &Consume {
         match self {
+            Self::LandingPadLiquid(c) => &c.liquid.base,
             Self::Power(c) => &c.base,
             Self::Items(c) => &c.base,
             Self::Liquid(c) => &c.base,
             Self::Liquids(c) => &c.base,
             Self::ItemFilter(c) => &c.base,
             Self::ItemEfficiency(c) => &c.filter.base,
+            Self::ItemExplode(c) => &c.base,
             Self::ItemFlammable(c) => &c.base,
             Self::ItemExplosive(c) => &c.base,
             Self::ItemRadioactive(c) => &c.base,
+            Self::ItemCharged(c) => &c.base,
+            Self::ItemList(c) => &c.base,
             Self::LiquidFilter(c) => &c.base,
             Self::LiquidFlammable(c) => &c.base,
             Self::Coolant(c) => &c.base,
@@ -206,15 +356,19 @@ impl Consumer {
     }
     pub fn base_mut(&mut self) -> &mut Consume {
         match self {
+            Self::LandingPadLiquid(c) => &mut c.liquid.base,
             Self::Power(c) => &mut c.base,
             Self::Items(c) => &mut c.base,
             Self::Liquid(c) => &mut c.base,
             Self::Liquids(c) => &mut c.base,
             Self::ItemFilter(c) => &mut c.base,
             Self::ItemEfficiency(c) => &mut c.filter.base,
+            Self::ItemExplode(c) => &mut c.base,
             Self::ItemFlammable(c) => &mut c.base,
             Self::ItemExplosive(c) => &mut c.base,
             Self::ItemRadioactive(c) => &mut c.base,
+            Self::ItemCharged(c) => &mut c.base,
+            Self::ItemList(c) => &mut c.base,
             Self::LiquidFilter(c) => &mut c.base,
             Self::LiquidFlammable(c) => &mut c.base,
             Self::Coolant(c) => &mut c.base,
@@ -225,15 +379,19 @@ impl Consumer {
     }
     pub fn apply(&self, block: &mut Block, content: ConsumerContext<'_>) {
         match self {
+            Self::LandingPadLiquid(c) => c.liquid.apply(block),
             Self::Power(c) => c.apply(block),
             Self::Items(c) => c.apply(block),
             Self::Liquid(c) => c.apply(block),
             Self::Liquids(c) => c.apply(block),
             Self::ItemFilter(c) => c.apply(block, content.items),
             Self::ItemEfficiency(c) => c.filter.apply(block, content.items),
+            Self::ItemExplode(c) => c.apply(block),
             Self::ItemFlammable(c) => c.apply(block, content.items),
             Self::ItemExplosive(c) => c.apply(block, content.items),
             Self::ItemRadioactive(c) => c.apply(block, content.items),
+            Self::ItemCharged(c) => c.apply(block, content.items),
+            Self::ItemList(c) => c.apply(block, content.items),
             Self::LiquidFilter(c) => c.apply(block, content.liquids),
             Self::LiquidFlammable(c) => c.apply(block, content.liquids),
             Self::Coolant(c) => c.apply(block, content.liquids),
@@ -247,7 +405,9 @@ impl Consumer {
         content: ConsumerContext<'_>,
     ) -> f32 {
         match self {
+            Self::LandingPadLiquid(c) => c.efficiency(build),
             Self::Power(c) => c.efficiency(build),
+            Self::ItemExplode(c) => c.efficiency(build),
             Self::Items(c) => c.efficiency(build, state.trigger_valid),
             Self::Liquid(c) => c.efficiency(build, delta, state.efficiency_scale),
             Self::Liquids(c) => c.efficiency(build, delta, state.efficiency_scale),
@@ -259,6 +419,8 @@ impl Consumer {
             Self::ItemFlammable(c) => c.efficiency(build, content.items, state.trigger_valid),
             Self::ItemExplosive(c) => c.efficiency(build, content.items, state.trigger_valid),
             Self::ItemRadioactive(c) => c.efficiency(build, content.items, state.trigger_valid),
+            Self::ItemCharged(c) => c.efficiency(build, content.items, state.trigger_valid),
+            Self::ItemList(c) => c.efficiency(build, content.items, state.trigger_valid),
             Self::LiquidFilter(c) => c.efficiency(build, delta, content.liquids),
             Self::LiquidFlammable(c) => c.efficiency(build, delta, content.liquids),
             Self::Coolant(c) => c.efficiency(build, delta, content.liquids),
@@ -266,6 +428,12 @@ impl Consumer {
     }
     pub fn update(&self, build: &mut Building, delta: f32, content: ConsumerContext<'_>) {
         match self {
+            // This consumer invokes world callbacks; its canonical pass uses
+            // ConsumerRef::update_item_explode without retaining this borrow.
+            Self::ItemExplode(_) => {
+                unreachable!("ConsumeItemExplode updates through the canonical consumption pass")
+            }
+            Self::LandingPadLiquid(c) => c.liquid.update(build, delta),
             Self::Liquid(c) => c.update(build, delta),
             Self::Liquids(c) => c.update(build, delta),
             Self::LiquidFilter(c) => c.update(build, delta, content.liquids),
@@ -277,6 +445,8 @@ impl Consumer {
             | Self::ItemEfficiency(_)
             | Self::ItemFlammable(_)
             | Self::ItemExplosive(_)
+            | Self::ItemCharged(_)
+            | Self::ItemList(_)
             | Self::ItemRadioactive(_) => {}
         }
     }
@@ -285,9 +455,12 @@ impl Consumer {
             Self::Items(c) => c.trigger(build),
             Self::ItemFilter(c) => c.trigger(build, content.items),
             Self::ItemEfficiency(c) => c.filter.trigger(build, content.items),
+            Self::ItemExplode(c) => c.trigger(build),
             Self::ItemFlammable(c) => c.trigger(build, content.items),
             Self::ItemExplosive(c) => c.trigger(build, content.items),
             Self::ItemRadioactive(c) => c.trigger(build, content.items),
+            Self::ItemCharged(c) => c.trigger(build, content.items),
+            Self::ItemList(c) => c.trigger(build, content.items),
             _ => {}
         }
     }
@@ -297,8 +470,11 @@ impl Consumer {
             self,
             Self::ItemFilter(_)
                 | Self::ItemEfficiency(_)
+                | Self::ItemExplode(_)
                 | Self::ItemFlammable(_)
                 | Self::ItemExplosive(_)
+                | Self::ItemCharged(_)
+                | Self::ItemList(_)
                 | Self::ItemRadioactive(_)
         )
     }
@@ -312,10 +488,17 @@ impl Consumer {
         match self {
             Self::ItemFilter(c) => c.consumes(item),
             Self::ItemEfficiency(c) => c.filter.consumes(item),
+            Self::ItemExplode(c) => c.consumes(item),
             Self::ItemFlammable(c) => c.consumes(item),
             Self::ItemExplosive(c) => c.consumes(item),
             Self::ItemRadioactive(c) => c.consumes(item),
-            Self::Items(c) => c.items.iter().any(|stack| stack.item == item.id),
+            Self::ItemCharged(c) => c.consumes(item),
+            Self::ItemList(c) => c.consumes(item),
+            Self::Items(c) => c
+                .items
+                .borrow()
+                .iter()
+                .any(|stack| stack.borrow().item == item.id),
             _ => false,
         }
     }
@@ -323,9 +506,12 @@ impl Consumer {
         match self {
             Self::ItemFilter(c) => c.get_consumed(build, items),
             Self::ItemEfficiency(c) => c.filter.get_consumed(build, items),
+            Self::ItemExplode(c) => c.get_consumed(build, items),
             Self::ItemFlammable(c) => c.get_consumed(build, items),
             Self::ItemExplosive(c) => c.get_consumed(build, items),
             Self::ItemRadioactive(c) => c.get_consumed(build, items),
+            Self::ItemCharged(c) => c.get_consumed(build, items),
+            Self::ItemList(c) => c.get_consumed(build, items),
             _ => None,
         }
     }
@@ -333,9 +519,12 @@ impl Consumer {
         match self {
             Self::ItemFilter(c) => c.efficiency_multiplier(build, content.items),
             Self::ItemEfficiency(c) => c.filter.efficiency_multiplier(build, content.items),
+            Self::ItemExplode(c) => c.efficiency_multiplier(build, content.items),
             Self::ItemFlammable(c) => c.efficiency_multiplier(build, content.items),
             Self::ItemExplosive(c) => c.efficiency_multiplier(build, content.items),
             Self::ItemRadioactive(c) => c.efficiency_multiplier(build, content.items),
+            Self::ItemCharged(c) => c.efficiency_multiplier(build, content.items),
+            Self::ItemList(c) => c.efficiency_multiplier(build, content.items),
             Self::LiquidFilter(c) => c.efficiency_multiplier(build, content.liquids),
             Self::LiquidFlammable(c) => c.efficiency_multiplier(build, content.liquids),
             Self::Coolant(c) => {

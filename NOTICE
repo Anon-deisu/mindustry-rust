@@ -15,6 +15,58 @@ Arc
   docs/licenses/ARC-LICENSE.
   Rust translations of Arc code are modifications of the original Java code.
 
+OpenJDK Java 17 numeric formatting
+  Upstream: https://github.com/openjdk/jdk17u
+  Selected baseline: jdk-17+35 (Java 17 GA)
+  Revision: dfacda488bfbe2e11e8d607a6d08527710286982
+  Copyright (c) 1996, 2016, Oracle and/or its affiliates (FloatingDecimal).
+  Copyright (c) 2013, 2020, Oracle and/or its affiliates (FDBigInteger).
+  Rust adaptations: crates/mindustry/src/arc/util/floating_decimal.rs and
+  crates/mindustry/src/arc/util/fd_big_integer.rs. These files retain their
+  original copyright notices and GPL version 2 only with the Classpath
+  exception. The exception is extended to these Rust adaptations.
+  The complete upstream license and exception are reproduced in
+  docs/licenses/OPENJDK17-LICENSE; exact source hashes and implementation
+  scope are recorded in docs/licenses/OPENJDK17-SOURCES.json.
+  This port selects a fixed Java 17 formatting baseline; Mindustry's build
+  and CI target Java 17 but do not pin this exact JDK patch/build.
+  Only binary-to-ASCII conversion and its required integer helpers are
+  adapted, not the full OpenJDK library or ASCII-to-binary parser. Their
+  location under arc/util does not make them Arc/Apache-licensed code.
+  The Classpath exception permits linking with independent modules under
+  their respective licenses. The adapted OpenJDK component retains its own
+  GPL-2.0-only terms and exception; the independent Mindustry implementation
+  retains its GPL-3.0 license.
+
+FreeType 2.14.3
+  Upstream: https://github.com/freetype/freetype
+  Tag: VER-2-14-3
+  Revision: 0a0221a1347e2f1e07c395263540026e9a0aa7c7
+  Portions of this software are copyright (c) 2026 The FreeType Project
+  (https://freetype.org). All rights reserved.
+  The native font engine version follows the pinned Arc build definition.
+  Its unmodified C sources and headers are in vendor/freetype-2.14.3;
+  source-lock.json records every included upstream blob and SHA256.
+  This distribution selects the FreeType License (FTL), reproduced in
+  docs/licenses/FREETYPE-LICENSE and vendor/freetype-2.14.3/docs/FTL.TXT.
+  The upstream LICENSE.TXT and alternate GPLv2 text are retained in vendor.
+  Arc's five-module configuration is generated in the Rust build output;
+  the vendor source files are not edited to replace their original config.
+  The bundled gzip/zlib sources retain Jean-loup Gailly and Mark Adler's
+  zlib license in src/gzip/zlib.h. HarfBuzz-derived autofit files and the
+  BDF/PCF-derived files retain their own copyright and permissive license
+  notices; their upstream notices remain in the vendored source files.
+
+freetype-sys Rust FFI declarations
+  Crate: freetype-sys 0.23.0
+  Source archive: https://static.crates.io/crates/freetype-sys/freetype-sys-0.23.0.crate
+  Copyright (c) 2014 PistonDevelopers; MIT License.
+  The original license is retained in crates/native/freetype-sys/LICENSE.
+  src/lib.rs and src/tt_tables.rs retain the original declarations with
+  provenance comments added. Archive and file hashes are recorded in
+  docs/licenses/FREETYPE-SYS-SOURCES.json. The local build script uses the
+  separately pinned FreeType 2.14.3 engine described above.
+
 Source file provenance is recorded in Rust Source comments and the generated
 docs/port-manifest.json. Binary assets originate from the pinned official
 Mindustry tree and retain their original content. Resource credits, embedded

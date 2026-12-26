@@ -1,17 +1,20 @@
 // Source: core/src/mindustry/world/blocks/distribution/Conveyor.java
+use super::ItemWorldView;
 
-use super::{ItemWorld, TransportKind};
+use super::ItemWorld;
 use crate::{ContentId, TilePosition};
 use std::io::{self, Read, Write};
 
 pub const ITEM_SPACE: f32 = 0.4;
 pub const CAPACITY: usize = 3;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Conveyor {
     pub speed: f32,
     pub displayed_speed: f32,
     pub push_units: bool,
+    pub junction_replacement: Option<crate::ctype::ContentRef>,
+    pub bridge_replacement: Option<crate::ctype::ContentRef>,
 }
 
 impl Default for Conveyor {
@@ -20,6 +23,8 @@ impl Default for Conveyor {
             speed: 0.0,
             displayed_speed: 0.0,
             push_units: true,
+            junction_replacement: None,
+            bridge_replacement: None,
         }
     }
 }
@@ -41,8 +46,8 @@ pub struct ConveyorBuild {
     pub xs: [f32; CAPACITY],
     pub ys: [f32; CAPACITY],
     pub len: usize,
-    pub next: Option<TilePosition>,
-    pub next_conveyor: Option<TilePosition>,
+    pub next: Option<crate::world::BuildingRef>,
+    pub next_conveyor: Option<crate::world::BuildingRef>,
     pub aligned: bool,
     pub last_inserted: usize,
     pub mid: usize,
@@ -79,24 +84,20 @@ impl Default for ConveyorBuild {
 impl ConveyorBuild {
     pub const VERSION: u8 = 1;
 
-    pub fn on_proximity_update(
+    pub fn apply_proximity(
         &mut self,
-        world: &impl ItemWorld,
-        position: TilePosition,
         blending: [i32; 5],
+        next: Option<crate::world::BuildingRef>,
+        next_conveyor: Option<crate::world::BuildingRef>,
+        aligned: bool,
     ) {
         self.blend_bits = blending[0];
         self.blend_scale_x = blending[1];
         self.blend_scale_y = blending[2];
         self.blending = blending[4];
-        let b = world.building(position);
-        self.next = world.nearby(position, b.rotation);
-        self.next_conveyor = self.next.filter(|&id| {
-            world.kind(id) == TransportKind::Conveyor && world.building(id).team == b.team
-        });
-        self.aligned = self
-            .next_conveyor
-            .is_some_and(|id| world.building(id).rotation == b.rotation);
+        self.next = next;
+        self.next_conveyor = next_conveyor;
+        self.aligned = aligned;
     }
 
     pub fn should_ambient_sound(&self) -> bool {
@@ -106,7 +107,7 @@ impl ConveyorBuild {
     pub fn animation_frame(
         &self,
         block: &Conveyor,
-        world: &impl ItemWorld,
+        world: &impl super::TransportWorldView,
         position: TilePosition,
         time: f32,
         editor: bool,
@@ -119,88 +120,11 @@ impl ConveyorBuild {
         }
     }
 
-    pub fn update(
-        &mut self,
-        block: &Conveyor,
-        world: &mut impl ConveyorWorld,
-        position: TilePosition,
-        delta: f32,
-    ) -> ConveyorActivity {
-        self.min_item = 1.0;
-        self.mid = 0;
-        if self.len == 0 && (world.building(position).time_scale - 1.0).abs() <= 0.000001 {
-            self.clog_heat = 0.0;
-            return ConveyorActivity::Sleep;
-        }
-        let next_max = if self.aligned {
-            1.0 - (ITEM_SPACE - world.conveyor_min_item(self.next_conveyor.unwrap())).max(0.0)
-        } else {
-            1.0
-        };
-        let moved = block.speed * world.building(position).edelta(delta);
-        for i in (0..self.len).rev() {
-            let next_pos = if i == self.len - 1 {
-                100.0
-            } else {
-                self.ys[i + 1]
-            } - ITEM_SPACE;
-            let movement = (next_pos - self.ys[i]).max(0.0).min(moved);
-            self.ys[i] += movement;
-            if self.ys[i] > next_max {
-                self.ys[i] = next_max;
-            }
-            if self.ys[i] > 0.5 && i > 0 {
-                self.mid = i - 1;
-            }
-            self.xs[i] = approach(self.xs[i], 0.0, moved * 2.0);
-            if self.ys[i] >= 1.0 && self.pass(world, position, self.ids[i]) {
-                if self.aligned {
-                    world.set_last_conveyor_x(self.next_conveyor.unwrap(), self.xs[i]);
-                }
-                world
-                    .building_mut(position)
-                    .items
-                    .as_mut()
-                    .unwrap()
-                    .remove(self.ids[i], (self.len - i) as i32);
-                self.len = i.min(self.len);
-            } else if self.ys[i] < self.min_item {
-                self.min_item = self.ys[i];
-            }
-        }
-        if self.min_item < ITEM_SPACE + if self.blend_bits == 1 { 0.3 } else { 0.0 } {
-            self.clog_heat = approach(self.clog_heat, 1.0, delta / 60.0);
-        } else {
-            self.clog_heat = 0.0;
-        }
-        ConveyorActivity::Awake
-    }
-
-    pub fn pass(
+    pub fn accept_item<K: Copy + Eq>(
         &self,
-        world: &mut impl ItemWorld,
-        position: TilePosition,
-        item: ContentId,
-    ) -> bool {
-        if item == -1 {
-            return false;
-        }
-        if let Some(next) = self.next {
-            if world.building(next).team == world.building(position).team
-                && world.accept_item(next, position, item)
-            {
-                world.handle_item(next, position, item);
-                return true;
-            }
-        }
-        false
-    }
-
-    pub fn accept_item(
-        &self,
-        world: &impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &impl ItemWorldView<K>,
+        position: K,
+        source: K,
     ) -> bool {
         if self.len >= CAPACITY {
             return false;
@@ -212,20 +136,35 @@ impl ConveyorBuild {
         let direction = (facing - world.building(position).rotation).abs();
         ((direction == 0 && self.min_item >= ITEM_SPACE)
             || (direction % 2 == 1 && self.min_item > 0.7))
-            && !(world.block(world.building(source).block).rotate && self.next == Some(source))
+            && !(world.block(&world.building(source).block).rotate
+                && self
+                    .next
+                    .as_ref()
+                    .is_some_and(|next| world.building(source).reference == *next))
     }
 
-    pub fn handle_item(
+    pub fn handle_item<K: Copy + Eq>(
         &mut self,
-        world: &mut impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &mut impl ItemWorld<K>,
+        position: K,
+        source: K,
+        item: ContentId,
+    ) {
+        let facing = world.facing_direction(source, position);
+        self.handle_item_building(world.building_mut(position), facing, item);
+    }
+    pub fn handle_item_building(
+        &mut self,
+        building: &mut crate::world::Building,
+        facing: i32,
         item: ContentId,
     ) {
         if self.len >= CAPACITY {
             return;
         }
-        let angle = world.facing_direction(source, position) - world.building(position).rotation;
+        // ConveyorBuild.handleItem wakes the building before inserting the item.
+        building.no_sleep();
+        let angle = facing - building.rotation;
         let x = if angle == -1 || angle == 3 {
             1.0
         } else if angle == 1 || angle == -3 {
@@ -233,12 +172,7 @@ impl ConveyorBuild {
         } else {
             0.0
         };
-        world
-            .building_mut(position)
-            .items
-            .as_mut()
-            .unwrap()
-            .add(item, 1);
+        building.items.as_mut().unwrap().add(item, 1);
         let index = if angle.abs() == 0 { 0 } else { self.mid };
         self.add(index);
         self.xs[index] = x;
@@ -270,6 +204,8 @@ impl ConveyorBuild {
                 .unwrap()
                 .add(item, 1);
         }
+        // The Java override calls noSleep() after accepting a stack.
+        world.building_mut(position).no_sleep();
     }
 
     pub fn remove_stack(
@@ -279,6 +215,18 @@ impl ConveyorBuild {
         item: ContentId,
         amount: i32,
     ) -> i32 {
+        self.remove_stack_from_building(world.building_mut(position), item, amount)
+    }
+    pub fn remove_stack_from_building(
+        &mut self,
+        building: &mut crate::world::Building,
+        item: ContentId,
+        amount: i32,
+    ) -> i32 {
+        // This override removes from the conveyor's parallel arrays directly,
+        // so it must perform the wake-up that Building.removeStack normally
+        // performs.
+        building.no_sleep();
         let mut removed = 0;
         for _ in 0..amount {
             for i in 0..self.len {
@@ -289,12 +237,7 @@ impl ConveyorBuild {
                 }
             }
         }
-        world
-            .building_mut(position)
-            .items
-            .as_mut()
-            .unwrap()
-            .remove(item, removed);
+        building.items.as_mut().unwrap().remove(item, removed);
         removed
     }
 
@@ -393,17 +336,17 @@ impl ConveyorBuild {
     pub fn unit_impulse(
         &self,
         block: &Conveyor,
-        world: &impl ItemWorld,
-        position: TilePosition,
+        building: &mut crate::world::Building,
         unit_x: f32,
         unit_y: f32,
         tile_size: f32,
         delta: f32,
     ) -> Option<(f32, f32)> {
-        let b = world.building(position);
+        let b = building;
         if !block.push_units || self.clog_heat > 0.5 || !b.enabled {
             return None;
         }
+        b.no_sleep();
         let (tx, ty) = match b.rotation.rem_euclid(4) {
             0 => (1.0f32, 0.0f32),
             1 => (0.0, 1.0),
@@ -434,10 +377,48 @@ impl ConveyorBuild {
     }
 }
 
-fn approach(value: f32, target: f32, amount: f32) -> f32 {
-    if value < target {
-        (value + amount).min(target)
-    } else {
-        (value - amount).max(target)
+impl super::runtime::LogisticsRuntime {
+    pub fn unit_on(
+        world: &mut crate::core::World,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        receiver: &crate::world::BuildingRef,
+        unit: &mut crate::entities::Unit,
+        delta: f32,
+    ) {
+        use super::runtime::{LogisticsBlock, LogisticsState};
+        use crate::world::blocks::defense::block_unit_world::resolve_building;
+
+        let building = resolve_building(world, access, receiver, Some(&*unit), None);
+        let Some(definition) = world
+            .logistics
+            .definitions
+            .get(&building.block.object_id())
+            .cloned()
+        else {
+            return;
+        };
+        let definition = definition.borrow();
+        let (LogisticsBlock::Conveyor(config) | LogisticsBlock::ArmoredConveyor(config)) =
+            &*definition
+        else {
+            return;
+        };
+        let (x, y) = (unit.x, unit.y);
+        let impulse = super::state_refs::with_build_state(
+            world,
+            access,
+            receiver,
+            Some(&mut *unit),
+            None,
+            |building, state| {
+                let LogisticsState::Conveyor(state) = state.unwrap() else {
+                    unreachable!("Conveyor definition owns ConveyorBuild");
+                };
+                state.unit_impulse(config, building, x, y, crate::world::TILE_SIZE, delta)
+            },
+        );
+        if let Some((x, y)) = impulse {
+            unit.impulse(crate::arc::math::Vec2::new(x, y));
+        }
     }
 }

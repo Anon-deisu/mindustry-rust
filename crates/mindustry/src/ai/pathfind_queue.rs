@@ -47,11 +47,7 @@ impl PathfindQueue {
     }
 
     pub fn peek(&self) -> i32 {
-        if self.empty() {
-            0
-        } else {
-            self.queue[0]
-        }
+        if self.empty() { 0 } else { self.queue[0] }
     }
 
     pub fn clear(&mut self) {

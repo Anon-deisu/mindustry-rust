@@ -16,3 +16,13 @@ crc32fast.workspace = true
 sha2.workspace = true
 lz4_flex.workspace = true
 zip.workspace = true
+socket2.workspace = true
+regex.workspace = true
+boa_engine.workspace = true
+uuid.workspace = true
+
+icu_datetime.workspace = true
+icu_calendar.workspace = true
+icu_locale.workspace = true
+writeable.workspace = true
+jiff.workspace = true

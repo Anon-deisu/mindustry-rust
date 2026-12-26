@@ -3,10 +3,12 @@ use super::{Mathf, Rand, Vec2};
 pub struct Angles;
 impl Angles {
     pub fn forward_distance(a: f32, b: f32) -> f32 {
-        (a - b).abs()
+        // Distance when rotating in the positive (counter-clockwise) direction.
+        // Arc normalizes this to one turn; using abs() breaks values crossing 0.
+        (b - a).rem_euclid(360.0)
     }
     pub fn backward_distance(a: f32, b: f32) -> f32 {
-        360.0 - (a - b).abs()
+        (a - b).rem_euclid(360.0)
     }
     pub fn angle_dist(a: f32, b: f32) -> f32 {
         let a = Mathf::modulo(a, 360.0);

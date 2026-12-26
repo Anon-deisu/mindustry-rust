@@ -88,6 +88,71 @@ pub fn parse(text: &str) -> Result<SerdeValue, ParseError> {
 pub fn parse_hjson(text: &str) -> Result<SerdeValue, ParseError> {
     parse_hjson_document(text).map(Jval::into_serde)
 }
+/// JsonReader.parse(...).asStringArray: scalar numbers and booleans are converted;
+/// null stays null. The array conversion uses numeric values, not child lexemes.
+pub fn parse_string_array(text: &str) -> Result<Vec<Option<String>>, ParseError> {
+    let mut parser = Parser::new(text, false);
+    parser.space();
+    if !parser.take('[') {
+        return Err(parser.error("Value is not an array"));
+    }
+    parser.is_array = true;
+    let mut values = Vec::new();
+    parser.space();
+    while !parser.take(']') {
+        let start = parser.index;
+        let quoted = parser.current() == Some('"');
+        let value = parser.value()?;
+        let converted = match value {
+            Jval::Null => None,
+            Jval::Bool(value) => Some(value.to_string()),
+            Jval::Number(value) => Some(if value.is_f64() {
+                crate::arc::util::floating_decimal::double_to_java_string(value.as_f64().unwrap())
+            } else {
+                value.to_string()
+            }),
+            Jval::String(value) => {
+                // JsonReader accepts overflowing Double.parseDouble numbers; serde Number cannot hold them.
+                let raw: String = parser.chars[start..parser.index].iter().collect();
+                if !quoted
+                    && raw.trim().contains(['.', 'e', 'E'])
+                    && raw
+                        .trim()
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | 'e' | 'E'))
+                {
+                    match raw.trim().parse::<f64>() {
+                        Ok(number) if !number.is_finite() => Some(
+                            if number.is_sign_negative() {
+                                "-Infinity"
+                            } else {
+                                "Infinity"
+                            }
+                            .into(),
+                        ),
+                        _ => Some(value),
+                    }
+                } else {
+                    Some(value)
+                }
+            }
+            Jval::Array(_) | Jval::Object(_) => {
+                return Err(parser.error("Value cannot be converted to string"));
+            }
+        };
+        values.push(converted);
+        parser.space();
+        if parser.take(',') {
+            parser.space();
+        }
+        if parser.current().is_none() {
+            return Err(parser.error("End of input while parsing an array"));
+        }
+    }
+    parser.end(Jval::Null)?;
+    Ok(values)
+}
+
 pub fn normalize_hjson(text: &str) -> Result<String, ParseError> {
     Ok(parse_hjson_document(text)?.to_plain())
 }

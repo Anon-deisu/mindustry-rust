@@ -1,0 +1,1400 @@
+// Source: core/src/mindustry/ui/dialogs/JoinDialog.java
+use super::network_widgets::{DialogFrame, append_text};
+use crate::{
+    arc::{
+        graphics::Color,
+        settings::{SettingValue, Settings},
+        util::strings::strip_colors,
+    },
+    core::Version,
+    graphics::draw::{DrawList, FontKind, align},
+    net::{Host, server_group::ServerGroup},
+    ui::{
+        Bundle, Styles, UiInput,
+        element::{Bounds, WHITE, rgba},
+    },
+};
+use serde::{Deserialize, Serialize};
+
+/// JoinDialog.Server: only the persisted address, not a second network Host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedServer {
+    pub ip: String,
+    pub port: i32,
+}
+impl SavedServer {
+    pub fn parse(text: &str) -> Self {
+        let ipv6 = text.matches(':').count() > 1;
+        let parts = if ipv6 {
+            text.strip_prefix('[')
+                .and_then(|address| address.split_once("]:"))
+        } else {
+            text.rsplit_once(':').filter(|(_, port)| !port.is_empty())
+        };
+        match parts {
+            Some((ip, port)) => match port.parse() {
+                Ok(port) => Self {
+                    ip: ip.into(),
+                    port,
+                },
+                // Upstream setIP keeps the complete user text on a malformed port.
+                Err(_) => Self {
+                    ip: text.into(),
+                    port: 6567,
+                },
+            },
+            None => Self {
+                ip: text.into(),
+                port: 6567,
+            },
+        }
+    }
+    pub fn display_ip(&self) -> String {
+        if self.port == 6567 {
+            self.ip.clone()
+        } else if self.ip.matches(':').count() > 1 {
+            format!("[{}]:{}", self.ip, self.port)
+        } else {
+            format!("{}:{}", self.ip, self.port)
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JoinCommand {
+    Name(String),
+    ChooseColor,
+    AddressDraft(String),
+    SaveServers(Vec<SavedServer>),
+    Setting {
+        key: String,
+        value: bool,
+    },
+    Discover {
+        generation: u64,
+    },
+    Ping {
+        generation: u64,
+        index: usize,
+        ip: String,
+        port: i32,
+    },
+    RefreshCommunity {
+        generation: u64,
+    },
+    PingReconnect {
+        generation: u64,
+        ip: String,
+        port: i32,
+    },
+    Connect {
+        ip: String,
+        port: i32,
+    },
+    CancelConnect,
+}
+
+struct RemoteServer {
+    address: SavedServer,
+    host: Option<Host>,
+    refreshing: bool,
+    error: Option<String>,
+}
+struct CommunityGroup {
+    group: ServerGroup,
+    hidden: bool,
+    favorite: bool,
+    hosts: Vec<Host>,
+}
+enum Popup {
+    Address { index: Option<usize>, value: String },
+    Delete(usize),
+    Info(String),
+}
+enum RowKind {
+    Section(usize),
+    Local(usize),
+    Remote(usize),
+    Group(usize),
+    Community(usize, usize),
+    Message(String),
+    Search,
+}
+struct Row {
+    bounds: Bounds,
+    kind: RowKind,
+}
+
+pub struct JoinDialog {
+    pub shown: bool,
+    pub mobile: bool,
+    pub steam: bool,
+    pub name: String,
+    pub color: Color,
+    pub network_active: bool,
+    pub connecting: bool,
+    pub reconnecting: bool,
+    pub discovery_running: bool,
+    pub community_enabled: bool,
+    pub community_status: String,
+    pub last_address: Option<SavedServer>,
+    pub error: Option<String>,
+    pub generation: u64,
+    frame: DialogFrame,
+    version: Version,
+    remote: Vec<RemoteServer>,
+    local: Vec<Host>,
+    groups: Vec<CommunityGroup>,
+    collapsed: [bool; 3],
+    sort_ping: bool,
+    show_hidden: bool,
+    search: String,
+    scroll: f32,
+    focused: usize,
+    popup: Option<Popup>,
+    address_draft: String,
+    reconnect_generation: u64,
+    reconnect_elapsed: f32,
+}
+impl Default for JoinDialog {
+    fn default() -> Self {
+        Self {
+            shown: false,
+            mobile: false,
+            steam: false,
+            name: String::new(),
+            color: Color::WHITE,
+            network_active: false,
+            connecting: false,
+            reconnecting: false,
+            discovery_running: false,
+            community_enabled: true,
+            community_status: "Community server catalog: awaiting backend connection".into(),
+            last_address: None,
+            error: None,
+            generation: 0,
+            frame: DialogFrame::default(),
+            version: Version::custom(),
+            remote: Vec::new(),
+            local: Vec::new(),
+            groups: Vec::new(),
+            collapsed: [false; 3],
+            sort_ping: true,
+            show_hidden: false,
+            search: String::new(),
+            scroll: 0.0,
+            focused: 1,
+            popup: None,
+            address_draft: String::new(),
+            reconnect_generation: 0,
+            reconnect_elapsed: 0.0,
+        }
+    }
+}
+impl JoinDialog {
+    pub fn load(&mut self, settings: &Settings, version: &Version) {
+        self.name = settings.get_string_or("name", "").into();
+        self.color = Color::rgba8888(settings.get_int_or("color-0", -1) as u32);
+        self.version = version.clone();
+        self.steam = version.is_steam;
+        self.address_draft = settings.get_string_or("ip", "").into();
+        self.sort_ping = settings.get_bool_or("sort-servers-ping", true);
+        self.community_enabled = settings.get_bool_or("communityservers", true);
+        for (index, key) in ["@servers.local", "@servers.remote", "@servers.global"]
+            .into_iter()
+            .enumerate()
+        {
+            self.collapsed[index] = settings.get_bool_or(&format!("collapsed-{key}"), false);
+        }
+        let saved: Vec<SavedServer> = settings.get_json("servers", Vec::new);
+        self.remote = saved
+            .into_iter()
+            .map(|address| RemoteServer {
+                address,
+                host: None,
+                refreshing: false,
+                error: None,
+            })
+            .collect();
+    }
+    pub fn show(&mut self) {
+        self.shown = true;
+        self.scroll = 0.0;
+        self.error = None;
+    }
+    pub fn show_info_once(&mut self, settings: &mut Settings) {
+        if !self.steam && !settings.get_bool_or("joininfo", false) {
+            settings.put("joininfo", SettingValue::Bool(true));
+            self.popup = Some(Popup::Info("@join.info".into()));
+        }
+    }
+    pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.frame.resize(width, height, scale);
+    }
+    pub fn refresh(&mut self) -> Vec<JoinCommand> {
+        self.generation += 1;
+        self.error = None;
+        self.discovery_running = true;
+        self.local.clear();
+        for group in &mut self.groups {
+            group.hosts.clear();
+        }
+        let mut commands = vec![JoinCommand::Discover {
+            generation: self.generation,
+        }];
+        for (index, server) in self.remote.iter_mut().enumerate() {
+            server.refreshing = true;
+            server.error = None;
+            commands.push(JoinCommand::Ping {
+                generation: self.generation,
+                index,
+                ip: server.address.ip.clone(),
+                port: server.address.port,
+            });
+        }
+        if self.community_enabled {
+            commands.push(JoinCommand::RefreshCommunity {
+                generation: self.generation,
+            });
+        }
+        commands
+    }
+    pub fn add_local_host(&mut self, generation: u64, host: Host) {
+        if generation != self.generation {
+            return;
+        }
+        self.local.push(host);
+    }
+    pub fn refresh_local(&mut self) -> Vec<JoinCommand> {
+        self.local.clear();
+        self.discovery_running = true;
+        self.error = None;
+        vec![JoinCommand::Discover {
+            generation: self.generation,
+        }]
+    }
+    pub fn finish_discovery(&mut self, generation: u64, result: Result<(), String>) {
+        if generation != self.generation {
+            return;
+        }
+        self.discovery_running = false;
+        if let Err(message) = result {
+            self.error = Some(message);
+        }
+    }
+    pub fn ping_result(&mut self, generation: u64, index: usize, result: Result<Host, String>) {
+        if generation != self.generation {
+            return;
+        }
+        let server = &mut self.remote[index];
+        server.refreshing = false;
+        match result {
+            Ok(host) => {
+                server.host = Some(host);
+                server.error = None;
+            }
+            Err(message) => {
+                server.error = Some(message);
+            }
+        }
+    }
+    pub fn set_community_groups(&mut self, groups: Vec<ServerGroup>, settings: &Settings) {
+        self.groups = groups
+            .into_iter()
+            .map(|group| CommunityGroup {
+                hidden: settings.get_bool_or(&format!("{}-hidden", group.key()), false),
+                favorite: settings.get_bool_or(&format!("{}-favorite", group.key()), false),
+                group,
+                hosts: Vec::new(),
+            })
+            .collect();
+    }
+    pub fn add_community_host(&mut self, generation: u64, group: usize, host: Host) {
+        if generation != self.generation {
+            return;
+        }
+        self.groups[group].hosts.push(host);
+    }
+    /// Source Timer.schedule(1, 1): probe once per second until a real reply.
+    pub fn reconnect(&mut self) -> Vec<JoinCommand> {
+        if self
+            .last_address
+            .as_ref()
+            .is_none_or(|address| address.ip.is_empty())
+        {
+            return Vec::new();
+        }
+        self.reconnect_generation += 1;
+        self.reconnect_elapsed = 0.0;
+        self.reconnecting = true;
+        self.connecting = true;
+        self.shown = true;
+        self.error = None;
+        Vec::new()
+    }
+    pub fn update(&mut self, delta_ticks: f32) -> Vec<JoinCommand> {
+        if !self.reconnecting {
+            return Vec::new();
+        }
+        self.reconnect_elapsed += delta_ticks;
+        if self.reconnect_elapsed < 60.0 {
+            return Vec::new();
+        }
+        self.reconnect_elapsed -= 60.0;
+        let address = self.last_address.as_ref().unwrap();
+        vec![JoinCommand::PingReconnect {
+            generation: self.reconnect_generation,
+            ip: address.ip.clone(),
+            port: address.port,
+        }]
+    }
+    pub fn reconnect_ping_result(
+        &mut self,
+        generation: u64,
+        result: Result<Host, String>,
+        bundle: &Bundle,
+    ) -> Vec<JoinCommand> {
+        if !self.reconnecting || generation != self.reconnect_generation {
+            return Vec::new();
+        }
+        // The original error callback keeps polling; it does not report a connection.
+        if result.is_err() {
+            return Vec::new();
+        }
+        self.reconnecting = false;
+        self.connecting = false;
+        self.connect(self.last_address.clone().unwrap(), None, bundle)
+    }
+    fn cancel_reconnect_timer(&mut self) {
+        self.reconnecting = false;
+        self.reconnect_generation += 1;
+        self.reconnect_elapsed = 0.0;
+    }
+    /// Only call after the real connection callback. TCP registration is not a world ACK.
+    pub fn connected(&mut self) {
+        self.cancel_reconnect_timer();
+        self.connecting = false;
+        self.shown = false;
+        self.popup = None;
+    }
+    pub fn connection_failed(&mut self, message: String) {
+        self.cancel_reconnect_timer();
+        self.connecting = false;
+        self.error = Some(message);
+    }
+    pub fn connection_cancelled(&mut self) {
+        self.cancel_reconnect_timer();
+        self.connecting = false;
+    }
+    pub fn set_color(&mut self, color: Color) {
+        self.color = color;
+    }
+    pub fn saved_servers(&self) -> Vec<SavedServer> {
+        self.remote
+            .iter()
+            .map(|server| server.address.clone())
+            .collect()
+    }
+    fn target_width(&self) -> f32 {
+        (self.frame.width * 0.9).min(550.0 * self.frame.scale)
+    }
+    fn columns(&self) -> usize {
+        ((self.frame.width * 0.9 / self.target_width()) as usize).clamp(1, 4)
+    }
+    fn pane(&self) -> Bounds {
+        let width = self.target_width() * self.columns() as f32;
+        Bounds::new(
+            (self.frame.width - width) / 2.0,
+            84.0 * self.frame.scale,
+            width,
+            self.frame.height - 230.0 * self.frame.scale,
+        )
+    }
+    fn name_field(&self) -> Bounds {
+        let width = self.target_width();
+        Bounds::new(
+            (self.frame.width - width) / 2.0 + 64.0 * self.frame.scale,
+            self.frame.height - 130.0 * self.frame.scale,
+            width - 130.0 * self.frame.scale,
+            54.0 * self.frame.scale,
+        )
+    }
+    fn color_button(&self) -> Bounds {
+        let b = self.name_field();
+        Bounds::new(
+            b.x + b.width + 8.0 * self.frame.scale,
+            b.y,
+            54.0 * self.frame.scale,
+            54.0 * self.frame.scale,
+        )
+    }
+    fn help_button(&self) -> Bounds {
+        Bounds::new(
+            self.frame.width - 68.0 * self.frame.scale,
+            8.0 * self.frame.scale,
+            60.0 * self.frame.scale,
+            64.0 * self.frame.scale,
+        )
+    }
+    fn matches(&self, group: &CommunityGroup, host: &Host) -> bool {
+        self.search.is_empty()
+            || [
+                group.group.name.as_str(),
+                host.name.as_str(),
+                host.description.as_str(),
+                host.map_name.as_str(),
+                host.mode_name.as_deref().unwrap_or(""),
+            ]
+            .into_iter()
+            .any(|text| strip_colors(text).to_lowercase().contains(&self.search))
+    }
+    fn rows(&self) -> (Vec<Row>, f32) {
+        let p = self.pane();
+        let s = self.frame.scale;
+        let mut y = p.y + p.height + self.scroll;
+        let mut rows = Vec::new();
+        let columns = self.columns();
+        let width = self.target_width();
+        for section in 0..if self.community_enabled { 3 } else { 2 } {
+            y -= 56.0 * s;
+            rows.push(Row {
+                bounds: Bounds::new(p.x, y, p.width, 52.0 * s),
+                kind: RowKind::Section(section),
+            });
+            if self.collapsed[section] {
+                continue;
+            }
+            if section == 0 || section == 1 {
+                let count = if section == 0 {
+                    self.local.len()
+                } else {
+                    self.remote.len()
+                };
+                if section == 0 && count == 0 {
+                    y -= 66.0 * s;
+                    rows.push(Row {
+                        bounds: Bounds::new(p.x, y, p.width, 62.0 * s),
+                        kind: RowKind::Message(
+                            if self.discovery_running {
+                                "@hosts.discovering.any"
+                            } else {
+                                "@hosts.none"
+                            }
+                            .into(),
+                        ),
+                    });
+                }
+                for index in 0..count {
+                    if index % columns == 0 {
+                        y -= 212.0 * s;
+                    }
+                    rows.push(Row {
+                        bounds: Bounds::new(
+                            p.x + (index % columns) as f32 * width,
+                            y,
+                            width - 6.0 * s,
+                            206.0 * s,
+                        ),
+                        kind: if section == 0 {
+                            RowKind::Local(index)
+                        } else {
+                            RowKind::Remote(index)
+                        },
+                    });
+                }
+            } else {
+                y -= 64.0 * s;
+                rows.push(Row {
+                    bounds: Bounds::new(p.x, y, p.width, 54.0 * s),
+                    kind: RowKind::Search,
+                });
+                let mut groups: Vec<_> = self
+                    .groups
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, group)| self.show_hidden || !group.hidden)
+                    .collect();
+                groups.sort_by(|(_, a), (_, b)| {
+                    b.favorite
+                        .cmp(&a.favorite)
+                        .then_with(|| b.group.prioritized.cmp(&a.group.prioritized))
+                        .then_with(|| {
+                            if self.sort_ping {
+                                a.hosts
+                                    .iter()
+                                    .map(|host| host.ping)
+                                    .min()
+                                    .cmp(&b.hosts.iter().map(|host| host.ping).min())
+                            } else {
+                                b.hosts
+                                    .iter()
+                                    .filter(|host| {
+                                        !strip_colors(&host.name).to_lowercase().contains("hub")
+                                    })
+                                    .map(|host| host.players)
+                                    .max()
+                                    .cmp(
+                                        &a.hosts
+                                            .iter()
+                                            .filter(|host| {
+                                                !strip_colors(&host.name)
+                                                    .to_lowercase()
+                                                    .contains("hub")
+                                            })
+                                            .map(|host| host.players)
+                                            .max(),
+                                    )
+                            }
+                        })
+                });
+                if groups.is_empty() {
+                    y -= 70.0 * s;
+                    rows.push(Row {
+                        bounds: Bounds::new(p.x, y, p.width, 64.0 * s),
+                        kind: RowKind::Message(self.community_status.clone()),
+                    });
+                }
+                for (group_index, group) in groups {
+                    let hosts: Vec<_> = group
+                        .hosts
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, host)| self.matches(group, host))
+                        .collect();
+                    if hosts.is_empty() && !group.favorite && !group.group.prioritized {
+                        continue;
+                    }
+                    y -= 46.0 * s;
+                    rows.push(Row {
+                        bounds: Bounds::new(p.x, y, p.width, 42.0 * s),
+                        kind: RowKind::Group(group_index),
+                    });
+                    for (position, (host_index, _)) in hosts.into_iter().enumerate() {
+                        if position % columns == 0 {
+                            y -= 180.0 * s;
+                        }
+                        rows.push(Row {
+                            bounds: Bounds::new(
+                                p.x + (position % columns) as f32 * width,
+                                y,
+                                width - 6.0 * s,
+                                174.0 * s,
+                            ),
+                            kind: RowKind::Community(group_index, host_index),
+                        });
+                    }
+                }
+            }
+        }
+        (rows, p.y + p.height + self.scroll - y)
+    }
+    fn buttons(&self) -> Vec<(usize, Bounds, bool)> {
+        if let Some(popup) = &self.popup {
+            return match popup {
+                Popup::Info(_) => vec![(20, self.frame.footer(0, 1), true)],
+                Popup::Address { value, .. } => vec![
+                    (20, self.frame.footer(0, 2), true),
+                    (
+                        21,
+                        self.frame.footer(1, 2),
+                        !value.is_empty() && !self.network_active,
+                    ),
+                    (22, self.frame.center(320.0, 54.0), true),
+                ],
+                Popup::Delete(_) => vec![
+                    (20, self.frame.footer(0, 2), true),
+                    (21, self.frame.footer(1, 2), true),
+                ],
+            };
+        }
+        if self.connecting {
+            return vec![(5, self.frame.footer(0, 1), true)];
+        }
+        let mut buttons = vec![
+            (0, self.frame.footer(0, 2), true),
+            (3, self.frame.footer(1, 2), !self.network_active),
+            (1, self.name_field(), true),
+            (2, self.color_button(), true),
+        ];
+        if !self.steam && !self.mobile {
+            buttons.push((6, self.help_button(), true));
+        }
+        let p = self.pane();
+        let s = self.frame.scale;
+        for row in self.rows().0 {
+            let b = row.bounds;
+            if b.y + b.height <= p.y || b.y >= p.y + p.height {
+                continue;
+            }
+            let clip = |b: Bounds| {
+                Bounds::new(
+                    b.x,
+                    b.y.max(p.y),
+                    b.width,
+                    (b.y + b.height).min(p.y + p.height) - b.y.max(p.y),
+                )
+            };
+            match row.kind {
+                RowKind::Section(section) => {
+                    buttons.push((10 + section, clip(b), true));
+                    if section == 2 {
+                        buttons.push((
+                            13,
+                            clip(Bounds::new(
+                                b.x + b.width - 130.0 * s,
+                                b.y,
+                                40.0 * s,
+                                b.height,
+                            )),
+                            true,
+                        ));
+                        buttons.push((
+                            14,
+                            clip(Bounds::new(
+                                b.x + b.width - 85.0 * s,
+                                b.y,
+                                40.0 * s,
+                                b.height,
+                            )),
+                            true,
+                        ));
+                    }
+                }
+                RowKind::Local(index) => {
+                    buttons.push((100_000 + index, clip(b), !self.network_active))
+                }
+                RowKind::Remote(index) => {
+                    buttons.push((1000 + index * 8, clip(b), !self.network_active));
+                    for operation in 1..=5 {
+                        buttons.push((
+                            1000 + index * 8 + operation,
+                            clip(Bounds::new(
+                                b.x + b.width - (6 - operation) as f32 * 34.0 * s,
+                                b.y + b.height - 36.0 * s,
+                                34.0 * s,
+                                36.0 * s,
+                            )),
+                            (operation != 1 || index > 0)
+                                && (operation != 2 || index + 1 < self.remote.len()),
+                        ));
+                    }
+                }
+                RowKind::Search => buttons.push((15, clip(b), true)),
+                RowKind::Group(group) => {
+                    buttons.push((
+                        200_000 + group * 2,
+                        clip(Bounds::new(
+                            b.x + b.width - 90.0 * s,
+                            b.y,
+                            40.0 * s,
+                            b.height,
+                        )),
+                        true,
+                    ));
+                    buttons.push((
+                        200_001 + group * 2,
+                        clip(Bounds::new(
+                            b.x + b.width - 45.0 * s,
+                            b.y,
+                            40.0 * s,
+                            b.height,
+                        )),
+                        true,
+                    ));
+                }
+                RowKind::Community(group, host) => buttons.push((
+                    1_000_000 + group * 10_000 + host,
+                    clip(b),
+                    !self.network_active,
+                )),
+                RowKind::Message(message) => {
+                    if message == "@hosts.none" {
+                        buttons.push((
+                            4,
+                            clip(Bounds::new(
+                                b.x + b.width - 70.0 * s,
+                                b.y,
+                                70.0 * s,
+                                b.height,
+                            )),
+                            true,
+                        ));
+                    }
+                }
+            }
+        }
+        buttons.reverse(); // Children intercept the parent card/section click.
+        buttons
+    }
+    fn connect(
+        &mut self,
+        address: SavedServer,
+        version: Option<i32>,
+        bundle: &Bundle,
+    ) -> Vec<JoinCommand> {
+        if self.name.trim().is_empty() {
+            self.popup = Some(Popup::Info(bundle.resolve("@noname").into()));
+            return Vec::new();
+        }
+        if let Some(version) = version.filter(|version| {
+            *version != self.version.build && *version != -1 && self.version.build != -1
+        }) {
+            let reason = if version > self.version.build {
+                "@server.kicked.clientOutdated"
+            } else {
+                "@server.kicked.serverOutdated"
+            };
+            self.popup = Some(Popup::Info(format!(
+                "{}\n{}",
+                bundle.resolve(reason),
+                bundle.format(
+                    "server.versions",
+                    &[&self.version.build.to_string(), &version.to_string()]
+                )
+            )));
+            return Vec::new();
+        }
+        self.last_address = Some(address.clone());
+        self.connecting = true;
+        self.error = None;
+        vec![JoinCommand::Connect {
+            ip: address.ip,
+            port: address.port,
+        }]
+    }
+    pub fn connect_to(&mut self, ip: String, port: i32, bundle: &Bundle) -> Vec<JoinCommand> {
+        self.connect(SavedServer { ip, port }, None, bundle)
+    }
+    fn accept_popup(&mut self) -> Vec<JoinCommand> {
+        let popup = self.popup.take().unwrap();
+        match popup {
+            Popup::Address { index, value } => {
+                let server = RemoteServer {
+                    address: SavedServer::parse(&value),
+                    host: None,
+                    refreshing: true,
+                    error: None,
+                };
+                match index {
+                    Some(index) => self.remote[index] = server,
+                    None => self.remote.push(server),
+                }
+            }
+            Popup::Delete(index) => {
+                self.remote.remove(index);
+            }
+            Popup::Info(_) => return Vec::new(),
+        }
+        let mut commands = vec![JoinCommand::SaveServers(self.saved_servers())];
+        commands.extend(self.refresh());
+        commands
+    }
+    fn activate(&mut self, id: usize, bundle: &Bundle) -> Vec<JoinCommand> {
+        match id {
+            0 => self.shown = false,
+            1 | 15 => self.focused = id,
+            2 => return vec![JoinCommand::ChooseColor],
+            3 => {
+                self.popup = Some(Popup::Address {
+                    index: None,
+                    value: self.address_draft.clone(),
+                })
+            }
+            4 => return self.refresh_local(),
+            5 => {
+                self.cancel_reconnect_timer();
+                return vec![JoinCommand::CancelConnect];
+            }
+            6 => self.popup = Some(Popup::Info("@join.info".into())),
+            10..=12 => {
+                let section = id - 10;
+                self.collapsed[section] = !self.collapsed[section];
+                return vec![JoinCommand::Setting {
+                    key: format!(
+                        "collapsed-{}",
+                        ["@servers.local", "@servers.remote", "@servers.global"][section]
+                    ),
+                    value: self.collapsed[section],
+                }];
+            }
+            13 => {
+                self.sort_ping = !self.sort_ping;
+                return vec![JoinCommand::Setting {
+                    key: "sort-servers-ping".into(),
+                    value: self.sort_ping,
+                }];
+            }
+            14 => self.show_hidden = !self.show_hidden,
+            20 => self.popup = None,
+            21 => return self.accept_popup(),
+            22 => {}
+            1000..=99_999 => {
+                let index = (id - 1000) / 8;
+                match (id - 1000) % 8 {
+                    0 => {
+                        let server = &self.remote[index];
+                        let address = server
+                            .host
+                            .as_ref()
+                            .map(|host| SavedServer {
+                                ip: host.address.clone(),
+                                port: host.port,
+                            })
+                            .unwrap_or_else(|| server.address.clone());
+                        return self.connect(
+                            address,
+                            server.host.as_ref().map(|host| host.version),
+                            bundle,
+                        );
+                    }
+                    1 | 2 => {
+                        let other = if (id - 1000) % 8 == 1 {
+                            index - 1
+                        } else {
+                            index + 1
+                        };
+                        self.remote.swap(index, other);
+                        let mut commands = vec![JoinCommand::SaveServers(self.saved_servers())];
+                        commands.extend(self.refresh());
+                        return commands;
+                    }
+                    3 => {
+                        let server = &mut self.remote[index];
+                        server.refreshing = true;
+                        return vec![JoinCommand::Ping {
+                            generation: self.generation,
+                            index,
+                            ip: server.address.ip.clone(),
+                            port: server.address.port,
+                        }];
+                    }
+                    4 => {
+                        self.popup = Some(Popup::Address {
+                            index: Some(index),
+                            value: self.remote[index].address.display_ip(),
+                        })
+                    }
+                    5 => self.popup = Some(Popup::Delete(index)),
+                    _ => unreachable!(),
+                }
+            }
+            100_000..=199_999 => {
+                let host = &self.local[id - 100_000];
+                return self.connect(
+                    SavedServer {
+                        ip: host.address.clone(),
+                        port: host.port,
+                    },
+                    Some(host.version),
+                    bundle,
+                );
+            }
+            200_000..=999_999 => {
+                let group = &mut self.groups[(id - 200_000) / 2];
+                let favorite = (id - 200_000) % 2 == 0;
+                let value = if favorite {
+                    &mut group.favorite
+                } else {
+                    &mut group.hidden
+                };
+                *value = !*value;
+                return vec![JoinCommand::Setting {
+                    key: format!(
+                        "{}-{}",
+                        group.group.key(),
+                        if favorite { "favorite" } else { "hidden" }
+                    ),
+                    value: *value,
+                }];
+            }
+            1_000_000.. => {
+                let group = (id - 1_000_000) / 10_000;
+                let index = (id - 1_000_000) % 10_000;
+                let host = &self.groups[group].hosts[index];
+                return self.connect(
+                    SavedServer {
+                        ip: host.address.clone(),
+                        port: host.port,
+                    },
+                    Some(host.version),
+                    bundle,
+                );
+            }
+            _ => unreachable!(),
+        }
+        Vec::new()
+    }
+    pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<JoinCommand> {
+        match event {
+            UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
+            UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons()),
+            UiInput::PointerUp => {
+                let pressed = self.frame.pressed.take();
+                if let Some(id) = self
+                    .frame
+                    .hits(self.buttons())
+                    .filter(|id| Some(*id) == pressed)
+                {
+                    return self.activate(id, bundle);
+                }
+            }
+            UiInput::KeyEscape => {
+                if self.connecting {
+                    self.cancel_reconnect_timer();
+                    return vec![JoinCommand::CancelConnect];
+                }
+                if self.popup.take().is_none() {
+                    self.shown = false;
+                }
+            }
+            UiInput::KeyF5 if self.popup.is_none() && !self.connecting => return self.refresh(),
+            UiInput::KeyEnter => {
+                if matches!(&self.popup, Some(Popup::Address { value, .. }) if !value.is_empty() && !self.network_active)
+                    || matches!(self.popup, Some(Popup::Delete(_)))
+                {
+                    return self.accept_popup();
+                }
+                if self.focused == 15 && self.popup.is_none() {
+                    return vec![JoinCommand::RefreshCommunity {
+                        generation: self.generation,
+                    }];
+                }
+            }
+            UiInput::Text(text) if !self.connecting => {
+                if let Some(Popup::Address { value, .. }) = &mut self.popup {
+                    append_text(value, &text, 100);
+                    self.address_draft = value.clone();
+                    return vec![JoinCommand::AddressDraft(value.clone())];
+                } else if self.popup.is_none() {
+                    if self.focused == 1 {
+                        append_text(&mut self.name, &text, 40);
+                        return vec![JoinCommand::Name(self.name.clone())];
+                    }
+                    append_text(&mut self.search, &text.to_lowercase(), 100);
+                }
+            }
+            UiInput::KeyBackspace if !self.connecting => {
+                if let Some(Popup::Address { value, .. }) = &mut self.popup {
+                    value.pop();
+                    self.address_draft = value.clone();
+                    return vec![JoinCommand::AddressDraft(value.clone())];
+                } else if self.popup.is_none() {
+                    if self.focused == 1 {
+                        self.name.pop();
+                        return vec![JoinCommand::Name(self.name.clone())];
+                    }
+                    self.search.pop();
+                }
+            }
+            UiInput::Scroll { amount } if self.popup.is_none() => {
+                self.scroll = (self.scroll + amount * 48.0 * self.frame.scale)
+                    .clamp(0.0, (self.rows().1 - self.pane().height).max(0.0));
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+    pub fn version_string(&self, host: &Host, bundle: &Bundle) -> String {
+        if host.version == -1 {
+            bundle.format(
+                "server.version",
+                &[bundle.resolve("@server.custombuild"), ""],
+            )
+        } else if host.version == 0 {
+            bundle.resolve("@server.outdated").into()
+        } else if host.version != self.version.build && self.version.build != -1 {
+            format!(
+                "\n{} {}",
+                bundle.format(
+                    "server.version",
+                    &[&host.version.to_string(), &host.version_type]
+                ),
+                bundle.resolve(if host.version < self.version.build {
+                    "@server.outdated"
+                } else {
+                    "@server.outdated.client"
+                })
+            )
+        } else if host.version == self.version.build && host.version_type == self.version.kind {
+            String::new()
+        } else {
+            bundle.format(
+                "server.version",
+                &[
+                    &host.version.to_string(),
+                    if host.version_type == "official" {
+                        ""
+                    } else {
+                        &host.version_type
+                    },
+                ],
+            )
+        }
+    }
+    fn draw_host(&self, list: &mut DrawList, bundle: &Bundle, host: &Host, bounds: Bounds) {
+        let s = self.frame.scale;
+        list.color = rgba(0x323232dd);
+        list.nine_patch("white-pane", bounds.rect(), s);
+        let version = self.version_string(host, bundle);
+        let limit = if host.player_limit > 0 {
+            format!("{}/{}", host.players, host.player_limit)
+        } else {
+            host.players.to_string()
+        };
+        let mut newlines = 0;
+        let description: String = host
+            .description
+            .chars()
+            .filter(|ch| {
+                if *ch == '\n' {
+                    newlines += 1;
+                    newlines < 3
+                } else {
+                    true
+                }
+            })
+            .collect();
+        let mut text = format!("[accent]{}   {}", host.name, version).replace('\n', " ");
+        if !description.is_empty() {
+            text.push_str(&format!("\n[gray]{description}"));
+        }
+        text.push_str(&format!(
+            "\n[lightgray]{}\n{} / {}",
+            bundle.format(
+                if host.players == 1 && host.player_limit <= 0 {
+                    "players.single"
+                } else {
+                    "players"
+                },
+                &[&limit]
+            ),
+            bundle
+                .format("save.map", &[&host.map_name])
+                .replace('\n', " "),
+            host.mode_name
+                .as_deref()
+                .map(str::to_owned)
+                .unwrap_or_else(|| bundle
+                    .resolve(&format!("@{}", host.mode.name_key()))
+                    .to_owned()),
+        ));
+        if host.ping > 0 {
+            text.push_str(&format!("\n{}ms", host.ping));
+        }
+        list.push_clip(bounds.rect());
+        self.frame.label(
+            list,
+            bundle,
+            &text,
+            Bounds::new(
+                bounds.x + 10.0 * s,
+                bounds.y + 8.0 * s,
+                bounds.width - 20.0 * s,
+                bounds.height - 16.0 * s,
+            ),
+        );
+        list.pop_clip();
+    }
+    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+        self.frame.background(list, bundle, styles, "@joingame");
+        if let Some(popup) = &self.popup {
+            match popup {
+                Popup::Address { value, .. } => {
+                    self.frame.field(
+                        list,
+                        self.frame.center(320.0, 54.0),
+                        value,
+                        true,
+                        !value.is_empty(),
+                    );
+                    self.frame.button(
+                        list,
+                        bundle,
+                        styles,
+                        20,
+                        self.frame.footer(0, 2),
+                        "@cancel",
+                        true,
+                    );
+                    self.frame.button(
+                        list,
+                        bundle,
+                        styles,
+                        21,
+                        self.frame.footer(1, 2),
+                        "@ok",
+                        !value.is_empty() && !self.network_active,
+                    );
+                }
+                Popup::Delete(_) => {
+                    self.frame.label(
+                        list,
+                        bundle,
+                        "@server.delete",
+                        self.frame.center(400.0, 100.0),
+                    );
+                    self.frame.button(
+                        list,
+                        bundle,
+                        styles,
+                        20,
+                        self.frame.footer(0, 2),
+                        "@cancel",
+                        true,
+                    );
+                    self.frame.button(
+                        list,
+                        bundle,
+                        styles,
+                        21,
+                        self.frame.footer(1, 2),
+                        "@ok",
+                        true,
+                    );
+                }
+                Popup::Info(text) => {
+                    self.frame
+                        .label(list, bundle, text, self.frame.center(500.0, 180.0));
+                    self.frame.button(
+                        list,
+                        bundle,
+                        styles,
+                        20,
+                        self.frame.footer(0, 1),
+                        "@ok",
+                        true,
+                    );
+                }
+            }
+            list.reset();
+            return;
+        }
+        if self.connecting {
+            self.frame.label(
+                list,
+                bundle,
+                if self.reconnecting {
+                    "@reconnecting"
+                } else {
+                    "@connecting"
+                },
+                self.frame.center(400.0, 100.0),
+            );
+            self.frame.button(
+                list,
+                bundle,
+                styles,
+                5,
+                self.frame.footer(0, 1),
+                "@cancel",
+                true,
+            );
+            list.reset();
+            return;
+        }
+        let name = self.name_field();
+        let s = self.frame.scale;
+        self.frame.label(
+            list,
+            bundle,
+            "@name",
+            Bounds::new(name.x - 64.0 * s, name.y, 60.0 * s, name.height),
+        );
+        self.frame
+            .field(list, name, &self.name, self.focused == 1, true);
+        let color = self.color_button();
+        list.color = self.color;
+        list.rect(color.x, color.y, color.width, color.height);
+        let p = self.pane();
+        list.push_clip(p.rect());
+        for row in self.rows().0 {
+            let b = row.bounds;
+            match row.kind {
+                RowKind::Section(section) => {
+                    list.color = rgba(0xffd37fff);
+                    list.rect(b.x, b.y, b.width, 3.0 * s);
+                    list.text(
+                        bundle.resolve(
+                            ["@servers.local", "@servers.remote", "@servers.global"][section],
+                        ),
+                        [b.x + 10.0 * s, b.y + b.height / 2.0],
+                        s,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Default,
+                    );
+                    self.frame.icon_button(
+                        list,
+                        styles,
+                        10 + section,
+                        Bounds::new(b.x + b.width - 40.0 * s, b.y, 40.0 * s, b.height),
+                        if self.collapsed[section] {
+                            "downOpen"
+                        } else {
+                            "upOpen"
+                        },
+                        "emptyi",
+                        true,
+                        false,
+                    );
+                    if section == 2 {
+                        self.frame.icon_button(
+                            list,
+                            styles,
+                            13,
+                            Bounds::new(b.x + b.width - 130.0 * s, b.y, 40.0 * s, b.height),
+                            if self.sort_ping {
+                                "chartBar"
+                            } else {
+                                "players"
+                            },
+                            "emptyi",
+                            true,
+                            false,
+                        );
+                        self.frame.icon_button(
+                            list,
+                            styles,
+                            14,
+                            Bounds::new(b.x + b.width - 85.0 * s, b.y, 40.0 * s, b.height),
+                            if self.show_hidden { "eye" } else { "eyeOff" },
+                            "emptyi",
+                            true,
+                            false,
+                        );
+                    }
+                }
+                RowKind::Message(message) => {
+                    self.frame.label(list, bundle, &message, b);
+                    if message == "@hosts.none" {
+                        self.frame.icon_button(
+                            list,
+                            styles,
+                            4,
+                            Bounds::new(b.x + b.width - 70.0 * s, b.y, 70.0 * s, b.height),
+                            "refresh",
+                            "defaulti",
+                            true,
+                            false,
+                        );
+                    }
+                }
+                RowKind::Search => self.frame.field(
+                    list,
+                    b,
+                    if self.search.is_empty() {
+                        bundle.resolve("@search")
+                    } else {
+                        &self.search
+                    },
+                    self.focused == 15,
+                    true,
+                ),
+                RowKind::Local(index) => self.draw_host(list, bundle, &self.local[index], b),
+                RowKind::Community(group, host) => {
+                    self.draw_host(list, bundle, &self.groups[group].hosts[host], b)
+                }
+                RowKind::Group(index) => {
+                    let group = &self.groups[index];
+                    self.frame.label(list, bundle, &group.group.name, b);
+                    self.frame.icon_button(
+                        list,
+                        styles,
+                        200_000 + index * 2,
+                        Bounds::new(b.x + b.width - 90.0 * s, b.y, 40.0 * s, b.height),
+                        "star",
+                        "emptyi",
+                        true,
+                        group.favorite,
+                    );
+                    self.frame.icon_button(
+                        list,
+                        styles,
+                        200_001 + index * 2,
+                        Bounds::new(b.x + b.width - 45.0 * s, b.y, 40.0 * s, b.height),
+                        if group.hidden { "eyeOff" } else { "eye" },
+                        "emptyi",
+                        true,
+                        false,
+                    );
+                }
+                RowKind::Remote(index) => {
+                    let remote = &self.remote[index];
+                    let body = Bounds::new(b.x, b.y, b.width, b.height - 36.0 * s);
+                    if remote.refreshing {
+                        self.frame.label(list, bundle, "@server.refreshing", body);
+                    } else if let Some(error) = &remote.error {
+                        self.frame.label(list, bundle, error, body);
+                    } else if let Some(host) = &remote.host {
+                        self.draw_host(list, bundle, host, body);
+                    } else {
+                        self.frame.label(list, bundle, "@host.invalid", body);
+                    }
+                    list.color = rgba(0x454545ff);
+                    list.rect(b.x, b.y + b.height - 36.0 * s, b.width, 36.0 * s);
+                    list.color = WHITE;
+                    list.push_clip([
+                        b.x,
+                        b.y + b.height - 36.0 * s,
+                        b.width - 170.0 * s,
+                        36.0 * s,
+                    ]);
+                    list.text(
+                        remote.address.display_ip(),
+                        [b.x + 8.0 * s, b.y + b.height - 18.0 * s],
+                        s,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Default,
+                    );
+                    list.pop_clip();
+                    for (op, icon) in ["upOpen", "downOpen", "refresh", "pencil", "trash"]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        self.frame.icon_button(
+                            list,
+                            styles,
+                            1001 + index * 8 + op,
+                            Bounds::new(
+                                b.x + b.width - (5 - op) as f32 * 34.0 * s,
+                                b.y + b.height - 36.0 * s,
+                                34.0 * s,
+                                36.0 * s,
+                            ),
+                            icon,
+                            "emptyi",
+                            (op != 0 || index > 0) && (op != 1 || index + 1 < self.remote.len()),
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+        list.pop_clip();
+        for (index, id, text) in [(0, 0, "@back"), (1, 3, "@server.add")] {
+            self.frame.button(
+                list,
+                bundle,
+                styles,
+                id,
+                self.frame.footer(index, 2),
+                text,
+                id != 3 || !self.network_active,
+            );
+        }
+        if !self.steam && !self.mobile {
+            self.frame
+                .button(list, bundle, styles, 6, self.help_button(), "?", true);
+        }
+        if let Some(error) = &self.error {
+            self.frame.label(
+                list,
+                bundle,
+                error,
+                Bounds::new(p.x, p.y + 8.0 * s, p.width, 54.0 * s),
+            );
+        }
+        list.reset();
+    }
+}

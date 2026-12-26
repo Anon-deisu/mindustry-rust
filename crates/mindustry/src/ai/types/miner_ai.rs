@@ -1,16 +1,20 @@
 // Source: core/src/mindustry/ai/types/MinerAI.java
 use super::AiContext;
 use crate::{
-    ContentId, EntityId, TilePosition,
+    ContentId, TilePosition,
     ai::unit_stance::{StanceBits, UnitStance, UnitStances},
     arc::math::Vec2,
-    entities::{comp::unit_comp::Unit, units::ai_controller::AIController},
+    entities::{
+        comp::{miner_comp::core_accept_stack, unit_comp::Unit},
+        units::ai_controller::AIController,
+    },
     type_::UnitType,
+    world::BuildingRef,
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct MinerTransfer {
-    pub building: EntityId,
+    pub building: BuildingRef,
     pub item: ContentId,
     pub amount: i32,
     pub x: f32,
@@ -54,10 +58,11 @@ impl MinerAI {
         command_stances: Option<(&StanceBits, &UnitStances)>,
     ) -> Option<MinerTransfer> {
         let world = context.world;
-        let core = context
-            .state
-            .teams
-            .closest_core(unit.x, unit.y, unit.team, world);
+        let core =
+            context
+                .state
+                .teams
+                .closest_core(unit.x, unit.y, unit.team, world, context.units);
         if !unit.can_mine_any(definition, &context.state.rules) || core.is_none() {
             return None;
         }
@@ -107,10 +112,18 @@ impl MinerAI {
                         .map(|stance| stance.stance.id)
                 });
             }
-            if self
-                .target_item
-                .is_some_and(|item| world.accept_stack(core.tile, item, 1, Some(unit.team)) == 0)
-            {
+            if self.target_item.is_some_and(|item| {
+                core_accept_stack(
+                    world,
+                    context.units,
+                    &context.state.rules,
+                    core,
+                    item,
+                    1,
+                    unit.team,
+                    Some(unit),
+                ) == 0
+            }) {
                 unit.clear_item();
                 unit.mine_tile = None;
                 return None;
@@ -163,15 +176,19 @@ impl MinerAI {
                 return None;
             }
             if unit.within(core.x, core.y, definition.range) {
-                if world.accept_stack(
-                    core.tile,
+                if core_accept_stack(
+                    world,
+                    context.units,
+                    &context.state.rules,
+                    core,
                     unit.stack.item,
                     unit.stack.amount,
-                    Some(unit.team),
+                    unit.team,
+                    Some(unit),
                 ) > 0
                 {
                     transfer = Some(MinerTransfer {
-                        building: core.id,
+                        building: core.object_ref(),
                         item: unit.stack.item,
                         amount: unit.stack.amount,
                         x: unit.x,
@@ -191,16 +208,19 @@ impl MinerAI {
             );
         }
         if !definition.flying {
-            let floor_id = world
+            let air = world.block_ref(crate::content::Blocks::AIR);
+            let floor_ref = world
                 .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == crate::content::Blocks::AIR)
-                .map_or(crate::content::Blocks::AIR, |tile| tile.floor);
-            let floor = &world.floors[&floor_id];
-            unit.update_boosting(
-                definition.boost_when_mining
-                    || world.block(floor_id).is_duct
+                .filter(|tile| tile.block == air)
+                .map_or_else(|| air.clone(), |tile| tile.floor.clone());
+            let boost_floor = {
+                let floor = world.floor(&floor_ref).unwrap();
+                world.resolve_block(&floor_ref).is_duct
                     || floor.damage_taken > 0.0
-                    || floor.is_deep(),
+                    || floor.is_deep()
+            };
+            unit.update_boosting(
+                definition.boost_when_mining || boost_floor,
                 false,
                 definition,
                 world,

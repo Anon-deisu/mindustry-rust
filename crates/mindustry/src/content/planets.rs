@@ -2,10 +2,10 @@
 use super::Blocks;
 use super::{ContentRegistry, DuplicateContentName};
 use crate::ContentId;
-use crate::ctype::ContentType;
+use crate::ctype::{ContentRef, ContentType};
 use crate::{
     arc::graphics::Color,
-    ctype::ContentKey,
+    ctype::ContentValue,
     graphics::{
         g3d::planet_grid::{PlanetGrid, Ptile},
         pal::Pal,
@@ -51,6 +51,7 @@ impl Planets {
             None,
             4.0,
             &mut all,
+            registry.block_reference(Blocks::CORE_SHARD),
         );
         sun.bloom = true;
         sun.accessible = false;
@@ -76,8 +77,9 @@ impl Planets {
             Some(Self::SUN),
             1.0,
             &mut all,
+            registry.block_reference(Blocks::CORE_SHARD),
         );
-        erekir.set_sector_grid(2, item_count);
+        erekir.set_sector_grid(2, item_count, registry.block_reference(Blocks::CORE_SHARD));
         erekir.generator = Some(PlanetGeneratorKind::Erekir);
         erekir.mesh_loader = PlanetMeshSpec::Hex { divisions: 5 };
         erekir.cloud_mesh_loader = vec![
@@ -123,7 +125,7 @@ impl Planets {
         erekir.light_src_to = 0.5;
         erekir.light_dst_from = 0.2;
         erekir.clear_sector_on_lose = true;
-        erekir.default_core = Blocks::CORE_BASTION;
+        erekir.default_core = registry.block_reference(Blocks::CORE_BASTION);
         erekir.icon_color = Color::rgba8888(0xff9266ff);
         erekir.enemy_build_speed_multiplier = 0.4;
         erekir.allow_launch_to_numbered = false;
@@ -142,18 +144,19 @@ impl Planets {
         erekir.campaign_rule_defaults.fog = true;
         erekir.campaign_rule_defaults.hide_spawns = false;
         erekir.campaign_rule_defaults.rts_ai = true;
-        erekir.unlocked_on_land.push(ContentKey {
-            content_type: ContentType::Block,
-            id: Blocks::CORE_BASTION,
-        });
+        erekir.unlocked_on_land.push(ContentValue::Block(
+            registry.block_reference(Blocks::CORE_BASTION),
+        ));
         all.push(erekir);
+        let gier_base = registry.block_reference(Blocks::FERRIC_STONE_WALL);
+        let gier_tint = registry.block_reference(Blocks::CARBON_WALL);
         let gier = Self::asteroid(
             registry,
             &mut all,
             "gier",
             Self::EREKIR,
-            Blocks::FERRIC_STONE_WALL,
-            Blocks::CARBON_WALL,
+            gier_base,
+            gier_tint,
             -5,
             0.4,
             7,
@@ -169,13 +172,15 @@ impl Planets {
             },
         )?;
         all.push(gier);
+        let notva_base = registry.block_reference(Blocks::FERRIC_STONE_WALL);
+        let notva_tint = registry.block_reference(Blocks::BERYLLIC_STONE_WALL);
         let notva = Self::asteroid(
             registry,
             &mut all,
             "notva",
             Self::SUN,
-            Blocks::FERRIC_STONE_WALL,
-            Blocks::BERYLLIC_STONE_WALL,
+            notva_base,
+            notva_tint,
             -4,
             0.55,
             9,
@@ -197,8 +202,9 @@ impl Planets {
             Some(Self::SUN),
             1.0,
             &mut all,
+            registry.block_reference(Blocks::CORE_SHARD),
         );
-        tantros.set_sector_grid(2, item_count);
+        tantros.set_sector_grid(2, item_count, registry.block_reference(Blocks::CORE_SHARD));
         tantros.generator = Some(PlanetGeneratorKind::Tantros);
         tantros.mesh_loader = PlanetMeshSpec::Hex { divisions: 4 };
         tantros.accessible = false;
@@ -216,8 +222,9 @@ impl Planets {
             Some(Self::SUN),
             1.0,
             &mut all,
+            registry.block_reference(Blocks::CORE_SHARD),
         );
-        serpulo.set_sector_grid(3, item_count);
+        serpulo.set_sector_grid(3, item_count, registry.block_reference(Blocks::CORE_SHARD));
         serpulo.load_planet_data = true;
         serpulo.generator = Some(PlanetGeneratorKind::Serpulo);
         serpulo.mesh_loader = PlanetMeshSpec::Hex { divisions: 6 };
@@ -280,17 +287,25 @@ impl Planets {
             ..Pal::SPORE
         };
         serpulo.sector_capture_replacements.extend([
-            (Blocks::METAL_TILES12, Blocks::METAL_TILES11),
-            (Blocks::METAL_TILES6, Blocks::METAL_TILES10),
+            (
+                registry.block_reference(Blocks::METAL_TILES12),
+                registry.block_reference(Blocks::METAL_TILES11),
+            ),
+            (
+                registry.block_reference(Blocks::METAL_TILES6),
+                registry.block_reference(Blocks::METAL_TILES10),
+            ),
         ]);
         all.push(serpulo);
+        let verilus_base = registry.block_reference(Blocks::STONE_WALL);
+        let verilus_tint = registry.block_reference(Blocks::ICE_WALL);
         let verilus = Self::asteroid(
             registry,
             &mut all,
             "verilus",
             Self::SUN,
-            Blocks::STONE_WALL,
-            Blocks::ICE_WALL,
+            verilus_base,
+            verilus_tint,
             -1,
             0.5,
             12,
@@ -313,8 +328,8 @@ impl Planets {
         all: &mut [Planet],
         name: &str,
         parent: ContentId,
-        base: ContentId,
-        tint: ContentId,
+        base: ContentRef,
+        tint: ContentRef,
         seed: i32,
         tint_threshold: f32,
         pieces: i32,
@@ -328,6 +343,7 @@ impl Planets {
             Some(parent),
             0.12,
             all,
+            registry.block_reference(Blocks::CORE_SHARD),
         );
         planet.has_atmosphere = false;
         planet.update_lighting = false;
@@ -337,6 +353,7 @@ impl Planets {
             Ptile::empty(),
             &PlanetGrid::create(0),
             item_count,
+            registry.block_reference(Blocks::CORE_SHARD),
         ));
         planet.cam_radius = 0.68 * scale;
         planet.min_zoom = 0.6;

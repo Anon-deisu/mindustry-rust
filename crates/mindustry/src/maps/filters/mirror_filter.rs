@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/maps/filters/MirrorFilter.java
-use crate::{arc::math::Vec2, world::Tiles};
 use super::{FilterContent, GenerateFilter, GenerateInput};
+use crate::{arc::math::Vec2, world::Tiles};
 
 #[derive(Clone, Debug)]
 pub struct MirrorFilter {
@@ -11,12 +11,23 @@ pub struct MirrorFilter {
 }
 
 impl Default for MirrorFilter {
-    fn default() -> Self { Self { angle: 45, rotate: false, axis_x: 0.5, axis_y: 0.5 } }
+    fn default() -> Self {
+        Self {
+            angle: 45,
+            rotate: false,
+            axis_x: 0.5,
+            axis_y: 0.5,
+        }
+    }
 }
 
 impl MirrorFilter {
     pub fn coord(axis: f32, size: i32) -> f32 {
-        if size <= 1 { 0.0 } else { axis.clamp(0.0, 1.0) * (size as f32 - 1.0) }
+        if size <= 1 {
+            0.0
+        } else {
+            axis.clamp(0.0, 1.0) * (size as f32 - 1.0)
+        }
     }
 
     pub fn mirror(&self, width: i32, height: i32, point: &mut Vec2, start: Vec2, end: Vec2) {
@@ -38,9 +49,21 @@ impl MirrorFilter {
     }
 
     pub fn clip_half_line(vector: &mut Vec2, xmin: f32, ymin: f32, xmax: f32, ymax: f32) {
-        let x = if vector.x < 0.0 { vector.x / xmin } else { vector.x / xmax };
-        let y = if vector.y < 0.0 { vector.y / ymin } else { vector.y / ymax };
-        let max = if x.is_nan() || y.is_nan() { f32::NAN } else { x.abs().max(y.abs()) };
+        let x = if vector.x < 0.0 {
+            vector.x / xmin
+        } else {
+            vector.x / xmax
+        };
+        let y = if vector.y < 0.0 {
+            vector.y / ymin
+        } else {
+            vector.y / ymax
+        };
+        let max = if x.is_nan() || y.is_nan() {
+            f32::NAN
+        } else {
+            x.abs().max(y.abs())
+        };
         let scale = 1.0 / max;
         vector.x *= scale;
         vector.y *= scale;
@@ -52,17 +75,23 @@ impl GenerateFilter for MirrorFilter {
         let mut direction = Vec2::ZERO;
         direction.trns_exact(self.angle.wrapping_sub(90) as f32, 1.0);
         let (dx, dy) = (direction.x, direction.y);
-        let (px, py) = (Self::coord(self.axis_x, input.width), Self::coord(self.axis_y, input.height));
+        let (px, py) = (
+            Self::coord(self.axis_x, input.width),
+            Self::coord(self.axis_y, input.height),
+        );
         let start = Vec2::new(dx + px, dy + py);
         let end = Vec2::new(-dx + px, -dy + py);
         let mut point = Vec2::new(input.x as f32, input.y as f32);
         if !Self::left(start, end, point) {
             self.mirror(input.width, input.height, &mut point, start, end);
             let tile = input.tile(tiles, point.x, point.y);
-            input.floor = tile.floor;
-            if !content.synthetic(tile.block) { input.block = tile.block; }
-            input.overlay = tile.overlay;
-            input.packed_data = GenerateInput::from_tile(tile, input.width, input.height).packed_data;
+            input.floor = tile.floor.clone();
+            if !content.synthetic(&tile.block) {
+                input.block = tile.block.clone();
+            }
+            input.overlay = tile.overlay.clone();
+            input.packed_data =
+                GenerateInput::from_tile(tile, input.width, input.height).packed_data;
         }
     }
 }

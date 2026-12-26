@@ -20,10 +20,12 @@ pub struct LightningTarget {
     pub flying: bool,
     pub grounded: bool,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct LightningBranch {
     pub bullet_type: ContentId,
     pub owner: Option<EntityId>,
+    pub owner_unit: Option<super::unit_ref::UnitRef>,
+    pub owner_building: Option<crate::world::BuildingRef>,
     pub team: TeamId,
     pub color: Color,
     pub damage: f32,
@@ -38,7 +40,13 @@ pub struct LightningBranch {
     pub pierce_cap: i32,
 }
 pub trait LightningContext {
-    fn create_damage_bullet(&mut self, branch: LightningBranch, x: f32, y: f32, rotation: f32);
+    fn create_damage_bullet(
+        &mut self,
+        branch: LightningBranch,
+        x: f32,
+        y: f32,
+        rotation: f32,
+    ) -> std::io::Result<()>;
     fn jitter(&mut self, range: f32) -> f32;
     fn insulated_enemy(&self, team: TeamId, x: i32, y: i32) -> bool;
     fn nearby_enemy_units(&self, team: TeamId, rect: Rect) -> Vec<LightningTarget>;
@@ -46,17 +54,24 @@ pub trait LightningContext {
 }
 pub struct Lightning;
 impl Lightning {
-    pub fn create(context: &mut impl LightningContext, branch: LightningBranch) {
+    pub fn create(
+        context: &mut impl LightningContext,
+        branch: LightningBranch,
+    ) -> std::io::Result<()> {
         let seed = LAST_SEED.fetch_add(1, Ordering::Relaxed);
-        Self::create_seeded(context, branch, seed);
+        Self::create_seeded(context, branch, seed)
     }
-    pub fn create_seeded(context: &mut impl LightningContext, branch: LightningBranch, seed: i32) {
+    pub fn create_seeded(
+        context: &mut impl LightningContext,
+        branch: LightningBranch,
+        seed: i32,
+    ) -> std::io::Result<()> {
         let mut random = Rand::new(seed as i64);
         let mut hit = HashSet::new();
         let mut lines = Vec::new();
         let (mut x, mut y, mut rotation) = (branch.x, branch.y, branch.rotation);
         for _ in 0..branch.length / 2 {
-            context.create_damage_bullet(branch, x, y, rotation);
+            context.create_damage_bullet(branch.clone(), x, y, rotation)?;
             lines.push(Vec2::new(x + context.jitter(3.0), y + context.jitter(3.0)));
             if lines.len() > 1 {
                 let from = lines[lines.len() - 2];
@@ -120,5 +135,6 @@ impl Lightning {
             }
         }
         context.lightning_effect(x, y, rotation, branch.color, lines);
+        Ok(())
     }
 }

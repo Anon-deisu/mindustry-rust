@@ -1,4 +1,5 @@
 pub mod attack_indicators;
+pub mod building_events;
 pub mod campaign_rules;
 pub mod campaign_stats;
 pub mod difficulty;
@@ -12,6 +13,7 @@ pub mod map_objectives;
 mod map_objectives_json;
 pub mod objective_markers;
 pub mod objective_runtime;
+pub mod objective_text;
 pub mod objectives;
 pub mod rules;
 mod rules_json;
@@ -19,10 +21,13 @@ pub mod saves;
 pub mod schematic;
 pub mod schematics;
 mod schematics_generation;
+pub mod schematics_library;
+mod schematics_selection;
 pub mod sector_info;
 pub mod spawn_group;
 mod stats_json;
 pub mod team;
+pub mod team_unit_count;
 pub mod teams;
 pub mod universe;
 pub mod waves;
@@ -38,17 +43,26 @@ pub use gamemode::Gamemode;
 pub use map_markers::{MapMarkers, MarkerChannel};
 pub use map_objectives::{
     MapObjective, MapObjectiveContext, MapObjectiveKind, MapObjectiveUpdateContext, MapObjectives,
+    ObjectiveMembership, ObjectiveRef, collect_map_objectives,
 };
 pub use objective_markers::{MarkerKind, ObjectiveMarker};
 pub use objective_runtime::{ObjectiveEnvironment, ObjectiveRuntimeEvent, update_map_objectives};
 pub use objectives::{Objective, ObjectiveContext};
 pub use rules::{Rules, TeamRule, TeamRules};
-pub use saves::{SaveBackend, SaveFrame, SaveLoadReport, SavePreviewBackend, SaveSlot, Saves};
+pub use saves::{
+    SaveBackend, SaveExportRequest, SaveFrame, SaveLoadReport, SaveLoadRequest, SavePreviewBackend,
+    SaveSlot, SaveWriteRequest, Saves,
+};
 pub use schematic::{Schematic, Stile};
 pub use schematics::{SchematicBlockKind, Schematics};
+pub use schematics_library::{SchematicLibraryContext, SchematicLoadReport, SchematicsLibrary};
 pub use sector_info::{ExportStat, SectorInfo};
 pub use spawn_group::SpawnGroup;
 pub use team::Team;
-pub use teams::{BlockPlan, BlockPlanRef, TeamBuildingIndex, TeamBuildingIndexRef, TeamBuildingIndices, TeamData, Teams};
+pub use team_unit_count::{TeamUnitCount, TeamUnitCountRef, TeamUnitCounts};
+pub use teams::{
+    BlockPlan, BlockPlanRef, TeamBuildingIndex, TeamBuildingIndexRef, TeamBuildingIndices,
+    TeamData, Teams,
+};
 pub use universe::{SchematicHandle, Universe, UniverseEvent};
 pub use waves::Waves;

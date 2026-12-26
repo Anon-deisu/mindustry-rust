@@ -61,11 +61,7 @@ impl Rand {
         self.seed1 = seed1;
     }
     pub fn get_state(&self, seed: i32) -> i64 {
-        if seed == 0 {
-            self.seed0
-        } else {
-            self.seed1
-        }
+        if seed == 0 { self.seed0 } else { self.seed1 }
     }
     pub fn next_long(&mut self) -> i64 {
         let mut s1 = self.seed0 as u64;

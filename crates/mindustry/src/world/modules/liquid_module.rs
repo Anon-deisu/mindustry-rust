@@ -2,7 +2,7 @@
 use super::{
     BlockModule,
     block_module::{read_count, read_f32},
-    flow::Flow,
+    flow::{Flow, FlowClass},
 };
 use crate::ContentId;
 use std::io::{self, Read, Write};
@@ -22,10 +22,16 @@ impl LiquidModule {
         }
     }
     pub fn update_flow(&mut self, time: f32) {
-        let count = self.liquids.len();
-        self.flow
-            .get_or_insert_with(|| Flow::new(count, 6))
-            .update(time);
+        self.update_flow_with_count(time, self.liquids.len());
+    }
+    pub fn update_flow_with_count(&mut self, time: f32, count: usize) {
+        Flow::update(
+            &mut self.flow,
+            &mut self.liquids,
+            FlowClass::Liquids,
+            time,
+            count,
+        );
     }
     pub fn stop_flow(&mut self) {
         self.flow = None;
@@ -70,14 +76,18 @@ impl LiquidModule {
     }
     pub fn handle_flow(&mut self, liquid: ContentId, amount: f32) {
         if let Some(flow) = &mut self.flow {
-            flow.add(liquid as usize, amount.max(0.0));
+            flow.add(liquid as usize, crate::arc::math::Mathf::max_zero(amount));
         }
     }
     pub fn remove(&mut self, liquid: ContentId, amount: f32) {
-        self.add(liquid, (-amount).max(-self.get(liquid)));
+        self.add(
+            liquid,
+            crate::arc::math::Mathf::max(-amount, -self.get(liquid)),
+        );
     }
     pub fn check_array_capacity(&mut self, size: usize) {
         self.liquids.resize(size, 0.0);
+        FlowClass::Liquids.invalidate_arrays();
         self.flow = None;
     }
     pub fn each(&self, mut consumer: impl FnMut(ContentId, f32)) {
@@ -99,14 +109,23 @@ impl LiquidModule {
 }
 impl LiquidModule {
     /// Save content IDs are resolved before indexing the current content array.
-    pub fn read_mapped<R: Read>(&mut self, input: &mut R, legacy: bool, mut map: impl FnMut(ContentId) -> Option<ContentId>) -> io::Result<()> {
+    pub fn read_mapped<R: Read>(
+        &mut self,
+        input: &mut R,
+        legacy: bool,
+        mut map: impl FnMut(ContentId) -> Option<ContentId>,
+    ) -> io::Result<()> {
         self.liquids.fill(0.0);
         for _ in 0..read_count(input, legacy)? {
             let saved_id = read_count(input, legacy)? as ContentId;
             let amount = read_f32(input)?;
-            if let Some(id) = map(saved_id).filter(|id| *id >= 0 && (*id as usize) < self.liquids.len()) {
+            if let Some(id) =
+                map(saved_id).filter(|id| *id >= 0 && (*id as usize) < self.liquids.len())
+            {
                 self.liquids[id as usize] = amount;
-                if amount > self.current_amount() { self.current = id; }
+                if amount > self.current_amount() {
+                    self.current = id;
+                }
             }
         }
         Ok(())

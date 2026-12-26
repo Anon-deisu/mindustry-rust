@@ -45,6 +45,7 @@ impl Default for MoveEffectAbility {
             base: AbilityData {
                 display: false,
                 data: 0.0,
+                ..AbilityData::default()
             },
             min_velocity: 0.08,
             interval: 3.0,
@@ -78,12 +79,10 @@ impl MoveEffectAbility {
             ..Self::default()
         }
     }
-    pub fn update(
-        &mut self,
-        unit: &impl MoveEffectUnit,
-        world: &mut impl MoveEffectWorld,
-        delta: f32,
-    ) {
+    pub fn update<W: MoveEffectWorld>(&mut self, unit: &W::Unit, world: &mut W, delta: f32)
+    where
+        W::Unit: MoveEffectUnit,
+    {
         if world.headless() {
             return;
         }
@@ -115,6 +114,7 @@ impl MoveEffectAbility {
             };
             for _ in 0..self.amount {
                 world.colored_effect(
+                    unit,
                     &self.effect,
                     x + offset.x,
                     y + offset.y,
@@ -125,7 +125,7 @@ impl MoveEffectAbility {
                     }) + self.rotation,
                     color,
                     if self.parentize_effects {
-                        Some(unit.id())
+                        Some(unit.unit_ref())
                     } else {
                         None
                     },

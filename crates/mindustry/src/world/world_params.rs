@@ -8,5 +8,11 @@ pub struct WorldParams {
     pub core_position_override: TilePosition,
 }
 impl Default for WorldParams {
-    fn default() -> Self { Self { seed_offset: 0, save_info: true, core_position_override: 0 } }
+    fn default() -> Self {
+        Self {
+            seed_offset: 0,
+            save_info: true,
+            core_position_override: 0,
+        }
+    }
 }

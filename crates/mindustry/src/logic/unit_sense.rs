@@ -3,30 +3,31 @@
 //! build/mining sensors require their corresponding live component integration.
 use super::{GlobalVars, LAccess, LVar, LogicObject};
 use crate::{
-    EntityId, core::World, entities::unit_world::UnitWorld, game::Team,
-    world::blocks::payloads::Payload,
+    core::World, entities::unit_world::UnitWorld, game::Team, world::blocks::payloads::Payload,
 };
 pub fn sense(
     units: &UnitWorld,
-    id: EntityId,
+    reference: &crate::entities::unit_ref::UnitRef,
     property: &LogicObject,
     output: &mut LVar,
     world: &World,
+    rules: &crate::game::Rules,
     _globals: &GlobalVars,
 ) {
-    let Some(unit) = units.units.get(&id) else {
-        output.setobj(None);
-        return;
-    };
+    let unit = units.resolve_ref(world, reference, None);
     let def = &units.unit_type(unit.type_id);
+    if let LogicObject::Block(reference) = property {
+        output.setnum(
+            unit.payloads
+                .iter()
+                .filter(|payload| matches!(payload, Payload::Build(payload) if &payload.build.block == reference))
+                .count() as f64,
+        );
+        return;
+    }
     if let LogicObject::Content { kind, id } = property {
         let value = match kind {
             0 if unit.stack.item == *id => unit.stack.amount as f64,
-            1 => unit
-                .payloads
-                .iter()
-                .filter(|p| matches!(p,Payload::Build(p)if p.build.block==*id))
-                .count() as f64,
             6 => unit
                 .payloads
                 .iter()
@@ -67,10 +68,7 @@ pub fn sense(
                     kind: 6,
                     id: p.unit.type_id,
                 },
-                Payload::Build(p) => LogicObject::Content {
-                    kind: 1,
-                    id: p.build.block,
-                },
+                Payload::Build(p) => LogicObject::Block(p.build.block.clone()),
             }));
             return;
         }
@@ -79,9 +77,11 @@ pub fn sense(
             output.setobj(if !unit.is_valid() {
                 None
             } else {
-                match unit.controller {
-                    UnitControllerKind::Logic(controller) => controller.map(LogicObject::Building),
-                    _ => Some(LogicObject::Unit(id)),
+                match &unit.controller {
+                    UnitControllerKind::Logic(controller) => {
+                        controller.clone().map(LogicObject::Building)
+                    }
+                    _ => Some(LogicObject::Unit(reference.clone())),
                 }
             });
             return;
@@ -91,7 +91,7 @@ pub fn sense(
                 unit.build_plan()
                     .filter(|plan| plan.breaking == (*access == LAccess::Breaking))
                     .and_then(|plan| world.build(plan.x, plan.y))
-                    .map(|building| LogicObject::Building(building.id)),
+                    .map(|building| LogicObject::Building(building.object_ref())),
             );
             return;
         }
@@ -126,16 +126,16 @@ pub fn sense(
         LAccess::Flag => unit.flag,
         LAccess::BuildX => unit.build_plan().map_or(-1.0, |plan| plan.x as f64),
         LAccess::BuildY => unit.build_plan().map_or(-1.0, |plan| plan.y as f64),
-        LAccess::Mining => f64::from(unit.mining(def, world, &units.rules, units.rules.editor)),
+        LAccess::Mining => f64::from(unit.mining(def, world, rules, rules.editor)),
         LAccess::MineX => {
-            if unit.mining(def, world, &units.rules, units.rules.editor) {
+            if unit.mining(def, world, rules, rules.editor) {
                 (unit.mine_tile.unwrap() >> 16) as i16 as f64
             } else {
                 -1.0
             }
         }
         LAccess::MineY => {
-            if unit.mining(def, world, &units.rules, units.rules.editor) {
+            if unit.mining(def, world, rules, rules.editor) {
                 unit.mine_tile.unwrap() as i16 as f64
             } else {
                 -1.0
@@ -148,10 +148,10 @@ pub fn sense(
             if !unit.is_valid() {
                 0.0
             } else {
-                match unit.controller{
+                match &unit.controller{
                 UnitControllerKind::Logic(_)=>GlobalVars::CTRL_PROCESSOR as f64,
                 UnitControllerKind::Player(_)=>GlobalVars::CTRL_PLAYER as f64,
-                UnitControllerKind::Command=>if units.ai.controllers.get(&id).is_some_and(|state|matches!(state,ControllerState::Command(command)if command.has_command())){GlobalVars::CTRL_COMMAND as f64}else{0.0},_=>0.0,
+                UnitControllerKind::Command=>if units.controller_ref(world, reference).is_some_and(|state|matches!(state,ControllerState::Command(command)if command.has_command())){GlobalVars::CTRL_COMMAND as f64}else{0.0},_=>0.0,
             }
             }
         }

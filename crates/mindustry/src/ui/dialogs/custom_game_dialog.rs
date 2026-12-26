@@ -42,7 +42,7 @@ impl CustomGameDialog {
         }
         if let Some(index) = self.list.input(event) {
             let map = self.list.maps[index].clone();
-            let preview = self.list.previews.get(&map.file).cloned();
+            let preview = self.list.previews.get(&map.reference()).cloned();
             self.play.show(map, preview);
         }
         Vec::new()

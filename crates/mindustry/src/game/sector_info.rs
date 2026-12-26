@@ -3,8 +3,9 @@ use crate::{
     ContentId, TilePosition,
     arc::{math::windowed_mean::WindowedMean, util::interval::Interval},
     content::{Blocks, ContentRegistry},
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentRef, ContentType, ContentValue},
     type_::{ItemSeq, ItemStack, SectorId},
+    world::BlockStore,
 };
 use std::collections::HashMap;
 
@@ -38,7 +39,7 @@ pub struct SectorInfo {
     pub export: HashMap<ContentId, ExportStat>,
     pub imports: HashMap<ContentId, ExportStat>,
     pub items: ItemSeq,
-    pub best_core_type: ContentId,
+    pub best_core_type: ContentRef,
     pub storage_capacity: i32,
     pub has_core: bool,
     pub last_preset_name: Option<String>,
@@ -47,7 +48,7 @@ pub struct SectorInfo {
     pub was_captured: bool,
     pub origin: Option<SectorId>,
     pub destination: Option<SectorId>,
-    pub resources: Vec<ContentKey>,
+    pub resources: Vec<ContentValue>,
     pub waves: bool,
     pub attack: bool,
     pub has_spawns: bool,
@@ -60,7 +61,7 @@ pub struct SectorInfo {
     pub light_coverage: f32,
     pub name: Option<String>,
     pub icon: Option<String>,
-    pub content_icon: Option<ContentKey>,
+    pub content_icon: Option<ContentValue>,
     pub wave_version: i32,
     pub shown: bool,
     pub import_cooldown_timers: HashMap<ContentId, f32>,
@@ -73,7 +74,7 @@ pub struct SectorInfo {
 impl SectorInfo {
     pub const VALUE_WINDOW: usize = 60;
     pub const REFRESH_PERIOD: f32 = 60.0;
-    pub fn new(item_count: usize, best_core_type: ContentId) -> Self {
+    pub fn new(item_count: usize, best_core_type: ContentRef) -> Self {
         Self {
             production: HashMap::new(),
             raw_production: HashMap::new(),
@@ -265,23 +266,32 @@ impl SectorInfo {
         network_client: bool,
         item_count: usize,
     ) {
-        let planet = &planets[destination.planet as usize];
-        let rates = match &planet.sectors[destination.id as usize]
-            .info
-            .import_rate_cache
-        {
-            Some(rates) => rates.clone(),
-            None => Self::calculate_import_rates(destination, planet, state, item_count),
-        };
-        let info = &mut planets[destination.planet as usize].sectors[destination.id as usize].info;
-        let mut used = false;
+        let (before, current_and_after) = planets[destination.planet as usize]
+            .sectors
+            .split_at_mut(destination.id as usize);
+        let (current, after) = current_and_after.split_first_mut().unwrap();
+        let info = &mut current.info;
+        // The original getImportRate initializes the cache only when a timed
+        // refresh actually encounters an import. Keep the same allocation;
+        // moving its owner here permits borrowing the other sectors directly.
+        let mut rates = info.import_rate_cache.take();
         info.update(time, network_client, item_count, |item| {
-            used = true;
-            rates[item as usize]
+            rates.get_or_insert_with(|| {
+                let mut rates = vec![0.0; item_count];
+                for source in before.iter().chain(after.iter()) {
+                    if source.has_base(state)
+                        && source.info.destination == Some(destination)
+                        && source.info.any_exports()
+                    {
+                        for (&item, stat) in &source.info.export {
+                            rates[item as usize] += stat.mean;
+                        }
+                    }
+                }
+                rates
+            })[item as usize]
         });
-        if used && info.import_rate_cache.is_none() {
-            info.import_rate_cache = Some(rates);
-        }
+        info.import_rate_cache = rates;
     }
     fn calculate_import_rates(
         destination: SectorId,
@@ -355,6 +365,7 @@ impl SectorInfo {
         &mut self,
         state: &mut super::GameState,
         world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
         allow_waves: bool,
         capture_wave: Option<i32>,
     ) {
@@ -377,11 +388,10 @@ impl SectorInfo {
         state.rules.wave_spacing = self.wave_spacing;
         state.rules.win_wave = self.win_wave;
         state.rules.attack_mode = self.attack;
-        if let Some(&position) = state.teams.cores(state.rules.default_team).first() {
-            let capacity = core_storage_capacity(world, position);
+        if let Some(reference) = state.teams.cores(state.rules.default_team).first() {
+            let capacity = core_storage_capacity(world, units, reference);
             let storage = world
-                .build_at_mut(position)
-                .unwrap()
+                .resolve_building_ref_mut(units, reference, None)
                 .items
                 .as_mut()
                 .unwrap();
@@ -408,7 +418,7 @@ impl SectorInfo {
         let cores = state.teams.cores(state.rules.default_team);
         let core = cores
             .first()
-            .map(|&position| world.build_at(position).unwrap());
+            .map(|reference| world.resolve_building_ref(units, reference, None));
         if let Some(core) = core {
             let storage = core.items.as_ref().unwrap();
             for index in 0..storage.length() {
@@ -426,19 +436,24 @@ impl SectorInfo {
         self.attack = state.rules.attack_mode;
         self.has_core = core.is_some();
         self.best_core_type = if core.is_none() {
-            Blocks::AIR
+            world.block_ref(Blocks::AIR)
         } else {
             // Seq.max(Floatf) selects the last entry when values compare equal.
-            let mut best = world.build_at(cores[0]).unwrap().block;
-            for &position in &cores[1..] {
-                let candidate = world.build_at(position).unwrap().block;
-                if world.block(candidate).size >= world.block(best).size {
-                    best = candidate;
+            let mut best = world
+                .resolve_building_ref(units, &cores[0], None)
+                .block
+                .clone();
+            for reference in &cores[1..] {
+                let candidate = &world.resolve_building_ref(units, reference, None).block;
+                if world.resolve_block(candidate).size >= world.resolve_block(&best).size {
+                    best = candidate.clone();
                 }
             }
             best
         };
-        self.storage_capacity = core.map_or(0, |core| core_storage_capacity(world, core.pos()));
+        self.storage_capacity = cores.first().map_or(0, |reference| {
+            core_storage_capacity(world, units, reference)
+        });
         self.has_spawns = spawn_count > 0;
         self.last_preset_name = preset_name.map(str::to_owned);
         self.last_width = world.width();
@@ -447,14 +462,14 @@ impl SectorInfo {
         if let Some(team) = state.teams.get(state.rules.default_team) {
             for &id in team.buildings().iter() {
                 let building = &world.buildings[&id];
-                let block = world.block(building.block);
+                let block = world.resolve_block(&building.block);
                 if block.emit_light {
                     self.light_coverage += block.light_radius * building.efficiency;
                 }
             }
             let mut unit_light = 0.0;
-            for &id in &team.units {
-                let unit = &units.units[&id];
+            for reference in &team.units {
+                let unit = units.resolve_ref(world, reference, None);
                 unit_light += units.unit_type(unit.type_id).light_radius / 2.0;
             }
             self.light_coverage += unit_light;
@@ -469,7 +484,11 @@ impl SectorInfo {
             self.export.clear();
         }
     }
-    pub fn to_json(&self, registry: &ContentRegistry) -> Result<serde_json::Value, String> {
+    pub fn to_json(
+        &self,
+        registry: &ContentRegistry,
+        blocks: &BlockStore,
+    ) -> Result<serde_json::Value, String> {
         use serde_json::{Map, Value};
         let mut object = Map::new();
         macro_rules! fields { ($($field:ident => $name:literal),* $(,)?) => { $(object.insert($name.into(), serde_json::to_value(&self.$field).map_err(|e| e.to_string())?);)* }; }
@@ -496,7 +515,7 @@ impl SectorInfo {
         object.insert("items".into(), self.items.to_json(registry));
         object.insert(
             "bestCoreType".into(),
-            content_name(registry, ContentType::Block, self.best_core_type)?.into(),
+            blocks.resolve(&self.best_core_type).name.clone().into(),
         );
         for (field, sector) in [("origin", self.origin), ("destination", self.destination)] {
             object.insert(
@@ -517,14 +536,14 @@ impl SectorInfo {
             Value::Array(
                 self.resources
                     .iter()
-                    .map(|key| content_name(registry, key.content_type, key.id).map(Value::from))
+                    .map(|content| content_value_name(registry, blocks, content).map(Value::from))
                     .collect::<Result<_, _>>()?,
             ),
         );
         object.insert(
             "contentIcon".into(),
-            match self.content_icon {
-                Some(key) => content_name(registry, key.content_type, key.id)?.into(),
+            match &self.content_icon {
+                Some(content) => content_value_name(registry, blocks, content)?.into(),
                 None => Value::Null,
             },
         );
@@ -543,7 +562,10 @@ impl SectorInfo {
         registry: &ContentRegistry,
     ) -> Result<Self, String> {
         let object = value.as_object().ok_or("SectorInfo must be an object")?;
-        let mut info = Self::new(registry.count(ContentType::Item), Blocks::CORE_SHARD);
+        let mut info = Self::new(
+            registry.count(ContentType::Item),
+            registry.block_reference(Blocks::CORE_SHARD),
+        );
         macro_rules! fields { ($($field:ident => $name:literal),* $(,)?) => { $(if let Some(value) = object.get($name) { info.$field = serde_json::from_value(value.clone()).map_err(|e| format!("SectorInfo.{}: {e}",$name))?; })* }; }
         fields!(storage_capacity => "storageCapacity", has_core => "hasCore", last_preset_name => "lastPresetName",
             last_width => "lastWidth", last_height => "lastHeight", was_captured => "wasCaptured", waves => "waves",
@@ -588,7 +610,7 @@ impl SectorInfo {
             let name = value
                 .as_str()
                 .ok_or("SectorInfo.bestCoreType must be a block name")?;
-            info.best_core_type = registry
+            let block = registry
                 .id(ContentType::Block, name)
                 .or_else(|| {
                     registry.id(
@@ -597,6 +619,7 @@ impl SectorInfo {
                     )
                 })
                 .unwrap_or(Blocks::AIR);
+            info.best_core_type = registry.block_reference(block);
         }
         for (field, destination) in [
             ("origin", &mut info.origin),
@@ -625,11 +648,17 @@ impl SectorInfo {
                 .as_array()
                 .ok_or("SectorInfo.resources must be an array")?
                 .iter()
-                .filter_map(|value| value.as_str().and_then(|name| registry.by_name(name)))
+                .filter_map(|value| {
+                    value
+                        .as_str()
+                        .and_then(|name| read_unlockable_content(registry, name))
+                })
                 .collect();
         }
         if let Some(value) = object.get("contentIcon") {
-            info.content_icon = value.as_str().and_then(|name| registry.by_name(name));
+            info.content_icon = value
+                .as_str()
+                .and_then(|name| read_unlockable_content(registry, name));
         }
         if let Some(value) = object.get("importCooldownTimers") {
             for (name, value) in value
@@ -648,6 +677,35 @@ impl SectorInfo {
     }
 }
 
+// JsonIO's UnlockableContent serializer accepts only the original subclass kinds.
+fn read_unlockable_content(registry: &ContentRegistry, name: &str) -> Option<ContentValue> {
+    registry.by_name_value(name).filter(|content| {
+        matches!(
+            content.key().content_type,
+            ContentType::Item
+                | ContentType::Block
+                | ContentType::Liquid
+                | ContentType::Status
+                | ContentType::Unit
+                | ContentType::Weather
+                | ContentType::Sector
+                | ContentType::Planet
+                | ContentType::Team
+        )
+    })
+}
+
+fn content_value_name<'a>(
+    registry: &'a ContentRegistry,
+    blocks: &'a BlockStore,
+    content: &ContentValue,
+) -> Result<&'a str, String> {
+    match content {
+        ContentValue::Block(reference) => Ok(&blocks.resolve(reference).name),
+        ContentValue::Other(key) => content_name(registry, key.content_type, key.id),
+    }
+}
+
 fn content_name(
     registry: &ContentRegistry,
     kind: ContentType,
@@ -658,13 +716,13 @@ fn content_name(
         .ok_or_else(|| format!("Unknown {kind} content ID {id}"))
 }
 
-pub(crate) fn core_storage_capacity(world: &crate::core::World, position: TilePosition) -> i32 {
-    match &world.logistics.states[&position] {
-        crate::world::blocks::distribution::runtime::LogisticsState::Core(core) => {
-            core.storage_capacity
-        }
-        _ => panic!("Sector core position does not refer to CoreBuild"),
-    }
+pub(crate) fn core_storage_capacity(
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    reference: &crate::world::BuildingRef,
+) -> i32 {
+    crate::world::blocks::storage::core_lifecycle::core_state_in_world(world, units, reference)
+        .storage_capacity
 }
 fn java_min(a: f32, b: f32) -> f32 {
     if a.is_nan() || b.is_nan() {

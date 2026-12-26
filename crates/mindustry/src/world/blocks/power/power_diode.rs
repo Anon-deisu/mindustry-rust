@@ -24,7 +24,7 @@ impl PowerDiode {
 
     pub fn bar(world: &World, tile: Option<TilePosition>) -> f32 {
         if let Some(building) = tile.and_then(|position| world.build_at(position)) {
-            if world.block(building.block).has_power {
+            if world.resolve_block(&building.block).has_power {
                 let graph = &world.logistics.graphs[&building.power.as_ref().unwrap().graph];
                 return graph.last_power_stored() / graph.total_battery_capacity(world);
             }
@@ -33,20 +33,25 @@ impl PowerDiode {
     }
 
     pub fn update(world: &mut World, position: TilePosition) {
-        use crate::world::blocks::distribution::ItemWorld;
         let building = world.build_at(position).unwrap();
         let team = building.team;
         let rotation = building.rotation;
-        let Some(front) = ItemWorld::nearby(world, position, rotation) else {
+        let Some(front) = crate::world::blocks::distribution::TransportWorldView::nearby(
+            world, position, rotation,
+        ) else {
             return;
         };
-        let Some(back) = ItemWorld::nearby(world, position, (rotation + 2) % 4) else {
+        let Some(back) = crate::world::blocks::distribution::TransportWorldView::nearby(
+            world,
+            position,
+            (rotation + 2) % 4,
+        ) else {
             return;
         };
         let back = world.build_at(back).unwrap();
         let front = world.build_at(front).unwrap();
-        if !world.block(back.block).has_power
-            || !world.block(front.block).has_power
+        if !world.resolve_block(&back.block).has_power
+            || !world.resolve_block(&front.block).has_power
             || back.team != team
             || front.team != team
         {

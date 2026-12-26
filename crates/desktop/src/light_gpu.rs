@@ -161,9 +161,10 @@ void main(){
         ambient: Color,
         screen_width: u32,
         screen_height: u32,
+        target: Option<glow::Framebuffer>,
     ) {
         unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, target);
             gl.viewport(0, 0, screen_width as i32, screen_height as i32);
             gl.disable(glow::SCISSOR_TEST);
             gl.enable(glow::BLEND);

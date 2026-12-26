@@ -2,7 +2,7 @@
 use super::{
     BlockModule,
     block_module::{read_count, read_i32},
-    flow::Flow,
+    flow::{Flow, FlowClass},
 };
 use crate::{ContentId, type_::ItemStack};
 use std::{
@@ -63,11 +63,12 @@ impl ItemModule {
         data.items.copy_from_slice(&items);
     }
     pub fn update_flow(&mut self, time: f32) {
+        self.update_flow_with_count(time, self.length());
+    }
+    pub fn update_flow_with_count(&mut self, time: f32, count: usize) {
         let mut data = self.data.borrow_mut();
-        let count = data.items.len();
-        data.flow
-            .get_or_insert_with(|| Flow::new(count, 12))
-            .update(time);
+        let ItemData { items, flow, .. } = &mut *data;
+        Flow::update(flow, items, FlowClass::Items, time, count);
     }
     pub fn stop_flow(&mut self) {
         self.data.borrow_mut().flow = None;
@@ -190,6 +191,7 @@ impl ItemModule {
     pub fn check_array_capacity(&mut self, size: usize) {
         let mut data = self.data.borrow_mut();
         data.items.resize(size, 0);
+        FlowClass::Items.invalidate_arrays();
         data.flow = None;
     }
     pub fn each(&self, mut consumer: impl FnMut(ContentId, i32)) {
@@ -214,7 +216,12 @@ impl ItemModule {
 
 impl ItemModule {
     /// Save content IDs are resolved before indexing the current content array.
-    pub fn read_mapped<R: Read>(&mut self, input: &mut R, legacy: bool, mut map: impl FnMut(ContentId) -> Option<ContentId>) -> io::Result<()> {
+    pub fn read_mapped<R: Read>(
+        &mut self,
+        input: &mut R,
+        legacy: bool,
+        mut map: impl FnMut(ContentId) -> Option<ContentId>,
+    ) -> io::Result<()> {
         let mut data = self.data.borrow_mut();
         data.items.fill(0);
         let count = read_count(input, legacy)?;
@@ -222,7 +229,9 @@ impl ItemModule {
         for _ in 0..count {
             let saved_id = read_count(input, legacy)? as ContentId;
             let amount = read_i32(input)?;
-            if let Some(id) = map(saved_id).filter(|id| *id >= 0 && (*id as usize) < data.items.len()) {
+            if let Some(id) =
+                map(saved_id).filter(|id| *id >= 0 && (*id as usize) < data.items.len())
+            {
                 data.items[id as usize] = amount;
                 data.total += amount;
             }

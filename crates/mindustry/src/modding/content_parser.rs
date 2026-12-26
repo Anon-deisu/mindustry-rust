@@ -3,10 +3,10 @@
 //! forward references resolve against the same canonical registry as gameplay.
 use super::{
     data::ContentAsset,
+    data_patcher::PatchTarget,
     patch_fields::{Field, PatchObject, string},
 };
 use crate::{
-    ContentId,
     arc::graphics::Color,
     content::ContentRegistry,
     core::World,
@@ -15,11 +15,14 @@ use crate::{
     io::json_reader::{Jval, parse_hjson_document},
     type_::{CellLiquid, Item, Liquid, StatusEffect},
 };
+use std::path::Path;
 
 pub struct PendingContent {
     pub key: ContentKey,
+    pub target: PatchTarget,
     pub asset_index: usize,
     pub fields: Vec<(String, Jval)>,
+    pub warnings: Vec<String>,
 }
 
 pub struct ContentParser;
@@ -31,12 +34,32 @@ impl ContentParser {
         units: Option<&mut UnitWorld>,
         registry: &mut ContentRegistry,
     ) -> Result<PendingContent, String> {
+        let name = format!("dp-{}", asset.base.name);
+        Self::declare_named(
+            asset,
+            asset_index,
+            &name,
+            ModOrigin::DataPatch,
+            world,
+            units,
+            registry,
+        )
+    }
+
+    fn declare_named(
+        asset: &mut ContentAsset,
+        asset_index: usize,
+        name: &str,
+        origin: ModOrigin,
+        world: &mut World,
+        units: Option<&mut UnitWorld>,
+        registry: &mut ContentRegistry,
+    ) -> Result<PendingContent, String> {
         let Jval::Object(mut fields) =
             parse_hjson_document(&asset.data).map_err(|error| error.to_string())?
         else {
             return Err("Content must be a JSON object".into());
         };
-        let name = format!("dp-{}", asset.base.name);
         for (name, value) in &fields {
             if name == "name" || name == "description" {
                 string(value)?;
@@ -47,15 +70,40 @@ impl ContentParser {
             .find(|(key, _)| key == "type")
             .map(|(_, value)| string(value))
             .transpose()?;
+        let mut warnings = Vec::new();
         match asset.content_type {
+            ContentType::Block => {
+                let allow_patching = matches!(&origin, ModOrigin::Mod { .. });
+                let class = super::block_content::resolve_class(
+                    class.as_deref(),
+                    allow_patching,
+                    &mut warnings,
+                )?;
+                let id = registry
+                    .register(ContentType::Block, name)
+                    .map_err(|error| error.to_string())?;
+                let reference = super::block_content::install(world, class, id, name);
+                registry.bind_block(reference.clone());
+                asset.content = Some(PatchTarget::Block(reference.clone()));
+                metadata(
+                    &mut world.resolve_block_mut(&reference).content,
+                    asset,
+                    origin,
+                    &mut fields,
+                )?;
+                fields.retain(|(name, _)| name != "type");
+            }
             ContentType::Item => {
                 let id = registry
-                    .register(ContentType::Item, &name)
+                    .register(ContentType::Item, name)
                     .map_err(|error| error.to_string())?;
-                let mut value = Item::new(id, &name, Color::BLACK);
-                metadata(&mut value.unlockable, asset, &mut fields)?;
+                let mut value = Item::new(id, name, Color::BLACK);
+                metadata(&mut value.unlockable, asset, origin, &mut fields)?;
                 world.items.push(value);
-                asset.content = Some(id);
+                asset.content = Some(PatchTarget::Other(ContentKey {
+                    content_type: ContentType::Item,
+                    id,
+                }));
             }
             ContentType::Liquid => {
                 let cell = match class.as_deref() {
@@ -68,28 +116,34 @@ impl ContentParser {
                     }
                 };
                 let id = registry
-                    .register(ContentType::Liquid, &name)
+                    .register(ContentType::Liquid, name)
                     .map_err(|error| error.to_string())?;
-                let mut value = Liquid::new(id, &name, Color::BLACK);
+                let mut value = Liquid::new(id, name, Color::BLACK);
                 if cell {
                     value.cell = Some(CellLiquid::default());
                 }
-                metadata(&mut value.unlockable, asset, &mut fields)?;
+                metadata(&mut value.unlockable, asset, origin, &mut fields)?;
                 if let Some(index) = fields.iter().position(|(key, _)| key == "type") {
                     fields.remove(index);
                 }
                 world.liquids.push(value);
-                asset.content = Some(id);
+                asset.content = Some(PatchTarget::Other(ContentKey {
+                    content_type: ContentType::Liquid,
+                    id,
+                }));
             }
             ContentType::Status => {
                 let units = units.ok_or("New StatusEffect requires the canonical UnitWorld")?;
                 let id = registry
-                    .register(ContentType::Status, &name)
+                    .register(ContentType::Status, name)
                     .map_err(|error| error.to_string())?;
-                let mut value = StatusEffect::new(id, &name);
-                metadata(&mut value.unlockable, asset, &mut fields)?;
+                let mut value = StatusEffect::new(id, name);
+                metadata(&mut value.unlockable, asset, origin, &mut fields)?;
                 units.status_effects.push(value);
-                asset.content = Some(id);
+                asset.content = Some(PatchTarget::Other(ContentKey {
+                    content_type: ContentType::Status,
+                    id,
+                }));
             }
             kind => {
                 return Err(format!(
@@ -98,16 +152,206 @@ impl ContentParser {
                 ));
             }
         }
-        let key = ContentKey {
-            content_type: asset.content_type,
-            id: asset.content.unwrap(),
-        };
+        let target = asset.content.as_ref().unwrap().clone();
+        let key = target.key();
         asset.errored = false;
         Ok(PendingContent {
             key,
+            target,
             asset_index,
             fields,
+            warnings,
         })
+    }
+
+    /// Binds mod declarations before their deferred fields, including vanilla
+    /// replacement through the original locate(name, mod-name) order.
+    pub fn declare_mod(
+        loaded: &super::mods::LoadedMod,
+        file: &Path,
+        content_type: ContentType,
+        json: String,
+        world: &mut World,
+        units: Option<&mut UnitWorld>,
+        registry: &mut ContentRegistry,
+    ) -> Result<PendingContent, String> {
+        let name = file.file_stem().unwrap().to_string_lossy();
+        let full_name = format!("{}-{name}", loaded.name);
+        let mut asset = ContentAsset::new(&file.to_string_lossy(), content_type, json);
+        let Jval::Object(declaration_fields) =
+            parse_hjson_document(&asset.data).map_err(|error| error.to_string())?
+        else {
+            return Err("Content must be a JSON object".into());
+        };
+        let explicit_block_type = content_type == ContentType::Block
+            && declaration_fields.iter().any(|(name, _)| name == "type");
+        let existing = registry
+            .id(content_type, &name)
+            .or_else(|| registry.id(content_type, &full_name));
+        if let Some(id) = existing.filter(|_| !explicit_block_type) {
+            let Jval::Object(mut fields) =
+                parse_hjson_document(&asset.data).map_err(|error| error.to_string())?
+            else {
+                return Err("Content must be a JSON object".into());
+            };
+            let key = ContentKey { content_type, id };
+            let target = if content_type == ContentType::Block {
+                PatchTarget::Block(registry.block_reference(id))
+            } else {
+                PatchTarget::Other(key)
+            };
+            let value = unlockable_mut(world, units, &target)?;
+            // Replacements preserve the definition's original mod ownership.
+            value.minfo.source_file = Some(file.to_owned());
+            read_metadata(value, &mut fields)?;
+            return Ok(PendingContent {
+                key,
+                target,
+                asset_index: 0,
+                fields,
+                warnings: Vec::new(),
+            });
+        }
+        let mut pending = Self::declare_named(
+            &mut asset,
+            0,
+            &full_name,
+            ModOrigin::Mod {
+                name: loaded.name.clone(),
+                display_name: loaded.meta.display_name.clone().unwrap(),
+            },
+            world,
+            units,
+            registry,
+        )?;
+        if explicit_block_type && existing.is_some() {
+            pending.warnings.insert(0, format!("{full_name} re-declares a type and is interpreted as a new block; omit type to override an existing block"));
+        }
+        Ok(pending)
+    }
+
+    pub fn declare_mod_with_bundle(
+        loaded: &super::mods::LoadedMod,
+        file: &Path,
+        content_type: ContentType,
+        json: String,
+        world: &mut World,
+        mut units: Option<&mut UnitWorld>,
+        registry: &mut ContentRegistry,
+        bundle: Option<&mut crate::ui::Bundle>,
+    ) -> Result<PendingContent, String> {
+        let Some(bundle) = bundle else {
+            return Self::declare_mod(loaded, file, content_type, json, world, units, registry);
+        };
+        let name = file.file_stem().unwrap().to_string_lossy();
+        let full_name = format!("{}-{name}", loaded.name);
+        let existing = registry
+            .id(content_type, &name)
+            .or_else(|| registry.id(content_type, &full_name));
+        let entry_name = match existing {
+            Some(id) => registry.name(content_type, id).unwrap(),
+            None => &full_name,
+        };
+        let prefix = format!("{content_type}.{entry_name}.");
+        let Jval::Object(mut fields) =
+            parse_hjson_document(&json).map_err(|error| error.to_string())?
+        else {
+            return Err("Content must be a JSON object".into());
+        };
+        let block = content_type == ContentType::Block;
+        let existing_block_reference = if block {
+            existing.map(|id| registry.block_reference(id))
+        } else {
+            None
+        };
+        for field in ["name", "description"] {
+            if let Some((_, value)) = fields.iter().find(|(key, _)| key == field) {
+                let key = format!("{prefix}{field}");
+                let text = string(value)?;
+                if bundle.get(&key).is_none() {
+                    put_base_bundle(bundle, key, text.clone());
+                    // readBundle mutates the existing content before an explicit
+                    // type can select a distinct new mod-prefixed Block.
+                    if block {
+                        if let Some(reference) = &existing_block_reference {
+                            let content = &mut world.resolve_block_mut(reference).content;
+                            if field == "name" {
+                                content.localized_name = text;
+                            } else {
+                                content.description = Some(text);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let json = if block {
+            fields.retain(|(key, _)| key != "name" && key != "description");
+            Jval::Object(fields).to_plain()
+        } else {
+            json
+        };
+        let pending = Self::declare_mod(
+            loaded,
+            file,
+            content_type,
+            json,
+            world,
+            units.as_deref_mut(),
+            registry,
+        )?;
+        // Existing Block metadata was handled by readBundle above. Merely
+        // changing speed must not reset a prior mod's localizedName.
+        let existing_block = matches!((&existing_block_reference, &pending.target),
+            (Some(existing), PatchTarget::Block(reference)) if existing == reference
+        );
+        if !existing_block {
+            let value = unlockable_mut(world, units, &pending.target)?;
+            let localized_prefix = if block {
+                format!("{content_type}.{}.", value.name)
+            } else {
+                prefix
+            };
+            if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
+                value.localized_name = name.into();
+            }
+            if let Some(description) = bundle.get(&format!("{localized_prefix}description")) {
+                value.description = Some(description.into());
+            }
+        }
+        Ok(pending)
+    }
+
+    pub fn finish_mod_content(
+        pending: &PendingContent,
+        mod_name: &str,
+        world: &mut World,
+        units: Option<&mut UnitWorld>,
+        registry: &mut ContentRegistry,
+    ) -> Result<Vec<String>, String> {
+        registry.set_current_mod(Some(mod_name.into()));
+        let result =
+            Self::read_definition_fields(world, units, &pending.target, &pending.fields, registry);
+        registry.set_current_mod(None);
+        result
+    }
+
+    pub(crate) fn read_definition_fields(
+        world: &mut World,
+        units: Option<&mut UnitWorld>,
+        target: &PatchTarget,
+        fields: &[(String, Jval)],
+        registry: &ContentRegistry,
+    ) -> Result<Vec<String>, String> {
+        match target {
+            PatchTarget::Block(reference) => {
+                super::block_content_fields::read_fields(world, reference, fields, registry)
+            }
+            PatchTarget::Other(key) => {
+                Self::read_fields(definition_mut(world, units, *key)?, fields, registry)?;
+                Ok(Vec::new())
+            }
+        }
     }
 
     pub(crate) fn read_fields(
@@ -126,14 +370,31 @@ impl ContentParser {
     }
 }
 
+fn put_base_bundle(bundle: &mut crate::ui::Bundle, key: String, value: String) {
+    if let Some(parent) = bundle.parent_mut() {
+        put_base_bundle(parent, key, value);
+    } else {
+        bundle.put(key, value);
+    }
+}
+
 fn metadata(
     value: &mut UnlockableContent,
     asset: &ContentAsset,
+    origin: ModOrigin,
     fields: &mut Vec<(String, Jval)>,
 ) -> Result<(), String> {
-    value.minfo.origin = Some(ModOrigin::DataPatch);
+    let data_patch = matches!(origin, ModOrigin::DataPatch);
+    value.minfo.origin = Some(origin);
     value.minfo.source_file = Some(asset.base.path.clone().into());
-    value.minfo.asset = Some(asset.base.path.clone());
+    value.minfo.asset = data_patch.then(|| asset.base.path.clone());
+    read_metadata(value, fields)
+}
+
+fn read_metadata(
+    value: &mut UnlockableContent,
+    fields: &mut Vec<(String, Jval)>,
+) -> Result<(), String> {
     if let Some(index) = fields.iter().position(|(key, _)| key == "name") {
         value.localized_name = string(&fields.remove(index).1)?;
     }
@@ -143,7 +404,37 @@ fn metadata(
     Ok(())
 }
 
-fn read_field(field: Field<'_>, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
+pub(crate) fn unlockable_mut<'a>(
+    world: &'a mut World,
+    units: Option<&'a mut UnitWorld>,
+    target: &PatchTarget,
+) -> Result<&'a mut UnlockableContent, String> {
+    let key = match target {
+        PatchTarget::Block(reference) => {
+            return Ok(&mut world.resolve_block_mut(reference).content);
+        }
+        PatchTarget::Other(key) => *key,
+    };
+    Ok(match key.content_type {
+        ContentType::Item => &mut world.items[key.id as usize].unlockable,
+        ContentType::Liquid => &mut world.liquids[key.id as usize].unlockable,
+        ContentType::Status => {
+            &mut units.ok_or("Missing status owner")?.status_effects[key.id as usize].unlockable
+        }
+        _ => {
+            return Err(format!(
+                "{} content metadata owner has not been ported",
+                key.content_type
+            ));
+        }
+    })
+}
+
+pub(crate) fn read_field(
+    field: Field<'_>,
+    value: &Jval,
+    registry: &ContentRegistry,
+) -> Result<(), String> {
     if field.nested() && !matches!(field, Field::Attributes(_)) {
         if let Jval::Object(children) = value {
             // New content properties are ordinary ContentParser object reads,
@@ -179,15 +470,65 @@ pub(crate) fn definition_mut<'a>(
 
 pub(crate) fn initialize(
     world: &mut World,
-    units: Option<&mut UnitWorld>,
-    key: ContentKey,
+    mut units: Option<&mut UnitWorld>,
+    target: &PatchTarget,
 ) -> Result<(), String> {
+    initialize_init(world, units.as_deref_mut(), target)?;
+    unlockable_mut(world, units, target)?.post_init();
+    Ok(())
+}
+
+pub(crate) fn initialize_init(
+    world: &mut World,
+    units: Option<&mut UnitWorld>,
+    target: &PatchTarget,
+) -> Result<(), String> {
+    let key = match target {
+        PatchTarget::Block(reference) => {
+            if world
+                .defense
+                .blocks
+                .get(&reference.object_id())
+                .is_some_and(|definition| {
+                    matches!(
+                        &*definition.borrow(),
+                        crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(_)
+                    )
+                })
+            {
+                let definition = world.defense.blocks[&reference.object_id()].clone();
+                let mut definition = definition.borrow_mut();
+                let crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config) =
+                    &mut *definition
+                else {
+                    unreachable!()
+                };
+                let block = world.blocks.resolve_mut(reference);
+                config.base.init(block);
+                block.initialize_content(&world.items, &world.liquids, false);
+                if config.elevation < 0.0 {
+                    config.elevation = block.size as f32 / 2.0;
+                }
+                let units = units.unwrap();
+                let unit = std::sync::Arc::get_mut(
+                    units
+                        .unit_types
+                        .get_mut(&config.unit_type.unwrap())
+                        .unwrap(),
+                )
+                .unwrap();
+                config.after_patch(unit);
+                return Ok(());
+            }
+            return super::block_content_init::initialize(world, reference);
+        }
+        PatchTarget::Other(key) => *key,
+    };
     match key.content_type {
-        ContentType::Item => world.items[key.id as usize].post_init(),
+        ContentType::Item => {}
         ContentType::Liquid => {
             let liquid = &mut world.liquids[key.id as usize];
             liquid.init();
-            liquid.post_init();
         }
         ContentType::Status => {
             let units = units.ok_or("Missing status owner")?;
@@ -216,7 +557,6 @@ pub(crate) fn initialize(
                     },
                 );
             }
-            units.status_effects[key.id as usize].post_init();
         }
         _ => return Err("Unimplemented initialization for this content type".into()),
     }

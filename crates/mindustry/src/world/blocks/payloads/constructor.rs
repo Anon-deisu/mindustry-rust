@@ -1,18 +1,19 @@
 // Source: core/src/mindustry/world/blocks/payloads/Constructor.java
 use super::BlockProducer;
-use crate::{ContentId, world::Block};
+use crate::{ctype::ContentRef, world::Block};
 #[derive(Clone, Debug)]
 pub struct Constructor {
     pub producer: BlockProducer,
-    pub filter: Vec<ContentId>,
+    pub filter: Vec<ContentRef>,
     pub min_block_size: i32,
     pub max_block_size: i32,
 }
 impl Constructor {
-    pub fn new(mut producer: BlockProducer) -> Self {
-        producer.payload.block.size = 3;
-        producer.payload.block.configurable = true;
-        producer.payload.block.clear_on_double_tap = true;
+    pub fn new(block: &mut Block) -> Self {
+        let producer = BlockProducer::new(block);
+        block.size = 3;
+        block.configurable = true;
+        block.clear_on_double_tap = true;
         Self {
             producer,
             filter: Vec::new(),
@@ -33,6 +34,6 @@ impl Constructor {
             && block.subclass.as_deref() != Some("CoreBlock")
             && !banned
             && environment_buildable
-            && (self.filter.is_empty() || self.filter.contains(&block.id))
+            && (self.filter.is_empty() || self.filter.contains(&block.reference()))
     }
 }

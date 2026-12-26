@@ -81,12 +81,7 @@ impl RepairFieldAbility {
             ..Self::default()
         }
     }
-    pub fn update(
-        &mut self,
-        unit: &mut impl AbilityUnit,
-        world: &mut impl AbilityWorld,
-        delta: f32,
-    ) {
+    pub fn update<W: AbilityWorld>(&mut self, unit: &mut W::Unit, world: &mut W, delta: f32) {
         self.heal_timer += delta;
         self.down_timer = if self.smart_heal
             && self.health_change >= self.health_missing
@@ -107,12 +102,11 @@ impl RepairFieldAbility {
             let limit = self.max_targets >= 0;
             let percent = self.heal_percent / 100.0;
             let (x, y) = unit.position();
-            for other in world.nearby_allied(unit.team(), x, y, self.range) {
+            for other in world.nearby_allied(unit, unit.team(), x, y, self.range) {
                 if limit && targets.len() as i32 >= self.max_targets + 2 {
                     continue;
                 }
                 if other.health < other.max_health {
-                    targets.push(other);
                     if self.smart_heal {
                         self.health_missing += other.max_health - other.health;
                         self.sum_max_health += other.max_health;
@@ -125,6 +119,7 @@ impl RepairFieldAbility {
                             self.heal_now = true;
                         }
                     }
+                    targets.push(other);
                 }
             }
             let count = targets.len();
@@ -170,18 +165,19 @@ impl RepairFieldAbility {
                             1.0
                         };
                         let amount = (self.amount + percent * other.max_health) * mult;
-                        if other.id == unit.id() {
+                        if other.reference == unit.unit_ref() {
                             unit.heal(amount);
                         } else {
-                            world.heal_unit(other.id, amount);
+                            world.heal_unit(&other.reference, amount);
                         }
                         world.effect(
+                            unit,
                             &self.heal_effect,
                             other.x,
                             other.y,
                             0.0,
                             if self.parentize_effects {
-                                Some(other.id)
+                                Some(other.reference.clone())
                             } else {
                                 None
                             },
@@ -191,7 +187,7 @@ impl RepairFieldAbility {
                 }
                 if self.has_healed {
                     self.heal_timer = 0.0;
-                    world.effect(&self.active_effect, x, y, self.range, None);
+                    world.effect(unit, &self.active_effect, x, y, self.range, None);
                     let pitch = 1.0 + world.random_signed(0.1);
                     world.sound(&self.sound, x, y, pitch, self.sound_volume);
                 }

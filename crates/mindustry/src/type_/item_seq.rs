@@ -97,6 +97,9 @@ impl ItemSeq {
     pub fn add_seq(&mut self, seq: &Self) {
         seq.each(|item, amount| self.add(item, amount));
     }
+    pub fn add_module(&mut self, module: &crate::world::modules::ItemModule) {
+        module.each(|item, amount| self.add(item, amount));
+    }
     pub fn remove(&mut self, item: ContentId, amount: i32) {
         self.add(item, amount.wrapping_neg());
     }

@@ -4,10 +4,9 @@ use crate::{
     arc::math::Mathf,
     graphics::draw::{DrawList, RegionSource, TextureRegion},
     world::{Block, Tile},
-    ContentId,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct WobbleProp {
     pub prop: Prop,
     pub wscl: f32,
@@ -16,9 +15,9 @@ pub struct WobbleProp {
     pub wmag2: f32,
 }
 impl WobbleProp {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut prop = Prop::new(id, name);
-        prop.block.break_sound = "plantBreak".into();
+    pub fn new(block: &mut Block) -> Self {
+        let prop = Prop::new(block);
+        block.break_sound = "plantBreak".into();
         Self {
             prop,
             wscl: 25.0,
@@ -29,12 +28,13 @@ impl WobbleProp {
     }
     pub fn draw_base(
         &self,
+        block: &Block,
         tile: &Tile,
         time: f32,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        let region = variant_region(&self.prop.block, tile, regions);
+        let region = variant_region(block, tile, regions);
         wobble(
             draw,
             &region,

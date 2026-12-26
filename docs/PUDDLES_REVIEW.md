@@ -12,6 +12,19 @@
 
 上述源码增量不等同已完成液体场景验收；第四快照后的修改不计入第四快照的构建或运行结果。
 
+### 第五快照后的强引用与同步调用增量
+
+以下是当前工作树增量，不在已发布 `snapshot05a` 中，也不以其构建或 Battle18 验收：
+
+- `Tiles.puddles`、`AllGroup`、`SyncGroup` 使用稳定 allocation handle。Puddle `by_id` 只是最新协议 ID 槽；被同 ID 新对象替换但仍被 tile / group / callback 引用的旧对象放入 retained，`resolve/resolve_mut` 始终按 allocation 身份访问，不按 ID 重新绑定。
+- `store_unadded → register_ref → add_existing_ref` 保持 tile 注册先于 generated add；新增 `remove_ref/update_ref/after_read_ref/after_sync_ref`。force-detach 只摘 all、置 added=false，保留原 sync 身份与被替换 tile 的真实引用关系；完整混合 draw group 仍是 `FEATURE_MATRIX.md` 的 KG-05。
+- freeQueue 按 handle 派发；未创建类池时不 reset，满池仍 reset；retained 只在存在外部强引用时保留。foundation 已确认每帧 `finish_update()` 后调用 collector；reset 的 tile 清理后末次 collector 顺序继续由 foundation 接通。`clear_sync_mapping` drain 最新 ID 槽后保留仍有真实引用的对象，不直接销毁。
+- `deposit` 接收真实 `UnitCombatAccess`、`UnitFrameContext` 及可选 detached owner，返回 `io::Result<()>`。space-liquid 直接调用 `CombatWorld.create_with_detached`，化学火球直接调用 `create_net_with_detached`，移除旧 `CreateBulletRpc` 出站记录与本地 client gate；原参数 RNG 先求值，再进入统一 Call 语义。
+- 新增 `deposit_with_detached`，把真实 detached Unit / Building 短借用一起传到上述创建调用；旧 `deposit` 仅用于无 detached Building 的调用方。物流泄漏、CombatContext 和 generator explosion 的调用方由各 owner 迁移。space 分支 `source.team()` 的 detached tile-building 查询仍待 canonical tile 引用合同，不能按同 tile / ID 猜测对象。
+- CellLiquid 反应调用 `frame.fire_trigger(..., Trigger::NeoplasmReact)` 同步派发；建筑伤害使用原无 source-team 的直接伤害重载 `damage_building_direct_ref`。适配器及 `CellLiquid::update` 的 Result 沿原调用点传播；`PuddleEvent` 仅剩视觉 Effect，旧晚派发 NeoplasmReact 已移除。
+- PuddleComp 内部提前返回只结束该组件分支；随后 generated SyncComp 在 client 下仍对同一个 allocation 执行 `interpolate_puddle(..., Time::millis())`，包括本次 update 已 remove 的对象。新增的 x/y last/target 同步字段不进入原 reset 字段列表；Java f32 min/max / clamp 语义接 canonical helper。
+- 根 check33 是失败诊断快照（81 errors），其诊断分组未列 Puddles / PuddleComp；这不构成完整编译或运行通过。IO 强引用加载 / 同步迁移、draw group、实际液体场景与网络验收仍分别跟踪，不修改下方历史发现及旧文件哈希。
+
 ## 原始审计记录
 
 第五阶段快照补充：`snapshot05a-src` 已包含上述第四快照后编写的 null-liquid 分支和跨实体释放队列/池化 provider，并通过正式隔离 build（元数据 SHA256 `b489b719060fa5529e521d6e84e9690b673baa8f7411ce23e79802ee27e47f82`）。它尚不包含之后的 UnitRef 空间引用消费、精确 Java min/max 迁移及三处池化审计修正：无消费者的 unpooled 永久留存、add 多余 checkNextId、force-detach sync 引用跨reset残留。这些新修正保留在工作树，不能使用第五快照的构建或Battle18替它们验收。Battle18未运行液体场景，Puddles保持partial。

@@ -8,6 +8,12 @@ impl PatchObject for BulletType {
             "lifetime" => Field::F32(&mut self.lifetime),
             "speed" => Field::F32(&mut self.speed),
             "damage" => Field::F32(&mut self.damage),
+            "showStats" => Field::Bool(&mut self.show_stats),
+            "statLiquidConsumed" => Field::F32(&mut self.stat_liquid_consumed),
+            "suppressionRange" => Field::F32(&mut self.suppression_range),
+            "suppressionDuration" => Field::F32(&mut self.suppression_duration),
+            "suppressionEffectChance" => Field::F32(&mut self.suppression_effect_chance),
+            "suppressColor" => Field::Color(&mut self.suppress_color),
             "hitSize" => Field::F32(&mut self.hit_size),
             "drawSize" => Field::F32(&mut self.draw_size),
             "drag" => Field::F32(&mut self.drag),
@@ -40,6 +46,10 @@ impl PatchObject for BulletType {
             "range" => Field::F32(&mut self.range),
             "healPercent" => Field::F32(&mut self.heal_percent),
             "healAmount" => Field::F32(&mut self.heal_amount),
+            "healColor" => Field::Color(&mut self.heal_color),
+            "healEffect" => Field::EffectName(&mut self.heal_effect),
+            "healSound" => Field::SoundName(&mut self.heal_sound),
+            "healSoundVolume" => Field::F32(&mut self.heal_sound_volume),
             "fragBullet" => Field::OptionalContent(&mut self.frag_bullet, ContentType::Bullet),
             "fragOnAbsorb" => Field::Bool(&mut self.frag_on_absorb),
             "fragOnHit" => Field::Bool(&mut self.frag_on_hit),
@@ -87,6 +97,7 @@ impl PatchObject for BulletType {
             "intervalSpread" => Field::F32(&mut self.interval_spread),
             "intervalAngle" => Field::F32(&mut self.interval_angle),
             "homingPower" => Field::F32(&mut self.homing_power),
+            "followAimSpeed" => Field::F32(&mut self.follow_aim_speed),
             "homingRange" => Field::F32(&mut self.homing_range),
             "homingDelay" => Field::F32(&mut self.homing_delay),
             "splashDamage" => Field::F32(&mut self.splash_damage),
@@ -97,6 +108,7 @@ impl PatchObject for BulletType {
             "layer" => Field::F32(&mut self.layer),
             "trailLength" => Field::I32(&mut self.trail_length),
             "trailWidth" => Field::F32(&mut self.trail_width),
+            "trailInterp" => Field::Interp(&mut self.trail_interp),
             "trailColor" => Field::Color(&mut self.trail_color),
             "trailSinMag" => Field::F32(&mut self.trail_sin_mag),
             "trailSinScl" => Field::F32(&mut self.trail_sin_scl),
@@ -249,6 +261,7 @@ impl PatchObject for LightningBulletType {
 impl PatchObject for LaserBulletType {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
+            "colors" => Field::Colors(&mut self.colors),
             "laserEffect" => Field::EffectName(&mut self.laser_effect),
             "length" => Field::F32(&mut self.length),
             "width" => Field::F32(&mut self.width),
@@ -279,7 +292,192 @@ impl PatchObject for BulletDefinition {
             Self::Laser(value) => value.field(name),
             Self::Liquid(value) => value.field(name),
             Self::Flak(value) => value.field(name),
+            Self::Empty(value) => value.field(name),
+            Self::Explosion(value) => value.field(name),
+            Self::Shrapnel(value) => value.field(name),
+            Self::Continuous(value) => value.field(name),
+            Self::ContinuousLaser(value) => value.field(name),
+            Self::ContinuousFlame(value) => value.field(name),
+            Self::Rail(value) => value.field(name),
+            Self::Interceptor(value) => value.field(name),
+            Self::Point(value) => value.field(name),
+            Self::PointLaser(value) => value.field(name),
+            Self::Multi(value) => value.field(name),
+            Self::Sap(value) => value.field(name),
+            Self::Emp(value) => value.field(name),
+            Self::MassDriver(value) => value.field(name),
         }
+    }
+}
+impl PatchObject for MassDriverBolt {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        self.basic.field(name)
+    }
+}
+impl PatchObject for SapBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "length" => Field::F32(&mut self.length),
+            "lengthRand" => Field::F32(&mut self.length_rand),
+            "sapStrength" => Field::F32(&mut self.sap_strength),
+            "color" => Field::Color(&mut self.color),
+            "width" => Field::F32(&mut self.width),
+            "sprite" => Field::Text(&mut self.sprite),
+            _ => return self.base.field(name),
+        })
+    }
+}
+impl PatchObject for EmpBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "radius" => Field::F32(&mut self.radius),
+            "timeIncrease" => Field::F32(&mut self.time_increase),
+            "timeDuration" => Field::F32(&mut self.time_duration),
+            "powerDamageScl" => Field::F32(&mut self.power_damage_scl),
+            "powerSclDecrease" => Field::F32(&mut self.power_scl_decrease),
+            "hitPowerEffect" => Field::EffectName(&mut self.hit_power_effect),
+            "chainEffect" => Field::EffectName(&mut self.chain_effect),
+            "applyEffect" => Field::EffectName(&mut self.apply_effect),
+            "hitUnits" => Field::Bool(&mut self.hit_units),
+            "unitDamageScl" => Field::F32(&mut self.unit_damage_scl),
+            _ => return self.basic.field(name),
+        })
+    }
+}
+impl PatchObject for MultiBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "bullets" => Field::ContentVec(&mut self.bullets, ContentType::Bullet),
+            "repeat" => Field::I32(&mut self.repeat),
+            _ => return self.base.field(name),
+        })
+    }
+}
+impl PatchObject for InterceptorBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        self.basic.field(name)
+    }
+}
+impl PatchObject for PointBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        match name {
+            "trailSpacing" => Ok(Field::F32(&mut self.trail_spacing)),
+            _ => self.base.field(name),
+        }
+    }
+}
+impl PatchObject for PointLaserBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "sprite" => Field::Text(&mut self.sprite),
+            "color" => Field::Color(&mut self.color),
+            "beamEffect" => Field::EffectName(&mut self.beam_effect),
+            "beamEffectInterval" => Field::F32(&mut self.beam_effect_interval),
+            "beamEffectSize" => Field::F32(&mut self.beam_effect_size),
+            "oscScl" => Field::F32(&mut self.osc_scl),
+            "oscMag" => Field::F32(&mut self.osc_mag),
+            "damageInterval" => Field::F32(&mut self.damage_interval),
+            "shake" => Field::F32(&mut self.shake),
+            _ => return self.base.field(name),
+        })
+    }
+}
+
+impl PatchObject for EmptyBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        self.base.field(name)
+    }
+}
+impl PatchObject for ExplosionBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        self.base.field(name)
+    }
+}
+impl PatchObject for ShrapnelBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "length" => Field::F32(&mut self.length),
+            "width" => Field::F32(&mut self.width),
+            "fromColor" => Field::Color(&mut self.from_color),
+            "toColor" => Field::Color(&mut self.to_color),
+            "hitLarge" => Field::Bool(&mut self.hit_large),
+            "serrations" => Field::I32(&mut self.serrations),
+            "serrationLenScl" => Field::F32(&mut self.serration_len_scl),
+            "serrationWidth" => Field::F32(&mut self.serration_width),
+            "serrationSpacing" => Field::F32(&mut self.serration_spacing),
+            "serrationSpaceOffset" => Field::F32(&mut self.serration_space_offset),
+            "serrationFadeOffset" => Field::F32(&mut self.serration_fade_offset),
+            _ => return self.base.field(name),
+        })
+    }
+}
+impl PatchObject for ContinuousBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "length" => Field::F32(&mut self.length),
+            "shake" => Field::F32(&mut self.shake),
+            "damageInterval" => Field::F32(&mut self.damage_interval),
+            "largeHit" => Field::Bool(&mut self.large_hit),
+            "continuous" => Field::Bool(&mut self.continuous),
+            "timescaleDamage" => Field::Bool(&mut self.timescale_damage),
+            _ => return self.base.field(name),
+        })
+    }
+}
+impl PatchObject for ContinuousLaserBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "fadeTime" => Field::F32(&mut self.fade_time),
+            "lightStroke" => Field::F32(&mut self.light_stroke),
+            "divisions" => Field::I32(&mut self.divisions),
+            "colors" => Field::Colors(&mut self.colors),
+            "strokeFrom" => Field::F32(&mut self.stroke_from),
+            "strokeTo" => Field::F32(&mut self.stroke_to),
+            "pointyScaling" => Field::F32(&mut self.pointy_scaling),
+            "backLength" => Field::F32(&mut self.back_length),
+            "frontLength" => Field::F32(&mut self.front_length),
+            "width" => Field::F32(&mut self.width),
+            "oscScl" => Field::F32(&mut self.osc_scl),
+            "oscMag" => Field::F32(&mut self.osc_mag),
+            _ => return self.continuous_base.field(name),
+        })
+    }
+}
+impl PatchObject for ContinuousFlameBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "lightStroke" => Field::F32(&mut self.light_stroke),
+            "width" => Field::F32(&mut self.width),
+            "oscScl" => Field::F32(&mut self.osc_scl),
+            "oscMag" => Field::F32(&mut self.osc_mag),
+            "divisions" => Field::I32(&mut self.divisions),
+            "drawFlare" => Field::Bool(&mut self.draw_flare),
+            "flareColor" => Field::Color(&mut self.flare_color),
+            "flareWidth" => Field::F32(&mut self.flare_width),
+            "flareInnerScl" => Field::F32(&mut self.flare_inner_scl),
+            "flareLength" => Field::F32(&mut self.flare_length),
+            "flareInnerLenScl" => Field::F32(&mut self.flare_inner_len_scl),
+            "flareLayer" => Field::F32(&mut self.flare_layer),
+            "flareRotSpeed" => Field::F32(&mut self.flare_rot_speed),
+            "rotateFlare" => Field::Bool(&mut self.rotate_flare),
+            "lengthWidthPans" => Field::F32Vec(&mut self.length_width_pans),
+            "colors" => Field::Colors(&mut self.colors),
+            "lengthInterp" => Field::Interp(&mut self.length_interp),
+            _ => return self.continuous_base.field(name),
+        })
+    }
+}
+impl PatchObject for RailBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "pierceEffect" => Field::EffectName(&mut self.pierce_effect),
+            "pointEffect" => Field::EffectName(&mut self.point_effect),
+            "lineEffect" => Field::EffectName(&mut self.line_effect),
+            "endEffect" => Field::EffectName(&mut self.end_effect),
+            "length" => Field::F32(&mut self.length),
+            "pointEffectSpace" => Field::F32(&mut self.point_effect_space),
+            _ => return self.base.field(name),
+        })
     }
 }
 

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/ai/types/CommandAI.java
-use super::AiContext;
+use super::{AiContext, command_target::CommandTarget};
 use crate::{
-    ContentId, EntityId, TilePosition,
+    ContentId, EntityId, TeamId, TilePosition,
     ai::{
         unit_command::UnitCommand,
         unit_stance::{StanceBits, UnitStance, UnitStances},
@@ -13,10 +13,10 @@ use crate::{
         units::{
             ai_controller::{AIController, AITargeting},
             unit_controller::UnitController,
-            weapon_mount::WeaponTargetId,
+            weapon_mount::WeaponTargetRef,
         },
     },
-    game::{Team, Teams},
+    game::{Rules, Team, Teams},
     type_::{ControllerFactory, UnitEntityKind, UnitType},
     world::{Building, edges, meta::BuildVisibility},
 };
@@ -24,10 +24,10 @@ use crate::{
 pub const MAX_COMMAND_QUEUE_SIZE: usize = 50;
 pub const AVOID_INTERVAL: f32 = 10.0;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CommandPosition {
     Position(Vec2),
-    Target(WeaponTargetId),
+    Target(CommandTarget),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,17 +46,17 @@ pub struct CommandPathResult {
     pub next: Option<(i32, i32)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CommandError {
     ControllerUnavailable(ControllerFactory),
-    PayloadRuntimeUnavailable(ContentId),
+    Payload(crate::world::blocks::payloads::PayloadRuntimeError),
+    Operation(String),
 }
 impl std::fmt::Display for CommandError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::PayloadRuntimeUnavailable(block) => {
-                write!(f, "Payload runtime for block {block} is not implemented")
-            }
+            Self::Operation(error) => f.write_str(error),
+            Self::Payload(error) => std::fmt::Display::fmt(error, f),
             Self::ControllerUnavailable(factory) => {
                 write!(f, "Controller {factory:?} has no runtime implementation")
             }
@@ -65,16 +65,26 @@ impl std::fmt::Display for CommandError {
 }
 impl std::error::Error for CommandError {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandUpdate {
     Active,
-    EnteredPayload(EntityId),
+    EnteredPayload(crate::world::BuildingRef),
 }
+
+/// An update that calls back into its owning CommandAI without moving either
+/// controller out of the owner's live command-controller slot.
+pub type CommandOwnerUpdate = fn(
+    &mut CommandAI,
+    &mut Unit,
+    &UnitType,
+    &mut dyn CommandContext,
+) -> Result<CommandUpdate, CommandError>;
 
 /// A command owns the same concrete controller state used by standalone units.
 pub trait CommandBehavior {
     fn unit(&self) -> Option<EntityId>;
     fn set_unit(&mut self, unit: EntityId);
+    fn owner_update(&self) -> Option<CommandOwnerUpdate>;
     fn update(
         &mut self,
         unit: &mut Unit,
@@ -84,7 +94,9 @@ pub trait CommandBehavior {
     ) -> Result<CommandUpdate, CommandError>;
     fn stance_changed(&mut self, _stances: &StanceBits) {}
     fn command_position(&mut self, _position: Vec2) {}
-    fn command_target(&mut self, _target: WeaponTargetId) {}
+    fn command_target(&mut self, _target: CommandTarget) {}
+    fn visit_target_refs(&self, visitor: &mut dyn FnMut(&WeaponTargetRef));
+    fn visit_building_refs(&self, visitor: &mut dyn FnMut(&crate::world::BuildingRef));
 }
 
 /// Concrete world operations are provided by the canonical runtime. This trait
@@ -108,12 +120,22 @@ pub trait CommandContext {
     ) -> CommandPathResult;
     fn is_near_obstacle(&self, unit: &Unit, other: &Unit) -> bool;
     fn is_path_impassable(&self, unit: &Unit, definition: &UnitType, x: i32, y: i32) -> bool;
-    fn peer_target_position(&self, unit: EntityId) -> Option<Vec2>;
+    fn peer_target_position(&self, unit: &crate::entities::unit_ref::UnitRef) -> Option<Vec2>;
     fn formation_offset(&self, group: usize, index: usize) -> Option<Vec2>;
     fn update_group_raycast(&mut self, unit: &Unit, group: usize, index: usize, destination: Vec2);
-    fn attack_target_position(&self, target: WeaponTargetId) -> Option<Vec2>;
-    fn can_pickup_unit(&self, carrier: &Unit, definition: &UnitType, target: &Unit) -> bool;
-    fn pickup_unit(&mut self, carrier: &mut Unit, definition: &UnitType, target: EntityId);
+    fn attack_target_position(&self, target: &CommandTarget, unit: &Unit) -> Vec2;
+    fn can_pickup_unit(
+        &self,
+        carrier: &Unit,
+        definition: &UnitType,
+        target: &crate::entities::UnitRef,
+    ) -> bool;
+    fn pickup_unit(
+        &mut self,
+        carrier: &mut Unit,
+        definition: &UnitType,
+        target: &crate::entities::UnitRef,
+    ) -> Result<(), CommandError>;
     fn can_pickup_build_payload(
         &self,
         carrier: &Unit,
@@ -138,17 +160,25 @@ pub trait CommandContext {
         carrier: &mut Unit,
         definition: &UnitType,
     ) -> Result<(), CommandError>;
-    fn can_enter_payload(&self, unit: &Unit, building: EntityId) -> Result<bool, CommandError>;
+    fn can_enter_payload(
+        &mut self,
+        unit: &mut Unit,
+        building: &crate::world::BuildingRef,
+    ) -> Result<Option<crate::world::BuildingRef>, CommandError>;
     fn ground_stuck(&mut self, unit: &Unit, radius: f32);
-    fn transfer_mined_items(&mut self, unit: &mut Unit, transfer: super::miner_ai::MinerTransfer);
+    fn transfer_mined_items(
+        &mut self,
+        unit: &mut Unit,
+        transfer: super::miner_ai::MinerTransfer,
+    ) -> Result<(), CommandError>;
 }
 
 pub struct CommandAI {
     pub base: AIController,
     pub command_queue: Vec<CommandPosition>,
     pub target_pos: Option<Vec2>,
-    pub target_build: Option<EntityId>,
-    pub attack_target: Option<WeaponTargetId>,
+    pub target_build: Option<crate::world::BuildingRef>,
+    pub attack_target: Option<CommandTarget>,
     pub group: Option<usize>,
     pub group_index: usize,
     pub unreachable_buildings: Vec<TilePosition>,
@@ -167,7 +197,18 @@ pub struct CommandAI {
 }
 impl CommandAI {
     pub fn new(base: AIController, definition: &UnitType) -> Self {
-        let mut value = Self {
+        let unit = base.unit_id;
+        let bound_object = base.bound_object;
+        let mut value = Self::new_uninitialized(base);
+        value.base.unit_id = unit;
+        value.base.bound_object = bound_object;
+        value.init(definition);
+        value
+    }
+    pub fn new_uninitialized(mut base: AIController) -> Self {
+        base.unit_id = None;
+        base.bound_object = None;
+        Self {
             base,
             command_queue: Vec::with_capacity(5),
             target_pos: None,
@@ -188,9 +229,7 @@ impl CommandAI {
             stances: StanceBits::default(),
             command_controller: None,
             last_command: None,
-        };
-        value.init(definition);
-        value
+        }
     }
     pub fn current_command(&self) -> ContentId {
         self.command.unwrap_or(UnitCommand::MOVE)
@@ -257,7 +296,8 @@ impl CommandAI {
     ) -> bool {
         self.base
             .target
-            .and_then(|id| context.target(id))
+            .as_ref()
+            .map(|reference| context.target_with_detached(reference, Some(unit)))
             .is_some_and(|target| {
                 unit.within(
                     target.position.x,
@@ -274,12 +314,12 @@ impl CommandAI {
     pub fn setup_last_pos(&mut self) {
         self.last_target_pos = self.target_pos;
     }
-    pub fn command_target(&mut self, target: WeaponTargetId, stop_at_target: bool) {
+    pub fn command_target(&mut self, target: CommandTarget, stop_at_target: bool) {
         self.attack_target = Some(target);
         self.stop_at_target = stop_at_target;
     }
-    pub fn command_target_forwarded(&mut self, target: WeaponTargetId) {
-        self.command_target(target, false);
+    pub fn command_target_forwarded(&mut self, target: CommandTarget) {
+        self.command_target(target.clone(), false);
         if let Some(controller) = &mut self.command_controller {
             controller.command_target(target);
         }
@@ -291,12 +331,28 @@ impl CommandAI {
         unit: &Unit,
         context: &dyn CommandContext,
     ) {
+        self.command_position_world(
+            position,
+            stop_when_in_range,
+            unit,
+            context.ai().world,
+            context.commands(),
+        );
+    }
+    pub fn command_position_world(
+        &mut self,
+        position: Vec2,
+        stop_when_in_range: bool,
+        unit: &Unit,
+        world: &World,
+        commands: &[UnitCommand],
+    ) {
         let mut target = position;
         if self
             .command
-            .is_some_and(|id| context.commands()[id as usize].snap_to_building)
+            .is_some_and(|id| commands[id as usize].snap_to_building)
         {
-            if let Some(building) = context.ai().world.build_world(position.x, position.y) {
+            if let Some(building) = world.build_world(position.x, position.y) {
                 if building.team == unit.team {
                     target = Vec2::new(building.x, building.y);
                 }
@@ -313,17 +369,40 @@ impl CommandAI {
         unit: &Unit,
         context: &dyn CommandContext,
     ) {
-        self.command_position(position, false, unit, context);
+        self.command_position_forwarded_world(
+            position,
+            unit,
+            context.ai().world,
+            context.commands(),
+        );
+    }
+    pub fn command_position_forwarded_world(
+        &mut self,
+        position: Vec2,
+        unit: &Unit,
+        world: &World,
+        commands: &[UnitCommand],
+    ) {
+        self.command_position_world(position, false, unit, world, commands);
         if let Some(controller) = &mut self.command_controller {
             controller.command_position(position);
         }
     }
     pub fn queue(&mut self, location: CommandPosition, unit: &Unit, context: &dyn CommandContext) {
+        self.queue_world(location, unit, context.ai().world, context.commands());
+    }
+    pub fn queue_world(
+        &mut self,
+        location: CommandPosition,
+        unit: &Unit,
+        world: &World,
+        commands: &[UnitCommand],
+    ) {
         if self.target_pos.is_none() && self.attack_target.is_none() {
             match location {
                 CommandPosition::Target(target) => self.command_target(target, self.stop_at_target),
                 CommandPosition::Position(position) => {
-                    self.command_position_forwarded(position, unit, context)
+                    self.command_position_forwarded_world(position, unit, world, commands)
                 }
             }
         } else if self.command_queue.len() < MAX_COMMAND_QUEUE_SIZE
@@ -338,42 +417,60 @@ impl CommandAI {
     pub fn after_read_units(&mut self, units: &crate::entities::unit_world::UnitWorld) {
         if self.read_attack_target != -1 {
             let id = self.read_attack_target as EntityId;
-            self.attack_target = units
-                .units
-                .contains_key(&id)
-                .then_some(WeaponTargetId::Unit(id));
+            self.attack_target = units.unit_ref(id).map(CommandTarget::Unit);
             self.read_attack_target = -1;
         }
     }
     pub fn hit_owner(
         &mut self,
-        owner: Option<WeaponTargetId>,
+        owner: Option<CommandTarget>,
         unit: &Unit,
         definition: &UnitType,
         context: &AiContext<'_>,
     ) {
-        if !Team::get(unit.team.into()).is_ai(&context.state.rules, context.state.is_campaign())
-            || self.attack_target.is_some()
-        {
-            return;
-        }
         let Some(owner) = owner else {
             return;
         };
-        let Some(target) = context.target(owner) else {
-            return;
+        let target = owner.view(context, Some(unit));
+        let unit_check_target = match &owner {
+            CommandTarget::Unit(_) => owner.check_target(
+                definition.target_air,
+                definition.target_ground,
+                context,
+                Some(unit),
+            ),
+            CommandTarget::Building(_) => true,
         };
-        if target.team == unit.team {
+        self.hit_owner_fields(
+            owner,
+            target.team,
+            unit_check_target,
+            unit.team,
+            &context.state.rules,
+            context.state.is_campaign(),
+            context.time,
+        );
+    }
+    /// Synchronous Bullet owner facts supplied by the actual combat context;
+    /// no AI world projection or replacement controller is constructed.
+    pub fn hit_owner_fields(
+        &mut self,
+        owner: CommandTarget,
+        owner_team: TeamId,
+        owner_unit_check_target: bool,
+        unit_team: TeamId,
+        rules: &Rules,
+        campaign: bool,
+        time: f32,
+    ) {
+        if !Team::get(unit_team.into()).is_ai(rules, campaign)
+            || owner_team == unit_team
+            || self.attack_target.is_some()
+            || matches!(owner, CommandTarget::Unit(_)) && !owner_unit_check_target
+        {
             return;
         }
-        if let WeaponTargetId::Unit(id) = owner {
-            if !context.units.units[&id]
-                .check_target(definition.target_air, definition.target_ground)
-            {
-                return;
-            }
-        }
-        if self.base.timer_get(3, context.time, 600.0) {
+        if self.base.timer_get(3, time, 600.0) {
             self.command_target(owner, true);
         }
     }
@@ -398,7 +495,8 @@ impl CommandAI {
             && self.attack_target.is_none()
             && self.target_pos.is_none()
         {
-            if let Some(target) = self.base.target {
+            if let Some(target) = &self.base.target {
+                let target = CommandTarget::from_target(target);
                 self.command_target(target, false);
             }
         }
@@ -406,7 +504,8 @@ impl CommandAI {
             && self.stances.get(UnitStance::PURSUE_TARGET)
             && self.attack_target.is_none()
         {
-            if let Some(target) = self.base.target {
+            if let Some(target) = &self.base.target {
+                let target = CommandTarget::from_target(target);
                 if let Some(position) = self.target_pos {
                     self.command_queue.push(CommandPosition::Position(position));
                 }
@@ -415,9 +514,7 @@ impl CommandAI {
         }
         self.command_queue.retain(|location| match location {
             CommandPosition::Position(_) => true,
-            CommandPosition::Target(id) => {
-                context.ai().target(*id).is_some_and(|target| target.valid)
-            }
+            CommandPosition::Target(target) => target.is_valid(&context.ai(), Some(unit)),
         });
         if self.command.is_none() && !definition.commands.is_empty() {
             self.command = definition
@@ -439,22 +536,24 @@ impl CommandAI {
             if controller.unit() != Some(unit.id) {
                 controller.set_unit(unit.id);
             }
-            controller.update(unit, definition, context, &self.stances)
+            match controller.owner_update() {
+                Some(update) => update(self, unit, definition, context),
+                None => controller.update(unit, definition, context, &self.stances),
+            }
         } else {
             let outcome = self.default_behavior(unit, definition, context)?;
             let ai = context.ai();
             if self.should_boost() && definition.can_boost {
-                let near_attack =
-                    self.attack_target
-                        .and_then(|id| ai.target(id))
-                        .is_some_and(|target| {
-                            unit.within(target.position.x, target.position.y, definition.max_range)
-                        });
+                let near_attack = self.attack_target.as_ref().is_some_and(|target| {
+                    let position = target.position(&ai, Some(unit));
+                    unit.within(position.x, position.y, definition.max_range)
+                });
                 let near_patrol = self.stances.get(UnitStance::PATROL)
                     && self
                         .base
                         .target
-                        .and_then(|id| ai.target(id))
+                        .as_ref()
+                        .map(|reference| ai.target_with_detached(reference, Some(unit)))
                         .is_some_and(|target| {
                             unit.within(target.position.x, target.position.y, definition.max_range)
                         });
@@ -478,31 +577,26 @@ impl CommandAI {
         unit: &mut Unit,
         definition: &UnitType,
         context: &mut dyn CommandContext,
-    ) {
+    ) -> Result<(), CommandError> {
         let target = {
             let ai = context.ai();
-            ai.units
-                .units
-                .values()
-                .filter(|other| {
-                    other.team == unit.team
-                        && other.is_valid()
-                        && other.is_ai()
-                        && other.id != unit.id
+            ai.closest_ally(
+                unit,
+                definition.hit_size * 2.0,
+                |other| {
+                    other.is_ai()
+                        && other.reference != unit.reference
                         && other.is_grounded()
-                        && other.within(unit.x, unit.y, definition.hit_size * 2.0)
+                        && context.can_pickup_unit(unit, definition, &other.reference)
                         && other.within(unit.x, unit.y, other.hit_size + unit.hit_size)
-                        && context.can_pickup_unit(unit, definition, other)
-                })
-                .min_by(|a, b| {
-                    Mathf::dst2(a.x, a.y, unit.x, unit.y)
-                        .total_cmp(&Mathf::dst2(b.x, b.y, unit.x, unit.y))
-                })
-                .map(|other| other.id)
+                },
+                |other| Mathf::dst2(other.x, other.y, unit.x, unit.y),
+            )
         };
         if let Some(target) = target {
-            context.pickup_unit(unit, definition, target);
+            context.pickup_unit(unit, definition, &target)?;
         }
+        Ok(())
     }
     fn payload_capable(definition: &UnitType) -> bool {
         matches!(
@@ -523,7 +617,7 @@ impl CommandAI {
                 context.drop_payload(unit, definition)?;
             }
             if self.command == Some(UnitCommand::LOAD_UNITS) {
-                self.try_pickup_unit(unit, definition, context);
+                self.try_pickup_unit(unit, definition, context)?;
             }
             if self.command == Some(UnitCommand::LOAD_BLOCKS)
                 && self
@@ -544,7 +638,7 @@ impl CommandAI {
                         context
                             .ai()
                             .world
-                            .block(context.ai().world.buildings[&building].block)
+                            .resolve_block(&context.ai().world.buildings[&building].block)
                             .build_visibility,
                         BuildVisibility::Hidden
                     ) && context.can_pickup_building(unit, definition, building)?
@@ -563,12 +657,12 @@ impl CommandAI {
                     .ai()
                     .world
                     .build_world(unit.x, unit.y)
-                    .map(|building| building.id)
+                    .map(|building| building.object_ref())
             } else {
-                self.target_build
+                self.target_build.clone()
             };
             if let Some(building) = building {
-                if context.can_enter_payload(unit, building)? {
+                if let Some(building) = context.can_enter_payload(unit, &building)? {
                     return Ok(CommandUpdate::EnteredPayload(building));
                 }
             }
@@ -578,7 +672,7 @@ impl CommandAI {
             self.base.update_visuals(unit, definition, &ai);
             if !definition.weapons.is_empty() {
                 let targeting = CommandTargeting {
-                    attack_target: self.attack_target,
+                    attack_target: self.attack_target.as_ref(),
                     target_pos: self.target_pos,
                     stances: &self.stances,
                 };
@@ -586,10 +680,10 @@ impl CommandAI {
                     .update_weapons_with(unit, definition, &ai, &targeting);
             }
         }
-        if self.attack_target.is_some()
-            && context
-                .ai()
-                .invalid(self.attack_target, unit.team, unit.x, unit.y, f32::MAX)
+        if self
+            .attack_target
+            .as_ref()
+            .is_some_and(|target| target.invalid_for(unit, &context.ai()))
         {
             self.attack_target = None;
             self.target_pos = None;
@@ -598,13 +692,19 @@ impl CommandAI {
             self.finish_path(unit, definition, context)?;
         }
         let ramming = self.stances.get(UnitStance::RAM);
-        if let Some(target) = self.attack_target {
-            self.target_pos = context.attack_target_position(target);
+        if let Some(target) = &self.attack_target {
+            self.target_pos = Some(context.attack_target_position(target, unit));
             self.last_target_pos = self.target_pos;
             if unit.is_grounded() && definition.path_cost_id != 2 && !ramming {
-                if let WeaponTargetId::Building(id) = target {
+                if let CommandTarget::Building(reference) = target {
                     let ai = context.ai();
-                    let building = &ai.world.buildings[&id];
+                    let building = ai.world.resolve_building_ref_with_detached(
+                        ai.units,
+                        reference,
+                        &[],
+                        &[unit],
+                        &[],
+                    );
                     if ai.world.solid(building.tile_x(), building.tile_y()) {
                         if let Some(edge) = closest_edge(ai.world, building, unit) {
                             self.target_pos = Some(edge);
@@ -617,12 +717,10 @@ impl CommandAI {
         let mut always_arrive = false;
         let engage_range = definition.range - 10.0;
         let within_attack_range = !ramming
-            && self
-                .attack_target
-                .and_then(|id| context.ai().target(id))
-                .is_some_and(|target| {
-                    unit.within(target.position.x, target.position.y, engage_range)
-                });
+            && self.attack_target.as_ref().is_some_and(|target| {
+                let position = target.position(&context.ai(), Some(unit));
+                unit.within(position.x, position.y, engage_range)
+            });
         if let Some(target_position) = self.target_pos {
             let mut do_move = true;
             let mut final_point = self.command_queue.is_empty();
@@ -631,12 +729,18 @@ impl CommandAI {
                 .ai()
                 .world
                 .build_world(target_position.x, target_position.y)
-                .map(|building| building.id);
+                .map(|building| building.object_ref());
             if unit.is_grounded() && definition.path_cost_id != 2 && !ramming {
-                if let Some(id) = self.target_build {
+                if let Some(reference) = &self.target_build {
                     let ai = context.ai();
-                    let building = &ai.world.buildings[&id];
-                    let block = ai.world.block(building.block);
+                    let building = ai.world.resolve_building_ref_with_detached(
+                        ai.units,
+                        reference,
+                        &[],
+                        &[unit],
+                        &[],
+                    );
+                    let block = ai.world.resolve_block(&building.block);
                     if ai.world.solid(building.tile_x(), building.tile_y())
                         && block.accepts_unit_payloads
                     {
@@ -655,14 +759,20 @@ impl CommandAI {
                     }
                 }
             }
-            let close_building = self.target_build.is_some_and(|id| {
+            let close_building = self.target_build.as_ref().is_some_and(|reference| {
                 let ai = context.ai();
-                let building = &ai.world.buildings[&id];
+                let building = ai.world.resolve_building_ref_with_detached(
+                    ai.units,
+                    reference,
+                    &[],
+                    &[unit],
+                    &[],
+                );
                 !definition.circle_target
                     && unit.within(
                         building.x,
                         building.y,
-                        ai.world.block(building.block).size as f32 * 4.0 * 0.9,
+                        ai.world.resolve_block(&building.block).size as f32 * 4.0 * 0.9,
                     )
             });
             let patrol_stop = self.stances.get(UnitStance::PATROL)
@@ -671,7 +781,8 @@ impl CommandAI {
                 && self
                     .base
                     .target
-                    .and_then(|id| context.ai().target(id))
+                    .as_ref()
+                    .map(|reference| context.ai().target_with_detached(reference, Some(unit)))
                     .is_some_and(|target| {
                         unit.within(target.position.x, target.position.y, definition.range - 2.0)
                     });
@@ -740,8 +851,17 @@ impl CommandAI {
                             World::to_tile(offset_destination.y),
                         ))
                 {
-                    if let Some(WeaponTargetId::Building(id)) = self.attack_target {
-                        let pos = ai.world.buildings[&id].tile;
+                    if let Some(CommandTarget::Building(reference)) = &self.attack_target {
+                        let pos = ai
+                            .world
+                            .resolve_building_ref_with_detached(
+                                ai.units,
+                                reference,
+                                &[],
+                                &[unit],
+                                &[],
+                            )
+                            .tile;
                         if !self.unreachable_buildings.contains(&pos) {
                             self.unreachable_buildings.push(pos);
                         }
@@ -759,7 +879,7 @@ impl CommandAI {
             if do_move {
                 let ai = context.ai();
                 if definition.circle_target && self.attack_target.is_some() {
-                    self.base.target = self.attack_target;
+                    self.base.target = self.attack_target.as_ref().map(CommandTarget::target_ref);
                     self.base
                         .circle_attack(unit, definition, &ai, definition.circle_target_radius);
                 } else {
@@ -786,24 +906,20 @@ impl CommandAI {
                 }
             }
             if self.stop_at_target
-                && self
-                    .attack_target
-                    .and_then(|id| context.ai().target(id))
-                    .is_some_and(|target| {
-                        unit.within(target.position.x, target.position.y, engage_range - 1.0)
-                    })
+                && self.attack_target.as_ref().is_some_and(|target| {
+                    let position = target.position(&context.ai(), Some(unit));
+                    unit.within(position.x, position.y, engage_range - 1.0)
+                })
             {
                 self.attack_target = None;
             }
             if unit.is_flying()
                 && do_move
                 && !(definition.circle_target && !definition.omni_movement)
-                && self
-                    .attack_target
-                    .and_then(|id| context.ai().target(id))
-                    .is_none_or(|target| {
-                        !unit.within(target.position.x, target.position.y, definition.range)
-                    })
+                && self.attack_target.as_ref().is_none_or(|target| {
+                    let position = target.position(&context.ai(), Some(unit));
+                    !unit.within(position.x, position.y, definition.range)
+                })
             {
                 unit.look_at(
                     Angles::angle_between(
@@ -889,25 +1005,23 @@ impl CommandAI {
             radius,
         );
         let ai = context.ai();
-        ai.units.units.values().any(|other| {
-            other.id != unit.id
-                && area.overlaps(Rect::new(
-                    other.x - other.hit_size / 2.0,
-                    other.y - other.hit_size / 2.0,
-                    other.hit_size,
-                    other.hit_size,
-                ))
-                && other.within(
-                    unit.x,
-                    unit.y,
-                    other.hit_size / 2.0 + unit.hit_size / 2.0 + 4.0,
-                )
-                && context.peer_target_position(other.id) == Some(target)
-                && Mathf::dst2(other.x, other.y, target.x, target.y)
-                    < Mathf::dst2(unit.x, unit.y, target.x, target.y)
-                && !Angles::within(unit.rotation, other.rotation, 15.0)
-                && context.is_near_obstacle(unit, other)
-        })
+        ai.units
+            .units_in_rect_with(ai.world, None, area, Some(unit))
+            .iter()
+            .any(|reference| {
+                let other = ai.units.resolve_ref(ai.world, reference, Some(unit));
+                other.object_id != unit.object_id
+                    && other.within(
+                        unit.x,
+                        unit.y,
+                        other.hit_size / 2.0 + unit.hit_size / 2.0 + 4.0,
+                    )
+                    && context.peer_target_position(reference) == Some(target)
+                    && Mathf::dst2(other.x, other.y, target.x, target.y)
+                        < Mathf::dst2(unit.x, unit.y, target.x, target.y)
+                    && !Angles::within(unit.rotation, other.rotation, 15.0)
+                    && context.is_near_obstacle(unit, other)
+            })
     }
     pub fn finish_path(
         &mut self,
@@ -921,7 +1035,11 @@ impl CommandAI {
                 let ai = context.ai();
                 ai.world
                     .build_world(position.x, position.y)
-                    .is_some_and(|building| ai.world.block(building.block).accepts_unit_payloads)
+                    .is_some_and(|building| {
+                        ai.world
+                            .resolve_block(&building.block)
+                            .accepts_unit_payloads
+                    })
             })
         {
             return Ok(());
@@ -956,7 +1074,7 @@ impl CommandAI {
                     let mut previous = None;
                     while previous != Some(unit.payloads.len()) {
                         previous = Some(unit.payloads.len());
-                        self.try_pickup_unit(unit, definition, context);
+                        self.try_pickup_unit(unit, definition, context)?;
                     }
                     if !unit.has_payload() {
                         return Ok(());
@@ -973,10 +1091,12 @@ impl CommandAI {
         let previous = self.target_pos.take();
         if !self.command_queue.is_empty() {
             let next = self.command_queue.remove(0);
-            match next {
-                CommandPosition::Target(target) => self.command_target(target, self.stop_at_target),
+            match &next {
+                CommandPosition::Target(target) => {
+                    self.command_target(target.clone(), self.stop_at_target)
+                }
                 CommandPosition::Position(position) => {
-                    self.command_position_forwarded(position, unit, context)
+                    self.command_position_forwarded(*position, unit, context)
                 }
             }
             if self.stances.get(UnitStance::PATROL)
@@ -989,9 +1109,7 @@ impl CommandAI {
             if let Some(group) = self.group {
                 let destination = match next {
                     CommandPosition::Position(position) => position,
-                    CommandPosition::Target(target) => {
-                        context.ai().target(target).unwrap().position
-                    }
+                    CommandPosition::Target(target) => target.position(&context.ai(), Some(unit)),
                 };
                 context.update_group_raycast(unit, group, self.group_index, destination);
             }
@@ -1017,23 +1135,29 @@ impl UnitController for CommandAI {
 }
 
 pub struct CommandTargeting<'a> {
-    pub attack_target: Option<WeaponTargetId>,
+    pub attack_target: Option<&'a CommandTarget>,
     pub target_pos: Option<Vec2>,
     pub stances: &'a StanceBits,
 }
 impl CommandTargeting<'_> {
-    pub fn near_attack_target(&self, x: f32, y: f32, range: f32, context: &AiContext<'_>) -> bool {
-        self.attack_target
-            .and_then(|id| context.target(id))
-            .is_some_and(|target| {
-                Mathf::within(
-                    x,
-                    y,
-                    target.position.x,
-                    target.position.y,
-                    range + 3.0 + target.hit_size / 2.0,
-                )
-            })
+    pub fn near_attack_target(
+        &self,
+        x: f32,
+        y: f32,
+        range: f32,
+        context: &AiContext<'_>,
+        unit: &Unit,
+    ) -> bool {
+        self.attack_target.is_some_and(|target| {
+            let target = target.view(context, Some(unit));
+            Mathf::within(
+                x,
+                y,
+                target.position.x,
+                target.position.y,
+                range + 3.0 + target.hit_size / 2.0,
+            )
+        })
     }
 }
 impl AITargeting for CommandTargeting<'_> {
@@ -1047,11 +1171,11 @@ impl AITargeting for CommandTargeting<'_> {
         range: f32,
         air: bool,
         ground: bool,
-    ) -> Option<WeaponTargetId> {
+    ) -> Option<WeaponTargetRef> {
         if !definition.auto_find_target
             && !self.stances.get(UnitStance::PATROL)
             && self.target_pos.is_some()
-            && !self.near_attack_target(unit.x, unit.y, definition.max_range, context)
+            && !self.near_attack_target(unit.x, unit.y, definition.max_range, context, unit)
         {
             return None;
         }
@@ -1067,8 +1191,8 @@ impl AITargeting for CommandTargeting<'_> {
         range: f32,
         air: bool,
         ground: bool,
-    ) -> Option<WeaponTargetId> {
-        if !self.near_attack_target(x, y, range, context) {
+    ) -> Option<WeaponTargetRef> {
+        if !self.near_attack_target(x, y, range, context, unit) {
             return context.find_target(
                 unit.team,
                 x,
@@ -1079,15 +1203,12 @@ impl AITargeting for CommandTargeting<'_> {
                 definition.target_under_blocks,
             );
         }
-        match self.attack_target? {
-            WeaponTargetId::Building(_) => ground.then_some(self.attack_target.unwrap()),
-            WeaponTargetId::Unit(id) => context.units.units[&id]
-                .check_target(air, ground)
-                .then_some(WeaponTargetId::Unit(id)),
-            WeaponTargetId::Position { .. } | WeaponTargetId::Bullet(_) => None,
-        }
+        let target = self.attack_target?;
+        target
+            .check_target(air, ground, context, Some(unit))
+            .then(|| target.target_ref())
     }
-    fn retarget_interval(&self, _target: Option<WeaponTargetId>) -> f32 {
+    fn retarget_interval(&self, _target: Option<&WeaponTargetRef>) -> f32 {
         if self.attack_target.is_some() {
             10.0
         } else {
@@ -1100,7 +1221,7 @@ impl AITargeting for CommandTargeting<'_> {
 }
 
 fn closest_edge(world: &World, building: &Building, unit: &Unit) -> Option<Vec2> {
-    edges::get_edges(world.block(building.block).size)
+    edges::get_edges(world.resolve_block(&building.block).size)
         .iter()
         .filter_map(|offset| world.tile(building.tile_x() + offset.x, building.tile_y() + offset.y))
         .filter(|tile| !world.solid(tile.x as i32, tile.y as i32))

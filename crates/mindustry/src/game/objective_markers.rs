@@ -3,8 +3,9 @@ use crate::{
     TilePosition,
     arc::{graphics::Color, math::Vec2},
     content::ContentRegistry,
-    ctype::ContentKey,
+    ctype::ContentValue,
     logic::LMarkerControl,
+    world::BlockStore,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -88,7 +89,7 @@ fn quad_vertices() -> Vec<f32> {
 #[derive(Clone, Debug)]
 pub enum TextureReference {
     String(String),
-    Content(ContentKey),
+    Content(ContentValue),
     Building(TilePosition),
     None,
 }
@@ -104,11 +105,21 @@ impl Default for TextureHolder {
     }
 }
 impl TextureHolder {
-    pub fn to_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
+    pub fn to_json(
+        &self,
+        registry: &ContentRegistry,
+        blocks: &BlockStore,
+    ) -> Result<Value, String> {
         Ok(match &self.value {
             TextureReference::String(value) => serde_json::json!({"string": value}),
-            TextureReference::Content(key) => {
-                serde_json::json!({"content": registry.name(key.content_type, key.id).ok_or("Unknown marker texture content")?})
+            TextureReference::Content(content) => {
+                let name = match content {
+                    ContentValue::Block(reference) => blocks.resolve(reference).name.as_str(),
+                    ContentValue::Other(key) => registry
+                        .name(key.content_type, key.id)
+                        .ok_or("Unknown marker texture content")?,
+                };
+                serde_json::json!({"content": name})
             }
             TextureReference::Building(position) => serde_json::json!({"building": position}),
             TextureReference::None => serde_json::json!({}),
@@ -122,7 +133,7 @@ impl TextureHolder {
                     serde_json::from_value(value.clone()).map_err(|e| e.to_string())?,
                 )
             } else if let Some(value) = object.get("content") {
-                match registry.by_name(
+                match registry.by_name_value(
                     value
                         .as_str()
                         .ok_or("TextureHolder.content must be a name")?,
@@ -237,12 +248,17 @@ impl ObjectiveMarker {
             _ => {}
         }
     }
-    pub fn to_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
-        serde_json::to_value(self.serialized(registry)?).map_err(|error| error.to_string())
+    pub fn to_json(
+        &self,
+        registry: &ContentRegistry,
+        blocks: &BlockStore,
+    ) -> Result<Value, String> {
+        serde_json::to_value(self.serialized(registry, blocks)?).map_err(|error| error.to_string())
     }
     pub(crate) fn serialized(
         &self,
         registry: &ContentRegistry,
+        blocks: &BlockStore,
     ) -> Result<SerializedMarker<'_>, String> {
         let texture = match &self.kind {
             MarkerKind::Texture(value) => Some(&value.texture),
@@ -252,7 +268,7 @@ impl ObjectiveMarker {
         Ok(SerializedMarker {
             marker: self,
             texture: texture
-                .map(|texture| texture.to_json(registry))
+                .map(|texture| texture.to_json(registry, blocks))
                 .transpose()?,
         })
     }
@@ -266,9 +282,16 @@ impl ObjectiveMarker {
         };
         for (name, value) in fields.iter_mut() {
             if matches!(name.as_str(), "world" | "minimap" | "light") {
-                if let UbjsonValue::Bool(visible) = value {
-                    *value = UbjsonValue::Integer(if *visible { 1 } else { -1 });
-                }
+                // ObjectiveMarker.updateField preserves longValue indices and
+                // converts every other Arc JsonValue through asBoolean().
+                let visible = match value {
+                    UbjsonValue::Integer(_) => continue,
+                    UbjsonValue::Bool(value) => *value,
+                    UbjsonValue::Float(value) => *value != 0.0,
+                    UbjsonValue::String(value) => value.eq_ignore_ascii_case("true"),
+                    _ => return Err(format!("Cannot convert {name} to boolean")),
+                };
+                *value = UbjsonValue::Integer(if visible { 1 } else { -1 });
             }
         }
         let texture = fields
@@ -297,27 +320,10 @@ impl ObjectiveMarker {
         Ok(marker)
     }
     pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
-        let mut value = value.clone();
-        let object = value
-            .as_object_mut()
-            .ok_or("ObjectiveMarker must be an object")?;
-        for key in ["world", "minimap", "light"] {
-            if let Some(Value::Bool(visible)) = object.get(key) {
-                object.insert(key.into(), (if *visible { 1 } else { -1 }).into());
-            }
-        }
-        let mut marker: Self = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        if let Some(texture) = marker.texture_mut() {
-            if let Some(value) = value.get("texture") {
-                *texture = TextureHolder::from_json(value, registry)?;
-            }
-            if let Some(value) = value.get("textureName") {
-                texture.value = TextureReference::String(
-                    value.as_str().ok_or("textureName must be a string")?.into(),
-                );
-            }
-        }
-        Ok(marker)
+        Self::from_ubjson(
+            crate::io::ubjson::UbjsonValue::from_json(value.clone()),
+            registry,
+        )
     }
     /// Visibility commands are applied by MapMarkers so its indexed lists stay synchronized.
     pub fn control(&mut self, control: LMarkerControl, p1: f64, p2: f64, p3: f64) {

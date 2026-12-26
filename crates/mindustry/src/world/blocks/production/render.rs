@@ -6,15 +6,15 @@
 // Source: core/src/mindustry/world/blocks/production/WallCrafter.java
 use super::{
     ProductionBlock, ProductionRuntime,
-    runtime::{ProductionState, drill_samples, linked_tiles},
+    runtime::{ProductionPayloadState, ProductionState, drill_samples},
 };
 use crate::{
-    ContentId,
     arc::{
         graphics::Color,
         math::{Mathf, Rand},
     },
     core::World,
+    ctype::ContentRef,
     graphics::{
         block_renderer::BlockRenderer,
         draw::{BlendMode, DrawList, RegionSource},
@@ -32,26 +32,29 @@ use crate::{
 impl ProductionRuntime {
     pub fn outline_regions(
         &self,
-        id: ContentId,
+        block: &crate::world::Block,
         regions: &impl RegionSource,
     ) -> Vec<crate::graphics::draw::TextureRegion> {
-        match self.blocks.get(&id).and_then(ProductionBlock::crafter) {
-            Some(crafter) => crafter.drawer.outline_regions(&crafter.block, regions),
+        let Some(handle) = self.blocks.get(&block.reference().object_id()) else {
+            return Vec::new();
+        };
+        let definition = handle.borrow();
+        match definition.crafter() {
+            Some(crafter) => crafter.drawer.outline_regions(block, regions),
             None => Vec::new(),
         }
     }
 
     pub fn generated_icons(
         &self,
-        id: ContentId,
+        block: &crate::world::Block,
         regions: &impl RegionSource,
     ) -> Option<Vec<crate::graphics::draw::TextureRegion>> {
-        let definition = self.blocks.get(&id)?;
-        let block = definition.block();
+        let definition = self.blocks.get(&block.reference().object_id())?.borrow();
         if let Some(crafter) = definition.crafter() {
             return Some(crafter.drawer.final_icons(block, regions));
         }
-        let suffixes: &[&str] = match definition {
+        let suffixes: &[&str] = match &*definition {
             ProductionBlock::Pump(pump) => return Some(pump.drawer.final_icons(block, regions)),
             ProductionBlock::Separator(separator) => {
                 return Some(separator.drawer.final_icons(block, regions));
@@ -77,44 +80,38 @@ impl ProductionRuntime {
         )
     }
 
-    /// Runs DrawBlock.load only after the atlas exists, and preserves its
-    /// mutations in both the concrete definition and the canonical block table.
+    /// Drawer.load mutates the same original Block whose icons were loaded.
     pub fn load(world: &mut World, regions: &impl RegionSource) {
-        for definition in world.production.blocks.values_mut() {
-            let pair = match definition {
-                ProductionBlock::Crafter(block) => Some((&mut block.drawer, &mut block.block)),
-                ProductionBlock::AttributeCrafter(block) => {
-                    Some((&mut block.crafter.drawer, &mut block.crafter.block))
-                }
-                ProductionBlock::HeatCrafter(block) => {
-                    Some((&mut block.crafter.drawer, &mut block.crafter.block))
-                }
-                ProductionBlock::HeatProducer(block) => {
-                    Some((&mut block.crafter.drawer, &mut block.crafter.block))
-                }
-                ProductionBlock::Pump(block) => Some((&mut block.drawer, &mut block.block)),
-                ProductionBlock::Separator(block) => Some((&mut block.drawer, &mut block.block)),
-                ProductionBlock::HeatConductor(block) => {
-                    Some((&mut block.drawer, &mut block.block))
-                }
+        for reference in world.blocks.snapshot_membership() {
+            let Some(handle) = world.production.blocks.get(&reference.object_id()) else {
+                continue;
+            };
+            let mut definition = handle.borrow_mut();
+            let drawer = match &mut *definition {
+                ProductionBlock::Crafter(block) => Some(&mut block.drawer),
+                ProductionBlock::AttributeCrafter(block) => Some(&mut block.crafter.drawer),
+                ProductionBlock::HeatCrafter(block) => Some(&mut block.crafter.drawer),
+                ProductionBlock::HeatProducer(block) => Some(&mut block.crafter.drawer),
+                ProductionBlock::Pump(block) => Some(&mut block.drawer),
+                ProductionBlock::Separator(block) => Some(&mut block.drawer),
+                ProductionBlock::HeatConductor(block) => Some(&mut block.drawer),
                 _ => None,
             };
-            if let Some((drawer, block)) = pair {
-                drawer.load(block, regions);
-                let id = block.id as usize;
-                world.blocks[id] = block.clone();
+            if let Some(drawer) = drawer {
+                drawer.load(world.blocks.resolve_mut(&reference), regions);
             }
         }
     }
 
     fn drawer_context<'a>(
-        &'a self,
+        definition: &'a ProductionBlock,
         world: &'a World,
         building: &'a Building,
+        state: &'a ProductionState,
+        heat_state: Option<&'a crate::world::blocks::heat::runtime::HeatState>,
         lod: &Lod,
     ) -> Option<(&'a Drawer, DrawContext<'a>)> {
-        let definition = self.blocks.get(&building.block)?;
-        let block = definition.block();
+        let block = world.resolve_block(&building.block);
         let mut context = DrawContext {
             world,
             building,
@@ -137,7 +134,7 @@ impl ProductionRuntime {
                 total_progress,
                 warmup,
                 ..
-            } = &self.states[&building.id]
+            } = state
             else {
                 unreachable!()
             };
@@ -149,13 +146,13 @@ impl ProductionRuntime {
             context.liquid_drop = context.output_liquids.first().map(|stack| stack.liquid);
             match definition {
                 ProductionBlock::HeatCrafter(heat) => {
-                    let state = &self.heat_states[&building.id];
+                    let state = heat_state.unwrap();
                     context.heat = state.heat;
                     context.side_heat = state.side_heat;
                     context.heat_requirement = heat.heat_requirement;
                 }
                 ProductionBlock::HeatProducer(heat) => {
-                    context.heat = self.heat_states[&building.id].heat;
+                    context.heat = heat_state.unwrap().heat;
                     context.heat_fraction = context.heat / heat.heat_output;
                 }
                 _ => {}
@@ -168,19 +165,15 @@ impl ProductionRuntime {
                     warmup,
                     total_progress,
                     cons_timer,
-                    ..
-                } = &self.states[&building.id]
+                    liquid_drop,
+                } = state
                 else {
                     unreachable!()
                 };
                 context.warmup = *warmup;
                 context.total_progress = *total_progress;
                 context.progress = (*cons_timer / pump.consume_time).clamp(0.0, 1.0);
-                for tile in linked_tiles(world, building, &pump.block) {
-                    if let Some(liquid) = world.floors[&tile.floor].liquid_drop {
-                        context.liquid_drop = Some(liquid);
-                    }
-                }
+                context.liquid_drop = *liquid_drop;
                 &pump.drawer
             }
             ProductionBlock::Separator(separator) => {
@@ -189,7 +182,7 @@ impl ProductionRuntime {
                     total_progress,
                     progress,
                     ..
-                } = &self.states[&building.id]
+                } = state
                 else {
                     unreachable!()
                 };
@@ -199,7 +192,7 @@ impl ProductionRuntime {
                 &separator.drawer
             }
             ProductionBlock::HeatConductor(conductor) => {
-                let state = &self.heat_states[&building.id];
+                let state = heat_state.unwrap();
                 context.heat = state.heat;
                 context.warmup = state.heat;
                 context.side_heat = state.side_heat;
@@ -213,16 +206,16 @@ impl ProductionRuntime {
         };
         Some((drawer, context))
     }
-    pub fn draws_own_cracks(&self, block: ContentId) -> bool {
-        matches!(
-            self.blocks.get(&block),
-            Some(
+    pub fn draws_own_cracks(&self, block: &ContentRef) -> bool {
+        self.blocks.get(&block.object_id()).is_some_and(|handle| {
+            matches!(
+                &*handle.borrow(),
                 ProductionBlock::Drill(_)
                     | ProductionBlock::BurstDrill(_)
                     | ProductionBlock::SolidPump(_)
                     | ProductionBlock::Fracker(_)
             )
-        )
+        })
     }
     pub fn draw(
         &self,
@@ -233,23 +226,77 @@ impl ProductionRuntime {
         random: &mut Rand,
         lod: &Lod,
     ) -> bool {
-        let Some(definition) = self.blocks.get(&building.block) else {
+        if !self.blocks.contains_key(&building.block.object_id()) {
+            return false;
+        }
+        self.draw_state(
+            world,
+            building,
+            &self.states[&building.id],
+            self.heat_states.get(&building.id),
+            false,
+            regions,
+            draw,
+            random,
+            lod,
+        )
+    }
+    /// Draws the actual carried instance's subclass state. The caller positions
+    /// that same Building and retains Payload's source z transform/shadow.
+    pub fn draw_payload(
+        &self,
+        world: &World,
+        building: &Building,
+        state: &ProductionPayloadState,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        random: &mut Rand,
+        lod: &Lod,
+    ) -> bool {
+        self.draw_state(
+            world,
+            building,
+            &state.state,
+            state.heat.as_ref(),
+            true,
+            regions,
+            draw,
+            random,
+            lod,
+        )
+    }
+    fn draw_state(
+        &self,
+        world: &World,
+        building: &Building,
+        state: &ProductionState,
+        heat_state: Option<&crate::world::blocks::heat::runtime::HeatState>,
+        carried: bool,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        random: &mut Rand,
+        lod: &Lod,
+    ) -> bool {
+        let Some(handle) = self.blocks.get(&building.block.object_id()) else {
             return false;
         };
-        if let Some((drawer, context)) = self.drawer_context(world, building, lod) {
+        let definition = handle.borrow();
+        if let Some((drawer, context)) =
+            Self::drawer_context(&definition, world, building, state, heat_state, lod)
+        {
             drawer.draw(&context, regions, draw, random);
             return true;
         }
-        let block = definition.block();
+        let block = world.resolve_block(&building.block);
         let (x, y) = (building.x, building.y);
         let region = regions.region(&block.name);
-        match definition {
+        match &*definition {
             ProductionBlock::Drill(drill) => {
                 let ProductionState::Drill {
                     warmup,
                     time_drilled,
                     ..
-                } = self.states[&building.id]
+                } = *state
                 else {
                     unreachable!()
                 };
@@ -284,14 +331,16 @@ impl ProductionRuntime {
                     y,
                     0.0,
                 );
-                draw_drill_item(world, building, drill, regions, draw);
+                if !carried {
+                    draw_drill_item(world, building, drill, regions, draw);
+                }
             }
             ProductionBlock::BurstDrill(burst) => {
                 let ProductionState::BurstDrill {
                     smooth_progress,
                     invert_time,
                     ..
-                } = self.states[&building.id]
+                } = *state
                 else {
                     unreachable!()
                 };
@@ -312,7 +361,9 @@ impl ProductionRuntime {
                     sprite(draw, &regions.region(&invert), x, y, 0.0);
                     draw.color = Color::WHITE;
                 }
-                draw_drill_item(world, building, &burst.drill, regions, draw);
+                if !carried {
+                    draw_drill_item(world, building, &burst.drill, regions, draw);
+                }
                 for i in 0..4 {
                     for j in 0..burst.arrows {
                         let alpha = (smooth_progress * burst.arrows as f32
@@ -362,12 +413,12 @@ impl ProductionRuntime {
                 }
             }
             ProductionBlock::SolidPump(_) | ProductionBlock::Fracker(_) => {
-                let pump = match definition {
+                let pump = match &*definition {
                     ProductionBlock::SolidPump(pump) => pump,
                     ProductionBlock::Fracker(fracker) => &fracker.pump,
                     _ => unreachable!(),
                 };
-                let pump_time = match self.states[&building.id] {
+                let pump_time = match *state {
                     ProductionState::SolidPump { pump_time, .. }
                     | ProductionState::Fracker { pump_time, .. } => pump_time,
                     _ => unreachable!(),
@@ -413,7 +464,7 @@ impl ProductionRuntime {
                     },
                 );
                 BlockRenderer::draw_team_top(building, block, regions, draw);
-                let ProductionState::Incinerator { heat } = self.states[&building.id] else {
+                let ProductionState::Incinerator { heat } = *state else {
                     unreachable!()
                 };
                 if heat > 0.0 {
@@ -461,7 +512,7 @@ impl ProductionRuntime {
                 }
             }
             ProductionBlock::WallCrafter(crafter) => {
-                let ProductionState::WallCrafter(state) = &self.states[&building.id] else {
+                let ProductionState::WallCrafter(state) = state else {
                     unreachable!()
                 };
                 sprite(draw, &region, x, y, 0.0);
@@ -481,6 +532,7 @@ impl ProductionRuntime {
                 };
                 for (index, (cx, cy)) in crafter
                     .scan(
+                        block,
                         world,
                         building.tile_x(),
                         building.tile_y(),
@@ -514,15 +566,7 @@ impl ProductionRuntime {
                 }
             }
             ProductionBlock::BeamDrill(beam) => {
-                draw_beam(
-                    world,
-                    building,
-                    beam,
-                    &self.states[&building.id],
-                    regions,
-                    draw,
-                    lod,
-                );
+                draw_beam(world, building, beam, state, regions, draw, lod, carried);
             }
             _ => unreachable!("drawer-backed production types are dispatched above"),
         }
@@ -537,7 +581,43 @@ impl ProductionRuntime {
         lighting: &Lighting,
         lod: &Lod,
     ) {
-        if let Some((drawer, context)) = self.drawer_context(world, building, lod) {
+        if !self.blocks.contains_key(&building.block.object_id()) {
+            return;
+        }
+        let definition = self.blocks[&building.block.object_id()].borrow();
+        if let Some((drawer, context)) = Self::drawer_context(
+            &definition,
+            world,
+            building,
+            &self.states[&building.id],
+            self.heat_states.get(&building.id),
+            lod,
+        ) {
+            drawer.draw_light(&context, regions, lights, lighting);
+        }
+    }
+    pub fn draw_payload_light(
+        &self,
+        world: &World,
+        building: &Building,
+        state: &ProductionPayloadState,
+        regions: &impl RegionSource,
+        lights: &mut LightRenderer,
+        lighting: &Lighting,
+        lod: &Lod,
+    ) {
+        let Some(handle) = self.blocks.get(&building.block.object_id()) else {
+            return;
+        };
+        let definition = handle.borrow();
+        if let Some((drawer, context)) = Self::drawer_context(
+            &definition,
+            world,
+            building,
+            &state.state,
+            state.heat.as_ref(),
+            lod,
+        ) {
             drawer.draw_light(&context, regions, lights, lighting);
         }
     }
@@ -550,14 +630,15 @@ fn draw_drill_item(
     regions: &impl RegionSource,
     draw: &mut DrawList,
 ) {
+    let block = world.resolve_block(&building.block);
     if drill.draw_mine_item {
         if let Some((ore, _)) = drill.count_ore(drill_samples(world, building, drill)) {
             draw.color = world.items[ore.item as usize].color;
-            let name = format!("{}-item", drill.block.name);
+            let name = format!("{}-item", block.name);
             let name = if regions.has_region(&name) {
                 name
             } else {
-                format!("drill-item-{}", drill.block.size)
+                format!("drill-item-{}", block.size)
             };
             sprite(draw, &regions.region(&name), building.x, building.y, 0.0);
             draw.color = Color::WHITE;
@@ -574,12 +655,14 @@ fn draw_beam(
     regions: &impl RegionSource,
     draw: &mut DrawList,
     lod: &Lod,
+    carried: bool,
 ) {
     let ProductionState::BeamDrill(state) = state else {
         unreachable!()
     };
     let (x, y) = (building.x, building.y);
-    let name = &beam.block.name;
+    let block = world.resolve_block(&building.block);
+    let name = &block.name;
     sprite(draw, &regions.region(name), x, y, 0.0);
     sprite(
         draw,
@@ -588,8 +671,13 @@ fn draw_beam(
         y,
         building.rotation as f32 * 90.0,
     );
+    // BeamDrill.draw returns immediately for isPayload after its two sprites.
+    if carried {
+        return;
+    }
     let facing = if state.facing.lasers.is_empty() {
         beam.scan(
+            block,
             world,
             building.tile_x(),
             building.tile_y(),
@@ -606,7 +694,7 @@ fn draw_beam(
         let Some(target) = target else {
             continue;
         };
-        let tile = world.tile_at(target.position).unwrap();
+        let tile = world.resolve_tile(&target.tile);
         let Some(item) = super::beam_drill::wall_drop(world, tile) else {
             continue;
         };

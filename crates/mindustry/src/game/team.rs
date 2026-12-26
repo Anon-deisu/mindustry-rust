@@ -8,7 +8,7 @@ use std::{
     cmp::Ordering,
     fmt,
     hash::{Hash, Hasher},
-    sync::OnceLock,
+    sync::{OnceLock, RwLock, RwLockReadGuard},
 };
 
 pub const DERELICT: TeamId = 0;
@@ -19,14 +19,14 @@ pub const GREEN: TeamId = 4;
 pub const BLUE: TeamId = 5;
 pub const NEOPLASTIC: TeamId = 6;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Team {
     pub id: TeamId,
     pub color: Color,
     pub palette: [Color; 3],
     pub palettei: [i32; 3],
     pub ignore_unit_cap: bool,
-    pub emoji: String,
+    emoji: RwLock<String>,
     pub has_palette: bool,
     pub name: String,
 }
@@ -39,7 +39,7 @@ impl Team {
             palette: [color; 3],
             palettei: [0; 3],
             ignore_unit_cap: false,
-            emoji: String::new(),
+            emoji: RwLock::new(String::new()),
             has_palette: false,
             name: name.into(),
         };
@@ -124,32 +124,40 @@ impl Team {
     pub fn base_teams() -> &'static [Team] {
         &Self::all()[..6]
     }
+    pub fn emoji(&self) -> RwLockReadGuard<'_, String> {
+        self.emoji.read().unwrap()
+    }
+    pub fn set_emoji(&self, emoji: String) {
+        *self.emoji.write().unwrap() = emoji;
+    }
     pub fn rules<'a>(&self, rules: &'a Rules) -> &'a TeamRule {
         rules.teams.get(self.id)
     }
     pub fn data<'a>(&self, teams: &'a mut super::Teams) -> &'a mut super::TeamData {
         teams.get_mut(self.id)
     }
-    pub fn cores<'a>(&self, teams: &'a super::Teams) -> &'a [crate::TilePosition] {
+    pub fn cores<'a>(&self, teams: &'a super::Teams) -> &'a [crate::world::BuildingRef] {
         teams.cores(self.id)
     }
     pub fn core<'a>(
         &self,
         teams: &super::Teams,
         world: &'a crate::core::World,
+        units: &'a crate::entities::UnitWorld,
     ) -> Option<&'a crate::world::Building> {
         teams
             .get(self.id)
             .and_then(|data| data.core())
-            .and_then(|position| world.build_at(position))
+            .map(|reference| world.resolve_building_ref(units, reference, None))
     }
     pub fn items<'a>(
         &self,
         teams: &super::Teams,
         world: &'a crate::core::World,
         empty: &'a crate::world::modules::ItemModule,
+        units: &'a crate::entities::UnitWorld,
     ) -> &'a crate::world::modules::ItemModule {
-        match self.core(teams, world) {
+        match self.core(teams, world, units) {
             Some(core) => core.items.as_ref().unwrap(),
             None => empty,
         }
@@ -183,10 +191,25 @@ impl Team {
     pub fn colored_name(&self, localized_name: &str) -> String {
         format!(
             "{}[#{:08x}]{}[]",
-            self.emoji,
+            self.emoji().as_str(),
             self.color.rgba(),
             localized_name
         )
+    }
+}
+
+impl Clone for Team {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id,
+            color: self.color,
+            palette: self.palette,
+            palettei: self.palettei,
+            ignore_unit_cap: self.ignore_unit_cap,
+            emoji: RwLock::new(self.emoji().clone()),
+            has_palette: self.has_palette,
+            name: self.name.clone(),
+        }
     }
 }
 

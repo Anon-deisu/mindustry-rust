@@ -1,31 +1,43 @@
 // Source: core/src/mindustry/world/blocks/environment/ShallowLiquid.java
 use super::Floor;
 use crate::ContentId;
+use crate::{ctype::ContentRef, world::Block};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ShallowLiquid {
     pub floor: Floor,
-    pub liquid_base: Option<ContentId>,
-    pub floor_base: Option<ContentId>,
+    pub liquid_base: Option<ContentRef>,
+    pub floor_base: Option<ContentRef>,
     pub liquid_opacity: f32,
 }
 impl ShallowLiquid {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
         Self {
-            floor: Floor::new(id, name),
+            floor: Floor::new(block, air),
             liquid_base: None,
             floor_base: None,
             liquid_opacity: 0.35,
         }
     }
-    pub fn set(&mut self, liquid: &Floor, floor: &Floor) {
-        self.liquid_base = Some(liquid.block.id);
-        self.floor_base = Some(floor.block.id);
+    /// The arguments are the original source fields read before the target's
+    /// mutable borrow; Java set copies these values and retains the two bases.
+    pub fn set(
+        &mut self,
+        block: &mut Block,
+        liquid: ContentRef,
+        floor: ContentRef,
+        variants: i32,
+        status: Option<ContentId>,
+        liquid_drop: Option<ContentId>,
+        cache_layer: i32,
+    ) {
+        self.liquid_base = Some(liquid);
+        self.floor_base = Some(floor);
         self.floor.is_liquid = true;
-        self.floor.block.variants = floor.block.variants;
-        self.floor.status = liquid.status;
-        self.floor.liquid_drop = liquid.liquid_drop;
-        self.floor.block.cache_layer = liquid.block.cache_layer;
+        block.variants = variants;
+        self.floor.status = status;
+        self.floor.liquid_drop = liquid_drop;
+        block.cache_layer = cache_layer;
         self.floor.shallow = true;
     }
 }
