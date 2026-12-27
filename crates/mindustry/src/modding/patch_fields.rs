@@ -19,7 +19,7 @@ use crate::{
     world::{
         blocks::{Attributes, payloads::PayloadContent},
         blocks::defense::turrets::TurretCoolant,
-        consumers::{Consumer, RequirementArray, RequirementRef},
+        consumers::{RequirementArray, RequirementRef},
     },
 };
 use std::{

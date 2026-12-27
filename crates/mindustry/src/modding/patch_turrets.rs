@@ -140,7 +140,8 @@ impl BlockPatch for Turret {
             "cooldownTime" => Field::F32(&mut self.cooldown_time),
             "elevation" => Field::F32(&mut self.elevation),
             "shake" => Field::F32(&mut self.shake),
-            "drawer" | "unitSort" | "unitFilter" | "buildingFilter" => {
+            "unitSort" => Field::UnitSort(&mut self.unit_sort),
+            "drawer" | "unitFilter" | "buildingFilter" => {
                 return Err(format!(
                     "Turret object field '{name}' requires its typed patch provider"
                 ));

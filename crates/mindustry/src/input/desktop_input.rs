@@ -434,6 +434,7 @@ impl DesktopInput {
         // identity instead of mutating the local unit directly.
         if !locked
             && !scene_has_field
+            && !scene_has_dialog
             && !frame.state.is_paused()
             && input.tap(bindings, Binding::Respawn)
         {
@@ -480,6 +481,7 @@ impl DesktopInput {
             self.mode == PlaceMode::Breaking,
         );
         self.handler.item_deposit_cooldown -= delta / 60.0;
+        self.handler.sync_plans(player, world, units);
         // Match DesktopInput.pollInputPlayer's buildautopause transition.  The
         // flag is retained so tapping a construct resumes the queue once.
         if build_autopause

@@ -343,6 +343,16 @@ fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {
         "ConsumePower" => |value| matches!(value, Consumer::Power(_)),
         "ConsumeItems" => |value| matches!(value, Consumer::Items(_)),
         "ConsumeLiquid" => |value| matches!(value, Consumer::Liquid(_)),
+        "ConsumeLiquidBase" => |value| {
+            matches!(
+                value,
+                Consumer::Liquid(_)
+                    | Consumer::LandingPadLiquid(_)
+                    | Consumer::LiquidFilter(_)
+                    | Consumer::LiquidFlammable(_)
+                    | Consumer::Coolant(_)
+            )
+        },
         "ConsumeLiquids" => |value| matches!(value, Consumer::Liquids(_)),
         "ConsumeItemFilter" => |value| matches!(value, Consumer::ItemFilter(_)),
         "ConsumeItemEfficiency" => |value| matches!(value, Consumer::ItemEfficiency(_)),

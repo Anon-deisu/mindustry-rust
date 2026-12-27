@@ -147,6 +147,39 @@ impl InputHandler {
         }
     }
 
+    /// Keep the preview queue in lockstep with the active builder, as
+    /// InputHandler.update does before DesktopInput polls mouse input.
+    pub fn sync_plans(&mut self, player: &Player, world: &mut World, units: &mut UnitWorld) {
+        if !player.is_builder(world, units) {
+            self.last_unit = player.unit.clone();
+            return;
+        }
+        let Some(reference) = player.unit.clone() else {
+            self.last_unit = None;
+            return;
+        };
+        let current = units.resolve_ref(world, &reference, None);
+        if self.last_unit.as_ref() != Some(&reference) && current.plans.len() <= 1 {
+            let previous = self.last_plans.clone();
+            if !previous.is_empty() {
+                units.with_unit_ref_mut(world, &reference, |unit, _| {
+                    unit.plans.extend(previous);
+                });
+            }
+        }
+        let current = units.resolve_ref(world, &reference, None);
+        let changed = self.last_plans.len() != current.plans.len()
+            || self
+                .last_plans
+                .first()
+                .zip(current.plans.front())
+                .is_some_and(|(old, new)| !old.ptr_eq(new));
+        if changed {
+            self.last_plans = current.plans.iter().cloned().collect();
+        }
+        self.last_unit = Some(reference);
+    }
+
     pub fn update_state(&mut self, state: &crate::game::GameState) {
         if state.is_menu() {
             self.controlled_type = None;
@@ -918,7 +951,7 @@ impl InputHandler {
             (area.x2 - area.x) as f32 * TILE_SIZE,
             (area.y2 - area.y) as f32 * TILE_SIZE,
         );
-        let plans = state.teams.get_mut(team).plans.borrow_mut();
+        let mut plans = state.teams.get_mut(team).plans.borrow_mut();
         let mut removed = 0;
         plans.retain(|plan| {
             let overlaps = {
