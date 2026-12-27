@@ -412,7 +412,10 @@ impl VisualEffects {
                 } => {
                     add_loop_at(audio, sound, &name, camera_x, camera_y, volume);
                 }
-                other => logic.weather.events.push(other),
+                // Creation/removal are lifecycle notifications for the draw
+                // and sync groups; they are not deferred audio effects.
+                mindustry::entities::WeatherEvent::Created { .. }
+                | mindustry::entities::WeatherEvent::Removed { .. } => {}
             }
         }
         for event in std::mem::take(&mut logic.world.logistics.launch_events) {

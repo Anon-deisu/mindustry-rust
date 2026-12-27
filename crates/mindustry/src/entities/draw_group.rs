@@ -21,6 +21,7 @@ pub enum DrawEntity {
     Decal(EntityHandle),
     LaunchPayload(EntityHandle),
     WorldLabel(EntityHandle),
+    Weather(EntityHandle),
 }
 
 impl DrawEntity {
@@ -34,7 +35,8 @@ impl DrawEntity {
             | Self::Puddle(reference)
             | Self::Decal(reference)
             | Self::LaunchPayload(reference)
-            | Self::WorldLabel(reference) => reference.id(),
+            | Self::WorldLabel(reference)
+            | Self::Weather(reference) => reference.id(),
         }
     }
 }

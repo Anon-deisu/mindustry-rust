@@ -9,35 +9,161 @@ use crate::{
     world::{Block, Building, TILE_SIZE, Tile},
 };
 use std::cell::{Ref, RefCell, RefMut};
+use std::collections::VecDeque;
 use std::rc::Rc;
 
-/// Java BuildPlan reference identity. Clone shares one plan; copy creates a new
-/// plan with the upstream copy() field-reset rules.
+/// Nullable Java `Queue<BuildPlan>`; queue entries independently use nullable refs.
 #[derive(Clone, Debug)]
-pub struct BuildPlanRef(Rc<RefCell<BuildPlan>>);
+pub struct BuildPlanQueue(Option<VecDeque<BuildPlanRef>>);
+
+impl BuildPlanQueue {
+    pub fn new() -> Self {
+        Self(Some(VecDeque::new()))
+    }
+    pub fn null() -> Self {
+        Self(None)
+    }
+    pub fn is_null(&self) -> bool {
+        self.0.is_none()
+    }
+    pub fn as_option(&self) -> Option<&VecDeque<BuildPlanRef>> {
+        self.0.as_ref()
+    }
+    pub fn len(&self) -> usize {
+        self.0.as_ref().map_or(0, VecDeque::len)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.as_ref().is_none_or(VecDeque::is_empty)
+    }
+    pub fn front(&self) -> Option<&BuildPlanRef> {
+        self.0.as_ref().and_then(VecDeque::front)
+    }
+    pub fn iter(&self) -> Box<dyn Iterator<Item = &BuildPlanRef> + '_> {
+        match &self.0 {
+            Some(queue) => Box::new(queue.iter()),
+            None => Box::new(std::iter::empty()),
+        }
+    }
+    pub fn iter_mut(&mut self) -> Box<dyn Iterator<Item = &mut BuildPlanRef> + '_> {
+        match &mut self.0 {
+            Some(queue) => Box::new(queue.iter_mut()),
+            None => Box::new(std::iter::empty()),
+        }
+    }
+    pub fn clear(&mut self) {
+        if let Some(queue) = &mut self.0 {
+            queue.clear();
+        }
+    }
+    pub fn push_back(&mut self, plan: BuildPlanRef) {
+        self.0.get_or_insert_with(VecDeque::new).push_back(plan);
+    }
+    pub fn push_front(&mut self, plan: BuildPlanRef) {
+        self.0.get_or_insert_with(VecDeque::new).push_front(plan);
+    }
+    pub fn pop_front(&mut self) -> Option<BuildPlanRef> {
+        self.0.as_mut().and_then(VecDeque::pop_front)
+    }
+    pub fn remove(&mut self, index: usize) -> Option<BuildPlanRef> {
+        self.0.as_mut().and_then(|queue| queue.remove(index))
+    }
+    pub fn rotate_left(&mut self, mid: usize) {
+        if let Some(queue) = &mut self.0 {
+            queue.rotate_left(mid);
+        }
+    }
+    pub fn retain(&mut self, mut keep: impl FnMut(&BuildPlanRef) -> bool) {
+        if let Some(queue) = &mut self.0 {
+            queue.retain(|plan| keep(plan));
+        }
+    }
+    pub fn extend<I: IntoIterator<Item = BuildPlanRef>>(&mut self, plans: I) {
+        self.0.get_or_insert_with(VecDeque::new).extend(plans);
+    }
+    /// BuilderComp.afterRead replaces a null plans queue with a new empty queue.
+    pub fn after_read(&mut self) {
+        if self.0.is_none() {
+            self.0 = Some(VecDeque::new());
+        }
+    }
+}
+
+impl Default for BuildPlanQueue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl From<VecDeque<BuildPlanRef>> for BuildPlanQueue {
+    fn from(queue: VecDeque<BuildPlanRef>) -> Self {
+        Self(Some(queue))
+    }
+}
+
+impl<'a> IntoIterator for &'a BuildPlanQueue {
+    type Item = &'a BuildPlanRef;
+    type IntoIter = Box<dyn Iterator<Item = &'a BuildPlanRef> + 'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut BuildPlanQueue {
+    type Item = &'a mut BuildPlanRef;
+    type IntoIter = Box<dyn Iterator<Item = &'a mut BuildPlanRef> + 'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+
+impl IntoIterator for BuildPlanQueue {
+    type Item = BuildPlanRef;
+    type IntoIter = Box<dyn Iterator<Item = BuildPlanRef>>;
+    fn into_iter(self) -> Self::IntoIter {
+        match self.0 {
+            Some(queue) => Box::new(queue.into_iter()),
+            None => Box::new(std::iter::empty()),
+        }
+    }
+}
+
+/// Java BuildPlan reference identity, including null queue entries. Clone shares
+/// one plan; copy dereferences it and applies the upstream copy() field-reset rules.
+#[derive(Clone, Debug)]
+pub struct BuildPlanRef(Option<Rc<RefCell<BuildPlan>>>);
 impl From<BuildPlan> for BuildPlanRef {
     fn from(plan: BuildPlan) -> Self {
-        Self(Rc::new(RefCell::new(plan)))
+        Self(Some(Rc::new(RefCell::new(plan))))
     }
 }
 impl BuildPlanRef {
     pub fn new(plan: BuildPlan) -> Self {
         plan.into()
     }
+    pub fn null() -> Self {
+        Self(None)
+    }
+    pub fn is_null(&self) -> bool {
+        self.0.is_none()
+    }
     pub fn borrow(&self) -> Ref<'_, BuildPlan> {
-        self.0.borrow()
+        self.0.as_ref().unwrap().borrow()
     }
     pub fn borrow_mut(&self) -> RefMut<'_, BuildPlan> {
-        self.0.borrow_mut()
+        self.0.as_ref().unwrap().borrow_mut()
     }
     pub fn ptr_eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        match (&self.0, &other.0) {
+            (Some(left), Some(right)) => Rc::ptr_eq(left, right),
+            (None, None) => true,
+            _ => false,
+        }
     }
     pub fn allocation_id(&self) -> usize {
-        Rc::as_ptr(&self.0) as usize
+        Rc::as_ptr(self.0.as_ref().unwrap()) as usize
     }
     pub fn reference_count(&self) -> usize {
-        Rc::strong_count(&self.0)
+        Rc::strong_count(self.0.as_ref().unwrap())
     }
     pub fn copy(&self) -> Self {
         self.borrow().copy().into()

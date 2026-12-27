@@ -908,9 +908,11 @@ impl DesktopInput {
                             .cloned()
                         {
                             if let Some(unit) = player.unit_mut(world, units) {
-                                if let Some(index) =
-                                    unit.plans.iter().position(|other| other.ptr_eq(&plan))
-                                {
+                                let matching = unit
+                                    .plans
+                                    .iter()
+                                    .position(|other| other.ptr_eq(&plan));
+                                if let Some(index) = matching {
                                     let plan = unit.plans.remove(index).unwrap();
                                     unit.plans.push_front(plan);
                                 }

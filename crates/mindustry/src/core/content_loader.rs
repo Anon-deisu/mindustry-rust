@@ -43,7 +43,11 @@ impl ContentLoader {
         let mut liquids = Liquids::load(&mut self.registry)?;
         crate::content::UnitTypes::register_names(&mut self.registry)?;
         let blocks = Blocks::load(&mut self.registry, &items.all, &liquids.all)?;
-        self.weather_defs = crate::content::Weathers::load(&mut self.registry)?.all;
+        let weathers = crate::content::Weathers::load(&mut self.registry)?;
+        for weather in &weathers.all {
+            self.registry.bind_weather(weather.clone());
+        }
+        self.weather_defs = weathers.all;
         let planets = crate::content::Planets::load(&mut self.registry, items.all.len())?;
         statuses.init();
         liquids.init();

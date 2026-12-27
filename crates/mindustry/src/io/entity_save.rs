@@ -23,7 +23,7 @@ use crate::{
         UnitWorld,
         comp::unit_comp::Unit,
         units::{
-            BuildPlan, BuildPlanRef, StatusEntry, ai_controller::AIController,
+            BuildPlan, BuildPlanQueue, BuildPlanRef, StatusEntry, ai_controller::AIController,
             unit_controller::UnitControllerKind,
         },
     },
@@ -33,10 +33,7 @@ use crate::{
         blocks::payloads::{BuildPayload, Payload, UnitPayload},
     },
 };
-use std::{
-    collections::VecDeque,
-    io::{self, Read, Write},
-};
+use std::io::{self, Read, Write};
 
 /// Borrowed definitions used by entity field writers; this is not an entity store.
 pub trait EntityWriteUnits {
@@ -280,11 +277,15 @@ impl EntityWriter<'_> {
                     }
                 }
                 Field::Plans => {
-                    out.write_i32(unit.plans.len() as i32)?;
-                    for plan in &unit.plans {
-                        type_io::write_plan(&mut out, &plan.borrow(), &|reference| {
-                            self.building_position(reference, scope)
-                        })?;
+                    if let Some(plans) = unit.plans.as_option() {
+                        out.write_i32(plans.len() as i32)?;
+                        for plan in plans {
+                            type_io::write_plan(&mut out, &plan.borrow(), &|reference| {
+                                self.building_position(reference, scope)
+                            })?;
+                        }
+                    } else {
+                        out.write_i32(-1)?;
                     }
                 }
                 Field::Rotation => out.write_f32(unit.rotation)?,
@@ -470,7 +471,7 @@ struct UnitFields {
     lifetime: f32,
     mine_tile: i32,
     payloads: Vec<Payload>,
-    plans: VecDeque<BuildPlanRef>,
+    plans: BuildPlanQueue,
     rotation: f32,
     shield: f32,
     spawned_by_core: bool,
@@ -498,7 +499,7 @@ impl Default for UnitFields {
             lifetime: 0.0,
             mine_tile: -1,
             payloads: Vec::new(),
-            plans: VecDeque::new(),
+            plans: BuildPlanQueue::new(),
             rotation: 0.0,
             shield: 0.0,
             spawned_by_core: false,
@@ -581,10 +582,15 @@ impl EntityReader<'_> {
                 }
                 Field::Plans => {
                     let len = input.read_i32()?;
+                    if len == -1 {
+                        value.plans = BuildPlanQueue::null();
+                        continue;
+                    }
                     for _ in 0..len {
-                        let plan = self.read_plan(&mut input)?.ok_or_else(|| io::Error::new(
-                            io::ErrorKind::Unsupported, "canonical builder queue cannot contain a null out-of-world BuildPlan"))?;
-                        value.plans.push_back(plan.into());
+                        value.plans.push_back(match self.read_plan(&mut input)? {
+                            Some(plan) => plan.into(),
+                            None => BuildPlanRef::null(),
+                        });
                     }
                 }
                 Field::Rotation => value.rotation = input.read_f32()?,

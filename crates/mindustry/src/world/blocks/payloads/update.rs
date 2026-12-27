@@ -32,6 +32,93 @@ pub enum PayloadEvent {
 }
 
 impl PayloadRuntime {
+    pub(crate) fn update_consumption_carried(
+        world: &mut World,
+        units: &UnitWorld,
+        object_id: u64,
+        delta: f32,
+        game: &GameState,
+    ) {
+        let (building, state) = {
+            let payload = world.retired_buildings.get(&object_id).unwrap();
+            (
+                payload.build.clone(),
+                payload.payloads.as_deref().unwrap(),
+            )
+        };
+        let handle = world.payloads.definitions[&building.block.object_id()].clone();
+        let guard = handle.borrow();
+        let definition = &*guard;
+        let recipe = match definition {
+            PayloadDefinition::Constructor(_) => match state {
+                PayloadState::Producer(state) => state.recipe.clone(),
+                _ => unreachable!(),
+            },
+            PayloadDefinition::SingleBlockProducer(config) => Some(config.result.clone()),
+            _ => None,
+        };
+        let producer = matches!(
+            definition,
+            PayloadDefinition::Constructor(_) | PayloadDefinition::SingleBlockProducer(_)
+        );
+        let requirements = match definition {
+            PayloadDefinition::Constructor(config) => Some(config.producer.requirements(
+                recipe.as_ref().map(|reference| world.resolve_block(reference)),
+                &game.rules,
+            )),
+            PayloadDefinition::SingleBlockProducer(config) => Some(config.producer.requirements(
+                recipe.as_ref().map(|reference| world.resolve_block(reference)),
+                &game.rules,
+            )),
+            _ => None,
+        };
+        let should_consume = world
+            .payloads
+            .payload_should_consume(world, &building, state, units, game);
+        let producer_empty = state.payload().is_none();
+        let extra = match definition {
+            PayloadDefinition::Units(config) => {
+                let PayloadState::Units(state) = state else {
+                    unreachable!()
+                };
+                config.payload_efficiency(state, &building, &game.rules)
+            }
+            _ => None,
+        };
+        let inputs = match definition {
+            PayloadDefinition::Units(config) => {
+                let PayloadState::Units(state) = state else {
+                    unreachable!()
+                };
+                config.consumption_inputs(state, &game.rules, building.team)
+            }
+            _ => crate::world::consumers::ConsumptionInputs {
+                items: requirements,
+                ..crate::world::consumers::ConsumptionInputs::default()
+            },
+        };
+        let payload = world.retired_buildings.get_mut(&object_id).unwrap();
+        payload.build.update_time_scale(delta);
+        let mut consumption = crate::world::consumers::ConsumptionState::base(&payload.build);
+        consumption.cheating = game.rules.teams.get(payload.build.team).cheat;
+        consumption.should_consume = if producer {
+            payload.build.enabled && recipe.is_some() && producer_empty
+        } else {
+            should_consume
+        };
+        payload.build.update_consumption_inputs(
+            world.blocks.resolve(&payload.build.block),
+            delta,
+            consumption,
+            crate::world::consumers::ConsumerContext {
+                items: &world.items,
+                liquids: &world.liquids,
+            },
+            inputs,
+            extra,
+        );
+    }
+
     pub fn after_handle_payload(
         world: &mut World,
         units: &mut UnitWorld,

@@ -2,7 +2,8 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
 // Source: core/src/mindustry/world/blocks/payloads/PayloadRouter.java
 use super::{
-    BlockProducer, BlockProducerState, Constructor, Payload, PayloadBlock, PayloadBlockState,
+    BlockProducer, BlockProducerState, BuildPayload, Constructor, Payload, PayloadBlock,
+    PayloadBlockState,
     PayloadConveyor, PayloadConveyorState, PayloadRouter, PayloadRouterState, PayloadVoid,
     extra_runtime::{PayloadExtraDefinition, PayloadExtraState},
     payload_loader::{PayloadLoader, PayloadLoaderState},
@@ -251,6 +252,32 @@ pub struct PayloadRuntime {
     pub events: Vec<super::update::PayloadEvent>,
 }
 impl PayloadRuntime {
+    /// Run the virtual Building.updatePayload hook for a carried building
+    /// whose own subclass state is a payload block. The outer update has
+    /// already removed this object from its holder, so retain it temporarily
+    /// in the same table used by BuildingRef resolution while the nested
+    /// runtime executes.
+    pub(crate) fn update_carried_payload(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        payload: BuildPayload,
+        delta: f32,
+        detached: Option<&mut Unit>,
+    ) -> Result<BuildPayload, (PayloadRuntimeError, BuildPayload)> {
+        let object_id = payload.build.object_id;
+        let reference = payload.build.object_ref();
+        world.retired_buildings.insert(object_id, payload);
+        Self::update_consumption_carried(world, units, object_id, delta, frame.state);
+        let result = Self::update_one_ref(world, units, combat, frame, &reference, delta, detached);
+        let payload = world.retired_buildings.remove(&object_id).unwrap();
+        match result {
+            Ok(()) => Ok(payload),
+            Err(error) => Err((error, payload)),
+        }
+    }
+
     pub fn unit_on(
         world: &World,
         units: &UnitWorld,

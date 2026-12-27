@@ -68,10 +68,7 @@ use crate::{
     },
     type_::ControllerFactory,
 };
-use std::{
-    collections::VecDeque,
-    io::{self, Read, Write},
-};
+use std::io::{self, Read, Write};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
@@ -715,26 +712,10 @@ pub fn read_unit_sync_fields(
                     registry,
                 )?;
                 if !local {
-                    let plans = plans.ok_or_else(|| {
-                        io::Error::new(
-                            io::ErrorKind::Unsupported,
-                            "Unit.plans does not yet represent a null network queue",
-                        )
-                    })?;
-                    let plans: VecDeque<_> =
-                        plans
-                            .into_iter()
-                            .map(|plan| {
-                                plan.ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::Unsupported,
-                            "Unit.plans does not yet represent null network queue entries")
-                    })
-                            })
-                            .collect::<io::Result<_>>()?;
                     logic
                         .units
                         .resolve_ref_mut(&mut logic.world, reference, None)
-                        .plans = plans;
+                        .plans = plans.unwrap_or_else(crate::entities::units::BuildPlanQueue::null);
                 }
             }
             Field::Shield => {

@@ -2419,7 +2419,9 @@ impl crate::entities::lightning::LightningContext for CombatContext<'_, '_, '_, 
         spawn.owner = branch.owner;
         spawn.owner_unit = branch.owner_unit;
         spawn.owner_building = branch.owner_building;
-        spawn.damage = branch.damage * branch.damage_multiplier;
+        // Bullet creation applies the owner/team multiplier once.  Keeping the
+        // branch's base damage here avoids multiplying lightning twice.
+        spawn.damage = branch.damage;
         spawn.damage_multiplier = branch.damage_multiplier;
         self.create(spawn)?;
         Ok(())

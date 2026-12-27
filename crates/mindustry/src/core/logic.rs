@@ -507,6 +507,7 @@ impl Logic {
                         &mut context,
                     );
                 }
+                DrawEntity::Weather(reference) => self.weather.remove_ref(&mut self.world, &reference),
             }
             Ok::<(), io::Error>(())
         })?;

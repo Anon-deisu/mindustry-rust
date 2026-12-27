@@ -124,6 +124,11 @@ impl WeatherWorld {
             .add(crate::entities::sync_group::SyncEntity::Weather(
                 state.identity.clone(),
             ));
+        world
+            .draw_entities
+            .add(crate::entities::draw_group::DrawEntity::Weather(
+                state.identity.clone(),
+            ));
         self.group.add(id);
         state.added = true;
     }
@@ -184,6 +189,11 @@ impl WeatherWorld {
         world
             .sync_entities
             .remove(&crate::entities::sync_group::SyncEntity::Weather(
+                state.identity.clone(),
+            ));
+        world
+            .draw_entities
+            .remove(&crate::entities::draw_group::DrawEntity::Weather(
                 state.identity.clone(),
             ));
         self.group.remove(id);

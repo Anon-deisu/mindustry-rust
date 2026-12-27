@@ -250,7 +250,7 @@ impl BuilderAI {
             }
         }
         let build_context = environment.build.context(world, units);
-        if let Some(plan_ref) = unit.plans.front().cloned() {
+        if let Some(plan_ref) = unit.plans.front().filter(|plan| !plan.is_null()).cloned() {
             if !self.always_flee {
                 self.retreat_timer = 0.0;
             }

@@ -151,6 +151,14 @@ impl ServerRuntime {
             Some(&mut logic.units),
             &mut loader.registry,
         )?));
+        let base_weather_count = logic.weather.definitions.len();
+        logic.weather.definitions.extend(
+            loader
+                .registry
+                .weather_definitions()
+                .into_iter()
+                .filter(|weather| weather.id as usize >= base_weather_count),
+        );
         if mods.has_content_errors() {
             return Err(format!(
                 "Error loading mod content:\n{}\nThe server will now exit.",

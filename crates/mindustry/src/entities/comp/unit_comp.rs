@@ -115,7 +115,7 @@ pub struct Unit {
     pub shadow_alpha: f32,
     pub mine_tile: Option<crate::TilePosition>,
     pub mine_timer: f32,
-    pub plans: std::collections::VecDeque<crate::entities::units::BuildPlanRef>,
+    pub plans: crate::entities::units::BuildPlanQueue,
     pub update_building: bool,
     pub build_counter: f32,
     pub last_active_plan: Option<crate::entities::units::BuildPlanRef>,
@@ -241,7 +241,7 @@ impl Unit {
             shadow_alpha: -1.0,
             mine_tile: None,
             mine_timer: 0.0,
-            plans: std::collections::VecDeque::new(),
+            plans: crate::entities::units::BuildPlanQueue::new(),
             update_building: true,
             build_counter: 0.0,
             last_active_plan: None,
@@ -373,7 +373,7 @@ impl Unit {
             shadow_alpha: -1.0,
             mine_tile: None,
             mine_timer: 0.0,
-            plans: std::collections::VecDeque::new(),
+            plans: crate::entities::units::BuildPlanQueue::new(),
             update_building: true,
             build_counter: 0.0,
             last_active_plan: None,
@@ -494,6 +494,7 @@ impl Unit {
     }
     /// UnitComp.afterRead type-derived state; controller restoration is owned by AiRuntime.
     pub fn after_read(&mut self, def: &UnitType) {
+        self.plans.after_read();
         self.set_type(def);
     }
     pub fn is_valid(&self) -> bool {

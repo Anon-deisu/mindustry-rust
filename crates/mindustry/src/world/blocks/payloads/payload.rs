@@ -438,6 +438,23 @@ impl Payload {
                         }
                     }
                     Ok(Self::Build(payload))
+                } else if payload.payloads.is_some() {
+                    // BuildPayload.update dispatches to Building.updatePayload.
+                    // A carried payload block therefore runs its own payload
+                    // state update while the outer holder owns it.
+                    let result = crate::world::blocks::payloads::runtime::PayloadRuntime::update_carried_payload(
+                        world,
+                        units,
+                        combat,
+                        frame,
+                        payload,
+                        delta,
+                        detached_unit,
+                    );
+                    match result {
+                        Ok(payload) => Ok(Self::Build(payload)),
+                        Err((error, payload)) => Err((error, Self::Build(payload))),
+                    }
                 } else {
                     Err((
                         super::runtime::PayloadRuntimeError::RuntimeUnavailable(

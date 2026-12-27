@@ -36,6 +36,8 @@ pub(crate) mod nv_gpu_info;
 mod pixelator_gpu;
 #[path = "schematic_gpu.rs"]
 mod schematic_gpu;
+#[path = "weather_gpu.rs"]
+mod weather_gpu;
 use crate::font::{Fonts, font_size};
 use glow::HasContext;
 use mindustry::{
@@ -184,6 +186,7 @@ pub struct Renderer {
     planets: crate::planet_gpu::PlanetGpu,
     schematics: schematic_gpu::SchematicGpu,
     pub minimap: mindustry::graphics::minimap_renderer::MinimapRenderer,
+    pub draw_weather: bool,
     save_previews: HashMap<PathBuf, TextureRegion>,
 }
 
@@ -523,6 +526,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             fonts,
             schematics,
             minimap: mindustry::graphics::minimap_renderer::MinimapRenderer::new(),
+            draw_weather: true,
             save_previews: HashMap::new(),
             clips: Vec::new(),
             linear: true,
@@ -541,6 +545,8 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         renderer.load_map_preview_error_asset(assets)?;
         Ok(renderer)
     }
+
+    pub fn weather_enabled(&self) -> bool { self.draw_weather }
 
     pub fn sync_planet_meshes(
         &mut self,

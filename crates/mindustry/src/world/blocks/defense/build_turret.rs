@@ -21,10 +21,7 @@ use crate::{
     type_::{UnitType, unit_type::UnitEntityKind},
     world::{Block, Building, BuildingRef, meta::BlockGroup},
 };
-use std::{
-    collections::VecDeque,
-    io::{Read, Write},
-};
+use std::io::{Read, Write};
 
 #[derive(Debug)]
 pub struct BuildTurret {
@@ -285,7 +282,15 @@ impl BuildTurretBuild {
                     self.following = None;
                     for other in context.nearby_units(team, x, y, range) {
                         if context.can_build(&other) && context.actively_building(&other) {
-                            let plan = context.unit(&other).plans.front().unwrap().borrow();
+                            let Some(plan_ref) = context
+                                .unit(&other)
+                                .plans
+                                .front()
+                                .filter(|plan| !plan.is_null())
+                            else {
+                                continue;
+                            };
+                            let plan = plan_ref.borrow();
                             if context.construction_within(&plan, building, range) {
                                 drop(plan);
                                 self.following = Some(other);
@@ -294,7 +299,13 @@ impl BuildTurretBuild {
                         }
                     }
                 }
-            } else if let Some(plan) = context.unit(&self.unit).plans.front().cloned() {
+            } else if let Some(plan) = context
+                .unit(&self.unit)
+                .plans
+                .front()
+                .filter(|plan| !plan.is_null())
+                .cloned()
+            {
                 let request = plan.borrow();
                 if !request.breaking
                     && context
@@ -397,7 +408,10 @@ impl BuildTurretBuild {
         &self,
         write: &mut W,
         unit: &Unit,
-        write_plans: impl FnOnce(&mut W, &VecDeque<BuildPlanRef>) -> std::io::Result<()>,
+        write_plans: impl FnOnce(
+            &mut W,
+            &crate::entities::units::BuildPlanQueue,
+        ) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
         crate::io::data::Writes::new(&mut *write).write_f32(self.base.rotation)?;
         write_plans(write, &unit.plans)
@@ -413,12 +427,8 @@ impl BuildTurretBuild {
         unit.plans.clear();
         if let Some(plans) = read_plans(read)? {
             for plan in plans {
-                unit.plans.push_back(plan.ok_or_else(|| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        "BuildTurret queue contains a null BuildPlan",
-                    )
-                })?);
+                unit.plans
+                    .push_back(plan.unwrap_or_else(BuildPlanRef::null));
             }
         }
         Ok(())

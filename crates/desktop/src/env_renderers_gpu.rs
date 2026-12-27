@@ -125,6 +125,32 @@ impl EnvironmentGpu {
         self.textures[path]
     }
 
+    pub(super) fn texture_size(&self, path: &str) -> [f32; 2] {
+        let texture = self.textures.get(path).expect("Weather noise texture was preloaded");
+        [texture.width as f32, texture.height as f32]
+    }
+
+    pub(super) fn preload_weather_noise(
+        &mut self,
+        gl: &glow::Context,
+        files: &mindustry::core::FileTree,
+        path: &str,
+    ) -> Result<(), Box<dyn Error>> {
+        if self.textures.contains_key(path) { return Ok(()); }
+        let image = image::open(files.get(path))?.into_rgba8();
+        let mut texture = unsafe { super::upload(gl, image.width(), image.height(), image.as_raw())? };
+        texture.fixed_linear = Some(true);
+        unsafe {
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+        }
+        self.textures.insert(path.into(), texture);
+        Ok(())
+    }
+
     /// Draw.blit uses the currently bound framebuffer and viewport. In
     /// particular this does not escape Pixelator or a nested world framebuffer.
     pub(super) fn caustics(&self, gl: &glow::Context, camera: [f32; 4], time: f32) {
@@ -161,6 +187,16 @@ impl EnvironmentGpu {
 }
 
 impl Renderer {
+    pub(crate) fn weather_texture_size(&self, path: &str) -> [f32; 2] {
+        self.environment.texture_size(path)
+    }
+    pub(crate) fn preload_weather_noise(
+        &mut self,
+        path: &str,
+        files: &mindustry::core::FileTree,
+    ) -> Result<(), Box<dyn Error>> {
+        self.environment.preload_weather_noise(&self.gl, files, path)
+    }
     pub fn add_env_renderer(
         &mut self,
         mask: i32,

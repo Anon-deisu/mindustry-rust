@@ -157,7 +157,7 @@ impl PrebuildAI {
         let mut transfer = None;
         if self.collecting_items {
             transfer = self.do_mining(unit, definition, context);
-        } else if let Some(plan_ref) = unit.plans.front().cloned() {
+        } else if let Some(plan_ref) = unit.plans.front().filter(|plan| !plan.is_null()).cloned() {
             let plan = plan_ref.borrow();
             let build_context = environment.context(world, context.units);
             let valid = !self

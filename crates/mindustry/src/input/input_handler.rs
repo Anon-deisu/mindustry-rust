@@ -738,6 +738,9 @@ impl InputHandler {
         if let Some(unit) = player.unit(context.world, context.units) {
             if player.is_builder(context.world, context.units) {
                 for plan in &unit.plans {
+                    if plan.is_null() {
+                        continue;
+                    }
                     let plan = plan.borrow();
                     if plan.breaking {
                         continue;
@@ -784,7 +787,11 @@ impl InputHandler {
             Build::bounds(block, plan.x, plan.y).overlaps(bounds)
         };
         if let Some(unit) = player.unit(world, units) {
-            if let Some(plan) = unit.plans.iter().find(overlaps) {
+            if let Some(plan) = unit
+                .plans
+                .iter()
+                .find(|plan| !plan.is_null() && overlaps(plan))
+            {
                 return Some(plan);
             }
         }

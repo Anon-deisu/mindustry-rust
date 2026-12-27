@@ -13,8 +13,14 @@ impl Unit {
     pub fn is_building(&self) -> bool {
         !self.plans.is_empty()
     }
+    pub fn build_plan_ref(&self) -> Option<&BuildPlanRef> {
+        match self.plans.front() {
+            Some(plan) if !plan.is_null() => Some(plan),
+            _ => None,
+        }
+    }
     pub fn build_plan(&self) -> Option<std::cell::Ref<'_, BuildPlan>> {
-        self.plans.front().map(BuildPlanRef::borrow)
+        self.build_plan_ref().map(BuildPlanRef::borrow)
     }
     pub fn clear_building(&mut self) {
         self.plans.clear();
@@ -34,10 +40,14 @@ impl Unit {
             let value = plan.borrow();
             (value.x, value.y)
         };
-        if let Some(index) = self.plans.iter().position(|other| {
+        let duplicate = self.plans.iter().position(|other| {
+            if other.is_null() {
+                return false;
+            }
             let other = other.borrow();
             other.x == x && other.y == y
-        }) {
+        });
+        if let Some(index) = duplicate {
             self.plans.remove(index);
         }
         if let Some(state) = world
@@ -53,10 +63,14 @@ impl Unit {
         }
     }
     pub fn remove_build(&mut self, x: i32, y: i32, breaking: bool) {
-        if let Some(index) = self.plans.iter().position(|plan| {
+        let matching = self.plans.iter().position(|plan| {
+            if plan.is_null() {
+                return false;
+            }
             let plan = plan.borrow();
             plan.x == x && plan.y == y && plan.breaking == breaking
-        }) {
+        });
+        if let Some(index) = matching {
             self.plans.remove(index);
         }
     }
@@ -86,6 +100,9 @@ impl Unit {
     }
     pub fn validate_plans(&mut self, world: &World) {
         self.plans.retain(|plan| {
+            if plan.is_null() {
+                return false;
+            }
             let plan = plan.borrow();
             let Some(tile) = world.tile(plan.x, plan.y) else {
                 return false;

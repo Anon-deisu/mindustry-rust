@@ -53,6 +53,31 @@ pub struct NoiseLayerSpec {
     pub layer: f32,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum WeatherDrawLayer { Over, Under }
+
+/// WeatherStateComp.draw submits two callbacks at the original weather and
+/// debris layers. The callbacks retain the entity allocation until consumed.
+pub fn defer_weather(
+    reference: &crate::entities::entity_pool::EntityHandle,
+    weather_alpha: f32,
+    draw_weather: bool,
+    show_weather: bool,
+    draw: &mut DrawList,
+) {
+    if weather_alpha <= 0.0001 || !draw_weather || !show_weather { return; }
+    let old = draw.z;
+    draw.z = Layer::WEATHER;
+    draw.defer_world(crate::graphics::draw::WorldDrawKind::WeatherLayer {
+        state: reference.clone(), layer: WeatherDrawLayer::Over,
+    });
+    draw.z = Layer::DEBRIS;
+    draw.defer_world(crate::graphics::draw::WorldDrawKind::WeatherLayer {
+        state: reference.clone(), layer: WeatherDrawLayer::Under,
+    });
+    draw.z = old;
+}
+
 /// WeatherStateComp's two source draw layers. Noise remains a distinct actual
 /// repeating-texture request, not a translucent colored screen replacement.
 pub fn draw_weather(
@@ -132,6 +157,53 @@ pub fn draw_weather(
     }
     draw.reset();
 }
+
+pub fn draw_weather_layer(
+    weather: &Weather,
+    state: &WeatherState,
+    world: &World,
+    view: WeatherView,
+    weather_alpha: f32,
+    noise_texture_size: [f32; 2],
+    layer: WeatherDrawLayer,
+    draw: &mut DrawList,
+    noise: &mut Vec<NoiseLayerSpec>,
+) {
+    if weather_alpha <= 0.0001 { return; }
+    let alpha = weather_alpha * state.opacity * weather.opacity_multiplier;
+    match layer {
+        WeatherDrawLayer::Over => {
+            draw.z = Layer::WEATHER;
+            draw.color.a = alpha;
+            match &weather.kind {
+                WeatherKind::Base => {}
+                WeatherKind::Particle(particles) => {
+                    let wind = particles.wind(state.intensity, state.wind_vector);
+                    if particles.draw_noise {
+                        let mut speed = 1.0; let mut scale = 1.0; let mut opacity = 1.0; let mut offset = 0.0;
+                        for _ in 0..particles.noise_layers {
+                            noise.push(noise_layer(&format!("sprites/{}.png", particles.noise_path), noise_texture_size, particles.noise_color,
+                                particles.noise_scale * scale, state.opacity * opacity * weather.opacity_multiplier,
+                                speed * if particles.use_wind_vector { 1.0 } else { particles.base_speed }, state.intensity, wind, offset, view));
+                            speed *= particles.noise_layer_speed_m; opacity *= particles.noise_layer_alpha_m; scale *= particles.noise_layer_scl_m; offset += 0.29;
+                        }
+                    }
+                    if particles.draw_particles {
+                        draw_particles(particles, particles.region.as_ref().expect("Weather.load runs before drawing"), state, wind, view, draw);
+                    }
+                }
+                WeatherKind::Rain(rain) => draw_rain(rain, state.intensity, view, draw),
+            }
+        }
+        WeatherDrawLayer::Under => {
+            draw.z = Layer::DEBRIS;
+            draw.color.a = alpha;
+            if let WeatherKind::Rain(rain) = &weather.kind { draw_splashes(rain, state, world, view, draw); }
+        }
+    }
+    draw.reset();
+}
+
 
 pub fn draw_particles(
     config: &ParticleWeather,

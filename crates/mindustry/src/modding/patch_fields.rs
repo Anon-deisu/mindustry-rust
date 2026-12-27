@@ -19,7 +19,10 @@ use crate::{
     world::{
         blocks::{Attributes, payloads::PayloadContent},
         blocks::defense::turrets::TurretCoolant,
-        consumers::{RequirementArray, RequirementRef},
+        consumers::{
+            Consumer, ConsumerRef, ConsumeCoolant, ConsumeLiquid, ConsumeLiquidFilter,
+            ConsumeLiquidFlammable, RequirementArray, RequirementRef,
+        },
     },
 };
 use std::{
@@ -960,13 +963,42 @@ impl<'a> Field<'a> {
                 if matches!(value, Jval::Null) {
                     *target = None;
                 } else {
-                    let coolant = target.as_mut().ok_or("Cannot assign fields on null turret coolant")?;
-                    let consumer = coolant.consumer().clone();
-                    let mut consumer = consumer.borrow_mut();
                     let Jval::Object(fields) = value else {
                         return Err("Turret coolant requires an object or null".into());
                     };
+                    if target.is_none() {
+                        let class = fields
+                            .iter()
+                            .find(|(name, _)| name == "type")
+                            .map(|(_, value)| string(value))
+                            .transpose()?
+                            .unwrap_or_else(|| "ConsumeCoolant".into());
+                        let consumer = match class.as_str() {
+                            "ConsumeCoolant" | "coolant" => {
+                                Consumer::Coolant(ConsumeCoolant::default())
+                            }
+                            "ConsumeLiquid" | "liquid" => {
+                                Consumer::Liquid(ConsumeLiquid::new(-1, 0.0))
+                            }
+                            "ConsumeLiquidFilter" | "liquidFilter" => {
+                                Consumer::LiquidFilter(ConsumeLiquidFilter::new(|_| false, 0.0))
+                            }
+                            "ConsumeLiquidFlammable" | "liquidFlammable" => {
+                                Consumer::LiquidFlammable(ConsumeLiquidFlammable::default())
+                            }
+                            _ => return Err(format!("Unknown turret coolant type '{class}'")),
+                        };
+                        *target = Some(TurretCoolant::from_consumer(ConsumerRef::new(
+                            consumer,
+                        )));
+                    }
+                    let coolant = target.as_mut().unwrap();
+                    let consumer = coolant.consumer().clone();
+                    let mut consumer = consumer.borrow_mut();
                     for (name, value) in fields {
+                        if name == "type" {
+                            continue;
+                        }
                         let mut field = Field::Object(&mut *consumer);
                         for part in name.split('.') {
                             field = field.child(part, registry)?;

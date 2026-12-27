@@ -405,6 +405,14 @@ impl Application {
             &mut loader.registry,
             Some(&mut ui.bundle),
         )?));
+        let base_weather_count = logic.weather.definitions.len();
+        logic.weather.definitions.extend(
+            loader
+                .registry
+                .weather_definitions()
+                .into_iter()
+                .filter(|weather| weather.id as usize >= base_weather_count),
+        );
         loading
             .stage_settings("research", &mut ui.settings.settings)
             .await?;
@@ -711,6 +719,14 @@ impl Application {
         for weather in &mut self.logic.weather.definitions {
             weather.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
             weather.load_icon(&renderer);
+            if let mindustry::type_::WeatherKind::Particle(particle) = &weather.kind {
+                if particle.draw_noise {
+                    renderer.preload_weather_noise(
+                        &format!("sprites/{}.png", particle.noise_path),
+                        &self.file_tree,
+                    )?;
+                }
+            }
         }
         for planet in &mut self.planets.all {
             planet.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
@@ -2295,6 +2311,7 @@ impl Application {
         let actions = self.ui.take_actions();
         self.dispatch_ui_actions(actions, event_loop);
         self.draw_list.commands.clear();
+        self.draw_list.world_requests.clear();
         self.draw_list.lights.clear();
         self.draw_list.builder_plans.clear();
         self.draw_list.payload_transfers.clear();
@@ -2561,6 +2578,7 @@ impl Application {
                 &mut self.blocks.random,
                 &self.ui.bundle,
                 [size.width, size.height],
+                self.native_launch.renderer.weather_alpha,
             )?;
             builder_plan_textures = native_builder_plan::draw_building_plans(
                 &self.logic,
@@ -2728,6 +2746,27 @@ impl Application {
             }
         }
         let native = self.native.as_mut().unwrap();
+        native.renderer.resolve_weather_requests(
+            &self.logic.world,
+            &self.logic.weather,
+            mindustry::type_::weather::render::WeatherView {
+                camera: world_view,
+                screen_width: size.width as f32,
+                screen_height: size.height as f32,
+                min_scale: (if self.desktop_input.handler.logic_cutscene {
+                    1.5
+                } else {
+                    1.5 / self
+                        .ui
+                        .settings
+                        .settings
+                        .get_float_or("minzoomingamemultiplier", 1.0)
+                }) * native.window.scale_factor() as f32 * self.ui_scale,
+                time: self.logic.world.time,
+            },
+            self.native_launch.renderer.weather_alpha,
+            &mut self.draw_list,
+        );
         if self.logic.state.is_game() {
             native
                 .renderer

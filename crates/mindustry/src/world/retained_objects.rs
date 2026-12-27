@@ -439,6 +439,9 @@ fn scan_unit(g: &mut Graph, unit: &Unit) {
         scan_payload(g, node, payload);
     }
     for plan in &unit.plans {
+        if plan.is_null() {
+            continue;
+        }
         let shared = Node::Shared(BUILD_PLAN, plan.allocation_id());
         if g.shared(node, shared, plan.reference_count()) {
             let plan = plan.borrow();

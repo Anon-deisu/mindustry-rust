@@ -957,6 +957,29 @@ pub fn read_plans<R: Read>(
     Ok(Some(plans))
 }
 
+/// TypeIO.readPlansQueue: the ordinary, unbounded builder queue. The queue and
+/// each plan remain nullable; a plan outside the loaded world occupies its slot.
+pub fn read_plans_queue<R: Read>(
+    input: &mut Reads<R>,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    header: &super::save_version::ContentHeader,
+    registry: &crate::content::ContentRegistry,
+) -> io::Result<Option<crate::entities::units::BuildPlanQueue>> {
+    let length = input.read_i32()?;
+    if length == -1 {
+        return Ok(None);
+    }
+    let mut plans = std::collections::VecDeque::new();
+    for _ in 0..length {
+        plans.push_back(match read_plan(input, world, units, header, registry)? {
+            Some(plan) => plan.into(),
+            None => crate::entities::units::BuildPlanRef::null(),
+        });
+    }
+    Ok(Some(plans.into()))
+}
+
 /// Player cursor previews use their own compact layout, not BuilderComp's queue.
 pub fn write_client_plans<W: Write>(
     output: &mut Writes<W>,
@@ -1088,12 +1111,13 @@ pub fn max_synced_plans(
 }
 pub fn write_plans_queue_net<W: Write>(
     output: &mut Writes<W>,
-    plans: Option<&std::collections::VecDeque<crate::entities::units::BuildPlanRef>>,
+    plans: Option<&crate::entities::units::BuildPlanQueue>,
     position: &impl Fn(&BuildingRef) -> TilePosition,
 ) -> io::Result<()> {
-    let Some(plans) = plans else {
+    let Some(queue) = plans.filter(|queue| !queue.is_null()) else {
         return output.write_i32(-1);
     };
+    let plans = queue.as_option().unwrap();
     let used = max_synced_plans(plans);
     output.write_i32(used as i32)?;
     for plan in plans.iter().take(used) {
@@ -1107,7 +1131,7 @@ pub fn read_plans_queue_net<R: Read>(
     world: &crate::core::World,
     units: &crate::entities::UnitWorld,
     registry: &crate::content::ContentRegistry,
-) -> io::Result<Option<std::collections::VecDeque<Option<crate::entities::units::BuildPlanRef>>>> {
+) -> io::Result<Option<crate::entities::units::BuildPlanQueue>> {
     let used = input.read_i32()?;
     if used == -1 {
         return Ok(None);
@@ -1124,7 +1148,10 @@ pub fn read_plans_queue_net<R: Read>(
     };
     let mut plans = std::collections::VecDeque::new();
     for _ in 0..used {
-        plans.push_back(read_plan(input, world, units, &live, registry)?.map(Into::into));
+        plans.push_back(match read_plan(input, world, units, &live, registry)? {
+            Some(plan) => plan.into(),
+            None => crate::entities::units::BuildPlanRef::null(),
+        });
     }
-    Ok(Some(plans))
+    Ok(Some(plans.into()))
 }

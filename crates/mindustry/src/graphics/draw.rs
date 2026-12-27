@@ -188,6 +188,26 @@ pub struct DrawCommand {
     pub primitive: Primitive,
 }
 
+/// Operations whose body must read the live world at the renderer's sorted
+/// submission point. Weather keeps the original entity handle and layer.
+#[derive(Clone, Debug)]
+pub enum WorldDrawKind {
+    WeatherLayer {
+        state: crate::entities::entity_pool::EntityHandle,
+        layer: crate::type_::weather::render::WeatherDrawLayer,
+    },
+}
+#[derive(Clone, Debug)]
+pub struct WorldDrawRequest {
+    pub command_index: usize,
+    pub z: f32,
+    pub color: Color,
+    pub mix: Color,
+    pub blend: BlendMode,
+    pub transform: Mat,
+    pub kind: WorldDrawKind,
+}
+
 /// Draw.zTransform source mapping, applied when a draw is submitted, while
 /// DrawList.z remains the untransformed value returned by Draw.z().
 #[derive(Clone, Copy, Debug)]
@@ -293,6 +313,7 @@ impl BuilderPlanDraw {
 #[derive(Clone, Debug)]
 pub struct DrawList {
     pub commands: Vec<DrawCommand>,
+    pub world_requests: Vec<WorldDrawRequest>,
     pub lights: Vec<super::light_renderer::LightRequest>,
     pub builder_plans: Vec<BuilderPlanDraw>,
     pub payload_transfers: Vec<PayloadTransferDraw>,
@@ -315,6 +336,7 @@ impl Default for DrawList {
     fn default() -> Self {
         Self {
             commands: Vec::new(),
+            world_requests: Vec::new(),
             lights: Vec::new(),
             builder_plans: Vec::new(),
             payload_transfers: Vec::new(),
@@ -354,6 +376,24 @@ impl DrawList {
             transform: self.transform,
             primitive,
         });
+    }
+    pub fn defer_world(&mut self, kind: WorldDrawKind) {
+        self.world_requests.push(WorldDrawRequest {
+            command_index: self.commands.len(),
+            z: self.z_transform.map_or(self.z, |transform| transform.apply(self.z)),
+            color: self.color,
+            mix: self.mix,
+            blend: self.blend,
+            transform: self.transform,
+            kind,
+        });
+    }
+    pub fn insert_commands(&mut self, index: usize, commands: Vec<DrawCommand>) {
+        let count = commands.len();
+        for request in &mut self.world_requests {
+            if request.command_index > index { request.command_index += count; }
+        }
+        self.commands.splice(index..index, commands);
     }
     pub fn set_z_transform(&mut self, transform: Option<ZTransform>) {
         self.z_transform = transform;
@@ -406,6 +446,12 @@ impl DrawList {
         self.builder_plans.append(&mut submission.builder_plans);
         self.builder_plans
             .sort_by_key(|request| request.command_index);
+        for request in &mut self.world_requests {
+            if request.command_index > index { request.command_index += count; }
+        }
+        for request in &mut submission.world_requests { request.command_index += index; }
+        self.world_requests.append(&mut submission.world_requests);
+        self.world_requests.sort_by_key(|request| request.command_index);
         self.lights.append(&mut submission.lights);
         self.commands.splice(index..index, submission.commands);
         count

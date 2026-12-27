@@ -35,6 +35,7 @@ pub fn draw_entities(
     random: &mut mindustry::arc::math::Rand,
     bundle: &mindustry::ui::Bundle,
     screen_size: [u32; 2],
+    weather_alpha: f32,
 ) -> Result<(), String> {
     let viewport = Rect::new(
         view.x - view.width / 2.0,
@@ -58,6 +59,15 @@ pub fn draw_entities(
             return;
         }
         match entity {
+            DrawEntity::Weather(reference) => {
+                mindustry::type_::weather::render::defer_weather(
+                    &reference,
+                    weather_alpha,
+                    renderer.weather_enabled(),
+                    settings.get_bool("showweather"),
+                    draw,
+                );
+            }
             DrawEntity::Unit(reference) => {
                 let definition = logic.units.unit_type_ref(
                     logic
@@ -222,6 +232,10 @@ fn entity_clip(logic: &Logic, entity: &DrawEntity, editor: bool) -> (f32, f32, f
                 unit.y,
                 unit.clip_size(definition, &logic.world, &logic.state.rules, editor),
             )
+        }
+        DrawEntity::Weather(reference) => {
+            let weather = logic.weather.resolve(reference);
+            (weather.x, weather.y, f32::MAX)
         }
         DrawEntity::Bullet(reference) => {
             let bullet = logic.combat.captured_bullet_ref(reference);
