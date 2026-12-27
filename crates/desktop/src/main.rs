@@ -1892,7 +1892,9 @@ impl Application {
             .world_point(self.input.pointer, size.width, size.height);
         let visibility = visibility(&self.logic);
         let advanced = advanced_launch_unlocked(&self.logic);
-        let keyboard_captured = self.ui.has_dialog() || self.ui.config.has_keyboard_focus();
+        let keyboard_captured = self.ui.has_dialog()
+            || self.ui.config.has_keyboard_focus()
+            || self.ui.chat.shown;
         let mouse_captured = {
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
