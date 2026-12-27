@@ -165,7 +165,7 @@ impl BlockRenderer {
         for (x, y) in dark_events {
             let tile = world.raw_tile(x, y);
             if world.resolve_block(&tile.block).fills_tile {
-                let darkness = world.wall_darkness(tile);
+                let darkness = world.wall_darkness_with_rules(tile, rules);
                 world.tiles.getn_mut(x, y).data = darkness;
             }
         }

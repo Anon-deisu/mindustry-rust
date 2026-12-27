@@ -77,6 +77,10 @@ pub(crate) enum Field<'a> {
     UnlockableBulletMap(&'a mut Vec<(PayloadContent, ContentId)>),
     UnlockableBulletEntry(&'a mut Vec<(PayloadContent, ContentId)>, PayloadContent),
     ContentFloatMap(&'a mut BTreeMap<ContentId, f32>, ContentType),
+    /// Nullable Java ObjectFloatMap fields (for example
+    /// ConsumeItemEfficiency.itemDurationMultipliers). Keeping the Option at
+    /// the Field boundary preserves null through snapshots and assignments.
+    OptionalContentFloatMap(&'a mut Option<BTreeMap<ContentId, f32>>, ContentType),
     ContentFloatEntry(&'a mut BTreeMap<ContentId, f32>, ContentId),
     F32Vec(&'a mut Vec<f32>),
     I32Vec(&'a mut Vec<i32>),
@@ -137,6 +141,7 @@ pub(crate) enum Stored {
     ContentMap(Vec<(ContentId, ContentId)>),
     UnlockableBulletMap(Vec<(PayloadContent, ContentId)>),
     ContentFloatMap(BTreeMap<ContentId, f32>),
+    OptionalContentFloatMap(Option<BTreeMap<ContentId, f32>>),
     ContentFloatEntry(Option<f32>),
     F32Vec(Vec<f32>),
     I32Vec(Vec<i32>),
@@ -554,6 +559,13 @@ impl<'a> Field<'a> {
                 let key = content(&Jval::String(name.to_owned()), kind, registry)?;
                 Ok(Self::ContentFloatEntry(values, key))
             }
+            Self::OptionalContentFloatMap(values, kind) => {
+                let values = values
+                    .as_mut()
+                    .ok_or("Cannot resolve field on null content float map")?;
+                let key = content(&Jval::String(name.to_owned()), kind, registry)?;
+                Ok(Self::ContentFloatEntry(values, key))
+            }
             Self::F32Vec(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::F32(&mut values[index]))
@@ -608,6 +620,7 @@ impl<'a> Field<'a> {
                 | Self::ContentMap(_, _, _)
                 | Self::UnlockableBulletMap(_)
                 | Self::ContentFloatMap(_, _)
+                | Self::OptionalContentFloatMap(Some(_), _)
                 | Self::F32Vec(_)
                 | Self::I32Vec(_)
                 | Self::BoolVec(_)
@@ -656,6 +669,9 @@ impl<'a> Field<'a> {
                 Stored::UnlockableBulletMap((**v).clone())
             }
             Self::ContentFloatMap(v, _) => Stored::ContentFloatMap((**v).clone()),
+            Self::OptionalContentFloatMap(v, _) => {
+                Stored::OptionalContentFloatMap((**v).clone())
+            }
             Self::ContentFloatEntry(v, key) => Stored::ContentFloatEntry(v.get(key).copied()),
             Self::F32Vec(v) => Stored::F32Vec((**v).clone()),
             Self::I32Vec(v) => Stored::I32Vec((**v).clone()),
@@ -750,6 +766,7 @@ impl<'a> Field<'a> {
                 Stored::UnlockableBulletMap(p),
             ) => *v = p,
             (Self::ContentFloatMap(v, _), Stored::ContentFloatMap(p)) => *v = p,
+            (Self::OptionalContentFloatMap(v, _), Stored::OptionalContentFloatMap(p)) => *v = p,
             (Self::ContentFloatEntry(v, key), Stored::ContentFloatEntry(p)) => {
                 if let Some(value) = p {
                     v.insert(key, value);
@@ -916,6 +933,26 @@ impl<'a> Field<'a> {
                         ))
                     })
                     .collect::<Result<_, String>>()?;
+            }
+            Self::OptionalContentFloatMap(v, kind) => {
+                *v = if matches!(value, Jval::Null) {
+                    None
+                } else {
+                    let Jval::Object(fields) = value else {
+                        return Err("Expected map object or null".into());
+                    };
+                    Some(
+                        fields
+                            .iter()
+                            .map(|(key, value)| {
+                                Ok((
+                                    content(&Jval::String(key.clone()), kind, registry)?,
+                                    number(value)? as f32,
+                                ))
+                            })
+                            .collect::<Result<_, String>>()?,
+                    )
+                };
             }
             Self::ContentFloatEntry(v, key) => {
                 if matches!(value,Jval::String(value) if value=="-") {

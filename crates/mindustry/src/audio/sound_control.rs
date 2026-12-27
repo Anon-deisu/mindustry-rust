@@ -190,7 +190,6 @@ impl SoundControl {
 
     pub fn reset(&mut self, audio: &mut impl MusicBackend, now_millis: i64) {
         self.last_played = now_millis;
-        self.pending_wave_music.clear();
         audio.sound_bus_stop();
         audio.sound_bus_play();
     }

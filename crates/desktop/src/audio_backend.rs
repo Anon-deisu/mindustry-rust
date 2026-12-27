@@ -1176,6 +1176,17 @@ impl NativeAudio {
         self.sfx_volume = percent as f32 / 100.0;
     }
 
+    /// ResetEvent tears down the Java ambient collector immediately.  The
+    /// world is replaced after the event, so waiting for the next ambient sync
+    /// leaves the old source snapshots and thread alive during the reset.
+    pub fn reset_ambient(&mut self) {
+        if let Some(mut thread) = self.ambient_thread.take() {
+            thread.stop();
+        }
+        self.ambient_sources.clear();
+        self.ambient_output.clear();
+    }
+
     /// Publishes read-only values, never the !Send World or its entity groups.
     /// Call after SoundControl.update: upstream copies 20 Hz ambient output after
     /// consuming this frame's loop accumulator, preparing the next frame.

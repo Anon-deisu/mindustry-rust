@@ -47,6 +47,11 @@ impl LogicBlock {
     pub fn accessible(block: &Block, rules: &Rules) -> bool {
         !block.privileged || rules.editor || rules.allow_edit_world_processors
     }
+    /// LogicBlock.checkForceDark. Privileged processors are darkened while
+    /// their editing/configuration path is inaccessible.
+    pub fn check_force_dark(block: &Block, rules: &Rules) -> bool {
+        !Self::accessible(block, rules)
+    }
     pub fn link_name(block: &Block) -> &str {
         let split: Vec<_> = block.name.split('-').collect();
         if split.len() == 1 {

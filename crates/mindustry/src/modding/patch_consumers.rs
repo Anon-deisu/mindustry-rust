@@ -402,14 +402,38 @@ fn fields(consumer: &mut Consumer, value: &Jval, registry: &ContentRegistry) -> 
                 _ => None,
             };
             if let Some(multipliers) = multipliers {
-                *multipliers = if matches!(value, Jval::Null) {
-                    None
+                // ContentParser.readFields assigns the nullable ObjectFloatMap
+                // as a whole. Preserve null instead of silently creating an
+                // empty map, which also keeps DataPatcher rollback lossless.
+                // Java's generic readFields supports `{add: true}` for maps;
+                // it merges an existing map and assigns a new one when the
+                // nullable field is still null.
+                if let Jval::Object(entries) = value {
+                    let merge = entries
+                        .iter()
+                        .any(|(name, value)| name == "add" && matches!(value, Jval::Bool(true)));
+                    if merge {
+                        let entries = entries
+                            .iter()
+                            .filter(|(name, _)| name != "add")
+                            .cloned()
+                            .collect();
+                        let mut read = std::collections::BTreeMap::new();
+                        Field::ContentFloatMap(&mut read, ContentType::Item)
+                            .assign(&Jval::Object(entries), registry)?;
+                        if let Some(map) = multipliers.as_mut() {
+                            map.extend(read);
+                        } else {
+                            *multipliers = Some(read);
+                        }
+                    } else {
+                        Field::OptionalContentFloatMap(multipliers, ContentType::Item)
+                            .assign(value, registry)?;
+                    }
                 } else {
-                    let mut parsed = std::collections::BTreeMap::new();
-                    Field::ContentFloatMap(&mut parsed, ContentType::Item)
+                    Field::OptionalContentFloatMap(multipliers, ContentType::Item)
                         .assign(value, registry)?;
-                    Some(parsed)
-                };
+                }
                 continue;
             }
         }
@@ -484,36 +508,21 @@ impl PatchObject for Consumer {
                 Field::F32(&mut value.min_radioactivity)
             }
             (Self::ItemCharged(value), "minCharge") => Field::F32(&mut value.min_charge),
-            (Self::ItemEfficiency(value), "itemDurationMultipliers") => Field::ContentFloatMap(
-                value
-                    .item_duration_multipliers
-                    .get_or_insert_with(std::collections::BTreeMap::new),
-                ContentType::Item,
-            ),
-            (Self::ItemFlammable(value), "itemDurationMultipliers") => Field::ContentFloatMap(
-                value
-                    .item_duration_multipliers
-                    .get_or_insert_with(std::collections::BTreeMap::new),
-                ContentType::Item,
-            ),
-            (Self::ItemExplosive(value), "itemDurationMultipliers") => Field::ContentFloatMap(
-                value
-                    .item_duration_multipliers
-                    .get_or_insert_with(std::collections::BTreeMap::new),
-                ContentType::Item,
-            ),
-            (Self::ItemRadioactive(value), "itemDurationMultipliers") => Field::ContentFloatMap(
-                value
-                    .item_duration_multipliers
-                    .get_or_insert_with(std::collections::BTreeMap::new),
-                ContentType::Item,
-            ),
-            (Self::ItemCharged(value), "itemDurationMultipliers") => Field::ContentFloatMap(
-                value
-                    .item_duration_multipliers
-                    .get_or_insert_with(std::collections::BTreeMap::new),
-                ContentType::Item,
-            ),
+            (Self::ItemEfficiency(value), "itemDurationMultipliers") => {
+                Field::OptionalContentFloatMap(&mut value.item_duration_multipliers, ContentType::Item)
+            },
+            (Self::ItemFlammable(value), "itemDurationMultipliers") => {
+                Field::OptionalContentFloatMap(&mut value.item_duration_multipliers, ContentType::Item)
+            },
+            (Self::ItemExplosive(value), "itemDurationMultipliers") => {
+                Field::OptionalContentFloatMap(&mut value.item_duration_multipliers, ContentType::Item)
+            },
+            (Self::ItemRadioactive(value), "itemDurationMultipliers") => {
+                Field::OptionalContentFloatMap(&mut value.item_duration_multipliers, ContentType::Item)
+            },
+            (Self::ItemCharged(value), "itemDurationMultipliers") => {
+                Field::OptionalContentFloatMap(&mut value.item_duration_multipliers, ContentType::Item)
+            },
             (Self::ItemList(value), "itemMultipliers") => {
                 Field::ContentFloatMap(&mut value.item_multipliers, ContentType::Item)
             }

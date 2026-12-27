@@ -2018,7 +2018,7 @@ impl Application {
         }
         let scene_has_field =
             self.native_text_focus() || self.ui.config.has_keyboard_focus() || self.ui.chat.shown;
-        let scene_has_dialog = self.ui.has_dialog();
+        let mut scene_has_dialog = self.ui.has_dialog();
         let mut position = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
         let locked = self.desktop_input.update_camera(
             &self.input,
@@ -2038,16 +2038,85 @@ impl Application {
             &mut self.ui.settings.settings,
             self.native_launch.renderer.is_cutscene(),
         );
-        // DesktopInput.update toggles the multiplayer player list from its
-        // binding before the remaining command/input phases.  Keep that
-        // shortcut on the same frame and honor scene keyboard/dialog focus.
+        // DesktopInput.update handles the global game shortcuts before the
+        // remaining command/input phases. These bindings are consumed only
+        // when no other dialog has the keyboard, matching the desktop input
+        // handler's scene gate.
         if self.net.active()
             && self.input.tap(&self.bindings, mindustry::input::Binding::PlayerList)
             && (!scene_has_field || self.ui.players.shown)
-            && !scene_has_dialog
+            && (!scene_has_dialog || self.ui.players.shown)
         {
             self.ui.players.toggle();
         }
+        if !scene_has_field && !scene_has_dialog {
+            if self
+                .input
+                .tap(&self.bindings, mindustry::input::Binding::PlanetMap)
+                && self.logic.state.is_campaign()
+            {
+                self.show_campaign()?;
+            }
+            if self
+                .input
+                .tap(&self.bindings, mindustry::input::Binding::Research)
+                && self.logic.state.is_campaign()
+            {
+                self.ui.research_dialog.show(&mindustry::ui::dialogs::research_dialog::CampaignView {
+                    logic: &self.logic,
+                    planets: &self.planets,
+                    presets: &self.sector_presets,
+                    tree: &self.tech_tree,
+                    bundle: &self.ui.bundle,
+                }, Some(self.logic.state.get_planet()));
+            }
+            if self
+                .input
+                .tap(&self.bindings, mindustry::input::Binding::SchematicMenu)
+            {
+                self.ui.schematics.show();
+            }
+            if self
+                .input
+                .tap(&self.bindings, mindustry::input::Binding::ToggleBlockStatus)
+            {
+                let shown = self.ui.settings.settings.get_bool("blockstatus");
+                self.ui
+                    .settings
+                    .settings
+                    .put("blockstatus", mindustry::arc::settings::SettingValue::Bool(!shown));
+            }
+            if self
+                .input
+                .tap(&self.bindings, mindustry::input::Binding::TogglePowerLines)
+            {
+                let opacity = self.ui.settings.settings.get_int("lasersopacity");
+                if opacity == 0 {
+                    let preferred = self
+                        .ui
+                        .settings
+                        .settings
+                        .get_int_or("preferredlaseropacity", 100);
+                    self.ui.settings.settings.put(
+                        "lasersopacity",
+                        mindustry::arc::settings::SettingValue::Int(preferred),
+                    );
+                } else {
+                    self.ui.settings.settings.put(
+                        "preferredlaseropacity",
+                        mindustry::arc::settings::SettingValue::Int(opacity),
+                    );
+                    self.ui.settings.settings.put(
+                        "lasersopacity",
+                        mindustry::arc::settings::SettingValue::Int(0),
+                    );
+                }
+            }
+        }
+        // A shortcut can open a dialog in this same update. Keep the later
+        // movement/placement phases behind the newly opened modal, while
+        // preserving the pre-existing modal state when PlayerList closes.
+        scene_has_dialog |= self.ui.has_dialog();
         // ChatFragment's Java update listens to the configurable chat binding
         // every frame, including when the text field is hidden.  The default
         // Enter event is already routed through Ui::input; custom bindings
@@ -2247,6 +2316,7 @@ impl Application {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_millis() as i64;
+            audio.reset_ambient();
             self.sound.reset(audio, now_millis);
         }
         let wave_events = self.audio_wave_events.replace(0);
@@ -2305,16 +2375,24 @@ impl Application {
             is_game: state.is_game(),
             is_menu: state.is_menu(),
             is_paused: state.is_paused(),
-            dialog_shown: self.ui.about.shown
-                || self.ui.custom.shown()
-                || self.ui.settings.shown
-                || self.ui.discord.shown,
+            dialog_shown: self.ui.has_dialog(),
             editor: state.is_editor(),
             editor_shown: state.is_editor(),
             planet_shown: self.ui.planet_dialog.shown,
             menu_music: Some(audio.music_id("menu")),
             editor_music: Some(audio.music_id("editor")),
-            planet_launch_music: Some(audio.music_id("launch")),
+            planet_launch_music: if self.ui.planet_dialog.shown {
+                SoundControl::find_music(
+                    Some(
+                        &self.planets.all[self.ui.planet_dialog.state.planet as usize]
+                            .launch_music,
+                    ),
+                    audio,
+                )
+                .or_else(|| Some(audio.music_id("launch")))
+            } else {
+                Some(audio.music_id("launch"))
+            },
             disable_music: state.rules.disable_music,
             always_play_music: state.rules.always_play_music
                 || self.ui.settings.settings.get_bool("alwaysmusic")

@@ -174,6 +174,65 @@ impl World {
     pub fn height(&self) -> i32 {
         self.tiles.height
     }
+    /// World.isInMapArea: checks both the physical tile grid and the active
+    /// map-area rectangle when it is enabled by the rules.
+    pub fn is_in_map_area(&self, x: i32, y: i32, rules: &crate::game::Rules) -> bool {
+        self.tiles.in_bounds(x, y)
+            && (!rules.limit_map_area
+                || (x >= rules.limit_x
+                    && y >= rules.limit_y
+                    && x <= rules.limit_x + rules.limit_width
+                    && y <= rules.limit_y + rules.limit_height))
+    }
+    /// World.checkMapArea: restores auto-reset blocks that left the previous
+    /// area, then applies the current rules to every live building.
+    ///
+    /// The caller supplies the previous area rectangle, matching Java's
+    /// `checkMapArea(x, y, w, h)` call made after changing map-area rules.
+    pub fn check_map_area(
+        &mut self,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        rules: &crate::game::Rules,
+    ) {
+        let contains_previous_area = |tile_x: i32, tile_y: i32| {
+            tile_x >= x
+                && tile_y >= y
+                && tile_x <= x + width
+                && tile_y <= y + height
+        };
+        let mut enabled = Vec::new();
+        for (id, building) in &self.buildings {
+            let block = self.resolve_block(&building.block);
+            let should_reset = !building.enabled
+                && block.auto_reset_enabled
+                && !contains_previous_area(building.tile_x(), building.tile_y());
+
+            let editor_tile = self.resolve_tile(building.tile_ref()).is_editor_tile();
+            let allowed = building.team != 0
+                && block.supports_env(rules.env)
+                && (editor_tile
+                    || block.privileged
+                    || !rules.limit_map_area
+                    || !rules.disable_outside_area
+                    || (building.tile_x() >= rules.limit_x
+                        && building.tile_y() >= rules.limit_y
+                        && building.tile_x() <= rules.limit_x + rules.limit_width
+                        && building.tile_y() <= rules.limit_y + rules.limit_height));
+
+            let next = if allowed { should_reset || building.enabled } else { false };
+            if next != building.enabled {
+                enabled.push((*id, next));
+            }
+        }
+        for (id, value) in enabled {
+            if let Some(building) = self.buildings.get_mut(&id) {
+                building.enabled = value;
+            }
+        }
+    }
     pub fn unit_width(&self) -> f32 {
         self.width() as f32 * TILE_SIZE
     }
@@ -222,6 +281,18 @@ impl World {
         self.environment
             .is_darkened(tile)
             .unwrap_or_else(|| self.resolve_block(&tile.block).is_darkened())
+    }
+    fn tile_is_darkened_with_rules(&self, tile: &Tile, rules: &crate::game::Rules) -> bool {
+        self.environment.is_darkened(tile).unwrap_or_else(|| {
+            let block = self.resolve_block(&tile.block);
+            if block.subclass.as_deref() == Some("LogicBlock") {
+                block.solid
+                    && ((!block.synthetic() && block.fills_tile)
+                        || crate::world::blocks::logic::LogicBlock::check_force_dark(block, rules))
+            } else {
+                block.is_darkened()
+            }
+        })
     }
     /// Procedural campaign-sector polygon clipping from World.getDarkness.
     pub fn get_darkness_sector(
@@ -573,7 +644,7 @@ impl World {
                 self.update_building_proximity_with_context(id, access, frame);
             }
         }
-        self.add_darkness();
+        self.add_darkness_with_rules(&frame.state.rules);
         self.generating = false;
         self.tile_changes = -1;
         self.floor_changes = -1;
@@ -1967,11 +2038,14 @@ impl World {
     }
 
     pub fn add_darkness(&mut self) {
+        self.add_darkness_with_rules(&crate::game::Rules::default());
+    }
+    pub fn add_darkness_with_rules(&mut self, rules: &crate::game::Rules) {
         const RADIUS: i8 = 4;
         let darkened: Vec<bool> = self
             .tiles
             .iter()
-            .map(|tile| self.tile_is_darkened(tile))
+            .map(|tile| self.tile_is_darkened_with_rules(tile, rules))
             .collect();
         let mut darkness: Vec<i8> = darkened
             .iter()
@@ -2023,14 +2097,17 @@ impl World {
         }
     }
     pub fn wall_darkness(&self, tile: &Tile) -> i8 {
-        if !self.tile_is_darkened(tile) {
+        self.wall_darkness_with_rules(tile, &crate::game::Rules::default())
+    }
+    pub fn wall_darkness_with_rules(&self, tile: &Tile, rules: &crate::game::Rules) -> i8 {
+        if !self.tile_is_darkened_with_rules(tile, rules) {
             return 0;
         }
         let mut min = 5;
         for x in tile.x as i32 - 4..=tile.x as i32 + 4 {
             for y in tile.y as i32 - 4..=tile.y as i32 + 4 {
                 if let Some(other) = self.tile(x, y) {
-                    if !self.tile_is_darkened(other) {
+                    if !self.tile_is_darkened_with_rules(other, rules) {
                         min = min.min((x - tile.x as i32).abs() + (y - tile.y as i32).abs());
                     }
                 }
