@@ -418,6 +418,9 @@ impl PlacementFragment {
                     if let Some(unit_reference) = &player.unit {
                         let unit = logic.units.resolve_ref(&logic.world, unit_reference, None);
                         for plan in &unit.plans {
+                            if plan.is_null() {
+                                continue;
+                            }
                             let plan = plan.borrow();
                             let Some(reference) = plan.block.as_ref() else {
                                 continue;
