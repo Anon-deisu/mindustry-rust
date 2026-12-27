@@ -26,7 +26,7 @@ use crate::{
             update::{payload_state, resolve_payload_build, with_payload_state_base},
         },
         building_ref::{BuildingRefTarget, with_building_ref_detached},
-        consumers::{ConsumeItems, ConsumerContext},
+        consumers::ConsumerContext,
     },
 };
 use std::cell::Ref;
@@ -1071,24 +1071,6 @@ pub(super) fn spawn_assembler_ref(
         &frame.state.rules,
         detached.as_deref_mut(),
     );
-    {
-        let config = assembler(&definition);
-        with_assembler(
-            world,
-            units,
-            receiver,
-            detached.as_deref_mut(),
-            |_, state, _| {
-                for stack in state.plan(&config).requirements.borrow().iter() {
-                    let stack = stack.borrow();
-                    state.blocks.remove(
-                        stack.item.clone(),
-                        ConsumeItems::required_amount(stack.amount, frame.state.rules.unit_cost(team)),
-                    );
-                }
-            },
-        );
-    }
     let mut payload = create_unit_payload_base(
         world,
         units,

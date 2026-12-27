@@ -84,6 +84,8 @@ impl Reconstructor {
         crate::world::consumers::ConsumptionInputs {
             items: None,
             liquids: None,
+            payloads: None,
+            payload_inventory: None,
             multiplier: Some(rules.unit_cost(team)),
         }
     }

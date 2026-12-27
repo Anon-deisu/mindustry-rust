@@ -212,6 +212,8 @@ impl UnitAssembler {
         crate::world::consumers::ConsumptionInputs {
             items: Some(plan.item_req.clone()),
             liquids: Some(plan.liquid_req.clone()),
+            payloads: Some(plan.requirements.clone()),
+            payload_inventory: Some(state.blocks.clone()),
             multiplier: Some(rules.unit_cost(team)),
         }
     }

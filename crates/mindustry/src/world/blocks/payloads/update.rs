@@ -76,15 +76,9 @@ impl PayloadRuntime {
             .payloads
             .payload_should_consume(world, &building, state, units, game);
         let producer_empty = state.payload().is_none();
-        let extra = match definition {
-            PayloadDefinition::Units(config) => {
-                let PayloadState::Units(state) = state else {
-                    unreachable!()
-                };
-                config.payload_efficiency(state, &building, &game.rules)
-            }
-            _ => None,
-        };
+        // UnitAssembler payload requirements are carried in `inputs` and are
+        // evaluated by the same ConsumptionInputs pass as item/liquid plans.
+        let extra = None;
         let inputs = match definition {
             PayloadDefinition::Units(config) => {
                 let PayloadState::Units(state) = state else {
@@ -204,15 +198,9 @@ impl PayloadRuntime {
             units,
             game,
         );
-        let extra = match definition {
-            PayloadDefinition::Units(config) => {
-                let PayloadState::Units(state) = &world.payloads.states[&id] else {
-                    unreachable!()
-                };
-                config.payload_efficiency(state, &world.buildings[&id], &game.rules)
-            }
-            _ => None,
-        };
+        // UnitAssembler payload requirements are part of `inputs`; the
+        // generic consumption pass evaluates them with item/liquid inputs.
+        let extra = None;
         let inputs = match definition {
             PayloadDefinition::Units(config) => {
                 let PayloadState::Units(state) = &world.payloads.states[&id] else {

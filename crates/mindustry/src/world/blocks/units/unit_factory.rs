@@ -106,6 +106,8 @@ impl UnitFactory {
         crate::world::consumers::ConsumptionInputs {
             items: Some(items),
             liquids: None,
+            payloads: None,
+            payload_inventory: None,
             multiplier: Some(rules.unit_cost(team)),
         }
     }
