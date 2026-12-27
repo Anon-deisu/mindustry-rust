@@ -43,6 +43,13 @@ pub struct Maps {
     pub custom_directory: PathBuf,
 }
 impl Maps {
+    /// Java's `Maps.defaultMaps()` excludes maps supplied by mods.  A mod map
+    /// is loaded with `custom == false`, so the path is the only provenance
+    /// retained by the Rust `Map` value.
+    pub fn is_builtin(&self, map: &Map) -> bool {
+        map.file.starts_with(&self.builtin_directory)
+    }
+
     pub fn reload(
         &mut self,
         world: &World,
@@ -119,15 +126,15 @@ impl Maps {
             .iter()
             .filter(|map| match self.shuffle {
                 ShuffleMode::None => false,
-                ShuffleMode::All => true,
+                ShuffleMode::All => map.custom || self.is_builtin(map),
                 ShuffleMode::Custom => {
                     if custom {
                         map.custom
                     } else {
-                        !map.custom
+                        self.is_builtin(map)
                     }
                 }
-                ShuffleMode::Builtin => !map.custom,
+                ShuffleMode::Builtin => self.is_builtin(map),
             })
             .collect();
         for index in (1..maps.len()).rev() {
@@ -137,6 +144,7 @@ impl Maps {
         maps.iter()
             .find(|map| {
                 let pvp = !map.custom
+                    && self.is_builtin(map)
                     && map
                         .file
                         .file_stem()

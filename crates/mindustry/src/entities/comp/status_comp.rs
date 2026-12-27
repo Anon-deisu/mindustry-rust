@@ -74,7 +74,9 @@ impl Unit {
             return;
         }
         if shorten && duration == 0.0 {
-            self.unapply(effect);
+            if self.has_effect(effect) {
+                self.unapply(effect);
+            }
             return;
         }
         let incoming = &statuses[effect as usize];
@@ -140,15 +142,152 @@ impl Unit {
             });
         }
         self.statuses.clear();
-        self.applied.clear();
     }
     pub fn unapply(&mut self, effect: ContentId) {
+        let before = self.statuses.len();
         self.statuses.retain(|entry| entry.effect != effect);
-        self.applied.remove(&effect);
-        self.events.push(UnitEvent::StatusRemoved {
-            unit: self.id,
-            effect,
-        });
+        if self.statuses.len() != before {
+            self.events.push(UnitEvent::StatusRemoved {
+                unit: self.id,
+                effect,
+            });
+        }
+    }
+
+    /// Override the effective movement speed through the dynamic status entry.
+    /// The value is expressed in world units per second, matching `statusSpeed`.
+    pub fn status_speed(
+        &mut self,
+        speed: f32,
+        def: &UnitType,
+        statuses: &[StatusEffect],
+        timers: &DelayQueue<SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let entry = self.apply_dynamic_status(
+            crate::content::StatusEffects::DYNAMIC,
+            statuses,
+            def,
+            timers,
+            frame,
+        );
+        entry.speed_multiplier = speed / (def.speed * 60.0 / crate::world::TILE_SIZE);
+    }
+
+    /// Override the damage multiplier through the dynamic status entry.
+    pub fn status_damage_multiplier(
+        &mut self,
+        damage_multiplier: f32,
+        def: &UnitType,
+        statuses: &[StatusEffect],
+        timers: &DelayQueue<SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let entry = self.apply_dynamic_status(
+            crate::content::StatusEffects::DYNAMIC,
+            statuses,
+            def,
+            timers,
+            frame,
+        );
+        entry.damage_multiplier = damage_multiplier;
+    }
+
+    /// Override the reload multiplier through the dynamic status entry.
+    pub fn status_reload_multiplier(
+        &mut self,
+        reload_multiplier: f32,
+        def: &UnitType,
+        statuses: &[StatusEffect],
+        timers: &DelayQueue<SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let entry = self.apply_dynamic_status(
+            crate::content::StatusEffects::DYNAMIC,
+            statuses,
+            def,
+            timers,
+            frame,
+        );
+        entry.reload_multiplier = reload_multiplier;
+    }
+
+    /// Override max health through the dynamic status entry.
+    pub fn status_max_health(
+        &mut self,
+        health: f32,
+        def: &UnitType,
+        statuses: &[StatusEffect],
+        timers: &DelayQueue<SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let max_health = self.health_comp.max_health;
+        let entry = self.apply_dynamic_status(
+            crate::content::StatusEffects::DYNAMIC,
+            statuses,
+            def,
+            timers,
+            frame,
+        );
+        entry.health_multiplier = health / max_health;
+    }
+
+    /// Override build speed through the dynamic status entry.
+    pub fn status_build_speed(
+        &mut self,
+        build_speed: f32,
+        def: &UnitType,
+        statuses: &[StatusEffect],
+        timers: &DelayQueue<SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let entry = self.apply_dynamic_status(
+            crate::content::StatusEffects::DYNAMIC,
+            statuses,
+            def,
+            timers,
+            frame,
+        );
+        entry.build_speed_multiplier = build_speed / def.build_speed;
+    }
+
+    /// Override drag through the dynamic status entry. Zero base drag maps to
+    /// a zero multiplier, as in the Java implementation.
+    pub fn status_drag(
+        &mut self,
+        drag: f32,
+        def: &UnitType,
+        statuses: &[StatusEffect],
+        timers: &DelayQueue<SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let entry = self.apply_dynamic_status(
+            crate::content::StatusEffects::DYNAMIC,
+            statuses,
+            def,
+            timers,
+            frame,
+        );
+        entry.drag_multiplier = if def.drag == 0.0 { 0.0 } else { drag / def.drag };
+    }
+
+    /// Override armor through the dynamic status entry.
+    pub fn status_armor(
+        &mut self,
+        armor: f32,
+        def: &UnitType,
+        statuses: &[StatusEffect],
+        timers: &DelayQueue<SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let entry = self.apply_dynamic_status(
+            crate::content::StatusEffects::DYNAMIC,
+            statuses,
+            def,
+            timers,
+            frame,
+        );
+        entry.armor_override = armor;
     }
     pub fn apply_dynamic_status(
         &mut self,

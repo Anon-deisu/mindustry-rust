@@ -1150,10 +1150,32 @@ impl Mods {
                     initialized.push((run, content));
                 }
                 Err(message) => {
-                    let value = unlockable_mut(world, units.as_deref_mut(), &content.target)
-                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                    value.minfo.error = Some(format!("{}: {message}", run.file.display()));
-                    value.minfo.base_error = Some(message.clone());
+                    let error_text = format!("{}: {message}", run.file.display());
+                    let marked = match &content.target {
+                        super::data_patcher::PatchTarget::Other(key)
+                            if key.content_type == crate::ctype::ContentType::Team =>
+                        {
+                            registry
+                                .with_team_entry_mut(key.id, |entry| {
+                                    entry.minfo.error = Some(error_text.clone());
+                                    entry.minfo.base_error = Some(message.clone());
+                                })
+                                .is_some()
+                        }
+                        _ => {
+                            let value = unlockable_mut(world, units.as_deref_mut(), &content.target)
+                                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                            value.minfo.error = Some(error_text);
+                            value.minfo.base_error = Some(message.clone());
+                            true
+                        }
+                    };
+                    if !marked {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "Missing TeamEntry owner",
+                        ));
+                    }
                     self.content_error(&run, Some(content.key), message.clone());
                     report.failures.push(ModLoadFailure {
                         file: run.file,

@@ -3,8 +3,9 @@
 use crate::{
     ContentId,
     ctype::{ContentKey, ContentRef, ContentType, ContentValue},
+    type_::{TeamEntry, Weather},
 };
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DuplicateContentName(pub String);
@@ -27,6 +28,11 @@ pub struct ContentRegistry {
     current_mod: Option<String>,
     last_added: Option<ContentKey>,
     block_membership: Vec<ContentRef>,
+    /// Mod declared weather and team entries have no owner in `World` or
+    /// `UnitWorld`.  Keep those concrete objects beside the name registry so
+    /// declaration and deferred field reads retain one canonical object.
+    weather_definitions: RefCell<HashMap<ContentId, Weather>>,
+    team_entries: RefCell<HashMap<ContentId, TeamEntry>>,
 }
 impl Default for ContentRegistry {
     fn default() -> Self {
@@ -42,6 +48,8 @@ impl ContentRegistry {
             current_mod: None,
             last_added: None,
             block_membership: Vec::new(),
+            weather_definitions: RefCell::new(HashMap::new()),
+            team_entries: RefCell::new(HashMap::new()),
         }
     }
     pub fn set_current_mod(&mut self, name: Option<String>) {
@@ -122,6 +130,12 @@ impl ContentRegistry {
             if self.names[index].len() == key.id as usize + 1 {
                 let name = self.names[index].pop().unwrap();
                 self.ids[index].remove(&name);
+                if key.content_type == ContentType::Weather {
+                    self.weather_definitions.get_mut().remove(&key.id);
+                }
+                if key.content_type == ContentType::Team {
+                    self.team_entries.get_mut().remove(&key.id);
+                }
                 if key.content_type == ContentType::Block
                     && self.block_membership.len() == key.id as usize + 1
                 {
@@ -130,5 +144,57 @@ impl ContentRegistry {
                 // The Java nameMap intentionally retains the last global-name entry.
             }
         }
+    }
+
+    /// Stores the concrete owner for a newly declared mod weather.
+    pub fn bind_weather(&self, weather: Weather) {
+        self.weather_definitions.borrow_mut().insert(weather.id, weather);
+    }
+
+    /// Runs a mutation against a registered mod weather without exposing a
+    /// `RefMut` guard across the parser's field assignment API.
+    pub(crate) fn with_weather_mut<R>(
+        &self,
+        id: ContentId,
+        callback: impl FnOnce(&mut Weather) -> R,
+    ) -> Option<R> {
+        self.weather_definitions
+            .borrow_mut()
+            .get_mut(&id)
+            .map(callback)
+    }
+
+    pub(crate) fn weather(&self, id: ContentId) -> Option<Weather> {
+        self.weather_definitions.borrow().get(&id).cloned()
+    }
+
+    /// Returns all mod weather definitions in content ID order for the live
+    /// `WeatherWorld` owner to append after mod declaration.
+    pub fn weather_definitions(&self) -> Vec<Weather> {
+        let mut values: Vec<_> = self.weather_definitions.borrow().values().cloned().collect();
+        values.sort_by_key(|weather| weather.id);
+        values
+    }
+
+    pub fn bind_team_entry(&self, entry: TeamEntry) {
+        self.team_entries.borrow_mut().insert(entry.id, entry);
+    }
+
+    pub(crate) fn with_team_entry_mut<R>(
+        &self,
+        id: ContentId,
+        callback: impl FnOnce(&mut TeamEntry) -> R,
+    ) -> Option<R> {
+        self.team_entries.borrow_mut().get_mut(&id).map(callback)
+    }
+
+    pub fn team_entry(&self, id: ContentId) -> Option<TeamEntry> {
+        self.team_entries.borrow().get(&id).cloned()
+    }
+
+    pub fn team_entries(&self) -> Vec<TeamEntry> {
+        let mut values: Vec<_> = self.team_entries.borrow().values().cloned().collect();
+        values.sort_by_key(|entry| entry.id);
+        values
     }
 }

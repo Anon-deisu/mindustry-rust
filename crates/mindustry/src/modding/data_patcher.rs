@@ -225,7 +225,25 @@ impl PatchContext<'_> {
                     .ok_or("Missing patched UnitType")?,
             )
             .after_patch(),
-            ContentType::Bullet => {}
+            ContentType::Bullet => {
+                // BulletType.afterPatch recalculates its derived range.  The
+                // range of unit spawning bullets uses the canonical UnitType
+                // lifetime and speed, matching CombatWorld's initialization
+                // pass instead of leaving stale values after a patch.
+                if let (Some(combat), Some(units)) =
+                    (self.combat.as_deref_mut(), self.units.as_deref())
+                {
+                    combat.initialize_unit_ranges(|id| {
+                        let unit = units.unit_type(id);
+                        (unit.lifetime, unit.speed)
+                    });
+                } else if let Some(combat) = self.combat.as_deref_mut() {
+                    let definitions = combat.bullet_types.clone();
+                    let index = key.id as usize;
+                    let range = definitions[index].range_with_units(&definitions, &mut |_| None);
+                    combat.bullet_types[index].range = range;
+                }
+            }
             kind => return Err(format!("afterPatch for {} is not implemented", kind.name())),
         }
         Ok(())
@@ -398,6 +416,7 @@ impl DataPatcher {
                 context.world,
                 context.units.as_deref_mut(),
                 &value.target,
+                context.registry,
             )?;
             let name = registry.name(value.key.content_type, value.key.id).unwrap();
             let variable = if value.key.content_type == ContentType::Status {

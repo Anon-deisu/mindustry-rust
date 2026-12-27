@@ -69,6 +69,19 @@ pub fn read_server_packet(
                             }
                             ContentType::Planet => &services.planets[key.id as usize].unlockable,
                             ContentType::Sector => &services.presets[key.id as usize].unlockable,
+                            ContentType::Team => {
+                                return Ok(services
+                                    .registry
+                                    .team_entry(key.id)
+                                    .ok_or_else(|| {
+                                        io::Error::new(
+                                            io::ErrorKind::InvalidData,
+                                            "Missing TeamEntry owner",
+                                        )
+                                    })?
+                                    .tech_node
+                                    .is_some());
+                            }
                             kind => unreachable!("{kind} is not registered unlockable content"),
                         };
                         Ok(content.tech_node.is_some())

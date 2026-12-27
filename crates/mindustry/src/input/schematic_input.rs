@@ -263,7 +263,9 @@ impl DesktopInput {
                     continue;
                 }
                 let block = world.resolve_block(&building.block);
-                if !block.unlocked_now_rules(
+                // ConstructBuild.canRepairDerelict uses unlockedNowHost(),
+                // which deliberately ignores the local unlock bit on clients.
+                if !block.unlocked_now_host_rules(
                     environment.state.is_campaign(),
                     network_client,
                     &environment.state.rules.researched,

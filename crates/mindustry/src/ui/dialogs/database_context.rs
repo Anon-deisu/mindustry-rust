@@ -21,7 +21,10 @@ pub struct DatabaseContext<'a> {
 impl DatabaseContext<'_> {
     /// ContentLoader order, not the iteration order of the runtime's unit map.
     /// Commands and stances are MappableContent, not UnlockableContent.
-    /// TeamEntry currently has no registered canonical content collection.
+    /// TeamEntries.load() has no built-in registrations in the upstream
+    /// content; mod TeamEntry definitions stay in ContentRegistry for network
+    /// and objective references and are not added to this stable-reference UI
+    /// catalog.
     pub fn keys(&self) -> Vec<ContentKey> {
         [
             ContentType::Item,

@@ -93,6 +93,7 @@ struct MusicAsset {
     volume: f32,
     looping: Arc<AtomicBool>,
     sink: Option<Sink>,
+    previous_voices: Vec<Sink>,
 }
 
 enum SoundAssetData {
@@ -715,10 +716,10 @@ impl NativeAudio {
                 .voices
                 .values()
                 .any(|voice| voice.sound == id && !voice.sink.empty()),
-            MapAudioSource::Music(id) => self.music[&id]
-                .sink
-                .as_ref()
-                .is_some_and(|sink| !sink.empty()),
+            MapAudioSource::Music(id) => {
+                let track = &self.music[&id];
+                track.sink.iter().chain(&track.previous_voices).any(|sink| !sink.empty())
+            },
         }
     }
 
@@ -886,6 +887,7 @@ impl NativeAudio {
                     volume: 1.0,
                     looping: Arc::new(AtomicBool::new(false)),
                     sink: None,
+                    previous_voices: Vec::new(),
                 },
             );
             patch.music.push(id);
@@ -926,6 +928,9 @@ impl NativeAudio {
         for music in patch.music {
             let track = self.music.get_mut(&music).unwrap();
             if let Some(sink) = track.sink.take() {
+                sink.stop();
+            }
+            for sink in track.previous_voices.drain(..) {
                 sink.stop();
             }
             track.file = None;
@@ -1082,6 +1087,7 @@ impl NativeAudio {
                 volume: 1.0,
                 looping: Arc::new(AtomicBool::new(false)),
                 sink: None,
+                previous_voices: Vec::new(),
             },
         );
         self.music_names.insert(logical.to_owned(), id);
@@ -1301,6 +1307,9 @@ impl NativeAudio {
             );
         }
         self.voices.retain(|_, voice| !voice.sink.empty());
+        for track in self.music.values_mut() {
+            track.previous_voices.retain(|sink| !sink.empty());
+        }
         if let Some(fade) = &mut self.filter_fade {
             fade.elapsed += delta_seconds;
             let progress = (fade.elapsed / fade.duration).clamp(0.0, 1.0);
@@ -1594,7 +1603,7 @@ impl SoundBackend for NativeAudio {
 impl MusicBackend for NativeAudio {
     fn music_play(&mut self, music: MusicId) {
         let track = self.music.get_mut(&music).unwrap();
-        let Some(file) = &track.file else {
+        let Some(file) = track.file.clone() else {
             return;
         };
         if let Some(sink) = &track.sink {
@@ -1603,16 +1612,30 @@ impl MusicBackend for NativeAudio {
                 return;
             }
         }
+        // Arc Music.play creates a new voice when the current one is already
+        // playing. Keep the old voice so Music.stop can stop every voice made
+        // from this source instead of leaving detached playback behind.
+        if let Some(previous) = track.sink.take() {
+            track.previous_voices.push(previous);
+        }
         let sink = Sink::try_new(&self.handle).expect("audio output mixer disconnected");
         sink.set_volume(track.volume);
-        sink.append(MusicStream::new(file.clone(), Arc::clone(&track.looping)));
+        // Each Soloud voice receives its own looping flag. Updating Music's
+        // current voice must not change an older overlapping voice.
+        let looping = Arc::new(AtomicBool::new(track.looping.load(Ordering::Relaxed)));
+        track.looping = Arc::clone(&looping);
+        sink.append(MusicStream::new(file, looping));
         if !self.music_bus_running {
             sink.pause();
         }
         track.sink = Some(sink);
     }
     fn music_stop(&mut self, music: MusicId) {
-        if let Some(sink) = self.music.get_mut(&music).unwrap().sink.take() {
+        let track = self.music.get_mut(&music).unwrap();
+        if let Some(sink) = track.sink.take() {
+            sink.stop();
+        }
+        for sink in track.previous_voices.drain(..) {
             sink.stop();
         }
     }

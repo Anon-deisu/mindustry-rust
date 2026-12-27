@@ -1312,10 +1312,11 @@ impl super::Application {
         request: WorldRequest,
     ) -> io::Result<()> {
         let unlocked = |logic: &Logic, key| {
-            mindustry::content::runtime_context::unlocked_with_tech_node(
+            mindustry::content::runtime_context::unlocked_with_tech_node_registry(
                 logic,
                 &self.planets,
                 &self.sector_presets,
+                &self.content,
                 key,
             )
         };
@@ -1357,10 +1358,11 @@ impl super::Application {
         reloader: &mut mindustry::net::world_reloader::WorldReloader,
     ) -> io::Result<()> {
         let unlocked = |logic: &Logic, key| {
-            mindustry::content::runtime_context::unlocked_with_tech_node(
+            mindustry::content::runtime_context::unlocked_with_tech_node_registry(
                 logic,
                 &self.planets,
                 &self.sector_presets,
+                &self.content,
                 key,
             )
         };
@@ -1697,8 +1699,8 @@ impl super::Application {
                     ..
                 } = context;
                 let unlocked = |logic: &Logic, key| {
-                    mindustry::content::runtime_context::unlocked_with_tech_node(
-                        logic, planets, presets, key,
+                    mindustry::content::runtime_context::unlocked_with_tech_node_registry(
+                        logic, planets, presets, registry, key,
                     )
                 };
                 let mut world = NetworkWriteContext {
@@ -2035,10 +2037,15 @@ fn receive_input_rpc(
                 ContentType::Planet => &frame.services.planets[key.id as usize].unlockable,
                 ContentType::Sector => &frame.services.presets[key.id as usize].unlockable,
                 ContentType::Team => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::Unsupported,
-                        "TeamEntry canonical content owner is not implemented",
-                    ));
+                    return Ok(frame
+                        .services
+                        .registry
+                        .team_entry(key.id)
+                        .ok_or_else(|| {
+                            io::Error::new(io::ErrorKind::InvalidData, "Missing TeamEntry owner")
+                        })?
+                        .tech_node
+                        .is_some());
                 }
                 _ => unreachable!("TypeIO validates UnlockableContent before tech-node lookup"),
             };
@@ -2508,12 +2515,19 @@ fn receive_client_rpc(
                             ContentType::Sector => {
                                 &frame.services.presets[key.id as usize].unlockable
                             }
-                            // TeamEntry has no canonical collection in this port.
                             ContentType::Team => {
-                                return Err(io::Error::new(
-                                    io::ErrorKind::Unsupported,
-                                    "TeamEntry canonical content owner is not implemented",
-                                ));
+                                return Ok(frame
+                                    .services
+                                    .registry
+                                    .team_entry(key.id)
+                                    .ok_or_else(|| {
+                                        io::Error::new(
+                                            io::ErrorKind::InvalidData,
+                                            "Missing TeamEntry owner",
+                                        )
+                                    })?
+                                    .tech_node
+                                    .is_some());
                             }
                             _ => unreachable!(
                                 "TypeIO validates UnlockableContent before tech-node lookup"

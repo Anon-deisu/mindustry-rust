@@ -148,6 +148,12 @@ pub fn unlocked_with_tech_node(
     presets: &SectorPresets,
     key: ContentKey,
 ) -> bool {
+    if key.content_type == ContentType::Team {
+        // TeamEntry definitions are owned by ContentRegistry.  Callers that
+        // have the registry use `unlocked_with_tech_node_registry`; retaining
+        // the old helper keeps non-network contexts from fabricating an owner.
+        return false;
+    }
     match key.content_type {
         ContentType::Bullet
         | ContentType::UnitCommand
@@ -171,6 +177,27 @@ pub fn unlocked_with_tech_node(
                 && content.tech_node.is_some()
         }
     }
+}
+
+/// NetworkIO's world writer retains the registry alongside Logic, so TeamEntry
+/// tech-node checks can use the same concrete definition that content parsing
+/// registered.  No TeamEntry is synthesized when the registry has no entry.
+pub fn unlocked_with_tech_node_registry(
+    logic: &Logic,
+    planets: &Planets,
+    presets: &SectorPresets,
+    registry: &ContentRegistry,
+    key: ContentKey,
+) -> bool {
+    if key.content_type == ContentType::Team {
+        return registry.team_entry(key.id).is_some_and(|entry| {
+            entry
+                .unlockable
+                .unlocked_rules(logic.network_client, &logic.state.rules.researched)
+                && entry.unlockable.tech_node.is_some()
+        });
+    }
+    unlocked_with_tech_node(logic, planets, presets, key)
 }
 
 impl UnitRequirementSource for RuntimeUnitRequirements<'_> {

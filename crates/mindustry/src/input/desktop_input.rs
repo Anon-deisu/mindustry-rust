@@ -274,11 +274,16 @@ impl DesktopInput {
             BindingValue::Key(key) => Some(key),
             BindingValue::Axis(_, _) => None,
         };
+        // KeyBind.Axis has no single `key`; Java's comparison therefore only
+        // disables command mode when both bindings are actual identical keys.
         let boost_conflict = !player.dead(world, units)
             && units
                 .unit_type(player.unit(world, units).unwrap().type_id)
                 .can_boost
-            && binding_key(Binding::CommandMode) == binding_key(Binding::Boost);
+            && matches!(
+                (binding_key(Binding::CommandMode), binding_key(Binding::Boost)),
+                (Some(command), Some(boost)) if command == boost
+            );
         if !locked
             && self.handler.block.is_none()
             && !scene_has_field
@@ -305,7 +310,9 @@ impl DesktopInput {
     fn axis_tap(input: &InputState, bindings: &KeyBindings, binding: Binding) -> f32 {
         match bindings.get(binding) {
             BindingValue::Key(super::Key::Scroll) => input.scroll,
-            BindingValue::Key(key) => input.tapped(key) as u8 as f32,
+            // KeyboardDevice only publishes an analog value for scroll. A
+            // single keyboard key rebound onto an Axis remains non-analog.
+            BindingValue::Key(_) => 0.0,
             BindingValue::Axis(a, b) => {
                 input.tapped(b) as i32 as f32 - input.tapped(a) as i32 as f32
             }
@@ -364,6 +371,9 @@ impl DesktopInput {
         config: &mut BlockConfigFragment,
         unlocked_event: impl FnMut(ContentValue),
     ) -> io::Result<Vec<DesktopInputEvent>> {
+        if frame.state.is_menu() {
+            self.update_state(frame.state);
+        }
         // Gesture callbacks have already marked tappedOne before the original
         // key-release rectangle phase. They retain the original selection.
         if !scene_has_dialog
@@ -417,6 +427,31 @@ impl DesktopInput {
                 self.handler.recent_respawn_timer = 1.0;
             }
         }
+
+        // DesktopInput.update performs the same movement-side respawn shortcut
+        // as InputHandler's updateMovement phase, before polling placement.
+        // Keep it here so the remote call uses the canonical frame and player
+        // identity instead of mutating the local unit directly.
+        if !locked
+            && !scene_has_field
+            && !frame.state.is_paused()
+            && input.tap(bindings, Binding::Respawn)
+        {
+            let actor = frame.players.resolve_handle(player_handle);
+            if !actor.dead(world, units) {
+                self.handler.controlled_type = None;
+                self.handler.recent_respawn_timer = 1.0;
+                self.handler.dropping_item = false;
+                super::remote_control::call_unit_clear(
+                    frame,
+                    world,
+                    units,
+                    combat,
+                    Some(player_handle.id()),
+                )?;
+            }
+        }
+        let build_autopause = frame.services.settings.get_bool("buildautopause");
         let player = frame.players.resolve_handle_mut(player_handle);
         // Placement and unlock queries borrow the canonical Frame only until
         // the synchronous inventory-transfer phase below.
@@ -445,6 +480,21 @@ impl DesktopInput {
             self.mode == PlaceMode::Breaking,
         );
         self.handler.item_deposit_cooldown -= delta / 60.0;
+        // Match DesktopInput.pollInputPlayer's buildautopause transition.  The
+        // flag is retained so tapping a construct resumes the queue once.
+        if build_autopause
+            && self.handler.is_building
+            && !player.dead(world, units)
+            && player.is_builder(world, units)
+            && player.unit(world, units).is_some_and(|unit| !unit.is_building())
+        {
+            self.handler.is_building = false;
+            self.handler.build_was_auto_paused = true;
+        }
+        self.handler.was_shooting = player.shooting;
+        if player.dead(world, units) {
+            self.handler.dropping_item = false;
+        }
         if !player.is_builder(world, units) {
             self.handler.line_plans.clear();
             self.mode = PlaceMode::None;
@@ -818,10 +868,22 @@ impl DesktopInput {
                         .build_world(cursor_world.x, cursor_world.y)
                         .map(|building| building.id);
                     let paused = environment.state.is_paused();
+                    let player_team = player.team;
                     // No query view survives while transfer handlers synchronously
                     // dispatch events that can mutate GameState or Settings.
                     drop(unlock_context);
                     drop(build_environment);
+                    if self.mode == PlaceMode::Breaking {
+                        self.handler.remove_team_plans(
+                            self.select_x,
+                            self.select_y,
+                            self.cursor_x,
+                            self.cursor_y,
+                            player_team,
+                            frame.state,
+                            world,
+                        );
+                    }
                     self.handler.try_drop_items(
                         building,
                         cursor_world.x,
@@ -1034,6 +1096,25 @@ impl DesktopInput {
         self.handler
             .update_controlled_type(player, world, units, delta);
         Ok(events)
+    }
+
+    /// Mirrors DesktopInput.updateState's menu transition.  Hosts that do not
+    /// route a full UI reset still get the same placement state cleanup.
+    pub fn update_state(&mut self, state: &crate::game::GameState) {
+        self.handler.update_state(state);
+        if state.is_menu() {
+            self.last_schematic = None;
+            self.handler.dropping_item = false;
+            self.mode = PlaceMode::None;
+            self.handler.block = None;
+            self.selected_plan = None;
+            self.handler.select_plans.clear();
+            self.handler.line_plans.clear();
+            self.select_x = -1;
+            self.select_y = -1;
+            self.schem_x = -1;
+            self.schem_y = -1;
+        }
     }
     /// InputHandler.tileTapped: selected building arbitration precedes opening
     /// another actor, inventory selection, mining, and shooting.

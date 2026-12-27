@@ -4,9 +4,102 @@
 use super::patch_fields::{Field, PatchObject, unlockable_field};
 use crate::{
     ctype::ContentType,
-    type_::{CellLiquid, Item, Liquid, StatusEffect, UnitEngine, UnitType, Weapon},
+    type_::{
+        CellLiquid, Item, Liquid, StatusEffect, TeamEntry, UnitEngine, UnitType, Weapon, Weather,
+        weather::{ParticleWeather, RainWeather, WeatherKind},
+    },
     world::{Block, blocks::environment::Floor},
 };
+
+impl PatchObject for TeamEntry {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        match name {
+            // TeamEntry.team is final in the Java source and cannot be
+            // reassigned by ContentParser after construction.
+            "team" => Err("Field 'team' cannot be edited (final)".into()),
+            _ => unlockable_field(&mut self.unlockable, name),
+        }
+    }
+}
+
+impl PatchObject for Weather {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "duration" => Field::F32(&mut self.duration),
+            "opacityMultiplier" => Field::F32(&mut self.opacity_multiplier),
+            "attributes" | "attrs" => Field::Attributes(&mut self.attrs),
+            "sound" => Field::SoundName(&mut self.sound),
+            "soundVol" => Field::F32(&mut self.sound_vol),
+            "soundVolMin" => Field::F32(&mut self.sound_vol_min),
+            "soundVolOscMag" => Field::F32(&mut self.sound_vol_osc_mag),
+            "soundVolOscScl" => Field::F32(&mut self.sound_vol_osc_scl),
+            "hidden" => Field::Bool(&mut self.hidden),
+            "status" => Field::Content(&mut self.status, ContentType::Status),
+            "statusDuration" => Field::F32(&mut self.status_duration),
+            "statusAir" => Field::Bool(&mut self.status_air),
+            "statusGround" => Field::Bool(&mut self.status_ground),
+            _ => match &mut self.kind {
+                WeatherKind::Particle(value) => return value.field(name),
+                WeatherKind::Rain(value) => return value.field(name),
+                WeatherKind::Base => return unlockable_field(&mut self.unlockable, name),
+            },
+        })
+    }
+}
+
+impl PatchObject for ParticleWeather {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "particleRegion" => Field::Text(&mut self.particle_region),
+            "color" => Field::Color(&mut self.color),
+            "yspeed" => Field::F32(&mut self.yspeed),
+            "xspeed" => Field::F32(&mut self.xspeed),
+            "padding" => Field::F32(&mut self.padding),
+            "sizeMin" => Field::F32(&mut self.size_min),
+            "sizeMax" => Field::F32(&mut self.size_max),
+            "density" => Field::F32(&mut self.density),
+            "minAlpha" => Field::F32(&mut self.min_alpha),
+            "maxAlpha" => Field::F32(&mut self.max_alpha),
+            "force" => Field::F32(&mut self.force),
+            "noiseScale" => Field::F32(&mut self.noise_scale),
+            "baseSpeed" => Field::F32(&mut self.base_speed),
+            "sinSclMin" => Field::F32(&mut self.sin_scl_min),
+            "sinSclMax" => Field::F32(&mut self.sin_scl_max),
+            "sinMagMin" => Field::F32(&mut self.sin_mag_min),
+            "sinMagMax" => Field::F32(&mut self.sin_mag_max),
+            "noiseColor" => Field::Color(&mut self.noise_color),
+            "drawNoise" => Field::Bool(&mut self.draw_noise),
+            "drawParticles" => Field::Bool(&mut self.draw_particles),
+            "useWindVector" => Field::Bool(&mut self.use_wind_vector),
+            "randomParticleRotation" => Field::Bool(&mut self.random_particle_rotation),
+            "noiseLayers" => Field::I32(&mut self.noise_layers),
+            "noiseLayerSpeedM" => Field::F32(&mut self.noise_layer_speed_m),
+            "noiseLayerAlphaM" => Field::F32(&mut self.noise_layer_alpha_m),
+            "noiseLayerSclM" => Field::F32(&mut self.noise_layer_scl_m),
+            "noiseLayerColorM" => Field::F32(&mut self.noise_layer_color_m),
+            "noisePath" => Field::Text(&mut self.noise_path),
+            _ => return Err(format!("Unknown ParticleWeather field '{name}'")),
+        })
+    }
+}
+
+impl PatchObject for RainWeather {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "yspeed" => Field::F32(&mut self.yspeed),
+            "xspeed" => Field::F32(&mut self.xspeed),
+            "padding" => Field::F32(&mut self.padding),
+            "density" => Field::F32(&mut self.density),
+            "stroke" => Field::F32(&mut self.stroke),
+            "sizeMin" => Field::F32(&mut self.size_min),
+            "sizeMax" => Field::F32(&mut self.size_max),
+            "splashTimeScale" => Field::F32(&mut self.splash_time_scale),
+            "liquid" => Field::Content(&mut self.liquid, ContentType::Liquid),
+            "color" => Field::Color(&mut self.color),
+            _ => return Err(format!("Unknown RainWeather field '{name}'")),
+        })
+    }
+}
 
 impl PatchObject for Item {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {

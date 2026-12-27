@@ -1307,16 +1307,19 @@ pub struct InputState {
 }
 impl InputState {
     pub fn key_down(&mut self, key: Key) {
-        if self.held.insert(key) {
-            self.tapped.insert(key);
-        }
+        // KeyboardDevice records every keyDown event in justPressed; native
+        // repeat events therefore retain Arc's tap semantics as well.
+        self.held.insert(key);
+        self.tapped.insert(key);
     }
     pub fn key_up(&mut self, key: Key) {
         self.held.remove(&key);
         self.released.insert(key);
     }
     pub fn pressed(&self, key: Key) -> bool {
-        key != Key::Unset && self.held.contains(&key)
+        key != Key::Unset
+            && (key == Key::AnyKey && !self.held.is_empty()
+                || key != Key::AnyKey && self.held.contains(&key))
     }
     pub fn tapped(&self, key: Key) -> bool {
         key != Key::Unset && self.tapped.contains(&key)
@@ -1327,7 +1330,9 @@ impl InputState {
     pub fn axis(&self, bindings: &KeyBindings, binding: Binding) -> f32 {
         match bindings.get(binding) {
             BindingValue::Key(Key::Scroll) => self.scroll,
-            BindingValue::Key(key) => self.pressed(key) as u8 as f32,
+            // Arc's KeyboardDevice exposes a value only for scroll. A
+            // single keyboard key is a button binding, not an analog axis.
+            BindingValue::Key(_) => 0.0,
             BindingValue::Axis(min, max) => {
                 self.pressed(max) as i32 as f32 - self.pressed(min) as i32 as f32
             }
@@ -1336,13 +1341,16 @@ impl InputState {
     pub fn down(&self, bindings: &KeyBindings, binding: Binding) -> bool {
         match bindings.get(binding) {
             BindingValue::Key(key) => self.pressed(key),
-            BindingValue::Axis(min, max) => self.pressed(min) || self.pressed(max),
+            // Arc's keyDown(KeyBind) only accepts the single-key variant;
+            // callers needing a two-key axis use axis() instead.
+            BindingValue::Axis(_, _) => false,
         }
     }
     pub fn tap(&self, bindings: &KeyBindings, binding: Binding) -> bool {
         match bindings.get(binding) {
             BindingValue::Key(key) => self.tapped(key),
-            BindingValue::Axis(min, max) => self.tapped(min) || self.tapped(max),
+            // KeyBind.keyTap() returns false for a two-key Axis value.
+            BindingValue::Axis(_, _) => false,
         }
     }
     pub fn end_frame(&mut self) {

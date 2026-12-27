@@ -21,6 +21,10 @@ impl TeamEntry {
     pub fn from_team(id: ContentId, team: &Team) -> Self {
         Self::new(id, &team.name, team.id)
     }
+    /// TeamEntry inherits UnlockableContent's default database visibility.
+    pub fn is_hidden(&self) -> bool {
+        false
+    }
     pub fn lore_key(&self) -> String {
         format!("team.{}.log", self.name)
     }

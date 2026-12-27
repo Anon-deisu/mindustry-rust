@@ -94,14 +94,16 @@ pub(crate) fn construct(
         "ShootSpread" | "shootSpread" => Pattern::Spread(ShootSpread::default()),
         "ShootSummon" | "shootSummon" => Pattern::Summon(ShootSummon::default()),
         "ShootMulti" | "shootMulti" => {
-            let value = fields
+            // Java's no-arg ShootMulti leaves source null until a later field
+            // read. The translated representation owns a concrete source, so
+            // use ShootPattern's default instance for that equivalent state.
+            let source = fields
                 .iter()
                 .find(|(name, _)| name == "source")
-                .map(|(_, value)| value)
-                .ok_or(
-                    "ShootMulti with a null source is not implemented by the typed source owner",
-                )?;
-            Pattern::Multi(ShootMulti::new(construct(value, registry)?, Vec::new()))
+                .map(|(_, value)| construct(value, registry))
+                .transpose()?
+                .unwrap_or_default();
+            Pattern::Multi(ShootMulti::new(source, Vec::new()))
         }
         name => {
             return Err(format!(

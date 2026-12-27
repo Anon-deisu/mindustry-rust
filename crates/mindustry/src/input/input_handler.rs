@@ -896,6 +896,48 @@ impl InputHandler {
         }
         count
     }
+
+    /// Remove the team's pending rebuild plans covered by a desktop
+    /// deconstruction drag.  InputHandler.java removes these alongside the
+    /// player's local queue; keeping the operation separate lets callers drop
+    /// the immutable BuildEnvironment borrow before mutating GameState.
+    pub fn remove_team_plans(
+        &self,
+        x: i32,
+        y: i32,
+        x2: i32,
+        y2: i32,
+        team: crate::TeamId,
+        state: &mut crate::game::GameState,
+        world: &World,
+    ) -> usize {
+        let area = Placement::normalize_area(x, y, x2, y2, self.rotation, false, Self::MAX_LENGTH);
+        let bounds = crate::arc::math::geom::Rect::new(
+            area.x as f32 * TILE_SIZE,
+            area.y as f32 * TILE_SIZE,
+            (area.x2 - area.x) as f32 * TILE_SIZE,
+            (area.y2 - area.y) as f32 * TILE_SIZE,
+        );
+        let plans = state.teams.get_mut(team).plans.borrow_mut();
+        let mut removed = 0;
+        plans.retain(|plan| {
+            let overlaps = {
+                let value = plan.borrow();
+                Build::bounds(
+                    world.resolve_block(&value.block),
+                    value.x as i32,
+                    value.y as i32,
+                )
+                .overlaps(bounds)
+            };
+            if overlaps {
+                plan.borrow_mut().removed = true;
+                removed += 1;
+            }
+            !overlaps
+        });
+        removed
+    }
     pub fn update_line(
         &mut self,
         world: &World,

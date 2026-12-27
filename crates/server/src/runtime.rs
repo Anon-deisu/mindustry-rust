@@ -515,10 +515,18 @@ impl ServerRuntime {
                                     &frame.services.presets[key.id as usize].unlockable
                                 }
                                 ContentType::Team => {
-                                    return Err(io::Error::new(
-                                        io::ErrorKind::Unsupported,
-                                        "TeamEntry canonical content owner is not implemented",
-                                    ));
+                                    return Ok(frame
+                                        .services
+                                        .registry
+                                        .team_entry(key.id)
+                                        .ok_or_else(|| {
+                                            io::Error::new(
+                                                io::ErrorKind::InvalidData,
+                                                "Missing TeamEntry owner",
+                                            )
+                                        })?
+                                        .tech_node
+                                        .is_some());
                                 }
                                 _ => unreachable!(
                                     "TypeIO validates UnlockableContent before tech-node lookup"
@@ -648,10 +656,11 @@ impl ServerRuntime {
     ) -> io::Result<T> {
         let entity_mapping = std::collections::BTreeMap::new();
         let unlocked = |logic: &Logic, key| {
-            mindustry::content::runtime_context::unlocked_with_tech_node(
+            mindustry::content::runtime_context::unlocked_with_tech_node_registry(
                 logic,
                 &self.planets,
                 &self.sector_presets,
+                &self.content,
                 key,
             )
         };

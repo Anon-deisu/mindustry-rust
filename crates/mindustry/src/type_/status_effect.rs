@@ -245,7 +245,8 @@ impl StatusEffect {
             && Mathf::chance_delta(random, self.effect_chance as f64, delta)
             && !unit.in_fog_to_player()
         {
-            let length = random.range(unit.hit_size() / 2.0);
+            // Vec2.rnd(hitSize / 2) uses a fixed radius and a random angle.
+            let length = unit.hit_size() / 2.0;
             let angle = random.random(0.0, Mathf::PI2);
             let (x, y) = unit.position();
             unit.emit_effect(

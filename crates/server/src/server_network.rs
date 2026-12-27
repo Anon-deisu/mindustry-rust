@@ -122,8 +122,8 @@ impl ServerRuntime {
                     ..
                 } = context;
                 let unlocked = |logic: &Logic, key| {
-                    mindustry::content::runtime_context::unlocked_with_tech_node(
-                        logic, planets, presets, key,
+                    mindustry::content::runtime_context::unlocked_with_tech_node_registry(
+                        logic, planets, presets, registry, key,
                     )
                 };
                 let mut world = NetworkWriteContext {

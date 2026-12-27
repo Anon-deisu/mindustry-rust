@@ -249,6 +249,13 @@ impl Schematics {
                     reference.id(),
                     block_store.resolve(reference).name.as_str(),
                 )),
+                Object::UnitCommand(id) => Some((
+                    ContentType::UnitCommand,
+                    *id as ContentId,
+                    registry
+                        .name(ContentType::UnitCommand, *id as ContentId)
+                        .ok_or_else(|| invalid("Unknown schematic config content"))?,
+                )),
                 _ => None,
             };
             if let Some((kind, id, name)) = content {
@@ -301,8 +308,9 @@ fn remap_config(
     config: &mut WireObject,
     mapping: &HashMap<(ContentType, ContentId), Option<ContentId>>,
 ) {
-    // TypeIO's explicit ContentMapper applies only to contentType, not techNodeType
-    // or unitCommandType; those still resolve through the active content loader.
+    // TypeIO's explicit ContentMapper applies to content values. Tech nodes
+    // retain their historical direct lookup semantics, while UnitCommand is
+    // represented as a content value in current schematic files.
     match config {
         WireObject::Block(id) => {
             *config = mapping
@@ -317,6 +325,16 @@ fn remap_config(
                 .copied()
                 .flatten()
                 .map_or(WireObject::Null, |id| WireObject::Content(*kind, id));
+        }
+        // Current TypeIO writes UnitCommand through the content tag. Older
+        // files can still contain the dedicated tag, which is remapped by id
+        // and name just like other mappable content.
+        WireObject::UnitCommand(id) => {
+            *config = mapping
+                .get(&(ContentType::UnitCommand, *id as ContentId))
+                .copied()
+                .flatten()
+                .map_or(WireObject::Null, |id| WireObject::UnitCommand(id as u16));
         }
         WireObject::Objects(objects) => {
             for object in objects {

@@ -13,9 +13,14 @@ use crate::{
     ctype::{ContentKey, ContentType, ModOrigin, UnlockableContent},
     entities::UnitWorld,
     io::json_reader::{Jval, parse_hjson_document},
-    type_::{CellLiquid, Item, Liquid, StatusEffect},
+    type_::{
+        CellLiquid, Item, Liquid, StatusEffect, TeamEntry, UnitType, Weather,
+        unit::{ErekirUnitType, MissileUnitType, NeoplasmUnitType, TankUnitType},
+        weather::{ParticleWeather, RainWeather},
+    },
 };
 use std::path::Path;
+use std::sync::Arc;
 
 pub struct PendingContent {
     pub key: ContentKey,
@@ -145,6 +150,112 @@ impl ContentParser {
                     id,
                 }));
             }
+            ContentType::Unit => {
+                let units = units.ok_or("New UnitType requires the canonical UnitWorld")?;
+                let id = registry
+                    .register(ContentType::Unit, name)
+                    .map_err(|error| error.to_string())?;
+                let template = fields
+                    .iter()
+                    .find(|(key, _)| key == "template")
+                    .map(|(_, value)| string(value))
+                    .transpose()?;
+                let constructor = class.as_deref().or(template.as_deref()).unwrap_or("flying");
+                let mut value = match constructor {
+                    "flying" | "UnitType" | "unit" => UnitType::new(id, name),
+                    "mech" => {
+                        let mut unit = UnitType::new(id, name);
+                        unit.constructor = crate::type_::UnitEntityKind::Mech;
+                        unit
+                    }
+                    "legs" => {
+                        let mut unit = UnitType::new(id, name);
+                        unit.constructor = crate::type_::UnitEntityKind::Legs;
+                        unit
+                    }
+                    "naval" => {
+                        let mut unit = UnitType::new(id, name);
+                        unit.constructor = crate::type_::UnitEntityKind::WaterMove;
+                        unit.naval = true;
+                        unit
+                    }
+                    "payload" => {
+                        let mut unit = UnitType::new(id, name);
+                        unit.constructor = crate::type_::UnitEntityKind::Payload;
+                        unit
+                    }
+                    "missile" => MissileUnitType::new(id, name),
+                    "tank" => TankUnitType::new(id, name),
+                    "hover" => {
+                        let mut unit = UnitType::new(id, name);
+                        unit.constructor = crate::type_::UnitEntityKind::ElevationMove;
+                        unit.hovering = true;
+                        unit
+                    }
+                    "tether" => {
+                        let mut unit = UnitType::new(id, name);
+                        unit.constructor = crate::type_::UnitEntityKind::BuildingTetherPayload;
+                        unit
+                    }
+                    "crawl" => {
+                        let mut unit = UnitType::new(id, name);
+                        unit.constructor = crate::type_::UnitEntityKind::Crawl;
+                        unit
+                    }
+                    "erekir" | "ErekirUnitType" => ErekirUnitType::new(id, name),
+                    "neoplasm" | "NeoplasmUnitType" => NeoplasmUnitType::new(id, name),
+                    value => return Err(format!("Invalid unit type: '{value}'")),
+                };
+                value.before_parse();
+                metadata(&mut value.unlockable, asset, origin, &mut fields)?;
+                fields.retain(|(key, _)| key != "type" && key != "template");
+                units.unit_types.insert(id, Arc::new(value));
+                asset.content = Some(PatchTarget::Other(ContentKey {
+                    content_type: ContentType::Unit,
+                    id,
+                }));
+            }
+            ContentType::Weather => {
+                let id = registry
+                    .register(ContentType::Weather, name)
+                    .map_err(|error| error.to_string())?;
+                let mut value = match class.as_deref() {
+                    None | Some("ParticleWeather") | Some("particle") | Some("particleWeather") => {
+                        ParticleWeather::new(id, name)
+                    }
+                    Some("RainWeather") | Some("rain") | Some("rainWeather") => {
+                        RainWeather::new(id, name)
+                    }
+                    Some("Weather") | Some("weather") => Weather::new(id, name),
+                    Some(value) => return Err(format!("Invalid weather type: '{value}'")),
+                };
+                metadata(&mut value.unlockable, asset, origin, &mut fields)?;
+                fields.retain(|(key, _)| key != "type");
+                registry.bind_weather(value);
+                asset.content = Some(PatchTarget::Other(ContentKey {
+                    content_type: ContentType::Weather,
+                    id,
+                }));
+            }
+            ContentType::Team => {
+                let team_value = fields
+                    .iter()
+                    .find(|(key, _)| key == "team")
+                    .map(|(_, value)| value)
+                    .ok_or("Team field missing")?;
+                let team = parse_team(team_value)?;
+                let id = registry
+                    .register(ContentType::Team, name)
+                    .map_err(|error| error.to_string())?;
+                let mut value = TeamEntry::new(id, name, team.id);
+                metadata(&mut value.unlockable, asset, origin, &mut fields)?;
+                fields.retain(|(key, _)| key != "team");
+                registry.bind_team_entry(value);
+                asset.content = Some(PatchTarget::Other(ContentKey {
+                    content_type: ContentType::Team,
+                    id,
+                }));
+            }
             kind => {
                 return Err(format!(
                     "Concrete {} content construction has not been ported",
@@ -200,10 +311,35 @@ impl ContentParser {
             } else {
                 PatchTarget::Other(key)
             };
-            let value = unlockable_mut(world, units, &target)?;
-            // Replacements preserve the definition's original mod ownership.
-            value.minfo.source_file = Some(file.to_owned());
-            read_metadata(value, &mut fields)?;
+            match content_type {
+                ContentType::Weather => {
+                    registry
+                        .with_weather_mut(id, |weather| {
+                            weather.minfo.source_file = Some(file.to_owned());
+                            read_metadata(&mut weather.unlockable, &mut fields)
+                        })
+                        .ok_or("Missing weather owner")??;
+                }
+                ContentType::Team => {
+                    registry
+                        .with_team_entry_mut(id, |entry| {
+                            entry.minfo.source_file = Some(file.to_owned());
+                            read_metadata(&mut entry.unlockable, &mut fields)
+                        })
+                        .ok_or("Missing team entry owner")??;
+                }
+                _ => {
+                    let value = unlockable_mut_with_registry(world, units, &target, registry)?;
+                    // Replacements preserve the definition's original mod ownership.
+                    value.minfo.source_file = Some(file.to_owned());
+                    read_metadata(value, &mut fields)?;
+                }
+            }
+            if content_type == ContentType::Team {
+                if let Some(index) = fields.iter().position(|(key, _)| key == "team") {
+                    fields.remove(index);
+                }
+            }
             return Ok(PendingContent {
                 key,
                 target,
@@ -306,17 +442,42 @@ impl ContentParser {
             (Some(existing), PatchTarget::Block(reference)) if existing == reference
         );
         if !existing_block {
-            let value = unlockable_mut(world, units, &pending.target)?;
             let localized_prefix = if block {
+                let value = unlockable_mut(world, units.as_deref_mut(), &pending.target)?;
                 format!("{content_type}.{}.", value.name)
             } else {
                 prefix
             };
-            if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
-                value.localized_name = name.into();
-            }
-            if let Some(description) = bundle.get(&format!("{localized_prefix}description")) {
-                value.description = Some(description.into());
+            if content_type == ContentType::Weather {
+                registry
+                    .with_weather_mut(pending.key.id, |weather| {
+                        if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
+                            weather.localized_name = name.into();
+                        }
+                        if let Some(description) = bundle.get(&format!("{localized_prefix}description")) {
+                            weather.description = Some(description.into());
+                        }
+                    })
+                    .ok_or("Missing weather owner")?;
+            } else if content_type == ContentType::Team {
+                registry
+                    .with_team_entry_mut(pending.key.id, |entry| {
+                        if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
+                            entry.localized_name = name.into();
+                        }
+                        if let Some(description) = bundle.get(&format!("{localized_prefix}description")) {
+                            entry.description = Some(description.into());
+                        }
+                    })
+                    .ok_or("Missing team entry owner")?;
+            } else {
+                let value = unlockable_mut(world, units, &pending.target)?;
+                if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
+                    value.localized_name = name.into();
+                }
+                if let Some(description) = bundle.get(&format!("{localized_prefix}description")) {
+                    value.description = Some(description.into());
+                }
             }
         }
         Ok(pending)
@@ -348,7 +509,23 @@ impl ContentParser {
                 super::block_content_fields::read_fields(world, reference, fields, registry)
             }
             PatchTarget::Other(key) => {
-                Self::read_fields(definition_mut(world, units, *key)?, fields, registry)?;
+                match key.content_type {
+                    ContentType::Weather => registry
+                        .with_weather_mut(key.id, |weather| Self::read_fields(weather, fields, registry))
+                        .ok_or("Missing weather owner")??,
+                    ContentType::Team => registry
+                        .with_team_entry_mut(key.id, |entry| Self::read_fields(entry, fields, registry))
+                        .ok_or("Missing team entry owner")??,
+                    ContentType::Unit => {
+                        let units = units.ok_or("Missing unit owner")?;
+                        let unit = Arc::get_mut(
+                            units.unit_types.get_mut(&key.id).ok_or("Missing UnitType")?,
+                        )
+                        .ok_or("UnitType has retained owners")?;
+                        Self::read_fields(unit, fields, registry)?;
+                    }
+                    _ => Self::read_fields(definition_mut(world, units, *key, registry)?, fields, registry)?,
+                }
                 Ok(Vec::new())
             }
         }
@@ -376,6 +553,26 @@ fn put_base_bundle(bundle: &mut crate::ui::Bundle, key: String, value: String) {
     } else {
         bundle.put(key, value);
     }
+}
+
+fn parse_team(value: &Jval) -> Result<&'static crate::game::Team, String> {
+    let id: crate::TeamId = match value {
+        Jval::Number(number) => number
+            .as_i64()
+            .ok_or("Team number must be an integer")?
+            .try_into()
+            .map_err(|_| "Team number outside Team.all")?,
+        Jval::String(name) => crate::game::Team::base_teams()
+            .iter()
+            .find(|team| team.name == *name)
+            .map(|team| team.id)
+            .ok_or_else(|| format!("Unknown team: {name}"))?,
+        _ => return Err("Team must either be a string or a number".into()),
+    };
+    if usize::from(id) >= crate::game::Team::all().len() {
+        return Err(format!("Unknown team: {id}"));
+    }
+    Ok(crate::game::Team::get(i32::from(id)))
 }
 
 fn metadata(
@@ -430,6 +627,40 @@ pub(crate) fn unlockable_mut<'a>(
     })
 }
 
+pub(crate) fn unlockable_mut_with_registry<'a>(
+    world: &'a mut World,
+    units: Option<&'a mut UnitWorld>,
+    target: &PatchTarget,
+    registry: &ContentRegistry,
+) -> Result<&'a mut UnlockableContent, String> {
+    let key = match target {
+        PatchTarget::Block(reference) => {
+            return Ok(&mut world.resolve_block_mut(reference).content);
+        }
+        PatchTarget::Other(key) => *key,
+    };
+    match key.content_type {
+        ContentType::Unit => {
+            let units = units.ok_or("Missing unit owner")?;
+            let unit = units
+                .unit_types
+                .get_mut(&key.id)
+                .ok_or("Missing UnitType")?;
+            Ok(&mut Arc::get_mut(unit)
+                .ok_or("UnitType has retained owners")?
+                .unlockable)
+        }
+        ContentType::Weather | ContentType::Team => Err(format!(
+            "{} metadata is owned by ContentRegistry",
+            key.content_type
+        )),
+        ContentType::Item => Ok(&mut world.items[key.id as usize].unlockable),
+        ContentType::Liquid => Ok(&mut world.liquids[key.id as usize].unlockable),
+        ContentType::Status => Ok(&mut units.ok_or("Missing status owner")?.status_effects[key.id as usize].unlockable),
+        _ => Err(format!("{} content metadata owner has not been ported", key.content_type)),
+    }
+}
+
 pub(crate) fn read_field(
     field: Field<'_>,
     value: &Jval,
@@ -457,6 +688,7 @@ pub(crate) fn definition_mut<'a>(
     world: &'a mut World,
     units: Option<&'a mut UnitWorld>,
     key: ContentKey,
+    _registry: &ContentRegistry,
 ) -> Result<&'a mut dyn PatchObject, String> {
     Ok(match key.content_type {
         ContentType::Item => &mut world.items[key.id as usize],
@@ -464,6 +696,16 @@ pub(crate) fn definition_mut<'a>(
         ContentType::Status => {
             &mut units.ok_or("Missing status owner")?.status_effects[key.id as usize]
         }
+        ContentType::Unit => Arc::get_mut(
+            units
+                .ok_or("Missing unit owner")?
+                .unit_types
+                .get_mut(&key.id)
+                .ok_or("Missing UnitType")?,
+        )
+        .ok_or("UnitType has retained owners")?,
+        ContentType::Weather => return Err(format!("Weather '{}' requires registry owner access", key.id)),
+        ContentType::Team => return Err(format!("TeamEntry '{}' requires registry owner access", key.id)),
         _ => return Err("Content constructor did not produce a supported typed definition".into()),
     })
 }
@@ -472,9 +714,18 @@ pub(crate) fn initialize(
     world: &mut World,
     mut units: Option<&mut UnitWorld>,
     target: &PatchTarget,
+    registry: &ContentRegistry,
 ) -> Result<(), String> {
     initialize_init(world, units.as_deref_mut(), target)?;
-    unlockable_mut(world, units, target)?.post_init();
+    match target {
+        PatchTarget::Other(key) if key.content_type == ContentType::Weather => registry
+            .with_weather_mut(key.id, |weather| weather.unlockable.post_init())
+            .ok_or("Missing weather owner")?,
+        PatchTarget::Other(key) if key.content_type == ContentType::Team => registry
+            .with_team_entry_mut(key.id, |entry| entry.unlockable.post_init())
+            .ok_or("Missing team entry owner")?,
+        _ => unlockable_mut_with_registry(world, units, target, registry)?.post_init(),
+    }
     Ok(())
 }
 
@@ -558,6 +809,18 @@ pub(crate) fn initialize_init(
                 );
             }
         }
+        ContentType::Unit => {
+            let unit = Arc::get_mut(
+                units
+                    .ok_or("Missing unit owner")?
+                    .unit_types
+                    .get_mut(&key.id)
+                    .ok_or("Missing UnitType")?,
+            )
+            .ok_or("UnitType has retained owners")?;
+            unit.init_path_type();
+        }
+        ContentType::Weather | ContentType::Team => {}
         _ => return Err("Unimplemented initialization for this content type".into()),
     }
     Ok(())

@@ -10,6 +10,7 @@ use crate::{
     entities::effect::{
         Effect, EffectContainer, ExplosionEffect, ParticleEffect, TriangleEffect, WaveEffect,
     },
+    entities::unit_sorts::UnitSort,
     io::json_reader::Jval,
     type_::{
         ControllerFactory, ControllerSelection, ItemStack, LiquidStack, UnitEngine, UnitEntityKind,
@@ -17,7 +18,8 @@ use crate::{
     },
     world::{
         blocks::{Attributes, payloads::PayloadContent},
-        consumers::{RequirementArray, RequirementRef},
+        blocks::defense::turrets::TurretCoolant,
+        consumers::{Consumer, RequirementArray, RequirementRef},
     },
 };
 use std::{
@@ -40,6 +42,7 @@ pub(crate) enum Field<'a> {
     AttributeId(&'a mut usize),
     OptionalAttributeId(&'a mut Option<usize>),
     Bool(&'a mut bool),
+    UnitSort(&'a mut UnitSort),
     UnitKind(&'a mut UnitEntityKind),
     Controller(&'a mut ControllerSelection),
     AiController(&'a mut Option<ControllerFactory>),
@@ -85,12 +88,14 @@ pub(crate) enum Field<'a> {
     RequiredLiquidField(RequirementRef<LiquidStack>, RequirementMember),
     Patterns(&'a mut Vec<crate::entities::pattern::Pattern>),
     Pattern(&'a mut crate::entities::pattern::Pattern),
+    OptionalPattern(&'a mut Option<crate::entities::pattern::Pattern>),
     Weapons(&'a mut Vec<Weapon>),
     Engines(&'a mut Vec<UnitEngine>),
     Attributes(&'a mut Attributes),
     Attribute(&'a mut Attributes, usize),
     Object(&'a mut dyn PatchObject),
     Consumers(&'a mut crate::core::World, ContentRef),
+    TurretCoolant(&'a mut Option<TurretCoolant>),
 }
 
 #[derive(Clone)]
@@ -103,6 +108,7 @@ pub(crate) enum Stored {
     Usize(usize),
     OptionalUsize(Option<usize>),
     Bool(bool),
+    UnitSort(UnitSort),
     UnitKind(UnitEntityKind),
     Controller(ControllerSelection),
     AiController(Option<ControllerFactory>),
@@ -148,10 +154,12 @@ pub(crate) enum Stored {
     RequiredLiquidAmount(RequirementRef<LiquidStack>, f32),
     Patterns(Vec<crate::entities::pattern::Pattern>),
     Pattern(crate::entities::pattern::Pattern),
+    OptionalPattern(Option<crate::entities::pattern::Pattern>),
     Weapons(Vec<Weapon>),
     Engines(Vec<UnitEngine>),
     Attributes(Attributes),
     Consumers(super::patch_consumers::Snapshot),
+    TurretCoolant(Option<TurretCoolant>),
 }
 
 pub(crate) const ATTRIBUTE_NAMES: [&str; 7] =
@@ -283,6 +291,20 @@ impl<'a> Field<'a> {
                         target.push((key, bullet));
                     }
                 }
+            }
+            Self::ContentMap(target, key_kind, ContentType::Bullet) => {
+                let Jval::Object(values) = value else {
+                    return Err("Expected map object".into());
+                };
+                *target = values
+                    .iter()
+                    .map(|(name, value)| {
+                        Ok((
+                            content(&Jval::String(name.clone()), key_kind, registry)?,
+                            builtin_bullet(value, bullets)?,
+                        ))
+                    })
+                    .collect::<Result<_, String>>()?;
             }
             Self::UnlockableBulletEntry(target, key) => {
                 if matches!(value, Jval::String(value) if value == "-") {
@@ -500,6 +522,7 @@ impl<'a> Field<'a> {
                 | Self::Color(_)
                 | Self::Colors(_)
                 | Self::OptionalColor(Some(_))
+                | Self::OptionalPattern(Some(_))
                 | Self::Weapons(_)
                 | Self::Patterns(_)
                 | Self::Pattern(_)
@@ -535,6 +558,7 @@ impl<'a> Field<'a> {
             Self::Usize(v) | Self::AttributeId(v) => Stored::Usize(**v),
             Self::OptionalAttributeId(v) => Stored::OptionalUsize(**v),
             Self::Bool(v) => Stored::Bool(**v),
+            Self::UnitSort(v) => Stored::UnitSort(**v),
             Self::UnitKind(v) => Stored::UnitKind(**v),
             Self::Controller(v) => Stored::Controller(**v),
             Self::AiController(v) => Stored::AiController(**v),
@@ -593,12 +617,14 @@ impl<'a> Field<'a> {
             Self::Weapons(v) => Stored::Weapons((**v).clone()),
             Self::Patterns(v) => Stored::Patterns((**v).clone()),
             Self::Pattern(v) => Stored::Pattern((**v).clone()),
+            Self::OptionalPattern(v) => Stored::OptionalPattern((**v).clone()),
             Self::Engines(v) => Stored::Engines((**v).clone()),
             Self::Attributes(v) => Stored::Attributes((**v).clone()),
             Self::Attribute(v, index) => Stored::F32(v.get(*index)),
             Self::Consumers(world, reference) => {
                 Stored::Consumers(super::patch_consumers::snapshot(world, reference))
             }
+            Self::TurretCoolant(value) => Stored::TurretCoolant((**value).clone()),
             Self::Object(_) => {
                 return Err(
                     "Whole-object assignment requires its concrete ContentParser constructor"
@@ -621,6 +647,7 @@ impl<'a> Field<'a> {
             (Self::Usize(v) | Self::AttributeId(v), Stored::Usize(p)) => *v = p,
             (Self::OptionalAttributeId(v), Stored::OptionalUsize(p)) => *v = p,
             (Self::Bool(v), Stored::Bool(p)) => *v = p,
+            (Self::UnitSort(v), Stored::UnitSort(p)) => *v = p,
             (Self::UnitKind(v), Stored::UnitKind(p)) => *v = p,
             (Self::Controller(v), Stored::Controller(p)) => *v = p,
             (Self::AiController(v), Stored::AiController(p)) => *v = p,
@@ -668,12 +695,14 @@ impl<'a> Field<'a> {
             (Self::Weapons(v), Stored::Weapons(p)) => *v = p,
             (Self::Patterns(v), Stored::Patterns(p)) => *v = p,
             (Self::Pattern(v), Stored::Pattern(p)) => *v = p,
+            (Self::OptionalPattern(v), Stored::OptionalPattern(p)) => *v = p,
             (Self::Engines(v), Stored::Engines(p)) => *v = p,
             (Self::Attributes(v), Stored::Attributes(p)) => *v = p,
             (Self::Attribute(v, index), Stored::F32(p)) => v.set(index, p),
             (Self::Consumers(world, reference), Stored::Consumers(previous)) => {
                 super::patch_consumers::restore(world, &reference, previous, registry)
             }
+            (Self::TurretCoolant(value), Stored::TurretCoolant(previous)) => *value = previous,
             _ => return Err("Patch reset record no longer matches the live typed field".into()),
         }
         Ok(())
@@ -699,6 +728,7 @@ impl<'a> Field<'a> {
                 };
             }
             Self::Bool(v) => *v = boolean(value)?,
+            Self::UnitSort(v) => *v = unit_sort(value)?,
             Self::UnitKind(v) => *v = unit_kind(value)?,
             Self::Controller(v) => *v = ControllerSelection::Always(controller(value)?),
             Self::AiController(v) => *v = Some(controller(value)?),
@@ -768,8 +798,22 @@ impl<'a> Field<'a> {
                     .collect::<Result<_, _>>()?
             }
             Self::OptionalContentVec(v,kind) => *v=if matches!(value,Jval::Null) {None} else {Some(array(value)?.iter().map(|value|content(value,kind,registry)).collect::<Result<_,_>>()?)},
-            Self::ContentMap(_, _, _) | Self::ContentMapEntry(_, _, _) => {
-                return Err("Content map replacement requires the live typed content owner".into());
+            Self::ContentMap(target, key_kind, value_kind) => {
+                let Jval::Object(values) = value else {
+                    return Err("Expected map object".into());
+                };
+                *target = values
+                    .iter()
+                    .map(|(key, value)| {
+                        Ok((
+                            content(&Jval::String(key.clone()), key_kind, registry)?,
+                            content(value, value_kind, registry)?,
+                        ))
+                    })
+                    .collect::<Result<_, String>>()?;
+            }
+            Self::ContentMapEntry(_, _, _) => {
+                return Err("Content map entry assignment requires a scalar value".into());
             }
             Self::UnlockableBulletMap(_) | Self::UnlockableBulletEntry(_, _) => {
                 return Err("UnlockableContent bullet map replacement requires the live typed content owner".into());
@@ -877,6 +921,13 @@ impl<'a> Field<'a> {
                     .collect::<Result<_, _>>()?
             }
             Self::Pattern(v) => *v = super::patch_patterns::construct(value, registry)?,
+            Self::OptionalPattern(v) => {
+                *v = if matches!(value, Jval::Null) {
+                    None
+                } else {
+                    Some(super::patch_patterns::construct(value, registry)?)
+                }
+            }
             Self::Engines(v) => {
                 *v = array(value)?
                     .iter()
@@ -905,6 +956,25 @@ impl<'a> Field<'a> {
                 );
             }
             Self::Consumers(world,reference) => super::patch_consumers::apply(world,&reference,value,registry)?,
+            Self::TurretCoolant(target) => {
+                if matches!(value, Jval::Null) {
+                    *target = None;
+                } else {
+                    let coolant = target.as_mut().ok_or("Cannot assign fields on null turret coolant")?;
+                    let consumer = coolant.consumer().clone();
+                    let mut consumer = consumer.borrow_mut();
+                    let Jval::Object(fields) = value else {
+                        return Err("Turret coolant requires an object or null".into());
+                    };
+                    for (name, value) in fields {
+                        let mut field = Field::Object(&mut *consumer);
+                        for part in name.split('.') {
+                            field = field.child(part, registry)?;
+                        }
+                        field.assign(value, registry)?;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -1077,6 +1147,22 @@ fn unit_kind(value: &Jval) -> Result<UnitEntityKind, String> {
         "tether" => UnitEntityKind::BuildingTetherPayload,
         "crawl" => UnitEntityKind::Crawl,
         value => return Err(format!("Invalid unit type: '{value}'")),
+    })
+}
+
+fn unit_sort(value: &Jval) -> Result<UnitSort, String> {
+    let name = string(value)?;
+    Ok(match name.as_str() {
+        "closest" => UnitSort::Closest,
+        "farthest" => UnitSort::Farthest,
+        "strongest" => UnitSort::Strongest,
+        "weakest" => UnitSort::Weakest,
+        "mostArmor" => UnitSort::MostArmor,
+        "leastArmor" => UnitSort::LeastArmor,
+        "mostShield" => UnitSort::MostShield,
+        "leastShield" => UnitSort::LeastShield,
+        "grouped" => UnitSort::GROUPED,
+        name => return Err(format!("Unknown UnitSort field '{name}'")),
     })
 }
 fn controller(value: &Jval) -> Result<ControllerFactory, String> {
