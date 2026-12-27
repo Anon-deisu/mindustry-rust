@@ -254,18 +254,28 @@ pub fn read_input_call(
             },
             RpcId::SetUnitCommand => InputCall::SetUnitCommand {
                 unit_ids: type_io::read_ints(input)?,
-                command: world
-                    .unit_commands
-                    .get(input.read_i16()? as usize)
-                    .map(|command| command.id),
+                // TypeIO.readCommand is a single unsigned byte; 255 is the
+                // null sentinel (and does not consume a second byte).
+                command: {
+                    let id = input.read_u8()?;
+                    (id != 255)
+                        .then(|| world.unit_commands.get(id as usize).map(|command| command.id))
+                        .flatten()
+                },
             },
             RpcId::SetUnitStance => InputCall::SetUnitStance {
                 unit_ids: type_io::read_ints(input)?,
-                stance: world
-                    .unit_stances
-                    .all
-                    .get(input.read_i16()? as usize)
-                    .map(|stance| stance.id),
+                // TypeIO.readStance also uses one byte, mapping null and
+                // out-of-range values to the built-in stop stance.
+                stance: {
+                    let id = input.read_u8()? as usize;
+                    let id = if id == 255 || id >= world.unit_stances.all.len() {
+                        crate::ai::UnitStance::STOP as usize
+                    } else {
+                        id
+                    };
+                    world.unit_stances.all.get(id).map(|stance| stance.id)
+                },
                 enable: input.read_bool()?,
             },
             RpcId::DeletePlans => InputCall::DeletePlans {
@@ -701,7 +711,7 @@ fn encode_call_detached(
             }
             InputCall::SetUnitCommand { unit_ids, command } => {
                 type_io::write_ints(output, unit_ids)?;
-                type_io::write_content_id(output, *command)
+                output.write_u8(command.map_or(255, |id| id as u8))
             }
             InputCall::SetUnitStance {
                 unit_ids,
@@ -709,7 +719,7 @@ fn encode_call_detached(
                 enable,
             } => {
                 type_io::write_ints(output, unit_ids)?;
-                type_io::write_content_id(output, *stance)?;
+                output.write_u8(stance.map_or(255, |id| id as u8))?;
                 output.write_bool(*enable)
             }
             InputCall::DeletePlans { positions } => type_io::write_ints(output, positions),
