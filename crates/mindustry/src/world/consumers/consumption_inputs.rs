@@ -102,6 +102,27 @@ impl ConsumptionInputs {
         }
     }
     pub fn trigger(&self, build: &mut Building) {
+        if let Some(payloads) = &self.payloads {
+            let inventory = self
+                .payload_inventory
+                .as_ref()
+                .expect("payload requirements require a payload inventory");
+            let multiplier = self.multiplier.unwrap_or(1.0);
+            // UnitAssembler's original consumer order is payload, item,
+            // liquid.  PayloadSeq is Rc-backed, so mutating this clone mutates
+            // the concrete building's canonical inventory.
+            let mut inventory = inventory.clone();
+            for stack in payloads.borrow().iter() {
+                let stack = stack.borrow();
+                inventory.remove(
+                    stack.item.clone(),
+                    crate::world::consumers::ConsumeItems::required_amount(
+                        stack.amount,
+                        multiplier,
+                    ),
+                );
+            }
+        }
         if let Some(items) = &self.items {
             let multiplier = self.multiplier.unwrap_or(1.0);
             for stack in items.borrow().iter() {
@@ -109,27 +130,6 @@ impl ConsumptionInputs {
                 build.items.as_mut().unwrap().remove(
                     stack.item,
                     (f64::from(stack.amount as f32 * multiplier) + 0.5).floor() as i32,
-                );
-            }
-        }
-        if let Some(payloads) = &self.payloads {
-            let inventory = self
-                .payload_inventory
-                .as_ref()
-                .expect("payload requirements require a payload inventory");
-            let multiplier = self.multiplier.unwrap_or(1.0);
-            for stack in payloads.borrow().iter() {
-                let stack = stack.borrow();
-                // PayloadSeq is Rc-backed, so mutating this clone mutates the
-                // concrete building's canonical inventory as Java's
-                // `build.getPayloads().remove(...)` does.
-                let mut inventory = inventory.clone();
-                inventory.remove(
-                    stack.item.clone(),
-                    crate::world::consumers::ConsumeItems::required_amount(
-                        stack.amount,
-                        multiplier,
-                    ),
                 );
             }
         }
