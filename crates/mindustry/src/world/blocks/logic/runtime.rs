@@ -112,6 +112,7 @@ impl LogicRuntime {
             world.width(),
             world.height(),
         );
+        runtime.globals.update_network(frame.services.net.client());
         // This facade keeps the original VarRef and Rand handles; it does not
         // snapshot their values while a world instruction changes state.
         let globals = runtime.globals.clone();
@@ -488,6 +489,7 @@ impl LogicRuntime {
             world.width(),
             world.height(),
         );
+        self.globals.update_network(self.net_client);
         for base in world.buildings.values() {
             if self.definitions.contains_key(&base.block.object_id())
                 && !self.states.contains_key(&base.id)

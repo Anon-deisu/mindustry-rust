@@ -1494,6 +1494,7 @@ impl Logic {
         );
         ProductionRuntime::begin_update(&mut self.world);
         let mut processors = std::mem::take(&mut self.world.processors);
+        processors.net_client = self.network_client;
         processors.begin_update(&self.world, &self.units, &self.state);
         self.world.processors = processors;
         let liquid_context =

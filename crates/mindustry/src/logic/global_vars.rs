@@ -243,6 +243,14 @@ impl GlobalVars {
             self.vars[name].borrow_mut().numval = value;
         }
     }
+
+    /// Refreshes the network flags that are exposed to logic as `@server` and
+    /// `@client`.  Offline sessions have no client connection and therefore
+    /// use the same server-side value as a dedicated server.
+    pub fn update_network(&mut self, client: bool) {
+        self.vars["@server"].borrow_mut().numval = f64::from(!client);
+        self.vars["@client"].borrow_mut().numval = f64::from(client);
+    }
     pub fn lookup_content(&self, kind: u8, id: i32) -> Option<LogicObject> {
         if kind == 15 {
             return if (0..256).contains(&id) {
