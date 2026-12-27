@@ -602,10 +602,7 @@ impl Net {
                             "RPC has no registered connection",
                         )
                     })?;
-                    if (connection.has_connected || schema.priority == PRIORITY_HIGH)
-                        && connection.player.is_some()
-                        && !connection.kicked
-                    {
+                    if connection.has_connected || schema.priority == PRIORITY_HIGH {
                         events.push(NetEvent::Rpc {
                             connection: Some(sender),
                             packet,

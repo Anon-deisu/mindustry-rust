@@ -353,7 +353,10 @@ impl Puddles {
         if context.env & env::SPACE != 0 {
             // The source evaluates chanceDelta before comparing the two tiles.
             if chance_delta(&mut world.rng, 0.11_f32 as f64, context.delta) && target != source {
-                let team = world.build_at(source).map_or(0, |building| building.team);
+                let team = match owner_building.as_deref() {
+                    Some(building) => building.team,
+                    None => world.build_at(source).map_or(0, |building| building.team),
+                };
                 let rotation =
                     Mathf::angle(tile_x - source_x, tile_y - source_y) + world.rng.range(50.0);
                 let velocity_scale = world.rng.random(0.0, 0.2);
