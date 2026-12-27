@@ -6,7 +6,7 @@ use mindustry::{
     arc::{events::EventListener, graphics::Color, math::{Mathf, Vec2, geom::Rect}},
     core::simulation_events::{SimulationEventBus, SimulationEvents},
     game::{AttackIndicators, event_type::{BuildDamageEvent, ResetEvent}, objective_markers::{MarkerKind, ObjectiveMarker, TextureReference}},
-    graphics::{Layer, draw::{FontKind, align},
+    graphics::{Layer, draw::{DrawList, FontKind, align},
         minimap_renderer::{MinimapDrawContext, MinimapRegion},
     },
     input::{Binding, Key},
@@ -28,6 +28,87 @@ pub(super) struct NativeMinimapState {
 impl NativeMinimapState {
     pub(super) fn update_indicators(&self, delta:f32) {self.indicators.borrow_mut().update(delta);}
 }
+
+/// Objective markers share the minimap world transform, so their geometry can
+/// be submitted directly to the overlay list. Texture and quad markers are
+/// atlas dependent; named texture markers still resolve through Sprite while
+/// unsupported dynamic holders remain absent instead of becoming placeholders.
+fn draw_minimap_marker(marker: &ObjectiveMarker, draw: &mut DrawList, global_time: f32) {
+    draw.z = marker.common.draw_layer;
+    match &marker.kind {
+        MarkerKind::ShapeText(value) => {
+            draw_marker_polygon(draw, value.pos.x, value.pos.y, value.sides, value.radius, value.rotation, value.color, false);
+            if value.font_size != 0.0 {
+                draw.color = value.color;
+                let text = value.fetched_text.as_deref().unwrap_or(&value.text);
+                draw.text(text, [value.pos.x, value.pos.y + value.radius + value.text_height], value.font_size, 0.0, align::CENTER, FontKind::Outline);
+            }
+        }
+        MarkerKind::Point(value) => {
+            let fin = 1.0 - (1.0 - (global_time / 100.0) % 1.0).powi(2);
+            draw_marker_polygon(draw, value.pos.x, value.pos.y, 11, value.radius * mindustry::world::TILE_SIZE * fin, 0.0, value.color, false);
+        }
+        MarkerKind::Shape(value) => {
+            let sides = value.sides.max(3);
+            if value.fill {
+                let mut points = vec![[value.pos.x, value.pos.y]];
+                let span = value.end_angle - value.start_angle;
+                for i in 0..=sides {
+                    let angle = value.rotation + value.start_angle + span * i as f32 / sides as f32;
+                    points.push([value.pos.x + Mathf::cos_deg(angle) * value.radius, value.pos.y + Mathf::sin_deg(angle) * value.radius]);
+                }
+                draw.color = value.color;
+                draw.push(mindustry::graphics::draw::Primitive::Polygon(points));
+            } else {
+                draw_marker_polygon(draw, value.pos.x, value.pos.y, sides, value.radius, value.rotation + value.start_angle, value.color, true);
+            }
+        }
+        MarkerKind::Text(value) => {
+            if value.font_size != 0.0 {
+                draw.color = Color::WHITE;
+                let text = value.fetched_text.as_deref().unwrap_or(&value.text);
+                draw.text(text, [value.pos.x, value.pos.y], value.font_size, 0.0, align::CENTER, FontKind::Outline);
+            }
+        }
+        MarkerKind::Line(value) => {
+            draw.color = value.color1;
+            draw.stroke = value.stroke.max(1.0);
+            draw.line([value.pos.x, value.pos.y], [value.end_pos.x, value.end_pos.y]);
+        }
+        MarkerKind::Texture(value) => {
+            if let TextureReference::String(name) = &value.texture.value {
+                let width = if value.width == 0.0 { 16.0 } else { value.width };
+                let height = if value.height == 0.0 { 16.0 } else { value.height };
+                draw.color = value.color;
+                draw.sprite(name, value.pos.x, value.pos.y, width, height, value.rotation);
+            }
+        }
+        MarkerKind::Quad(_) => {}
+        MarkerKind::Light(value) => {
+            draw_marker_polygon(draw, value.pos.x, value.pos.y, 16, value.radius, 0.0, value.color, true);
+        }
+    }
+    draw.reset();
+}
+
+fn draw_marker_polygon(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotation: f32, color: Color, outline: bool) {
+    let sides = sides.max(3).min(200);
+    let mut points = Vec::with_capacity(sides as usize);
+    for i in 0..sides {
+        let angle = rotation + 360.0 * i as f32 / sides as f32;
+        points.push([x + Mathf::cos_deg(angle) * radius, y + Mathf::sin_deg(angle) * radius]);
+    }
+    draw.color = color;
+    if outline {
+        draw.stroke = 1.0;
+        for i in 0..points.len() {
+            draw.line(points[i], points[(i + 1) % points.len()]);
+        }
+    } else {
+        draw.push(mindustry::graphics::draw::Primitive::Polygon(points));
+    }
+}
+
 pub(super) fn register_control_indicators(events:&SimulationEventBus,state:&NativeMinimapState) {
     let indicators=Rc::clone(&state.indicators);
     events.on(&EventListener::<SimulationEvents,BuildDamageEvent>::new(move |_,context,event| {
@@ -234,6 +315,7 @@ impl Application {
             let view=self.camera.view(screen[0] as u32,screen[1] as u32);
             let spawn_icon=self.native.as_ref().unwrap().renderer.icon_region("units");
             let running_objectives: Vec<usize> = (0..self.logic.state.rules.objectives.all().len()).collect();
+            let global_time = self.logic.time.global_time;
             let frame={
                 let indicators=self.native_minimap.indicators.borrow();
                 let context=MinimapDrawContext{
@@ -245,7 +327,7 @@ impl Application {
                     running_objectives:&running_objectives,
                 };
                 self.native.as_mut().unwrap().renderer.prepare_minimap_entities(&context, |marker, _, draw| {
-                    draw_minimap_marker(marker, draw, self.logic.time.global_time);
+                    draw_minimap_marker(marker, draw, global_time);
                 })
             };
             if !full {self.draw_list.push_clip([bounds.x,bounds.y,bounds.width,bounds.height]);}
