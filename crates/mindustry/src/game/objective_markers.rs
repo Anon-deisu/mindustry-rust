@@ -302,19 +302,23 @@ impl ObjectiveMarker {
                         value.radius * TILE_SIZE * scale_factor * fin,
                         0.0,
                     ),
-                    ((1.0 - fin) * value.stroke + 0.1) * scale_factor,
+                    (1.0 - fin) * value.stroke + 0.1,
                     value.color,
                 );
             }
             MarkerKind::Shape(value) => {
                 let sides = value.sides.max(3).min(200);
                 if value.fill {
-                    let span = value.end_angle - value.start_angle;
+                    let (start, span) = if value.start_angle < value.end_angle {
+                        (value.start_angle, value.end_angle - value.start_angle)
+                    } else {
+                        (value.end_angle, value.start_angle - value.end_angle)
+                    };
                     let mut points = Vec::with_capacity((sides + 2) as usize);
                     points.push([value.pos.x, value.pos.y]);
                     for i in 0..=sides {
                         let angle = value.rotation
-                            + value.start_angle
+                            + start
                             + span * i as f32 / sides as f32;
                         points.push([
                             value.pos.x
@@ -764,12 +768,16 @@ fn marker_arc(
     radius: f32,
 ) {
     let sides = marker.sides.max(3).min(200);
-    let span = marker.end_angle - marker.start_angle;
-    let count = ((sides as f32 * span.abs() / 360.0).ceil() as i32).max(1);
+    let (start, span) = if marker.start_angle < marker.end_angle {
+        (marker.start_angle, marker.end_angle - marker.start_angle)
+    } else {
+        (marker.end_angle, marker.start_angle - marker.end_angle)
+    };
+    let count = sides.max(1);
     let points = (0..=count)
         .map(|index| {
             let angle = marker.rotation
-                + marker.start_angle
+                + start
                 + span * index as f32 / count as f32;
             [
                 marker.pos.x

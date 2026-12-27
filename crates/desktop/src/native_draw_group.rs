@@ -234,14 +234,22 @@ pub fn draw_objective_markers(logic: &mut Logic, draw: &mut DrawList, camera_sca
         let objective = reference.borrow();
         for marker in &objective.markers {
             if marker.common.world != -1 {
-                marker.draw_world(draw, objective_marker_scale(marker.common.autoscale, scale_factor), global_time);
+                marker.draw_world(
+                    draw,
+                    objective_marker_scale(marker.common.autoscale, scale_factor),
+                    global_time,
+                );
             }
         }
     }
     let marker_ids = logic.state.markers.world_markers.clone();
     for id in marker_ids {
         let marker = logic.state.markers.get(id).unwrap();
-        marker.draw_world(draw, objective_marker_scale(marker.common.autoscale, scale_factor), global_time);
+        marker.draw_world(
+            draw,
+            objective_marker_scale(marker.common.autoscale, scale_factor),
+            global_time,
+        );
     }
     draw.reset();
 }
