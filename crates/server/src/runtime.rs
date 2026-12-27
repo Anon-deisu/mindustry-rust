@@ -700,7 +700,14 @@ impl ServerRuntime {
         )
     }
     pub fn update_logic(&mut self, delta: f32) -> io::Result<()> {
-        self.with_runtime_services(|logic, services| logic.update(delta, services, None))
+        self.with_runtime_services(|logic, services| {
+            let result = logic.update(delta, services, None);
+            // Dedicated servers have no block/minimap renderer.  The logic
+            // still records newly discovered buildings for graphical clients;
+            // consume that render-only queue here so it cannot grow forever.
+            logic.fog_discovered_buildings.clear();
+            result
+        })
     }
     pub fn set_state(&mut self, state: mindustry::game::State) -> io::Result<()> {
         self.with_runtime_services(|logic, services| logic.set_state(state, services))
