@@ -9,7 +9,7 @@ use crate::{
     },
     type_::UnitType,
     world::blocks::distribution::runtime::LogisticsBlock,
-    world::meta::{BlockFlag, BlockGroup},
+    world::meta::BlockGroup,
 };
 
 #[derive(Clone, Debug)]
@@ -91,7 +91,9 @@ impl SuicideAI {
                     &[],
                 );
                 let block = context.world.resolve_block(&building.block);
-                !block.flags.contains(&BlockFlag::Core)
+                // The source checks `instanceof CoreBlock`, which is the
+                // runtime subclass marker rather than the generic core flag.
+                block.subclass.as_deref() != Some("CoreBlock")
                     && matches!(
                         block.group,
                         BlockGroup::Walls | BlockGroup::Liquids | BlockGroup::Transportation

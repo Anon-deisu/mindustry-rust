@@ -5,11 +5,12 @@ use crate::{
     entities::{
         comp::unit_comp::Unit,
         units::{
-            ai_controller::AIController, unit_controller::UnitControllerKind,
+            ai_controller::AIController,
+            unit_controller::UnitControllerKind,
             weapon_mount::WeaponTargetRef,
         },
     },
-    type_::UnitType,
+    type_::{ControllerFactory, UnitType},
 };
 
 #[derive(Clone, Debug)]
@@ -39,10 +40,15 @@ impl DefenderAI {
         let range = definition.max_range.max(400.0);
         let ally = context.closest_ally(unit, range, |other| {
             let other_type = context.units.unit_type(other.type_id);
-            let controllable = other_type.player_controllable && !matches!(&other.controller, UnitControllerKind::Logic(Some(reference)) if {
-                let building = context.world.resolve_building_ref_with_detached(context.units, reference, &[], &[unit], &[]);
-                context.world.resolve_block(&building.block).privileged
-            });
+            // DefenderAI deliberately ignores other defender units, matching
+            // `!(u.controller() instanceof DefenderAI)` in the Java source.
+            // Logic controlled units remain valid candidates regardless of the
+            // block driving their controller.
+            let controllable = other_type.player_controllable
+                && !matches!(
+                    &other.controller,
+                    UnitControllerKind::Factory(ControllerFactory::Defender)
+                );
             other.type_id != unit.type_id && other.targetable(other_type, unit.team) && controllable
         }, |other| -other.max_health + Mathf::dst2(other.x, other.y, unit.x, unit.y) / 6400.0);
         if let Some(ally) = ally {

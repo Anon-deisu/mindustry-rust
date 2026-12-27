@@ -117,8 +117,20 @@ impl SpawnGroup {
             &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
         ) -> std::io::Result<()>,
     ) -> std::io::Result<crate::EntityId> {
+        // Keep the object that the Java enhanced-for loop was holding while
+        // `UnitType.spawn` callbacks run.  A callback may remove or replace
+        // entries in `Rules.spawns`; in that case the old group still supplies
+        // the post-spawn effect/item/shield values for this unit.
+        let fallback = context
+            .frame
+            .state
+            .rules
+            .spawns
+            .get(index)
+            .cloned()
+            .unwrap_or_default();
         create_from(
-            GroupSource::Registered(index),
+            GroupSource::Registered { index, fallback },
             units,
             team,
             x,
@@ -271,13 +283,16 @@ impl SpawnGroup {
 
 enum GroupSource<'a> {
     Independent(&'a SpawnGroup),
-    Registered(usize),
+    Registered { index: usize, fallback: SpawnGroup },
 }
 impl GroupSource<'_> {
-    fn get<'a>(&'a self, state: &'a super::GameState) -> &'a SpawnGroup {
+    fn get<'a>(&'a self, _state: &'a super::GameState) -> &'a SpawnGroup {
         match self {
             Self::Independent(group) => group,
-            Self::Registered(index) => &state.rules.spawns[*index],
+            // The Java `for(SpawnGroup group : rules.spawns)` variable keeps
+            // the original object even if a callback replaces/removes the
+            // sequence entry while spawning.
+            Self::Registered { fallback, .. } => fallback,
         }
     }
 }
@@ -442,12 +457,9 @@ impl PartialEq for SpawnGroup {
             && float_equal(self.shields, other.shields)
             && float_equal(self.shield_scaling, other.shield_scaling)
             && self.unit_amount == other.unit_amount
-            && self.spawn == other.spawn
             && self.unit_type == other.unit_type
-            && self.payloads == other.payloads
             && self.effect == other.effect
             && self.items == other.items
-            && self.team == other.team
     }
 }
 impl Eq for SpawnGroup {}

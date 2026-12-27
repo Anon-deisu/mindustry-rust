@@ -66,7 +66,7 @@ impl HugAI {
                     World::to_tile(target.position.x),
                     World::to_tile(target.position.y),
                     |x, y| {
-                        [(1, 0), (0, 1), (-1, 0), (0, -1), (0, 0)]
+                        [(1, 0), (0, 1), (-1, 0), (0, -1)]
                             .into_iter()
                             .any(|(dx, dy)| {
                                 !unit.can_pass(x + dx, y + dy, definition, context.world)

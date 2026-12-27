@@ -188,9 +188,26 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
                 .vel
                 .add(vector);
             if amount >= 9_999_999.0 && player {
-                spawner
-                    .events
-                    .push(WaveSpawnEvent::ExclusionDeath { unit: id });
+                // Damage.damage(..., complete = true) fires the exclusion
+                // trigger while iterating player hits. Keep that timing here;
+                // delaying it until the wave loop has finished changes game
+                // over listeners and anything they mutate before the next
+                // spawn group runs.
+                let mut trigger_frame = UnitFrameContext {
+                    state: &mut *state,
+                    paths: &mut *self.frame.paths,
+                    fog: &mut *self.frame.fog,
+                    players: &mut *self.frame.players,
+                    unit_physics: &mut *self.frame.unit_physics,
+                    effects: &mut *self.frame.effects,
+                    spawner: &mut *spawner,
+                    services: &mut *self.frame.services,
+                };
+                trigger_frame.fire_trigger(
+                    world,
+                    self.units,
+                    crate::game::event_type::Trigger::ExclusionDeath,
+                )?;
             }
         }
         let mut frame = UnitFrameContext {
