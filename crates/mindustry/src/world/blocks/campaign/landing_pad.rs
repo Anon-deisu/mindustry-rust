@@ -15,16 +15,13 @@ use crate::{
     entities::UnitWorld,
     game::{GameState, SectorInfo},
     graphics::{
-        DrawList, Drawf, Layer, Pal,
+        BlockRenderer, DrawList, Drawf, Layer, Pal,
         draw::{Primitive, RegionSource},
     },
     type_::{Item, Planet, Sector},
     world::{
         Block, Building, BuildingRef, TILE_SIZE,
-        blocks::{
-            distribution::runtime::{LogisticsBlock, LogisticsState},
-            liquid::tiled_frames,
-        },
+        blocks::distribution::runtime::{LogisticsBlock, LogisticsState},
         building_ref::{self, BuildingRefTarget},
         consumers::{Consumer, LandingPadLiquid},
     },
@@ -390,50 +387,17 @@ impl LandingPadBuild {
         draw: &mut DrawList,
     ) {
         let block = world.resolve_block(&building.block);
-        let liquid = &world.liquids[config.consume_liquid as usize];
-        let half = block.size as f32 * TILE_SIZE / 2.0 - config.liquid_pad;
-        draw.color = config.bottom_color;
-        draw.rect(building.x - half, building.y - half, half * 2.0, half * 2.0);
-        draw.reset();
-        let fluid = regions.region(&format!(
-            "fluid-{}-{}",
-            if liquid.gas { "gas" } else { "liquid" },
-            liquid.animation_frame(world.time)
-        ));
-        draw.color = liquid.color;
-        draw.color.a = building
-            .liquids
-            .as_ref()
-            .unwrap()
-            .get(config.consume_liquid)
-            / block.liquid_capacity;
-        for tile in tiled_frames(
-            block.size,
-            building.x,
-            building.y,
-            [config.liquid_pad; 4],
-            TILE_SIZE,
-        ) {
-            let width = fluid.width - tile.crop_right;
-            let height = fluid.height - tile.crop_top;
-            draw.sprite_slice(
-                &fluid.name,
-                [0.0, tile.crop_top, width, height],
-                [tile.x, tile.y],
-                [width * fluid.scale, height * fluid.scale],
-                0.0,
-            );
-        }
-        draw.reset();
-        let region = regions.region(&block.name);
-        draw.sprite(
-            &region.name,
-            building.x,
-            building.y,
-            region.width * region.scale,
-            region.height * region.scale,
-            0.0,
+        super::launch_pad::draw_pad_liquid(
+            block,
+            building,
+            config.bottom_color,
+            config.liquid_pad,
+            &world.liquids[config.consume_liquid as usize],
+            world.time,
+            regions,
+            draw,
         );
+        BlockRenderer::draw_building_default(building, block, regions, draw);
         let pod_name = format!("{}-pod", block.name);
         let pod = regions.region(if regions.has_region(&pod_name) {
             &pod_name

@@ -1,5 +1,8 @@
 // Source: core/src/mindustry/mod/DataManager.java (regenerateContentSprites)
 // Source: core/src/mindustry/mod/DataPatcher.java (new-content loadIcon/load)
+// Source: core/src/mindustry/mod/data/ImageAsset.java (readPng/maxDecodeSize)
+// Source: core/src/mindustry/world/blocks/power/PowerGenerator.java (load)
+// Source: core/src/mindustry/type/weather/{ParticleWeather,RainWeather}.java (load)
 use crate::{
     Application,
     renderer::{
@@ -9,18 +12,20 @@ use crate::{
         },
     },
 };
-use image::ImageEncoder;
+use image::{ImageEncoder, ImageFormat, ImageReader, Limits};
 use mindustry::{
-    ctype::ContentType,
+    ctype::{ContentType, UnlockableContent},
     graphics::{
         draw::{RegionSource, TextureRegion},
         unit_icons::RgbaImage,
     },
     modding::{
-        data::{Asset, ImageAsset},
+        data::{Asset, ContentAsset, ImageAsset},
         data_asset_cache::DataAssetCache,
-        data_patcher::PatchTarget,
+        data_patcher::{MAX_IMAGE_SIZE, PatchTarget},
     },
+    type_::WeatherKind,
+    world::blocks::distribution::runtime::LogisticsBlock,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -75,7 +80,15 @@ impl ContentIconPacker for ContentSpriteSaver<'_> {
             unreachable!("The saver input map indexes ImageAsset entries")
         };
         let decoded = (|| -> Result<RgbaImage, Box<dyn Error>> {
-            let rgba = image::open(asset.base.cache_file_required(self.cache)?)?.into_rgba8();
+            // DataAssetCache stores PNGs under extensionless names.
+            let mut reader = ImageReader::open(asset.base.cache_file_required(self.cache)?)?;
+            reader.set_format(ImageFormat::Png);
+            let mut limits = Limits::default();
+            let max = (MAX_IMAGE_SIZE * 2) as u32;
+            limits.max_image_width = Some(max);
+            limits.max_image_height = Some(max);
+            reader.limits(limits);
+            let rgba = reader.decode()?.into_rgba8();
             Ok(RgbaImage {
                 width: rgba.width(),
                 height: rgba.height(),
@@ -102,7 +115,7 @@ impl ContentIconPacker for ContentSpriteSaver<'_> {
         image: RgbaImage,
     ) -> Result<(), Box<dyn Error>> {
         let saved = (|| -> io::Result<()> {
-            if image.width > 2000 {
+            if image.width > MAX_IMAGE_SIZE as u32 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "Max image size exceeded",
@@ -137,50 +150,93 @@ impl ContentIconPacker for ContentSpriteSaver<'_> {
 }
 
 impl Application {
-    /// Resolve the content icon families accepted by the Java map DataPatcher.
-    /// Other content types are not map content assets and retain the unsupported path.
+    /// DataPatcher reports missing icons on the originating ContentAsset. The
+    /// post-packing reload below only refreshes regions, not parse diagnostics.
     pub(super) fn load_editor_content_regions(&mut self, keys: &[PatchTarget]) -> io::Result<()> {
+        let owner = self.logic.state.data.clone();
+        self.refresh_content_regions(keys, Some(&mut owner.borrow_mut().assets));
+        Ok(())
+    }
+
+    fn refresh_content_regions(&mut self, keys: &[PatchTarget], mut assets: Option<&mut [Asset]>) {
         let renderer = &self.native.as_ref().unwrap().renderer;
+        let linear = self.ui.settings.settings.get_bool("linear");
         for target in keys {
-            if let PatchTarget::Block(reference) = target {
-                self.logic
-                    .world
-                    .resolve_block_mut(reference)
-                    .load_icon(renderer);
+            let key = target.key();
+            let id = key.id as usize;
+            let content: &UnlockableContent = match target {
+                PatchTarget::Block(reference) => {
+                    let world = &mut self.logic.world;
+                    let block = world.blocks.resolve_mut(reference);
+                    block.load_icon(renderer);
+                    // Team/variant sprites resolve by name. HeaterGenerator
+                    // also inherits PowerGenerator.load for its own drawer.
+                    if let Some(handle) = world.logistics.definitions.get(&reference.object_id()) {
+                        let mut definition = handle.borrow_mut();
+                        if let LogisticsBlock::HeaterGenerator(heater) = &mut *definition {
+                            heater.consumer.generator.drawer.load(block, renderer);
+                        }
+                    }
+                    &block.content
+                }
+                PatchTarget::Other(_) => match key.content_type {
+                    ContentType::Item => {
+                        let item = &mut self.logic.world.items[id];
+                        item.load_icon(renderer);
+                        &item.unlockable
+                    }
+                    ContentType::Liquid => {
+                        let liquid = &mut self.logic.world.liquids[id];
+                        liquid.load_icon(renderer);
+                        &liquid.unlockable
+                    }
+                    ContentType::Status => {
+                        let status = &mut self.logic.units.status_effects[id];
+                        status.load_icon(renderer);
+                        &status.unlockable
+                    }
+                    ContentType::Unit => {
+                        let unit = std::sync::Arc::make_mut(
+                            self.logic.units.unit_types.get_mut(&key.id).unwrap(),
+                        );
+                        unit.load_icon(renderer);
+                        unit.load_regions(renderer, linear);
+                        &unit.unlockable
+                    }
+                    ContentType::Weather => {
+                        let weather = &mut self.logic.weather.definitions[id];
+                        weather.load_icon(renderer);
+                        match &mut weather.kind {
+                            WeatherKind::Rain(rain) => rain.load(renderer),
+                            WeatherKind::Particle(particle) => {
+                                // Noise textures are requested by draw_weather.
+                                particle.load(renderer);
+                            }
+                            WeatherKind::Base => {}
+                        }
+                        continue;
+                    }
+                    // Nested definitions such as BulletType are not
+                    // UnlockableContent; their regions are bound by initialize.
+                    _ => continue,
+                },
+            };
+            let Some(assets) = assets.as_deref_mut() else {
+                continue;
+            };
+            if renderer.is_found(content.ui_icon.as_ref().unwrap()) {
                 continue;
             }
-            let key = target.key();
-            match key.content_type {
-                ContentType::Item => self.logic.world.items[key.id as usize].load_icon(renderer),
-                ContentType::Liquid => {
-                    self.logic.world.liquids[key.id as usize].load_icon(renderer)
-                }
-                ContentType::Status => {
-                    self.logic.units.status_effects[key.id as usize].load_icon(renderer)
-                }
-                ContentType::Unit => {
-                    let unit = std::sync::Arc::get_mut(
-                        self.logic.units.unit_types.get_mut(&key.id).unwrap(),
-                    )
-                    .expect("Patched UnitType is uniquely owned while loading its icons");
-                    unit.load_icon(renderer);
-                    unit.load_regions(renderer, self.ui.settings.settings.get_bool("linear"));
-                }
-                ContentType::Weather => {
-                    self.logic.weather.definitions[key.id as usize].load_icon(renderer)
-                }
-                other => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::Unsupported,
-                        format!(
-                            "Editor content region loading for {} is not implemented",
-                            other.name()
-                        ),
-                    ));
-                }
+            if let Some(asset) = assets.iter_mut().find_map(|asset| match asset {
+                Asset::Content(asset) if asset.content.as_ref() == Some(target) => Some(asset),
+                _ => None,
+            }) {
+                asset.warnings.push(format!(
+                    "[{}] Could not find an icon. Ensure that you have an image named '{}' loaded. Remember that imported images always have the 'dp-' prefix automatically applied.",
+                    asset.base.name, content.name
+                ));
             }
         }
-        Ok(())
     }
 
     pub(super) fn regenerate_editor_content_sprites(&mut self, force_pack: bool) -> io::Result<()> {
@@ -193,68 +249,30 @@ impl Application {
             return Ok(());
         }
 
-        let mut content_to_pack = Vec::new();
-        {
+        let mut content_to_pack: Vec<_> = {
             let data = owner.borrow();
-            for target in all_content {
-                let key = target.key();
-                let path = if let PatchTarget::Block(reference) = &target {
-                    self.logic
-                        .world
-                        .resolve_block(reference)
-                        .minfo
-                        .asset
-                        .as_deref()
-                } else {
-                    match key.content_type {
-                        ContentType::Item => self.logic.world.items[key.id as usize]
-                            .minfo
-                            .asset
-                            .as_deref(),
-                        ContentType::Liquid => self.logic.world.liquids[key.id as usize]
-                            .minfo
-                            .asset
-                            .as_deref(),
-                        ContentType::Status => self.logic.units.status_effects[key.id as usize]
-                            .minfo
-                            .asset
-                            .as_deref(),
-                        ContentType::Unit => {
-                            self.logic.units.unit_types[&key.id].minfo.asset.as_deref()
-                        }
-                        ContentType::Weather => self.logic.weather.definitions[key.id as usize]
-                            .minfo
-                            .asset
-                            .as_deref(),
-                        other => {
-                            return Err(io::Error::new(
-                                io::ErrorKind::Unsupported,
-                                format!(
-                                    "Editor sprite generation for {} is not implemented",
-                                    other.name()
-                                ),
-                            ));
-                        }
-                    }
-                };
-                let Some(path) = path else { continue };
-                let asset = data
-                    .assets
-                    .iter()
-                    .find_map(|asset| match asset {
-                        Asset::Content(asset)
-                            if asset.base.path == path
-                                && asset.content_type == key.content_type
-                                && asset.content.as_ref() == Some(&target) =>
-                        {
-                            Some(asset)
-                        }
-                        _ => None,
-                    })
-                    .unwrap();
-                content_to_pack.push((target, asset.hash_data()));
-            }
-        }
+            // ContentParser binds the asset to the actual target, including
+            // the original Block reference. Implicit content has no such link.
+            let sources: HashMap<_, _> = data
+                .assets
+                .iter()
+                .filter_map(|asset| {
+                    let Asset::Content(asset) = asset else {
+                        return None;
+                    };
+                    Some((asset.content.as_ref()?, asset))
+                })
+                .collect();
+            all_content
+                .into_iter()
+                .filter_map(|target| {
+                    let asset = sources.get(&target)?;
+                    ContentAsset::LOADABLE_CONTENT
+                        .contains(&target.key().content_type)
+                        .then(|| (target, asset.hash_data()))
+                })
+                .collect()
+        };
 
         let packed = {
             let mut data = owner.borrow_mut();
@@ -367,7 +385,7 @@ impl Application {
         if packed > 0 || force_pack {
             self.reload_editor_images()?;
             let keys: Vec<_> = content_to_pack.into_iter().map(|(key, _)| key).collect();
-            self.load_editor_content_regions(&keys)?;
+            self.refresh_content_regions(&keys, None);
         }
         Ok(())
     }

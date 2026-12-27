@@ -33,6 +33,8 @@ impl Unloader {
         block.health = 70;
         block.has_items = true;
         block.configurable = true;
+        // Block.init exposes Unloader's Item configuration to logic processors.
+        block.logic_configurable = true;
         block.save_config = true;
         block.item_capacity = 0;
         block.no_update_disabled = true;

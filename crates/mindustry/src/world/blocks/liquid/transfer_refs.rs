@@ -326,9 +326,8 @@ pub fn transfer_liquid_ref(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let flow = (world.resolve_block(&next.block).liquid_capacity
-        - next.liquids.as_ref().unwrap().get(liquid))
-    .min(amount);
+    let capacity = world.resolve_block(&next.block).liquid_capacity;
+    let flow = Mathf::min(capacity - next.liquids.as_ref().unwrap().get(liquid), amount);
     if accept_liquid_ref(
         world,
         access,
@@ -475,10 +474,12 @@ pub fn dump_liquid_ref(
             let a = ItemWorldView::building(&view, from);
             let b = ItemWorldView::building(&view, to);
             let block = world.resolve_block(&b.block);
-            let can_dump = view.bridge_state(from).is_none_or(|state| {
-                state.check_dump(&view.bridge_definition(from).unwrap(), &view, from, to)
-            });
-            if block.has_liquids && can_dump && b.liquids.is_some() {
+            if block.has_liquids
+                && view.bridge_state(from).is_none_or(|state| {
+                    state.check_dump(&view.bridge_definition(from).unwrap(), &view, from, to)
+                })
+                && b.liquids.is_some()
+            {
                 let other_fraction =
                     b.liquids.as_ref().unwrap().get(liquid) / block.liquid_capacity;
                 let capacity = world.resolve_block(&a.block).liquid_capacity;
@@ -546,14 +547,17 @@ pub fn move_liquid_ref(
         let ab = world.resolve_block(&a.block);
         let bb = world.resolve_block(&b.block);
         let amount = a.liquids.as_ref().unwrap().get(liquid);
-        if b.team != a.team || !bb.has_liquids || amount <= 0.0 {
+        if !(b.team == a.team && bb.has_liquids && amount > 0.0) {
             return Ok(0.0);
         }
-        let other_fraction = b.liquids.as_ref().unwrap().get(liquid) / bb.liquid_capacity;
+        let other_amount = b.liquids.as_ref().unwrap().get(liquid);
+        let other_fraction = other_amount / bb.liquid_capacity;
         let fraction = amount / ab.liquid_capacity * ab.liquid_pressure;
-        let flow = ((fraction - other_fraction).clamp(0.0, 1.0) * ab.liquid_capacity)
-            .min(amount)
-            .min(bb.liquid_capacity - b.liquids.as_ref().unwrap().get(liquid));
+        let flow = Mathf::min(
+            Mathf::clamp(fraction - other_fraction) * ab.liquid_capacity,
+            amount,
+        );
+        let flow = Mathf::min(flow, bb.liquid_capacity - other_amount);
         (other_fraction, fraction, flow)
     };
     if flow > 0.0
@@ -656,7 +660,7 @@ pub fn move_liquid_ref(
             .liquids
             .as_mut()
             .unwrap();
-            inventory.remove(liquid, inventory.get(liquid).min(0.7 * delta));
+            inventory.remove(liquid, Mathf::min(inventory.get(liquid), 0.7 * delta));
             Mathf::chance_delta(&mut world.rng, 0.2f32 as f64, delta).then_some("steam")
         } else {
             None
@@ -688,11 +692,12 @@ pub fn move_liquid_forward_ref(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let (dx, dy) = match building.rotation.rem_euclid(4) {
+    let (dx, dy) = match building.rotation {
         0 => (1, 0),
         1 => (0, 1),
         2 => (-1, 0),
-        _ => (0, -1),
+        3 => (0, -1),
+        _ => return Ok(0.0),
     };
     let Some(next) = world.tile(building.tile_x() + dx, building.tile_y() + dy) else {
         return Ok(0.0);

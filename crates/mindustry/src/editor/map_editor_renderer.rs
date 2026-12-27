@@ -8,6 +8,16 @@ use crate::{
 };
 
 impl MapEditor {
+    pub(super) fn resize_renderer(&mut self, world: &mut World) {
+        // EditorRenderer.resize clears StaticWall darkness before recaching.
+        for tile in world.tiles.iter_mut() {
+            if world.environment.static_wall(&tile.block).is_some() {
+                tile.data = 0;
+            }
+        }
+        self.invalidations.resized = Some((world.width(), world.height()));
+    }
+
     /// Replace generated Tile objects with EditorTiles, retaining each original
     /// Building and its complete subclass state through the supplier call.
     pub fn update_renderer(
@@ -60,12 +70,7 @@ impl MapEditor {
                 x, y, block, team, rotation, &reference, combat, access, frame,
             )?;
         }
-        for tile in world.tiles.iter_mut() {
-            if world.environment.static_wall(&tile.block).is_some() {
-                tile.data = 0;
-            }
-        }
-        self.invalidations.resized = Some((world.width(), world.height()));
+        self.resize_renderer(world);
         self.invalidations
             .static_tiles
             .extend(world.tiles.iter().map(Tile::pos));

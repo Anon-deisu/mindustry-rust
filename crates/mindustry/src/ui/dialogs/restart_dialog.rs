@@ -1,6 +1,6 @@
 // Source: reference/Mindustry/core/src/mindustry/ui/dialogs/GameOverDialog.java
 // Source: reference/Mindustry/core/src/mindustry/core/UI.java (ui.restart)
-use super::network_widgets::DialogFrame;
+use super::{network_widgets::DialogFrame, settings_menu_dialog::SettingsScroll as ScrollPane};
 use crate::{
     ContentId, TeamId,
     arc::math::{Interp, Mat, interp::Interpolation},
@@ -49,9 +49,7 @@ pub struct RestartDialog {
     frame: DialogFrame,
     hud_before_show: Option<bool>,
     elapsed_seconds: f32,
-    scroll_y: f32,
-    scrollbar_drag: Option<f32>,
-    pan_pointer: Option<f32>,
+    scroll: ScrollPane,
 }
 
 impl RestartDialog {
@@ -70,9 +68,7 @@ impl RestartDialog {
         self.hud_before_show = Some(*hud_shown);
         *hud_shown = false;
         self.elapsed_seconds = 0.0;
-        self.scroll_y = 0.0;
-        self.scrollbar_drag = None;
-        self.pan_pointer = None;
+        self.scroll = ScrollPane::default();
         self.frame.pressed = None;
         self.shown = true;
         if winner == player_team {
@@ -92,15 +88,13 @@ impl RestartDialog {
     pub fn hide(&mut self, hud_shown: &mut bool) {
         self.shown = false;
         self.frame.pressed = None;
-        self.scrollbar_drag = None;
-        self.pan_pointer = None;
+        self.scroll.release();
         self.restore_hud(hud_shown);
     }
 
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
-        self.scrollbar_drag = None;
-        self.pan_pointer = None;
+        self.scroll.release();
     }
 
     /// Arc Scene animation time continues during game over and while game logic is paused.
@@ -181,15 +175,14 @@ impl RestartDialog {
         )
     }
 
-    fn scroll_max(&self, pane: Bounds, view: &RestartView<'_>, metrics: &impl TextMetrics) -> f32 {
+    fn content_height(&self, view: &RestartView<'_>, metrics: &impl TextMetrics) -> f32 {
         let s = self.frame.scale;
         let playtime_height = if view.saves.get_current().is_some() {
             metrics.line_height(FontKind::Default, s) + 10.0 * s
         } else {
             0.0
         };
-        (self.stats(view.state).len() as f32 * 60.0 * s + playtime_height + 26.0 * s - pane.height)
-            .max(0.0)
+        self.stats(view.state).len() as f32 * 60.0 * s + playtime_height + 26.0 * s
     }
 
     fn button(&self, view: &RestartView<'_>) -> Bounds {
@@ -202,22 +195,6 @@ impl RestartDialog {
         Bounds::new((self.frame.width - width) / 2.0, 10.0 * s, width, 60.0 * s)
     }
 
-    fn scroll_track(&self, pane: Bounds) -> Bounds {
-        let width = 12.0 * self.frame.scale;
-        Bounds::new(pane.x + pane.width - width, pane.y, width, pane.height)
-    }
-
-    fn scroll_knob(&self, pane: Bounds, maximum: f32) -> Bounds {
-        let track = self.scroll_track(pane);
-        let height = track.height * pane.height / (pane.height + maximum);
-        Bounds::new(
-            track.x,
-            track.y + (1.0 - self.scroll_y.min(maximum) / maximum) * (track.height - height),
-            track.width,
-            height,
-        )
-    }
-
     pub fn input(
         &mut self,
         event: UiInput,
@@ -225,50 +202,21 @@ impl RestartDialog {
         bundle: &Bundle,
         metrics: &impl TextMetrics,
     ) -> Vec<RestartCommand> {
+        let pane = self.pane(view, bundle, metrics);
+        let content = self.content_height(view, metrics);
         match event {
             UiInput::PointerMoved { x, y } => {
+                self.scroll
+                    .drag(self.frame.pointer, [x, y], pane, content, self.frame.scale);
                 self.frame.pointer = [x, y];
-                let pane = self.pane(view, bundle, metrics);
-                let maximum = self.scroll_max(pane, view, metrics);
-                if let Some(offset) = self.scrollbar_drag {
-                    let track = self.scroll_track(pane);
-                    let knob = self.scroll_knob(pane, maximum);
-                    self.scroll_y = ((track.y + track.height - knob.height - (y - offset))
-                        / (track.height - knob.height)
-                        * maximum)
-                        .clamp(0.0, maximum);
-                } else if let Some(previous_y) = self.pan_pointer {
-                    self.scroll_y = (self.scroll_y + y - previous_y).clamp(0.0, maximum);
-                    self.pan_pointer = Some(y);
-                }
             }
             UiInput::PointerDown => {
                 self.frame.pressed = self.frame.hits([(0, self.button(view), true)]);
-                let pane = self.pane(view, bundle, metrics);
-                let maximum = self.scroll_max(pane, view, metrics);
-                if maximum > 0.0 && pane.contains(self.frame.pointer[0], self.frame.pointer[1]) {
-                    let track = self.scroll_track(pane);
-                    if track.contains(self.frame.pointer[0], self.frame.pointer[1]) {
-                        let knob = self.scroll_knob(pane, maximum);
-                        if knob.contains(self.frame.pointer[0], self.frame.pointer[1]) {
-                            self.scrollbar_drag = Some(self.frame.pointer[1] - knob.y);
-                        } else {
-                            let direction = if self.frame.pointer[1] < knob.y {
-                                1.0
-                            } else {
-                                -1.0
-                            };
-                            self.scroll_y =
-                                (self.scroll_y + direction * pane.height).clamp(0.0, maximum);
-                        }
-                    } else {
-                        self.pan_pointer = Some(self.frame.pointer[1]);
-                    }
-                }
+                self.scroll
+                    .press(self.frame.pointer, pane, content, self.frame.scale);
             }
             UiInput::PointerUp => {
-                self.scrollbar_drag = None;
-                self.pan_pointer = None;
+                self.scroll.release();
                 let pressed = self.frame.pressed.take();
                 if pressed == Some(0) && self.frame.hits([(0, self.button(view), true)]) == Some(0)
                 {
@@ -283,13 +231,7 @@ impl RestartDialog {
                     return vec![command];
                 }
             }
-            UiInput::Scroll { amount } => {
-                let pane = self.pane(view, bundle, metrics);
-                if pane.contains(self.frame.pointer[0], self.frame.pointer[1]) {
-                    self.scroll_y = (self.scroll_y + amount * 30.0 * self.frame.scale)
-                        .clamp(0.0, self.scroll_max(pane, view, metrics));
-                }
-            }
+            UiInput::Scroll { amount } => self.scroll.wheel(amount, pane, content),
             // GameOverDialog does not install BaseDialog's close-on-back listener.
             _ => {}
         }
@@ -343,19 +285,16 @@ impl RestartDialog {
             );
         }
         let pane = self.pane(view, bundle, metrics);
-        list.push_clip(pane.rect());
+        let content = self.content_height(view, metrics);
+        let width = ScrollPane::content_width(pane, content, s);
+        list.push_clip([pane.x, pane.y, width, pane.height]);
         list.color = rgba(0x0000004d); // Styles.black3
-        list.rect(pane.x, pane.y, pane.width, pane.height);
-        let scroll = self.scroll_y.min(self.scroll_max(pane, view, metrics));
+        list.rect(pane.x, pane.y, width, pane.height);
+        let scroll = self.scroll.offset(pane, content);
         let rows = self.stats(view.state);
         let mut y = pane.y + pane.height + scroll - 18.0 * s;
         for (key, value, delay) in rows {
-            let bounds = Bounds::new(
-                pane.x + 18.0 * s,
-                y - 50.0 * s,
-                pane.width - 36.0 * s,
-                50.0 * s,
-            );
+            let bounds = Bounds::new(pane.x + 18.0 * s, y - 50.0 * s, width - 36.0 * s, 50.0 * s);
             let tween =
                 Interp::POW3_OUT.apply(((self.elapsed_seconds - delay) / 0.3).clamp(0.0, 1.0));
             if tween > 0.0 {
@@ -404,7 +343,8 @@ impl RestartDialog {
         if let Some(slot) = view.saves.get_current() {
             let playtime = slot.play_time(Some(slot.id), view.saves.get_total_playtime());
             let line_height = metrics.line_height(FontKind::Default, s);
-            let y = y - 5.0 * s - line_height / 2.0;
+            let y =
+                pane.y + scroll - (content - pane.height).max(0.0) + 18.0 * s + line_height / 2.0;
             list.color = WHITE;
             list.text(
                 typed_label(bundle.resolve("@stats.playtime"), self.elapsed_seconds),
@@ -417,7 +357,7 @@ impl RestartDialog {
             list.color = Pal::ACCENT;
             list.text(
                 typed_label(&playtime, self.elapsed_seconds),
-                [pane.x + pane.width - 18.0 * s, y],
+                [pane.x + width - 18.0 * s, y],
                 s,
                 0.0,
                 align::RIGHT | align::CENTER,
@@ -425,20 +365,7 @@ impl RestartDialog {
             );
         }
         list.pop_clip();
-        let maximum = self.scroll_max(pane, view, metrics);
-        if maximum > 0.0 {
-            let style = styles.get("defaultPane");
-            style
-                .drawable("vScroll")
-                .unwrap()
-                .draw(list, self.scroll_track(pane), s, 1.0);
-            style.drawable("vScrollKnob").unwrap().draw(
-                list,
-                self.scroll_knob(pane, maximum),
-                s,
-                1.0,
-            );
-        }
+        self.scroll.draw(list, styles, pane, content, s);
         if view.state.is_campaign() && view.network_client {
             list.color = WHITE;
             list.text(

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/ui/fragments/PlayerListFragment.java
 use crate::{
     EntityId, TeamId,
-    arc::{graphics::Color, util::strings::strip_colors},
+    arc::util::strings::strip_colors,
     entities::comp::player_comp::Player,
     game::{GameState, Team},
     graphics::draw::{DrawList, FontKind, align},
@@ -37,8 +37,8 @@ pub enum PlayerListCommand {
 struct PlayerRow {
     id: EntityId,
     name: String,
+    colored_name: String,
     team: TeamId,
-    color: Color,
     admin: bool,
     local: bool,
     alive: bool,
@@ -119,9 +119,9 @@ impl PlayerListFragment {
                 let (alive, icon) = presentation(player);
                 PlayerRow {
                     id: player.id,
-                    name: player.colored_name(),
+                    name: player.name.clone().unwrap(),
+                    colored_name: player.colored_name(),
                     team: player.team,
-                    color: player.color,
                     admin: player.admin,
                     local: player.local,
                     alive,
@@ -137,9 +137,10 @@ impl PlayerListFragment {
             .collect();
         self.players
             .sort_by_key(|player| (player.team, !player.admin));
-        if !self.active {
-            self.shown = false;
-            self.popup = None;
+        if !self.active && self.shown {
+            self.toggle();
+        } else if self.shown {
+            self.scroll = self.scroll.min(self.max_scroll());
         }
         let selected = match &self.popup {
             Some(Popup::Menu(id) | Popup::Teams(id)) => Some(*id),
@@ -161,6 +162,8 @@ impl PlayerListFragment {
             self.shown = false;
             self.search.clear();
             self.focused = false;
+            self.scroll = 0.0;
+            self.frame.pressed = None;
             self.popup = None;
         } else {
             self.show();
@@ -168,6 +171,7 @@ impl PlayerListFragment {
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
+        self.scroll = self.scroll.min(self.max_scroll());
     }
     pub fn request_failed(&mut self, error: String) {
         self.error = Some(error);
@@ -187,13 +191,15 @@ impl PlayerListFragment {
             && self.players.len() >= 3
             && self.local_team == player.team
     }
+    fn can_view(&self, player: &PlayerRow) -> bool {
+        !(self.fog_pvp && player.team != self.local_team)
+    }
     fn visible(&self) -> Vec<&PlayerRow> {
+        let query = self.search.to_lowercase();
         self.players
             .iter()
             .filter(|player| {
-                strip_colors(&player.name)
-                    .to_lowercase()
-                    .contains(&self.search.to_lowercase())
+                query.is_empty() || strip_colors(&player.name.to_lowercase()).contains(&query)
             })
             .take_while(|player| player.connected)
             .collect()
@@ -211,6 +217,10 @@ impl PlayerListFragment {
             p.width - 28.0 * s,
             p.height - 190.0 * s,
         )
+    }
+    fn max_scroll(&self) -> f32 {
+        let height = (self.visible().len() as f32 * 64.0 + 5.0) * self.frame.scale;
+        (height - self.pane().height).max(0.0)
     }
     fn search_bounds(&self) -> Bounds {
         let p = self.panel();
@@ -232,15 +242,29 @@ impl PlayerListFragment {
             64.0 * s,
         )
     }
-    fn menu_button(&self, index: usize) -> Bounds {
-        let p = self.frame.center(240.0, 400.0);
+    fn menu_buttons(&self, player: &PlayerRow) -> Vec<(usize, Bounds, bool)> {
+        let mut ids = Vec::new();
+        if !player.local {
+            ids.extend([10, 11, 12]);
+        }
+        if self.allow_team_switch {
+            ids.push(13);
+        }
+        if self.server && !player.local {
+            ids.push(14);
+        }
+        ids.push(20);
+        let count = ids.len() as f32;
+        let p = self.frame.center(220.0, count * 61.0 + 44.0);
         let s = self.frame.scale;
-        Bounds::new(
-            p.x + 10.0 * s,
-            p.y + p.height - (index + 1) as f32 * 61.0 * s,
-            p.width - 20.0 * s,
-            55.0 * s,
-        )
+        let step = (p.height - 44.0 * s) / count;
+        ids.into_iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let y = p.y + (count - index as f32 - 1.0) * step + 3.0 * s;
+                (id, Bounds::new(p.x, y, p.width, step - 6.0 * s), true)
+            })
+            .collect()
     }
     fn panel_button(&self, index: usize) -> Bounds {
         let p = self.panel();
@@ -257,20 +281,10 @@ impl PlayerListFragment {
         let s = self.frame.scale;
         if let Some(popup) = &self.popup {
             return match popup {
-                Popup::Menu(id) => {
-                    let player = self.player(*id);
-                    vec![
-                        (10, self.menu_button(0), !player.local),
-                        (11, self.menu_button(1), !player.local),
-                        (12, self.menu_button(2), !player.local),
-                        (13, self.menu_button(3), self.allow_team_switch),
-                        (14, self.menu_button(4), self.server && !player.local),
-                        (20, self.menu_button(5), true),
-                    ]
-                }
+                Popup::Menu(id) => self.menu_buttons(self.player(*id)),
                 Popup::Confirm { .. } | Popup::VoteKick { .. } => vec![
                     (20, self.frame.footer(0, 2), true),
-                    (21, self.frame.footer(1, 2), true),
+                    (21, self.frame.footer(1, 2), Self::can_confirm(popup)),
                 ],
                 Popup::Teams(_) => {
                     let p = self.frame.center(180.0, 180.0);
@@ -308,7 +322,7 @@ impl PlayerListFragment {
             buttons.push((
                 100 + index * 2,
                 Bounds::new(row.x, y, 50.0 * s, h),
-                player.alive && !(self.fog_pvp && player.team != self.local_team),
+                player.alive && self.can_view(player),
             ));
             buttons.push((
                 101 + index * 2,
@@ -317,6 +331,13 @@ impl PlayerListFragment {
             ));
         }
         buttons
+    }
+    fn can_confirm(popup: &Popup) -> bool {
+        match popup {
+            Popup::Confirm { .. } => true,
+            Popup::VoteKick { reason, .. } => !reason.is_empty(),
+            _ => false,
+        }
     }
     fn activate(&mut self, id: usize) -> Vec<PlayerListCommand> {
         match id {
@@ -430,17 +451,14 @@ impl PlayerListFragment {
                     self.toggle();
                 }
             }
-            UiInput::KeyEnter
-                if matches!(
-                    self.popup,
-                    Some(Popup::Confirm { .. } | Popup::VoteKick { .. })
-                ) =>
+            UiInput::KeyEnter | UiInput::KeyShiftEnter
+                if self.popup.as_ref().is_some_and(Self::can_confirm) =>
             {
                 return self.activate(21);
             }
             UiInput::Text(text) => {
                 if let Some(Popup::VoteKick { reason, .. }) = &mut self.popup {
-                    append_text(reason, &text, 150);
+                    append_text(reason, &text, 32);
                 } else if self.popup.is_none() && self.focused {
                     append_text(&mut self.search, &text, 40);
                     self.scroll = 0.0;
@@ -455,135 +473,141 @@ impl PlayerListFragment {
                 }
             }
             UiInput::Scroll { amount } if self.popup.is_none() => {
-                self.scroll = (self.scroll + amount * 40.0 * self.frame.scale).clamp(
-                    0.0,
-                    (self.visible().len() as f32 * 64.0 * self.frame.scale - self.pane().height)
-                        .max(0.0),
-                );
+                // Arc's scroll event is the negative of the native wheel axis.
+                self.scroll = (self.scroll - amount * self.pane().height * 0.9 / 4.0)
+                    .clamp(0.0, self.max_scroll());
             }
             _ => {}
         }
         Vec::new()
     }
+    fn draw_popup(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, popup: &Popup) {
+        let s = self.frame.scale;
+        match popup {
+            Popup::Menu(id) => {
+                let player = self.player(*id);
+                styles.get("defaultDialog").drawable("stageBackground").unwrap().draw(
+                    list,
+                    Bounds::new(0.0, 0.0, self.frame.width, self.frame.height),
+                    s,
+                    1.0,
+                );
+                let buttons = self.menu_buttons(player);
+                let top = buttons[0].1;
+                let y = top.y + top.height + 7.0 * s;
+                list.color = WHITE;
+                list.text(
+                    &player.colored_name,
+                    [self.frame.width / 2.0, y + 21.0 * s],
+                    s,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Default,
+                );
+                list.color = rgba(0xffd37fff);
+                list.rect(top.x, y, top.width, 3.0 * s);
+                for (id, b, _) in buttons {
+                    let (text, icon) = match id {
+                        10 => ("@player.ban", "hammer"),
+                        11 => ("@player.kick", "cancel"),
+                        12 => ("@player.trace", "zoom"),
+                        13 => ("@player.team", "redo"),
+                        14 => ("@player.admin", "admin"),
+                        20 => ("@back", "left"),
+                        _ => unreachable!(),
+                    };
+                    let state = if self.frame.pressed == Some(id) {
+                        "down"
+                    } else if id == 14 && player.admin {
+                        "checked"
+                    } else if b.contains(self.frame.pointer[0], self.frame.pointer[1]) {
+                        "over"
+                    } else {
+                        "up"
+                    };
+                    let style = if id == 14 { "togglet" } else { "defaultt" };
+                    styles.get(style).drawable(state).unwrap().draw(list, b, s, 1.0);
+                    let mid = b.y + b.height / 2.0;
+                    list.color = WHITE;
+                    crate::ui::icon_draw::centered(
+                        list,
+                        icon_code(icon).unwrap(),
+                        [b.x + 25.0 * s, mid],
+                    );
+                    list.text(
+                        bundle.resolve(text),
+                        [b.x + b.width / 2.0 + 17.0 * s, mid],
+                        s,
+                        0.0,
+                        align::CENTER,
+                        FontKind::Default,
+                    );
+                }
+            }
+            Popup::Confirm { player, key, .. } => {
+                self.frame.background(list, bundle, styles, "@confirm");
+                self.frame.label(
+                    list,
+                    bundle,
+                    &bundle.format(key, &[&self.player(*player).name]),
+                    self.frame.center(if self.mobile { 400.0 } else { 500.0 }, 100.0),
+                );
+            }
+            Popup::VoteKick { player, reason } => {
+                self.frame.background(list, bundle, styles, "@votekick.reason");
+                let b = self.frame.center(400.0, 50.0);
+                self.frame.label(
+                    list,
+                    bundle,
+                    &bundle.format("votekick.reason.message", &[&self.player(*player).name]),
+                    Bounds::new(b.x, b.y + b.height + 20.0 * s, b.width, 80.0 * s),
+                );
+                self.frame.field(list, b, reason, true, true);
+            }
+            Popup::Teams(id) => {
+                let player = self.player(*id);
+                let title = format!("{}: {}", bundle.resolve("@player.team"), player.name);
+                self.frame.background(list, bundle, styles, &title);
+                for (button, b, _) in self.buttons() {
+                    if button == 20 {
+                        self.frame.button(list, bundle, styles, button, b, "@back", true);
+                        continue;
+                    }
+                    let team = &Team::base_teams()[button - 30];
+                    let state = if self.frame.pressed == Some(button) {
+                        "down"
+                    } else if team.id == player.team {
+                        "checked"
+                    } else if b.contains(self.frame.pointer[0], self.frame.pointer[1]) {
+                        "over"
+                    } else {
+                        "up"
+                    };
+                    styles.get("clearNoneTogglei").drawable(state).unwrap().draw(list, b, s, 1.0);
+                    list.color = team.color;
+                    list.rect(b.x + 4.0 * s, b.y + 4.0 * s, b.width - 8.0 * s, b.height - 8.0 * s);
+                }
+            }
+        }
+        if matches!(popup, Popup::Confirm { .. } | Popup::VoteKick { .. }) {
+            for (id, b, enabled) in self.buttons() {
+                self.frame.button(
+                        list,
+                        bundle,
+                        styles,
+                        id,
+                        b,
+                        if id == 20 { "@cancel" } else { "@ok" },
+                        enabled,
+                    );
+            }
+        }
+    }
     pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
         let p = self.panel();
         let s = self.frame.scale;
-        list.color = rgba(0x252525ee);
+        list.color = WHITE;
         list.nine_patch("button-trans", p.rect(), s);
-        if let Some(popup) = &self.popup {
-            self.frame.background(list, bundle, styles, "@players");
-            match popup {
-                Popup::Menu(id) => {
-                    let player = self.player(*id);
-                    self.frame.label(
-                        list,
-                        bundle,
-                        &player.name,
-                        Bounds::new(p.x, p.y + p.height, p.width, 32.0 * s),
-                    );
-                    for (id, b, enabled) in self.buttons() {
-                        if enabled {
-                            self.frame.button(
-                                list,
-                                bundle,
-                                styles,
-                                id,
-                                b,
-                                match id {
-                                    10 => "@player.ban",
-                                    11 => "@player.kick",
-                                    12 => "@player.trace",
-                                    13 => "@player.team",
-                                    14 => "@player.admin",
-                                    20 => "@back",
-                                    _ => unreachable!(),
-                                },
-                                true,
-                            );
-                        }
-                    }
-                }
-                Popup::Confirm { player, key, .. } => {
-                    self.frame.label(
-                        list,
-                        bundle,
-                        &bundle.format(key, &[&self.player(*player).name]),
-                        self.frame.center(400.0, 100.0),
-                    );
-                    self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        20,
-                        self.frame.footer(0, 2),
-                        "@cancel",
-                        true,
-                    );
-                    self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        21,
-                        self.frame.footer(1, 2),
-                        "@ok",
-                        true,
-                    );
-                }
-                Popup::VoteKick { player, reason } => {
-                    let b = self.frame.center(400.0, 54.0);
-                    self.frame.label(
-                        list,
-                        bundle,
-                        &bundle.format("votekick.reason.message", &[&self.player(*player).name]),
-                        Bounds::new(b.x, b.y + b.height + 20.0 * s, b.width, 80.0 * s),
-                    );
-                    self.frame.field(list, b, reason, true, true);
-                    self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        20,
-                        self.frame.footer(0, 2),
-                        "@cancel",
-                        true,
-                    );
-                    self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        21,
-                        self.frame.footer(1, 2),
-                        "@ok",
-                        true,
-                    );
-                }
-                Popup::Teams(id) => {
-                    for (button, b, _) in self.buttons() {
-                        if button == 20 {
-                            self.frame
-                                .button(list, bundle, styles, button, b, "@back", true);
-                        } else {
-                            let team = &Team::base_teams()[button - 30];
-                            list.color = team.color;
-                            list.rect(b.x, b.y, b.width, b.height);
-                            if team.id == self.player(*id).team {
-                                list.color = WHITE;
-                                list.text(
-                                    "✓",
-                                    [b.x + b.width / 2.0, b.y + b.height / 2.0],
-                                    s,
-                                    0.0,
-                                    align::CENTER,
-                                    FontKind::Default,
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            list.reset();
-            return;
-        }
         list.color = WHITE;
         list.text(
             bundle.format(
@@ -620,7 +644,14 @@ impl PlayerListFragment {
         for (index, player) in visible.into_iter().enumerate() {
             let row = self.row(index);
             let team = Team::get(player.team.into());
+            list.color = WHITE;
+            list.nine_patch("underline", row.rect(), s);
             list.color = team.color;
+            let icon = Bounds::new(row.x, row.y, 50.0 * s, 50.0 * s);
+            let [x, y] = self.frame.pointer;
+            if self.popup.is_none() && self.can_view(player) && pane.contains(x, y) && icon.contains(x, y) {
+                list.color.mul(1.3);
+            }
             list.rect(row.x, row.y, 50.0 * s, 50.0 * s);
             list.color = rgba(0x252525ff);
             list.rect(row.x + 4.0 * s, row.y + 4.0 * s, 42.0 * s, 42.0 * s);
@@ -633,36 +664,36 @@ impl PlayerListFragment {
                 34.0 * s,
                 0.0,
             );
-            list.color = player.color;
+            let manage = self.can_manage(player);
+            let has_button = manage || self.can_vote(player);
+            let admin = player.admin && (player.local || !self.server);
+            let mut right = row.x + row.width;
+            if has_button {
+                right -= 50.0 * s;
+            }
+            if admin {
+                right -= 40.0 * s;
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code("admin").unwrap(),
+                    [right + 17.5 * s, row.y + 25.0 * s],
+                );
+            }
             list.text_wrapped(
-                &player.name,
+                &player.colored_name,
                 [row.x + 60.0 * s, row.y + 46.0 * s],
-                row.width - 145.0 * s,
+                right - row.x - 70.0 * s,
                 s,
                 align::LEFT | align::TOP,
                 FontKind::Outline,
             );
-            list.color = rgba(0x6c6c6cff);
-            list.rect(row.x, row.y - 4.0 * s, row.width, 1.0 * s);
-            if player.admin && (player.local || !self.server) {
-                list.color = WHITE;
-                crate::ui::icon_draw::centered(
-                    list,
-                    icon_code("admin").unwrap(),
-                    [row.x + row.width - 70.0 * s, row.y + 25.0 * s],
-                );
-            }
-            if self.can_manage(player) || self.can_vote(player) {
+            if has_button {
                 self.frame.icon_button(
                     list,
                     styles,
                     101 + index * 2,
                     Bounds::new(row.x + row.width - 50.0 * s, row.y, 50.0 * s, 50.0 * s),
-                    if self.can_manage(player) {
-                        "menu"
-                    } else {
-                        "hammer"
-                    },
+                    if manage { "menu" } else { "hammer" },
                     "emptyi",
                     true,
                     false,
@@ -692,6 +723,9 @@ impl PlayerListFragment {
                 error,
                 Bounds::new(p.x, p.y - 50.0 * s, p.width, 44.0 * s),
             );
+        }
+        if let Some(popup) = &self.popup {
+            self.draw_popup(list, bundle, styles, popup);
         }
         list.reset();
     }

@@ -4,7 +4,7 @@ use super::ItemWorldView;
 use crate::world::ItemContext;
 use crate::{
     ContentId, TilePosition,
-    world::{Block, meta::BlockGroup},
+    world::{Block, Building, Tile, meta::BlockGroup},
 };
 use std::io::{self, Read, Write};
 #[derive(Clone, Debug)]
@@ -44,6 +44,17 @@ pub struct DuctRouterBuild {
 }
 impl DuctRouterBuild {
     pub const VERSION: u8 = 1;
+    pub(super) fn output_matches(
+        sort_item: Option<ContentId>,
+        item: ContentId,
+        router: &Building,
+        other: &Building,
+    ) -> bool {
+        let relative = Tile::relative_float(router.x, router.y, other.x, other.y) as i32;
+        relative != (router.rotation + 2) % 4
+            && sort_item.is_none_or(|sort| (item == sort) == (relative == router.rotation))
+            && other.team == router.team
+    }
     pub fn update(
         &mut self,
         config: &DuctRouter,
@@ -83,17 +94,15 @@ impl DuctRouterBuild {
         let item = self.current?;
         let b = world.building(position);
         let dump = b.cdump as usize;
-        let rotation = b.rotation;
-        let team = b.team;
         let proximity = world.proximity(position);
         for i in 0..proximity.len() {
             let other = proximity[(i + dump) % proximity.len()];
-            let relative = world.facing_direction(position, other);
-            let accepted = !(self.sort_item.is_some()
-                && (Some(item) == self.sort_item) != (relative == rotation))
-                && relative != (rotation + 2) % 4
-                && world.building(other).team == team
-                && world.accept_item(other, position, item, item_context);
+            let accepted = Self::output_matches(
+                self.sort_item,
+                item,
+                world.building(position),
+                world.building(other),
+            ) && world.accept_item(other, position, item, item_context);
             let b = world.building_mut(position);
             b.cdump = (b.cdump + 1) % proximity.len() as i32;
             if accepted {

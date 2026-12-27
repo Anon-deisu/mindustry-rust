@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/ui/dialogs/AboutDialog.java
+use super::settings_menu_dialog::SettingsScroll as ScrollPane;
 use crate::graphics::draw::{DrawList, FontKind, align};
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
@@ -17,8 +18,8 @@ pub struct AboutDialog {
     width: f32,
     height: f32,
     scale: f32,
-    scroll: f32,
-    credits_scroll: f32,
+    scroll: ScrollPane,
+    credits_scroll: ScrollPane,
     pointer: [f32; 2],
     pressed: Option<usize>,
 }
@@ -35,28 +36,28 @@ impl AboutDialog {
             width: 0.0,
             height: 0.0,
             scale: 1.0,
-            scroll: 0.0,
-            credits_scroll: 0.0,
+            scroll: ScrollPane::default(),
+            credits_scroll: ScrollPane::default(),
             pointer: [0.0, 0.0],
             pressed: None,
         }
     }
     pub fn set_contributors(&mut self, text: &str) {
-        self.contributors = text
-            .trim_end_matches('\n')
-            .split('\n')
-            .map(str::to_owned)
-            .collect();
+        self.contributors = text.lines().map(str::to_owned).collect();
     }
     pub fn show(&mut self) {
         self.shown = true;
         self.credits_shown = false;
-        self.scroll = 0.0;
+        self.scroll = ScrollPane::default();
+        self.pressed = None;
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
         self.height = height;
         self.scale = scale;
+        self.scroll = ScrollPane::default();
+        self.credits_scroll = ScrollPane::default();
+        self.pressed = None;
     }
     fn entries(&self) -> impl Iterator<Item = &LinkEntry> {
         self.links.iter().filter(|link| {
@@ -65,16 +66,45 @@ impl AboutDialog {
         })
     }
     fn pane(&self) -> Bounds {
+        let s = self.scale;
+        Bounds::new(
+            6.0 * s,
+            82.0 * s,
+            self.width - 12.0 * s,
+            self.height - (if self.credits_shown { 292.0 } else { 154.0 }) * s,
+        )
+    }
+    fn content_height(&self) -> f32 {
+        if self.credits_shown {
+            self.contributors.len().div_ceil(3) as f32 * 30.0 * self.scale
+        } else {
+            self.entries().count() as f32 * (self.row_height() + 5.0 * self.scale)
+        }
+    }
+    fn content_bounds(&self, pane: Bounds, height: f32) -> Bounds {
+        let available = ScrollPane::content_width(pane, height, self.scale);
         let width = (if self.height > self.width {
             400.0
         } else {
             600.0
         }) * self.scale;
+        let width = width.min(available);
         Bounds::new(
-            (self.width - width) / 2.0,
-            82.0 * self.scale,
+            pane.x + (available - width) / 2.0,
+            pane.y,
             width,
-            self.height - 154.0 * self.scale,
+            pane.height,
+        )
+    }
+    fn link_bounds(&self, index: usize, rows: Bounds, height: f32) -> (Bounds, Bounds) {
+        let h = self.row_height();
+        let top = rows.y + rows.height - (rows.height - height).max(0.0) / 2.0
+            + self.scroll.offset(rows, height);
+        let y = top - (index + 1) as f32 * (h + 5.0 * self.scale);
+        let button_width = h - 5.0 * self.scale;
+        (
+            Bounds::new(rows.x, y, rows.width, h),
+            Bounds::new(rows.x + rows.width - button_width, y, button_width, h),
         )
     }
     fn row_height(&self) -> f32 {
@@ -84,13 +114,13 @@ impl AboutDialog {
         let x = if self.credits_shown {
             (self.width - 210.0 * self.scale) / 2.0
         } else {
-            self.width / 2.0 - 205.0 * self.scale
+            self.width / 2.0 - 208.0 * self.scale
         };
         Bounds::new(x, 8.0 * self.scale, 210.0 * self.scale, 64.0 * self.scale)
     }
     fn credits_bounds(&self) -> Bounds {
         Bounds::new(
-            self.width / 2.0 + 5.0 * self.scale,
+            self.width / 2.0 + 8.0 * self.scale,
             8.0 * self.scale,
             200.0 * self.scale,
             64.0 * self.scale,
@@ -108,17 +138,11 @@ impl AboutDialog {
             return None;
         }
         let pane = self.pane();
-        let height = self.row_height();
+        let height = self.content_height();
+        let rows = self.content_bounds(pane, height);
         if pane.contains(x, y) {
             for (index, _) in self.entries().enumerate() {
-                let top =
-                    pane.y + pane.height + self.scroll - index as f32 * (height + 5.0 * self.scale);
-                let button = Bounds::new(
-                    pane.x + pane.width - height + 5.0 * self.scale,
-                    top - height,
-                    height - 5.0 * self.scale,
-                    height,
-                );
+                let (_, button) = self.link_bounds(index, rows, height);
                 if button.contains(x, y) {
                     return Some(index);
                 }
@@ -127,6 +151,9 @@ impl AboutDialog {
         None
     }
     fn back(&mut self) {
+        self.pressed = None;
+        self.credits_scroll.release();
+        self.scroll.release();
         if self.credits_shown {
             self.credits_shown = false;
         } else {
@@ -134,51 +161,38 @@ impl AboutDialog {
         }
     }
     pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
+        let pane = self.pane();
+        let height = self.content_height();
+        let scroll = if self.credits_shown {
+            &mut self.credits_scroll
+        } else {
+            &mut self.scroll
+        };
         match event {
-            UiInput::TextField(_) => {}
-            UiInput::KeyLeft
-            | UiInput::KeyRight
-            | UiInput::KeyHome
-            | UiInput::KeyEnd
-            | UiInput::KeyDelete
-            | UiInput::SelectAll
-            | UiInput::KeyBindingEvent(_) => {}
-            UiInput::Text(_)
-            | UiInput::KeyBackspace
-            | UiInput::KeyEnter
-            | UiInput::KeyUp
-            | UiInput::KeyDown
-            | UiInput::KeyTab
-            | UiInput::KeyF5
-            | UiInput::PointerRightDown => {}
-            UiInput::KeyShiftEnter | UiInput::PointerRightUp | UiInput::PointerMiddleDown => {}
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::KeyEscape => self.back(),
-            UiInput::Scroll { amount } => {
-                let pane = self.pane();
-                if self.credits_shown {
-                    let content_height =
-                        self.contributors.len().div_ceil(3) as f32 * 30.0 * self.scale;
-                    self.credits_scroll = (self.credits_scroll + amount * 40.0 * self.scale).clamp(
-                        0.0,
-                        (content_height - pane.height + 140.0 * self.scale).max(0.0),
-                    );
-                } else {
-                    let content_height =
-                        self.entries().count() as f32 * (self.row_height() + 5.0 * self.scale);
-                    self.scroll = (self.scroll + amount * 40.0 * self.scale)
-                        .clamp(0.0, (content_height - pane.height).max(0.0));
+            UiInput::PointerMoved { x, y } => {
+                if scroll.drag(self.pointer, [x, y], pane, height, self.scale) {
+                    self.pressed = None;
                 }
+                self.pointer = [x, y];
             }
-            UiInput::PointerDown => self.pressed = self.hit(),
+            UiInput::KeyEscape => self.back(),
+            UiInput::Scroll { amount } => scroll.wheel(amount, pane, height),
+            UiInput::PointerDown => {
+                self.pressed = if scroll.press(self.pointer, pane, height, self.scale) {
+                    None
+                } else {
+                    self.hit()
+                };
+            }
             UiInput::PointerUp => {
+                scroll.release();
                 let pressed = self.pressed.take();
                 if pressed == self.hit() {
                     match pressed {
                         Some(usize::MAX) => self.back(),
                         Some(value) if value == usize::MAX - 1 => {
                             self.credits_shown = true;
-                            self.credits_scroll = 0.0;
+                            self.credits_scroll = ScrollPane::default();
                         }
                         Some(index) => {
                             let entry = self.entries().nth(index).unwrap();
@@ -188,6 +202,7 @@ impl AboutDialog {
                     }
                 }
             }
+            _ => {}
         }
         Vec::new()
     }
@@ -216,25 +231,26 @@ impl AboutDialog {
         );
         let pane = self.pane();
         list.rect(
-            pane.x,
+            4.0 * self.scale,
             self.height - 54.0 * self.scale,
-            pane.width,
+            self.width - 8.0 * self.scale,
             3.0 * self.scale,
         );
         if self.credits_shown {
-            self.draw_credits(list, bundle);
+            self.draw_credits(list, bundle, styles);
         } else {
-            list.push_clip(pane.rect());
+            let content = self.content_height();
+            let rows = self.content_bounds(pane, content);
+            list.push_clip(rows.rect());
             let height = self.row_height();
             for (index, link) in self.entries().enumerate() {
-                let top =
-                    pane.y + pane.height + self.scroll - index as f32 * (height + 5.0 * self.scale);
-                let y = top - height;
-                list.color = rgba(0x191919ff);
-                list.rect(pane.x, y, pane.width, height);
+                let (row, button) = self.link_bounds(index, rows, content);
+                let y = row.y;
+                let top = y + height;
+                styles.drawables["grayPanel"].draw(list, row, self.scale, 1.0);
                 list.color = link.color;
                 list.rect(
-                    pane.x,
+                    row.x,
                     y + 5.0 * self.scale,
                     40.0 * self.scale,
                     height - 5.0 * self.scale,
@@ -242,17 +258,19 @@ impl AboutDialog {
                 list.color.r *= 0.6;
                 list.color.g *= 0.6;
                 list.color.b *= 0.8;
-                list.rect(pane.x, y, 40.0 * self.scale, 5.0 * self.scale);
+                list.rect(row.x, y, 40.0 * self.scale, 5.0 * self.scale);
                 list.color = WHITE;
                 crate::ui::icon_draw::centered(
                     list,
                     icon_code(link.icon).unwrap(),
                     [
-                        pane.x + 40.0 * self.scale + (height - 5.0 * self.scale) / 2.0,
+                        row.x + 40.0 * self.scale + (height - 5.0 * self.scale) / 2.0,
                         y + height / 2.0,
                     ],
                 );
-                let text_x = pane.x + height + 43.0 * self.scale;
+                let text_x = row.x + height + 43.0 * self.scale;
+                let text_width = button.x - text_x;
+                list.push_clip([text_x, y, text_width, height]);
                 list.color = rgba(0xffd37fff);
                 list.text(
                     &link.title,
@@ -266,17 +284,12 @@ impl AboutDialog {
                 list.text_wrapped(
                     link.description.clone(),
                     [text_x, top - 37.0 * self.scale],
-                    pane.width - 100.0 * self.scale - height,
+                    text_width,
                     self.scale,
                     align::LEFT | align::TOP,
                     FontKind::Default,
                 );
-                let button = Bounds::new(
-                    pane.x + pane.width - height + 5.0 * self.scale,
-                    y,
-                    height - 5.0 * self.scale,
-                    height,
-                );
+                list.pop_clip();
                 let hovered = button.contains(self.pointer[0], self.pointer[1]);
                 let state = if self.pressed == Some(index) {
                     "down"
@@ -298,6 +311,7 @@ impl AboutDialog {
                 );
             }
             list.pop_clip();
+            self.scroll.draw(list, styles, pane, content, self.scale);
         }
         self.draw_button(
             list,
@@ -364,21 +378,23 @@ impl AboutDialog {
             FontKind::Default,
         );
     }
-    fn draw_credits(&self, list: &mut DrawList, bundle: &Bundle) {
+    fn draw_credits(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
         let pane = self.pane();
+        let content = self.content_height();
+        let rows = self.content_bounds(pane, content);
         list.color = WHITE;
         list.text_wrapped(
             bundle.resolve("@credits.text"),
-            [self.width / 2.0, pane.y + pane.height],
+            [self.width / 2.0, self.height - 72.0 * self.scale],
             pane.width,
             self.scale,
             align::CENTER | align::TOP,
             FontKind::Default,
         );
         if !self.contributors.is_empty() {
-            let top = pane.y + pane.height - 95.0 * self.scale;
+            let top = pane.y + pane.height + 43.0 * self.scale;
             list.color = rgba(0xffd37fff);
-            list.rect(pane.x, top, pane.width, 3.0 * self.scale);
+            list.rect(rows.x, top, rows.width, 3.0 * self.scale);
             list.color = WHITE;
             list.text(
                 bundle.resolve("@contributors"),
@@ -388,12 +404,12 @@ impl AboutDialog {
                 align::CENTER,
                 FontKind::Default,
             );
-            list.push_clip([pane.x, pane.y, pane.width, top - pane.y - 43.0 * self.scale]);
+            list.push_clip(rows.rect());
             list.color = rgba(0xbfbfbfff);
+            let offset = self.credits_scroll.offset(pane, content);
             for (index, contributor) in self.contributors.iter().enumerate() {
-                let x = pane.x + (index % 3) as f32 * pane.width / 3.0 + 6.0 * self.scale;
-                let y = top - 58.0 * self.scale - (index / 3) as f32 * 30.0 * self.scale
-                    + self.credits_scroll;
+                let x = rows.x + (index % 3) as f32 * rows.width / 3.0 + 6.0 * self.scale;
+                let y = top - 58.0 * self.scale - (index / 3) as f32 * 30.0 * self.scale + offset;
                 list.text(
                     contributor,
                     [x, y],
@@ -404,6 +420,8 @@ impl AboutDialog {
                 );
             }
             list.pop_clip();
+            self.credits_scroll
+                .draw(list, styles, pane, content, self.scale);
         }
     }
 }

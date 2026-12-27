@@ -1466,7 +1466,10 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
             .iter()
             .find_map(|ability| match ability {
                 Ability::ForceField(ability) => Some((unit.shield_comp.shield, ability.max)),
-                Ability::ShieldArc(ability) => Some((ability.base.data, ability.max)),
+                Ability::ShieldArc(ability) => Some((
+                    ability.base.data,
+                    ability.max * logic.state.rules.unit_health(unit.team),
+                )),
                 _ => None,
             })
             .and_then(|(amount, maximum)| (maximum > 0.0).then_some(amount / maximum))

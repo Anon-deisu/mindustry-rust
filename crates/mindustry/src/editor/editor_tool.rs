@@ -1,12 +1,16 @@
 // Source: core/src/mindustry/editor/EditorTool.java
 use super::{EditorTile, MapEditor, OperationType, TileOp, TileOpData};
 use crate::{
+    arc::math::geom::Geometry,
     content::Blocks,
     core::World,
     core::runtime_context::UnitFrameContext,
     ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess},
-    world::{Tile, blocks::environment::runtime::EnvironmentRuntime},
+    world::{
+        Tile,
+        blocks::environment::{EnvironmentBlock, EnvironmentRuntime},
+    },
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,10 +66,7 @@ impl EditorTool {
         matches!(self, Self::Pencil | Self::Eraser | Self::Spray)
     }
     pub fn edits(self) -> bool {
-        matches!(
-            self,
-            Self::Line | Self::Pencil | Self::Eraser | Self::Fill | Self::Spray
-        )
+        matches!(self, Self::Pencil | Self::Eraser | Self::Fill | Self::Spray)
     }
     pub fn touched(
         self,
@@ -153,29 +154,23 @@ impl EditorTool {
             Self::Fill => fill(editor, world, x, y, mode, combat, access, frame)?,
             Self::Spray => {
                 let block = editor.draw_block.clone();
-                let points = brush_tiles(editor, world, x, y);
                 if world.resolve_block(&block).is_floor() {
-                    for (x, y) in points {
+                    for (x, y) in brush_tiles(editor, world, x, y) {
                         if world.rng.chance(0.012) {
-                            let block = editor.draw_block.clone();
-                            EditorTile::set_floor(editor, world, x, y, block, false);
+                            EditorTile::set_floor(editor, world, x, y, block.clone(), false);
                         }
                     }
                 } else {
-                    let selected: std::collections::HashSet<_> = points
-                        .into_iter()
-                        .filter(|_| world.rng.chance(0.012))
-                        .collect();
                     let air = world.block_ref(Blocks::AIR);
-                    editor.draw_blocks(
+                    editor.draw_blocks_filtered(
                         world,
                         x,
                         y,
                         false,
                         false,
-                        |_, tile| {
-                            selected.contains(&(tile.x as i32, tile.y as i32))
-                                && (mode != 0 || tile.block != air)
+                        |world, x, y| {
+                            world.rng.chance(0.012)
+                                && (mode != 0 || world.tiles.getn(x, y).block != air)
                         },
                         place_ended,
                         combat,
@@ -192,20 +187,16 @@ impl EditorTool {
         editor: &mut MapEditor,
         world: &mut World,
         from: (i32, i32),
-        mut to: (i32, i32),
+        to: (i32, i32),
         mode: i32,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        if mode == 1 {
-            if (to.0 - from.0).abs() > (to.1 - from.1).abs() {
-                to.1 = from.1;
-            } else {
-                to.0 = from.0;
-            }
+        if self != Self::Line {
+            return Ok(());
         }
-        for (x, y) in line_tiles(from, to) {
+        for (x, y) in line_tiles(from, line_end(from, to, mode)) {
             Self::Pencil.touched(
                 editor,
                 world,
@@ -221,29 +212,23 @@ impl EditorTool {
     }
 }
 
-pub fn line_tiles(mut from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
-    let (dx, dy) = ((to.0 - from.0).abs(), -(to.1 - from.1).abs());
-    let (sx, sy) = (
-        if from.0 < to.0 { 1 } else { -1 },
-        if from.1 < to.1 { 1 } else { -1 },
-    );
-    let mut error = dx + dy;
-    let mut points = Vec::new();
-    loop {
-        points.push(from);
-        if from == to {
-            break;
-        }
-        let twice = 2 * error;
-        if twice >= dy {
-            error += dy;
-            from.0 += sx;
-        }
-        if twice <= dx {
-            error += dx;
-            from.1 += sy;
-        }
+pub(crate) fn line_end(from: (i32, i32), to: (i32, i32), mode: i32) -> (i32, i32) {
+    if mode != 1 {
+        to
+    } else if (to.0 - from.0).abs() > (to.1 - from.1).abs() {
+        (to.0, from.1)
+    } else {
+        (from.0, to.1)
     }
+}
+
+// Arc Geometry.raycast and Bresenham2.line(Intc2) share strict half-tile ties.
+pub fn line_tiles(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
+    let mut points = Vec::new();
+    Geometry::raycast(from.0, from.1, to.0, to.1, |x, y| {
+        points.push((x, y));
+        false
+    });
     points
 }
 
@@ -273,17 +258,22 @@ fn place_ended(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> std::io::Result<()> {
-    let config = world
-        .resolve_block(block)
-        .last_config
+    // The two glyph overlays store editorPicked's selection on their concrete
+    // environment definition. Colored blocks store it on the base Block.
+    let config = match world
+        .environment
+        .definitions
+        .get(&block.object_id())
+        .map(|definition| definition.borrow())
         .as_deref()
-        .and_then(|value| {
-            if let crate::io::type_io::Object::Integer(value) = value {
-                Some(*value)
-            } else {
-                None
-            }
-        });
+    {
+        Some(EnvironmentBlock::CharacterOverlay(config)) => config.last_config,
+        Some(EnvironmentBlock::RuneOverlay(config)) => config.last_config,
+        _ => match world.resolve_block(block).last_config.as_deref() {
+            Some(crate::io::type_io::Object::Integer(value)) => Some(*value),
+            _ => None,
+        },
+    };
     EnvironmentRuntime::place_ended(world, x, y, block, rotation, config, combat, access, frame)?;
     Ok(())
 }
@@ -348,7 +338,10 @@ fn fill(
     {
         return Ok(());
     }
-    let matches = |tile: &Tile| match mode {
+    if mode == 2 && origin_block == air && origin_overlay == air {
+        return Ok(());
+    }
+    let matches = |world: &World, tile: &Tile| match mode {
         1 => {
             world.resolve_block(&tile.block).synthetic()
                 && world
@@ -380,36 +373,8 @@ fn fill(
             }
         }
     };
-    let mut selected = Vec::new();
-    if mode == 0 || mode == 1 {
-        selected.extend(
-            world
-                .tiles
-                .iter()
-                .filter(|tile| matches(tile))
-                .map(|tile| (tile.x as i32, tile.y as i32)),
-        );
-    } else {
-        let mut pending = vec![(x, y)];
-        let mut visited = vec![false; world.tiles.array.len()];
-        while let Some((x, y)) = pending.pop() {
-            let Some(tile) = world.tile(x, y) else {
-                continue;
-            };
-            let index = tile.array(world.width());
-            if visited[index] {
-                continue;
-            }
-            visited[index] = true;
-            if !matches(tile) {
-                continue;
-            }
-            selected.push((x, y));
-            pending.extend([(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]);
-        }
-    }
     let mut was_static = std::collections::HashSet::new();
-    for (x, y) in selected {
+    let mut setter = |world: &mut World, x: i32, y: i32| -> std::io::Result<()> {
         match mode {
             1 => EditorTile::set_team(editor, world, x, y, team, false, access, frame),
             2 => {
@@ -433,20 +398,8 @@ fn fill(
             }
             3 => {
                 let mut rotation = 0;
-                for (bit, (dx, dy)) in [
-                    (1, 0),
-                    (1, 1),
-                    (0, 1),
-                    (-1, 1),
-                    (-1, 0),
-                    (-1, -1),
-                    (0, -1),
-                    (1, -1),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    if world.tile(x + dx, y + dy).is_some_and(|other| {
+                for (bit, offset) in Geometry::D8.into_iter().enumerate() {
+                    if world.tile(x + offset.x, y + offset.y).is_some_and(|other| {
                         !world.resolve_block(&other.block).is_static()
                             && !was_static.contains(&other.pos())
                     }) {
@@ -476,8 +429,9 @@ fn fill(
                 world.tiles.getn_mut(x, y).data = rotation as i8;
             }
             4 => {
-                let block = editor.draw_block.clone();
-                EditorTile::set_overlay(editor, world, x, y, block, false);
+                if world.tiles.getn(x, y).overlay != block {
+                    EditorTile::set_overlay(editor, world, x, y, block.clone(), false);
+                }
             }
             _ => {
                 if world.resolve_block(&editor.draw_block).save_data {
@@ -535,6 +489,51 @@ fn fill(
                         .insert(world.tiles.getn(x, y).pos());
                 }
             }
+        }
+        Ok(())
+    };
+    let (width, height) = (world.width(), world.height());
+    if matches!(mode, 0 | 1) {
+        for cx in 0..width {
+            for cy in 0..height {
+                if matches(world, world.tiles.getn(cx, cy)) {
+                    setter(world, cx, cy)?;
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    // Test against the live grid after each write: removing a multiblock can
+    // remove its other tiles before the neighboring span is considered.
+    let mut visited = (mode == 4).then(|| vec![false; world.tiles.array.len()]);
+    let test = |world: &World, x, y, visited: &Option<Vec<bool>>| {
+        let tile = world.tiles.getn(x, y);
+        visited.as_ref().is_none_or(|bits| !bits[tile.array(width)]) && matches(world, tile)
+    };
+    let mut stack = vec![(x, y)];
+    while !stack.is_empty() && stack.len() < world.tiles.array.len() {
+        let (mut start, row) = stack.pop().unwrap();
+        while start >= 0 && test(world, start, row, &visited) {
+            start -= 1;
+        }
+        start += 1;
+        let mut spans = [false; 2];
+        while start < width && test(world, start, row, &visited) {
+            if let Some(bits) = &mut visited {
+                // The editor may reject a floor used as an underwater overlay.
+                bits[world.tiles.getn(start, row).array(width)] = true;
+            }
+            setter(world, start, row)?;
+            for (span, adjacent) in spans.iter_mut().zip([row - 1, row + 1]) {
+                let matches =
+                    (0..height).contains(&adjacent) && test(world, start, adjacent, &visited);
+                if !*span && matches {
+                    stack.push((start, adjacent));
+                }
+                *span = matches;
+            }
+            start += 1;
         }
     }
     Ok(())

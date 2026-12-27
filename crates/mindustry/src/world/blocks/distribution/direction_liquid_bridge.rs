@@ -68,27 +68,14 @@ impl DirectionLiquidBridge {
         {
             return false;
         }
-        let incoming = crate::world::edges::get_facing_edge(
-            &world.tiles,
-            world.resolve_block(&source.block).size,
-            source.tile_x(),
-            source.tile_y(),
-            b.tile_x(),
-            b.tile_y(),
-        )
-        .map_or(-1, |tile| tile.relative_to(b.tile_x(), b.tile_y()) as i32);
-        let relative = if incoming == -1 {
-            -1
-        } else {
-            (incoming + 2) % 4
-        };
+        let relative = DirectionBridge::relative_to_edge(world, b, source);
         let fluids = b.liquids.as_ref().unwrap();
         world.resolve_block(&b.block).has_liquids
             && b.team == source.team
             && (fluids.current() == liquid || fluids.current_amount() < 0.2)
             && relative != b.rotation
-            && (state.occupied[((relative + 2) % 4) as usize].is_none()
-                || state.occupied[((relative + 2) % 4) as usize].as_ref()
-                    == Some(&source.object_ref()))
+            && state.occupied[((relative + 2) % 4) as usize]
+                .as_ref()
+                .is_none_or(|occupied| occupied == &source.reference)
     }
 }

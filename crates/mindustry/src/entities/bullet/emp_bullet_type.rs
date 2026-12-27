@@ -123,7 +123,7 @@ impl EmpBulletType {
                         EmpEffectData::None,
                     );
                 }
-                if other.has_power && other.target.health.unwrap() < other.max_health {
+                if other.has_power && other.target.health.unwrap() < other.max_health - 0.001 {
                     context.emp_heal(
                         other.target.id,
                         self.heal_percent / 100.0 * other.max_health + self.heal_amount,

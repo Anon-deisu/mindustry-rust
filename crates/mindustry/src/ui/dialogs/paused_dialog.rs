@@ -1,5 +1,7 @@
 // Source: core/src/mindustry/ui/dialogs/PausedDialog.java
 // Source: core/src/mindustry/ui/dialogs/BaseDialog.java (pause lifecycle)
+// Source: core/src/mindustry/core/UI.java (showConfirm)
+use super::planet_dialog::PlanetCommand;
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
     element::{Bounds, WHITE, rgba},
@@ -8,6 +10,7 @@ use crate::ui::{
 use crate::{
     game::GameState,
     graphics::draw::{DrawList, FontKind, align},
+    type_::SectorId,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +44,12 @@ struct PauseButton {
     command: Option<PauseCommand>,
 }
 
+#[derive(Clone, Copy)]
+enum Confirmation {
+    Quit,
+    Abandon(SectorId),
+}
+
 pub struct PausedDialog {
     pub shown: bool,
     pub mobile: bool,
@@ -59,10 +68,10 @@ pub struct PausedDialog {
     editor: bool,
     game_over: bool,
     allow_edit_rules: bool,
-    has_sector: bool,
+    sector: Option<SectorId>,
     playtesting: bool,
     was_paused: bool,
-    confirming_quit: bool,
+    confirmation: Option<Confirmation>,
     width: f32,
     height: f32,
     scale: f32,
@@ -90,10 +99,10 @@ impl Default for PausedDialog {
             editor: false,
             game_over: false,
             allow_edit_rules: false,
-            has_sector: false,
+            sector: None,
             playtesting: false,
             was_paused: false,
-            confirming_quit: false,
+            confirmation: None,
             width: 0.0,
             height: 0.0,
             scale: 1.0,
@@ -107,6 +116,7 @@ impl PausedDialog {
         self.width = width;
         self.height = height;
         self.scale = scale;
+        self.pressed = None;
     }
     pub fn sync(&mut self, state: &GameState) {
         self.menu = state.is_menu();
@@ -115,15 +125,18 @@ impl PausedDialog {
         self.editor = state.is_editor();
         self.game_over = state.game_over;
         self.allow_edit_rules = state.rules.allow_edit_rules;
-        self.has_sector = state.rules.sector.is_some();
+        self.sector = state.rules.sector;
         self.playtesting = state.playtesting_map.is_some();
         if self.menu {
             self.shown = false;
+            self.confirmation = None;
+            self.pressed = None;
         }
     }
     pub fn show(&mut self) -> Vec<UiAction> {
         self.shown = true;
-        self.confirming_quit = false;
+        self.confirmation = None;
+        self.pressed = None;
         let mut actions = Vec::new();
         if !self.menu && !self.network_active {
             self.was_paused = self.paused;
@@ -136,7 +149,8 @@ impl PausedDialog {
     }
     fn hide(&mut self) -> Vec<UiAction> {
         self.shown = false;
-        self.confirming_quit = false;
+        self.confirmation = None;
+        self.pressed = None;
         if !self.menu && !self.network_active && !self.was_paused {
             vec![UiAction::SetPaused(false)]
         } else {
@@ -160,10 +174,36 @@ impl PausedDialog {
             commands.push(PauseCommand::SaveAndReset);
         }
         self.shown = false;
-        self.confirming_quit = false;
+        self.confirmation = None;
+        self.pressed = None;
         commands.into_iter().map(UiAction::PauseCommand).collect()
     }
-    fn buttons(&self) -> Vec<PauseButton> {
+    fn confirm(&mut self, confirmation: Confirmation) -> Vec<UiAction> {
+        match confirmation {
+            Confirmation::Quit => self.run_exit_save(true),
+            Confirmation::Abandon(sector) => {
+                // PlanetDialog.abandonSectorConfirm hides the paused dialog before
+                // scheduling destruction of the current sector's cores.
+                let mut actions = self.hide();
+                actions.push(UiAction::PlanetCommand(PlanetCommand::AbandonSector(
+                    sector,
+                )));
+                actions
+            }
+        }
+    }
+
+    fn confirmation_panel(&self) -> Bounds {
+        let width = (if self.mobile { 400.0 } else { 500.0 }) + 32.0;
+        Bounds::new(
+            (self.width - width * self.scale) / 2.0,
+            self.height / 2.0 - 100.0 * self.scale,
+            width * self.scale,
+            200.0 * self.scale,
+        )
+    }
+
+    fn buttons(&self, confirming: bool) -> Vec<PauseButton> {
         let mut buttons = Vec::new();
         let mut add = |id, text, icon, bounds, enabled, command| {
             buttons.push(PauseButton {
@@ -176,17 +216,13 @@ impl PausedDialog {
             })
         };
         let s = self.scale;
-        if self.confirming_quit {
+        if confirming {
+            let y = self.confirmation_panel().y + 8.0 * s;
             add(
                 20,
                 "@cancel",
                 "cancel",
-                Bounds::new(
-                    self.width / 2.0 - 160.0 * s,
-                    self.height / 2.0 - 70.0 * s,
-                    150.0 * s,
-                    54.0 * s,
-                ),
+                Bounds::new(self.width / 2.0 - 202.0 * s, y, 200.0 * s, 54.0 * s),
                 true,
                 None,
             );
@@ -194,21 +230,35 @@ impl PausedDialog {
                 21,
                 "@ok",
                 "ok",
-                Bounds::new(
-                    self.width / 2.0 + 10.0 * s,
-                    self.height / 2.0 - 70.0 * s,
-                    150.0 * s,
-                    54.0 * s,
-                ),
+                Bounds::new(self.width / 2.0 + 2.0 * s, y, 200.0 * s, 54.0 * s),
                 true,
                 None,
             );
             return buttons;
         }
+        let content_center = (self.height - 54.0 * s) / 2.0;
         if !self.mobile {
             let x = self.width / 2.0 - 225.0 * s;
-            let mut y = self.height / 2.0 + 55.0 * s;
-            if self.has_sector {
+            // The invisible abandon row retains its cell. Its -60 top padding cancels
+            // its height and bottom padding; Steam reserves the checkbox row instead.
+            let rows = if self.campaign || self.editor {
+                3.0
+            } else {
+                4.0
+            };
+            let steam_height = if self.steam { 42.0 } else { 0.0 };
+            let mut y = content_center + (rows * 65.0 / 2.0 - 60.0 - steam_height / 2.0) * s;
+            if self.steam && self.network_server {
+                add(
+                    12,
+                    "@steam.friendsonly",
+                    "",
+                    Bounds::new(x, y + 130.0 * s, 450.0 * s, 32.0 * s),
+                    true,
+                    None,
+                );
+            }
+            if self.sector.is_some() {
                 if self.objective_description.is_some() {
                     add(
                         10,
@@ -224,7 +274,7 @@ impl PausedDialog {
                         "cancel",
                         Bounds::new(x + 230.0 * s, y + 65.0 * s, 220.0 * s, 55.0 * s),
                         !self.network_client && !self.game_over,
-                        Some(PauseCommand::AbandonSector),
+                        None,
                     );
                 } else {
                     add(
@@ -233,7 +283,7 @@ impl PausedDialog {
                         "cancel",
                         Bounds::new(x, y + 65.0 * s, 450.0 * s, 55.0 * s),
                         !self.network_client && !self.game_over,
-                        Some(PauseCommand::AbandonSector),
+                        None,
                     );
                 }
             }
@@ -320,19 +370,10 @@ impl PausedDialog {
                 true,
                 None,
             );
-            if self.steam && self.network_server {
-                add(
-                    12,
-                    "@steam.friendsonly",
-                    if self.friends_only { "ok" } else { "cancel" },
-                    Bounds::new(x, self.height / 2.0 + 190.0 * s, 450.0 * s, 45.0 * s),
-                    true,
-                    None,
-                );
-            }
         } else {
-            let x = self.width / 2.0 - 205.0 * s;
-            let y = self.height / 2.0 + 5.0 * s;
+            let editor_grid = self.editor && !self.campaign;
+            let x = self.width / 2.0 - (if editor_grid { 135.0 } else { 205.0 }) * s;
+            let y = content_center + 5.0 * s;
             let size = 130.0 * s;
             add(
                 0,
@@ -397,11 +438,12 @@ impl PausedDialog {
                     Some(PauseCommand::PlanetMap),
                 );
             }
+            let host_x = if editor_grid { x } else { x + 140.0 * s };
             add(
                 4,
                 "@hostserver.mobile",
                 "host",
-                Bounds::new(x + 140.0 * s, y - 140.0 * s, size, size),
+                Bounds::new(host_x, y - 140.0 * s, size, size),
                 !self.network_active,
                 Some(PauseCommand::HostServer),
             );
@@ -413,7 +455,7 @@ impl PausedDialog {
                     "@quit"
                 },
                 "exit",
-                Bounds::new(x + 280.0 * s, y - 140.0 * s, size, size),
+                Bounds::new(host_x + 140.0 * s, y - 140.0 * s, size, size),
                 true,
                 None,
             );
@@ -431,18 +473,24 @@ impl PausedDialog {
         buttons
     }
     fn hit(&self) -> Option<PauseButton> {
-        self.buttons().into_iter().find(|button| {
-            button.enabled && button.bounds.contains(self.pointer[0], self.pointer[1])
-        })
+        self.buttons(self.confirmation.is_some())
+            .into_iter()
+            .rev()
+            .find(|button| {
+                button.enabled && button.bounds.contains(self.pointer[0], self.pointer[1])
+            })
     }
     pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
         match event {
-            UiInput::KeyEnter if self.confirming_quit => return self.run_exit_save(true),
+            UiInput::KeyEnter => {
+                if let Some(confirmation) = self.confirmation {
+                    return self.confirm(confirmation);
+                }
+            }
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => {
-                if self.confirming_quit {
-                    self.confirming_quit = false;
-                } else {
+                self.pressed = None;
+                if self.confirmation.take().is_none() {
                     return self.hide();
                 }
             }
@@ -459,19 +507,20 @@ impl PausedDialog {
                             }
                             6 => {
                                 if self.confirm_exit {
-                                    self.confirming_quit = true;
+                                    self.confirmation = Some(Confirmation::Quit);
                                 } else {
                                     return self.run_exit_save(true);
                                 }
                             }
+                            11 => self.confirmation = self.sector.map(Confirmation::Abandon),
                             12 => {
                                 self.friends_only = !self.friends_only;
                                 return vec![UiAction::PauseCommand(PauseCommand::SetFriendsOnly(
                                     self.friends_only,
                                 ))];
                             }
-                            20 => self.confirming_quit = false,
-                            21 => return self.run_exit_save(true),
+                            20 => self.confirmation = None,
+                            21 => return self.confirm(self.confirmation.unwrap()),
                             _ => {
                                 if let Some(command) = button.command {
                                     let mut actions = if matches!(
@@ -495,69 +544,121 @@ impl PausedDialog {
         Vec::new()
     }
     pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
-        styles
-            .get("defaultDialog")
-            .drawable("stageBackground")
-            .unwrap()
-            .draw(
-                list,
-                Bounds::new(0.0, 0.0, self.width, self.height),
+        let screen = Bounds::new(0.0, 0.0, self.width, self.height);
+        let style = styles.get("defaultDialog");
+        let stage = style.drawable("stageBackground").unwrap();
+        stage.draw(list, screen, self.scale, 1.0);
+        self.draw_title(list, bundle.resolve("@menu"), screen);
+        self.draw_buttons(list, bundle, styles, false);
+        if let Some(confirmation) = self.confirmation {
+            let panel = self.confirmation_panel();
+            stage.draw(list, screen, self.scale, 1.0);
+            style
+                .drawable("background")
+                .unwrap()
+                .draw(list, panel, self.scale, 1.0);
+            self.draw_title(list, bundle.resolve("@confirm"), panel);
+            list.color = WHITE;
+            list.text_wrapped(
+                bundle.resolve(match confirmation {
+                    Confirmation::Quit => "@quit.confirm",
+                    Confirmation::Abandon(_) => "@sector.abandon.confirm",
+                }),
+                [self.width / 2.0, panel.y + 104.0 * self.scale],
+                (if self.mobile { 400.0 } else { 500.0 }) * self.scale,
                 self.scale,
-                1.0,
+                align::CENTER,
+                FontKind::Default,
             );
+            self.draw_buttons(list, bundle, styles, true);
+        }
+        list.reset();
+    }
+    fn draw_title(&self, list: &mut DrawList, text: &str, panel: Bounds) {
+        let top = panel.y + panel.height;
         list.color = rgba(0xffd37fff);
         list.text(
-            bundle.resolve(if self.confirming_quit {
-                "@confirm"
-            } else {
-                "@menu"
-            }),
-            [self.width / 2.0, self.height - 30.0 * self.scale],
+            text,
+            [self.width / 2.0, top - 30.0 * self.scale],
             self.scale,
             0.0,
             align::CENTER,
             FontKind::Default,
         );
         list.rect(
-            20.0 * self.scale,
-            self.height - 54.0 * self.scale,
-            self.width - 40.0 * self.scale,
+            panel.x + 4.0 * self.scale,
+            top - 54.0 * self.scale,
+            panel.width - 8.0 * self.scale,
             3.0 * self.scale,
         );
-        if self.confirming_quit {
-            list.color = WHITE;
-            list.text_wrapped(
-                bundle.resolve("@quit.confirm"),
-                [self.width / 2.0, self.height / 2.0 + 30.0 * self.scale],
-                400.0 * self.scale,
-                self.scale,
-                align::CENTER,
-                FontKind::Default,
-            );
-        }
-        for button in self.buttons() {
+    }
+    fn draw_buttons(
+        &self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        confirming: bool,
+    ) {
+        let s = self.scale;
+        for button in self.buttons(confirming) {
+            let b = button.bounds;
+            let hovered = self.confirmation.is_some() == confirming
+                && b.contains(self.pointer[0], self.pointer[1]);
+            if button.id == 12 {
+                let image = match (self.friends_only, hovered) {
+                    (true, true) => "checkboxOnOver",
+                    (true, false) => "checkboxOn",
+                    (false, true) => "checkboxOver",
+                    (false, false) => "checkboxOff",
+                };
+                styles.get("defaultCheck").drawable(image).unwrap().draw(
+                    list,
+                    Bounds::new(b.x, b.y, 32.0 * s, 32.0 * s),
+                    s,
+                    1.0,
+                );
+                list.color = WHITE;
+                list.text(
+                    bundle.resolve(button.text),
+                    [b.x + 38.0 * s, b.y + b.height / 2.0],
+                    s,
+                    0.0,
+                    align::LEFT,
+                    FontKind::Default,
+                );
+                continue;
+            }
             let state = if !button.enabled {
                 "disabled"
             } else if self.pressed == Some(button.id) {
                 "down"
-            } else if button.bounds.contains(self.pointer[0], self.pointer[1]) {
+            } else if hovered {
                 "over"
             } else {
                 "up"
             };
-            styles.get("defaultt").drawable(state).unwrap().draw(
-                list,
-                button.bounds,
-                self.scale,
-                1.0,
-            );
+            let style = if button.id == 9 {
+                "defaulti"
+            } else {
+                "defaultt"
+            };
+            styles
+                .get(style)
+                .drawable(state)
+                .unwrap()
+                .draw(list, b, s, 1.0);
             list.color = if button.enabled {
                 WHITE
             } else {
                 crate::arc::graphics::Color::GRAY
             };
-            let b = button.bounds;
-            if self.mobile && !self.confirming_quit {
+            if button.id == 9 {
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code(button.icon).unwrap(),
+                    [b.x + b.width / 2.0, b.y + b.height / 2.0],
+                );
+            } else if self.mobile && !confirming {
                 crate::ui::icon_draw::centered(
                     list,
                     icon_code(button.icon).unwrap(),
@@ -577,19 +678,18 @@ impl PausedDialog {
                     icon_code(button.icon).unwrap(),
                     [b.x + 26.0 * self.scale, b.y + b.height / 2.0],
                 );
-                list.text(
+                list.text_wrapped(
                     bundle.resolve(button.text),
                     [
-                        b.x + b.width / 2.0 + 10.0 * self.scale,
+                        b.x + b.width / 2.0 + 15.0 * self.scale,
                         b.y + b.height / 2.0,
                     ],
+                    b.width - 52.0 * self.scale,
                     self.scale,
-                    0.0,
                     align::CENTER,
                     FontKind::Default,
                 );
             }
         }
-        list.reset();
     }
 }

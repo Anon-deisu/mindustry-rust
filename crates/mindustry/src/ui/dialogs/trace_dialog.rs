@@ -127,8 +127,16 @@ impl TraceDialog {
         .enumerate()
         {
             let b = self.copy_button(index);
-            self.frame
-                .icon_button(list, styles, index + 1, b, "copy", "emptyi", true, false);
+            self.frame.icon_button(
+                list,
+                styles,
+                index + 1,
+                b,
+                "copySmall",
+                "emptyi",
+                true,
+                false,
+            );
             list.color = WHITE;
             list.text(
                 bundle.format(key, &[value]),

@@ -1,7 +1,8 @@
 // Source: core/src/mindustry/entities/bullet/LaserBoltBulletType.java
 use super::{BasicBulletType, Bullet};
 use crate::{
-    arc::math::Angles,
+    arc::math::Vec2,
+    entities::effect::lines,
     graphics::{DrawList, Pal},
 };
 #[derive(Clone, Debug)]
@@ -48,11 +49,15 @@ impl LaserBoltBulletType {
         draw.reset();
     }
     fn draw_line(&self, bullet: &Bullet, draw: &mut DrawList, length: f32) {
-        let dx = Angles::trnsx(bullet.rotation(), length / 2.0);
-        let dy = Angles::trnsy(bullet.rotation(), length / 2.0);
-        draw.line(
-            [bullet.x - dx, bullet.y - dy],
-            [bullet.x + dx, bullet.y + dy],
+        let mut offset = Vec2::ZERO;
+        offset.trns(bullet.rotation(), length).scl(0.5);
+        lines::line(
+            draw,
+            bullet.x - offset.x,
+            bullet.y - offset.y,
+            bullet.x + offset.x,
+            bullet.y + offset.y,
+            true,
         );
     }
 }

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/units/UnitAssembler.java
 use crate::{
     ContentId, EntityId, TeamId,
-    arc::math::{Vec2, geom::Rect},
+    arc::math::{Mathf, Vec2, geom::Rect},
     core::World,
     ctype::ContentType,
     entities::unit_world::UnitWorld,
@@ -13,7 +13,7 @@ use crate::{
         blocks::payloads::{
             Payload, PayloadBlock, PayloadBlockState, PayloadContent, PayloadDefinition,
         },
-        consumers::{ConsumeItems, ConsumeLiquids, ConsumeMultiplier, Consumer},
+        consumers::ConsumeItems,
         meta::{BlockFlag, BlockGroup},
     },
 };
@@ -116,7 +116,7 @@ impl UnitAssembler {
         let distance = (x + dx * distance - spawn.x)
             .abs()
             .max((y + dy * distance - spawn.y).abs());
-        crate::arc::math::Mathf::equal(
+        Mathf::equal(
             distance,
             TILE_SIZE * self.area_size as f32 / 2.0 - TILE_SIZE / 2.0,
         )
@@ -200,7 +200,7 @@ impl UnitAssembler {
         }
     }
     pub fn maximum_accepted(&self, item: ContentId, team: TeamId, rules: &Rules) -> i32 {
-        (self.capacities[item as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
+        Mathf::round(self.capacities[item as usize] as f32 * rules.unit_cost(team))
     }
     pub fn consumption_inputs(
         &self,
@@ -279,10 +279,11 @@ impl UnitAssemblerBuild {
         self.current_tier = max;
     }
     pub fn payload_efficiency(&self, config: &UnitAssembler, team: TeamId, rules: &Rules) -> f32 {
+        let cost = rules.unit_cost(team);
         if self.plan(config).requirements.borrow().iter().all(|stack| {
             let stack = stack.borrow();
-            self.blocks.get(&stack.item)
-                >= (stack.amount as f32 * rules.unit_cost(team) + 0.5).floor() as i32
+            self.blocks
+                .contains_amount(&stack.item, ConsumeItems::required_amount(stack.amount, cost))
         }) {
             1.0
         } else {
@@ -301,14 +302,12 @@ impl UnitAssemblerBuild {
         building.enabled
             && !self.was_occupied
             && units.can_create_payload_unit(game, building.team, plan.unit)
-            && plan.requirements.borrow().iter().all(|stack| {
-                let stack = stack.borrow();
-                self.blocks.get(&stack.item) >= (stack.amount as f32 * cost + 0.5).floor() as i32
-            })
+            && self.payload_efficiency(config, building.team, &game.rules) > 0.0
             && plan.item_req.borrow().iter().all(|stack| {
                 let stack = stack.borrow();
-                building.items.as_ref().unwrap().get(stack.item)
-                    >= (stack.amount as f32 * cost + 0.5).floor() as i32
+                let items = building.items.as_ref().unwrap();
+                (stack.item as usize) < items.length()
+                    && items.has_amount(stack.item, ConsumeItems::required_amount(stack.amount, cost))
             })
             && game.tick >= f64::from(game.rules.unit_activation_delay(building.team))
     }
@@ -325,8 +324,7 @@ impl UnitAssemblerBuild {
                 let stack = stack.borrow();
                 &stack.item == content
                     && self.blocks.get(content)
-                        < (stack.amount as f32 * rules.unit_cost(building.team) + 0.5).floor()
-                            as i32
+                        < Mathf::round(stack.amount as f32 * rules.unit_cost(building.team))
                             - if from_module
                                 && self
                                     .payload

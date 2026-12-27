@@ -808,7 +808,7 @@ pub fn read(tokens: &[String]) -> LStatement {
         fields[index] = if kind == "boolean" {
             value.eq_ignore_ascii_case("true").to_string()
         } else if kind == "int" {
-            match value.parse::<i32>() {
+            match i32::try_from(crate::arc::util::strings::parse_long(value, i64::MIN)) {
                 Ok(number) => number.to_string(),
                 Err(_) => return LStatement::invalid(),
             }

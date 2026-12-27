@@ -76,7 +76,9 @@ impl StatusFieldAbility {
         if self.timer >= self.reload && (!self.on_shoot || unit.is_shooting()) {
             let (x, y) = unit.position();
             for other in world.nearby_allied(unit, unit.team(), x, y, self.range) {
-                world.apply_status(unit, &other.reference, self.effect.unwrap(), self.duration);
+                if let Some(effect) = self.effect {
+                    world.apply_status(unit, &other.reference, effect, self.duration);
+                }
                 world.effect(
                     unit,
                     &self.apply_effect,

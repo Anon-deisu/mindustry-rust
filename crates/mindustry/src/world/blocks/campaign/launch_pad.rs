@@ -14,11 +14,14 @@ use crate::{
     entities::entity_pool::EntityHandle,
     game::{GameState, SectorInfo, event_type::LaunchItemEvent},
     graphics::{
-        DrawList, Drawf, Layer, Pal,
+        BlockRenderer, DrawList, Drawf, Layer, Pal,
         draw::{Primitive, RegionSource},
     },
-    type_::{ItemSeq, ItemStack, Planet, SectorId},
-    world::{Block, Building, consumers::ConsumerContext, meta::BlockFlag},
+    type_::{ItemSeq, ItemStack, Liquid, Planet, SectorId},
+    world::{
+        Block, Building, TILE_SIZE, blocks::liquid::tiled_frames, consumers::ConsumerContext,
+        meta::BlockFlag,
+    },
 };
 use std::io::{self, Read, Write};
 
@@ -77,6 +80,50 @@ pub trait LaunchPadContext {
     fn launch_effect(&mut self, x: f32, y: f32);
     fn shake(&mut self, x: f32, y: f32, amount: f32, duration: f32);
 }
+
+/// Both pad types draw a metal base and LiquidBlock.drawTiledFrames before super.draw().
+pub(super) fn draw_pad_liquid(
+    block: &Block,
+    building: &Building,
+    bottom: Color,
+    padding: f32,
+    liquid: &Liquid,
+    time: f32,
+    regions: &(impl RegionSource + ?Sized),
+    draw: &mut DrawList,
+) {
+    let half = block.size as f32 * TILE_SIZE / 2.0 - padding;
+    draw.color = bottom;
+    draw.rect(building.x - half, building.y - half, half * 2.0, half * 2.0);
+    draw.color = Color::WHITE;
+    let alpha = building.liquids.as_ref().unwrap().get(liquid.id) / block.liquid_capacity;
+    if alpha < 1.0 / 255.0 {
+        return;
+    }
+    let region = regions.region(&format!(
+        "fluid-{}-{}",
+        if liquid.gas { "gas" } else { "liquid" },
+        liquid.animation_frame(time)
+    ));
+    draw.color = liquid.color;
+    draw.color.a = alpha;
+    for tile in tiled_frames(block.size, building.x, building.y, [padding; 4], TILE_SIZE) {
+        let width = region.width - tile.crop_right;
+        let height = region.height - tile.crop_top;
+        draw.sprite_slice(
+            &region.name,
+            [0.0, tile.crop_top, width, height],
+            [tile.x, tile.y],
+            [
+                width.round() * region.scale * draw.scale[0],
+                height.round() * region.scale * draw.scale[1],
+            ],
+            0.0,
+        );
+    }
+    draw.color = Color::WHITE;
+}
+
 impl LaunchPadBuild {
     pub const VERSION: u8 = 1;
     pub fn should_consume(&self, config: &LaunchPad) -> bool {
@@ -157,55 +204,26 @@ impl LaunchPadBuild {
         config: &LaunchPad,
         block: &Block,
         building: &Building,
-        liquids: &[crate::type_::Liquid],
+        liquids: &[Liquid],
         time: f32,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
         if block.has_liquids {
             if let Some(id) = config.draw_liquid {
-                let half = block.size as f32 * crate::world::TILE_SIZE / 2.0 - config.liquid_pad;
-                draw.color = config.bottom_color;
-                draw.rect(building.x - half, building.y - half, half * 2.0, half * 2.0);
-                let liquid = &liquids[id as usize];
-                let region = regions.region(&format!(
-                    "fluid-{}-{}",
-                    if liquid.gas { "gas" } else { "liquid" },
-                    liquid.animation_frame(time)
-                ));
-                draw.color = liquid.color;
-                draw.color.a = building.liquids.as_ref().unwrap().get(id) / block.liquid_capacity;
-                for tile in crate::world::blocks::liquid::tiled_frames(
-                    block.size,
-                    building.x,
-                    building.y,
-                    [config.liquid_pad; 4],
-                    crate::world::TILE_SIZE,
-                ) {
-                    let (width, height) = (
-                        region.width - tile.crop_right,
-                        region.height - tile.crop_top,
-                    );
-                    draw.sprite_slice(
-                        &region.name,
-                        [0.0, tile.crop_top, width, height],
-                        [tile.x, tile.y],
-                        [width * region.scale, height * region.scale],
-                        0.0,
-                    );
-                }
-                draw.reset();
+                draw_pad_liquid(
+                    block,
+                    building,
+                    config.bottom_color,
+                    config.liquid_pad,
+                    &liquids[id as usize],
+                    time,
+                    regions,
+                    draw,
+                );
             }
         }
-        let region = regions.region(&block.name);
-        draw.sprite(
-            &region.name,
-            building.x,
-            building.y,
-            region.width * region.scale,
-            region.height * region.scale,
-            0.0,
-        );
+        BlockRenderer::draw_building_default(building, block, regions, draw);
         let light_name = format!("{}-light", block.name);
         if regions.has_region(&light_name) {
             let region = regions.region(&light_name);
@@ -236,7 +254,7 @@ impl LaunchPadBuild {
             draw,
             building.x,
             building.y,
-            block.size as f32 * crate::world::TILE_SIZE,
+            block.size as f32 * TILE_SIZE,
             1.0,
         );
         let pod_name = format!("{}-pod", block.name);

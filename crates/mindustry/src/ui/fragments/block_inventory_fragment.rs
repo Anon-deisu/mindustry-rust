@@ -103,20 +103,28 @@ impl BlockInventoryFragment {
         self.touchable = false;
         self.build = None;
         self.target_ref = None;
+        self.cancel_press();
+    }
+    fn cancel_press(&mut self) {
+        self.pressed = None;
+        self.holding = false;
+        self.held = false;
+        self.last_item = None;
+        self.hold_time = 0.0;
     }
     pub fn force_hide(&mut self) {
         self.hide();
         self.visible = false;
         self.items.clear();
         self.container.clear();
-        self.holding = false;
-        self.last_item = None;
     }
     fn rebuild(&mut self, world: &World, units: &UnitWorld, actions: bool) {
         let build = world.resolve_building_ref(units, self.target_ref.as_ref().unwrap(), None);
         let block = world.resolve_block(&build.block);
         self.shrink_hold_times = vec![0.0; world.items.len()];
-        self.hold_time = 0.0;
+        // clearChildren detaches the previous item listeners and cancels
+        // their touch focus. A held press cannot target the replacement grid.
+        self.cancel_press();
         self.empty_time = 0.0;
         self.items.clear();
         self.container.clear();
@@ -438,7 +446,13 @@ impl BlockInventoryFragment {
                 self.holding = false;
                 self.last_item = None;
             }
-            _ => {}
+            // Inventory cells only own pointer listeners. They do not
+            // capture typing in a focused field behind the pointer.
+            UiInput::PointerRightDown
+            | UiInput::PointerRightUp
+            | UiInput::PointerMiddleDown
+            | UiInput::Scroll { .. } => {}
+            _ => return false,
         }
         self.has_mouse(self.pointer)
     }

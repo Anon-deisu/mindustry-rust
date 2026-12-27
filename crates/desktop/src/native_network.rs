@@ -1119,7 +1119,13 @@ impl super::Application {
                         self.net_client.begin_asset_stream(stream)?;
                     }
                 }
-                NetEvent::StreamProgress { progress, .. } => self.ui.loading.set_progress(progress),
+                NetEvent::StreamProgress { progress, .. } => {
+                    if self.ui.loading.showing_progress() {
+                        self.ui.loading.set_progress(progress);
+                        self.ui.loading.snap_progress();
+                    }
+                    self.net_client.reset_timeout();
+                }
                 NetEvent::Stream(stream) => self.receive_network_stream(stream)?,
                 NetEvent::Disconnected {
                     connection,

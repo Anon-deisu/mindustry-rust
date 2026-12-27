@@ -12,12 +12,12 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 
 macro_rules! scalar_fields {
-    ($callback:ident, $rules:ident, $object:ident) => {
-        $callback!($rules, $object,
+    ($callback:ident, $rules:ident, $object:ident $(, $prototype:ident)?) => {
+        $callback!($rules, $object, $($prototype,)?
             allow_edit_rules => "allowEditRules",
             infinite_resources => "infiniteResources",
             core_build_and_config => "coreBuildAndConfig",
-            teams => "teams",
+            teams => "teams" [identity],
             wave_timer => "waveTimer",
             wave_sending => "waveSending",
             waves => "waves",
@@ -49,7 +49,7 @@ macro_rules! scalar_fields {
             unit_health_multiplier => "unitHealthMultiplier",
             unit_crash_damage_multiplier => "unitCrashDamageMultiplier",
             unit_mine_speed_multiplier => "unitMineSpeedMultiplier",
-            unit_factory_activation_delay => "unitFactoryActivationDelay",
+            unit_factory_activation_delay => "unitFactoryActivationDelay" [float],
             ghost_blocks => "ghostBlocks",
             show_other_team_pings => "showOtherTeamPings",
             logic_unit_control => "logicUnitControl",
@@ -79,14 +79,14 @@ macro_rules! scalar_fields {
             unit_whitelist => "unitWhitelist",
             drop_zone_radius => "dropZoneRadius",
             wave_spacing => "waveSpacing",
-            initial_wave_spacing => "initialWaveSpacing",
+            initial_wave_spacing => "initialWaveSpacing" [float],
             win_wave => "winWave",
             unit_cap => "unitCap",
             disable_unit_cap => "disableUnitCap",
             drag_multiplier => "dragMultiplier",
             env => "env",
-            ambient_music => "ambientMusic",
-            dark_music => "darkMusic",
+            ambient_music => "ambientMusic" [optional],
+            dark_music => "darkMusic" [optional],
             always_play_music => "alwaysPlayMusic",
             disable_music => "disableMusic",
             music_volume => "musicVolume",
@@ -120,13 +120,31 @@ macro_rules! scalar_fields {
     }
 }
 
+// Arc Json.writeFields compares fields to a fresh, no-argument prototype.
+// An omitted field inherits the mode or map value in JsonIO.read(base, ...).
+// Float.equals distinguishes signed zero, relevant for a zero prototype.
+macro_rules! differs {
+    ($rules:ident, $prototype:ident, $field:ident [identity]) => { true };
+    ($rules:ident, $prototype:ident, $field:ident [optional]) => { $rules.$field.is_some() };
+    ($rules:ident, $prototype:ident, $field:ident [float]) => {
+        $rules.$field.to_bits() != $prototype.$field.to_bits()
+    };
+    ($rules:ident, $prototype:ident, $field:ident) => {
+        $rules.$field != $prototype.$field
+    };
+}
+
 macro_rules! write_scalars {
-    ($rules:ident, $object:ident, $($field:ident => $name:literal,)*) => {
-        $( $object.insert($name.to_owned(), serde_json::to_value(&$rules.$field).map_err(|e| e.to_string())?); )*
+    ($rules:ident, $object:ident, $prototype:ident, $($field:ident => $name:literal $([$kind:ident])?,)*) => {
+        $(
+            if differs!($rules, $prototype, $field $([$kind])?) {
+                $object.insert($name.to_owned(), serde_json::to_value(&$rules.$field).map_err(|e| e.to_string())?);
+            }
+        )*
     }
 }
 macro_rules! read_scalars {
-    ($rules:ident, $object:ident, $($field:ident => $name:literal,)*) => {
+    ($rules:ident, $object:ident, $($field:ident => $name:literal $([$kind:ident])?,)*) => {
         $( if let Some(value) = $object.get($name) { $rules.$field = serde_json::from_value(value.clone()).map_err(|e| format!("Rules.{}: {e}", $name))?; } )*
     }
 }
@@ -146,57 +164,71 @@ impl Rules {
         attributes: &AttributeRegistry,
     ) -> Result<Value, String> {
         let rules = self;
+        let prototype = Self::default();
         let mut object = Map::new();
-        scalar_fields!(write_scalars, rules, object);
-        object.insert("defaultTeam".into(), self.default_team.into());
-        object.insert("waveTeam".into(), self.wave_team.into());
-        object.insert(
-            "planet".into(),
-            name(registry, ContentType::Planet, self.planet)?.into(),
+        scalar_fields!(write_scalars, rules, object, prototype);
+        write_scalars!(rules, object, prototype,
+            default_team => "defaultTeam",
+            wave_team => "waveTeam",
         );
-        object.insert(
-            "sector".into(),
-            match self.sector {
-                Some(sector) => format!(
+        if self.planet != prototype.planet {
+            object.insert(
+                "planet".into(),
+                name(registry, ContentType::Planet, self.planet)?.into(),
+            );
+        }
+        // JsonIO's Sector serializer expects a planet-index string, not null.
+        if let Some(sector) = self.sector {
+            object.insert(
+                "sector".into(),
+                format!(
                     "{}-{}",
                     name(registry, ContentType::Planet, sector.planet)?,
                     sector.id
                 )
                 .into(),
-                None => Value::Null,
-            },
-        );
-        object.insert(
-            "spawns".into(),
-            Value::Array(
-                self.spawns
-                    .iter()
-                    .map(|spawn| spawn.to_json(registry))
-                    .collect::<Result<_, _>>()?,
-            ),
-        );
-        object.insert(
-            "loadout".into(),
-            Value::Array(
-                self.loadout
-                    .iter()
-                    .map(|stack| stack.to_json(registry))
-                    .collect::<Result<_, _>>()?,
-            ),
-        );
-        object.insert(
-            "weather".into(),
-            Value::Array(
-                self.weather
-                    .iter()
-                    .map(|weather| weather_to_json(weather, registry))
-                    .collect::<Result<_, _>>()?,
-            ),
-        );
+            );
+        }
+        if !self.spawns.is_empty() {
+            object.insert(
+                "spawns".into(),
+                Value::Array(
+                    self.spawns
+                        .iter()
+                        .map(|spawn| spawn.to_json(registry))
+                        .collect::<Result<_, _>>()?,
+                ),
+            );
+        }
+        if self.loadout != prototype.loadout {
+            object.insert(
+                "loadout".into(),
+                Value::Array(
+                    self.loadout
+                        .iter()
+                        .map(|stack| stack.to_json(registry))
+                        .collect::<Result<_, _>>()?,
+                ),
+            );
+        }
+        if !self.weather.is_empty() {
+            object.insert(
+                "weather".into(),
+                Value::Array(
+                    self.weather
+                        .iter()
+                        .map(|weather| weather_to_json(weather, registry))
+                        .collect::<Result<_, _>>()?,
+                ),
+            );
+        }
         for (field, values) in [
             ("bannedBlocks", &self.banned_blocks),
             ("revealedBlocks", &self.revealed_blocks),
         ] {
+            if values.is_empty() {
+                continue;
+            }
             object.insert(
                 field.into(),
                 object_set_json(
@@ -207,46 +239,56 @@ impl Rules {
                 ),
             );
         }
-        object.insert(
-            "bannedUnits".into(),
-            object_set_json(
-                self.banned_units
-                    .iter()
-                    .map(|&id| name(registry, ContentType::Unit, id).map(Value::from))
-                    .collect::<Result<_, _>>()?,
-            ),
-        );
-        object.insert(
-            "researched".into(),
-            object_set_json(
-                self.researched
-                    .iter()
-                    .map(|value| match value {
-                        ContentValue::Block(reference) => {
-                            Ok(Value::from(blocks.resolve(reference).name.as_str()))
-                        }
-                        ContentValue::Other(key) => {
-                            name(registry, key.content_type, key.id).map(Value::from)
-                        }
-                    })
-                    .collect::<Result<_, _>>()?,
-            ),
-        );
-        object.insert(
-            "objectiveFlags".into(),
-            object_set_json(
-                self.objective_flags
-                    .iter()
-                    .cloned()
-                    .map(Value::String)
-                    .collect(),
-            ),
-        );
-        let mut limits = Map::new();
-        for (block, &limit) in &self.block_limits {
-            limits.insert(blocks.resolve(block).name.clone(), limit.into());
+        if !self.banned_units.is_empty() {
+            object.insert(
+                "bannedUnits".into(),
+                object_set_json(
+                    self.banned_units
+                        .iter()
+                        .map(|&id| name(registry, ContentType::Unit, id).map(Value::from))
+                        .collect::<Result<_, _>>()?,
+                ),
+            );
         }
-        object.insert("blockLimits".into(), Value::Object(limits));
+        if !self.researched.is_empty() {
+            object.insert(
+                "researched".into(),
+                object_set_json(
+                    self.researched
+                        .iter()
+                        .map(|value| match value {
+                            ContentValue::Block(reference) => {
+                                Ok(Value::from(blocks.resolve(reference).name.as_str()))
+                            }
+                            ContentValue::Other(key) => {
+                                name(registry, key.content_type, key.id).map(Value::from)
+                            }
+                        })
+                        .collect::<Result<_, _>>()?,
+                ),
+            );
+        }
+        if !self.objective_flags.is_empty() {
+            object.insert(
+                "objectiveFlags".into(),
+                object_set_json(
+                    self.objective_flags
+                        .iter()
+                        .cloned()
+                        .map(Value::String)
+                        .collect(),
+                ),
+            );
+        }
+        if !self.block_limits.is_empty() {
+            let mut limits = Map::new();
+            for (block, &limit) in &self.block_limits {
+                limits.insert(blocks.resolve(block).name.clone(), limit.into());
+            }
+            object.insert("blockLimits".into(), Value::Object(limits));
+        }
+        // TeamRules, Attributes and MapObjectives use identity equality in Java;
+        // all three are written even when empty.
         let names: Vec<&str> = attributes
             .all
             .iter()
@@ -261,13 +303,9 @@ impl Rules {
             "objectives".into(),
             self.objectives.to_json(registry, blocks)?,
         );
-        object.insert(
-            "planetBackground".into(),
-            match &self.planet_background {
-                Some(background) => planet_to_json(background, registry)?,
-                None => Value::Null,
-            },
-        );
+        if let Some(background) = &self.planet_background {
+            object.insert("planetBackground".into(), planet_to_json(background, registry)?);
+        }
         Ok(Value::Object(object))
     }
 
@@ -551,16 +589,25 @@ fn read_block_id(registry: &ContentRegistry, name: &str) -> ContentId {
         .unwrap_or(0)
 }
 fn weather_to_json(weather: &WeatherEntry, registry: &ContentRegistry) -> Result<Value, String> {
-    let weather_name = weather
-        .weather
-        .map(|id| name(registry, ContentType::Weather, id))
-        .transpose()?;
-    Ok(serde_json::json!({
-        "weather": weather_name,
-        "minFrequency": weather.min_frequency, "maxFrequency": weather.max_frequency,
-        "minDuration": weather.min_duration, "maxDuration": weather.max_duration,
-        "cooldown": weather.cooldown, "intensity": weather.intensity, "always": weather.always,
-    }))
+    let prototype = WeatherEntry::default();
+    let mut object = Map::new();
+    if weather.weather != prototype.weather {
+        let weather_name = weather
+            .weather
+            .map(|id| name(registry, ContentType::Weather, id))
+            .transpose()?;
+        object.insert("weather".into(), weather_name.into());
+    }
+    write_scalars!(weather, object, prototype,
+        min_frequency => "minFrequency" [float],
+        max_frequency => "maxFrequency" [float],
+        min_duration => "minDuration" [float],
+        max_duration => "maxDuration" [float],
+        cooldown => "cooldown" [float],
+        intensity => "intensity",
+        always => "always",
+    );
+    Ok(Value::Object(object))
 }
 fn weather_from_json(value: &Value, registry: &ContentRegistry) -> Result<WeatherEntry, String> {
     let object = value.as_object().ok_or("Weather entry must be an object")?;
@@ -578,7 +625,13 @@ fn weather_from_json(value: &Value, registry: &ContentRegistry) -> Result<Weathe
 }
 
 fn vector_to_json(vector: crate::arc::math::Vec3) -> Value {
-    serde_json::json!({ "x": vector.x, "y": vector.y, "z": vector.z })
+    let mut object = Map::new();
+    for (key, value) in [("x", vector.x), ("y", vector.y), ("z", vector.z)] {
+        if value.to_bits() != 0 {
+            object.insert(key.into(), value.into());
+        }
+    }
+    Value::Object(object)
 }
 fn vector_from_json(value: &Value) -> Result<crate::arc::math::Vec3, String> {
     let object = value.as_object().ok_or("Vec3 must be an object")?;
@@ -590,15 +643,36 @@ fn planet_to_json(
     background: &crate::graphics::g3d::PlanetParams,
     registry: &ContentRegistry,
 ) -> Result<Value, String> {
-    Ok(serde_json::json!({
-        "camPos": vector_to_json(background.cam_pos),
-        "otherCamPos": background.other_cam_pos.map(vector_to_json),
-        "otherCamAlpha": background.other_cam_alpha,
-        "camUp": vector_to_json(background.cam_up), "camDir": vector_to_json(background.cam_dir),
-        "planet": name(registry, ContentType::Planet, background.planet)?,
-        "zoom": background.zoom, "uiAlpha": background.ui_alpha,
-        "drawUi": background.draw_ui, "drawSkybox": background.draw_skybox,
-    }))
+    let prototype = crate::graphics::g3d::PlanetParams::default();
+    let mut object = Map::new();
+    if background.cam_pos != prototype.cam_pos {
+        object.insert("camPos".into(), vector_to_json(background.cam_pos));
+    }
+    if let Some(other) = background.other_cam_pos {
+        object.insert("otherCamPos".into(), vector_to_json(other));
+    }
+    write_scalars!(background, object, prototype,
+        other_cam_alpha => "otherCamAlpha" [float],
+    );
+    if background.cam_up != prototype.cam_up {
+        object.insert("camUp".into(), vector_to_json(background.cam_up));
+    }
+    if background.cam_dir != prototype.cam_dir {
+        object.insert("camDir".into(), vector_to_json(background.cam_dir));
+    }
+    if background.planet != prototype.planet {
+        object.insert(
+            "planet".into(),
+            name(registry, ContentType::Planet, background.planet)?.into(),
+        );
+    }
+    write_scalars!(background, object, prototype,
+        zoom => "zoom",
+        ui_alpha => "uiAlpha",
+        draw_ui => "drawUi",
+        draw_skybox => "drawSkybox",
+    );
+    Ok(Value::Object(object))
 }
 fn planet_from_json(
     value: &Value,

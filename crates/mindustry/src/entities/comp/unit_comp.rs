@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/entities/comp/UnitComp.java
 // Source: core/src/mindustry/entities/comp/WeaponsComp.java
 // Source: core/src/mindustry/entities/comp/ItemsComp.java
+// Source: core/src/mindustry/entities/comp/TankComp.java
 use crate::{
     ContentId, EntityId, TeamId,
     arc::{
@@ -84,6 +85,7 @@ pub struct Unit {
     pub base_rotation: f32,
     pub walk_time: f32,
     pub walk_extension: f32,
+    pub tread_time: f32,
     pub(crate) walked: bool,
     pub(crate) is_mech: bool,
     pub vel: Vec2,
@@ -197,6 +199,7 @@ impl Unit {
             base_rotation: 0.0,
             walk_time: 0.0,
             walk_extension: 0.0,
+            tread_time: 0.0,
             walked: false,
             is_mech: entity_kind == crate::type_::UnitEntityKind::Mech,
             vel: Vec2::new(0.0, 0.0),
@@ -332,6 +335,7 @@ impl Unit {
             base_rotation: 0.0,
             walk_time: 0.0,
             walk_extension: 0.0,
+            tread_time: 0.0,
             walked: false,
             is_mech: entity_kind == crate::type_::UnitEntityKind::Mech,
             vel: Vec2::ZERO,
@@ -665,7 +669,10 @@ impl Unit {
         PhysicsComp::impulse(&mut self.vel, self.hit_size, impulse.x, impulse.y);
     }
     pub fn move_at(&mut self, vector: Vec2, acceleration: f32, delta: f32) {
-        if self.is_mech && vector.len2() != 0.0 {
+        if (self.is_mech && vector.len2() != 0.0)
+            || (self.entity_kind == crate::type_::UnitEntityKind::Tank
+                && !vector.is_zero_margin(0.001))
+        {
             self.walked = true;
         }
         let mut change = Vec2::new(vector.x - self.vel.x, vector.y - self.vel.y);

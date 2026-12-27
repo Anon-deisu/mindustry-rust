@@ -87,7 +87,7 @@ impl SapBulletType {
         let mut vector = Vec2::ZERO;
         vector.trns(bullet.rotation(), length);
         let endpoint = Vec2::new(bullet.x + vector.x, bullet.y + vector.y);
-        let target = self.linecast(bullet, endpoint, context);
+        let target = self.linecast(bullet, vector, endpoint, context);
         context.sap_set_target(bullet, target.map(|(target, _)| target), endpoint);
         if let Some((target, unit)) = target {
             let result = target.health.unwrap().min(self.damage).max(0.0);
@@ -108,6 +108,7 @@ impl SapBulletType {
     fn linecast(
         &self,
         bullet: &Bullet,
+        vector: Vec2,
         endpoint: Vec2,
         context: &impl SapContext,
     ) -> Option<(BulletTarget, bool)> {
@@ -129,12 +130,7 @@ impl SapBulletType {
                 },
             );
         }
-        let mut rect = Rect::new(
-            bullet.x,
-            bullet.y,
-            endpoint.x - bullet.x,
-            endpoint.y - bullet.y,
-        );
+        let mut rect = Rect::new(bullet.x, bullet.y, vector.x, vector.y);
         rect.normalize().grow(6.0);
         let mut unit: Option<BulletTarget> = None;
         for other in context.sap_units(bullet.team, rect, self.collides_air, self.collides_ground) {

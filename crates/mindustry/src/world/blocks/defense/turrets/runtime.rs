@@ -1269,7 +1269,7 @@ struct TurretContext<'a, 'frame, 'services> {
 /// Matches UnitComp.inFogTo: large units remain targetable when any of their
 /// eight edge samples is visible. Checking only the center hides large units
 /// too aggressively near fog boundaries.
-fn unit_in_fog(
+pub(super) fn unit_in_fog(
     unit: &crate::entities::Unit,
     viewer: TeamId,
     fog: &crate::game::fog_control::FogControl,

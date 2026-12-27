@@ -12,7 +12,7 @@ use super::{
 use crate::{
     ContentId, EntityId, TeamId,
     ai::types::ControllerState,
-    arc::math::Vec2,
+    arc::math::Mathf,
     core::World,
     ctype::ContentRef,
     entities::unit_world::UnitWorld,
@@ -457,16 +457,7 @@ impl UnitDefinition {
         match (self, state) {
             (Self::Factory(_), UnitState::Factory(_)) => false,
             (Self::Reconstructor(config), UnitState::Reconstructor(state)) => {
-                if state.unit.payload.payload.is_some()
-                    || (!building.enabled && building.reference != source.reference)
-                    || crate::world::Tile::relative(
-                        building.tile_x(),
-                        building.tile_y(),
-                        source.tile_x(),
-                        source.tile_y(),
-                    ) as i32
-                        == building.rotation
-                {
+                if !state.accepts_source(building, source) {
                     return false;
                 }
                 let Some(upgrade) = config.upgrade(unit.type_id) else {
@@ -542,8 +533,7 @@ impl UnitDefinition {
                     let stack = stack.borrow();
                     stack.item == PayloadContent::Unit(unit.type_id)
                         && state.blocks.get(&stack.item)
-                            < (stack.amount as f32 * game.rules.unit_cost(building.team) + 0.5)
-                                .floor() as i32
+                            < Mathf::round(stack.amount as f32 * game.rules.unit_cost(building.team))
                 }),
             (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => false,
             _ => unreachable!("unit block definition matches its state"),

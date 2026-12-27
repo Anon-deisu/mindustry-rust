@@ -1,8 +1,7 @@
 // Source: core/src/mindustry/ui/fragments/HudFragment.java
-//! Wave status, skip-wave controls, pause banner, status text, and the original player side bars.
-//! Placement, minimap, mobile toolbar, and campaign notification actors are separate pending parts.
+//! Wave controls, unit and payload display, pause state and spawn warnings.
 use crate::{
-    arc::graphics::Color,
+    arc::{graphics::Color, math::Mathf, util::Time},
     core::Logic,
     graphics::{
         Drawf, Pal,
@@ -15,6 +14,7 @@ use crate::{
         fonts::icon_code,
         format::format_time,
     },
+    world::blocks::payloads::Payload,
 };
 
 pub struct SideBar {
@@ -138,12 +138,14 @@ pub struct HudFragment {
     hud_text: String,
     show_hud_text: bool,
     hud_alpha: f32,
+    near_alpha: f32,
     width: f32,
     height: f32,
     scale: f32,
     delta: f32,
     pointer: [f32; 2],
     pressed: bool,
+    visual_pressed_until: i64,
     health: SideBar,
     shields: SideBar,
     right: SideBar,
@@ -162,12 +164,14 @@ impl Default for HudFragment {
             hud_text: String::new(),
             show_hud_text: false,
             hud_alpha: 0.0,
+            near_alpha: 0.0,
             width: 0.0,
             height: 0.0,
             scale: 1.0,
             delta: 1.0,
             pointer: [0.0, 0.0],
             pressed: false,
+            visual_pressed_until: 0,
             health: SideBar::new(true, true, Pal::HEALTH),
             shields: SideBar::new(true, false, Pal::ACCENT),
             right: SideBar::new(false, true, Pal::HEALTH),
@@ -309,12 +313,33 @@ impl HudFragment {
         result
     }
     fn skip_bounds(&self) -> Bounds {
-        Bounds::new(
-            289.0 * self.scale,
-            self.height - (if self.mobile { 149.0 } else { 80.0 }) * self.scale,
-            40.0 * self.scale,
-            80.0 * self.scale,
-        )
+        let top = self.height - if self.mobile { 69.0 * self.scale } else { 0.0 };
+        let height = 84.0 * self.scale;
+        Bounds::new(289.0 * self.scale, top - height, 40.0 * self.scale, height)
+    }
+    fn draw_payloads(&self, list: &mut DrawList, logic: &Logic, unit: &crate::entities::Unit) {
+        if unit.payload_used(&logic.world.blocks) <= 0.0 {
+            return;
+        }
+        let size = 16.0 * self.scale;
+        let step = size.min(275.0 * self.scale / unit.payloads.len() as f32);
+        let y = self.skip_bounds().y - size / 2.0;
+        for (index, payload) in unit.payloads.iter().enumerate() {
+            let icon = match payload {
+                Payload::Unit(carried) => &logic.units.unit_type(carried.unit.type_id).full_icon,
+                Payload::Build(carried) => {
+                    &logic.world.resolve_block(&carried.build.block).full_icon
+                }
+            };
+            list.sprite(
+                &icon.as_ref().unwrap().name,
+                index as f32 * step + size / 2.0,
+                y,
+                size,
+                size,
+                0.0,
+            );
+        }
     }
     /// makeStatusTable is touchable even without an enabled skip action; both
     /// the original wave pane and its button prevent clicks reaching the world.
@@ -334,15 +359,22 @@ impl HudFragment {
             && self.skip_bounds().contains(point[0], point[1])
     }
     pub fn input(&mut self, event: &UiInput, logic: &Logic) -> Vec<UiAction> {
+        if let UiInput::PointerMoved { x, y } = event {
+            self.pointer = [*x, *y];
+        }
         if !self.shown() || logic.state.is_editor() || logic.state.is_menu() {
+            self.pressed = false;
+            self.visual_pressed_until = 0;
             return Vec::new();
         }
         match event {
-            UiInput::PointerMoved { x, y } => self.pointer = [*x, *y],
             UiInput::PointerDown => {
                 self.pressed = self
                     .skip_bounds()
-                    .contains(self.pointer[0], self.pointer[1])
+                    .contains(self.pointer[0], self.pointer[1]);
+                if self.pressed {
+                    self.visual_pressed_until = Time::millis() + 100;
+                }
             }
             UiInput::PointerUp => {
                 let pressed = std::mem::take(&mut self.pressed);
@@ -371,96 +403,24 @@ impl HudFragment {
         objective_texts: &[String],
         player: Option<&HudPlayerDisplay<'_>>,
     ) {
-        if !self.shown() || logic.state.is_menu() {
+        if logic.state.is_menu() {
+            self.near_alpha = 0.0;
             return;
         }
         list.z = crate::graphics::Layer::MAX + 1.0;
         list.reset();
-        if !logic.state.is_editor() {
+        let local = logic.players.players.values().find(|player| player.local);
+        if self.shown() && !logic.state.is_editor() {
             let skip = self.skip_bounds();
-            let y = skip.y;
-            list.nine_patch(
-                "wavepane",
-                [0.0, y, 289.0 * self.scale, 80.0 * self.scale],
-                self.scale,
-            );
-            if let Some(player) = player {
-                let cx = 60.0 * self.scale;
-                let cy = y + 40.0 * self.scale;
-                let radius = 80.0 * self.scale / 3.0_f32.sqrt();
-                list.color = Pal::DARKER_GRAY;
-                list.push(crate::graphics::draw::Primitive::Polygon(
-                    (0..6)
-                        .map(|index| {
-                            let angle = index as f32 * 60.0 * crate::arc::math::Mathf::DEG_RAD;
-                            [
-                                cx + crate::arc::math::Mathf::cos(angle) * radius,
-                                cy + crate::arc::math::Mathf::sin(angle) * radius,
-                            ]
-                        })
-                        .collect(),
-                ));
-                Drawf::shadow(list, cx, cy, 80.0 * self.scale * 1.13, 1.0);
-                self.health.draw(
-                    list,
-                    Bounds::new(0.0, y, 40.0 * self.scale, 80.0 * self.scale),
-                    player.health_fraction,
-                    true,
-                    self.delta,
-                    1.0,
-                );
-                if let Some(shield) = player.shield_fraction {
-                    self.shields.draw_back = !player.has_payloads;
-                    self.shields.draw(
-                        list,
-                        Bounds::new(0.0, y, 40.0 * self.scale, 80.0 * self.scale),
-                        shield,
-                        true,
-                        self.delta,
-                        1.0,
-                    );
-                }
-                self.right.color = player.right_color;
-                self.right.draw(
-                    list,
-                    Bounds::new(80.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
-                    player.right_fraction,
-                    player.flash_right,
-                    self.delta,
-                    1.0,
-                );
-                list.color = WHITE;
-                let fit = (54.0 * self.scale / player.icon.width)
-                    .min(80.0 * self.scale / player.icon.height)
-                    .min(1.0);
-                list.sprite(
-                    &player.icon.name,
-                    cx,
-                    cy,
-                    player.icon.width * fit,
-                    player.icon.height * fit,
-                    0.0,
-                );
-            }
-            list.color = WHITE;
-            list.text_wrapped(
-                self.status_text(logic, bundle, objective_texts),
-                [132.0 * self.scale, y + 72.0 * self.scale],
-                if self.can_skip_wave(logic) {
-                    149.0 * self.scale
-                } else {
-                    199.0 * self.scale
-                },
-                self.scale,
-                align::LEFT | align::TOP,
-                FontKind::Default,
-            );
             let enabled = self.can_skip_wave(logic);
+            // The skip button is sent to the back. The disabled label's
+            // negative right padding lets it extend over the empty button.
+            let over = skip.contains(self.pointer[0], self.pointer[1]);
             let region = if !enabled {
                 "button-right-disabled"
-            } else if self.pressed {
+            } else if (self.pressed && over) || self.visual_pressed_until > Time::millis() {
                 "button-right-down"
-            } else if skip.contains(self.pointer[0], self.pointer[1]) {
+            } else if over {
                 "button-right-over"
             } else {
                 "button-right"
@@ -473,8 +433,79 @@ impl HudFragment {
                     [skip.x + skip.width / 2.0, skip.y + skip.height / 2.0],
                 );
             }
+            list.nine_patch("wavepane", [0.0, skip.y, skip.x, skip.height], self.scale);
+            let cy = skip.y + (skip.height + 4.0 * self.scale) / 2.0;
+            if let Some(player) = player {
+                let cx = 64.0 * self.scale;
+                let y = cy - 40.0 * self.scale;
+                let radius = 80.0 * self.scale / 3.0_f32.sqrt();
+                list.color = Pal::DARKER_GRAY;
+                list.push(crate::graphics::draw::Primitive::Polygon(
+                    (0..6)
+                        .map(|index| {
+                            let angle = index as f32 * 60.0 * Mathf::DEG_RAD;
+                            [cx + Mathf::cos(angle) * radius, cy + Mathf::sin(angle) * radius]
+                        })
+                        .collect(),
+                ));
+                Drawf::shadow(list, cx, cy, 80.0 * self.scale * 1.13, 1.0);
+                self.health.draw(
+                    list,
+                    Bounds::new(4.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
+                    player.health_fraction,
+                    true,
+                    self.delta,
+                    1.0,
+                );
+                if let Some(shield) = player.shield_fraction {
+                    self.shields.draw_back = !player.has_payloads;
+                    self.shields.draw(
+                        list,
+                        Bounds::new(4.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
+                        shield,
+                        true,
+                        self.delta,
+                        1.0,
+                    );
+                }
+                self.right.color = player.right_color;
+                self.right.draw(
+                    list,
+                    Bounds::new(84.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
+                    player.right_fraction,
+                    player.flash_right,
+                    self.delta,
+                    1.0,
+                );
+                list.color = WHITE;
+                let fit = (54.0 * self.scale / player.icon.width)
+                    .min(80.0 * self.scale / player.icon.height)
+                    .min(self.scale);
+                list.sprite(
+                    &player.icon.name,
+                    cx,
+                    cy,
+                    player.icon.width * fit,
+                    player.icon.height * fit,
+                    0.0,
+                );
+            }
+            list.color = WHITE;
+            let status = self.status_text(logic, bundle, objective_texts);
+            list.text_wrapped(
+                label_text(bundle, &status),
+                [136.0 * self.scale, cy],
+                (if enabled { 133.0 } else { 183.0 }) * self.scale,
+                self.scale,
+                align::LEFT,
+                FontKind::Default,
+            );
+            if let Some(unit) = local.and_then(|player| player.unit(&logic.world, &logic.units)) {
+                self.draw_payloads(list, logic, unit);
+            }
         }
-        if logic.state.is_paused()
+        if self.shown()
+            && logic.state.is_paused()
             && !self.waiting_for_players
             && !(self.mobile && self.height > self.width)
         {
@@ -504,10 +535,21 @@ impl HudFragment {
                 FontKind::Outline,
             );
         }
-        if self.hud_alpha >= 0.001 {
+        if self.shown() && logic.state.is_paused() && self.waiting_for_players {
+            list.color = WHITE;
+            list.text(
+                bundle.resolve("@waiting.players"),
+                [self.width / 2.0, self.height / 2.0],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Outline,
+            );
+        }
+        if self.shown() && self.hud_alpha >= 0.001 {
             list.color = alpha(WHITE, self.hud_alpha);
             list.text(
-                &self.hud_text,
+                label_text(bundle, &self.hud_text),
                 [self.width / 2.0, self.height - 70.0 * self.scale],
                 self.scale,
                 0.0,
@@ -515,6 +557,47 @@ impl HudFragment {
                 FontKind::Outline,
             );
         }
+        // This warning belongs to the game scene, not the hideable wave pane.
+        let near = local.is_some_and(|player| {
+            logic.spawner.player_near(
+                &logic.world,
+                &logic.state,
+                player.dead(&logic.world, &logic.units),
+                player.team,
+                player.x,
+                player.y,
+            )
+        });
+        self.near_alpha = Mathf::lerp_delta(
+            self.near_alpha,
+            if near { 1.0 } else { 0.0 },
+            0.1,
+            self.delta,
+        );
+        if self.near_alpha > 0.0 {
+            let color = lerp_color(
+                WHITE,
+                Color::SCARLET,
+                Mathf::absin(logic.time.time, 10.0, 1.0),
+            );
+            list.color = alpha(color, self.near_alpha);
+            list.text(
+                bundle.resolve("@nearpoint"),
+                [self.width / 2.0, self.height / 2.0],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
+        }
         list.reset();
     }
+}
+
+// Arc Label.setText resolves both prefixes and keeps unknown in-map labels literal.
+pub(crate) fn label_text<'a>(bundle: &'a Bundle, text: &'a str) -> &'a str {
+    text.strip_prefix('@')
+        .or_else(|| text.strip_prefix('$'))
+        .and_then(|key| bundle.get(key))
+        .unwrap_or(text)
 }

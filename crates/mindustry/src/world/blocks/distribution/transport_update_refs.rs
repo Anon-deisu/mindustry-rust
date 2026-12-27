@@ -15,8 +15,8 @@
 // Source: core/src/mindustry/world/blocks/storage/Unloader.java
 //! End canonical state borrows before synchronous destination callbacks.
 use super::super::{
-    Duct, ItemWorldView, Junction, Router, RouterControl, TransportKind, runtime::LogisticsState,
-    state_refs, transfer_refs,
+    Duct, DuctRouterBuild, ItemWorldView, Junction, Router, RouterControl, TransportKind,
+    runtime::LogisticsState, state_refs, transfer_refs,
 };
 use super::LogisticsBlock;
 use crate::{
@@ -91,25 +91,17 @@ fn duct_router_target(
     item: crate::ContentId,
 ) -> Option<BuildingRef> {
     let body = building(world, access, source);
-    let (rotation, team, dump, count) = (
-        body.rotation,
-        body.team,
-        body.cdump as usize,
-        body.proximity.len(),
-    );
+    let (dump, count) = (body.cdump as usize, body.proximity.len());
     for i in 0..count {
-        let other = building(world, access, source).proximity[(i + dump) % count].clone();
-        let view = transfer_refs::TransferView::new(world, access, None, None);
-        let relative = view.facing_direction(view.capture(source), view.capture(&other));
+        let body = building(world, access, source);
+        let other = body.proximity[(i + dump) % count].clone();
         let sort_item = match state_refs::state(world, access, source, None, None).unwrap() {
             LogisticsState::DuctRouter(state) => state.sort_item,
             LogisticsState::StackRouter(state) => state.router.sort_item,
             _ => unreachable!("DuctRouter target uses its actual subclass state"),
         };
-        let accepted = !(sort_item.is_some()
-            && (Some(item) == sort_item) != (relative == rotation))
-            && relative != (rotation + 2) % 4
-            && building(world, access, &other).team == team
+        let target = building(world, access, &other);
+        let accepted = DuctRouterBuild::output_matches(sort_item, item, body, target)
             && transfer_refs::accept_item_ref(
                 world, access, frame, &other, source, item, None, None,
             );

@@ -5,7 +5,7 @@ use crate::{
     net::administration::{Administration, PlayerInfo},
     ui::{
         Bundle, Styles, UiInput,
-        element::{Bounds, rgba},
+        element::{Bounds, WHITE},
     },
 };
 
@@ -72,6 +72,7 @@ impl AdminsDialog {
         self.pending = false;
         self.confirm = None;
         self.error = None;
+        self.scroll = 0.0;
         self.sync(admins);
     }
     pub fn operation_failed(&mut self, message: String) {
@@ -175,7 +176,9 @@ impl AdminsDialog {
             list,
             bundle,
             styles,
-            if self.banned {
+            if self.confirm.is_some() {
+                "@confirm"
+            } else if self.banned {
                 "@server.bans"
             } else {
                 "@server.admins"
@@ -189,7 +192,7 @@ impl AdminsDialog {
                 bundle.format("confirmunadmin", &[name])
             };
             self.frame
-                .label(list, bundle, &message, self.frame.center(400.0, 100.0));
+                .message(list, &message, self.frame.center(500.0, 100.0));
             self.frame.button(
                 list,
                 bundle,
@@ -211,20 +214,19 @@ impl AdminsDialog {
         } else {
             list.push_clip(pane.rect());
             if self.rows.is_empty() {
-                self.frame.label(
+                self.frame.message(
                     list,
-                    bundle,
-                    if self.banned {
+                    bundle.resolve(if self.banned {
                         "@server.bans.none"
                     } else {
                         "@server.admins.none"
-                    },
+                    }),
                     pane,
                 );
             }
             for (index, info) in self.rows.iter().enumerate() {
                 let row = self.row(index);
-                list.color = rgba(0x454545ff);
+                list.color = WHITE;
                 list.nine_patch("button", row.rect(), self.frame.scale);
                 let label = if self.banned {
                     format!(

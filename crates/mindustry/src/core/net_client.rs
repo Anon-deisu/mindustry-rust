@@ -423,13 +423,13 @@ impl NetClient {
         }
     }
     pub fn player_disconnect(&mut self, logic: &mut Logic, id: EntityId) -> io::Result<()> {
-        if logic.players.players.contains_key(&id) {
+        self.add_removed_entity(id);
+        if logic.players.player_group.contains(id) {
             logic
                 .players
                 .remove(id, &mut logic.world, &mut logic.units, &logic.state.rules)
                 .map_err(|error| io::Error::other(error.to_string()))?;
         }
-        self.add_removed_entity(id);
         Ok(())
     }
     pub fn build_health_update(&mut self, logic: &mut Logic, buildings: &[i32]) -> io::Result<()> {
@@ -513,18 +513,10 @@ impl NetClient {
         if let Some(crate::entities::sync_group::SyncEntity::Player(reference)) =
             logic.world.sync_entities.get_by_id(id)
         {
-            let player = logic
+            logic
                 .players
-                .players
-                .values_mut()
-                .find(|player| player.reference.ptr_eq(&reference))
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "Groups.sync Player has no canonical owner",
-                    )
-                })?;
-            player.handle_preview_plans(group, plans.as_deref(), now_millis());
+                .resolve_handle_mut(&reference)
+                .handle_preview_plans(group, plans.as_deref(), now_millis());
         }
         Ok(())
     }
@@ -536,7 +528,7 @@ impl NetClient {
                 logic
                     .units
                     .remove_ref(&mut logic.world, &mut logic.combat, &reference, None);
-                self.clear_removed_entity(id);
+                self.clear_removed_entity(reference.id());
             }
         }
     }
@@ -674,18 +666,15 @@ pub fn get_usid(settings: &mut Settings, address: &str) -> String {
 
 // Source: core/src/mindustry/core/Platform.java:getUUID
 pub fn get_uuid(settings: &mut Settings) -> String {
-    if let Some(value) = settings.get_string("uuid").filter(|value| {
-        !value.is_empty()
-            && STANDARD
-                .decode(value)
-                .map(|bytes| bytes.len() == 16)
-                .unwrap_or(false)
-    }) {
+    // Platform stores eight bytes. ConnectPacket appends the CRC as a long
+    // to form the sixteen-byte identifier seen by the server.
+    if let Some(value) = settings
+        .get_string("uuid")
+        .filter(|value| STANDARD.decode(value).is_ok_and(|bytes| bytes.len() == 8))
+    {
         return value.to_owned();
     }
-    // ConnectPacket carries a fixed 16 byte UUID on the wire.  Keep the
-    // persisted identifier the same size so send_connect can serialize it.
-    let mut bytes = [0; 16];
+    let mut bytes = [0; 8];
     Rand::default().next_bytes(&mut bytes);
     let value = STANDARD.encode(bytes);
     settings.put("uuid", SettingValue::String(value.clone()));
@@ -874,7 +863,7 @@ pub fn state_snapshot(
     let teams = input.read_u8()?;
     for _ in 0..teams {
         let team = input.read_u8()?;
-        if let Some(core) = logic.state.teams.cores(team).first() {
+        if let Some(core) = logic.state.teams.get_mut(team).cores.first() {
             logic
                 .world
                 .resolve_building_ref_mut(&mut logic.units, core, None)

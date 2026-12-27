@@ -195,7 +195,7 @@ impl TractorBeamBuild {
                 || !unit.check_target(config.target_air, config.target_ground)
                 || unit.team == 0
                 || !unit.targetable(definition, building.team)
-                || !fog.is_visible(Some(building.team), unit.x, unit.y, rules, campaign)
+                || super::runtime::unit_in_fog(unit, building.team, fog, rules, campaign)
             {
                 continue;
             }

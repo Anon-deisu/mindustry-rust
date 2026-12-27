@@ -11,6 +11,7 @@ use std::io::{Read, Write};
 pub struct GenericCrafter {
     pub drawer: crate::world::draw::Drawer,
     pub output_items: Option<Vec<ItemStack>>,
+    pub output_liquid: Option<LiquidStack>,
     pub output_liquids: Option<Vec<LiquidStack>>,
     pub liquid_output_directions: Vec<i32>,
     pub dump_extra_liquid: bool,
@@ -37,6 +38,7 @@ impl GenericCrafter {
         Self {
             drawer: crate::world::draw::Drawer::default(),
             output_items: None,
+            output_liquid: None,
             output_liquids: None,
             liquid_output_directions: vec![-1],
             dump_extra_liquid: true,
@@ -63,6 +65,9 @@ impl GenericCrafter {
         if self.output_liquids.is_none() {
             self.output_liquids = output_liquid.map(|s| vec![s]);
         }
+        // GenericCrafter.init retains the primary output for @totalLiquids.
+        self.output_liquid = output_liquid
+            .or_else(|| self.output_liquids.as_ref()?.first().copied());
         if self.output_items.is_some() {
             definition.has_items = true;
         }

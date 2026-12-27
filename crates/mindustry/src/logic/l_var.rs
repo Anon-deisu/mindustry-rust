@@ -43,6 +43,8 @@ impl PartialEq for LogicData {
             (Object::Double(a), Object::Double(b)) => {
                 (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
             }
+            // TypeIO reads IntSeq as ordered; unlike Java arrays it compares by value.
+            (Object::IntSeq(a), Object::IntSeq(b)) => a == b,
             (Object::Point2(a), Object::Point2(b)) => a == b,
             (Object::Vec2(a), Object::Vec2(b)) => {
                 ((a.x.is_nan() && b.x.is_nan()) || a.x.to_bits() == b.x.to_bits())

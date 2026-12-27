@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/type/Weapon.java
+// Source: core/src/mindustry/entities/Predict.java
 use crate::{
     ContentId,
     arc::{
@@ -21,6 +22,30 @@ use crate::{
         },
     },
 };
+
+impl Predict {
+    /// BulletType overload shared by autonomous mounts and AIController.
+    pub(crate) fn intercept_bullet(
+        unit: &Unit,
+        target: &WeaponTarget,
+        bullet: &BulletType,
+        delta: f32,
+    ) -> Vec2 {
+        if bullet.follow_aim_speed > 0.0 || bullet.speed < 0.01 {
+            return target.position;
+        }
+        Self::intercept_moving(
+            Vec2::new(unit.x, unit.y),
+            Vec2::new(unit.delta_x, unit.delta_y),
+            target.position,
+            target.delta,
+            Vec2::ZERO,
+            bullet.keep_velocity,
+            bullet.speed,
+            delta,
+        )
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub enum WeaponBehavior {
@@ -588,16 +613,7 @@ impl Weapon {
                     bullet.range + self.shoot_y.abs() + target.hit_size / 2.0,
                 ) && can;
                 let aim = if self.predict_target {
-                    Predict::intercept_moving(
-                        Vec2::new(unit.x, unit.y),
-                        Vec2::new(unit.delta_x, unit.delta_y),
-                        target.position,
-                        target.delta,
-                        Vec2::ZERO,
-                        bullet.keep_velocity,
-                        bullet.speed,
-                        delta,
-                    )
+                    Predict::intercept_bullet(unit, &target, bullet, delta)
                 } else {
                     target.position
                 };
@@ -650,11 +666,10 @@ impl Weapon {
                 active.y = bullet_y;
                 mount.reload = self.reload;
                 mount.recoil = 1.0;
-                unit.vel.add(Vec2::new(
-                    Angles::trnsx(active.rotation() + 180.0, bullet.recoil * delta),
-                    Angles::trnsy(active.rotation() + 180.0, bullet.recoil * delta),
-                ));
-                if self.shoot_sound != "none" {
+                let mut offset = Vec2::ZERO;
+                offset.trns(active.rotation() + 180.0, bullet.recoil * delta);
+                unit.vel.add(offset);
+                if self.shoot_sound != "none" && !frame.services.headless {
                     mount.sound_started = true;
                     mount.events.push(WeaponEvent::SoundLoop {
                         name: self.shoot_sound.clone(),
@@ -675,8 +690,11 @@ impl Weapon {
                     self.aim_change_speed,
                     delta,
                 );
-                active.aim_x = bullet_x + Angles::trnsx(shoot_angle, mount.last_length);
-                active.aim_y = bullet_y + Angles::trnsy(shoot_angle, mount.last_length);
+                offset
+                    .trns(shoot_angle, mount.last_length)
+                    .add_xy(bullet_x, bullet_y);
+                active.aim_x = offset.x;
+                active.aim_y = offset.y;
                 if self.always_continuous && mount.shoot {
                     active.time = active.lifetime * bullet.optimal_life_fract * mount.warmup;
                     active.keep_alive = true;
@@ -724,7 +742,12 @@ impl Weapon {
             }
             mount.side = !mount.side;
         }
-        if self.active_sound != "none" && mount.shoot && can && mount.warmup >= self.min_warmup {
+        if !frame.services.headless
+            && self.active_sound != "none"
+            && mount.shoot
+            && can
+            && mount.warmup >= self.min_warmup
+        {
             mount.events.push(WeaponEvent::ActiveSound {
                 name: self.active_sound.clone(),
                 unit: unit.id,
@@ -808,13 +831,17 @@ impl Weapon {
         let bullet = &combat.bullet_types[self.bullet as usize];
         if self.shoot.base().first_shot_delay > 0.0 {
             mount.charging = true;
-            mount.events.push(WeaponEvent::Sound {
-                name: self.charge_sound.clone(),
-                x: shoot_x,
-                y: shoot_y,
-                pitch: world.rng.random(self.sound_pitch_min, self.sound_pitch_max),
-                volume: 1.0,
-            });
+            // Sound.at evaluates its random pitch even when the server has no audio backend.
+            let pitch = world.rng.random(self.sound_pitch_min, self.sound_pitch_max);
+            if !frame.services.headless {
+                mount.events.push(WeaponEvent::Sound {
+                    name: self.charge_sound.clone(),
+                    x: shoot_x,
+                    y: shoot_y,
+                    pitch,
+                    volume: 1.0,
+                });
+            }
             let parentize = bullet.keep_velocity || self.parentize_effects;
             frame.emit_effect_data_with_parent(
                 &world.timers,
@@ -938,6 +965,12 @@ impl Weapon {
         spawn.lifetime_scale = life_scale;
         spawn.mover = shot.mover.clone();
         spawn.aim = Vec2::new(mount.aim_x, mount.aim_y);
+        if let Some(WeaponTargetRef::Building(reference)) = &mount.target {
+            // BulletType.create uses the targeted building's tile, not the predicted aim point.
+            let target =
+                world.resolve_building_ref_with_detached(units, reference, &[], &[unit], &[]);
+            spawn.aim_tile = Some(target.pos());
+        }
         mount.bullet = combat
             .create_with_owner(world, spawn, units, unit, frame)?
             .map(|id| combat.bullet_ref(id).identity.clone());
@@ -947,8 +980,10 @@ impl Weapon {
                 let x = mount_x + Angles::trnsx_xy(weapon_rotation, self.shoot_x, self.shoot_y);
                 let y = mount_y + Angles::trnsy_xy(weapon_rotation, self.shoot_x, self.shoot_y);
                 let angle = self.bullet_rotation(unit.x, unit.y, unit.rotation, mount, x, y);
-                active.aim_x = x + Angles::trnsx(angle, self.shoot_y + mount.last_length);
-                active.aim_y = y + Angles::trnsy(angle, self.shoot_y + mount.last_length);
+                let mut aim = Vec2::ZERO;
+                aim.trns(angle, self.shoot_y + mount.last_length).add_xy(x, y);
+                active.aim_x = aim.x;
+                active.aim_y = aim.y;
             }
         }
         if let WeaponBehavior::PointDefenseBullet(_) = &self.behavior {
@@ -958,17 +993,20 @@ impl Weapon {
                     .data_bullet = Some(target.clone());
             }
         }
-        mount.events.push(WeaponEvent::Sound {
-            name: if self.continuous {
-                self.initial_shoot_sound.clone()
-            } else {
-                self.shoot_sound.clone()
-            },
-            x: bullet_x,
-            y: bullet_y,
-            pitch: world.rng.random(self.sound_pitch_min, self.sound_pitch_max),
-            volume: self.shoot_sound_volume,
-        });
+        let pitch = world.rng.random(self.sound_pitch_min, self.sound_pitch_max);
+        if !frame.services.headless {
+            mount.events.push(WeaponEvent::Sound {
+                name: if self.continuous {
+                    self.initial_shoot_sound.clone()
+                } else {
+                    self.shoot_sound.clone()
+                },
+                x: bullet_x,
+                y: bullet_y,
+                pitch,
+                volume: self.shoot_sound_volume,
+            });
+        }
         if mount.allow_shoot_effects {
             frame.emit_plain_effect(
                 &world.timers,
@@ -1014,16 +1052,17 @@ impl Weapon {
             );
         }
         let recoil = combat.bullet_types[self.bullet as usize].recoil;
-        unit.vel.add(Vec2::new(
-            Angles::trnsx(shoot_angle + 180.0, recoil),
-            Angles::trnsy(shoot_angle + 180.0, recoil),
-        ));
-        mount.events.push(WeaponEvent::Shake {
-            intensity: self.shake,
-            duration: self.shake,
-            x: bullet_x,
-            y: bullet_y,
-        });
+        let mut impulse = Vec2::ZERO;
+        impulse.trns(shoot_angle + 180.0, recoil);
+        unit.vel.add(impulse);
+        if !frame.services.headless {
+            mount.events.push(WeaponEvent::Shake {
+                intensity: self.shake,
+                duration: self.shake,
+                x: bullet_x,
+                y: bullet_y,
+            });
+        }
         mount.recoil = 1.0;
         if self.recoils > 0 {
             mount.recoils.as_mut().unwrap()[(mount.barrel_counter % self.recoils) as usize] = 1.0;

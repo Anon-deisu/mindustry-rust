@@ -1594,7 +1594,9 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                 pitch: 1.0 + self.world.rng.range(0.1),
                 volume: definition.heal_sound_volume,
             });
-            self.hit(bullet, definition, bullet.x, bullet.y)?;
+            if direct {
+                self.hit(bullet, definition, bullet.x, bullet.y)?;
+            }
         } else if team != bullet.team && direct {
             self.hit(bullet, definition, bullet.x, bullet.y)?;
             if definition.lifesteal > 0.0 {

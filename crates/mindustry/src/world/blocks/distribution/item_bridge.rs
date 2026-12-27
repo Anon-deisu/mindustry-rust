@@ -199,14 +199,7 @@ impl ItemBridgeBuild {
         }
         if config.link_valid_view(world, position, self.link, true) {
             let link_direction = relative(world, position, world.bridge_at(self.link).unwrap());
-            let incoming = crate::world::blocks::distribution::TransportWorldView::facing_direction(
-                world, source, position,
-            );
-            let source_direction = if incoming == -1 {
-                -1
-            } else {
-                (incoming + 2) % 4
-            };
+            let source_direction = relative_to_edge(world, position, source);
             return link_direction != source_direction;
         }
         false
@@ -250,14 +243,7 @@ impl ItemBridgeBuild {
         to: K,
     ) -> bool {
         if !config.link_valid_view(world, position, self.link, true) {
-            let incoming = crate::world::blocks::distribution::TransportWorldView::facing_direction(
-                world, to, position,
-            );
-            let direction = if incoming == -1 {
-                -1
-            } else {
-                (incoming + 2) % 4
-            };
+            let direction = relative_to_edge(world, position, to);
             !self.incoming.iter().any(|&other| {
                 relative_coordinates(
                     world,
@@ -353,6 +339,20 @@ impl ItemBridgeBuild {
 fn relative<K: Copy + Eq>(world: &impl BridgeWorldView<K>, position: K, target: K) -> i32 {
     let other = world.building(target);
     relative_coordinates(world, position, other.tile_x(), other.tile_y())
+}
+fn relative_to_edge<K: Copy + Eq>(world: &impl BridgeWorldView<K>, position: K, target: K) -> i32 {
+    // Edges.getFacingEdge: a liquid junction can resolve to a non-adjacent target.
+    let bridge = world.building(position);
+    let other = world.building(target);
+    let size = world.block(&other.block).size;
+    let edge =
+        |center: i32, toward: i32| center + (toward - center).clamp(-(size - 1) / 2, size / 2);
+    relative_coordinates(
+        world,
+        position,
+        edge(other.tile_x(), bridge.tile_x()),
+        edge(other.tile_y(), bridge.tile_y()),
+    )
 }
 fn relative_coordinates<K: Copy + Eq>(
     world: &impl super::TransportWorldView<K>,

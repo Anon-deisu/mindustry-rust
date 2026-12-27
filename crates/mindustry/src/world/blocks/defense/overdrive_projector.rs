@@ -37,6 +37,8 @@ impl OverdriveProjector {
         block.emit_light = true;
         block.light_radius = 50.0;
         block.env_enabled |= env::SPACE;
+        block.ambient_sound = "loopCircuit".into();
+        block.ambient_sound_volume = 0.13;
         Self {
             reload: 60.0,
             range: 80.0,

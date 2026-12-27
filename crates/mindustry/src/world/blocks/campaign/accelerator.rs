@@ -721,7 +721,7 @@ impl AcceleratorBuild {
         regions: &(impl RegionSource + ?Sized),
         draw: &mut DrawList,
     ) {
-        sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+        crate::graphics::BlockRenderer::draw_building_default(building, block, regions, draw);
         let arrow_name = format!("{}-launch-arrow", block.name);
         let arrow = regions.region(if regions.has_region(&arrow_name) {
             &arrow_name

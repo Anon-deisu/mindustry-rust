@@ -220,18 +220,34 @@ impl LeafRuntimeContext<'_, '_, '_, '_> {
             .emit_plain_effect(&self.core.world.timers, name, x, y, rotation, color);
     }
     pub fn check_suppression(&mut self, building: &Building) -> bool {
-        let block = self.core.world.resolve_block(&building.block);
-        if !building.is_heal_suppressed(block.suppressable, self.core.world.time) {
-            return false;
-        }
-        let margin = block.size as f32 * 8.0 / 2.0 - 1.0;
-        if Mathf::chance_delta(&mut self.core.world.rng, 0.03, self.delta) {
-            let x = building.x + self.core.world.rng.range(margin);
-            let y = building.y + self.core.world.rng.range(margin);
-            self.visual_effect("regenSuppressParticle", x, y, 0.0, building.suppress_color);
-        }
-        true
+        check_suppression(self.core.world, self.core.frame, building, self.delta)
     }
+}
+
+pub(super) fn check_suppression(
+    world: &mut crate::core::World,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    building: &Building,
+    delta: f32,
+) -> bool {
+    let block = world.resolve_block(&building.block);
+    if !building.is_heal_suppressed(block.suppressable, world.time) {
+        return false;
+    }
+    let margin = block.size as f32 * 4.0 - 1.0;
+    if Mathf::chance_delta(&mut world.rng, 0.03, delta) {
+        let x = building.x + world.rng.range(margin);
+        let y = building.y + world.rng.range(margin);
+        frame.emit_plain_effect(
+            &world.timers,
+            "regenSuppressParticle",
+            x,
+            y,
+            0.0,
+            building.suppress_color,
+        );
+    }
+    true
 }
 
 impl BaseShieldContext for LeafRuntimeContext<'_, '_, '_, '_> {

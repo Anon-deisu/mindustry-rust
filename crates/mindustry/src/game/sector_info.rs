@@ -1,7 +1,10 @@
 // Source: core/src/mindustry/game/SectorInfo.java
 use crate::{
     ContentId, TilePosition,
-    arc::{math::windowed_mean::WindowedMean, util::interval::Interval},
+    arc::{
+        math::{Mathf, windowed_mean::WindowedMean},
+        util::interval::Interval,
+    },
     content::{Blocks, ContentRegistry},
     ctype::{ContentRef, ContentType, ContentValue},
     type_::{ItemSeq, ItemStack, SectorId},
@@ -330,12 +333,12 @@ impl SectorInfo {
             Self::update_delta(item, &mut self.raw_production, production_deltas);
             let raw = self.raw_production[&item].mean;
             let production = self.production.get_mut(&item).unwrap();
-            production.mean = java_min(production.mean, raw);
+            production.mean = Mathf::min(production.mean, raw);
             if let Some(export) = self.export.get_mut(&item) {
-                export.mean = java_min(export.mean, raw + java_max(-production.mean, 0.0));
+                export.mean = Mathf::min(export.mean, raw + Mathf::max(-production.mean, 0.0));
             }
             if let Some(import) = self.imports.get_mut(&item) {
-                import.mean = java_min(import.mean, import_rate(item));
+                import.mean = Mathf::min(import.mean, import_rate(item));
             }
         }
         core_deltas.fill(0);
@@ -347,7 +350,7 @@ impl SectorInfo {
                 stat.means.fill(stat.mean);
                 stat.loaded = true;
             }
-            stat.means.add(java_max(stat.counter, 0.0));
+            stat.means.add(Mathf::max(stat.counter, 0.0));
             stat.counter = 0.0;
             stat.mean = stat.means.raw_mean();
         }
@@ -475,7 +478,7 @@ impl SectorInfo {
             self.light_coverage += unit_light;
         }
         for (&item, stat) in &mut self.production {
-            stat.mean = java_min(stat.mean, self.raw_production.entry(item).or_default().mean);
+            stat.mean = Mathf::min(stat.mean, self.raw_production.entry(item).or_default().mean);
         }
         if !launch_pad_efficiencies
             .into_iter()
@@ -491,70 +494,107 @@ impl SectorInfo {
     ) -> Result<serde_json::Value, String> {
         use serde_json::{Map, Value};
         let mut object = Map::new();
-        macro_rules! fields { ($($field:ident => $name:literal),* $(,)?) => { $(object.insert($name.into(), serde_json::to_value(&self.$field).map_err(|e| e.to_string())?);)* }; }
+        // Arc Json.writeFields omits values equal to the no-argument prototype.
+        // In particular JsonIO's Sector reader expects a planet-index string,
+        // so writing a null destination would invalidate the whole sector.
+        let prototype = Self::new(
+            registry.count(ContentType::Item),
+            registry.block_reference(Blocks::CORE_SHARD),
+        );
+        macro_rules! fields {
+            ($($field:ident => $name:literal),* $(,)?) => {
+                $(if self.$field != prototype.$field {
+                    object.insert(
+                        $name.into(),
+                        serde_json::to_value(&self.$field).map_err(|e| e.to_string())?,
+                    );
+                })*
+            };
+        }
         fields!(storage_capacity => "storageCapacity", has_core => "hasCore", last_preset_name => "lastPresetName",
             last_width => "lastWidth", last_height => "lastHeight", was_captured => "wasCaptured", waves => "waves",
             attack => "attack", has_spawns => "hasSpawns", attempts => "attempts", wave => "wave", win_wave => "winWave",
-            wave_spacing => "waveSpacing", spawn_position => "spawnPosition", minutes_captured => "minutesCaptured",
-            light_coverage => "lightCoverage", name => "name", icon => "icon", wave_version => "waveVersion", shown => "shown");
+            wave_spacing => "waveSpacing", spawn_position => "spawnPosition", name => "name", icon => "icon",
+            wave_version => "waveVersion", shown => "shown");
+        // Java Float.equals distinguishes signed zero.
+        for (field, value) in [
+            ("minutesCaptured", self.minutes_captured),
+            ("lightCoverage", self.light_coverage),
+        ] {
+            if value.to_bits() != 0 {
+                object.insert(field.into(), value.into());
+            }
+        }
         for (field, stats) in [
             ("production", &self.production),
             ("rawProduction", &self.raw_production),
             ("export", &self.export),
             ("imports", &self.imports),
         ] {
+            if stats.is_empty() {
+                continue;
+            }
             let mut values = Map::new();
             for (&item, stat) in stats {
+                let mut entry = Map::new();
+                if stat.mean.to_bits() != 0 {
+                    entry.insert("mean".into(), stat.mean.into());
+                }
                 values.insert(
                     content_name(registry, ContentType::Item, item)?.into(),
-                    serde_json::json!({"mean":stat.mean}),
+                    Value::Object(entry),
                 );
             }
             object.insert(field.into(), Value::Object(values));
         }
+        // ItemSeq uses object identity even when both inventories are empty.
         object.insert("items".into(), self.items.to_json(registry));
-        object.insert(
-            "bestCoreType".into(),
-            blocks.resolve(&self.best_core_type).name.clone().into(),
-        );
-        for (field, sector) in [("origin", self.origin), ("destination", self.destination)] {
+        if self.best_core_type != prototype.best_core_type {
             object.insert(
-                field.into(),
-                match sector {
-                    Some(sector) => format!(
+                "bestCoreType".into(),
+                blocks.resolve(&self.best_core_type).name.clone().into(),
+            );
+        }
+        for (field, sector) in [("origin", self.origin), ("destination", self.destination)] {
+            if let Some(sector) = sector {
+                object.insert(
+                    field.into(),
+                    format!(
                         "{}-{}",
                         content_name(registry, ContentType::Planet, sector.planet)?,
                         sector.id
                     )
                     .into(),
-                    None => Value::Null,
-                },
+                );
+            }
+        }
+        if !self.resources.is_empty() {
+            object.insert(
+                "resources".into(),
+                Value::Array(
+                    self.resources
+                        .iter()
+                        .map(|content| content_value_name(registry, blocks, content).map(Value::from))
+                        .collect::<Result<_, _>>()?,
+                ),
             );
         }
-        object.insert(
-            "resources".into(),
-            Value::Array(
-                self.resources
-                    .iter()
-                    .map(|content| content_value_name(registry, blocks, content).map(Value::from))
-                    .collect::<Result<_, _>>()?,
-            ),
-        );
-        object.insert(
-            "contentIcon".into(),
-            match &self.content_icon {
-                Some(content) => content_value_name(registry, blocks, content)?.into(),
-                None => Value::Null,
-            },
-        );
-        let mut timers = Map::new();
-        for (&item, &time) in &self.import_cooldown_timers {
-            timers.insert(
-                content_name(registry, ContentType::Item, item)?.into(),
-                time.into(),
+        if let Some(content) = &self.content_icon {
+            object.insert(
+                "contentIcon".into(),
+                content_value_name(registry, blocks, content)?.into(),
             );
         }
-        object.insert("importCooldownTimers".into(), Value::Object(timers));
+        if !self.import_cooldown_timers.is_empty() {
+            let mut timers = Map::new();
+            for (&item, &time) in &self.import_cooldown_timers {
+                timers.insert(
+                    content_name(registry, ContentType::Item, item)?.into(),
+                    time.into(),
+                );
+            }
+            object.insert("importCooldownTimers".into(), Value::Object(timers));
+        }
         Ok(Value::Object(object))
     }
     pub fn from_json(
@@ -723,18 +763,4 @@ pub(crate) fn core_storage_capacity(
 ) -> i32 {
     crate::world::blocks::storage::core_lifecycle::core_state_in_world(world, units, reference)
         .storage_capacity
-}
-fn java_min(a: f32, b: f32) -> f32 {
-    if a.is_nan() || b.is_nan() {
-        f32::NAN
-    } else {
-        a.min(b)
-    }
-}
-fn java_max(a: f32, b: f32) -> f32 {
-    if a.is_nan() || b.is_nan() {
-        f32::NAN
-    } else {
-        a.max(b)
-    }
 }

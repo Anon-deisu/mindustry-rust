@@ -499,6 +499,7 @@ impl DefenseRuntime {
         let mut context = RuntimeContext {
             world,
             frame,
+            delta,
             events: &mut events,
         };
         let mut result = Ok(());
@@ -766,7 +767,6 @@ impl DefenseRuntime {
                     combat,
                     units,
                     config: &config,
-                    delta,
                 };
                 result = build.update_tile(&config, delta, &mut force_context);
                 *broken = build.broken;

@@ -3,19 +3,31 @@ use super::{Difficulty, Rules};
 use crate::TeamId;
 use serde::{Deserialize, Serialize};
 
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+// Planet.saveRules uses the same prototype-based JsonIO writer for UBJSON.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CampaignRules {
+    #[serde(skip_serializing_if = "is_default")]
     pub difficulty: Difficulty,
+    #[serde(skip_serializing_if = "is_default")]
     pub fog: bool,
+    #[serde(skip_serializing_if = "is_default")]
     pub hide_spawns: bool,
+    #[serde(skip_serializing_if = "is_default")]
     pub sector_invasion: bool,
-    #[serde(rename = "randomWaveAI")]
+    #[serde(rename = "randomWaveAI", skip_serializing_if = "is_default")]
     pub random_wave_ai: bool,
+    #[serde(skip_serializing_if = "is_default")]
     pub legacy_launch_pads: bool,
-    #[serde(rename = "rtsAI")]
+    #[serde(rename = "rtsAI", skip_serializing_if = "is_default")]
     pub rts_ai: bool,
+    #[serde(skip_serializing_if = "is_default")]
     pub clear_sector_on_lose: bool,
+    #[serde(skip_serializing_if = "is_default")]
     pub pause_disabled: bool,
 }
 

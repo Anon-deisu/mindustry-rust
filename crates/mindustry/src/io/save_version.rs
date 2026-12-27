@@ -10,6 +10,8 @@ use std::{
     io::{self, Read, Write},
 };
 
+pub const MAX_MAP_SIZE: i32 = 8192;
+
 #[derive(Clone, Debug)]
 pub struct ContentHeader {
     pub entries: Vec<(ContentType, Vec<String>)>,
@@ -247,14 +249,16 @@ pub fn read_short_chunk_map<R: Read>(input: &mut Reads<R>) -> io::Result<StoredM
     read_map_format(input, true)
 }
 
-/// v1-v3 have no flags byte; the content definition determines building presence.
-pub fn read_legacy_map<R: Read>(
-    input: &mut Reads<R>,
-    mut has_building: impl FnMut(ContentId) -> bool,
-) -> io::Result<StoredMap> {
+/// LegacySaveVersion, ShortChunkSaveVersion and SaveVersion share the floor pass.
+fn read_floors<R: Read>(input: &mut Reads<R>) -> io::Result<StoredTiles> {
     let width = input.read_u16()? as i32;
     let height = input.read_u16()? as i32;
-    checked_tile_count(width, height)?;
+    if width > MAX_MAP_SIZE || height > MAX_MAP_SIZE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Map is too large: {width}x{height}"),
+        ));
+    }
     let mut tiles = StoredTiles::new(width, height);
     let mut index = 0;
     while index < tiles.array.len() {
@@ -271,8 +275,17 @@ pub fn read_legacy_map<R: Read>(
         }
         index = end;
     }
+    Ok(tiles)
+}
+
+/// v1-v3 have no flags byte; the content definition determines building presence.
+pub fn read_legacy_map<R: Read>(
+    input: &mut Reads<R>,
+    mut has_building: impl FnMut(ContentId) -> bool,
+) -> io::Result<StoredMap> {
+    let mut tiles = read_floors(input)?;
     let mut buildings = BTreeMap::new();
-    index = 0;
+    let mut index = 0;
     while index < tiles.array.len() {
         let block = input.read_i16()?;
         tiles.array[index].block = block;
@@ -304,29 +317,11 @@ pub fn read_legacy_map<R: Read>(
     })
 }
 fn read_map_format<R: Read>(input: &mut Reads<R>, legacy_short: bool) -> io::Result<StoredMap> {
-    let width = input.read_u16()? as i32;
-    let height = input.read_u16()? as i32;
-    checked_tile_count(width, height)?;
-    let mut tiles = StoredTiles::new(width, height);
-    let mut index = 0;
-    while index < tiles.array.len() {
-        let floor = input.read_i16()?;
-        let overlay = input.read_i16()?;
-        let run = input.read_u8()? as usize + 1;
-        let end = index + run;
-        let slice = tiles.array.get_mut(index..end).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "floor run exceeds world size")
-        })?;
-        for tile in slice {
-            tile.floor = floor;
-            tile.overlay = overlay;
-        }
-        index = end;
-    }
+    let mut tiles = read_floors(input)?;
     let mut buildings = BTreeMap::new();
     let mut linked_building_tiles = BTreeSet::new();
     let mut data_tiles = BTreeSet::new();
-    index = 0;
+    let mut index = 0;
     while index < tiles.array.len() {
         let block = input.read_i16()?;
         let flags = input.read_u8()?;

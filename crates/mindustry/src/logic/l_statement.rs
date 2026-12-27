@@ -48,7 +48,10 @@ impl LStatement {
                         continue;
                     } else if chars[i + 1] == 'u'
                         && i + 5 < chars.len() - 1
-                        && chars[i + 2..i + 6].iter().all(|c| c.is_ascii_hexdigit())
+                        && chars[i + 2..i + 6].iter().all(|&c| {
+                            c.len_utf16() == 1
+                                && crate::arc::util::strings::character_digit(c as u16, 16).is_some()
+                        })
                     {
                         out.extend(&chars[i..i + 6]);
                         i += 6;

@@ -41,6 +41,14 @@ impl DefenseRuntime {
         let definition = self.blocks.get(&block.reference().object_id())?;
         let config = definition.borrow();
         match &*config {
+            DefenseBlock::Wall(_)
+            | DefenseBlock::ShieldWall(_)
+            | DefenseBlock::Door(_)
+            | DefenseBlock::AutoDoor(_) => Some(vec![if regions.has_region(&block.name) {
+                regions.region(&block.name)
+            } else {
+                regions.region(&format!("{}1", block.name))
+            }]),
             DefenseBlock::Thruster(config) => Some(vec![
                 regions.region(&block.name),
                 regions.region(&format!("{}-top", block.name)),
@@ -402,6 +410,12 @@ impl DefenseRuntime {
         true
     }
     pub fn fog_radius(&self, building: &Building, block: &Block) -> Option<f32> {
+        if let Some(definition) = self.turrets.blocks.get(&building.block.object_id()) {
+            let config = definition.borrow();
+            // Turret.updateTile samples hasAmmo and peekAmmo before issuing FogChanged.
+            let change = self.turrets.states[&building.id].last_range_change;
+            return Some((config.range + change) / 8.0 * config.fog_radius_multiplier);
+        }
         let definition = self.blocks.get(&building.block.object_id())?;
         let config = definition.borrow();
         let DefenseBlock::Radar(_) = &*config else {
@@ -415,6 +429,9 @@ impl DefenseRuntime {
     pub fn in_fog_to(&self, building: &Building, viewer: TeamId) -> Option<bool> {
         let definition = self.blocks.get(&building.block.object_id())?;
         let config = definition.borrow();
+        if matches!(&*config, DefenseBlock::Force(_)) {
+            return Some(false);
+        }
         let DefenseBlock::BaseShield(_) = &*config else {
             return None;
         };
@@ -672,6 +689,14 @@ impl DefenseRuntime {
             }
             (DefenseBlock::AutoDoor(_), Some(DefenseState::AutoDoor(state)), LAccess::Enabled) => {
                 Some(state.sense_enabled())
+            }
+            (
+                DefenseBlock::Shockwave(config),
+                Some(DefenseState::Shockwave(state)),
+                LAccess::Progress,
+            ) => Some(state.progress(config) as f64),
+            (DefenseBlock::Shockwave(_), Some(DefenseState::Shockwave(state)), LAccess::Heat) => {
+                Some(state.heat as f64)
             }
             (
                 DefenseBlock::Mend(config),

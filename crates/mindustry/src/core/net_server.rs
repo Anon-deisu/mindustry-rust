@@ -27,6 +27,7 @@ use crate::{
 };
 use flate2::{Compression, write::ZlibEncoder};
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::{HashMap, HashSet},
     fs,
@@ -291,11 +292,14 @@ impl NetServer {
             return Ok(None);
         }
         let address = session.address.clone();
-        if self.admins.is_ip_banned(&address) || self.admins.is_subnet_banned(&address) {
-            return Ok(None);
-        }
         let now = now_millis();
         net.connections.get_mut(&connection).unwrap().connect_time = now;
+        if self.admins.is_ip_banned(&address)
+            || self.admins.is_subnet_banned(&address)
+            || net.provider.connection_info(connection).is_none()
+        {
+            return Ok(None);
+        }
         if self.admins.check_uuid_changes(
             &address,
             &packet.uuid,
@@ -310,23 +314,23 @@ impl NetServer {
             self.kick(net, connection, KickReason::IdInUse)?;
             return Ok(None);
         }
+        let banned = self.admins.get_info(&packet.uuid).banned;
         {
             let session = net.connections.get_mut(&connection).unwrap();
             session.has_begun_connecting = true;
             session.mobile = packet.mobile;
         }
-        let Some(usid) = packet.usid.as_deref() else {
+        let (Some(usid), Some(name)) = (packet.usid.as_deref(), packet.name.as_deref()) else {
             self.kick(net, connection, KickReason::IdInUse)?;
             return Ok(None);
         };
-        let name = packet.name.as_deref().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "ConnectPacket.name is null")
-        })?;
-        if self.admins.is_id_banned(&packet.uuid) || self.admins.is_name_banned(name)? {
+        let raw_name = limit_raw_name(name);
+        let name = raw_name.as_ref();
+        if banned || self.admins.is_name_banned(name)? {
             self.kick(net, connection, KickReason::Banned)?;
             return Ok(None);
         }
-        if now < self.admins.get_kick_time(&packet.uuid, &address) {
+        if now_millis() < self.admins.get_kick_time(&packet.uuid, &address) {
             self.kick(net, connection, KickReason::RecentKick)?;
             return Ok(None);
         }
@@ -376,6 +380,7 @@ impl NetServer {
                 );
             }
             net.kick_message(connection, &message)?;
+            self.admins.save();
             return Ok(None);
         }
         if !self
@@ -414,19 +419,19 @@ impl NetServer {
             return Ok(None);
         }
         if self.headless && settings.get_bool_or("strict", true) {
-            let plain = strip_colors(name).trim().to_lowercase();
+            let plain = plain_name_for_comparison(name);
             if logic.players.iter_group().any(|player| {
-                strip_colors(player.name.as_deref().unwrap())
-                    .trim()
-                    .to_lowercase()
-                    == plain
+                plain_name_for_comparison(player.name.as_deref().unwrap()) == plain
             }) {
                 self.kick(net, connection, KickReason::NameInUse)?;
                 return Ok(None);
             }
+            // UUIDs must be unique across connections, but USIDs are compared
+            // only against Groups.player, not clients still receiving a map.
             let duplicate = net.connections.values().any(|other| {
-                other.id != connection
-                    && (other.uuid == packet.uuid || (other.has_connected && other.usid == usid))
+                let same_usid = other.usid == usid
+                    && other.player.is_some_and(|id| logic.players.player_group.contains(id));
+                other.id != connection && (other.uuid == packet.uuid || same_usid)
             });
             if duplicate {
                 net.connections.get_mut(&connection).unwrap().uuid = packet.uuid;
@@ -434,8 +439,8 @@ impl NetServer {
                 return Ok(None);
             }
         }
-        let name = fix_name(name);
-        if name.trim().is_empty() {
+        let name = fix_limited_name(name);
+        if name.trim_matches(|c: char| (c as u32) <= 32).is_empty() {
             self.kick(net, connection, KickReason::NameEmpty)?;
             return Ok(None);
         }
@@ -788,6 +793,11 @@ impl NetServer {
         };
         let session = &services.net.connections[&connection];
         if !session.has_disconnected && session.has_connected {
+            fire_network_event(
+                logic,
+                services,
+                &mut crate::game::event_type::PlayerLeave { player: player_id },
+            )?;
             if services.settings.get_bool_or("showConnectMessages", true)
                 && services.net.transmits(RpcId::SendMessage)
             {
@@ -1158,10 +1168,10 @@ impl NetServer {
             )?;
         }
         if !logic.players.player_group.is_empty() {
-            if services.settings.get_bool_or("blocksync", false)
-                && now - services.net_server.last_block_sync >= 6000
+            // Vars.loadSettings enables blocksync by default.
+            if services.settings.get_bool_or("blocksync", true)
+                && poll_sync(&mut services.net_server.last_block_sync, 6000)
             {
-                services.net_server.last_block_sync = now;
                 services.net_server.write_block_snapshots(
                     services.net,
                     logic,
@@ -1169,13 +1179,11 @@ impl NetServer {
                 )?;
             }
             if !services.net_server.build_health_changed.is_empty()
-                && now - services.net_server.last_health_sync >= 500
+                && poll_sync(&mut services.net_server.last_health_sync, 500)
             {
-                services.net_server.last_health_sync = now;
                 services.net_server.sync_build_health(services.net, logic)?;
             }
-            if now - services.net_server.last_plan_sync >= 500 {
-                services.net_server.last_plan_sync = now;
+            if poll_sync(&mut services.net_server.last_plan_sync, 500) {
                 services
                     .net_server
                     .write_plan_previews(services.net, logic, local_plans)?;
@@ -1569,7 +1577,41 @@ pub fn send_world_data(
         .send_stream(connection, PACKET_ID_WORLD_STREAM, compressed.finish()?)
 }
 
+// Source: arc/util/Timekeeper.java:poll
+fn poll_sync(last: &mut i64, interval: i64) -> bool {
+    let now = now_millis();
+    if now - *last <= interval {
+        return false;
+    }
+    *last = now;
+    true
+}
+
+fn plain_name_for_comparison(name: &str) -> String {
+    strip_colors(name)
+        .trim_matches(|c: char| (c as u32) <= 32)
+        .to_lowercase()
+}
+
+// Java String.length / substring count UTF-16 units, not code points or bytes.
+fn limit_raw_name(name: &str) -> Cow<'_, str> {
+    const MAX_RAW_NAME_LENGTH: usize = 256;
+    if name.encode_utf16().nth(MAX_RAW_NAME_LENGTH).is_some() {
+        let units = name
+            .encode_utf16()
+            .take(MAX_RAW_NAME_LENGTH)
+            .collect::<Vec<_>>();
+        Cow::Owned(String::from_utf16_lossy(&units))
+    } else {
+        Cow::Borrowed(name)
+    }
+}
+
 pub fn fix_name(name: &str) -> String {
+    fix_limited_name(&limit_raw_name(name))
+}
+
+fn fix_limited_name(name: &str) -> String {
     let mut name = name
         .trim_matches(|c: char| (c as u32) <= 32)
         .replace(['\n', '\t'], "");

@@ -20,7 +20,6 @@ pub(super) struct ForceRuntimeContext<'a, 'b, 'frame, 'services> {
     pub(super) combat: &'a mut CombatWorld,
     pub(super) units: &'a mut UnitWorld,
     pub(super) config: &'a Definition<DefenseBlock>,
-    pub(super) delta: f32,
 }
 impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
     fn phase_valid(&self, building: &Building) -> bool {
@@ -30,7 +29,7 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
         consumer.is_some_and(|consumer| {
             consumer.efficiency(
                 building,
-                self.delta,
+                self.common.delta,
                 ConsumptionState::base(building),
                 ConsumerContext {
                     items: &self.common.world.items,
@@ -72,7 +71,7 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
             .with_force(|config| config.coolant_consumer.clone())?;
         let efficiency = coolant.efficiency(
             building,
-            self.delta,
+            self.common.delta,
             ConsumptionState::base(building),
             ConsumerContext {
                 items: &self.common.world.items,
@@ -88,7 +87,7 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
                 .unwrap();
             coolant.update(
                 building,
-                self.delta,
+                self.common.delta,
                 ConsumerContext {
                     items: &self.common.world.items,
                     liquids: &self.common.world.liquids,
@@ -223,6 +222,7 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
 pub(super) struct RuntimeContext<'a, 'frame, 'services> {
     pub(super) world: &'a mut World,
     pub(super) frame: &'a mut UnitFrameContext<'frame, 'services>,
+    pub(super) delta: f32,
     pub(super) events: &'a mut Vec<DefenseEvent>,
 }
 impl MendContext for RuntimeContext<'_, '_, '_> {
@@ -230,10 +230,7 @@ impl MendContext for RuntimeContext<'_, '_, '_> {
         self.world.time
     }
     fn check_suppression(&mut self, building: &Building) -> bool {
-        building.is_heal_suppressed(
-            self.world.resolve_block(&building.block).suppressable,
-            self.world.time,
-        )
+        super::leaf_context::check_suppression(self.world, self.frame, building, self.delta)
     }
     fn timer(&mut self, building: &mut Building, timer: i32, interval: f32) -> bool {
         building.timer(timer as usize, interval, self.world.time)

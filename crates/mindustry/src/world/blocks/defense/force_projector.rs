@@ -52,6 +52,8 @@ impl ForceProjector {
         block.has_liquids = true;
         block.has_items = true;
         block.env_enabled |= env::SPACE;
+        block.ambient_sound = "loopShield".into();
+        block.ambient_sound_volume = 0.1;
         block.flags = vec![BlockFlag::Shield];
         let coolant = ConsumeCoolant::new(0.1);
         let coolant = block.add_consumer(Consumer::Coolant(coolant));
@@ -90,7 +92,7 @@ impl ForceProjector {
     pub fn init(&mut self, block: &mut Block) {
         block.clip_size = block
             .clip_size
-            .max((self.radius + self.phase_radius_boost + 3.0) * 2.0);
+            .max(block.size as f32 * 8.0 + (self.radius + self.phase_radius_boost + 3.0) * 2.0);
     }
 }
 

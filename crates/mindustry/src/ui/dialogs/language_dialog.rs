@@ -1,8 +1,9 @@
 // Source: core/src/mindustry/ui/dialogs/LanguageDialog.java
-use super::settings_menu_dialog::SettingsChange;
+use super::settings_menu_dialog::{SettingsChange, SettingsScroll};
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
     element::{Bounds, WHITE, rgba},
+    fonts::icon_code,
 };
 use crate::{
     arc::settings::{SettingValue, Settings},
@@ -17,7 +18,7 @@ pub struct LanguageDialog {
     width: f32,
     height: f32,
     scale: f32,
-    scroll: f32,
+    scroll: SettingsScroll,
     pointer: [f32; 2],
     pressed: Option<usize>,
 }
@@ -38,33 +39,42 @@ impl LanguageDialog {
         locales.sort_by_key(|locale| Self::get_display_name(locale).to_lowercase());
         locales.push("router".into());
         self.locales = locales;
+        self.scroll = SettingsScroll::default();
+    }
+    fn locale_code(locale: &str) -> &str {
+        match locale {
+            "in_ID" => "id_ID",
+            _ => locale,
+        }
     }
     pub fn get_display_name(locale: &str) -> String {
-        let code = locale.replace("in_ID", "id_ID");
+        let code = Self::locale_code(locale);
         DISPLAY_NAMES
             .iter()
             .find(|(name, _)| *name == code)
-            .map(|(_, name)| (*name).to_owned())
-            .unwrap_or(code)
+            .map_or(code, |(_, name)| *name)
+            .to_owned()
+    }
+    fn exact_locale(&self, code: &str) -> Option<&String> {
+        self.locales
+            .iter()
+            .find(|locale| Self::locale_code(locale) == Self::locale_code(code))
     }
     pub fn find_closest_locale(&self, system_locale: &str) -> String {
-        if let Some(locale) = self
-            .locales
-            .iter()
-            .find(|locale| locale.as_str() == system_locale)
-        {
+        if let Some(locale) = self.exact_locale(system_locale) {
             return locale.clone();
         }
         let language = system_locale.split('_').next().unwrap();
         self.locales
             .iter()
-            .find(|locale| locale.split('_').next() == Some(language))
+            .find(|locale| Self::locale_code(locale).split('_').next() == Some(language))
             .cloned()
             .unwrap_or_else(|| "en".into())
     }
     pub fn show(&mut self, settings: &mut Settings, system_locale: &str) -> Vec<UiAction> {
         self.shown = true;
-        self.scroll = 0.0;
+        self.scroll.release();
+        self.pressed = None;
         self.selected = settings
             .get_string("locale")
             .expect("Client locale default is registered")
@@ -78,27 +88,45 @@ impl LanguageDialog {
                 value: Some(value),
             })];
         }
+        if let Some(locale) = self.exact_locale(&self.selected) {
+            self.selected = locale.clone();
+        }
         Vec::new()
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
         self.height = height;
         self.scale = scale;
+        self.scroll.resize(self.pane(), self.content_height());
+    }
+    fn content_height(&self) -> f32 {
+        self.locales.len() as f32 * 50.0 * self.scale
     }
     fn pane(&self) -> Bounds {
+        let available = self.height - 154.0 * self.scale;
+        let height = self.content_height().min(available);
+        let scrollbar = if height < self.content_height() {
+            SettingsScroll::WIDTH
+        } else {
+            0.0
+        };
+        let width = ((448.0 + scrollbar) * self.scale).min(self.width);
         Bounds::new(
-            self.width / 2.0 - 224.0 * self.scale,
-            82.0 * self.scale,
-            448.0 * self.scale,
-            self.height - 154.0 * self.scale,
+            (self.width - width) / 2.0,
+            82.0 * self.scale + (available - height) / 2.0,
+            width,
+            height,
         )
     }
     fn button(&self, index: usize) -> Bounds {
         let pane = self.pane();
+        let content = self.content_height();
+        let width = SettingsScroll::content_width(pane, content, self.scale);
         Bounds::new(
             pane.x + 24.0 * self.scale,
-            pane.y + pane.height + self.scroll - (index + 1) as f32 * 50.0 * self.scale,
-            400.0 * self.scale,
+            pane.y + pane.height + self.scroll.offset(pane, content)
+                - (index + 1) as f32 * 50.0 * self.scale,
+            width - 48.0 * self.scale,
             50.0 * self.scale,
         )
     }
@@ -123,17 +151,26 @@ impl LanguageDialog {
         None
     }
     pub fn input(&mut self, input: UiInput, settings: &mut Settings) -> Vec<UiAction> {
+        let pane = self.pane();
+        let height = self.content_height();
         match input {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::KeyEscape => self.shown = false,
-            UiInput::Scroll { amount } => {
-                self.scroll = (self.scroll + amount * 40.0 * self.scale).clamp(
-                    0.0,
-                    (self.locales.len() as f32 * 50.0 * self.scale - self.pane().height).max(0.0),
-                )
+            UiInput::PointerMoved { x, y } => {
+                if self.scroll.drag(self.pointer, [x, y], pane, height, self.scale) {
+                    self.pressed = None;
+                }
+                self.pointer = [x, y];
             }
-            UiInput::PointerDown => self.pressed = self.hit(),
+            UiInput::KeyEscape => self.shown = false,
+            UiInput::Scroll { amount } => self.scroll.wheel(amount, pane, height),
+            UiInput::PointerDown => {
+                self.pressed = if self.scroll.press(self.pointer, pane, height, self.scale) {
+                    None
+                } else {
+                    self.hit()
+                };
+            }
             UiInput::PointerUp => {
+                self.scroll.release();
                 let pressed = self.pressed.take();
                 if pressed == self.hit() {
                     match pressed {
@@ -176,19 +213,22 @@ impl LanguageDialog {
             FontKind::Default,
         );
         list.rect(
-            self.width / 2.0 - 224.0 * self.scale,
+            4.0 * self.scale,
             self.height - 54.0 * self.scale,
-            448.0 * self.scale,
+            self.width - 8.0 * self.scale,
             3.0 * self.scale,
         );
-        list.push_clip(self.pane().rect());
+        let pane = self.pane();
+        list.push_clip(pane.rect());
         for (index, locale) in self.locales.iter().enumerate() {
             let button = self.button(index);
             let state = if self.pressed == Some(index) {
                 "down"
             } else if self.selected == *locale {
                 "checked"
-            } else if button.contains(self.pointer[0], self.pointer[1]) {
+            } else if pane.contains(self.pointer[0], self.pointer[1])
+                && button.contains(self.pointer[0], self.pointer[1])
+            {
                 "over"
             } else {
                 "up"
@@ -199,16 +239,17 @@ impl LanguageDialog {
                 .unwrap()
                 .draw(list, button, self.scale, 1.0);
             list.color = WHITE;
-            list.text(
+            list.text_wrapped(
                 Self::get_display_name(locale),
-                [self.width / 2.0, button.y + button.height / 2.0],
+                [button.x + button.width / 2.0, button.y + button.height / 2.0],
+                button.width,
                 self.scale,
-                0.0,
                 align::CENTER,
                 FontKind::Default,
             );
         }
         list.pop_clip();
+        self.scroll.draw(list, styles, pane, self.content_height(), self.scale);
         let back = self.back();
         let state = if self.pressed == Some(usize::MAX) {
             "down"
@@ -223,9 +264,14 @@ impl LanguageDialog {
             .unwrap()
             .draw(list, back, self.scale, 1.0);
         list.color = WHITE;
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code("left").unwrap(),
+            [back.x + 28.0 * self.scale, back.y + back.height / 2.0],
+        );
         list.text(
             bundle.resolve("@back"),
-            [self.width / 2.0, back.y + back.height / 2.0],
+            [self.width / 2.0 + 16.0 * self.scale, back.y + back.height / 2.0],
             self.scale,
             0.0,
             align::CENTER,

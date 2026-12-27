@@ -143,7 +143,7 @@ impl MendBuild {
             let mut any = false;
             for id in context.nearby_buildings(&self.base, range) {
                 if id == self.base.id {
-                    if self.base.damaged() && can_heal {
+                    if self.base.damaged() {
                         let (heal_percent, phase_boost) = definition
                             .with_mend(|config| (config.heal_percent, config.phase_boost));
                         let amount = self.base.max_health
@@ -163,7 +163,7 @@ impl MendBuild {
                     continue;
                 }
                 let other = context.building(id);
-                if other.health < other.max_health && !context.is_heal_suppressed(id) {
+                if other.damaged() && !context.is_heal_suppressed(id) {
                     let (heal_percent, phase_boost) =
                         definition.with_mend(|config| (config.heal_percent, config.phase_boost));
                     let amount = other.max_health * (heal_percent + self.phase_heat * phase_boost)

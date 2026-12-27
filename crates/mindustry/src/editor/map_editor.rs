@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     TeamId, TilePosition,
+    arc::math::{Mathf, geom::Geometry},
     core::World,
     core::runtime_context::UnitFrameContext,
     ctype::ContentRef,
@@ -71,19 +72,21 @@ impl MapEditor {
         self.draw_block = stone.clone();
         self.tags.clear();
         self.loading = true;
-        world.resize(width, height);
-        let air = world.block_ref(crate::content::Blocks::AIR);
-        for tile in world.tiles.iter_mut() {
-            *tile = Tile::with_editor_blocks(
-                tile.x as i32,
-                tile.y as i32,
-                stone.clone(),
-                air.clone(),
-                air.clone(),
-            );
-        }
+        Self::create_tiles(world, width, height, &stone);
         self.invalidations.resized = Some((width, height));
         self.loading = false;
+    }
+
+    fn create_tiles(world: &mut World, width: i32, height: i32, stone: &ContentRef) {
+        world.resize(width, height);
+        let stone = world.resolve_block(stone).id;
+        for x in 0..width {
+            for y in 0..height {
+                let index = (y * width + x) as usize;
+                world.create_map_tile(index, stone, crate::content::Blocks::AIR);
+                world.tiles.geti_mut(index).kind = crate::world::tile::TileKind::Editor;
+            }
+        }
     }
 
     pub fn begin_edit_map(
@@ -98,22 +101,28 @@ impl MapEditor {
     ) -> std::io::Result<()> {
         self.clear_op();
         self.brush_size = 1.0;
-        self.draw_block = stone.clone();
+        self.draw_block = stone;
         self.tags = map.tags.clone();
         self.loading = true;
-        world.resize(map.width, map.height);
-        let air = world.block_ref(crate::content::Blocks::AIR);
-        for tile in world.tiles.iter_mut() {
-            *tile = Tile::with_editor_blocks(
-                tile.x as i32,
-                tile.y as i32,
-                stone.clone(),
-                air.clone(),
-                air.clone(),
-            );
+        // MapIO replaces the grid entries. Mark those actual tiles, including
+        // multiblock proxies, before World.endMapLoad dispatches its events.
+        crate::io::map_io::load_map_with(
+            &map.file,
+            world,
+            registry,
+            Some(&mut |_, world| {
+                for tile in world.tiles.iter_mut() {
+                    tile.kind = crate::world::tile::TileKind::Editor;
+                }
+                Ok(())
+            }),
+            combat,
+            access,
+            frame,
+        )?;
+        if !frame.services.headless {
+            self.resize_renderer(world);
         }
-        crate::io::map_io::load_map(&map.file, world, registry, combat, access, frame)?;
-        self.invalidations.resized = Some((world.width(), world.height()));
         self.loading = false;
         Ok(())
     }
@@ -135,14 +144,7 @@ impl MapEditor {
         self.brush_size = 1.0;
         self.draw_block = world.block_ref(Blocks::STONE);
         self.tags.clear();
-        world.resize(width, height);
-        for x in 0..width {
-            for y in 0..height {
-                let index = (y * width + x) as usize;
-                world.create_map_tile(index, Blocks::STONE, Blocks::AIR);
-                world.tiles.geti_mut(index).kind = crate::world::tile::TileKind::Editor;
-            }
-        }
+        Self::create_tiles(world, width, height, &self.draw_block);
         self.loading = true;
         for index in 0..(width * height) as usize {
             let x = index as i32 % width;
@@ -188,13 +190,7 @@ impl MapEditor {
         }
         self.loading = false;
         if !frame.services.headless {
-            // EditorRenderer.resize clears StaticWall darkness before recaching.
-            for tile in world.tiles.iter_mut() {
-                if world.environment.static_wall(&tile.block).is_some() {
-                    tile.data = 0;
-                }
-            }
-            self.invalidations.resized = Some((width, height));
+            self.resize_renderer(world);
         }
         Ok(())
     }
@@ -320,13 +316,7 @@ impl MapEditor {
             let building = world.buildings.remove(&id).unwrap();
             world.finish_removed_building(building);
         }
-        // EditorRenderer.resize clears darkness before its full recache.
-        for tile in world.tiles.iter_mut() {
-            if world.environment.static_wall(&tile.block).is_some() {
-                tile.data = 0;
-            }
-        }
-        self.invalidations.resized = Some((size.width, size.height));
+        self.resize_renderer(world);
         self.loading = false;
         Ok(())
     }
@@ -422,11 +412,49 @@ impl MapEditor {
     pub fn draw_blocks(
         &mut self,
         world: &mut World,
+        x: i32,
+        y: i32,
+        square: bool,
+        force_overlay: bool,
+        mut tester: impl FnMut(&World, &Tile) -> bool,
+        place_ended: impl FnMut(
+            &mut World,
+            i32,
+            i32,
+            &ContentRef,
+            i32,
+            &mut CombatWorld,
+            &mut UnitCombatAccess<'_>,
+            &mut UnitFrameContext<'_, '_>,
+        ) -> std::io::Result<()>,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        self.draw_blocks_filtered(
+            world,
+            x,
+            y,
+            square,
+            force_overlay,
+            |world, x, y| tester(world, world.tiles.getn(x, y)),
+            place_ended,
+            combat,
+            access,
+            frame,
+        )
+    }
+
+    // Spray rolls once at the point of drawing, interleaved with any RNG used
+    // by placement. The multiblock branch bypasses the tester entirely.
+    pub(super) fn draw_blocks_filtered(
+        &mut self,
+        world: &mut World,
         mut x: i32,
         mut y: i32,
         square: bool,
         force_overlay: bool,
-        mut tester: impl FnMut(&World, &Tile) -> bool,
+        mut tester: impl FnMut(&mut World, i32, i32) -> bool,
         mut place_ended: impl FnMut(
             &mut World,
             i32,
@@ -445,8 +473,8 @@ impl MapEditor {
         let team = self.draw_team;
         let rotation = self.rotation;
         if block.is_multiblock() {
-            x = x.clamp((block.size - 1) / 2, world.width() - block.size / 2 - 1);
-            y = y.clamp((block.size - 1) / 2, world.height() - block.size / 2 - 1);
+            x = Mathf::clamp_int(x, (block.size - 1) / 2, world.width() - block.size / 2 - 1);
+            y = Mathf::clamp_int(y, (block.size - 1) / 2, world.height() - block.size / 2 - 1);
             if !self.has_overlap(world, x, y) {
                 let reference = self.draw_block.clone();
                 EditorTile::set_block(
@@ -466,12 +494,10 @@ impl MapEditor {
                     continue;
                 }
                 let (wx, wy) = (x + rx, y + ry);
-                let Some(tile) = world.tile(wx, wy) else {
-                    continue;
-                };
-                if !tester(world, tile) {
+                if !world.tiles.in_bounds(wx, wy) || !tester(world, wx, wy) {
                     continue;
                 }
+                let tile = world.tiles.getn(wx, wy);
                 let old_data = TileOpData::get(tile.data, tile.floor_data, tile.overlay_data);
                 let old_extra_data = tile.extra_data;
                 let record_data = world.resolve_block(&self.draw_block).save_data
@@ -569,16 +595,6 @@ impl MapEditor {
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        const D8: [(i32, i32); 8] = [
-            (1, 0),
-            (1, 1),
-            (0, 1),
-            (-1, 1),
-            (-1, 0),
-            (-1, -1),
-            (0, -1),
-            (1, -1),
-        ];
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
             if !world.resolve_block(&tile.block).is_static() || tile.block == cliff {
@@ -586,9 +602,9 @@ impl MapEditor {
             }
             let (x, y) = (tile.x as i32, tile.y as i32);
             let mut rotation = 0;
-            for (bit, (dx, dy)) in D8.iter().copied().enumerate() {
+            for (bit, offset) in Geometry::D8.into_iter().enumerate() {
                 if world
-                    .tile(x + dx, y + dy)
+                    .tile(x + offset.x, y + offset.y)
                     .is_some_and(|other| !world.resolve_block(&other.block).is_static())
                 {
                     rotation |= 1 << bit;

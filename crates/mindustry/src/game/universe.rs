@@ -259,11 +259,13 @@ impl Universe {
                     planets[planet.solar_system as usize].position,
                     self.secondsf(network_client),
                 );
-                let alpha = Mathf::clamp(
-                    (light - planet.light_src_from) / (planet.light_src_to - planet.light_src_from)
-                        * (planet.light_dst_to - planet.light_dst_from)
-                        + planet.light_dst_from,
-                );
+                let alpha = Mathf::clamp(Mathf::map(
+                    light,
+                    planet.light_src_from,
+                    planet.light_src_to,
+                    planet.light_dst_from,
+                    planet.light_dst_to,
+                ));
                 state.rules.ambient_light.a = 1.0 - alpha;
                 state.rules.lighting = !Mathf::equal(alpha, 1.0);
             }
@@ -378,9 +380,11 @@ impl Universe {
                                 && sector.info.production.entry(item).or_default().mean < 0.0
                                 && stat.mean > 0.0
                             {
-                                stat.mean = (sector.info.last_imported.get(item) as f32
-                                    / new_seconds_passed as f32)
-                                    .min(stat.mean);
+                                stat.mean = Mathf::min(
+                                    sector.info.last_imported.get(item) as f32
+                                        / new_seconds_passed as f32,
+                                    stat.mean,
+                                );
                             }
                         }
                     }
@@ -405,7 +409,8 @@ impl Universe {
                         })
                         .count();
                     if count > 0
-                        && world.rng.chance(
+                        && Mathf::chance(
+                            &mut world.rng,
                             (Self::BASE_INVASION_CHANCE * (0.8 + (count - 1) as f32 * 0.3)) as f64,
                         )
                     {

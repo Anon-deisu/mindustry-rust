@@ -6,11 +6,12 @@ use crate::ui::{
     warning_bar::WarningBar,
 };
 use crate::{
-    arc::graphics::Color,
+    arc::{graphics::Color, util::Time},
     graphics::{
         Pal,
         draw::{DrawList, FontKind, RegionSource, align},
     },
+    input::Key,
 };
 
 pub struct LoadingFragment {
@@ -34,6 +35,7 @@ pub struct LoadingFragment {
     button_bounds: Bounds,
     pointer: [f32; 2],
     pressed: bool,
+    visual_pressed_until: i64,
 }
 impl Default for LoadingFragment {
     fn default() -> Self {
@@ -58,6 +60,7 @@ impl Default for LoadingFragment {
             button_bounds: Bounds::default(),
             pointer: [0.0; 2],
             pressed: false,
+            visual_pressed_until: 0,
         }
     }
 }
@@ -124,6 +127,8 @@ impl LoadingFragment {
         self.cancel = Some(Box::new(listener));
     }
     pub fn show(&mut self, text: impl Into<String>) {
+        self.pressed = false;
+        self.visual_pressed_until = 0;
         self.button_visible = false;
         self.cancel = None;
         self.showing_progress = false;
@@ -136,6 +141,7 @@ impl LoadingFragment {
     }
     pub fn hide(&mut self) {
         self.fading = Some((0.0, self.alpha));
+        self.pressed = false;
         self.button_visible = false;
         self.touchable = false;
     }
@@ -161,7 +167,10 @@ impl LoadingFragment {
                 self.pressed = self.button_visible
                     && self
                         .button_bounds
-                        .contains(self.pointer[0], self.pointer[1])
+                        .contains(self.pointer[0], self.pointer[1]);
+                if self.pressed {
+                    self.visual_pressed_until = Time::millis() + 100;
+                }
             }
             UiInput::PointerUp => {
                 let click = self.pressed
@@ -175,7 +184,9 @@ impl LoadingFragment {
                     }
                 }
             }
-            UiInput::KeyEscape if self.button_visible => {
+            UiInput::KeyEscape | UiInput::KeyBindingEvent(Key::Back | Key::Escape)
+                if self.button_visible =>
+            {
                 if let Some(cancel) = &mut self.cancel {
                     cancel();
                 }
@@ -201,39 +212,48 @@ impl LoadingFragment {
             self.scale,
             self.alpha,
         );
-        let label_height = metrics.line_height(FontKind::Outline, self.scale);
-        // Fixed source Table rows, with adjacent cell padding collapsed by Table.layout.
-        let top = self.height / 2.0 + (357.0 * self.scale + label_height) / 2.0;
-        let upper = top - (133.0 + 24.0) * self.scale;
+        let label = super::hud_fragment::label_text(bundle, &self.label);
+        let scale = self.scale;
+        let label_height = metrics.wrapped_height(label, FontKind::Outline, scale, 0.0);
+        // Table retains invisible rows and adds both cells' padding: 3 below
+        // the progress bar, then 20 above the button. Round from the top.
+        let width = self.width;
+        let height = self.height;
+        let top = (height - 360.0 * scale - label_height) / 2.0;
+        let row = |offset: f32, row_width: f32, row_height: f32| {
+            Bounds::new(
+                ((width - row_width) / 2.0).round(),
+                height - (top + offset).round() - row_height.round(),
+                row_width.round(),
+                row_height.round(),
+            )
+        };
+        let label_width = metrics.width(label, FontKind::Outline, scale);
+        let table_width = width.max(506.0 * scale).max(label_width + 20.0 * scale);
         self.warning.draw(
             list,
-            Bounds::new(0.0, upper, self.width, 24.0 * self.scale),
+            row(133.0 * scale, table_width, 24.0 * scale),
             self.alpha,
-            self.scale,
+            scale,
         );
-        let label_y = upper - 10.0 * self.scale - label_height / 2.0;
-        list.color = alpha(self.label_color, self.alpha);
+        let label_bounds = row(167.0 * scale, label_width, label_height);
+        list.color = alpha(self.label_color, self.label_color.a * self.alpha);
         list.text(
-            bundle.resolve(&self.label),
-            [self.width / 2.0, label_y],
+            label,
+            [label_bounds.x, label_bounds.y + label_bounds.height / 2.0],
             self.scale,
             0.0,
-            align::CENTER,
+            align::LEFT,
             FontKind::Outline,
         );
-        let lower = upper - 20.0 * self.scale - label_height - 24.0 * self.scale;
         self.warning.draw(
             list,
-            Bounds::new(0.0, lower, self.width, 24.0 * self.scale),
+            row(177.0 * scale + label_height, table_width, 24.0 * scale),
             self.alpha,
-            self.scale,
+            scale,
         );
-        let progress_bounds = Bounds::new(
-            self.width / 2.0 - 250.0 * self.scale,
-            lower - 46.0 * self.scale,
-            500.0 * self.scale,
-            40.0 * self.scale,
-        );
+        let progress_bounds = row(207.0 * scale + label_height, 500.0 * scale, 40.0 * scale);
+        self.button_bounds = row(270.0 * scale + label_height, 250.0 * scale, 70.0 * scale);
         if self.showing_progress {
             let progress = self.sample_progress();
             self.bar.name = format!("{}%", (progress * 100.0) as i32);
@@ -247,31 +267,28 @@ impl LoadingFragment {
                 atlas.region("bar-top").width,
             );
         }
-        self.button_bounds = Bounds::new(
-            self.width / 2.0 - 125.0 * self.scale,
-            progress_bounds.y - 90.0 * self.scale,
-            250.0 * self.scale,
-            70.0 * self.scale,
-        );
         if self.button_visible {
+            let over = self.button_bounds.contains(self.pointer[0], self.pointer[1]);
+            let background = if (self.pressed && over) || self.visual_pressed_until > Time::millis()
+            {
+                "down"
+            } else if over {
+                "over"
+            } else {
+                "up"
+            };
             styles
                 .get("defaultt")
-                .drawable(if self.pressed {
-                    "down"
-                } else if self
-                    .button_bounds
-                    .contains(self.pointer[0], self.pointer[1])
-                {
-                    "over"
-                } else {
-                    "up"
-                })
+                .drawable(background)
                 .unwrap()
                 .draw(list, self.button_bounds, self.scale, self.alpha);
             list.color = alpha(WHITE, self.alpha);
             list.text(
                 bundle.resolve("@cancel"),
-                [self.width / 2.0, self.button_bounds.y + 35.0 * self.scale],
+                [
+                    self.button_bounds.x + self.button_bounds.width / 2.0,
+                    self.button_bounds.y + self.button_bounds.height / 2.0,
+                ],
                 self.scale,
                 0.0,
                 align::CENTER,

@@ -313,16 +313,7 @@ impl AIController {
                     }
                     shoot = self.bomber_target.is_some();
                 }
-                let aim = Predict::intercept_moving(
-                    Vec2::new(unit.x, unit.y),
-                    Vec2::new(unit.delta_x, unit.delta_y),
-                    target.position,
-                    target.delta,
-                    Vec2::new(0.0, 0.0),
-                    bullet.keep_velocity,
-                    bullet.speed,
-                    context.delta,
-                );
+                let aim = Predict::intercept_bullet(unit, &target, bullet, context.delta);
                 unit.mounts[index].aim_x = aim.x;
                 unit.mounts[index].aim_y = aim.y;
             }
@@ -363,16 +354,7 @@ impl AIController {
                 let target =
                     context.target_with_detached(self.target.as_ref().unwrap(), Some(unit));
                 let bullet = &context.combat.bullet_types[definition.weapons[0].bullet as usize];
-                let aim = Predict::intercept_moving(
-                    Vec2::new(unit.x, unit.y),
-                    Vec2::new(unit.delta_x, unit.delta_y),
-                    target.position,
-                    target.delta,
-                    Vec2::new(0.0, 0.0),
-                    bullet.keep_velocity,
-                    bullet.speed,
-                    context.delta,
-                );
+                let aim = Predict::intercept_bullet(unit, &target, bullet, context.delta);
                 unit.look_at(
                     Angles::angle_between(unit.x, unit.y, aim.x, aim.y),
                     definition,

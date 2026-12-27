@@ -5,6 +5,7 @@ use crate::{
         graphics::Color,
         math::{Mathf, Vec2},
     },
+    entities::effect::lines,
     graphics::{DrawList, Drawf, Pal},
 };
 #[derive(Clone, Debug)]
@@ -80,22 +81,17 @@ impl LaserBulletType {
         let mut compound = 1.0;
         let mut endpoint = Vec2::ZERO;
         endpoint.trns(bullet.rotation(), length);
-        draw.line(
-            [bullet.x, bullet.y],
-            [bullet.x + endpoint.x, bullet.y + endpoint.y],
-        );
+        let (end_x, end_y) = (bullet.x + endpoint.x, bullet.y + endpoint.y);
+        lines::line(draw, bullet.x, bullet.y, end_x, end_y, true);
         for &color in &self.colors {
             draw.color = color;
             width *= self.length_falloff;
             draw.stroke = width * fout;
-            draw.line(
-                [bullet.x, bullet.y],
-                [bullet.x + endpoint.x, bullet.y + endpoint.y],
-            );
+            lines::line(draw, bullet.x, bullet.y, end_x, end_y, false);
             Drawf::tri(
                 draw,
-                bullet.x + endpoint.x,
-                bullet.y + endpoint.y,
+                end_x,
+                end_y,
                 draw.stroke,
                 width * 2.0 + self.width / 2.0,
                 bullet.rotation(),

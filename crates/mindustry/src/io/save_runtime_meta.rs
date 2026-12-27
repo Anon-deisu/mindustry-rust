@@ -113,7 +113,13 @@ pub fn build_metadata(
             .to_string(),
         ),
         ("build", context.build.to_string()),
-        ("mapname", state.map.name().to_owned()),
+        (
+            "mapname",
+            result
+                .get("name")
+                .cloned()
+                .unwrap_or_else(|| state.map.name().to_owned()),
+        ),
         ("wave", state.wave.to_string()),
         ("tick", state.tick.to_string()),
         ("wavetime", state.wavetime.to_string()),

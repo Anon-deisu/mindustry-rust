@@ -4,8 +4,9 @@ use crate::{
     arc::{
         graphics::Color,
         settings::{SettingValue, Settings},
+        util::strings::parse_int,
     },
-    graphics::draw::DrawList,
+    graphics::draw::{DrawList, FontKind, align},
     ui::{Bundle, Styles, UiInput, element::Bounds},
 };
 
@@ -29,7 +30,7 @@ pub struct HostDialog {
     pub error: Option<String>,
     frame: DialogFrame,
     focused: usize,
-    info: bool,
+    info: Option<&'static str>,
 }
 impl Default for HostDialog {
     fn default() -> Self {
@@ -44,7 +45,7 @@ impl Default for HostDialog {
             error: None,
             frame: DialogFrame::default(),
             focused: 1,
-            info: false,
+            info: None,
         }
     }
 }
@@ -57,13 +58,16 @@ impl HostDialog {
     }
     pub fn show(&mut self) {
         self.shown = true;
+        self.focused = 1;
         self.error = None;
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
     }
     pub fn valid_port(&self) -> Option<u16> {
-        self.port.parse::<u16>().ok().filter(|port| *port != 0)
+        u16::try_from(parse_int(&self.port, i32::MIN))
+            .ok()
+            .filter(|port| *port > 0)
     }
     pub fn hosted(&mut self) {
         self.hosting = false;
@@ -79,7 +83,7 @@ impl HostDialog {
     pub fn show_info_once(&mut self, settings: &mut Settings) {
         if !self.steam && !settings.get_bool_or("hostinfo", false) {
             settings.put("hostinfo", SettingValue::Bool(true));
-            self.info = true;
+            self.info = Some("@host.info");
         }
     }
     fn rect(&self, id: usize) -> Bounds {
@@ -123,7 +127,7 @@ impl HostDialog {
         }
     }
     fn hit(&self) -> Option<usize> {
-        if self.info {
+        if self.info.is_some() {
             return self.frame.hits([(0, self.rect(0), true)]);
         }
         self.frame.hits((0..=6).map(|id| {
@@ -140,9 +144,9 @@ impl HostDialog {
             )
         }))
     }
-    fn host(&mut self, bundle: &Bundle) -> Vec<HostCommand> {
+    fn host(&mut self) -> Vec<HostCommand> {
         if self.name.trim().is_empty() {
-            self.error = Some(bundle.resolve("@noname").into());
+            self.info = Some("@noname");
             return Vec::new();
         }
         self.hosting = true;
@@ -151,13 +155,11 @@ impl HostDialog {
             port: self.valid_port().unwrap(),
         }]
     }
-    pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<HostCommand> {
+    pub fn input(&mut self, event: UiInput, _bundle: &Bundle) -> Vec<HostCommand> {
         match event {
             UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
             UiInput::KeyEscape if !self.hosting => {
-                if self.info {
-                    self.info = false;
-                } else {
+                if self.info.take().is_none() {
                     self.shown = false;
                 }
             }
@@ -166,12 +168,12 @@ impl HostDialog {
                 let pressed = self.frame.pressed.take();
                 if let Some(id) = self.hit().filter(|id| Some(*id) == pressed) {
                     match id {
-                        0 if self.info => self.info = false,
+                        0 if self.info.is_some() => self.info = None,
                         0 => self.shown = false,
                         1 | 3 => self.focused = id,
                         2 => return vec![HostCommand::ChooseColor],
-                        4 => return self.host(bundle),
-                        5 => self.info = true,
+                        4 => return self.host(),
+                        5 => self.info = Some("@host.info"),
                         6 => {
                             self.friends_only = !self.friends_only;
                             return vec![HostCommand::FriendsOnly(self.friends_only)];
@@ -180,10 +182,11 @@ impl HostDialog {
                     }
                 }
             }
-            UiInput::KeyEnter if !self.hosting && !self.info && self.valid_port().is_some() => {
-                return self.host(bundle);
+            UiInput::KeyEnter if self.info.is_some() => self.info = None,
+            UiInput::KeyEnter if !self.hosting && self.valid_port().is_some() => {
+                return self.host();
             }
-            UiInput::Text(text) if !self.hosting && !self.info => {
+            UiInput::Text(text) if !self.hosting && self.info.is_none() => {
                 if self.focused == 1 {
                     append_text(&mut self.name, &text, 40);
                     return vec![HostCommand::Name(self.name.clone())];
@@ -194,7 +197,7 @@ impl HostDialog {
                     .map(|port| vec![HostCommand::Port(port)])
                     .unwrap_or_default();
             }
-            UiInput::KeyBackspace if !self.hosting && !self.info => {
+            UiInput::KeyBackspace if !self.hosting && self.info.is_none() => {
                 if self.focused == 1 {
                     self.name.pop();
                     return vec![HostCommand::Name(self.name.clone())];
@@ -205,16 +208,18 @@ impl HostDialog {
                     .map(|port| vec![HostCommand::Port(port)])
                     .unwrap_or_default();
             }
-            UiInput::KeyTab if !self.info => self.focused = if self.focused == 1 { 3 } else { 1 },
+            UiInput::KeyTab if !self.hosting && self.info.is_none() => {
+                self.focused = if self.focused == 1 { 3 } else { 1 };
+            }
             _ => {}
         }
         Vec::new()
     }
     pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
         self.frame.background(list, bundle, styles, "@hostserver");
-        if self.info {
+        if let Some(info) = self.info {
             self.frame
-                .label(list, bundle, "@host.info", self.frame.center(500.0, 240.0));
+                .message(list, bundle.resolve(info), self.frame.center(400.0, 240.0));
             self.frame
                 .button(list, bundle, styles, 0, self.rect(0), "@ok", true);
             list.reset();
@@ -222,16 +227,14 @@ impl HostDialog {
         }
         for (id, text) in [(1, "@name"), (3, "@server.port")] {
             let b = self.rect(id);
-            self.frame.label(
-                list,
-                bundle,
-                text,
-                Bounds::new(
-                    b.x - 74.0 * self.frame.scale,
-                    b.y,
-                    70.0 * self.frame.scale,
-                    b.height,
-                ),
+            list.color = Color::WHITE;
+            list.text(
+                bundle.resolve(text),
+                [b.x - 10.0 * self.frame.scale, b.y + b.height / 2.0],
+                self.frame.scale,
+                0.0,
+                align::RIGHT,
+                FontKind::Default,
             );
         }
         self.frame
@@ -243,9 +246,8 @@ impl HostDialog {
             self.focused == 3,
             self.valid_port().is_some(),
         );
-        let color = self.rect(2);
-        list.color = self.color;
-        list.rect(color.x, color.y, color.width, color.height);
+        self.frame
+            .player_color(list, styles, 2, self.rect(2), self.color);
         self.frame.button(
             list,
             bundle,

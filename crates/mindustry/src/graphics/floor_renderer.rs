@@ -1,19 +1,25 @@
 // Source: core/src/mindustry/graphics/FloorRenderer.java
+// Source: core/src/mindustry/core/Renderer.java
 // Source: core/src/mindustry/world/blocks/environment/Floor.java
+// Source: core/src/mindustry/world/blocks/environment/SpawnBlock.java
+// Source: core/src/mindustry/world/blocks/environment/EmptyFloor.java
 //! Floor draw and chunk invalidation port. Cached CPU commands currently feed
 //! the desktop batch; packed GPU mesh upload and surface shader passes remain.
 use super::{
     Layer,
     cache_layer::CacheLayer,
-    draw::{DrawList, RegionSource},
+    draw::{DrawList, Primitive, RegionSource},
 };
 use crate::{
-    arc::math::Mathf,
+    arc::math::{Mathf, geom::Rect},
     core::World,
     ctype::ContentRef,
     world::{
-        Block, BlockKind, Tile,
-        blocks::{environment::Floor, tile_bitmask::TileBitmask},
+        Block, BlockKind, TILE_SIZE, Tile,
+        blocks::{
+            environment::{EnvironmentBlock, Floor},
+            tile_bitmask::TileBitmask,
+        },
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,6 +42,16 @@ pub struct Viewport {
     pub y: f32,
     pub width: f32,
     pub height: f32,
+}
+impl Viewport {
+    pub(super) fn bounds(self) -> Rect {
+        Rect::new(
+            self.x - self.width / 2.0,
+            self.y - self.height / 2.0,
+            self.width,
+            self.height,
+        )
+    }
 }
 
 #[derive(Default)]
@@ -72,15 +88,15 @@ impl FloorRenderer {
         output
     }
     pub const CHUNK_SIZE: i32 = 30;
-    pub const CHUNK_UNITS: f32 = 240.0;
+    pub const CHUNK_UNITS: f32 = Self::CHUNK_SIZE as f32 * TILE_SIZE;
     pub fn new() -> Self {
         Self::default()
     }
     pub fn reload(&mut self, world: &World, regions: &impl RegionSource, ignore_walls: bool) {
         self.cache.clear();
         self.dirty.clear();
-        self.chunks_x = (world.width() as f32 / 30.0).ceil() as i32;
-        self.chunks_y = (world.height() as f32 / 30.0).ceil() as i32;
+        self.chunks_x = (world.width() as f32 / Self::CHUNK_SIZE as f32).ceil() as i32;
+        self.chunks_y = (world.height() as f32 / Self::CHUNK_SIZE as f32).ceil() as i32;
         for x in 0..self.chunks_x {
             for y in 0..self.chunks_y {
                 self.cache_chunk(x, y, world, regions, ignore_walls);
@@ -88,8 +104,8 @@ impl FloorRenderer {
         }
     }
     pub fn recache_tile(&mut self, x: i32, y: i32) {
-        let cx = x / 30;
-        let cy = y / 30;
+        let cx = x / Self::CHUNK_SIZE;
+        let cy = y / Self::CHUNK_SIZE;
         if cx >= 0 && cy >= 0 && cx < self.chunks_x && cy < self.chunks_y {
             self.dirty.insert((cx, cy));
         }
@@ -103,12 +119,16 @@ impl FloorRenderer {
         process_changes: bool,
         ignore_walls: bool,
     ) {
-        let visible = self.visible_chunks(view);
+        let mut visible = self.chunk_range(view);
         let mut layers = BTreeSet::new();
-        for &(x, y) in &visible {
+        let bounds = view.bounds();
+        visible.retain(|&(x, y)| {
             if process_changes && self.dirty.remove(&(x, y)) {
                 self.cache_chunk(x, y, world, regions, ignore_walls);
             }
+            Self::chunk_bounds(x, y).overlaps(bounds)
+        });
+        for &(x, y) in &visible {
             for &layer in self.cache[&(x, y)].keys() {
                 if layer != CacheLayer::WALLS {
                     layers.insert(layer);
@@ -124,17 +144,30 @@ impl FloorRenderer {
         }
     }
     pub fn draw_walls(&self, view: Viewport, draw: &mut DrawList) {
-        for key in self.visible_chunks(view) {
-            if let Some(batch) = self.cache[&key].get(&CacheLayer::WALLS) {
+        let bounds = view.bounds();
+        for (x, y) in self.chunk_range(view) {
+            if !Self::chunk_bounds(x, y).overlaps(bounds) {
+                continue;
+            }
+            if let Some(batch) = self.cache[&(x, y)].get(&CacheLayer::WALLS) {
                 draw.commands.extend(batch.commands.iter().cloned());
             }
         }
     }
-    fn visible_chunks(&self, view: Viewport) -> Vec<(i32, i32)> {
-        let minx = ((view.x - view.width / 2.0 - 4.0) / 240.0) as i32;
-        let miny = ((view.y - view.height / 2.0 - 4.0) / 240.0) as i32;
-        let maxx = ((view.x + view.width / 2.0 + 4.0) / 240.0).ceil() as i32;
-        let maxy = ((view.y + view.height / 2.0 + 4.0) / 240.0).ceil() as i32;
+    fn chunk_bounds(x: i32, y: i32) -> Rect {
+        Rect::new(
+            x as f32 * Self::CHUNK_UNITS - TILE_SIZE / 2.0,
+            y as f32 * Self::CHUNK_UNITS - TILE_SIZE / 2.0,
+            Self::CHUNK_UNITS + TILE_SIZE,
+            Self::CHUNK_UNITS + TILE_SIZE,
+        )
+    }
+    fn chunk_range(&self, view: Viewport) -> Vec<(i32, i32)> {
+        let pad = TILE_SIZE / 2.0;
+        let minx = ((view.x - view.width / 2.0 - pad) / Self::CHUNK_UNITS) as i32;
+        let miny = ((view.y - view.height / 2.0 - pad) / Self::CHUNK_UNITS) as i32;
+        let maxx = ((view.x + view.width / 2.0 + pad) / Self::CHUNK_UNITS).ceil() as i32;
+        let maxy = ((view.y + view.height / 2.0 + pad) / Self::CHUNK_UNITS).ceil() as i32;
         let mut out = Vec::new();
         for x in minx.max(0)..=maxx.min(self.chunks_x - 1) {
             for y in miny.max(0)..=maxy.min(self.chunks_y - 1) {
@@ -152,8 +185,10 @@ impl FloorRenderer {
         ignore_walls: bool,
     ) {
         let mut used = BTreeSet::new();
-        for x in (cx * 30 - 1).max(0)..((cx + 1) * 30 + 1).min(world.width()) {
-            for y in (cy * 30 - 1).max(0)..((cy + 1) * 30 + 1).min(world.height()) {
+        let (x0, y0) = (cx * Self::CHUNK_SIZE, cy * Self::CHUNK_SIZE);
+        let (x1, y1) = (x0 + Self::CHUNK_SIZE, y0 + Self::CHUNK_SIZE);
+        for x in (x0 - 1).max(0)..(x1 + 1).min(world.width()) {
+            for y in (y0 - 1).max(0)..(y1 + 1).min(world.height()) {
                 let tile = world.raw_tile(x, y);
                 let block = world.resolve_block(&tile.block);
                 let wall = !ignore_walls && block.cache_layer != CacheLayer::NORMAL;
@@ -169,20 +204,20 @@ impl FloorRenderer {
         for layer in used {
             let mut draw = DrawList::new();
             draw.z = if layer == CacheLayer::WALLS {
-                Layer::BLOCK
+                Layer::BLOCK - 0.09
             } else {
                 Layer::FLOOR
             };
-            for x in cx * 30..((cx + 1) * 30).min(world.width()) {
-                for y in cy * 30..((cy + 1) * 30).min(world.height()) {
+            for x in x0..x1.min(world.width()) {
+                for y in y0..y1.min(world.height()) {
                     let tile = world.raw_tile(x, y);
                     let block = world.resolve_block(&tile.block);
                     let floor = world.floor(&tile.floor).unwrap();
                     let floor_block = world.resolve_block(&tile.floor);
-                    let darkened = world.environment.is_darkened(tile).unwrap_or_else(|| {
-                        block.solid
-                            && ((!block.synthetic() && block.fills_tile) || block.force_dark)
-                    });
+                    let darkened = world
+                        .environment
+                        .is_darkened(tile)
+                        .unwrap_or_else(|| block.is_darkened());
                     if block.cache_layer == layer
                         && layer == CacheLayer::WALLS
                         && !(darkened && tile.data >= 5)
@@ -210,9 +245,30 @@ impl FloorRenderer {
                     }
                 }
             }
+            if layer == CacheLayer::WALLS {
+                Self::grow_wall_sprites(&mut draw);
+            }
             layers.insert(layer, draw);
         }
         self.cache.insert((cx, cy), layers);
+    }
+    /// FloorRenderBatch expands wall rectangles around the rotation pivot.
+    /// Raw vertex submissions, including colored quads, are not expanded.
+    fn grow_wall_sprites(draw: &mut DrawList) {
+        const GROW: f32 = 0.04;
+        for command in &mut draw.commands {
+            let size = match &mut command.primitive {
+                Primitive::Sprite { size, origin, .. } => {
+                    origin[0] += GROW;
+                    origin[1] += GROW;
+                    size
+                }
+                Primitive::SpriteSlice { size, .. } => size,
+                _ => continue,
+            };
+            size[0] += GROW * 2.0;
+            size[1] += GROW * 2.0;
+        }
     }
     pub fn draw_base(
         world: &World,
@@ -240,42 +296,23 @@ impl FloorRenderer {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        if block.id == 0 {
-            return;
-        }
-        if block.subclass.as_deref() == Some("SpawnBlock") {
-            return;
-        }
-        if block.subclass.as_deref() == Some("EmptyFloor") {
-            Self::draw_edges(world, block, floor, tile, regions, draw);
-            if !world.resolve_block(&tile.overlay).is_air()
-                && tile.overlay.object_id() != block.object_id()
-            {
-                Self::draw_base(
-                    world,
-                    world.resolve_block(&tile.overlay),
-                    &world.floor(&tile.overlay).unwrap(),
-                    tile,
-                    regions,
-                    draw,
-                );
+        let definition = world.environment.definitions[&block.object_id()].borrow();
+        match &*definition {
+            EnvironmentBlock::Air(_) => return,
+            EnvironmentBlock::SpawnBlock(spawn) if !spawn.draw_in_context(tile.is_editor_tile()) => {
+                return;
             }
-            return;
+            _ => {}
         }
-        Self::draw_main(world, block, floor, tile, regions, draw);
-        if floor.draw_edge_in {
+        let empty = matches!(&*definition, EnvironmentBlock::EmptyFloor(_));
+        if !empty {
+            Self::draw_main(world, block, floor, tile, regions, draw);
+        }
+        if floor.draw_edge_in || empty {
             Self::draw_edges(world, block, floor, tile, regions, draw);
         }
         // ColoredFloor.drawOverlay resets tint before the inherited overlay pass.
-        if matches!(
-            world
-                .environment
-                .definitions
-                .get(&block.object_id())
-                .map(|definition| definition.borrow())
-                .as_deref(),
-            Some(crate::world::blocks::environment::EnvironmentBlock::ColoredFloor(_))
-        ) {
+        if matches!(&*definition, EnvironmentBlock::ColoredFloor(_)) {
             draw.color = crate::arc::graphics::Color::WHITE;
         }
         if !world.resolve_block(&tile.overlay).is_air()
@@ -293,6 +330,7 @@ impl FloorRenderer {
         if !world.resolve_block(&tile.overlay).is_air()
             && tile.floor.object_id() == block.object_id()
             && floor.is_liquid
+            && !empty
         {
             draw.color.a = 1.0 - floor.overlay_alpha;
             Self::draw_main(world, block, floor, tile, regions, draw);

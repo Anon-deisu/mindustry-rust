@@ -74,8 +74,9 @@ impl ForceFieldAbility {
             ..Self::default()
         }
     }
-    pub fn scaled_max(&self, unit: &impl AbilityUnit, world: &impl AbilityWorld) -> f32 {
-        self.max * world.unit_health_multiplier(unit.team())
+    pub fn scaled_max(&self, _unit: &impl AbilityUnit, _world: &impl AbilityWorld) -> f32 {
+        // Force fields scale the damage taken, not the stored shield or its regen cap.
+        self.max
     }
     pub fn created(&self, unit: &mut impl AbilityUnit, world: &impl AbilityWorld) {
         unit.set_shield(self.scaled_max(unit, world));
@@ -137,7 +138,8 @@ impl ForceFieldAbility {
                         pitch,
                         self.hit_sound_volume,
                     );
-                    unit.set_shield(unit.shield() - bullet.shield_damage);
+                    let damage = bullet.shield_damage / world.unit_health_multiplier(unit.team());
+                    unit.set_shield(unit.shield() - damage);
                     self.alpha = 1.0;
                 }
             }

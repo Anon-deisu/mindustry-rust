@@ -618,14 +618,13 @@ impl LExecutor {
                 }
                 let value = value.borrow();
                 let text = print_value(&value, host);
-                // `print` is bounded by the processor text buffer regardless of
-                // whether the value is an object or a numeric value.  The old
-                // numeric branch appended the complete representation and could
-                // grow the buffer past MAX_TEXT_BUFFER for very large numbers.
-                let amount = text
-                    .len()
-                    .min(Self::MAX_TEXT_BUFFER - self.text_buffer.len());
-                self.text_buffer.extend_from_slice(&text[..amount]);
+                // PrintI clips object text, but appends a number as a whole.
+                if value.isobj {
+                    let amount = text.len().min(Self::MAX_TEXT_BUFFER - self.text_buffer.len());
+                    self.text_buffer.extend_from_slice(&text[..amount]);
+                } else {
+                    self.text_buffer.extend(text);
+                }
             }
             LInstruction::PrintChar { value } => {
                 if self.text_buffer.len() >= Self::MAX_TEXT_BUFFER {

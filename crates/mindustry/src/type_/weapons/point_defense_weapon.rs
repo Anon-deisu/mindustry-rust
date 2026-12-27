@@ -149,13 +149,16 @@ impl PointDefenseWeapon {
             0.0,
             self.color,
         );
-        mount.events.push(WeaponEvent::Sound {
-            name: base.shoot_sound.clone(),
-            x,
-            y,
-            pitch: world.rng.random(0.9, 1.1),
-            volume: 1.0,
-        });
+        let pitch = world.rng.random(0.9, 1.1);
+        if !frame.services.headless {
+            mount.events.push(WeaponEvent::Sound {
+                name: base.shoot_sound.clone(),
+                x,
+                y,
+                pitch,
+                volume: 1.0,
+            });
+        }
         mount.recoil = 1.0;
         mount.heat = 1.0;
         Ok(())

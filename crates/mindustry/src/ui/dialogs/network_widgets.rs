@@ -5,7 +5,7 @@ use crate::{
     ui::{
         Bundle, Styles,
         element::{Bounds, WHITE, rgba},
-        fonts::icon_code,
+        fonts::{icon_code, icon_font},
     },
 };
 
@@ -141,6 +141,35 @@ impl DialogFrame {
         );
         list.pop_clip();
     }
+    pub fn player_color(
+        &self,
+        list: &mut DrawList,
+        styles: &Styles,
+        id: usize,
+        bounds: Bounds,
+        color: crate::arc::graphics::Color,
+    ) {
+        let state = if self.pressed == Some(id) {
+            "down"
+        } else if bounds.contains(self.pointer[0], self.pointer[1]) {
+            "over"
+        } else {
+            "up"
+        };
+        styles
+            .get("squarei")
+            .drawable(state)
+            .unwrap()
+            .draw(list, bounds, self.scale, 1.0);
+        let side = 40.0 * self.scale;
+        list.color = color;
+        list.rect(
+            bounds.x + (bounds.width - side) / 2.0,
+            bounds.y + (bounds.height - side) / 2.0,
+            side,
+            side,
+        );
+    }
     pub fn icon_button(
         &self,
         list: &mut DrawList,
@@ -168,6 +197,12 @@ impl DialogFrame {
         }
         list.color = if !enabled {
             rgba(0x808080ff)
+        } else if style == "grayi" {
+            if self.pressed == Some(id) {
+                WHITE
+            } else {
+                rgba(0xbfbfbfff)
+            }
         } else if checked || self.pressed == Some(id) {
             rgba(0xffd37fff)
         } else if over {
@@ -175,9 +210,10 @@ impl DialogFrame {
         } else {
             WHITE
         };
-        crate::ui::icon_draw::centered(
+        crate::ui::icon_draw::centered_font(
             list,
             icon_code(icon).unwrap(),
+            icon_font(icon),
             [
                 bounds.x + bounds.width / 2.0,
                 bounds.y + bounds.height / 2.0,
@@ -232,6 +268,20 @@ impl DialogFrame {
             bounds.width,
             self.scale,
             align::TOP | align::LEFT,
+            FontKind::Default,
+        );
+    }
+    pub fn message(&self, list: &mut DrawList, text: &str, bounds: Bounds) {
+        list.color = WHITE;
+        list.text_wrapped(
+            text,
+            [
+                bounds.x + bounds.width / 2.0,
+                bounds.y + bounds.height / 2.0,
+            ],
+            bounds.width,
+            self.scale,
+            align::CENTER,
             FontKind::Default,
         );
     }

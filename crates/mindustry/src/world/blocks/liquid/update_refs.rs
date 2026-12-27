@@ -9,7 +9,7 @@ use crate::{
         blocks::{
             defense::block_unit_world::{resolve_building, resolve_building_mut},
             distribution::{
-                direction_bridge::DirectionBridgeBuild, runtime::LogisticsState, state_refs,
+                DirectionBridgeBuild, DirectionLiquidBridge, runtime::LogisticsState, state_refs,
             },
         },
     },
@@ -94,12 +94,10 @@ pub fn direction_bridge(
             .current_amount()
             > 0.0001
     {
-        let timer_flow = world
-            .resolve_block(&resolve_building(world, access, receiver, None, None).block)
-            .timers as usize
-            - 1;
         let time = world.time;
-        if resolve_building_mut(world, access, receiver, None, None).timer(timer_flow, 1.0, time) {
+        if resolve_building_mut(world, access, receiver, None, None)
+            .timer(DirectionLiquidBridge::TIMER_FLOW, 1.0, time)
+        {
             let current = resolve_building(world, access, receiver, None, None)
                 .liquids
                 .as_ref()

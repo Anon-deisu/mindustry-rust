@@ -19,15 +19,17 @@ pub struct DiscordDialog {
 impl DiscordDialog {
     pub fn show(&mut self) {
         self.shown = true;
+        self.pressed = None;
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
         self.height = height;
         self.scale = scale;
+        self.pressed = None;
     }
     fn button(&self, index: usize) -> Bounds {
         Bounds::new(
-            self.width / 2.0 - 255.0 * self.scale + index as f32 * 170.0 * self.scale,
+            self.width / 2.0 - 85.0 * self.scale + (index as f32 - 1.0) * 176.0 * self.scale,
             self.height / 2.0 - 77.0 * self.scale,
             170.0 * self.scale,
             50.0 * self.scale,
@@ -59,24 +61,23 @@ impl DiscordDialog {
         Vec::new()
     }
     pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
-        styles
-            .get("defaultDialog")
-            .drawable("stageBackground")
-            .unwrap()
-            .draw(
-                list,
-                Bounds::new(0.0, 0.0, self.width, self.height),
-                self.scale,
-                1.0,
-            );
+        let style = styles.get("defaultDialog");
+        style.drawable("stageBackground").unwrap().draw(
+            list,
+            Bounds::new(0.0, 0.0, self.width, self.height),
+            self.scale,
+            1.0,
+        );
         let panel = Bounds::new(
             self.width / 2.0 - 282.0 * self.scale,
             self.height / 2.0 - 92.0 * self.scale,
             564.0 * self.scale,
             196.0 * self.scale,
         );
-        list.color = WHITE;
-        list.nine_patch("window-empty", panel.rect(), self.scale);
+        style
+            .drawable("background")
+            .unwrap()
+            .draw(list, panel, self.scale, 1.0);
         let card = Bounds::new(
             self.width / 2.0 - 260.0 * self.scale,
             self.height / 2.0 + 5.0 * self.scale,
@@ -137,12 +138,15 @@ impl DiscordDialog {
                 icon_code(icon).unwrap(),
                 [bounds.x + 24.0 * self.scale, bounds.y + 25.0 * self.scale],
             );
-            list.text(
+            list.text_wrapped(
                 bundle.resolve(text),
-                [bounds.x + 45.0 * self.scale, bounds.y + 25.0 * self.scale],
+                [
+                    bounds.x + bounds.width / 2.0 + 15.0 * self.scale,
+                    bounds.y + bounds.height / 2.0,
+                ],
+                bounds.width - 48.0 * self.scale,
                 self.scale,
-                0.0,
-                align::LEFT,
+                align::CENTER,
                 FontKind::Default,
             );
         }

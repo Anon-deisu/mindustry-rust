@@ -76,6 +76,19 @@ impl Default for MenuPlatform {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuTarget {
+    Button(u64),
+    Discord,
+    Info,
+}
+
+struct MenuLayout {
+    buttons: Vec<(MenuButton, Bounds, bool)>,
+    scroll_max: [f32; 2],
+    desktop_x: f32,
+}
+
 pub struct MenuFragment {
     pub desktop_buttons: Vec<MenuButton>,
     pub custom_buttons: Vec<MenuButton>,
@@ -91,7 +104,10 @@ pub struct MenuFragment {
     height: f32,
     scale: f32,
     pointer: [f32; 2],
-    pressed: Option<u64>,
+    pressed: Option<MenuTarget>,
+    scroll: [f32; 2],
+    pan_start: Option<[f32; 2]>,
+    panning: bool,
     submenu: Vec<MenuButton>,
     submenu_top: f32,
     submenu_alpha: f32,
@@ -144,6 +160,9 @@ impl MenuFragment {
             scale: 1.0,
             pointer: [-1.0, -1.0],
             pressed: None,
+            scroll: [0.0; 2],
+            pan_start: None,
+            panning: false,
             submenu: Vec::new(),
             submenu_top: 0.0,
             submenu_alpha: 0.0,
@@ -158,7 +177,12 @@ impl MenuFragment {
         self.height = height;
         self.scale = scale;
         self.current_menu = None;
+        self.pressed = None;
+        self.pan_start = None;
+        self.scroll = [0.0; 2];
         self.submenu.clear();
+        self.submenu_top = 0.0;
+        self.submenu_alpha = 0.0;
     }
 
     pub fn add_button(&mut self, button: MenuButton) {
@@ -214,44 +238,76 @@ impl MenuFragment {
         }
     }
 
-    fn layout(&self) -> Vec<(MenuButton, Bounds, bool)> {
-        let mut result = Vec::new();
+    fn pane(&self) -> Bounds {
+        let p = self.platform;
+        Bounds::new(
+            p.margin_left,
+            p.margin_bottom,
+            self.width - p.margin_left - p.margin_right,
+            self.height - p.margin_top - p.margin_bottom,
+        )
+    }
+
+    fn layout(&self) -> MenuLayout {
+        let pane = self.pane();
+        let s = self.scale;
+        let mut buttons = Vec::new();
+        let scroll_max;
+        let mut desktop_x = 0.0;
         if self.platform.mobile {
             let rows = self.mobile_rows();
-            let size = 120.0 * self.scale;
-            let stride = 130.0 * self.scale;
-            let y_top = (self.height + rows.len() as f32 * stride) / 2.0
-                - if self.width >= self.height {
-                    30.0 * self.scale
-                } else {
-                    0.0
-                };
+            let columns = rows.iter().map(Vec::len).max().unwrap();
+            let margin = if self.width >= self.height {
+                60.0 * s
+            } else {
+                0.0
+            };
+            let grid_width = columns as f32 * 130.0 * s;
+            // size(120).pad(5).padTop(4): every row shares the table's column widths.
+            let grid_height = rows.len() as f32 * 129.0 * s;
+            scroll_max = [
+                (grid_width - pane.width).max(0.0),
+                (grid_height + margin - pane.height).max(0.0),
+            ];
+            let x_start = pane.x + (pane.width - grid_width).max(0.0) / 2.0 + 5.0 * s
+                - self.scroll[0].min(scroll_max[0]);
+            let y_top =
+                pane.y + pane.height - margin - (pane.height - grid_height - margin).max(0.0) / 2.0
+                    + self.scroll[1].min(scroll_max[1]);
             for (row_index, row) in rows.into_iter().enumerate() {
-                let x_start = (self.width - row.len() as f32 * stride) / 2.0 + 5.0 * self.scale;
                 for (column, button) in row.into_iter().enumerate() {
-                    result.push((
+                    buttons.push((
                         button,
                         Bounds::new(
-                            x_start + column as f32 * stride,
-                            y_top - (row_index + 1) as f32 * stride + 5.0 * self.scale,
-                            size,
-                            size,
+                            x_start + column as f32 * 130.0 * s,
+                            y_top - (row_index + 1) as f32 * 129.0 * s + 5.0 * s,
+                            120.0 * s,
+                            120.0 * s,
                         ),
                         false,
                     ));
                 }
             }
         } else {
-            let buttons = self.main_buttons();
-            let width = 230.0 * self.scale;
-            let height = 70.0 * self.scale;
-            let top = (self.height + buttons.len() as f32 * height) / 2.0;
-            for (index, button) in buttons.into_iter().enumerate() {
-                result.push((
+            let main = self.main_buttons();
+            let width = 230.0 * s;
+            let height = 70.0 * s;
+            let left = self.width / 10.0 * s;
+            let main_height = main.len() as f32 * height;
+            let submenu_height = self.submenu_top + self.submenu.len() as f32 * height;
+            scroll_max = [
+                (left + width * 2.0 - pane.width).max(0.0),
+                (main_height.max(submenu_height) - pane.height).max(0.0),
+            ];
+            desktop_x = pane.x + left - self.scroll[0].min(scroll_max[0]);
+            let top = pane.y + pane.height + self.scroll[1].min(scroll_max[1]);
+            let main_top = top - (pane.height + scroll_max[1] - main_height) / 2.0;
+            for (index, button) in main.into_iter().enumerate() {
+                buttons.push((
                     button,
                     Bounds::new(
-                        self.width / 10.0,
-                        top - (index + 1) as f32 * height,
+                        desktop_x,
+                        main_top - (index + 1) as f32 * height,
                         width,
                         height,
                     ),
@@ -259,11 +315,11 @@ impl MenuFragment {
                 ));
             }
             for (index, button) in self.submenu.iter().enumerate() {
-                result.push((
+                buttons.push((
                     button.clone(),
                     Bounds::new(
-                        self.width / 10.0 + width,
-                        self.submenu_top - (index + 1) as f32 * height,
+                        desktop_x + width,
+                        top - self.submenu_top - (index + 1) as f32 * height,
                         width,
                         height,
                     ),
@@ -271,7 +327,11 @@ impl MenuFragment {
                 ));
             }
         }
-        result
+        MenuLayout {
+            buttons,
+            scroll_max,
+            desktop_x,
+        }
     }
 
     pub fn update(&mut self, delta_seconds: f32) {
@@ -287,6 +347,7 @@ impl MenuFragment {
         self.submenu_alpha = self.fade_start + (target - self.fade_start) * fade;
         if !self.fading_in && progress == 1.0 {
             self.submenu.clear();
+            self.submenu_top = 0.0;
         }
     }
 
@@ -303,48 +364,81 @@ impl MenuFragment {
         if !self.visible {
             return Vec::new();
         }
-        if let UiInput::PointerMoved { x, y } = input {
-            self.pointer = [x, y];
+        let pane = self.pane();
+        match input {
+            UiInput::PointerMoved { x, y } => {
+                let [px, py] = self.pointer;
+                self.pointer = [x, y];
+                if let Some([start_x, start_y]) = self.pan_start {
+                    // Arc ElementGestureListener starts a pan outside its 20px tap square.
+                    self.panning |= (x - start_x).abs() >= 20.0 || (y - start_y).abs() >= 20.0;
+                    if self.panning {
+                        let [mx, my] = self.layout().scroll_max;
+                        if (mx > 0.0 && px != x) || (my > 0.0 && py != y) {
+                            self.pressed = None;
+                            self.scroll[0] = (self.scroll[0] + px - x).clamp(0.0, mx);
+                            self.scroll[1] = (self.scroll[1] + y - py).clamp(0.0, my);
+                        }
+                    }
+                }
+                return Vec::new();
+            }
+            UiInput::Scroll { amount } => {
+                let max_y = self.layout().scroll_max[1];
+                self.scroll[1] =
+                    (self.scroll[1] - amount * pane.height * 0.9 / 4.0).clamp(0.0, max_y);
+                return Vec::new();
+            }
+            UiInput::KeyEscape => {
+                self.current_menu = None;
+                self.fade_out();
+                return Vec::new();
+            }
+            UiInput::PointerDown | UiInput::PointerUp => {}
+            _ => return Vec::new(),
         }
-        if input == UiInput::KeyEscape {
-            self.current_menu = None;
-            self.fade_out();
-            return Vec::new();
-        }
-        let hit = self.layout().into_iter().find(|(_, bounds, submenu)| {
-            (!submenu || self.fading_in) && bounds.contains(self.pointer[0], self.pointer[1])
+        let [x, y] = self.pointer;
+        let layout = self.layout();
+        let hit = layout.buttons.into_iter().find(|(_, bounds, submenu)| {
+            pane.contains(x, y) && (!submenu || self.fading_in) && bounds.contains(x, y)
         });
+        let target = if !self.console_shown && self.discord_bounds().contains(x, y) {
+            Some(MenuTarget::Discord)
+        } else if self.platform.mobile && !self.console_shown && self.info_bounds().contains(x, y) {
+            Some(MenuTarget::Info)
+        } else {
+            hit.as_ref()
+                .map(|(button, _, _)| MenuTarget::Button(button.id))
+        };
         match input {
             UiInput::PointerDown => {
-                self.pressed = hit.as_ref().map(|(button, _, _)| button.id);
-                if !self.console_shown
-                    && self
-                        .discord_bounds()
-                        .contains(self.pointer[0], self.pointer[1])
-                {
-                    self.pressed = Some(u64::MAX);
-                }
+                self.pressed = target;
+                self.panning = false;
+                self.pan_start = (pane.contains(x, y)
+                    && !matches!(target, Some(MenuTarget::Discord | MenuTarget::Info)))
+                .then_some(self.pointer);
             }
             UiInput::PointerUp => {
-                let pressed = self.pressed.take();
-                if pressed == Some(u64::MAX)
-                    && self
-                        .discord_bounds()
-                        .contains(self.pointer[0], self.pointer[1])
-                {
-                    return vec![UiAction::Discord];
+                self.pan_start = None;
+                if self.pressed.take() != target {
+                    return Vec::new();
+                }
+                match target {
+                    Some(MenuTarget::Discord) => return vec![UiAction::Discord],
+                    Some(MenuTarget::Info) => return vec![UiAction::About],
+                    Some(MenuTarget::Button(_)) => {}
+                    None => return Vec::new(),
                 }
                 if let Some((button, bounds, _)) = hit {
-                    if pressed != Some(button.id) {
-                        return Vec::new();
-                    }
                     if self.current_menu == Some(button.id) {
                         self.current_menu = None;
                         self.fade_out();
                     } else if !self.platform.mobile && !button.submenu.is_empty() {
                         self.current_menu = Some(button.id);
                         self.submenu = button.submenu;
-                        self.submenu_top = bounds.y + bounds.height;
+                        self.submenu_top =
+                            pane.y + pane.height + self.scroll[1].min(layout.scroll_max[1])
+                                - (bounds.y + bounds.height);
                         self.fade_start = self.submenu_alpha;
                         self.fade_elapsed = 0.0;
                         self.fading_in = true;
@@ -375,34 +469,49 @@ impl MenuFragment {
     }
 
     fn discord_bounds(&self) -> Bounds {
+        let pane = self.pane();
         Bounds::new(
-            self.width - 84.0 * self.scale,
-            0.0,
+            pane.x + pane.width - 84.0 * self.scale,
+            pane.y,
             84.0 * self.scale,
             45.0 * self.scale,
         )
+    }
+
+    fn info_bounds(&self) -> Bounds {
+        let pane = self.pane();
+        Bounds::new(pane.x, pane.y, 84.0 * self.scale, 45.0 * self.scale)
     }
 
     pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
         if !self.visible {
             return;
         }
+        let pane = self.pane();
+        let layout = self.layout();
+        list.push_clip(pane.rect());
         if !self.platform.mobile {
-            list.color = alpha(rgba(0x000000ff), 0.6);
-            list.rect(self.width / 10.0, 0.0, 230.0 * self.scale, self.height);
+            let width = 230.0 * self.scale;
+            let background = &styles.drawables["black6"];
+            background.draw(
+                list,
+                Bounds::new(layout.desktop_x, pane.y, width, pane.height),
+                self.scale,
+                1.0,
+            );
             if !self.submenu.is_empty() {
-                list.color.a *= self.submenu_alpha;
-                list.rect(
-                    self.width / 10.0 + 230.0 * self.scale,
-                    0.0,
-                    230.0 * self.scale,
-                    self.height,
+                background.draw(
+                    list,
+                    Bounds::new(layout.desktop_x + width, pane.y, width, pane.height),
+                    self.scale,
+                    self.submenu_alpha,
                 );
             }
         }
-        for (button, bounds, submenu) in self.layout() {
+        for (button, bounds, submenu) in layout.buttons {
             let opacity = if submenu { self.submenu_alpha } else { 1.0 };
-            let hover = bounds.contains(self.pointer[0], self.pointer[1]);
+            let hover = pane.contains(self.pointer[0], self.pointer[1])
+                && bounds.contains(self.pointer[0], self.pointer[1]);
             let style = styles.get(if self.platform.mobile {
                 "defaulti"
             } else {
@@ -410,7 +519,7 @@ impl MenuFragment {
             });
             let state = if self.current_menu == Some(button.id) {
                 "checked"
-            } else if self.pressed == Some(button.id) {
+            } else if self.pressed == Some(MenuTarget::Button(button.id)) {
                 "down"
             } else if hover {
                 "over"
@@ -432,11 +541,11 @@ impl MenuFragment {
                         ],
                     );
                 }
-                list.text(
+                list.text_wrapped(
                     bundle.resolve(&button.text),
                     [bounds.x + bounds.width / 2.0, bounds.y + 23.0 * self.scale],
+                    bounds.width - 12.0 * self.scale,
                     self.scale,
-                    0.0,
                     align::CENTER,
                     FontKind::Default,
                 );
@@ -448,13 +557,57 @@ impl MenuFragment {
                         [bounds.x + 26.0 * self.scale, bounds.y + bounds.height / 2.0],
                     );
                 }
-                list.text(
+                let label_x = bounds.x + 41.0 * self.scale;
+                let label_width = bounds.width - 41.0 * self.scale;
+                list.text_wrapped(
                     bundle.resolve(&button.text),
-                    [bounds.x + 51.0 * self.scale, bounds.y + bounds.height / 2.0],
+                    [label_x + label_width / 2.0, bounds.y + bounds.height / 2.0],
+                    label_width,
                     self.scale,
-                    0.0,
-                    align::LEFT,
+                    align::CENTER,
                     FontKind::Default,
+                );
+            }
+        }
+        list.pop_clip();
+        if self.platform.mobile {
+            list.color = WHITE;
+            let p = self.platform;
+            if p.margin_left > 0.0 {
+                list.nine_patch(
+                    "pane-right",
+                    [0.0, 0.0, p.margin_left, self.height],
+                    self.scale,
+                );
+            }
+            if p.margin_right > 0.0 {
+                list.nine_patch(
+                    "pane-left",
+                    [
+                        self.width - p.margin_right,
+                        0.0,
+                        p.margin_right,
+                        self.height,
+                    ],
+                    self.scale,
+                );
+            }
+            if p.margin_bottom > 0.0 {
+                list.nine_patch(
+                    "pane-top",
+                    [pane.x, 0.0, pane.width, p.margin_bottom],
+                    self.scale,
+                );
+            }
+            if !self.console_shown {
+                let info = self.info_bounds();
+                list.sprite(
+                    "info-banner",
+                    info.x + info.width / 2.0,
+                    info.y + info.height / 2.0,
+                    info.width,
+                    info.height,
+                    0.0,
                 );
             }
         }
@@ -472,6 +625,11 @@ impl MenuFragment {
             - self.platform.mac_notch_height * self.scale;
         list.color = WHITE;
         list.sprite("logo", x, y, logo_width, logo_height, 0.0);
+        list.color = if self.version == "custom build" {
+            rgba(0xfc8140aa)
+        } else {
+            rgba(0xffffffba)
+        };
         list.text(
             &self.version,
             [x, y - logo_height / 2.0 - 2.0 * self.scale],
@@ -481,6 +639,7 @@ impl MenuFragment {
             FontKind::Outline,
         );
         if !self.console_shown {
+            list.color = WHITE;
             let bounds = self.discord_bounds();
             list.sprite(
                 "discord-banner",

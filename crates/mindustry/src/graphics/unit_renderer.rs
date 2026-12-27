@@ -1,7 +1,8 @@
 // Source: core/src/mindustry/type/UnitType.java
 // Source: core/src/mindustry/type/Weapon.java
-//! Shared unit drawing with the original Mech leg/base and body-sway branch.
-//! Tank/Legs/Crawl chassis and payload contents remain separate source branches.
+//! UnitType.draw, including the chassis passes on either side of the payload.
+mod chassis;
+
 use super::{
     DrawList, Drawf, Layer, Pal,
     draw::{BlendMode, RegionSource, TextureRegion},
@@ -14,7 +15,7 @@ use crate::{
     core::World,
     entities::{comp::unit_comp::Unit, part::PartParams, units::weapon_mount::WeaponMount},
     game::Team,
-    type_::{UnitType, Weapon},
+    type_::{UnitEntityKind, UnitType, Weapon},
 };
 
 /// Read-only world/configuration inputs used while the canonical current Unit
@@ -36,8 +37,15 @@ pub struct UnitDrawContext<'a> {
 }
 
 pub struct UnitRenderer;
+
+struct UnitDrawState {
+    z: f32,
+    offset: Vec2,
+    scale: f32,
+}
+
 impl UnitRenderer {
-    /// UnitType.draw's shared and Mech phases. The translation affects the one
+    /// UnitType.draw's chassis and body phases. The translation affects the one
     /// live Unit for its body/weapons/abilities, then is undone as in the source.
     pub fn draw(
         unit: &mut Unit,
@@ -46,8 +54,8 @@ impl UnitRenderer {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        if let Some((z, offset)) = Self::draw_before_payload(unit, def, context, regions, draw) {
-            Self::draw_after_payload(unit, def, context, regions, draw, z, offset);
+        if let Some(state) = Self::draw_before_payload(unit, def, context, regions, draw) {
+            Self::draw_after_payload(unit, def, context, regions, draw, state);
         }
     }
     /// Generated entity draw methods run UnitComp before WaterMoveComp. A
@@ -74,10 +82,9 @@ impl UnitRenderer {
         draw: &mut DrawList,
         draw_payload: &mut impl FnMut(&mut Unit, &mut R, &mut DrawList),
     ) {
-        if let Some((z, offset)) = Self::draw_before_payload(unit, def, context, regions, draw) {
-            draw.z = (z - 0.01).min(Layer::BULLET - 1.0);
+        if let Some(state) = Self::draw_before_payload(unit, def, context, regions, draw) {
             draw_payload(unit, regions, draw);
-            Self::draw_after_payload(unit, def, context, regions, draw, z, offset);
+            Self::draw_after_payload(unit, def, context, regions, draw, state);
         }
     }
     fn draw_before_payload(
@@ -86,10 +93,11 @@ impl UnitRenderer {
         context: &UnitDrawContext<'_>,
         regions: &impl RegionSource,
         draw: &mut DrawList,
-    ) -> Option<(f32, Vec2)> {
+    ) -> Option<UnitDrawState> {
         if unit.hidden_in_fog {
             return None;
         }
+        let scale = draw.scale[0];
         if unit.added && def.build_speed > 0.0 && def.draw_build_beam {
             let focus = def.build_beam_offset + Mathf::absin(context.time, 3.0, 0.6);
             unit.draw_building_beam(
@@ -138,7 +146,14 @@ impl UnitRenderer {
         };
         unit.x += offset.x;
         unit.y += offset.y;
-        Some((z, offset))
+        if unit.entity_kind == UnitEntityKind::Tank {
+            Self::draw_tank(unit, def, regions, draw);
+        }
+        if unit.added && unit.legs.is_some() {
+            Self::draw_legs(unit, def, regions, draw);
+        }
+        draw.z = (z - 0.01).min(Layer::BULLET - 1.0);
+        Some(UnitDrawState { z, offset, scale })
     }
     fn draw_after_payload(
         unit: &mut Unit,
@@ -146,15 +161,27 @@ impl UnitRenderer {
         context: &UnitDrawContext<'_>,
         regions: &impl RegionSource,
         draw: &mut DrawList,
-        z: f32,
-        offset: Vec2,
+        state: UnitDrawState,
     ) {
-        draw.z = z;
-        Self::draw_body_prefix(unit, def, regions, draw, context.linear, z);
+        let UnitDrawState { z, offset, scale } = state;
+        Self::draw_body_shadow(unit, def, regions, draw, context.linear, z);
+        if let Some(crawl) = unit.crawl.as_mut() {
+            if !unit.added {
+                crawl.segment_rot = unit.rotation;
+            }
+            let head_time = unit
+                .head_segment
+                .and_then(|id| context.units.unit(id))
+                .and_then(|head| head.crawl.as_ref())
+                .map(|head| head.crawl_time);
+            Self::draw_crawl(unit, def, head_time, regions, draw, context.time);
+        }
+        Self::draw_outlines(unit, def, regions, draw, z);
         if def.trail_length > 0 && !def.naval && (unit.is_flying() || !def.use_engine_elevation) {
             Self::draw_trail(unit, def, draw, context.time);
         }
         Self::draw_body_suffix(unit, def, regions, draw, context.time, z);
+        draw.scale = [scale; 2];
         Self::draw_weapons(
             unit,
             def,
@@ -276,6 +303,11 @@ impl UnitRenderer {
             current
         } else if unit.elevation > 0.5 || (def.flying && unit.dead) {
             def.flying_layer
+        } else if unit.entity_kind == UnitEntityKind::Segment {
+            def.ground_layer
+                + unit.segment_index as f32 / 4000.0
+                    * Mathf::sign_bool(def.segment_layer_order) as f32
+                + if def.segment_layer_order { 0.0 } else { 0.01 }
         } else {
             def.ground_layer + (def.hit_size / 4000.0).clamp(0.0, 0.01)
         }
@@ -380,6 +412,7 @@ impl UnitRenderer {
         if unit.hidden_in_fog {
             return;
         }
+        Self::apply_color(unit, def, draw);
         let mut mounts = std::mem::take(&mut unit.mounts);
         for mount in &mut mounts {
             let weapon = &def.weapons[mount.weapon_index];
@@ -581,7 +614,14 @@ impl UnitRenderer {
         if unit.hidden_in_fog {
             return;
         }
-        Self::draw_shared_body(unit, def, regions, draw, time, linear);
+        let scale = draw.scale[0];
+        let z = Self::layer(unit, def, draw.z);
+        draw.z = (z - 0.01).min(Layer::BULLET - 1.0);
+        Self::draw_body_shadow(unit, def, regions, draw, linear, z);
+        Self::draw_outlines(unit, def, regions, draw, z);
+        Self::draw_body_suffix(unit, def, regions, draw, time, z);
+        draw.scale = [scale; 2];
+        Self::apply_color(unit, def, draw);
         for mount in &unit.mounts {
             Self::draw_weapon(
                 unit,
@@ -593,22 +633,11 @@ impl UnitRenderer {
                 time,
             );
         }
+        draw.reset();
         Self::draw_parts(unit, def, regions, draw, time);
         draw.reset();
     }
-    fn draw_shared_body(
-        unit: &Unit,
-        def: &UnitType,
-        regions: &impl RegionSource,
-        draw: &mut DrawList,
-        time: f32,
-        linear: bool,
-    ) {
-        let z = Self::layer(unit, def, draw.z);
-        Self::draw_body_prefix(unit, def, regions, draw, linear, z);
-        Self::draw_body_suffix(unit, def, regions, draw, time, z);
-    }
-    fn draw_body_prefix(
+    fn draw_body_shadow(
         unit: &Unit,
         def: &UnitType,
         regions: &impl RegionSource,
@@ -616,14 +645,22 @@ impl UnitRenderer {
         linear: bool,
         z: f32,
     ) {
-        draw.z = (z - 0.01).min(Layer::BULLET - 1.0);
         if def.draw_soft_shadow {
             Self::draw_soft_shadow(unit, def, regions, draw, linear, 1.0);
         }
         draw.z = z;
+    }
+    fn draw_outlines(
+        unit: &Unit,
+        def: &UnitType,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        z: f32,
+    ) {
         if def.draw_body {
             Self::draw_outline(unit, def, regions, draw);
         }
+        Self::apply_color(unit, def, draw);
         for mount in &unit.mounts {
             let weapon = &def.weapons[mount.weapon_index];
             if !weapon.top {
@@ -632,6 +669,7 @@ impl UnitRenderer {
                 draw.z = z;
             }
         }
+        draw.reset();
         if def.engine_layer > 0.0 {
             draw.z = def.engine_layer;
         }
@@ -649,7 +687,7 @@ impl UnitRenderer {
         if def.draw_body {
             Self::draw_body(unit, def, regions, draw);
         }
-        if def.draw_cell {
+        if def.draw_cell && unit.crawl.is_none() {
             Self::draw_cell(unit, def, regions, draw, time);
         }
     }
@@ -688,10 +726,7 @@ impl UnitRenderer {
                     ..PartParams::default()
                 }
             };
-            if matches!(
-                def.constructor,
-                crate::type_::unit_type::UnitEntityKind::TimedKill
-            ) {
+            if unit.entity_kind == UnitEntityKind::TimedKill {
                 params.life = unit.time / unit.lifetime;
             }
             Self::apply_color(unit, def, draw);
@@ -705,6 +740,7 @@ impl UnitRenderer {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
+        draw.reset();
         let outline = def
             .outline_region
             .as_ref()

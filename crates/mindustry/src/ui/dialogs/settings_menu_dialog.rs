@@ -1,4 +1,7 @@
 // Source: core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
+// Source: core/src/mindustry/ui/Elems.java (check)
+// Source: core/src/mindustry/core/UI.java (addDescTooltip)
+// Source: Arc/arc-core/src/arc/scene/ui/ScrollPane.java (vertical scrolling)
 // Source: Arc/arc-core/src/arc/scene/ui/ProgressBar.java (setValue)
 // Source: Arc/arc-core/src/arc/scene/ui/Slider.java (touchUp)
 //! Settings categories, all built-in preferences, pointer-driven controls, and Arc persistence.
@@ -278,12 +281,151 @@ enum Page {
     Menu,
     Category(usize),
 }
+#[derive(Clone, Copy)]
+enum SettingsIcon<'a> {
+    Glyph(&'static str),
+    Region(&'a str),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
     Back,
     Menu(usize),
     Setting(usize),
     Reset,
+}
+
+#[derive(Clone, Copy)]
+enum ScrollGesture {
+    Knob(f32),
+    Tap([f32; 2]),
+    Pan,
+}
+
+/// The three settings dialogs use the same non-fading Arc defaultPane.
+#[derive(Default)]
+pub(super) struct SettingsScroll {
+    y: f32,
+    gesture: Option<ScrollGesture>,
+}
+
+impl SettingsScroll {
+    // Dimensions of Tex.scrollKnobVerticalBlack before applying Scl.
+    pub(super) const WIDTH: f32 = 24.0;
+
+    pub(super) fn resize(&mut self, pane: Bounds, content: f32) {
+        self.y = self.offset(pane, content);
+        self.gesture = None;
+    }
+
+    pub(super) fn offset(&self, pane: Bounds, content: f32) -> f32 {
+        self.y.min((content - pane.height).max(0.0))
+    }
+
+    pub(super) fn content_width(pane: Bounds, content: f32, scale: f32) -> f32 {
+        if content > pane.height {
+            pane.width - Self::WIDTH * scale
+        } else {
+            pane.width
+        }
+    }
+
+    fn bar(&self, pane: Bounds, content: f32, scale: f32) -> Option<(Bounds, Bounds)> {
+        if content <= pane.height {
+            return None;
+        }
+        let width = Self::WIDTH * scale;
+        let track = Bounds::new(pane.x + pane.width - width, pane.y, width, pane.height);
+        let height = (pane.height * pane.height / content)
+            .floor()
+            .max(40.0 * scale)
+            .min(pane.height);
+        let fraction = self.offset(pane, content) / (content - pane.height);
+        let offset = (pane.height - height) * (1.0 - fraction);
+        let knob = Bounds::new(track.x, track.y + offset.floor(), width, height);
+        Some((track, knob))
+    }
+
+    pub(super) fn wheel(&mut self, amount: f32, pane: Bounds, content: f32) {
+        // Winit reports positive-up deltas; Arc's SdlInput negates them before scrolled().
+        self.y = (self.offset(pane, content) - amount * pane.height * 0.9 / 4.0)
+            .clamp(0.0, (content - pane.height).max(0.0));
+    }
+
+    /// A track press captures the event. Content taps remain clicks until a pan starts.
+    pub(super) fn press(&mut self, point: [f32; 2], pane: Bounds, content: f32, scale: f32) -> bool {
+        let Some((track, knob)) = self.bar(pane, content, scale) else {
+            return false;
+        };
+        let [x, y] = point;
+        if track.contains(x, y) {
+            if knob.contains(x, y) {
+                self.gesture = Some(ScrollGesture::Knob(y - knob.y));
+            } else {
+                let page = if y < knob.y { pane.height } else { -pane.height };
+                self.y = (self.offset(pane, content) + page).clamp(0.0, content - pane.height);
+            }
+            return true;
+        }
+        if pane.contains(x, y) {
+            self.gesture = Some(ScrollGesture::Tap(point));
+        }
+        false
+    }
+
+    pub(super) fn drag(
+        &mut self,
+        previous: [f32; 2],
+        point: [f32; 2],
+        pane: Bounds,
+        content: f32,
+        scale: f32,
+    ) -> bool {
+        let [x, y] = point;
+        match self.gesture {
+            None => return false,
+            Some(ScrollGesture::Knob(grab)) => {
+                if let Some((track, knob)) = self.bar(pane, content, scale) {
+                    let travel = track.height - knob.height;
+                    if travel > 0.0 {
+                        let percent = 1.0 - (y - grab - track.y) / travel;
+                        self.y = percent.clamp(0.0, 1.0) * (content - pane.height);
+                    }
+                }
+            }
+            // ElementGestureListener's half tap square is 20 stage pixels.
+            Some(ScrollGesture::Tap(start))
+                if (x - start[0]).abs() < 20.0 && (y - start[1]).abs() < 20.0 =>
+            {
+                return false;
+            }
+            Some(ScrollGesture::Tap(_) | ScrollGesture::Pan) => {
+                self.gesture = Some(ScrollGesture::Pan);
+                self.y = (self.offset(pane, content) + y - previous[1])
+                    .clamp(0.0, (content - pane.height).max(0.0));
+            }
+        }
+        true
+    }
+
+    pub(super) fn release(&mut self) {
+        self.gesture = None;
+    }
+
+    pub(super) fn draw(
+        &self,
+        list: &mut DrawList,
+        styles: &Styles,
+        pane: Bounds,
+        content: f32,
+        scale: f32,
+    ) {
+        if let Some((track, knob)) = self.bar(pane, content, scale) {
+            let style = styles.get("defaultPane");
+            style.drawable("vScroll").unwrap().draw(list, track, scale, 1.0);
+            style.drawable("vScrollKnob").unwrap().draw(list, knob, scale, 1.0);
+        }
+    }
 }
 
 enum SettingTextWidget {
@@ -319,7 +461,7 @@ pub struct SettingsMenuDialog {
     width: f32,
     height: f32,
     scale: f32,
-    scroll: f32,
+    scroll: SettingsScroll,
     pointer: [f32; 2],
     pressed: Option<Hit>,
     dragging: Option<usize>,
@@ -350,7 +492,7 @@ impl SettingsMenuDialog {
             width: 0.0,
             height: 0.0,
             scale: 1.0,
-            scroll: 0.0,
+            scroll: SettingsScroll::default(),
             pointer: [0.0, 0.0],
             pressed: None,
             dragging: None,
@@ -548,11 +690,11 @@ impl SettingsMenuDialog {
         self.width = width;
         self.height = height;
         self.scale = scale;
-        self.scroll = self.scroll.min(self.max_scroll());
+        self.scroll.resize(self.pane(), self.content_height());
     }
     fn back_to_menu(&mut self) {
         self.page = Page::Menu;
-        self.scroll = 0.0;
+        self.scroll = SettingsScroll::default();
         self.pressed = None;
         self.dragging = None;
         self.focused_text = None;
@@ -574,14 +716,15 @@ impl SettingsMenuDialog {
             index => &self.categories[index - 4].table,
         }
     }
-    fn menu_entries(&self) -> Vec<(&str, Option<&str>, Option<usize>, Option<SettingsCommand>)> {
+    fn menu_entries(&self) -> Vec<(&str, Option<SettingsIcon<'_>>, Option<usize>, Option<SettingsCommand>)> {
+        use SettingsIcon::{Glyph, Region};
         let mut entries = vec![
-            ("@settings.game", Some("settings"), Some(0), None),
-            ("@settings.graphics", Some("image"), Some(1), None),
-            ("@settings.sound", Some("volumeUp"), Some(2), None),
+            ("@settings.game", Some(Glyph("settings")), Some(0), None),
+            ("@settings.graphics", Some(Glyph("image")), Some(1), None),
+            ("@settings.sound", Some(Glyph("volumeUp")), Some(2), None),
             (
                 "@settings.language",
-                Some("chat"),
+                Some(Glyph("chat")),
                 None,
                 Some(SettingsCommand::Language),
             ),
@@ -589,22 +732,22 @@ impl SettingsMenuDialog {
         if !self.platform.mobile || self.settings.get_bool("keyboard") {
             entries.push((
                 "@settings.controls",
-                Some("move"),
+                Some(Glyph("move")),
                 None,
                 Some(SettingsCommand::Controls),
             ));
         }
         entries.push((
             "@settings.data",
-            Some("save"),
+            Some(Glyph("save")),
             None,
             Some(SettingsCommand::GameData),
         ));
-        entries.push(("@settings.dev", Some("fileCode"), Some(3), None));
+        entries.push(("@settings.dev", Some(Glyph("fileCode")), Some(3), None));
         for (index, category) in self.categories.iter().enumerate() {
             entries.push((
                 &category.name,
-                category.icon.as_deref(),
+                category.icon.as_deref().map(Region),
                 Some(index + 4),
                 None,
             ));
@@ -612,12 +755,31 @@ impl SettingsMenuDialog {
         entries
     }
     fn pane(&self) -> Bounds {
-        let width = (self.width / 1.2).min(500.0 * self.scale);
         Bounds::new(
-            (self.width - width) / 2.0,
+            0.0,
             82.0 * self.scale,
-            width,
+            self.width,
             self.height - 154.0 * self.scale,
+        )
+    }
+    fn table_bounds(&self) -> Bounds {
+        let pane = self.pane();
+        let height = self.content_height();
+        let available = SettingsScroll::content_width(pane, height, self.scale);
+        let width = match self.page {
+            Page::Menu => 300.0 * self.scale,
+            Page::Category(_) => (self.width / 1.2).min(500.0 * self.scale),
+        };
+        let margin = match self.page {
+            // prefs.margin(14), plus the Tex.button nine-patch insets around the menu.
+            Page::Menu => 26.0,
+            Page::Category(_) => 14.0,
+        } * self.scale;
+        Bounds::new(
+            (available - width) / 2.0,
+            pane.y + pane.height + self.scroll.offset(pane, height) - height + margin,
+            width,
+            height - 2.0 * margin,
         )
     }
     fn back_bounds(&self) -> Bounds {
@@ -631,34 +793,32 @@ impl SettingsMenuDialog {
     fn row_height(&self, setting: &Setting) -> f32 {
         (match setting.kind {
             SettingKind::Check => 52.0,
-            SettingKind::Slider { .. } => 54.0,
+            SettingKind::Slider { .. } => 46.0,
             SettingKind::Text { multiline: false } => 76.0,
             SettingKind::Text { multiline: true } => 160.0,
         }) * self.scale
     }
     fn content_height(&self) -> f32 {
         match self.page {
-            Page::Menu => self.menu_entries().len() as f32 * 60.0 * self.scale,
+            Page::Menu => (self.menu_entries().len() as f32 * 60.0 + 52.0) * self.scale,
             Page::Category(index) => {
                 self.table(index)
                     .settings
                     .iter()
                     .map(|setting| self.row_height(setting))
                     .sum::<f32>()
-                    + 70.0 * self.scale
+                    + (28.0 + 66.0) * self.scale
             }
         }
     }
-    fn max_scroll(&self) -> f32 {
-        (self.content_height() - self.pane().height).max(0.0)
-    }
     fn row_bounds(&self, index: usize) -> Bounds {
-        let pane = self.pane();
+        let bounds = self.table_bounds();
+        let top = bounds.y + bounds.height;
         match self.page {
             Page::Menu => Bounds::new(
-                (self.width - 300.0 * self.scale) / 2.0,
-                pane.y + pane.height + self.scroll - (index + 1) as f32 * 60.0 * self.scale,
-                300.0 * self.scale,
+                bounds.x,
+                top - (index + 1) as f32 * 60.0 * self.scale,
+                bounds.width,
                 60.0 * self.scale,
             ),
             Page::Category(category) => {
@@ -668,20 +828,25 @@ impl SettingsMenuDialog {
                     .map(|item| self.row_height(item))
                     .sum();
                 let height = self.row_height(&table.settings[index]);
+                let pad_top = match table.settings[index].kind {
+                    SettingKind::Check => 7.0,
+                    SettingKind::Slider { .. } => 4.0,
+                    SettingKind::Text { .. } => 3.0,
+                } * self.scale;
                 Bounds::new(
-                    pane.x,
-                    pane.y + pane.height + self.scroll - offset - height,
-                    pane.width,
-                    height,
+                    bounds.x,
+                    top - offset - height,
+                    bounds.width,
+                    height - pad_top,
                 )
             }
         }
     }
     fn reset_bounds(&self) -> Bounds {
-        let pane = self.pane();
+        let table = self.table_bounds();
         Bounds::new(
-            pane.x + 6.0 * self.scale,
-            pane.y + pane.height + self.scroll - self.content_height() + 6.0 * self.scale,
+            table.x + (table.width - 240.0 * self.scale) / 2.0,
+            table.y + 6.0 * self.scale,
             240.0 * self.scale,
             54.0 * self.scale,
         )
@@ -762,8 +927,10 @@ impl SettingsMenuDialog {
             return Vec::new();
         };
         let bounds = self.row_bounds(index);
-        let position = ((self.pointer[0] - bounds.x - 16.0 * self.scale)
-            / (bounds.width - 32.0 * self.scale))
+        // Slider.calculatePositionAndValue takes out both 4px background insets
+        // as well as the 29px knob before mapping the pointer into the range.
+        let inset = (4.0 + 29.0 / 2.0) * self.scale;
+        let position = ((self.pointer[0] - bounds.x - inset) / (bounds.width - 2.0 * inset))
             .clamp(0.0, 1.0);
         let raw = min as f32 + position * (max - min) as f32;
         let value = slider_value(raw, min, max, step);
@@ -836,9 +1003,6 @@ impl SettingsMenuDialog {
         let Page::Category(category) = self.page else {
             return Ok(None);
         };
-        if let UiInput::PointerMoved { x, y } = event {
-            self.pointer = [*x, *y];
-        }
         if matches!(event, UiInput::PointerDown) {
             let target = self.text_widgets.iter().find_map(|(&index, widget)| {
                 (self.pane().contains(self.pointer[0], self.pointer[1])
@@ -935,15 +1099,23 @@ impl SettingsMenuDialog {
         event: UiInput,
         metrics: &impl TextMetrics,
     ) -> Result<Vec<UiAction>, FromUtf16Error> {
+        let previous = self.pointer;
+        if let UiInput::PointerMoved { x, y } = &event {
+            self.pointer = [*x, *y];
+        }
         self.prepare_text(metrics);
         if let Some(actions) = self.input_text(&event, metrics)? {
             return Ok(actions);
         }
+        let pane = self.pane();
+        let content = self.content_height();
         match event {
-            UiInput::PointerMoved { x, y } => {
-                self.pointer = [x, y];
+            UiInput::PointerMoved { .. } => {
                 if let Some(index) = self.dragging {
                     return Ok(self.slide(index, false));
+                }
+                if self.scroll.drag(previous, self.pointer, pane, content, self.scale) {
+                    self.pressed = None;
                 }
             }
             UiInput::KeyEscape => self.back(),
@@ -966,8 +1138,7 @@ impl SettingsMenuDialog {
             // Focused text events were consumed by the shared widget above.
             UiInput::Text(_) | UiInput::KeyBackspace | UiInput::TextField(_) => {}
             UiInput::Scroll { amount } => {
-                self.scroll =
-                    (self.scroll + amount * 40.0 * self.scale).clamp(0.0, self.max_scroll())
+                self.scroll.wheel(amount, pane, content);
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit();
@@ -983,8 +1154,12 @@ impl SettingsMenuDialog {
                         return Ok(self.slide(index, false));
                     }
                 }
+                if self.scroll.press(self.pointer, pane, content, self.scale) {
+                    self.pressed = None;
+                }
             }
             UiInput::PointerUp => {
+                self.scroll.release();
                 let pressed = self.pressed.take();
                 if let Some(index) = self.dragging.take() {
                     return Ok(self.slide(index, true));
@@ -996,7 +1171,7 @@ impl SettingsMenuDialog {
                             let (_, _, category, command) = self.menu_entries()[index];
                             if let Some(category) = category {
                                 self.page = Page::Category(category);
-                                self.scroll = 0.0;
+                                self.scroll = SettingsScroll::default();
                                 self.text_widgets.clear();
                             }
                             if let Some(command) = command {
@@ -1079,19 +1254,33 @@ impl SettingsMenuDialog {
         );
         let pane = self.pane();
         list.rect(
-            pane.x,
+            4.0 * self.scale,
             self.height - 54.0 * self.scale,
-            pane.width,
+            self.width - 8.0 * self.scale,
             3.0 * self.scale,
         );
         list.push_clip(pane.rect());
         match self.page {
             Page::Menu => {
+                let table = self.table_bounds();
+                let inset = 12.0 * self.scale;
+                list.color = WHITE;
+                list.nine_patch(
+                    "button",
+                    [
+                        table.x - inset,
+                        table.y - inset,
+                        table.width + 2.0 * inset,
+                        table.height + 2.0 * inset,
+                    ],
+                    self.scale,
+                );
                 for (index, (text, icon, _, _)) in self.menu_entries().iter().enumerate() {
                     self.button(
                         list,
                         bundle,
                         styles,
+                        assets,
                         self.row_bounds(index),
                         text,
                         *icon,
@@ -1104,9 +1293,20 @@ impl SettingsMenuDialog {
                 let settings = self.table(category).settings.clone();
                 for (index, setting) in settings.iter().enumerate() {
                     let bounds = self.row_bounds(index);
-                    let hover = bounds.contains(self.pointer[0], self.pointer[1]);
+                    let hover = pane.contains(self.pointer[0], self.pointer[1])
+                        && bounds.contains(self.pointer[0], self.pointer[1]);
                     match setting.kind {
                         SettingKind::Check => {
+                            let background = if self.pressed == Some(Hit::Setting(index)) {
+                                "down"
+                            } else if hover {
+                                "over"
+                            } else {
+                                "up"
+                            };
+                            styles.get("grayt").drawable(background).unwrap().draw(
+                                list, bounds, self.scale, 1.0,
+                            );
                             let checked = self.settings.get_bool(&setting.name);
                             let state = match (checked, hover) {
                                 (true, true) => "checkboxOnOver",
@@ -1117,8 +1317,8 @@ impl SettingsMenuDialog {
                             styles.get("defaultCheck").drawable(state).unwrap().draw(
                                 list,
                                 Bounds::new(
-                                    bounds.x + 2.0 * self.scale,
-                                    bounds.y + 10.0 * self.scale,
+                                    bounds.x + 6.0 * self.scale,
+                                    bounds.y + (bounds.height - 32.0 * self.scale) / 2.0,
                                     32.0 * self.scale,
                                     32.0 * self.scale,
                                 ),
@@ -1126,11 +1326,11 @@ impl SettingsMenuDialog {
                                 1.0,
                             );
                             list.color = WHITE;
-                            list.text(
+                            list.text_wrapped(
                                 setting.title(bundle),
-                                [bounds.x + 44.0 * self.scale, bounds.y + bounds.height / 2.0],
+                                [bounds.x + 46.0 * self.scale, bounds.y + bounds.height / 2.0],
+                                bounds.width - 56.0 * self.scale,
                                 self.scale,
-                                0.0,
                                 align::LEFT,
                                 FontKind::Default,
                             );
@@ -1139,22 +1339,11 @@ impl SettingsMenuDialog {
                             min, max, format, ..
                         } => {
                             let style = styles.get("defaultSlider");
-                            style.drawable("background").unwrap().draw(
-                                list,
-                                Bounds::new(
-                                    bounds.x,
-                                    bounds.y + 5.0 * self.scale,
-                                    bounds.width,
-                                    bounds.height - 10.0 * self.scale,
-                                ),
-                                self.scale,
-                                1.0,
-                            );
+                            style.drawable("background").unwrap().draw(list, bounds, self.scale, 1.0);
                             let value = self.settings.get_int(&setting.name);
                             let progress = (value - min) as f32 / (max - min) as f32;
-                            let knob_x = bounds.x
-                                + 16.0 * self.scale
-                                + progress * (bounds.width - 32.0 * self.scale);
+                            let knob_width = 29.0 * self.scale;
+                            let knob_x = bounds.x + progress * (bounds.width - knob_width);
                             let state = if self.dragging == Some(index) {
                                 "knobDown"
                             } else if hover {
@@ -1165,25 +1354,27 @@ impl SettingsMenuDialog {
                             style.drawable(state).unwrap().draw(
                                 list,
                                 Bounds::new(
-                                    knob_x - 12.0 * self.scale,
-                                    bounds.y + 6.0 * self.scale,
-                                    24.0 * self.scale,
-                                    bounds.height - 12.0 * self.scale,
+                                    knob_x.round(),
+                                    bounds.y.round(),
+                                    knob_width.round(),
+                                    bounds.height.round(),
                                 ),
                                 self.scale,
                                 1.0,
                             );
                             list.color = WHITE;
-                            list.text(
+                            let label = format.format(value, bundle);
+                            let value_width = metrics.width(&label, FontKind::Outline, self.scale);
+                            list.text_wrapped(
                                 setting.title(bundle),
                                 [bounds.x + 33.0 * self.scale, bounds.y + bounds.height / 2.0],
+                                bounds.width - 76.0 * self.scale - value_width,
                                 self.scale,
-                                0.0,
                                 align::LEFT,
                                 FontKind::Outline,
                             );
                             list.text(
-                                format.format(value, bundle),
+                                label,
                                 [
                                     bounds.x + bounds.width - 33.0 * self.scale,
                                     bounds.y + bounds.height / 2.0,
@@ -1222,6 +1413,7 @@ impl SettingsMenuDialog {
                     list,
                     bundle,
                     styles,
+                    assets,
                     self.reset_bounds(),
                     "@settings.reset",
                     None,
@@ -1231,13 +1423,15 @@ impl SettingsMenuDialog {
             }
         }
         list.pop_clip();
+        self.scroll.draw(list, styles, pane, self.content_height(), self.scale);
         self.button(
             list,
             bundle,
             styles,
+            assets,
             self.back_bounds(),
             "@back",
-            Some("left"),
+            Some(SettingsIcon::Glyph("left")),
             Hit::Back,
             "defaultt",
         );
@@ -1245,18 +1439,23 @@ impl SettingsMenuDialog {
             if self.dragging.is_none() {
                 if let Some(description) = self.table(category).settings[index].description(bundle)
                 {
-                    let width = (420.0 * self.scale).min(self.width - 20.0 * self.scale);
-                    let x = (self.pointer[0] + 18.0 * self.scale)
-                        .min(self.width - width - 10.0 * self.scale);
-                    let y =
-                        (self.pointer[1] + 64.0 * self.scale).min(self.height - 65.0 * self.scale);
-                    list.color = rgba(0x111111ee);
-                    list.rect(x, y - 48.0 * self.scale, width, 70.0 * self.scale);
-                    list.color = WHITE;
+                    let row = self.row_bounds(index);
+                    let pad = 4.0 * self.scale;
+                    let width = metrics.width(description, FontKind::Default, self.scale)
+                        .min(self.width - row.x - 2.0 * pad);
+                    let height = metrics.wrapped_height(description, FontKind::Default, self.scale, width);
+                    let tooltip = Bounds::new(
+                        row.x,
+                        row.y - height - 2.0 * pad,
+                        width + 2.0 * pad,
+                        height + 2.0 * pad,
+                    );
+                    styles.drawables["black8"].draw(list, tooltip, self.scale, 1.0);
+                    list.color = rgba(0xbfbfbfff);
                     list.text_wrapped(
                         description,
-                        [x + 8.0 * self.scale, y + 8.0 * self.scale],
-                        width - 16.0 * self.scale,
+                        [row.x + pad, row.y - pad],
+                        width,
                         self.scale,
                         align::LEFT | align::TOP,
                         FontKind::Default,
@@ -1271,9 +1470,10 @@ impl SettingsMenuDialog {
         list: &mut DrawList,
         bundle: &Bundle,
         styles: &Styles,
+        assets: &impl MenuAssetSource,
         bounds: Bounds,
         text: &str,
-        icon: Option<&str>,
+        icon: Option<SettingsIcon<'_>>,
         hit: Hit,
         style: &str,
     ) {
@@ -1291,26 +1491,28 @@ impl SettingsMenuDialog {
             .draw(list, bounds, self.scale, 1.0);
         list.color = WHITE;
         if let Some(icon) = icon {
-            crate::ui::icon_draw::centered(
-                list,
-                icon_code(icon).unwrap(),
-                [bounds.x + 32.0 * self.scale, bounds.y + bounds.height / 2.0],
-            );
+            let x = bounds.x + 24.0 * self.scale;
+            let y = bounds.y + bounds.height / 2.0;
+            match icon {
+                SettingsIcon::Region(name) => {
+                    let region = assets.region(name);
+                    let fit = 32.0 * self.scale / region.width.max(region.height);
+                    list.sprite(&region.name, x, y, region.width * fit, region.height * fit, 0.0);
+                }
+                SettingsIcon::Glyph(name) => {
+                    crate::ui::icon_draw::centered(list, icon_code(name).unwrap(), [x, y]);
+                }
+            }
         }
-        list.text(
+        let left = if icon.is_some() { 40.0 * self.scale } else { 0.0 };
+        list.text_wrapped(
             bundle.resolve(text),
             [
-                bounds.x
-                    + bounds.width / 2.0
-                    + if icon.is_some() {
-                        12.0 * self.scale
-                    } else {
-                        0.0
-                    },
+                bounds.x + (bounds.width + left) / 2.0,
                 bounds.y + bounds.height / 2.0,
             ],
+            bounds.width - left,
             self.scale,
-            0.0,
             align::CENTER,
             FontKind::Default,
         );

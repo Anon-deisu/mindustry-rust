@@ -430,6 +430,32 @@ pub fn owns_storage(
     config.core_merge && (linked_core.is_none() || linked_core.as_ref() == Some(core))
 }
 
+/// CoreBuild.takeShare uses the same snapshot for every storage and for a
+/// captured core, even after earlier shares have been removed from the network.
+fn take_share(
+    network: &mut ItemModule,
+    snapshot: &ItemModule,
+    capacity: i32,
+    total_capacity: i32,
+    subtract: bool,
+    item_count: usize,
+) -> ItemModule {
+    let mut items = ItemModule::new(item_count);
+    if total_capacity <= 0 {
+        return items;
+    }
+    for item in 0..item_count {
+        let item = item as ContentId;
+        let amount = capacity
+            .min((snapshot.get(item) as f32 * capacity as f32 / total_capacity as f32) as i32);
+        items.set(item, amount);
+        if subtract {
+            network.remove(item, amount);
+        }
+    }
+    items
+}
+
 /// Detaches the original shared network; the snapshot is the source's deep copy.
 pub fn detach_storage(
     world: &mut World,
@@ -492,18 +518,14 @@ pub fn detach_storage(
                     unreachable!()
                 };
                 *linked_core = None;
-                storage.items = Some(ItemModule::new(item_count));
-                let items = storage.items.as_mut().unwrap();
-                for item in 0..item_count {
-                    let item = item as ContentId;
-                    let amount = (capacity as f32)
-                        .min(snapshot.get(item) as f32 * capacity as f32 / total_capacity as f32)
-                        as i32;
-                    items.set(item, amount);
-                    if subtract {
-                        network.remove(item, amount);
-                    }
-                }
+                storage.items = Some(take_share(
+                    &mut network,
+                    snapshot,
+                    capacity,
+                    total_capacity,
+                    subtract,
+                    item_count,
+                ));
             },
         );
     }
@@ -843,14 +865,14 @@ pub fn change_team(
         )
     };
     if shared {
-        let mut items = ItemModule::new(world.item_count);
-        for item in 0..world.item_count {
-            let item = item as ContentId;
-            let amount = capacity
-                .min((snapshot.get(item) as f32 * capacity as f32 / total_capacity as f32) as i32);
-            items.set(item, amount);
-            network.remove(item, amount);
-        }
+        let items = take_share(
+            &mut network,
+            &snapshot,
+            capacity,
+            total_capacity,
+            true,
+            world.item_count,
+        );
         world
             .resolve_building_ref_mut_with_detached(
                 units,

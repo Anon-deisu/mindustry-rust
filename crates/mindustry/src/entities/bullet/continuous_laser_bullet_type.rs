@@ -5,7 +5,10 @@ use crate::{
         graphics::Color,
         math::{Mathf, Vec2},
     },
-    entities::damage_laser::{self, LineQueryContext},
+    entities::{
+        damage_laser::{self, LineQueryContext},
+        effect::lines,
+    },
     graphics::{DrawList, Drawf},
 };
 
@@ -113,7 +116,7 @@ impl ContinuousLaserBulletType {
             );
             draw.stroke = stroke;
             let line_length = (real_length - self.front_length).max(0.0);
-            Self::line_angle_uncapped(draw, bullet.x, bullet.y, rotation, line_length);
+            lines::line_angle(draw, bullet.x, bullet.y, rotation, line_length, false);
             Drawf::flame_front(
                 draw,
                 bullet.x,
@@ -148,24 +151,6 @@ impl ContinuousLaserBulletType {
             self.light_opacity,
         );
         draw.reset();
-    }
-
-    // Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java (lineAngle/line, cap=false)
-    fn line_angle_uncapped(draw: &mut DrawList, x: f32, y: f32, angle: f32, length: f32) {
-        let mut vector = Vec2::ZERO;
-        vector.trns(angle, length);
-        let x2 = x + vector.x;
-        let y2 = y + vector.y;
-        let half_stroke = draw.stroke / 2.0;
-        let length = Mathf::len(x2 - x, y2 - y);
-        let diff_x = (x2 - x) / length * half_stroke;
-        let diff_y = (y2 - y) / length * half_stroke;
-        draw.quad([
-            [x - diff_y, y + diff_x],
-            [x + diff_y, y - diff_x],
-            [x2 + diff_y, y2 - diff_x],
-            [x2 - diff_y, y2 + diff_x],
-        ]);
     }
 }
 

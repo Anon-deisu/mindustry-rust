@@ -228,11 +228,8 @@ impl ConnectPacket {
         let name = type_io::read_string(input)?;
         let locale = type_io::read_string(input)?;
         let usid = type_io::read_string(input)?;
+        // The server's identifier includes the eight platform bytes and the CRC long.
         let uuid = STANDARD.encode(input.read_bytes(16)?);
-        // The canonical ConnectPacket writer places the UUID CRC32 as an
-        // eight-byte field immediately after the 16-byte UUID.  Consume it
-        // before mobile/color/mods so those fields stay aligned on the wire.
-        let _uuid_crc = input.read_i64()?;
         let mobile = input.read_i8()? == 1;
         let color = input.read_i32()?;
         let length = type_io::array_length(input.read_i8()? as i32)?;

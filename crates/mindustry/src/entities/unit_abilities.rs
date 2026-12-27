@@ -81,7 +81,7 @@ impl Unit {
     pub fn initialize_abilities(&mut self, rule_health: f32) {
         for ability in &mut self.abilities {
             match ability {
-                Ability::ForceField(force) => self.shield_comp.shield = force.max * rule_health,
+                Ability::ForceField(force) => self.shield_comp.shield = force.max,
                 Ability::ShieldArc(arc) => arc.base.data = arc.max * rule_health,
                 _ => {}
             }
@@ -432,10 +432,11 @@ impl crate::entities::abilities::spawn_death_ability::SpawnDeathWorld
     for UnitAbilityContext<'_, '_, '_>
 {
     fn is_client(&self) -> bool {
-        self.network_client
+        self.frame.services.net.client()
     }
     fn random_int_max(&mut self, max: i32) -> i32 {
-        self.world.rng.random_int(0, max)
+        // Mathf.random(randAmount) consumes a draw even when randAmount is zero.
+        self.world.rng.random_int_max(max)
     }
     fn random_max(&mut self, max: f32) -> f32 {
         self.world.rng.random_max(max)

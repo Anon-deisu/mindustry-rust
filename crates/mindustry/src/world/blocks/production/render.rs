@@ -6,7 +6,7 @@
 // Source: core/src/mindustry/world/blocks/production/WallCrafter.java
 use super::{
     ProductionBlock, ProductionRuntime,
-    runtime::{ProductionPayloadState, ProductionState, drill_samples},
+    runtime::{ProductionPayloadState, ProductionState},
 };
 use crate::{
     arc::{
@@ -295,6 +295,7 @@ impl ProductionRuntime {
                 let ProductionState::Drill {
                     warmup,
                     time_drilled,
+                    dominant_item,
                     ..
                 } = *state
                 else {
@@ -331,14 +332,15 @@ impl ProductionRuntime {
                     y,
                     0.0,
                 );
-                if !carried {
-                    draw_drill_item(world, building, drill, regions, draw);
+                if drill.draw_mine_item {
+                    draw_drill_item(world, building, dominant_item, regions, draw);
                 }
             }
             ProductionBlock::BurstDrill(burst) => {
                 let ProductionState::BurstDrill {
                     smooth_progress,
                     invert_time,
+                    dominant_item,
                     ..
                 } = *state
                 else {
@@ -361,8 +363,8 @@ impl ProductionRuntime {
                     sprite(draw, &regions.region(&invert), x, y, 0.0);
                     draw.color = Color::WHITE;
                 }
-                if !carried {
-                    draw_drill_item(world, building, &burst.drill, regions, draw);
+                if burst.drill.draw_mine_item {
+                    draw_drill_item(world, building, dominant_item, regions, draw);
                 }
                 for i in 0..4 {
                     for j in 0..burst.arrows {
@@ -626,23 +628,21 @@ impl ProductionRuntime {
 fn draw_drill_item(
     world: &World,
     building: &Building,
-    drill: &super::Drill,
+    dominant_item: Option<crate::ContentId>,
     regions: &impl RegionSource,
     draw: &mut DrawList,
 ) {
-    let block = world.resolve_block(&building.block);
-    if drill.draw_mine_item {
-        if let Some((ore, _)) = drill.count_ore(drill_samples(world, building, drill)) {
-            draw.color = world.items[ore.item as usize].color;
-            let name = format!("{}-item", block.name);
-            let name = if regions.has_region(&name) {
-                name
-            } else {
-                format!("drill-item-{}", block.size)
-            };
-            sprite(draw, &regions.region(&name), building.x, building.y, 0.0);
-            draw.color = Color::WHITE;
-        }
+    if let Some(item) = dominant_item {
+        let block = world.resolve_block(&building.block);
+        draw.color = world.items[item as usize].color;
+        let name = format!("{}-item", block.name);
+        let name = if regions.has_region(&name) {
+            name
+        } else {
+            format!("drill-item-{}", block.size)
+        };
+        sprite(draw, &regions.region(&name), building.x, building.y, 0.0);
+        draw.color = Color::WHITE;
     }
 }
 

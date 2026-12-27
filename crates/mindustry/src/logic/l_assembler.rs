@@ -3,7 +3,7 @@ use super::{
     ConditionOp, GlobalVars, LInstruction, LParser, LStatement, LVar, LogicObject, LogicOp,
     ParseError, VarRef,
 };
-use crate::arc::{graphics::Color, math::Rand};
+use crate::arc::{graphics::Color, math::Rand, util::strings::character_digit};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -166,14 +166,8 @@ impl LAssembler {
         let code_units: Vec<u16> = symbol.encode_utf16().collect();
         if symbol.starts_with('%') && matches!(code_units.len(), 7 | 9) {
             let part = |offset: usize| {
-                let digits = &code_units[offset..offset + 2];
-                match (
-                    char::from_u32(digits[0] as u32).and_then(|c| c.to_digit(16)),
-                    char::from_u32(digits[1] as u32).and_then(|c| c.to_digit(16)),
-                ) {
-                    (Some(a), Some(b)) => a * 16 + b,
-                    _ => 0,
-                }
+                let digits = String::from_utf16_lossy(&code_units[offset..offset + 2]);
+                crate::arc::util::strings::parse_int_radix(&digits, 16, 0) as u32
             };
             return Color::rgba8888(
                 part(1) << 24
@@ -187,6 +181,7 @@ impl LAssembler {
     }
     fn build(&mut self, s: &LStatement) -> Result<LInstruction, AssembleError> {
         let f = &s.fields;
+        // LStatements.build argument order determines the variable IDs used on the wire.
         Ok(match s.opcode.as_str() {
             "spawnwave" => LInstruction::SpawnWave {
                 natural: self.var(&f[2]),
@@ -197,8 +192,8 @@ impl LAssembler {
                 kind: super::FetchType::from_name(&f[0]).unwrap(),
                 result: self.var(&f[1]),
                 team: self.var(&f[2]),
-                index: self.var(&f[3]),
                 extra: self.var(&f[4]),
+                index: self.var(&f[3]),
             },
             "status" => LInstruction::Status {
                 clear: f[0] == "true",
@@ -285,15 +280,15 @@ impl LAssembler {
             }
             "getblock" => LInstruction::GetBlock {
                 layer: super::TileLayer::from_name(&f[0]).unwrap(),
-                dest: self.var(&f[1]),
                 x: self.var(&f[2]),
                 y: self.var(&f[3]),
+                dest: self.var(&f[1]),
             },
             "setblock" => LInstruction::SetBlock {
                 layer: super::TileLayer::from_name(&f[0]).unwrap(),
-                block: self.var(&f[1]),
                 x: self.var(&f[2]),
                 y: self.var(&f[3]),
+                block: self.var(&f[1]),
                 team: self.var(&f[4]),
                 rotation: self.var(&f[5]),
             },
@@ -318,14 +313,14 @@ impl LAssembler {
             "end" => LInstruction::End,
             "stop" => LInstruction::Stop,
             "set" => LInstruction::Set {
-                to: self.var(&f[0]),
                 from: self.var(&f[1]),
+                to: self.var(&f[0]),
             },
             "op" => LInstruction::Op {
                 op: LogicOp::from_name(&f[0]).unwrap(),
-                dest: self.var(&f[1]),
                 a: self.var(&f[2]),
                 b: self.var(&f[3]),
+                dest: self.var(&f[1]),
             },
             "select" => LInstruction::Select {
                 result: self.var(&f[0]),
@@ -362,18 +357,18 @@ impl LAssembler {
                 index: self.var(&f[1]),
             },
             "read" => LInstruction::Read {
-                output: self.var(&f[0]),
                 target: self.var(&f[1]),
                 position: self.var(&f[2]),
+                output: self.var(&f[0]),
             },
             "write" => LInstruction::Write {
-                value: self.var(&f[0]),
                 target: self.var(&f[1]),
                 position: self.var(&f[2]),
+                value: self.var(&f[0]),
             },
             "sensor" => LInstruction::Sense {
-                to: self.var(&f[0]),
                 from: self.var(&f[1]),
+                to: self.var(&f[0]),
                 sense: self.var(&f[2]),
             },
             "lookup" => LInstruction::Lookup {
@@ -412,12 +407,12 @@ pub fn parse_hex_or_bin(negative: bool, symbol: &str, binary: bool, offset: usiz
     }
     let digits = symbol[offset..].trim_start_matches('0');
     let shift = if binary { 1 } else { 4 };
-    if digits.len() > 64 / shift {
+    if digits.encode_utf16().count() > 64 / shift {
         return f64::NAN;
     }
     let mut acc = 0i64;
-    for c in digits.chars() {
-        let Some(digit) = c.to_digit(1 << shift) else {
+    for c in digits.encode_utf16() {
+        let Some(digit) = character_digit(c, 1 << shift) else {
             return f64::NAN;
         };
         acc = acc.wrapping_shl(shift as u32) | digit as i64;
@@ -449,8 +444,7 @@ pub fn unescape(value: &str) -> Vec<u16> {
                 117 if i + 5 < chars.len() => {
                     let mut code = 0;
                     for &digit in &chars[i + 2..i + 6] {
-                        code = code << 4
-                            | char::from_u32(digit as u32).unwrap().to_digit(16).unwrap() as u16;
+                        code = code << 4 | character_digit(digit, 16).unwrap() as u16;
                     }
                     out.push(code);
                     i += 6;
@@ -593,7 +587,7 @@ fn parse_long(chars: &[u16]) -> Option<i64> {
     let mut result = 0i64;
     let multmin = limit / 10;
     for &c in &chars[index..] {
-        let digit = char::from_u32(c as u32)?.to_digit(10)? as i64;
+        let digit = character_digit(c, 10)? as i64;
         if result < multmin {
             return None;
         }

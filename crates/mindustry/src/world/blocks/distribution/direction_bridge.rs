@@ -3,7 +3,7 @@ use super::runtime::{LogisticsBlock, LogisticsState};
 use crate::{
     TilePosition,
     core::World,
-    world::{Block, TILE_SIZE, meta::BlockGroup},
+    world::{Block, Building, TILE_SIZE, edges, meta::BlockGroup},
 };
 #[derive(Clone, Debug)]
 pub struct DirectionBridge {
@@ -15,6 +15,25 @@ impl Default for DirectionBridge {
     }
 }
 impl DirectionBridge {
+    /// Building.relativeToEdge uses the receiver's absolute direction, even across a gap.
+    pub(super) fn relative_to_edge(world: &World, receiver: &Building, source: &Building) -> i32 {
+        let tile = world.resolve_tile(receiver.tile_ref());
+        let source = world.resolve_tile(source.tile_ref());
+        let edge = edges::get_facing_edge(
+            &world.tiles,
+            world.resolve_block(&source.block).size,
+            source.x as i32,
+            source.y as i32,
+            tile.x as i32,
+            tile.y as i32,
+        )
+        .unwrap_or(source);
+        tile.absolute_relative_to(
+            edge.x as i32,
+            edge.y as i32,
+            world.resolve_block(&tile.block).size,
+        ) as i32
+    }
     pub fn apply(&self, block: &mut Block) {
         block.update = true;
         block.solid = true;

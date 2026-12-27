@@ -8,10 +8,7 @@ use crate::{
     entities::unit_world::UnitWorld,
     game::Rules,
     type_::ItemStack,
-    world::{
-        Block, Building, BuildingCreateContext,
-        consumers::{ConsumeItems, ConsumeMultiplier, Consumer},
-    },
+    world::{Block, Building, BuildingCreateContext},
 };
 use std::{
     collections::BTreeMap,
@@ -113,7 +110,7 @@ impl UnitFactory {
         }
     }
     pub fn maximum_accepted(&self, item: ContentId, team: TeamId, rules: &Rules) -> i32 {
-        (self.capacities[item as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
+        Mathf::round(self.capacities[item as usize] as f32 * rules.unit_cost(team))
     }
 }
 

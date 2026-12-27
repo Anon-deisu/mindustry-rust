@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/world/blocks/liquid/LiquidBlock.java
 // Source: core/src/mindustry/world/blocks/liquid/Conduit.java
+// Source: core/src/mindustry/world/blocks/liquid/LiquidJunction.java
 // Source: core/src/mindustry/world/blocks/liquid/LiquidRouter.java
 // Source: core/src/mindustry/world/blocks/sandbox/LiquidSource.java
 // Source: core/src/mindustry/entities/comp/BuildingComp.java (drawItemSelection)
@@ -57,9 +58,6 @@ impl LogisticsRuntime {
         let block = world.resolve_block(&build.block);
         match (config, state) {
             (LogisticsBlock::LiquidBlock, LogisticsState::LiquidBlock) => {
-                if !phase.dynamic() {
-                    return true;
-                }
                 let rotation = if block.rotate {
                     build.rotation as f32 * 90.0
                 } else {
@@ -96,30 +94,12 @@ impl LogisticsRuntime {
                 true
             }
             (LogisticsBlock::LiquidSource(_), LogisticsState::LiquidSource(state)) => {
-                if !phase.dynamic() {
-                    return true;
-                }
                 // LiquidSourceBuild.draw invokes Building.draw before its
                 // source-bottom, fluid/cross and final foreground region.
                 crate::graphics::BlockRenderer::draw_building_default(build, block, regions, draw);
                 sprite(regions, draw, "source-bottom", build.x, build.y, 0.0);
                 if let Some(source) = state.source {
-                    let liquid = &world.liquids[source as usize];
-                    let region = fluid(world, source, regions);
-                    draw.color = liquid.color;
-                    draw.color.a = 1.0;
-                    for tile in tiled_frames(block.size, build.x, build.y, [0.0; 4], TILE_SIZE) {
-                        let width = region.width - tile.crop_right;
-                        let height = region.height - tile.crop_top;
-                        draw.sprite_slice(
-                            &region.name,
-                            [0.0, tile.crop_top, width, height],
-                            [tile.x, tile.y],
-                            [width * region.scale, height * region.scale],
-                            0.0,
-                        );
-                    }
-                    draw.color = Color::WHITE;
+                    draw_tiled_frames(world, build, regions, draw, 0.0, source, 1.0);
                 } else {
                     sprite(regions, draw, "cross", build.x, build.y, 0.0);
                 }
@@ -203,6 +183,10 @@ impl LogisticsRuntime {
                 }
                 true
             }
+            (LogisticsBlock::LiquidJunction, LogisticsState::LiquidJunction) => {
+                sprite(regions, draw, &block.name, build.x, build.y, 0.0);
+                true
+            }
             (LogisticsBlock::LiquidRouter(config), LogisticsState::LiquidRouter) => {
                 sprite(
                     regions,
@@ -214,28 +198,15 @@ impl LogisticsRuntime {
                 );
                 let module = build.liquids.as_ref().unwrap();
                 if module.current_amount() > 0.001 {
-                    let liquid = &world.liquids[module.current() as usize];
-                    let region = fluid(world, module.current(), regions);
-                    draw.color = liquid.color;
-                    draw.color.a = module.current_amount() / block.liquid_capacity;
-                    for tile in tiled_frames(
-                        block.size,
-                        build.x,
-                        build.y,
-                        [config.liquid_padding; 4],
-                        TILE_SIZE,
-                    ) {
-                        let width = region.width - tile.crop_right;
-                        let height = region.height - tile.crop_top;
-                        draw.sprite_slice(
-                            &region.name,
-                            [0.0, tile.crop_top, width, height],
-                            [tile.x, tile.y],
-                            [width * region.scale, height * region.scale],
-                            0.0,
-                        );
-                    }
-                    draw.color = Color::WHITE;
+                    draw_tiled_frames(
+                        world,
+                        build,
+                        regions,
+                        draw,
+                        config.liquid_padding,
+                        module.current(),
+                        module.current_amount() / block.liquid_capacity,
+                    );
                 }
                 sprite(regions, draw, &block.name, build.x, build.y, 0.0);
                 true
@@ -275,6 +246,41 @@ fn fluid(world: &World, id: i16, regions: &impl RegionSource) -> TextureRegion {
         liquid.animation_frame(world.time)
     ))
 }
+pub(crate) fn draw_tiled_frames(
+    world: &World,
+    build: &Building,
+    regions: &impl RegionSource,
+    draw: &mut DrawList,
+    padding: f32,
+    liquid: crate::ContentId,
+    alpha: f32,
+) {
+    if alpha < 1.0 / 255.0 {
+        return;
+    }
+    let size = world.resolve_block(&build.block).size;
+    let region = fluid(world, liquid, regions);
+    let color = world.liquids[liquid as usize].color;
+    for tile in tiled_frames(size, build.x, build.y, [padding; 4], TILE_SIZE) {
+        let width = region.width - tile.crop_right;
+        let height = region.height - tile.crop_top;
+        draw.color = color;
+        draw.color.a = alpha;
+        // Arc keeps fractional UVs but rounds the size used by Draw.rect to pixels.
+        draw.sprite_slice(
+            &region.name,
+            [0.0, tile.crop_top, width, height],
+            [tile.x, tile.y],
+            [
+                width.round() * region.scale * draw.scale[0],
+                height.round() * region.scale * draw.scale[1],
+            ],
+            0.0,
+        );
+        draw.color = Color::WHITE;
+    }
+}
+
 fn conduit_at(
     world: &World,
     build: &Building,

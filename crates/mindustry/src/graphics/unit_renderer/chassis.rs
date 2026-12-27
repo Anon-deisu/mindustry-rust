@@ -18,11 +18,9 @@ use crate::{
 };
 
 impl UnitRenderer {
-    /// `tread_time` is TankComp's accumulated movement, supplied by its owner.
     pub(super) fn draw_tank(
         unit: &Unit,
         def: &UnitType,
-        tread_time: f32,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
@@ -33,7 +31,7 @@ impl UnitRenderer {
             .expect("UnitType regions loaded before rendering");
         region(draw, tread, unit.x, unit.y, unit.rotation - 90.0);
         if regions.is_found(tread) {
-            let frame = (tread_time as i32 % def.tread_frames) as usize;
+            let frame = (unit.tread_time as i32 % def.tread_frames) as usize;
             for (index, rect) in def.tread_rects.iter().enumerate() {
                 let region = &def.tread_regions[index][frame];
                 let x_offset = -(rect.x + rect.width / 2.0);

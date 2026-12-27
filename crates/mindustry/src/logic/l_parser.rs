@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/logic/LParser.java
 use super::{LStatement, l_statements};
+use crate::arc::util::strings::{character_digit, parse_int};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -27,7 +28,7 @@ impl LParser {
                 .collect(),
             pos: 0,
             privileged,
-            max_instructions: 1000,
+            max_instructions: super::LExecutor::MAX_INSTRUCTIONS,
             status_names: HashSet::new(),
         }
     }
@@ -52,8 +53,7 @@ impl LParser {
                     }
                     let mut value = 0;
                     for &c in &self.chars[self.pos + 2..self.pos + 6] {
-                        let Some(digit) = char::from_u32(c as u32).and_then(|c| c.to_digit(16))
-                        else {
+                        let Some(digit) = character_digit(c, 16) else {
                             return Err(ParseError(
                                 "Invalid \\u escape; expected 4 hex digits.".into(),
                             ));
@@ -169,12 +169,15 @@ impl LParser {
                 }
                 continue;
             }
-            let label =
-                if tokens[0] == "jump" && tokens.len() > 1 && tokens[1].parse::<i32>().is_err() {
-                    Some(std::mem::replace(&mut tokens[1], "-1".into()))
-                } else {
-                    None
-                };
+            // Arc Strings.canParseInt reserves Integer.MIN_VALUE as its failure sentinel.
+            let label = if tokens[0] == "jump"
+                && tokens.len() > 1
+                && parse_int(&tokens[1], i32::MIN) == i32::MIN
+            {
+                Some(std::mem::replace(&mut tokens[1], "-1".into()))
+            } else {
+                None
+            };
             for token in tokens.iter_mut().skip(1) {
                 if token == "@configure" {
                     *token = "@config".into();

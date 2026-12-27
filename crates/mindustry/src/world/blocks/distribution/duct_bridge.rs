@@ -53,20 +53,7 @@ impl DuctBridgeBuild {
         if config.bridge.find_link_building(world, b).is_none() {
             return false;
         }
-        let incoming = crate::world::edges::get_facing_edge(
-            &world.tiles,
-            world.resolve_block(&source.block).size,
-            source.tile_x(),
-            source.tile_y(),
-            b.tile_x(),
-            b.tile_y(),
-        )
-        .map_or(-1, |tile| tile.relative_to(b.tile_x(), b.tile_y()) as i32);
-        let relative = if incoming == -1 {
-            -1
-        } else {
-            (incoming + 2) % 4
-        };
+        let relative = DirectionBridge::relative_to_edge(world, b, source);
         b.items.as_ref().unwrap().total() < world.resolve_block(&b.block).item_capacity
             && relative != b.rotation
             && self.bridge.occupied[((relative + 2) % 4) as usize].is_none()

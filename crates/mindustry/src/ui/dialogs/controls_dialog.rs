@@ -3,7 +3,7 @@
 //! Commands mutate the canonical KeyBindings owner, which persists Arc keybind settings and then
 //! acknowledges the operation. Keyboard, mouse, and wheel capture use the backend's actual Key.
 
-use super::network_widgets::DialogFrame;
+use super::{network_widgets::DialogFrame, settings_menu_dialog::SettingsScroll};
 use crate::{
     graphics::draw::{DrawList, FontKind, align},
     input::binding::{Binding, BindingValue, Key, KeyBindings},
@@ -46,7 +46,7 @@ impl Row {
         match self {
             Self::Category(_) => 54.0,
             Self::Binding(_) => 44.0,
-            Self::Reset => 58.0,
+            Self::Reset => 54.0,
         }
     }
 }
@@ -58,10 +58,10 @@ pub struct ControlsDialog {
     pub pending: Option<ControlsCommand>,
     pub error: Option<String>,
     frame: DialogFrame,
-    scroll: f32,
+    scroll: SettingsScroll,
     search_focused: bool,
+    search_selected: bool,
     capture: Option<Capture>,
-    scrollbar_drag: Option<f32>,
 }
 
 impl Default for ControlsDialog {
@@ -73,10 +73,10 @@ impl Default for ControlsDialog {
             pending: None,
             error: None,
             frame: DialogFrame::default(),
-            scroll: 0.0,
+            scroll: SettingsScroll::default(),
             search_focused: true,
+            search_selected: false,
             capture: None,
-            scrollbar_drag: None,
         }
     }
 }
@@ -90,7 +90,8 @@ impl ControlsDialog {
         self.shown = true;
         self.search.clear();
         self.search_focused = true;
-        self.scroll = 0.0;
+        self.search_selected = false;
+        self.scroll = SettingsScroll::default();
         self.capture = None;
         self.error = None;
         self.frame.pressed = None;
@@ -98,6 +99,7 @@ impl ControlsDialog {
 
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
+        self.scroll.release();
     }
 
     /// While true, native input forwards actual key codes rather than text/navigation shortcuts.
@@ -150,11 +152,10 @@ impl ControlsDialog {
 
     fn pane(&self) -> Bounds {
         let f = &self.frame;
-        let width = (1000.0 * f.scale).min(f.width - 40.0 * f.scale);
         Bounds::new(
-            (f.width - width) / 2.0,
+            20.0 * f.scale,
             82.0 * f.scale,
-            width,
+            f.width - 40.0 * f.scale,
             f.height - 200.0 * f.scale,
         )
     }
@@ -171,12 +172,16 @@ impl ControlsDialog {
 
     fn row_bounds(&self, index: usize, rows: &[Row]) -> Bounds {
         let p = self.pane();
+        let content = self.content_height(rows);
+        let available = SettingsScroll::content_width(p, content, self.frame.scale);
+        let width = (1000.0 * self.frame.scale).min(available);
+        let scroll = self.scroll.offset(p, content);
         let height = rows[index].height() * self.frame.scale;
         let offset = 10.0 + rows[..index].iter().map(|row| row.height()).sum::<f32>();
         Bounds::new(
-            p.x,
-            p.y + p.height + self.scroll - offset * self.frame.scale - height,
-            p.width - 20.0 * self.frame.scale,
+            p.x + (available - width) / 2.0,
+            p.y + p.height + scroll - offset * self.frame.scale - height,
+            width,
             height,
         )
     }
@@ -201,40 +206,18 @@ impl ControlsDialog {
         (10.0 + rows.iter().map(|row| row.height()).sum::<f32>()) * self.frame.scale
     }
 
-    fn max_scroll(&self, rows: &[Row]) -> f32 {
-        (self.content_height(rows) - self.pane().height).max(0.0)
-    }
-
-    fn scroll_track(&self) -> Bounds {
-        let p = self.pane();
-        Bounds::new(
-            p.x + p.width - 10.0 * self.frame.scale,
-            p.y,
-            10.0 * self.frame.scale,
-            p.height,
-        )
-    }
-
-    fn scroll_thumb(&self, rows: &[Row]) -> Bounds {
-        let p = self.scroll_track();
-        let height = (p.height * p.height / self.content_height(rows))
-            .min(p.height)
-            .max(20.0 * self.frame.scale);
-        let fraction = if self.max_scroll(rows) == 0.0 {
-            0.0
-        } else {
-            self.scroll / self.max_scroll(rows)
-        };
-        Bounds::new(
-            p.x,
-            p.y + (p.height - height) * (1.0 - fraction),
-            p.width,
-            height,
-        )
-    }
-
     fn modal(&self) -> Bounds {
         self.frame.center(500.0, 240.0)
+    }
+
+    fn back(&self) -> Bounds {
+        let f = &self.frame;
+        Bounds::new(
+            (f.width - 210.0 * f.scale) / 2.0,
+            8.0 * f.scale,
+            210.0 * f.scale,
+            64.0 * f.scale,
+        )
     }
 
     fn modal_button(&self, index: usize, count: usize) -> Bounds {
@@ -244,7 +227,7 @@ impl ControlsDialog {
         Bounds::new(
             p.x + (p.width - width * count as f32) / 2.0 + index as f32 * width,
             p.y + 8.0 * self.frame.scale,
-            width - 4.0 * self.frame.scale,
+            width,
             64.0 * self.frame.scale,
         )
     }
@@ -265,9 +248,8 @@ impl ControlsDialog {
             ]);
         }
         if let Some(id) = self.frame.hits([
-            (0, self.frame.footer(0, 1), true),
+            (0, self.back(), true),
             (1, self.search_bounds(), true),
-            (2, self.scroll_track(), self.max_scroll(rows) > 0.0),
         ]) {
             return Some(id);
         }
@@ -313,34 +295,15 @@ impl ControlsDialog {
         let Some(mut capture) = self.capture else {
             return Vec::new();
         };
-        // These buttons consume touchDown before the dialog's binding listener sees it.
-        if key == Key::MouseLeft {
-            if self
-                .modal_button(0, 2)
-                .contains(self.frame.pointer[0], self.frame.pointer[1])
-            {
-                self.capture = None;
-                return Vec::new();
-            }
-            if self
-                .modal_button(1, 2)
-                .contains(self.frame.pointer[0], self.frame.pointer[1])
-            {
-                return self.dispatch(ControlsCommand::SetBinding {
-                    binding: capture.binding,
-                    value: BindingValue::Key(Key::Unset),
-                });
-            }
-        }
-        if self.android
-            && matches!(
-                key,
-                Key::MouseLeft
-                    | Key::MouseRight
-                    | Key::MouseMiddle
-                    | Key::MouseBack
-                    | Key::MouseForward
-            )
+        // Both buttons block *all* touchDown events before the dialog listener.
+        // Only their own left-click release can cancel or unbind.
+        if matches!(
+            key,
+            Key::MouseLeft | Key::MouseRight | Key::MouseMiddle | Key::MouseBack | Key::MouseForward
+        ) && (self.android
+            || (0..2).any(|i| {
+                self.modal_button(i, 2).contains(self.frame.pointer[0], self.frame.pointer[1])
+            }))
         {
             return Vec::new();
         }
@@ -368,7 +331,6 @@ impl ControlsDialog {
         match id {
             0 => self.shown = false,
             1 => self.search_focused = true,
-            2 => {}
             3 => return self.dispatch(ControlsCommand::ResetBindings),
             MODAL_CANCEL => self.capture = None,
             MODAL_ACCEPT if self.error.is_some() => self.error = None,
@@ -403,17 +365,15 @@ impl ControlsDialog {
         bundle: &Bundle,
     ) -> Vec<ControlsCommand> {
         let rows = self.rows(bundle);
+        let pane = self.pane();
+        let content = self.content_height(&rows);
+        let active = self.capture.is_none() && self.pending.is_none() && self.error.is_none();
         match input {
             UiInput::PointerMoved { x, y } => {
-                self.frame.pointer = [x, y];
-                if let Some(offset) = self.scrollbar_drag {
-                    let track = self.scroll_track();
-                    let thumb = self.scroll_thumb(&rows);
-                    self.scroll = ((track.y + track.height - thumb.height - (y - offset))
-                        / (track.height - thumb.height)
-                        * self.max_scroll(&rows))
-                    .clamp(0.0, self.max_scroll(&rows));
+                if active && self.scroll.drag(self.frame.pointer, [x, y], pane, content, self.frame.scale) {
+                    self.frame.pressed = None;
                 }
+                self.frame.pointer = [x, y];
             }
             UiInput::KeyBindingEvent(key) => return self.capture_key(key),
             UiInput::KeyEscape if self.pending.is_none() => {
@@ -426,19 +386,9 @@ impl ControlsDialog {
             }
             UiInput::PointerDown => {
                 self.frame.pressed = self.hit(&rows, bindings);
-                if self.frame.pressed == Some(2) {
-                    let thumb = self.scroll_thumb(&rows);
-                    if thumb.contains(self.frame.pointer[0], self.frame.pointer[1]) {
-                        self.scrollbar_drag = Some(self.frame.pointer[1] - thumb.y);
-                    } else {
-                        let direction = if self.frame.pointer[1] > thumb.y {
-                            -1.0
-                        } else {
-                            1.0
-                        };
-                        self.scroll = (self.scroll + direction * self.pane().height)
-                            .clamp(0.0, self.max_scroll(&rows));
-                    }
+                self.search_selected = false;
+                if active && self.scroll.press(self.frame.pointer, pane, content, self.frame.scale) {
+                    self.frame.pressed = None;
                 } else if self.capture.is_some() && self.frame.pressed.is_none() {
                     return self.capture_key(Key::MouseLeft);
                 } else if self.frame.pressed != Some(1) {
@@ -446,7 +396,7 @@ impl ControlsDialog {
                 }
             }
             UiInput::PointerUp => {
-                self.scrollbar_drag = None;
+                self.scroll.release();
                 let pressed = self.frame.pressed.take();
                 if let Some(id) = self.hit(&rows, bindings).filter(|id| Some(*id) == pressed) {
                     return self.activate(id, &rows);
@@ -462,27 +412,30 @@ impl ControlsDialog {
                 if self.capture.is_some() {
                     return self.capture_key(Key::Scroll);
                 }
-                self.scroll = (self.scroll + amount * 40.0 * self.frame.scale)
-                    .clamp(0.0, self.max_scroll(&rows));
+                self.scroll.wheel(amount, pane, content);
             }
-            UiInput::Text(text)
-                if self.search_focused
-                    && self.capture.is_none()
-                    && self.pending.is_none()
-                    && self.error.is_none() =>
-            {
+            UiInput::SelectAll if self.search_focused && active => {
+                self.search_selected = !self.search.is_empty();
+            }
+            UiInput::Text(text) if self.search_focused && active => {
+                if self.search_selected {
+                    self.search.clear();
+                    self.search_selected = false;
+                }
                 self.search
                     .extend(text.chars().filter(|ch| !ch.is_control()));
-                self.scroll = 0.0;
+                self.scroll = SettingsScroll::default();
             }
-            UiInput::KeyBackspace
-                if self.search_focused
-                    && self.capture.is_none()
-                    && self.pending.is_none()
-                    && self.error.is_none() =>
+            UiInput::KeyBackspace | UiInput::KeyDelete
+                if self.search_focused && active && self.search_selected =>
             {
+                self.search.clear();
+                self.search_selected = false;
+                self.scroll = SettingsScroll::default();
+            }
+            UiInput::KeyBackspace if self.search_focused && active => {
                 self.search.pop();
-                self.scroll = 0.0;
+                self.scroll = SettingsScroll::default();
             }
             UiInput::KeyEnter if self.error.is_some() => self.error = None,
             _ => {}
@@ -510,17 +463,33 @@ impl ControlsDialog {
         } else {
             "up"
         };
+        let (style, icon) = match id {
+            0 | MODAL_CANCEL => ("defaultt", Some("left")),
+            MODAL_ACCEPT => ("defaultt", Some("cancel")),
+            3 => ("grayt", Some("refresh")),
+            _ => ("grayt", None),
+        };
         styles
-            .get("grayt")
+            .get(style)
             .drawable(state)
             .unwrap()
             .draw(list, b, self.frame.scale, 1.0);
         list.color = if enabled { WHITE } else { rgba(0x808080ff) };
-        list.text(
+        let left = if let Some(icon) = icon {
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(icon).unwrap(),
+                [b.x + 28.0 * self.frame.scale, b.y + b.height / 2.0],
+            );
+            32.0 * self.frame.scale
+        } else {
+            0.0
+        };
+        list.text_wrapped(
             bundle.resolve(label),
-            [b.x + b.width / 2.0, b.y + b.height / 2.0],
+            [b.x + (b.width + left) / 2.0, b.y + b.height / 2.0],
+            b.width - left,
             self.frame.scale,
-            0.0,
             align::CENTER,
             FontKind::Default,
         );
@@ -543,6 +512,10 @@ impl ControlsDialog {
             [search.x - 20.0 * f.scale, search.y + search.height / 2.0],
         );
         f.field(list, search, &self.search, self.search_focused, true);
+        if self.search_selected {
+            list.color = rgba(0xffd37f40);
+            list.rect(search.x, search.y, search.width, search.height);
+        }
         let rows = self.rows(bundle);
         list.push_clip(self.pane().rect());
         for (index, row) in rows.iter().enumerate() {
@@ -580,7 +553,7 @@ impl ControlsDialog {
                         FontKind::Default,
                     );
                     let value = bindings.get(*binding);
-                    list.color = if value == BindingValue::Key(Key::Unset) {
+                    list.color = if !binding.is_axis() && value == BindingValue::Key(Key::Unset) {
                         rgba(0x3f3f3fff)
                     } else {
                         rgba(0xffd37fff)
@@ -632,18 +605,13 @@ impl ControlsDialog {
             }
         }
         list.pop_clip();
-        let track = self.scroll_track();
-        list.color = rgba(0x171717ff);
-        list.rect(track.x, track.y, track.width, track.height);
-        let thumb = self.scroll_thumb(&rows);
-        list.color = rgba(0x7f7f7fff);
-        list.rect(thumb.x, thumb.y, thumb.width, thumb.height);
-        f.button(
+        self.scroll.draw(list, styles, self.pane(), self.content_height(&rows), f.scale);
+        self.button(
             list,
             bundle,
             styles,
             0,
-            f.footer(0, 1),
+            self.back(),
             "@back",
             self.pending.is_none(),
         );
@@ -680,16 +648,14 @@ impl ControlsDialog {
             } else {
                 "@keybind.press"
             };
-            f.label(
-                list,
-                bundle,
-                message,
-                Bounds::new(
-                    p.x + 40.0 * f.scale,
-                    p.y + 88.0 * f.scale,
-                    p.width - 80.0 * f.scale,
-                    p.height - 144.0 * f.scale,
-                ),
+            list.color = WHITE;
+            list.text_wrapped(
+                bundle.resolve(message),
+                [p.x + p.width / 2.0, p.y + p.height / 2.0 + 16.0 * f.scale],
+                p.width - 80.0 * f.scale,
+                f.scale,
+                align::CENTER,
+                FontKind::Default,
             );
             if self.error.is_some() {
                 f.button(
@@ -702,7 +668,7 @@ impl ControlsDialog {
                     true,
                 );
             } else {
-                f.button(
+                self.button(
                     list,
                     bundle,
                     styles,
@@ -711,7 +677,7 @@ impl ControlsDialog {
                     "@back",
                     self.pending.is_none(),
                 );
-                f.button(
+                self.button(
                     list,
                     bundle,
                     styles,

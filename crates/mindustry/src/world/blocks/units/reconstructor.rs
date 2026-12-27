@@ -3,14 +3,14 @@ use super::unit_block::{UnitBlock, UnitBuild};
 use crate::{
     ContentId, TeamId,
     ai::UnitCommand,
-    arc::math::Vec2,
+    arc::math::{Mathf, Vec2},
     core::World,
     entities::unit_world::UnitWorld,
     game::{GameState, Rules, Team},
     world::{
-        Block, Building,
+        Block, Building, Tile,
         blocks::payloads::{Payload, UnitPayload},
-        consumers::{ConsumeMultiplier, Consumer},
+        consumers::Consumer,
     },
 };
 use std::io::{self, Read, Write};
@@ -88,7 +88,7 @@ impl Reconstructor {
         }
     }
     pub fn maximum_accepted(&self, item: ContentId, team: TeamId, rules: &Rules) -> i32 {
-        (self.capacities[item as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
+        Mathf::round(self.capacities[item as usize] as f32 * rules.unit_cost(team))
     }
     pub fn accept_item(
         &self,
@@ -264,6 +264,13 @@ impl ReconstructorBuild {
         }
         accepted
     }
+    pub(super) fn accepts_source(&self, building: &Building, source: &Building) -> bool {
+        // BuildingComp.relativeTo(Building) compares centers, even for multiblocks.
+        self.unit.payload.payload.is_none()
+            && (building.enabled || source.reference == building.reference)
+            && i32::from(Tile::relative_float(building.x, building.y, source.x, source.y))
+                != building.rotation
+    }
     pub fn check_payload_accept(
         &self,
         config: &Reconstructor,
@@ -275,16 +282,7 @@ impl ReconstructorBuild {
         mut show_overlay: impl FnMut(&'static str),
         mut cannot_upgrade: impl FnMut(),
     ) -> bool {
-        let relative = crate::world::Tile::relative(
-            building.tile_x(),
-            building.tile_y(),
-            source.tile_x(),
-            source.tile_y(),
-        ) as i32;
-        if self.unit.payload.payload.is_some()
-            || (!building.enabled && source.reference != building.reference)
-            || relative == building.rotation
-        {
+        if !self.accepts_source(building, source) {
             return false;
         }
         let upgrade = config.upgrade(payload.unit.type_id);

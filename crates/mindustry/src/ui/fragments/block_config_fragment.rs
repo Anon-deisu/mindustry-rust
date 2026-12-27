@@ -935,9 +935,13 @@ impl BlockConfigFragment {
         }
         self.display_holder = self.holder(world, context.units);
         self.scale = scale;
-        let point = world_to_screen(build.x, build.y - block.size as f32 * TILE_SIZE / 2.0 - 1.0);
+        // MessageBuild.updateTableAlign anchors the pencil above the sign;
+        // the other BuildingComp configuration tables hang below the block.
+        let above = self.panel == Some(Panel::Message);
+        let offset = block.size as f32 * TILE_SIZE / 2.0 + 1.0;
+        let point = world_to_screen(build.x, build.y + if above { offset } else { -offset });
         let center = point[0] - margins[0];
-        let top = point[1] - margins[1];
+        let anchor = point[1] - margins[1];
         let (commands, _, columns, cell) = self.commands(world, context);
         let command_height = commands.len().div_ceil(columns) as f32 * cell * scale;
         let contents = self.contents(world, context);
@@ -964,7 +968,7 @@ impl BlockConfigFragment {
             _ => {
                 let selector = self.selector.as_mut().unwrap();
                 let width = selector.columns as f32 * 40.0 * scale;
-                selector.set_bounds(center - width / 2.0, top, scale, count);
+                selector.set_bounds(center - width / 2.0, anchor, scale, count);
                 (
                     width,
                     selector.bounds().height
@@ -982,7 +986,8 @@ impl BlockConfigFragment {
                 )
             }
         };
-        self.bounds = Bounds::new(center - width / 2.0, top - height, width, height);
+        let bottom = if above { anchor } else { anchor - height };
+        self.bounds = Bounds::new(center - width / 2.0, bottom, width, height);
     }
     pub fn has_config_mouse(&self, point: [f32; 2]) -> bool {
         self.visible && self.scale_x != 0.0 && {

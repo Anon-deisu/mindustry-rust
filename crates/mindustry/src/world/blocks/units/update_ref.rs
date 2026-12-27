@@ -26,7 +26,7 @@ use crate::{
             update::{payload_state, resolve_payload_build, with_payload_state_base},
         },
         building_ref::{BuildingRefTarget, with_building_ref_detached},
-        consumers::ConsumerContext,
+        consumers::{ConsumeItems, ConsumerContext},
     },
 };
 use std::cell::Ref;
@@ -1083,8 +1083,7 @@ pub(super) fn spawn_assembler_ref(
                     let stack = stack.borrow();
                     state.blocks.remove(
                         stack.item.clone(),
-                        (stack.amount as f32 * frame.state.rules.unit_cost(team) + 0.5).floor()
-                            as i32,
+                        ConsumeItems::required_amount(stack.amount, frame.state.rules.unit_cost(team)),
                     );
                 }
             },
