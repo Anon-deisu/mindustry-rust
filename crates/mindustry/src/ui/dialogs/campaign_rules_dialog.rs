@@ -32,6 +32,17 @@ impl Rule {
             Self::ClearOnLoss => "@rules.clearsectoronloss",
         }
     }
+    fn info_key(self) -> &'static str {
+        match self {
+            Self::Invasion => "rules.invasions.info",
+            Self::Fog => "rules.fog.info",
+            Self::HideSpawns => "rules.hidespawns.info",
+            Self::RandomWaveAi => "rules.randomwaveai.info",
+            Self::PauseDisabled => "rules.pauseDisabled.info",
+            Self::RtsAi => "rules.rtsai.campaign.info",
+            Self::ClearOnLoss => "rules.clearsectoronloss.info",
+        }
+    }
     fn checked(self, planet: &Planet) -> bool {
         let r = &planet.campaign_rules;
         match self {
@@ -308,20 +319,36 @@ impl CampaignRulesDialog {
             align::CENTER,
             FontKind::Default,
         );
-        if let Some(Hit::Difficulty(diff)) = self.hit(planet) {
-            let text = diff.info(|key, arg| match arg {
-                Some(arg) => bundle.format(key, &[arg]),
-                None => bundle.resolve(&format!("@{key}")).to_owned(),
-            });
-            list.color = rgba(0xbfbfbfff);
-            list.text(
-                text,
-                [self.pointer[0], self.pointer[1] - 20.0 * self.scale],
-                self.scale,
-                0.0,
-                align::TOP | align::LEFT,
-                FontKind::Default,
-            );
+        match self.hit(planet) {
+            Some(Hit::Difficulty(diff)) => {
+                let text = diff.info(|key, arg| match arg {
+                    Some(arg) => bundle.format(key, &[arg]),
+                    None => bundle.resolve(&format!("@{key}")).to_owned(),
+                });
+                list.color = rgba(0xbfbfbfff);
+                list.text(
+                    text,
+                    [self.pointer[0], self.pointer[1] - 20.0 * self.scale],
+                    self.scale,
+                    0.0,
+                    align::TOP | align::LEFT,
+                    FontKind::Default,
+                );
+            }
+            Some(Hit::Rule(rule)) => {
+                if let Some(text) = bundle.get(rule.info_key()) {
+                    list.color = rgba(0xbfbfbfff);
+                    list.text(
+                        text,
+                        [self.pointer[0], self.pointer[1] - 20.0 * self.scale],
+                        self.scale,
+                        0.0,
+                        align::TOP | align::LEFT,
+                        FontKind::Default,
+                    );
+                }
+            }
+            _ => {}
         }
     }
 }

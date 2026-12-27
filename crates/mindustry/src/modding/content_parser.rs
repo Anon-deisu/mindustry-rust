@@ -555,7 +555,7 @@ fn put_base_bundle(bundle: &mut crate::ui::Bundle, key: String, value: String) {
     }
 }
 
-fn parse_team(value: &Jval) -> Result<&'static crate::game::Team, String> {
+pub(crate) fn parse_team(value: &Jval) -> Result<&'static crate::game::Team, String> {
     let id: crate::TeamId = match value {
         Jval::Number(number) => number
             .as_i64()

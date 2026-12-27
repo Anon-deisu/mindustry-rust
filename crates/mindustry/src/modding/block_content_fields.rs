@@ -57,6 +57,12 @@ pub(crate) fn read_fields(
             "update" => Field::Bool(&mut block.update).assign(value, registry)?,
             "hasConsumers" => Field::Bool(&mut block.has_consumers).assign(value, registry)?,
             "size" => assign_declared(Field::I32(&mut block.size), value, registry, &mut warnings)?,
+            // Block.forceTeam is a Team object in Java; the native block keeps
+            // its canonical TeamId, while ContentParser accepts both names and
+            // numeric team ids.
+            "forceTeam" => {
+                block.force_team = Some(super::content_parser::parse_team(value)?.id);
+            }
             "cacheLayer" => assign_cache_layer(&mut block.cache_layer, value, registry)?,
             "buildingCacheLayer" => {
                 let layer = string(value)?;

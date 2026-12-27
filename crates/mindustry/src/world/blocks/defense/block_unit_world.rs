@@ -1341,8 +1341,8 @@ pub fn check_allow_update(
             || !rules.disable_outside_area
             || (building.tile_x() >= rules.limit_x
                 && building.tile_y() >= rules.limit_y
-                && building.tile_x() <= rules.limit_x + rules.limit_width
-                && building.tile_y() <= rules.limit_y + rules.limit_height));
+                && building.tile_x() < rules.limit_x + rules.limit_width
+                && building.tile_y() < rules.limit_y + rules.limit_height));
     if !allowed {
         resolve_building_mut(world, units, reference, detached_unit, detached_building).enabled =
             false;
