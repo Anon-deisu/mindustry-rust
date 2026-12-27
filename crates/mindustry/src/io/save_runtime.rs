@@ -299,7 +299,7 @@ pub fn build_save_document(
         .custom_chunks
         .write(&mut Writes::new(&mut custom), logic, false)?;
     Ok(SaveDocument {
-        version: 13,
+        version: save_io::CURRENT_VERSION,
         regions: vec![
             SaveRegion {
                 name: "meta",
@@ -539,7 +539,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
         document: &SaveDocument,
         mut before_end: Option<&mut SaveMapFilter<'_, H>>,
     ) -> io::Result<()> {
-        if !(1..=13).contains(&document.version) {
+        if !(1..=save_io::CURRENT_VERSION).contains(&document.version) {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 format!(

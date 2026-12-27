@@ -1814,6 +1814,24 @@ impl Application {
             self.logic.state.is_game(),
         )
     }
+    fn refresh_fog_discovered_buildings(&mut self) {
+        let discovered = std::mem::take(&mut self.logic.fog_discovered_buildings);
+        if discovered.is_empty() {
+            return;
+        }
+        let world = &self.logic.world;
+        let minimap = &mut self.native.as_mut().unwrap().renderer.minimap;
+        for id in discovered {
+            let building = &world.buildings[&id];
+            let tile = world.tile_at(building.tile).unwrap();
+            minimap.update_pixel(tile);
+            if world.resolve_block(&building.block).draw_cached {
+                self.blocks
+                    .floor
+                    .recache_tile(building.tile_x(), building.tile_y());
+            }
+        }
+    }
     fn update_input(
         &mut self,
         delta: f32,
@@ -2292,6 +2310,7 @@ impl Application {
         self.sync_native_modal_pause()?;
         self.update_native_campaign(delta)?;
         self.update_simulation_with_capture_save(delta)?;
+        self.refresh_fog_discovered_buildings();
         if !self.logic.player_errors.is_empty() {
             let errors = self
                 .logic

@@ -124,7 +124,11 @@ impl VisualEffects {
         view: Viewport,
         enabled: bool,
     ) {
-        let Some(effect) = system.find(&event.name).map(|effect| effect.id) else {
+        // Environment callbacks can carry mod-provided inline effect names.
+        // Resolve them through the same lazy ContentParser path used by
+        // synchronous simulation effects instead of treating them as missing
+        // merely because they have not rendered once yet.
+        let Some(effect) = system.find_or_register(&event.name).map(|effect| effect.id) else {
             if self.reported.insert(event.name.clone()) {
                 eprintln!("[Effects] Missing source implementation: {}", event.name);
             }

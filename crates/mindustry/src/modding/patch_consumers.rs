@@ -133,15 +133,29 @@ pub(crate) fn read_declared(
                 }) {
                     Ok(family) => family,
                     Err(error) => {
-                        let mut chars = kind.chars();
-                        let class = format!(
-                            "Consume{}",
-                            match chars.next() {
-                                Some(first) =>
-                                    first.to_uppercase().collect::<String>() + chars.as_str(),
-                                None => String::new(),
-                            }
-                        );
+                        let class = if kind.starts_with("Consume") {
+                            kind.clone()
+                        } else if let Some(rest) = kind.strip_prefix("consume") {
+                            let mut rest = rest.chars();
+                            format!(
+                                "Consume{}",
+                                match rest.next() {
+                                    Some(first) =>
+                                        first.to_uppercase().collect::<String>() + rest.as_str(),
+                                    None => String::new(),
+                                }
+                            )
+                        } else {
+                            let mut chars = kind.chars();
+                            format!(
+                                "Consume{}",
+                                match chars.next() {
+                                    Some(first) =>
+                                        first.to_uppercase().collect::<String>() + chars.as_str(),
+                                    None => String::new(),
+                                }
+                            )
+                        };
                         if super::block_class_map::CLASSES
                             .iter()
                             .any(|(simple, _)| *simple == class)
@@ -286,34 +300,56 @@ pub(crate) fn read_declared(
     Ok(warnings)
 }
 
-fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {
-    Ok(match name {
+fn remove_family(input: &str) -> Result<fn(&Consumer) -> bool, String> {
+    // ContentParser resolves `Consume` + capitalize(type), while patches in
+    // the wild also pass the concrete class name (`ConsumePower`). Normalize
+    // both forms to the same typed consumer family before matching.
+    let name = if let Some(rest) = input
+        .strip_prefix("Consume")
+        .or_else(|| input.strip_prefix("consume"))
+    {
+        if rest.is_empty() {
+            "consume".to_owned()
+        } else {
+            let mut chars = rest.chars();
+            chars.next().unwrap().to_lowercase().collect::<String>() + chars.as_str()
+        }
+    } else {
+        let mut chars = input.chars();
+        match chars.next() {
+            Some(first) => first.to_lowercase().collect::<String>() + chars.as_str(),
+            None => String::new(),
+        }
+    };
+
+    Ok(match name.as_str() {
         "all" => |_| true,
         "power" => |value| matches!(value, Consumer::Power(_)),
         "items" => |value| matches!(value, Consumer::Items(_)),
         "liquid" => |value| matches!(value, Consumer::Liquid(_) | Consumer::LandingPadLiquid(_)),
         "liquids" => |value| matches!(value, Consumer::Liquids(_)),
+        // Java's isAssignableFrom semantics include every concrete subclass.
         "itemFilter" => |value| {
             matches!(
                 value,
                 Consumer::ItemFilter(_)
-                    | Consumer::ItemExplode(_)
-                    | Consumer::ItemList(_)
                     | Consumer::ItemEfficiency(_)
-                    | Consumer::ItemCharged(_)
+                    | Consumer::ItemExplode(_)
                     | Consumer::ItemFlammable(_)
                     | Consumer::ItemExplosive(_)
                     | Consumer::ItemRadioactive(_)
+                    | Consumer::ItemCharged(_)
+                    | Consumer::ItemList(_)
             )
         },
         "itemEfficiency" => |value| {
             matches!(
                 value,
                 Consumer::ItemEfficiency(_)
-                    | Consumer::ItemCharged(_)
                     | Consumer::ItemFlammable(_)
                     | Consumer::ItemExplosive(_)
                     | Consumer::ItemRadioactive(_)
+                    | Consumer::ItemCharged(_)
             )
         },
         "itemFlammable" => |value| matches!(value, Consumer::ItemFlammable(_)),
@@ -340,34 +376,9 @@ fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {
         },
         "liquidFlammable" => |value| matches!(value, Consumer::LiquidFlammable(_)),
         "coolant" => |value| matches!(value, Consumer::Coolant(_)),
-        "ConsumePower" => |value| matches!(value, Consumer::Power(_)),
-        "ConsumeItems" => |value| matches!(value, Consumer::Items(_)),
-        "ConsumeLiquid" => |value| matches!(value, Consumer::Liquid(_)),
-        "ConsumeLiquidBase" => |value| {
-            matches!(
-                value,
-                Consumer::Liquid(_)
-                    | Consumer::LandingPadLiquid(_)
-                    | Consumer::LiquidFilter(_)
-                    | Consumer::LiquidFlammable(_)
-                    | Consumer::Coolant(_)
-            )
-        },
-        "ConsumeLiquids" => |value| matches!(value, Consumer::Liquids(_)),
-        "ConsumeItemFilter" => |value| matches!(value, Consumer::ItemFilter(_)),
-        "ConsumeItemEfficiency" => |value| matches!(value, Consumer::ItemEfficiency(_)),
-        "ConsumeItemExplode" => |value| matches!(value, Consumer::ItemExplode(_)),
-        "ConsumeItemFlammable" => |value| matches!(value, Consumer::ItemFlammable(_)),
-        "ConsumeItemExplosive" => |value| matches!(value, Consumer::ItemExplosive(_)),
-        "ConsumeItemRadioactive" => |value| matches!(value, Consumer::ItemRadioactive(_)),
-        "ConsumeItemCharged" => |value| matches!(value, Consumer::ItemCharged(_)),
-        "ConsumeItemList" => |value| matches!(value, Consumer::ItemList(_)),
-        "ConsumeLiquidFilter" => |value| matches!(value, Consumer::LiquidFilter(_)),
-        "ConsumeLiquidFlammable" => |value| matches!(value, Consumer::LiquidFlammable(_)),
-        "ConsumeCoolant" => |value| matches!(value, Consumer::Coolant(_)),
-        name => {
+        _ => {
             return Err(format!(
-                "Consume class '{name}' typed removal is not implemented"
+                "Consume class '{input}' typed removal is not implemented"
             ));
         }
     })
@@ -378,6 +389,9 @@ fn fields(consumer: &mut Consumer, value: &Jval, registry: &ContentRegistry) -> 
         return Err("Consumer constructor requires an object".into());
     };
     for (name, value) in fields {
+        if name == "type" {
+            continue;
+        }
         if name == "itemDurationMultipliers" {
             let multipliers = match &mut *consumer {
                 Consumer::ItemEfficiency(value) => Some(&mut value.item_duration_multipliers),
@@ -418,6 +432,17 @@ impl PatchObject for Consumer {
                 "update" => Field::Bool(&mut base.update),
                 _ => unreachable!(),
             });
+        }
+        if name == "multiplier" {
+            let base = self.base_mut();
+            return match &mut base.multiplier {
+                crate::world::consumers::ConsumeMultiplier::Constant(value) => {
+                    Ok(Field::F32(value))
+                }
+                crate::world::consumers::ConsumeMultiplier::Function(_) => Err(
+                    "Consumer field 'multiplier' cannot edit a function multiplier".into(),
+                ),
+            };
         }
         Ok(match (self, name) {
             (Self::Power(value), "usage") => Field::F32(&mut value.usage),
@@ -462,36 +487,31 @@ impl PatchObject for Consumer {
             (Self::ItemEfficiency(value), "itemDurationMultipliers") => Field::ContentFloatMap(
                 value
                     .item_duration_multipliers
-                    .as_mut()
-                    .ok_or("ConsumeItemEfficiency.itemDurationMultipliers is null")?,
+                    .get_or_insert_with(std::collections::BTreeMap::new),
                 ContentType::Item,
             ),
             (Self::ItemFlammable(value), "itemDurationMultipliers") => Field::ContentFloatMap(
                 value
                     .item_duration_multipliers
-                    .as_mut()
-                    .ok_or("ConsumeItemFlammable.itemDurationMultipliers is null")?,
+                    .get_or_insert_with(std::collections::BTreeMap::new),
                 ContentType::Item,
             ),
             (Self::ItemExplosive(value), "itemDurationMultipliers") => Field::ContentFloatMap(
                 value
                     .item_duration_multipliers
-                    .as_mut()
-                    .ok_or("ConsumeItemExplosive.itemDurationMultipliers is null")?,
+                    .get_or_insert_with(std::collections::BTreeMap::new),
                 ContentType::Item,
             ),
             (Self::ItemRadioactive(value), "itemDurationMultipliers") => Field::ContentFloatMap(
                 value
                     .item_duration_multipliers
-                    .as_mut()
-                    .ok_or("ConsumeItemRadioactive.itemDurationMultipliers is null")?,
+                    .get_or_insert_with(std::collections::BTreeMap::new),
                 ContentType::Item,
             ),
             (Self::ItemCharged(value), "itemDurationMultipliers") => Field::ContentFloatMap(
                 value
                     .item_duration_multipliers
-                    .as_mut()
-                    .ok_or("ConsumeItemCharged.itemDurationMultipliers is null")?,
+                    .get_or_insert_with(std::collections::BTreeMap::new),
                 ContentType::Item,
             ),
             (Self::ItemList(value), "itemMultipliers") => {
