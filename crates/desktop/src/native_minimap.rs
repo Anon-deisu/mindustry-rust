@@ -314,7 +314,11 @@ impl Application {
         if let Some(region)=region {
             let view=self.camera.view(screen[0] as u32,screen[1] as u32);
             let spawn_icon=self.native.as_ref().unwrap().renderer.icon_region("units");
-            let running_objectives: Vec<usize> = (0..self.logic.state.rules.objectives.all().len()).collect();
+            let objectives = self.logic.state.rules.objectives.all();
+            let running_objectives: Vec<usize> = objectives.iter().enumerate().filter_map(|(index, reference)| {
+                let objective = reference.borrow();
+                (!objective.is_completed() && objective.parents.iter().all(|parent| parent.borrow().is_completed())).then_some(index)
+            }).collect();
             let global_time = self.logic.time.global_time;
             let frame={
                 let indicators=self.native_minimap.indicators.borrow();
