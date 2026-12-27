@@ -63,6 +63,20 @@ pub enum CombatEvent {
         volume: f32,
         pan: f32,
     },
+    /// Logic `playsound` with a numeric Sounds registry ID.
+    SoundId {
+        id: i32,
+        x: f32,
+        y: f32,
+        pitch: f32,
+        volume: f32,
+    },
+    SoundGlobalId {
+        id: i32,
+        pitch: f32,
+        volume: f32,
+        pan: f32,
+    },
     Shake {
         x: f32,
         y: f32,

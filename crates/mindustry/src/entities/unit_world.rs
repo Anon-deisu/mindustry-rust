@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/entities/comp/UnitComp.java
 // Source: core/src/mindustry/entities/comp/EntityComp.java
+// Source: core/src/mindustry/entities/comp/SegmentComp.java
 // Source: core/src/mindustry/type/UnitType.java
 //! Canonical entity ownership and dispatch of the upstream unit components.
 use crate::arc::math::geom::{QuadTree, Rect};
@@ -424,6 +425,63 @@ impl UnitWorld {
             unit.delta_x = unit.hitbox.delta_x;
             unit.delta_y = unit.hitbox.delta_y;
         });
+    }
+
+    /// SegmentComp.updateSegment: keep every child of a segmented unit behind
+    /// its parent using the child's rotation limits and spacing. Segment units
+    /// are regular Unit objects in the group, but their movement is owned by
+    /// the head's update and must not be left to their zero velocity.
+    fn update_segment_chain(&mut self, head: &mut Unit, world: &World, delta: f32) {
+        let head_delta = head.hitbox.delta_len();
+        let mut parent_x = head.x;
+        let mut parent_y = head.y;
+        let mut parent_rotation = head.rotation;
+        let mut child_id = head.child_segment;
+        let mut index = 1;
+
+        while let Some(id) = child_id {
+            let (type_id, next_id, valid) = match self.units.get(&id) {
+                Some(child) => (child.type_id, child.child_segment, child.is_valid()),
+                None => break,
+            };
+            if !valid {
+                head.child_segment = None;
+                break;
+            }
+            let definition = self.unit_type_ref(type_id);
+            let child = self.units.get_mut(&id).unwrap();
+
+            child.segment_index = index;
+            child.head_segment = Some(head.id);
+            child.rotation = crate::arc::math::Angles::clamp_range(
+                child.rotation,
+                parent_rotation,
+                definition.segment_rotation_range,
+            );
+            if head_delta > 0.001 && delta > 0.0 && definition.speed > 0.0 {
+                let ratio = (head_delta / definition.speed / delta).clamp(0.0, 1.0);
+                child.rotation = Mathf::slerp_delta(
+                    child.rotation,
+                    parent_rotation,
+                    definition.base_rotate_speed * ratio,
+                    delta,
+                );
+            }
+
+            let mut move_vec = Vec2::new(
+                crate::arc::math::Angles::trnsx(child.rotation + 180.0, definition.segment_spacing),
+                crate::arc::math::Angles::trnsy(child.rotation + 180.0, definition.segment_spacing),
+            );
+            move_vec.add_xy(parent_x - child.x, parent_y - child.y);
+            move_vec.limit(definition.speed * delta * 9999.0);
+            child.move_by(&definition, world, move_vec.x, move_vec.y);
+
+            parent_x = child.x;
+            parent_y = child.y;
+            parent_rotation = child.rotation;
+            child_id = next_id;
+            index += 1;
+        }
     }
     pub fn units_in_rect(
         &self,
@@ -948,7 +1006,9 @@ impl UnitWorld {
             unit.local = matches!(unit.controller, crate::entities::units::unit_controller::UnitControllerKind::Player(player)
                 if frame.services.local_player_id == Some(player));
             unit.rule_health_multiplier = frame.state.rules.unit_health(unit.team);
-            if !self.network_client || unit.local {
+            // SegmentComp owns child movement; a child has no independent
+            // velocity update in the source implementation.
+            if (unit.parent_segment.is_none()) && (!self.network_client || unit.local) {
                 unit.update_velocity(def, world, delta);
             }
             if let Err(error) = builder_hook(&mut unit, self, world, combat, frame, delta) {
@@ -966,6 +1026,10 @@ impl UnitWorld {
             if !unit.added {
                 self.retain_removed(unit);
                 continue;
+            }
+            if unit.child_segment.is_some() && unit.parent_segment.is_none() {
+                unit.head_segment = Some(unit.id);
+                self.update_segment_chain(&mut unit, world, delta);
             }
             if unit.crawl.is_some() {
                 if let Err(error) = super::comp::crawl_comp::CrawlComp::update(

@@ -271,6 +271,34 @@ impl VisualEffects {
                         audio.play_sound(id, volume * audio.sfx_volume, pitch, pan, false, true);
                     }
                 }
+                CombatEvent::SoundId {
+                    id,
+                    x,
+                    y,
+                    pitch,
+                    volume,
+                } => {
+                    if let Some(audio) = audio {
+                        audio.play_at(id, x, y, pitch, volume.min(2.0));
+                    }
+                }
+                CombatEvent::SoundGlobalId {
+                    id,
+                    pitch,
+                    volume,
+                    pan,
+                } => {
+                    if let Some(audio) = audio {
+                        audio.play_sound(
+                            id,
+                            (volume * audio.sfx_volume).min(2.0),
+                            pitch,
+                            pan,
+                            false,
+                            true,
+                        );
+                    }
+                }
                 CombatEvent::Shake {
                     x,
                     y,

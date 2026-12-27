@@ -29,5 +29,6 @@ pub mod world_reloader;
 pub mod construction_calls;
 pub mod custom_packet_calls;
 pub mod item_transfer_calls;
+pub mod payload_calls;
 pub mod tile_calls;
 pub mod logic_media_calls;

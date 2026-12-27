@@ -126,6 +126,10 @@ pub enum BuildingConfigCommand {
         building: EntityId,
         sound: String,
     },
+    PlayUiSound {
+        building: EntityId,
+        sound: String,
+    },
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Panel {
@@ -217,6 +221,10 @@ impl Default for BlockConfigFragment {
 impl BlockConfigFragment {
     pub fn take_actions(&mut self) -> Vec<BuildingConfigCommand> {
         std::mem::take(&mut self.actions)
+    }
+    pub fn play_ui_sound(&mut self, building: EntityId, sound: String) {
+        self.actions
+            .push(BuildingConfigCommand::PlayUiSound { building, sound });
     }
     pub fn has_keyboard_focus(&self) -> bool {
         self.is_shown()

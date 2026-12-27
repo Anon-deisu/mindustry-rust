@@ -812,7 +812,11 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         if kind != ContentType::Unit as u8 {
             return Ok(None);
         }
-        let team = team.borrow().team().unwrap_or(self.frame.state.rules.default_team);
+        // SpawnUnitI requires a concrete Team.  A null/object value that is
+        // not a team rejects the instruction and leaves its result untouched.
+        let Some(team) = team.borrow().team() else {
+            return Ok(None);
+        };
         let definition = self.units.unit_type(id);
         if definition.internal || !self.units.can_create_payload_unit(self.frame.state, team, id) {
             return Ok(None);
@@ -828,13 +832,43 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             .units
             .spawn_ref(id, team, x, y, rotation, &mut context)?;
         if effect.borrow().bool() {
-            context.frame.emit_plain_effect(
-                &context.world.timers,
-                "spawn",
+            self.units.apply_status_ref(
+                context.world,
+                &reference,
+                crate::content::StatusEffects::UNMOVING,
+                30.0,
+                team,
+                None,
+                context.frame,
+            );
+            self.units.apply_status_ref(
+                context.world,
+                &reference,
+                crate::content::StatusEffects::INVINCIBLE,
+                60.0,
+                team,
+                None,
+                context.frame,
+            );
+        }
+        let definition = self.units.unit_type_ref(id);
+        self.units.with_unit_ref_mut(context.world, &reference, |unit, world| {
+            unit.unloaded(&definition, &mut world.rng);
+        });
+        let mut event = crate::game::event_type::UnitSpawnEvent {
+            unit: reference.clone(),
+        };
+        context
+            .frame
+            .fire_event(context.world, self.units, &mut event, None, None)?;
+        if effect.borrow().bool() {
+            crate::ai::WaveSpawner::emit_spawn_effect(
+                context.world,
+                context.frame,
                 x,
                 y,
-                0.0,
-                crate::arc::graphics::Color::WHITE,
+                rotation,
+                Some(definition),
             );
         }
         Ok(Some(LogicObject::Unit(reference)))
@@ -877,7 +911,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             .map_err(Into::into);
         }
         match rule {
-            crate::logic::LogicRule::CurrentWaveTime => self.frame.state.wavetime = value as f32 * 60.0,
+            crate::logic::LogicRule::CurrentWaveTime => self.frame.state.wavetime = (value as f32 * 60.0).max(0.0),
             crate::logic::LogicRule::WaveTimer => self.frame.state.rules.wave_timer = value != 0.0,
             crate::logic::LogicRule::Waves => self.frame.state.rules.waves = value != 0.0,
             crate::logic::LogicRule::Wave => self.frame.state.wave = (value as i32).max(1),
@@ -946,28 +980,50 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         if self.frame.services.headless {
             return;
         }
-        let Some(LogicObject::String(id)) = id.borrow().obj().cloned() else {
+        let id = id.borrow();
+        let numeric_id = (!id.isobj).then(|| id.numi());
+        let name = id.obj().and_then(|object| match object {
+            LogicObject::String(value) => Some(String::from_utf16_lossy(value)),
+            _ => None,
+        }).map(|name| name.strip_prefix("@sfx-").unwrap_or(&name).to_owned());
+        let Some(name) = name.or_else(|| numeric_id.map(|id| id.to_string())) else {
             return;
         };
-        let mut name = String::from_utf16_lossy(&id);
-        if let Some(stripped) = name.strip_prefix("@sfx-") {
-            name = stripped.to_owned();
-        }
+        let numeric_id = numeric_id.filter(|_| name.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-'));
         if positional.borrow().bool() {
-            self.combat.events.push(crate::entities::CombatEvent::Sound {
-                name,
-                x: x.borrow().numf_world(),
-                y: y.borrow().numf_world(),
-                pitch: pitch.borrow().numf(),
-                volume: volume.borrow().numf(),
-            });
+            if let Some(id) = numeric_id {
+                self.combat.events.push(crate::entities::CombatEvent::SoundId {
+                    id,
+                    x: x.borrow().numf_world(),
+                    y: y.borrow().numf_world(),
+                    pitch: pitch.borrow().numf(),
+                    volume: volume.borrow().numf().min(2.0),
+                });
+            } else {
+                self.combat.events.push(crate::entities::CombatEvent::Sound {
+                    name,
+                    x: x.borrow().numf_world(),
+                    y: y.borrow().numf_world(),
+                    pitch: pitch.borrow().numf(),
+                    volume: volume.borrow().numf().min(2.0),
+                });
+            }
         } else {
-            self.combat.events.push(crate::entities::CombatEvent::SoundGlobal {
-                name,
-                pitch: pitch.borrow().numf(),
-                volume: volume.borrow().numf(),
-                pan: pan.borrow().numf(),
-            });
+            if let Some(id) = numeric_id {
+                self.combat.events.push(crate::entities::CombatEvent::SoundGlobalId {
+                    id,
+                    pitch: pitch.borrow().numf(),
+                    volume: volume.borrow().numf(),
+                    pan: pan.borrow().numf(),
+                });
+            } else {
+                self.combat.events.push(crate::entities::CombatEvent::SoundGlobal {
+                    name,
+                    pitch: pitch.borrow().numf(),
+                    volume: volume.borrow().numf(),
+                    pan: pan.borrow().numf(),
+                });
+            }
         }
     }
     fn set_marker(
@@ -977,6 +1033,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         p1: &VarRef,
         p2: &VarRef,
         p3: &VarRef,
+        text_buffer: &mut Vec<u16>,
     ) {
         let id = id.borrow().numi();
         if control == crate::logic::LMarkerControl::Remove {
@@ -984,6 +1041,79 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             return;
         }
         if !self.frame.state.markers.has(id) {
+            return;
+        }
+        if control == crate::logic::LMarkerControl::FlushText {
+            let text = String::from_utf16_lossy(text_buffer);
+            let fetch = p1.borrow().bool();
+            let configured = self.frame.services.settings.get_string_or("locale", "en");
+            let source = self.frame.services.announcement_text;
+            let locale: String = if configured == "default" {
+                source
+                    .map(|source| source.bundle.locale().to_owned())
+                    .unwrap_or_else(|| "en".to_owned())
+            } else {
+                String::from(configured)
+            };
+            let map_locales = &self.frame.state.map_locales;
+            self.frame.state.markers.get_mut(id).unwrap().set_text(
+                text.clone(),
+                fetch,
+                |value| {
+                    let fetched = if let Some(key) = value.strip_prefix('@') {
+                        map_locales.get_with_bundle(
+                            &locale,
+                            key,
+                            source.map(|source| source.bundle),
+                        )
+                    } else {
+                        value.to_owned()
+                    };
+                    source.map_or(fetched.clone(), |source| {
+                        crate::ui::format::format_icons(&fetched, source.icons)
+                    })
+                },
+            );
+            text_buffer.clear();
+            return;
+        }
+        if control == crate::logic::LMarkerControl::Texture {
+            let p1 = p1.borrow();
+            let texture = if p1.bool() {
+                Some(crate::game::objective_markers::TextureReference::String(
+                    String::from_utf16_lossy(text_buffer),
+                ))
+            } else {
+                match p2.borrow().obj().cloned() {
+                    Some(LogicObject::String(value)) => Some(
+                        crate::game::objective_markers::TextureReference::String(
+                            String::from_utf16_lossy(&value),
+                        ),
+                    ),
+                    Some(LogicObject::Block(reference)) => Some(
+                        crate::game::objective_markers::TextureReference::Content(
+                            crate::ctype::ContentValue::Block(reference),
+                        ),
+                    ),
+                    Some(LogicObject::Content { kind, id }) => Some(
+                        crate::game::objective_markers::TextureReference::Content(
+                            crate::ctype::ContentValue::Other(crate::ctype::ContentKey {
+                                content_type: crate::ctype::ContentType::ALL[kind as usize],
+                                id,
+                            }),
+                        ),
+                    ),
+                    _ => Some(crate::game::objective_markers::TextureReference::None),
+                }
+            };
+            if let Some(texture) = texture {
+                if let Some(holder) = self.frame.state.markers.get_mut(id).unwrap().texture_mut() {
+                    holder.value = texture;
+                }
+            }
+            if p1.bool() {
+                text_buffer.clear();
+            }
             return;
         }
         self.frame.state.markers.control(
@@ -1031,22 +1161,30 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         self.frame.state.markers.add(id, marker);
     }
     fn locale_print(&self, value: &VarRef) -> Vec<u16> {
-        let Some(LogicObject::String(key)) = value.borrow().obj().cloned() else {
-            return Vec::new();
+        let value = value.borrow();
+        let key = match value.obj() {
+            Some(LogicObject::String(key)) => String::from_utf16_lossy(key),
+            Some(object) => String::from_utf16_lossy(&self.runtime.object_name(
+                object,
+                self.world,
+                self.units,
+            )),
+            None => return Vec::new(),
         };
-        let key = String::from_utf16_lossy(&key);
-        let locale = self.frame.services.settings.get_string_or("locale", "en");
+        let configured = self.frame.services.settings.get_string_or("locale", "en");
+        let source = self.frame.services.announcement_text;
+        let locale: String = if configured == "default" {
+            source.map_or("en", |source| source.bundle.locale()).to_owned()
+        } else {
+            String::from(configured)
+        };
         let empty_bundle = crate::ui::Bundle::default();
-        let bundle = self
-            .frame
-            .services
-            .announcement_text
-            .map_or(&empty_bundle, |source| source.bundle);
+        let bundle = source.map_or(&empty_bundle, |source| source.bundle);
         let text = self
             .frame
             .state
             .map_locales
-            .get_with_bundle(locale, &key, Some(bundle));
+            .get_with_bundle(&locale, &key, Some(bundle));
         text.encode_utf16().collect()
     }
     fn spawn_wave(

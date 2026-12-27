@@ -9,29 +9,28 @@
 //! Socket framing, admission, RPC schemas and world serialization live in core.
 
 use crate::{
-    NativeWindow,
     asset_runtime::{NativeAssetRuntime, NativeAssetState},
     audio_backend::NativeAudio,
     camera::Camera,
     campaign_context::{CampaignEvents, DesktopCampaignHooks, LandingBuildings},
+    NativeWindow,
 };
 use mindustry::{
-    EntityId, TeamId,
     arc::graphics::Color,
     content::{ContentRegistry, Planets, SectorPresets, TechTree},
     core::{
-        Logic, Version,
-        net_client::{NetClient, get_uuid},
+        net_client::{get_uuid, NetClient},
         net_server::{AdminRequestResult, NetServer},
         runtime_context::{RuntimePlayerUnitResolver, RuntimeServices, UnitFrameContext},
         simulation_events::{ActiveGameService, SimulationEventBus},
+        Logic, Version,
     },
     game::{
-        Saves, Universe,
         event_type::{
             DataPatchLoadEvent, MenuBuilderOptionChooseEvent, MenuOptionChooseEvent,
             PlayerChatEvent, TextInputEvent,
         },
+        Saves, Universe,
     },
     io::{
         data::Reads,
@@ -42,7 +41,6 @@ use mindustry::{
     },
     modding::{data::Asset, data_asset_cache::DataAssetCache, data_manager::DataAssetRuntime},
     net::{
-        Host, Net, NetEvent,
         administration::TraceInfo,
         arc_net_provider::{ConnectionId, DisconnectReason},
         net::{
@@ -53,11 +51,13 @@ use mindustry::{
         rpc::RpcPacket,
         rpc_schema::RpcId,
         streamable::Streamable,
+        Host, Net, NetEvent,
     },
     ui::{
-        Ui, UiAction,
         menu_builder::{MenuBuilder, MenuResult, NodeBuilder},
+        Ui, UiAction,
     },
+    EntityId, TeamId,
 };
 use std::{
     cell::Cell,
@@ -1070,18 +1070,15 @@ impl super::Application {
                 }
                 NetEvent::ConnectPacket { connection, packet } => {
                     let mods = self.mods.mod_strings();
-                    if let Some(player) = self
-                        .net_server
-                        .connect_packet(
-                            &mut self.net,
-                            &mut self.logic,
-                            connection,
-                            packet,
-                            &self.ui.settings.settings,
-                            &Version::custom(),
-                            &mods,
-                        )?
-                    {
+                    if let Some(player) = self.net_server.connect_packet(
+                        &mut self.net,
+                        &mut self.logic,
+                        connection,
+                        packet,
+                        &self.ui.settings.settings,
+                        &Version::custom(),
+                        &mods,
+                    )? {
                         self.send_network_world(connection, WorldRequest::Initial)?;
                         self.with_simulation(|logic, services| {
                             NetServer::player_connect(logic, services, player)
@@ -1540,6 +1537,28 @@ impl super::Application {
             RpcId::BuildingControlSelect => self.with_simulation(|logic, services| {
                 receive_building_control_rpc(logic, services, Some(connection), &packet, None)
             }),
+            id if mindustry::net::payload_calls::handles(id) => {
+                self.with_simulation(|logic, services| {
+                    let mut frame = UnitFrameContext {
+                        state: &mut logic.state,
+                        paths: &mut logic.pathfinder,
+                        fog: &mut logic.fog,
+                        players: &mut logic.players,
+                        effects: &mut logic.effects,
+                        spawner: &mut logic.spawner,
+                        unit_physics: &mut logic.physics,
+                        services,
+                    };
+                    mindustry::net::payload_calls::read_call(
+                        &mut frame,
+                        &mut logic.world,
+                        &mut logic.units,
+                        &mut logic.combat,
+                        Some(connection),
+                        &packet,
+                    )
+                })
+            }
             id if mindustry::net::input_calls::handles(id) => {
                 self.with_simulation(|logic, services| {
                     receive_input_rpc(logic, services, Some(connection), &packet)
@@ -1633,7 +1652,10 @@ impl super::Application {
             RpcId::SetPlayerTeamEditor => {
                 let team = packet.read(|input| input.read_u8())?;
                 let actor = self.net.connections[&connection].player.ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::NotConnected, "Editor team change has no player")
+                    io::Error::new(
+                        io::ErrorKind::NotConnected,
+                        "Editor team change has no player",
+                    )
                 })?;
                 if self.logic.state.is_editor() {
                     self.logic.players.player_mut(actor).set_team(
@@ -2118,28 +2140,22 @@ fn receive_client_rpc(
         RpcId::ClientPacketReliable | RpcId::ClientPacketUnreliable => {
             let (packet_type, contents) = packet
                 .read(|input| Ok((type_io::read_string(input)?, type_io::read_string(input)?)))?;
-            let Some(packet_type) = mindustry::net::custom_packet_calls::packet_key(packet_type.as_deref()) else {
+            let Some(packet_type) =
+                mindustry::net::custom_packet_calls::packet_key(packet_type.as_deref())
+            else {
                 return Ok(());
             };
-            client.client_packet(
-                logic,
-                net,
-                packet_type,
-                contents.as_deref(),
-            )?;
+            client.client_packet(logic, net, packet_type, contents.as_deref())?;
         }
         RpcId::ClientBinaryPacketReliable | RpcId::ClientBinaryPacketUnreliable => {
             let (packet_type, contents) = packet
                 .read(|input| Ok((type_io::read_string(input)?, type_io::read_bytes(input)?)))?;
-            let Some(packet_type) = mindustry::net::custom_packet_calls::packet_key(packet_type.as_deref()) else {
+            let Some(packet_type) =
+                mindustry::net::custom_packet_calls::packet_key(packet_type.as_deref())
+            else {
                 return Ok(());
             };
-            client.client_binary_packet(
-                logic,
-                net,
-                packet_type,
-                contents,
-            )?;
+            client.client_binary_packet(logic, net, packet_type, contents)?;
         }
         RpcId::DebugStatusClient | RpcId::DebugStatusClientUnreliable => {
             let (value, last_snapshot) =
@@ -2410,11 +2426,10 @@ fn receive_client_rpc(
         RpcId::SetPlayerTeamEditor => {
             let (player, team) = packet.read(|input| Ok((input.read_i32()?, input.read_u8()?)))?;
             if logic.state.is_editor() {
-                logic.players.player_mut(player).set_team(
-                    team,
-                    &mut logic.world,
-                    &mut logic.units,
-                );
+                logic
+                    .players
+                    .player_mut(player)
+                    .set_team(team, &mut logic.world, &mut logic.units);
             }
         }
         RpcId::GameOver => {
@@ -2532,6 +2547,11 @@ fn receive_client_rpc(
         id if mindustry::net::input_calls::handles(id) => {
             context.with_services(client, logic, net, |logic, services| {
                 receive_input_rpc(logic, services, None, &packet)
+            })?;
+        }
+        id if mindustry::net::payload_calls::handles(id) => {
+            context.with_frame(client, logic, net, |world, units, combat, frame| {
+                mindustry::net::payload_calls::read_call(frame, world, units, combat, None, &packet)
             })?;
         }
         id if mindustry::net::item_transfer_calls::handles(id) => {

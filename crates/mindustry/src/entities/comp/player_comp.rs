@@ -11,6 +11,7 @@ use crate::{
         units::{BuildPlan, unit_controller::UnitControllerKind},
     },
     game::{GameState, Rules, Team, team::SHARDED},
+    graphics::draw::TextureRegion,
     world::Building,
 };
 
@@ -124,6 +125,61 @@ impl Player {
     }
     pub fn unit_id(&self) -> Option<EntityId> {
         self.unit.as_ref().map(UnitRef::id)
+    }
+    /// PlayerComp.icon: dead players use the unit type selected by their best
+    /// available core, while live BlockUnits use the linked block icon.
+    pub fn icon<'a>(
+        &self,
+        state: &GameState,
+        world: &'a World,
+        units: &'a UnitWorld,
+    ) -> Option<&'a TextureRegion> {
+        if self.dead(world, units) {
+            let type_id = self
+                .best_core(state, world, units)
+                .and_then(|reference| {
+                    let core = world.resolve_building_ref(units, &reference, None);
+                    let config = world.logistics.definitions.get(&core.block.object_id())?.borrow();
+                    let crate::world::blocks::distribution::runtime::LogisticsBlock::Core(core) =
+                        &*config
+                    else {
+                        return None;
+                    };
+                    Some(core.unit_type)
+                })
+                .unwrap_or(crate::content::UnitTypes::ALPHA);
+            return units.unit_type(type_id).ui_icon.as_ref();
+        }
+
+        let unit = self.unit(world, units)?;
+        if let Some(reference) = units.unit_block_building(&unit.reference) {
+            return world
+                .resolve_block(&world.resolve_building_ref(units, &reference, None).block)
+                .ui_icon
+                .as_ref();
+        }
+        units.unit_type(unit.type_id).ui_icon.as_ref()
+    }
+
+    /// PlayerComp.displayAmmo: only a linked BlockUnit displays its ammo bar.
+    pub fn display_ammo(&self, world: &World, units: &UnitWorld) -> bool {
+        self.unit(world, units)
+            .is_some_and(|unit| unit.entity_kind == crate::type_::UnitEntityKind::Block)
+    }
+
+    /// PlayerComp.clipSize overrides DrawComp.clipSize for the player entity.
+    pub const fn clip_size(&self) -> f32 {
+        f32::MAX
+    }
+
+    /// PlayerComp.isValidController follows the player's EntityComp added bit.
+    pub const fn is_valid_controller(&self) -> bool {
+        self.added
+    }
+
+    /// PlayerComp.isLogicControllable never permits LogicAI to take over.
+    pub const fn is_logic_controllable(&self) -> bool {
+        false
     }
     pub fn set_id(&mut self, id: EntityId) {
         self.id = id;
@@ -287,6 +343,33 @@ impl Player {
         self.last_read_unit = None;
         self.just_switch_from = None;
         self.just_switch_to = None;
+        Ok(())
+    }
+
+    /// EntityComp.remove compatibility entry point.
+    pub fn remove(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        rules: &Rules,
+    ) -> Result<(), CommandError> {
+        self.removed(world, units, rules)
+    }
+
+    /// PlayerComp.checkSpawn requests a spawn from the player's best core.
+    pub fn check_spawn(
+        &self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        handle: &crate::entities::entity_pool::EntityHandle,
+    ) -> std::io::Result<()> {
+        if let Some(core) = self.best_core(frame.state, world, units) {
+            crate::world::blocks::storage::CoreBlock::request_spawn(
+                world, units, combat, frame, &core, handle,
+            )?;
+        }
         Ok(())
     }
     pub fn after_sync(

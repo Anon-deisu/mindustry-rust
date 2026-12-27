@@ -2872,6 +2872,11 @@ impl Application {
                     &mut self.draw_list,
                 );
             }
+            native_draw_group::draw_objective_markers(
+                &mut self.logic,
+                &mut self.draw_list,
+                self.camera.scale,
+            );
             if self.desktop_input.mode != mindustry::input::PlaceMode::Placing
                 && !self
                     .logic
@@ -3042,6 +3047,12 @@ impl Application {
         }
         let native = self.native.as_mut().unwrap();
         if self.logic.state.is_game() {
+            native_draw_group::draw_objective_lights(
+                &mut self.logic,
+                &mut self.lights,
+                &lighting,
+                self.camera.scale,
+            );
             native
                 .renderer
                 .draw_logic_lights(&self.logic.world, &mut self.draw_list);

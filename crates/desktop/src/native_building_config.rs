@@ -103,6 +103,12 @@ impl super::Application {
                         audio.play_at(audio.sound_id(&sound), building.x, building.y, 1.0, 1.0);
                     }
                 }
+                BuildingConfigCommand::PlayUiSound { building, sound } => {
+                    let building = &self.logic.world.buildings[&building];
+                    if let Some(audio) = &mut self.audio {
+                        audio.play_at_ui(audio.sound_id(&sound), building.x, building.y, 1.0, 1.0);
+                    }
+                }
                 command @ BuildingConfigCommand::Campaign { .. } => {
                     return Ok(Some(UiAction::BuildingConfig(command)));
                 }

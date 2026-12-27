@@ -1366,6 +1366,31 @@ impl NativeAudio {
         )
     }
 
+    /// Positional playback routed through the UI bus, matching Sound.at(..., uiBus).
+    pub fn play_at_ui(&mut self, sound: SoundId, x: f32, y: f32, pitch: f32, volume: f32) -> i32 {
+        let volume = self.calc_volume(sound, x, y) * volume;
+        if volume < 0.005 {
+            return -1;
+        }
+        let sound = if sound >= 0 {
+            self.sound_from_registry(sound)
+        } else {
+            sound
+        };
+        if sound == -1 || sound == -2 {
+            return -1;
+        }
+        self.play_sound_on_bus(
+            sound,
+            volume,
+            pitch,
+            self.calc_pan(sound, x, y),
+            false,
+            true,
+            true,
+        )
+    }
+
     /// Source RandomSound.at: the parent Sound performs attenuation before
     /// RandomSound.play selects its child from the shared Mathf random stream.
     pub fn play_random_at(

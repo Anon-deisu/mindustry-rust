@@ -17,7 +17,7 @@ pub fn handles(id: RpcId) -> bool {
     matches!(id, RpcId::TakeItems | RpcId::TransferItemTo)
 }
 
-fn take_body(
+pub(crate) fn take_body(
     world: &mut World,
     units: &mut UnitWorld,
     frame: &mut UnitFrameContext<'_, '_>,
@@ -63,7 +63,7 @@ fn take_body(
     }
 }
 
-fn transfer_body(
+pub(crate) fn transfer_body(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,

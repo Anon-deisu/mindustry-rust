@@ -452,6 +452,7 @@ impl PatchObject for Block {
             "ambientSound" => Field::SoundName(&mut self.ambient_sound),
             "placeSound" => Field::SoundName(&mut self.place_sound),
             "breakSound" => Field::SoundName(&mut self.break_sound),
+            "configureSound" => Field::SoundName(&mut self.configure_sound),
             // These are public Block fields in the source ContentParser. They
             // are also used by data patches, while declarations have the same
             // typed path through block_content_fields.

@@ -1453,40 +1453,9 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
             .values()
             .find(|proxy| &proxy.unit.reference == reference)
     });
-    let icon: &TextureRegion = if dead {
-        let type_id = player
-            .best_core(&logic.state, &logic.world, &logic.units)
-            .map(|reference| {
-                let core = logic
-                    .world
-                    .resolve_building_ref(&logic.units, &reference, None);
-                let config = logic.world.logistics.definitions[&core.block.object_id()].borrow();
-                let LogisticsBlock::Core(definition) = &*config else {
-                    unreachable!("Player.bestCore selects a CoreBlock")
-                };
-                definition.unit_type
-            })
-            .unwrap_or(mindustry::content::UnitTypes::ALPHA);
-        logic.units.unit_type(type_id).ui_icon.as_ref().unwrap()
-    } else if let Some(proxy) = block_unit {
-        let building =
-            logic
-                .world
-                .resolve_building_ref(&logic.units, proxy.tile.as_ref().unwrap(), None);
-        logic
-            .world
-            .resolve_block(&building.block)
-            .ui_icon
-            .as_ref()
-            .unwrap()
-    } else {
-        logic
-            .units
-            .unit_type(unit.unwrap().type_id)
-            .ui_icon
-            .as_ref()
-            .unwrap()
-    };
+    let icon: &TextureRegion = player
+        .icon(&logic.state, &logic.world, &logic.units)
+        .unwrap();
     let live_unit = unit.filter(|_| !dead);
     let health_fraction = live_unit.map_or(0.0, |unit| unit.health_comp.health_fraction());
     let has_payloads = unit.is_some_and(|unit| !unit.payloads.is_empty());

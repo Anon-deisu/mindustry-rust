@@ -15,9 +15,9 @@ use mindustry::{
         data_asset_cache::DataAssetCache,
     },
     net::{
-        Host, Net, NetEvent,
         administration::Administration,
         arc_net_provider::{ArcNetProvider, DisconnectReason},
+        Host, Net, NetEvent,
     },
 };
 use std::{
@@ -337,18 +337,15 @@ impl ServerRuntime {
                     connection: id,
                     packet,
                 } => {
-                    if let Some(player) = self
-                        .net_server
-                        .connect_packet(
-                            &mut self.network,
-                            &mut self.logic,
-                            id,
-                            packet,
-                            &self.settings,
-                            &self.version,
-                            &self.mods.mod_strings(),
-                        )?
-                    {
+                    if let Some(player) = self.net_server.connect_packet(
+                        &mut self.network,
+                        &mut self.logic,
+                        id,
+                        packet,
+                        &self.settings,
+                        &self.version,
+                        &self.mods.mod_strings(),
+                    )? {
                         self.with_world_writer(|server, net, logic, _, writer| {
                             server.send_world_and_assets(net, logic, id, writer)
                         })?;
@@ -504,6 +501,28 @@ impl ServerRuntime {
                     None,
                 )
             }),
+            id if mindustry::net::payload_calls::handles(id) => {
+                self.with_runtime_services(|logic, services| {
+                    let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                        state: &mut logic.state,
+                        paths: &mut logic.pathfinder,
+                        fog: &mut logic.fog,
+                        players: &mut logic.players,
+                        effects: &mut logic.effects,
+                        spawner: &mut logic.spawner,
+                        unit_physics: &mut logic.physics,
+                        services,
+                    };
+                    mindustry::net::payload_calls::read_call(
+                        &mut frame,
+                        &mut logic.world,
+                        &mut logic.units,
+                        &mut logic.combat,
+                        Some(connection),
+                        packet,
+                    )
+                })
+            }
             id if mindustry::net::input_calls::handles(id) => {
                 self.with_runtime_services(|logic, services| {
                     let weathers = &logic.weather.definitions;
@@ -666,9 +685,14 @@ impl ServerRuntime {
             }
             RpcId::SetPlayerTeamEditor => {
                 let team = packet.read(|input| input.read_u8())?;
-                let player = self.network.connections[&connection].player.ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::NotConnected, "Editor team change has no player")
-                })?;
+                let player = self.network.connections[&connection]
+                    .player
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::NotConnected,
+                            "Editor team change has no player",
+                        )
+                    })?;
                 if self.logic.state.is_editor() {
                     self.logic.players.player_mut(player).set_team(
                         team,

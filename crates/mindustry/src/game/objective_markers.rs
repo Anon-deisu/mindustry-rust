@@ -4,8 +4,9 @@ use crate::{
     arc::{graphics::Color, math::Vec2},
     content::ContentRegistry,
     ctype::ContentValue,
+    graphics::{Pal, draw::{DrawList, FontKind, Primitive}},
     logic::LMarkerControl,
-    world::BlockStore,
+    world::{BlockStore, TILE_SIZE},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -246,6 +247,210 @@ impl ObjectiveMarker {
                 value.text = text;
             }
             _ => {}
+        }
+    }
+    /// Submit the part of the marker that can be represented by the shared
+    /// world draw list. Texture markers are limited to named atlas regions;
+    /// Quad markers and dynamic texture holders need a renderer-owned texture
+    /// resolver and are intentionally left for that backend.
+    pub fn draw_world(&self, draw: &mut DrawList, scale_factor: f32, global_time: f32) {
+        draw.z = self.common.draw_layer;
+        match &self.kind {
+            MarkerKind::ShapeText(value) => {
+                marker_polyline(
+                    draw,
+                    marker_points(
+                        value.pos.x,
+                        value.pos.y,
+                        value.sides,
+                        (value.radius + 1.0) * scale_factor,
+                        value.rotation,
+                    ),
+                    3.0 * scale_factor,
+                    Pal::GRAY,
+                );
+                marker_polyline(
+                    draw,
+                    marker_points(value.pos.x, value.pos.y, value.sides, (value.radius + 1.0) * scale_factor, value.rotation),
+                    scale_factor,
+                    value.color,
+                );
+                if value.font_size != 0.0 {
+                    let text = value.fetched_text.as_deref().unwrap_or(&value.text);
+                    draw.color = value.color;
+                    draw.text(
+                        text,
+                        [
+                            value.pos.x,
+                            value.pos.y + (value.radius + value.text_height) * scale_factor,
+                        ],
+                        0.25 * value.font_size * scale_factor,
+                        0.0,
+                        value.text_align | value.line_align,
+                        marker_font(value.flags),
+                    );
+                }
+            }
+            MarkerKind::Point(value) => {
+                let fin = 1.0 - (1.0 - (global_time / 100.0).rem_euclid(1.0)).powi(2);
+                marker_polyline(
+                    draw,
+                    marker_points(
+                        value.pos.x,
+                        value.pos.y,
+                        11 + (value.radius * TILE_SIZE * scale_factor * 0.4) as i32,
+                        value.radius * TILE_SIZE * scale_factor * fin,
+                        0.0,
+                    ),
+                    ((1.0 - fin) * value.stroke + 0.1) * scale_factor,
+                    value.color,
+                );
+            }
+            MarkerKind::Shape(value) => {
+                let sides = value.sides.max(3).min(200);
+                if value.fill {
+                    let span = value.end_angle - value.start_angle;
+                    let mut points = Vec::with_capacity((sides + 2) as usize);
+                    points.push([value.pos.x, value.pos.y]);
+                    for i in 0..=sides {
+                        let angle = value.rotation
+                            + value.start_angle
+                            + span * i as f32 / sides as f32;
+                        points.push([
+                            value.pos.x
+                                + crate::arc::math::Mathf::cos_deg(angle)
+                                    * value.radius
+                                    * scale_factor,
+                            value.pos.y
+                                + crate::arc::math::Mathf::sin_deg(angle)
+                                    * value.radius
+                                    * scale_factor,
+                        ]);
+                    }
+                    draw.color = value.color;
+                    draw.push(Primitive::Polygon(points));
+                } else if value.outline {
+                    marker_arc(
+                        draw,
+                        value,
+                        (value.stroke + 2.0) * scale_factor,
+                        Pal::GRAY,
+                        scale_factor,
+                        value.radius + 1.0,
+                    );
+                    marker_arc(
+                        draw,
+                        value,
+                        value.stroke * scale_factor,
+                        value.color,
+                        scale_factor,
+                        value.radius,
+                    );
+                } else {
+                    marker_arc(
+                        draw,
+                        value,
+                        value.stroke * scale_factor,
+                        value.color,
+                        scale_factor,
+                        value.radius,
+                    );
+                }
+            }
+            MarkerKind::Text(value) => {
+                if value.font_size != 0.0 {
+                    let text = value.fetched_text.as_deref().unwrap_or(&value.text);
+                    draw.color = Color::WHITE;
+                    draw.text(
+                        text,
+                        [value.pos.x, value.pos.y],
+                        0.25 * value.font_size * scale_factor,
+                        0.0,
+                        value.text_align | value.line_align,
+                        marker_font(value.flags),
+                    );
+                }
+            }
+            MarkerKind::Line(value) => {
+                if value.outline {
+                    draw.stroke = (value.stroke + 2.0) * scale_factor;
+                    draw.color = Pal::GRAY;
+                    draw.line(
+                        [value.pos.x, value.pos.y],
+                        [value.end_pos.x, value.end_pos.y],
+                    );
+                }
+                draw.stroke = value.stroke * scale_factor;
+                draw.color = value.color1;
+                draw.line(
+                    [value.pos.x, value.pos.y],
+                    [value.end_pos.x, value.end_pos.y],
+                );
+            }
+            MarkerKind::Texture(value) => {
+                if let TextureReference::String(name) = &value.texture.value {
+                    let width = if value.width == 0.0 { 16.0 } else { value.width };
+                    let height = if value.height == 0.0 { 16.0 } else { value.height };
+                    draw.color = value.color;
+                    draw.sprite(
+                        name,
+                        value.pos.x,
+                        value.pos.y,
+                        width * scale_factor,
+                        height * scale_factor,
+                        value.rotation,
+                    );
+                }
+            }
+            // A Quad's vertices are atlas UVs and must be submitted through the
+            // renderer that owns the resolved texture page.
+            MarkerKind::Quad(_) => {}
+            // LightMarker overrides drawLight in the source and has no world
+            // geometry of its own.
+            MarkerKind::Light(_) => {}
+        }
+        draw.reset();
+    }
+    /// Submit this marker to the light request stream. Point, line and light
+    /// markers have native light requests; the remaining static marker kinds
+    /// use their world geometry as the light pass, matching the source's
+    /// ObjectiveMarker.drawLight default.
+    pub fn draw_light(&self, draw: &mut DrawList, scale_factor: f32, global_time: f32) {
+        match &self.kind {
+            MarkerKind::Point(value) => draw.lights.push(
+                crate::graphics::light_renderer::LightRequest::Circle {
+                    x: value.pos.x,
+                    y: value.pos.y,
+                    radius: value.radius * TILE_SIZE * scale_factor,
+                    color: value.color,
+                    opacity: value.color.a,
+                },
+            ),
+            MarkerKind::Line(value) => draw.lights.push(
+                crate::graphics::light_renderer::LightRequest::Line {
+                    x: value.pos.x,
+                    y: value.pos.y,
+                    x2: value.end_pos.x,
+                    y2: value.end_pos.y,
+                    stroke: value.stroke,
+                    color: value.color1,
+                    opacity: value.color1.a,
+                },
+            ),
+            MarkerKind::Light(value) => draw.lights.push(
+                crate::graphics::light_renderer::LightRequest::Circle {
+                    x: value.pos.x,
+                    y: value.pos.y,
+                    radius: value.radius * TILE_SIZE * scale_factor,
+                    color: value.color,
+                    opacity: value.color.a,
+                },
+            ),
+            MarkerKind::ShapeText(_)
+            | MarkerKind::Shape(_)
+            | MarkerKind::Text(_)
+            | MarkerKind::Texture(_) => self.draw_world(draw, scale_factor, global_time),
+            MarkerKind::Quad(_) => {}
         }
     }
     pub fn to_json(
@@ -518,6 +723,75 @@ impl ObjectiveMarker {
         }
     }
 }
+
+fn marker_font(flags: i8) -> FontKind {
+    if flags & 2 != 0 {
+        FontKind::Outline
+    } else {
+        FontKind::Default
+    }
+}
+
+fn marker_points(x: f32, y: f32, sides: i32, radius: f32, rotation: f32) -> Vec<[f32; 2]> {
+    let sides = sides.clamp(3, 300);
+    (0..sides)
+        .map(|index| {
+            let angle = rotation + 360.0 * index as f32 / sides as f32;
+            [
+                x + crate::arc::math::Mathf::cos_deg(angle) * radius,
+                y + crate::arc::math::Mathf::sin_deg(angle) * radius,
+            ]
+        })
+        .collect()
+}
+
+fn marker_polyline(draw: &mut DrawList, points: Vec<[f32; 2]>, stroke: f32, color: Color) {
+    draw.stroke = stroke;
+    draw.color = color;
+    draw.push(Primitive::Polyline {
+        points,
+        stroke,
+        closed: true,
+    });
+}
+
+fn marker_arc(
+    draw: &mut DrawList,
+    marker: &ShapeMarker,
+    stroke: f32,
+    color: Color,
+    scale_factor: f32,
+    radius: f32,
+) {
+    let sides = marker.sides.max(3).min(200);
+    let span = marker.end_angle - marker.start_angle;
+    let count = ((sides as f32 * span.abs() / 360.0).ceil() as i32).max(1);
+    let points = (0..=count)
+        .map(|index| {
+            let angle = marker.rotation
+                + marker.start_angle
+                + span * index as f32 / count as f32;
+            [
+                marker.pos.x
+                    + crate::arc::math::Mathf::cos_deg(angle)
+                        * radius
+                        * scale_factor,
+                marker.pos.y
+                    + crate::arc::math::Mathf::sin_deg(angle)
+                        * radius
+                        * scale_factor,
+            ]
+        })
+        .collect::<Vec<_>>();
+    draw.stroke = stroke;
+    draw.color = color;
+    draw.push(Primitive::Polyline {
+        points,
+        stroke,
+        closed: span.abs() >= 359.999,
+    });
+}
+
 pub(crate) fn enabled(value: f64) -> bool {
     (value as f32).abs() > 0.000001
 }

@@ -282,6 +282,7 @@ pub trait LogicHost {
         p1: &VarRef,
         p2: &VarRef,
         p3: &VarRef,
+        text_buffer: &mut Vec<u16>,
     );
     fn make_marker(
         &mut self,
@@ -573,14 +574,19 @@ impl LExecutor {
                 result,
                 effect,
             } => {
-                result.borrow_mut().setobj(host.spawn(
+                let Some(spawned) = host.spawn(
                     &unit_type,
                     &x,
                     &y,
                     &rotation,
                     &team,
                     &effect,
-                )?);
+                )? else {
+                    // SpawnUnitI leaves its result unchanged when spawning is
+                    // rejected (invalid team/content, client side, cap, ...).
+                    return Ok(());
+                };
+                result.borrow_mut().setobj(Some(spawned));
             }
             LInstruction::SetRule {
                 rule,
@@ -606,7 +612,7 @@ impl LExecutor {
                 p1,
                 p2,
                 p3,
-            } => host.set_marker(control, &id, &p1, &p2, &p3),
+            } => host.set_marker(control, &id, &p1, &p2, &p3, &mut self.text_buffer),
             LInstruction::MakeMarker {
                 kind,
                 id,

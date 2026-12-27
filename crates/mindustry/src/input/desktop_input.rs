@@ -1156,7 +1156,9 @@ impl DesktopInput {
         if block.configurable && interactable {
             consumed = true;
             if !config.is_shown() || config.on_configure_build_tapped(world, id, context) {
-                config.show_config(world, id, unlocks, context);
+                if config.show_config(world, id, unlocks, context) {
+                    config.play_ui_sound(id, block.configure_sound.clone());
+                }
             }
         } else if !config.has_config_mouse(pointer) {
             if config.is_shown() && config.on_configure_build_tapped(world, id, context) {

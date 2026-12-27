@@ -28,6 +28,8 @@ pub struct Block {
     pub outline_color: crate::arc::graphics::Color,
     pub place_sound: String,
     pub break_sound: String,
+    /// Sound played when opening this block's configuration UI.
+    pub configure_sound: String,
     pub destroy_bullet: Option<ContentId>,
     pub destroy_effect: String,
     pub destroy_sound: String,
@@ -226,6 +228,7 @@ impl Block {
             outline_color: crate::arc::graphics::Color::rgba8888(0x404049ff),
             place_sound: "unset".into(),
             break_sound: "unset".into(),
+            configure_sound: "click".into(),
             destroy_bullet: None,
             destroy_effect: "dynamicExplosion".into(),
             destroy_sound: "unset".into(),
