@@ -3,9 +3,9 @@
 // Source: core/src/mindustry/input/DesktopInput.java (minimap binding)
 use super::Application;
 use mindustry::{
-    arc::{events::EventListener, graphics::Color, math::{Vec2, geom::Rect}},
+    arc::{events::EventListener, graphics::Color, math::{Mathf, Vec2, geom::Rect}},
     core::simulation_events::{SimulationEventBus, SimulationEvents},
-    game::{AttackIndicators, event_type::{BuildDamageEvent, ResetEvent}},
+    game::{AttackIndicators, event_type::{BuildDamageEvent, ResetEvent}, objective_markers::{MarkerKind, ObjectiveMarker, TextureReference}},
     graphics::{Layer, draw::{FontKind, align},
         minimap_renderer::{MinimapDrawContext, MinimapRegion},
     },
@@ -233,7 +233,8 @@ impl Application {
         if let Some(region)=region {
             let view=self.camera.view(screen[0] as u32,screen[1] as u32);
             let spawn_icon=self.native.as_ref().unwrap().renderer.icon_region("units");
-            let mut frame={
+            let running_objectives: Vec<usize> = (0..self.logic.state.rules.objectives.all().len()).collect();
+            let frame={
                 let indicators=self.native_minimap.indicators.borrow();
                 let context=MinimapDrawContext{
                     logic:&self.logic,player_team:self.logic.players.player(self.local_player_id).team,
@@ -241,9 +242,11 @@ impl Application {
                     bounds,full_view:full,ui_scale:scale,network_active:self.net.active(),
                     show_pings:self.ui.settings.settings.get_bool_or("showpings",true),mobile:self.ui.hud.mobile,
                     time:self.logic.time.time,global_time:self.logic.time.global_time,indicators:indicators.list(),spawn_icon:&spawn_icon,
-                    running_objectives:&[],
+                    running_objectives:&running_objectives,
                 };
-                self.native.as_mut().unwrap().renderer.prepare_minimap_entities(&context, |_, _, _| {})
+                self.native.as_mut().unwrap().renderer.prepare_minimap_entities(&context, |marker, _, draw| {
+                    draw_minimap_marker(marker, draw, self.logic.time.global_time);
+                })
             };
             if !full {self.draw_list.push_clip([bounds.x,bounds.y,bounds.width,bounds.height]);}
             self.native.as_mut().unwrap().renderer.submit_minimap(region,[bounds.x,bounds.y,bounds.width,bounds.height],frame,&mut self.draw_list);
