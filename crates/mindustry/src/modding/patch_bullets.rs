@@ -1,7 +1,148 @@
 // Source: core/src/mindustry/mod/DataPatcher.java
 // Source: core/src/mindustry/mod/ContentParser.java
 use super::patch_fields::{Field, PatchObject};
-use crate::{ctype::ContentType, entities::bullet::*};
+use crate::{
+    content::ContentRegistry,
+    ctype::ContentType,
+    entities::bullet::*,
+    io::json_reader::Jval,
+};
+use std::collections::HashSet;
+
+/// Construct the concrete BulletType subclass selected by a ContentParser
+/// `type` field.  Constructors in the Java loader are no-arg initializers for
+/// all classes used by data content; scalar constructor overloads are then
+/// represented by the corresponding fields in the same object.
+pub(crate) fn construct(
+    value: &Jval,
+    registry: &ContentRegistry,
+) -> Result<BulletDefinition, String> {
+    construct_with_bullets(value, registry, None)
+}
+
+pub(crate) fn construct_with_bullets(
+    value: &Jval,
+    registry: &ContentRegistry,
+    bullets: Option<crate::content::bullets::Bullets>,
+) -> Result<BulletDefinition, String> {
+    construct_with_bullets_and_combat(value, registry, bullets, None)
+}
+
+pub(crate) fn construct_with_bullets_and_combat(
+    value: &Jval,
+    registry: &ContentRegistry,
+    bullets: Option<crate::content::bullets::Bullets>,
+    mut combat: Option<&mut crate::entities::CombatWorld>,
+) -> Result<BulletDefinition, String> {
+    let Jval::Object(fields) = value else {
+        return Err("BulletType constructor requires an object".into());
+    };
+    let class = fields
+        .iter()
+        .find(|(name, _)| name == "type")
+        .map(|(_, value)| super::patch_fields::string(value))
+        .transpose()?
+        .unwrap_or_else(|| "BulletType".into());
+    let mut definition = match class.as_str() {
+        "BulletType" | "bulletType" | "" => BulletDefinition::Base(BulletType::default()),
+        "BasicBulletType" | "basicBulletType" | "basic" => {
+            BulletDefinition::Basic(BasicBulletType::default())
+        }
+        "BombBulletType" | "bombBulletType" | "bomb" => {
+            BulletDefinition::Bomb(BombBulletType::default())
+        }
+        "MissileBulletType" | "missileBulletType" | "missile" => {
+            BulletDefinition::Missile(MissileBulletType::default())
+        }
+        "LaserBoltBulletType" | "laserBoltBulletType" | "laserBolt" => {
+            BulletDefinition::LaserBolt(LaserBoltBulletType::default())
+        }
+        "ArtilleryBulletType" | "artilleryBulletType" | "artillery" => {
+            BulletDefinition::Artillery(ArtilleryBulletType::default())
+        }
+        "FireBulletType" | "fireBulletType" | "fire" => {
+            BulletDefinition::Fire(FireBulletType::default())
+        }
+        "SpaceLiquidBulletType" | "spaceLiquidBulletType" | "spaceLiquid" => {
+            BulletDefinition::SpaceLiquid(SpaceLiquidBulletType::default())
+        }
+        "LightningBulletType" | "lightningBulletType" | "lightning" => {
+            BulletDefinition::Lightning(LightningBulletType::default())
+        }
+        "LaserBulletType" | "laserBulletType" | "laser" => {
+            BulletDefinition::Laser(LaserBulletType::default())
+        }
+        "LiquidBulletType" | "liquidBulletType" | "liquid" => {
+            BulletDefinition::Liquid(LiquidBulletType::default())
+        }
+        "FlakBulletType" | "flakBulletType" | "flak" => {
+            BulletDefinition::Flak(FlakBulletType::default())
+        }
+        "EmptyBulletType" | "emptyBulletType" | "empty" => {
+            BulletDefinition::Empty(EmptyBulletType::default())
+        }
+        "ExplosionBulletType" | "explosionBulletType" | "explosion" => {
+            BulletDefinition::Explosion(ExplosionBulletType::default())
+        }
+        "ShrapnelBulletType" | "shrapnelBulletType" | "shrapnel" => {
+            BulletDefinition::Shrapnel(ShrapnelBulletType::default())
+        }
+        "ContinuousBulletType" | "continuousBulletType" | "continuous" => {
+            BulletDefinition::Continuous(ContinuousBulletType::default())
+        }
+        "ContinuousLaserBulletType" | "continuousLaserBulletType" | "continuousLaser" => {
+            BulletDefinition::ContinuousLaser(ContinuousLaserBulletType::default())
+        }
+        "ContinuousFlameBulletType" | "continuousFlameBulletType" | "continuousFlame" => {
+            BulletDefinition::ContinuousFlame(ContinuousFlameBulletType::default())
+        }
+        "RailBulletType" | "railBulletType" | "rail" => {
+            BulletDefinition::Rail(RailBulletType::default())
+        }
+        "InterceptorBulletType" | "interceptorBulletType" | "interceptor" => {
+            BulletDefinition::Interceptor(InterceptorBulletType::default())
+        }
+        "PointBulletType" | "pointBulletType" | "point" => {
+            BulletDefinition::Point(PointBulletType::default())
+        }
+        "PointLaserBulletType" | "pointLaserBulletType" | "pointLaser" => {
+            BulletDefinition::PointLaser(PointLaserBulletType::default())
+        }
+        "MultiBulletType" | "multiBulletType" | "multi" => {
+            BulletDefinition::Multi(MultiBulletType::default())
+        }
+        "SapBulletType" | "sapBulletType" | "sap" => {
+            BulletDefinition::Sap(SapBulletType::default())
+        }
+        "EmpBulletType" | "empBulletType" | "emp" => {
+            BulletDefinition::Emp(EmpBulletType::default())
+        }
+        "MassDriverBolt" | "massDriverBolt" => {
+            BulletDefinition::MassDriver(MassDriverBolt::default())
+        }
+        name => return Err(format!("BulletType class '{name}' has no typed constructor")),
+    };
+    for (name, value) in fields {
+        if name == "type" {
+            continue;
+        }
+        let mut field = Field::Object(&mut definition);
+        for segment in name.split('.') {
+            field = field.child(segment, registry)?;
+        }
+        if let Some(warning) = field.assign_with_assets_and_combat(
+            value,
+            registry,
+            bullets,
+            &HashSet::new(),
+            false,
+            combat.as_deref_mut(),
+        )? {
+            return Err(warning);
+        }
+    }
+    Ok(definition)
+}
 impl PatchObject for BulletType {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {

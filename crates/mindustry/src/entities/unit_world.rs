@@ -497,6 +497,24 @@ impl UnitWorld {
     pub fn unit_type(&self, id: ContentId) -> &UnitType {
         &self.unit_types[&id]
     }
+
+    /// Borrow the canonical unit definition for mutation.
+    ///
+    /// `UnitWorld.unit_types` is the sole mutable owner of a definition.  A
+    /// a retained `Arc<UnitType>` cannot enter a mutation pass: using
+    /// `Arc::make_mut` here would silently allocate a second definition and
+    /// leave the retained reference observing stale content.
+    pub(crate) fn canonical_unit_type_mut(
+        &mut self,
+        id: ContentId,
+    ) -> Result<&mut UnitType, String> {
+        let unit = self
+            .unit_types
+            .get_mut(&id)
+            .ok_or_else(|| format!("Missing UnitType {id}"))?;
+        std::sync::Arc::get_mut(unit)
+            .ok_or_else(|| format!("UnitType {id} has retained owners"))
+    }
     pub fn unit_type_ref(&self, id: ContentId) -> std::sync::Arc<UnitType> {
         self.unit_types[&id].clone()
     }

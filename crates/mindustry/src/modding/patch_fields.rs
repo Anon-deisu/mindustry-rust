@@ -248,6 +248,24 @@ impl<'a> Field<'a> {
         sound_assets: &HashSet<String>,
         headless: bool,
     ) -> Result<Option<String>, String> {
+        self.assign_with_assets_and_combat(
+            value,
+            registry,
+            bullets,
+            sound_assets,
+            headless,
+            None,
+        )
+    }
+    pub fn assign_with_assets_and_combat(
+        self,
+        value: &Jval,
+        registry: &ContentRegistry,
+        bullets: Option<crate::content::bullets::Bullets>,
+        sound_assets: &HashSet<String>,
+        headless: bool,
+        mut combat: Option<&mut crate::entities::CombatWorld>,
+    ) -> Result<Option<String>, String> {
         match self {
             Self::SoundName(target) => {
                 if headless {
@@ -266,19 +284,19 @@ impl<'a> Field<'a> {
                 }
             }
             Self::Content(target, ContentType::Bullet) => {
-                *target = builtin_bullet(value, bullets)?;
+                *target = resolve_bullet(value, bullets, registry, &mut combat)?;
             }
             Self::OptionalContent(target, ContentType::Bullet) => {
                 *target = if matches!(value, Jval::Null) {
                     None
                 } else {
-                    Some(builtin_bullet(value, bullets)?)
+                    Some(resolve_bullet(value, bullets, registry, &mut combat)?)
                 };
             }
             Self::ContentVec(target, ContentType::Bullet) => {
                 *target = array(value)?
                     .iter()
-                    .map(|value| builtin_bullet(value, bullets))
+                    .map(|value| resolve_bullet(value, bullets, registry, &mut combat))
                     .collect::<Result<_, _>>()?;
             }
             Self::ContentMapEntry(target, key, ContentType::Bullet) => {
@@ -287,7 +305,7 @@ impl<'a> Field<'a> {
                         target.remove(index);
                     }
                 } else {
-                    let bullet = builtin_bullet(value, bullets)?;
+                    let bullet = resolve_bullet(value, bullets, registry, &mut combat)?;
                     if let Some(entry) = target.iter_mut().find(|entry| entry.0 == key) {
                         entry.1 = bullet;
                     } else {
@@ -304,7 +322,7 @@ impl<'a> Field<'a> {
                     .map(|(name, value)| {
                         Ok((
                             content(&Jval::String(name.clone()), key_kind, registry)?,
-                            builtin_bullet(value, bullets)?,
+                            resolve_bullet(value, bullets, registry, &mut combat)?,
                         ))
                     })
                     .collect::<Result<_, String>>()?;
@@ -315,13 +333,34 @@ impl<'a> Field<'a> {
                         target.remove(index);
                     }
                 } else {
-                    let bullet = builtin_bullet(value, bullets)?;
+                    let bullet = resolve_bullet(value, bullets, registry, &mut combat)?;
                     if let Some(entry) = target.iter_mut().find(|entry| entry.0 == key) {
                         entry.1 = bullet;
                     } else {
                         target.push((key, bullet));
                     }
                 }
+            }
+            Self::MassDriverBoltRef(target) => {
+                let combat = combat
+                    .as_deref_mut()
+                    .ok_or("MassDriverBolt replacement requires the live CombatWorld owner")?;
+                let definition = super::patch_bullets::construct_with_bullets(
+                    value,
+                    registry,
+                    bullets,
+                )?;
+                if !matches!(&definition, crate::entities::bullet::BulletDefinition::MassDriver(_))
+                {
+                    return Err("MassDriver bullet replacement must construct MassDriverBolt".into());
+                }
+                let id = usize::try_from(*target)
+                    .map_err(|_| "MassDriver bullet id is negative")?;
+                let slot = combat
+                    .bullet_types
+                    .get_mut(id)
+                    .ok_or("MassDriver's canonical CombatWorld bullet is missing")?;
+                *slot = definition;
             }
             field => return field.assign(value, registry).map(|()| None),
         }
@@ -333,6 +372,15 @@ impl<'a> Field<'a> {
         registry: &ContentRegistry,
         bullets: Option<crate::content::bullets::Bullets>,
     ) -> Result<(), String> {
+        self.append_with_bullets_and_combat(value, registry, bullets, None)
+    }
+    pub fn append_with_bullets_and_combat(
+        self,
+        value: &Jval,
+        registry: &ContentRegistry,
+        bullets: Option<crate::content::bullets::Bullets>,
+        mut combat: Option<&mut crate::entities::CombatWorld>,
+    ) -> Result<(), String> {
         if let Self::ContentVec(target, ContentType::Bullet) = self {
             let values = match value {
                 Jval::Array(values) => values.as_slice(),
@@ -341,7 +389,7 @@ impl<'a> Field<'a> {
             target.extend(
                 values
                     .iter()
-                    .map(|value| builtin_bullet(value, bullets))
+                    .map(|value| resolve_bullet(value, bullets, registry, &mut combat))
                     .collect::<Result<Vec<_>, _>>()?,
             );
             Ok(())
@@ -509,10 +557,8 @@ impl<'a> Field<'a> {
                 Ok(Self::Bool(&mut values[index]))
             }
             Self::Attributes(values) => {
-                let index = ATTRIBUTE_NAMES
-                    .iter()
-                    .position(|&key| key == name)
-                    .ok_or_else(|| format!("Unknown attribute: '{name}'"))?;
+                let index = registry.attribute_id(name);
+                values.resize(registry.attribute_count());
                 Ok(Self::Attribute(values, index))
             }
             _ => Err(format!("Cannot resolve child '{name}' on this typed field")),
@@ -722,12 +768,12 @@ impl<'a> Field<'a> {
                 *v = usize::try_from(integer(value)?)
                     .map_err(|_| "Negative integer cannot be represented by this typed capacity")?;
             }
-            Self::AttributeId(v) => *v = attribute_id(value)?,
+            Self::AttributeId(v) => *v = attribute_id(value, registry)?,
             Self::OptionalAttributeId(v) => {
                 *v = if matches!(value, Jval::Null) {
                     None
                 } else {
-                    Some(attribute_id(value)?)
+                    Some(attribute_id(value, registry)?)
                 };
             }
             Self::Bool(v) => *v = boolean(value)?,
@@ -943,12 +989,11 @@ impl<'a> Field<'a> {
                     return Err("Attributes must be an object".into());
                 };
                 let mut next = v.clone();
+                next.resize(registry.attribute_count());
                 next.clear();
                 for (name, value) in values {
-                    let index = ATTRIBUTE_NAMES
-                        .iter()
-                        .position(|key| key == name)
-                        .ok_or_else(|| format!("Unknown attribute: '{name}'"))?;
+                    let index = registry.attribute_id(name);
+                    next.resize(registry.attribute_count());
                     next.set(index, number(value)? as f32);
                 }
                 *v = next;
@@ -1697,21 +1742,15 @@ fn effect_reference(value: &Jval) -> Result<String, String> {
 fn effect_name(value: &Jval) -> Result<String, String> {
     effect_reference(value)
 }
-fn attribute_id(value: &Jval) -> Result<usize, String> {
+fn attribute_id(value: &Jval, registry: &ContentRegistry) -> Result<usize, String> {
     let name = string(value)?;
-    ATTRIBUTE_NAMES
-        .iter()
-        .position(|&entry| entry == name)
-        .ok_or_else(|| format!("Dynamic Attribute registration for '{name}' is not implemented"))
+    Ok(registry.attribute_id(&name))
 }
 fn content(
     value: &Jval,
     kind: ContentType,
     registry: &ContentRegistry,
 ) -> Result<ContentId, String> {
-    if kind == ContentType::Bullet {
-        return Err("BulletType symbol resolution in this constructor is not implemented".into());
-    }
     let name = string(value)?;
     // StatusEffect has a dedicated class parser using locate (vanilla first).
     // Other Content fields use internalRead, which prefers the current mod.
@@ -1730,20 +1769,68 @@ fn content(
 fn builtin_bullet(
     value: &Jval,
     bullets: Option<crate::content::bullets::Bullets>,
+    registry: &ContentRegistry,
 ) -> Result<ContentId, String> {
     let Jval::String(name) = value else {
-        return Err("Inline BulletType constructor is not implemented".into());
+        return Err(
+            "Inline BulletType constructor requires the live CombatWorld owner".into(),
+        );
     };
-    let bullets = bullets.ok_or("BulletType symbol resolution requires the live CombatWorld")?;
-    Ok(match name.as_str() {
-        "placeholder" => bullets.placeholder,
-        "damageLightning" => bullets.damage_lightning,
-        "damageLightningGround" => bullets.damage_lightning_ground,
-        "damageLightningAir" => bullets.damage_lightning_air,
-        "fireball" => bullets.fireball,
-        "spaceLiquid" => bullets.space_liquid,
-        _ => return Err(format!("Unknown Bullets field '{name}'")),
-    })
+    let symbol = name
+        .strip_prefix("Bullets.")
+        .or_else(|| name.strip_prefix("bullets."))
+        .unwrap_or(name);
+    if let Some(bullets) = bullets {
+        if let Some(id) = match symbol {
+            "placeholder" => Some(bullets.placeholder),
+            "damageLightning" => Some(bullets.damage_lightning),
+            "damageLightningGround" => Some(bullets.damage_lightning_ground),
+            "damageLightningAir" => Some(bullets.damage_lightning_air),
+            "fireball" => Some(bullets.fireball),
+            "spaceLiquid" => Some(bullets.space_liquid),
+            _ => None,
+        } {
+            return Ok(id);
+        }
+    }
+    let transformed = registry.transform_name(name);
+    registry
+        .id(ContentType::Bullet, &transformed)
+        .or_else(|| registry.id(ContentType::Bullet, name))
+        .or_else(|| registry.id(ContentType::Bullet, symbol))
+        .ok_or_else(|| format!("Unknown BulletType content '{name}'"))
+}
+
+fn resolve_bullet(
+    value: &Jval,
+    bullets: Option<crate::content::bullets::Bullets>,
+    registry: &ContentRegistry,
+    combat: &mut Option<&mut crate::entities::CombatWorld>,
+) -> Result<ContentId, String> {
+    if let Jval::Object(_) = value {
+        let combat = combat
+            .as_deref_mut()
+            .ok_or("Inline BulletType constructor requires the live CombatWorld owner")?;
+        return bullet_value(value, registry, bullets, combat);
+    }
+    builtin_bullet(value, bullets, registry)
+}
+
+/// Resolve a BulletType field value and allocate inline constructors in the
+/// canonical CombatWorld store.  String values retain the same symbol lookup
+/// as ordinary ContentParser fields; object values are concrete subclass
+/// definitions and receive a normal CombatWorld allocation id.
+pub(crate) fn bullet_value(
+    value: &Jval,
+    registry: &ContentRegistry,
+    bullets: Option<crate::content::bullets::Bullets>,
+    combat: &mut crate::entities::CombatWorld,
+) -> Result<ContentId, String> {
+    if matches!(value, Jval::Object(_)) {
+        let definition = super::patch_bullets::construct_with_bullets(value, registry, bullets)?;
+        return Ok(combat.allocate_definition(definition));
+    }
+    builtin_bullet(value, bullets, registry)
 }
 pub(super) fn payload_content(
     name: &str,

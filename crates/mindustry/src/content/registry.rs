@@ -4,8 +4,9 @@ use crate::{
     ContentId,
     ctype::{ContentKey, ContentRef, ContentType, ContentValue},
     type_::{TeamEntry, Weather},
+    world::meta::AttributeRegistry,
 };
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DuplicateContentName(pub String);
@@ -33,6 +34,11 @@ pub struct ContentRegistry {
     /// declaration and deferred field reads retain one canonical object.
     weather_definitions: RefCell<HashMap<ContentId, Weather>>,
     team_entries: RefCell<HashMap<ContentId, TeamEntry>>,
+    /// Attribute names are content-parser state as well.  Keep this behind a
+    /// shared cell so the short-lived registry clones used while resolving a
+    /// dotted patch path still observe attributes registered by an earlier
+    /// field in the same patch pass.
+    attributes: Rc<RefCell<AttributeRegistry>>,
 }
 impl Default for ContentRegistry {
     fn default() -> Self {
@@ -50,6 +56,7 @@ impl ContentRegistry {
             block_membership: Vec::new(),
             weather_definitions: RefCell::new(HashMap::new()),
             team_entries: RefCell::new(HashMap::new()),
+            attributes: Rc::new(RefCell::new(AttributeRegistry::default())),
         }
     }
     pub fn set_current_mod(&mut self, name: Option<String>) {
@@ -196,5 +203,37 @@ impl ContentRegistry {
         let mut values: Vec<_> = self.team_entries.borrow().values().cloned().collect();
         values.sort_by_key(|entry| entry.id);
         values
+    }
+
+    /// Returns the canonical attribute table used by ContentParser and
+    /// DataPatcher.  Attribute ids are process-local and must be allocated in
+    /// declaration order, just like ContentLoader ids.
+    pub fn attributes(&self) -> AttributeRegistry {
+        self.attributes.borrow().clone()
+    }
+
+    pub fn attribute_id(&self, name: &str) -> usize {
+        let existing = self
+            .attributes
+            .borrow()
+            .get_or_null(name)
+            .map(|attribute| attribute.id);
+        if let Some(id) = existing {
+            return id;
+        }
+        self.attributes.borrow_mut().add(name.to_owned()).id
+    }
+
+    pub fn attribute_names(&self) -> Vec<String> {
+        self.attributes
+            .borrow()
+            .all
+            .iter()
+            .map(|attribute| attribute.name.clone())
+            .collect()
+    }
+
+    pub fn attribute_count(&self) -> usize {
+        self.attributes.borrow().all.len()
     }
 }

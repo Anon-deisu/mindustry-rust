@@ -11,7 +11,7 @@ use crate::{
     io::json_reader::{Jval, parse_hjson_document},
     world::blocks::distribution::runtime::LogisticsBlock,
 };
-use std::{cell::Cell, collections::HashSet, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::HashSet, rc::Rc};
 
 pub const MAX_IMAGE_SIZE: i32 = 2000;
 pub const PATCH_FORMAT_VERSION: i32 = 2;
@@ -66,10 +66,7 @@ impl PatchContext<'_> {
                     .units
                     .as_deref_mut()
                     .ok_or("Unit patches require the live UnitWorld owner")?;
-                let unit = units.unit_types.get_mut(&key.id).ok_or(
-                    "Unit exists in registry but its concrete definition has not been ported",
-                )?;
-                Field::Object(Arc::<crate::type_::UnitType>::make_mut(unit))
+                Field::Object(units.canonical_unit_type_mut(key.id)?)
             }
             ContentType::Status => Field::Object(
                 self.units
@@ -191,14 +188,15 @@ impl PatchContext<'_> {
                 if let crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config) =
                     &*definition.borrow()
                 {
-                    let units = self.units.as_deref_mut().unwrap();
-                    let unit = Arc::get_mut(
-                        units
-                            .unit_types
-                            .get_mut(&config.unit_type.unwrap())
-                            .unwrap(),
-                    )
-                    .unwrap();
+                    let units = self
+                        .units
+                        .as_deref_mut()
+                        .ok_or("Build turret patch requires the live UnitWorld owner")?;
+                    let unit = units.canonical_unit_type_mut(
+                        config
+                            .unit_type
+                            .ok_or("Build turret has no unit type owner")?,
+                    )?;
                     config.after_patch(unit);
                 }
             }
@@ -216,15 +214,12 @@ impl PatchContext<'_> {
                 .ok_or("Missing status owner while applying afterPatch")?
                 .status_effects[key.id as usize]
                 .after_patch(),
-            ContentType::Unit => Arc::make_mut(
-                self.units
-                    .as_deref_mut()
-                    .ok_or("Missing unit owner while applying afterPatch")?
-                    .unit_types
-                    .get_mut(&key.id)
-                    .ok_or("Missing patched UnitType")?,
-            )
-            .after_patch(),
+            ContentType::Unit => self
+                .units
+                .as_deref_mut()
+                .ok_or("Missing unit owner while applying afterPatch")?
+                .canonical_unit_type_mut(key.id)?
+                .after_patch(),
             ContentType::Bullet => {
                 // BulletType.afterPatch recalculates its derived range.  The
                 // range of unit spawning bullets uses the canonical UnitType
