@@ -550,4 +550,21 @@ impl EnvironmentRuntime {
             _ => None,
         }
     }
+    /// Dispatches Block.canReplace overrides implemented by environment blocks.
+    pub fn can_replace(&self, world: &World, block: &Block, other: &Block) -> Option<bool> {
+        let definition = self.definitions.get(&block.reference().object_id())?;
+        match &*definition.borrow() {
+            EnvironmentBlock::StaticWall(config)
+            | EnvironmentBlock::StaticTree(StaticTree { wall: config, .. })
+            | EnvironmentBlock::ColoredWall(ColoredWall { wall: config, .. })
+            | EnvironmentBlock::TiledWall(TiledWall { wall: config, .. }) => {
+                Some(config.can_replace(world, block, other))
+            }
+            EnvironmentBlock::RemoveOre(config) => Some(config.can_replace()),
+            EnvironmentBlock::RemoveWall(config) => {
+                Some(config.can_replace(other, &world.block_ref(crate::content::Blocks::AIR)))
+            }
+            _ => None,
+        }
+    }
 }

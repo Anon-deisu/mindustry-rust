@@ -192,6 +192,11 @@ impl Build {
                 return config.can_place_on(context.units, context.state, team);
             }
         }
+        if let Some(tile) = context.world.tile(x, y) {
+            if let Some(result) = context.world.environment.can_place_on(context.world, tile, block) {
+                return result;
+            }
+        }
         // Block.canPlaceOn itself has no restriction; subclass overrides above
         // use their live runtime definition, rather than copied configuration.
         true
@@ -342,6 +347,7 @@ impl Build {
                     world
                         .logistics
                         .can_replace(block, old)
+                        .or_else(|| world.environment.can_replace(world, block, old))
                         .unwrap_or_else(|| block.can_replace(old))
                         || (reference == &check.block && team != DERELICT && old_team == DERELICT)
                         || building.is_some_and(|building| {

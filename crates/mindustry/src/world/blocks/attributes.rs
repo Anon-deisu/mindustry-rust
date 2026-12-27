@@ -27,19 +27,30 @@ impl Attributes {
         self.values.fill(0.0);
     }
     pub fn get(&self, attribute: usize) -> f32 {
-        self.values[attribute]
+        // Java Attributes.check() grows old arrays when a mod adds an
+        // Attribute; an untouched old floor therefore reads as zero.
+        self.values.get(attribute).copied().unwrap_or(0.0)
     }
     pub fn set(&mut self, attribute: usize, value: f32) {
+        if attribute >= self.values.len() {
+            self.values.resize(attribute + 1, 0.0);
+        }
         self.values[attribute] = value;
     }
     pub fn add(&mut self, other: &Self) {
+        if other.values.len() > self.values.len() {
+            self.values.resize(other.values.len(), 0.0);
+        }
         for (i, value) in self.values.iter_mut().enumerate() {
-            *value += other.values[i];
+            *value += other.values.get(i).copied().unwrap_or(0.0);
         }
     }
     pub fn add_scaled(&mut self, other: &Self, scale: f32) {
+        if other.values.len() > self.values.len() {
+            self.values.resize(other.values.len(), 0.0);
+        }
         for (i, value) in self.values.iter_mut().enumerate() {
-            *value += other.values[i] * scale;
+            *value += other.values.get(i).copied().unwrap_or(0.0) * scale;
         }
     }
     /// The serialized names come from Attribute.all, not from numeric IDs.

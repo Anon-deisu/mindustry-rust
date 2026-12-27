@@ -898,7 +898,7 @@ impl super::Application {
         }
     }
 
-    fn fire_network_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
+    pub(crate) fn fire_network_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
         self.with_simulation(|logic, services| {
             let mut frame = UnitFrameContext {
                 state: &mut logic.state,

@@ -431,6 +431,13 @@ impl ProductionRuntime {
             (_, ProductionState::Separator { progress, .. }, LAccess::Progress) => {
                 Some(*progress as f64)
             }
+            (
+                ProductionBlock::HeatProducer(_)
+                | ProductionBlock::HeatCrafter(_)
+                | ProductionBlock::HeatConductor(_),
+                _,
+                LAccess::Heat,
+            ) => self.heat_states.get(&building.id).map(|state| state.heat as f64),
             // Drill.sense returns the raw timer only while an ore is selected.
             (
                 _,

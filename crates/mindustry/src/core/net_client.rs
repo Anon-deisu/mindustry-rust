@@ -468,21 +468,15 @@ impl NetClient {
         for _ in 0..amount {
             let position = input.read_i32()?;
             let block = input.read_i16()?;
-            let building = world.build_at(position).ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    format!("Missing entity at {position}. Skipping block snapshot."),
-                )
-            })?;
+            // Java logs and breaks on a missing building, discarding the
+            // remainder of this unreliable batch while keeping the connection.
+            let Some(building) = world.build_at(position) else {
+                break;
+            };
             let actual_block_id = world.resolve_block(&building.block).id;
             if actual_block_id != block {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "Block ID mismatch at {position}: {} != {block}. Skipping block snapshot.",
-                        actual_block_id
-                    ),
-                ));
+                // Java handles a mismatch the same way as a missing entity.
+                break;
             }
             let id = building.id;
             crate::io::building_sync::read_building_sync(

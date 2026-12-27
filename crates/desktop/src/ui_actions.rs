@@ -1186,6 +1186,11 @@ impl super::Application {
             JoinCommand::RefreshCommunity { generation } => {
                 self.refresh_community_servers(generation)?
             }
+            JoinCommand::PreConnect(host) => {
+                self.fire_network_event(&mut mindustry::game::event_type::ClientPreConnectEvent {
+                    host,
+                })?;
+            }
             JoinCommand::Connect { ip, port } => {
                 let player = self.logic.players.player_mut(self.local_player_id);
                 player.name = Some(self.ui.join.name.clone());

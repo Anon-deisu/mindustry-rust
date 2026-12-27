@@ -145,12 +145,6 @@ impl WeatherWorld {
         state.life = duration;
         let id = state.id;
         self.add(world, state);
-        self.events.push(WeatherEvent::Created {
-            id,
-            weather,
-            intensity: Mathf::clamp(intensity),
-            duration,
-        });
         id
     }
     pub fn create_weather(
@@ -197,10 +191,6 @@ impl WeatherWorld {
                 state.identity.clone(),
             ));
         self.group.remove(id);
-        self.events.push(WeatherEvent::Removed {
-            id,
-            weather: state.weather,
-        });
         let handle = state.identity.clone();
         self.pending_free.push(state);
         world

@@ -338,11 +338,9 @@ pub fn update(
                 if !frame.services.net.client() {
                     unlock_item(world, combat, access, frame, arriving)?;
                 }
-                // produced() can synchronously change the campaign, item and
-                // old building state; the next source expression rereads them.
-                let arriving = state_for_ref(world, access.world, &source)
-                    .arriving
-                    .unwrap();
+                // Java keeps the item captured before produced()/unlock() in a
+                // local variable.  Synchronous listeners may replace the pad
+                // state, but they cannot change which item this arrival imports.
                 let building = world.resolve_building_ref(access.world, &source, None);
                 let capacity = world.resolve_block(&building.block).item_capacity;
                 let sector = frame.state.rules.sector.unwrap();

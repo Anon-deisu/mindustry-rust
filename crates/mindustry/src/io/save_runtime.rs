@@ -699,10 +699,10 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             }
             None => run_map(None),
         };
+        map_result?;
         if self.finish_map_load && !was_generating {
             self.finish_world_load()?;
         }
-        map_result?;
         self.read_entities(
             region(document, "entities"),
             &header,

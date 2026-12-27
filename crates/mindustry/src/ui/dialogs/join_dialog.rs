@@ -86,6 +86,9 @@ pub enum JoinCommand {
     RefreshCommunity {
         generation: u64,
     },
+    /// Fired before connecting to a discovered host, matching JoinDialog's
+    /// ClientPreConnectEvent hook. The native owner dispatches this command.
+    PreConnect(Host),
     PingReconnect {
         generation: u64,
         ip: String,
@@ -863,6 +866,22 @@ impl JoinDialog {
             port: address.port,
         }]
     }
+    fn connect_with_host(
+        &mut self,
+        address: SavedServer,
+        version: Option<i32>,
+        host: Option<Host>,
+        bundle: &Bundle,
+    ) -> Vec<JoinCommand> {
+        // JoinDialog fires ClientPreConnectEvent as soon as a known Host card
+        // is tapped, before safeConnect performs name/version validation.
+        let mut commands = host
+            .into_iter()
+            .map(JoinCommand::PreConnect)
+            .collect::<Vec<_>>();
+        commands.extend(self.connect(address, version, bundle));
+        commands
+    }
     pub fn connect_to(&mut self, ip: String, port: i32, bundle: &Bundle) -> Vec<JoinCommand> {
         self.connect(SavedServer { ip, port }, None, bundle)
     }
@@ -955,9 +974,11 @@ impl JoinDialog {
                                 port: host.port,
                             })
                             .unwrap_or_else(|| server.address.clone());
-                        return self.connect(
+                        let host = server.host.clone();
+                        return self.connect_with_host(
                             address,
-                            server.host.as_ref().map(|host| host.version),
+                            host.as_ref().map(|host| host.version),
+                            host,
                             bundle,
                         );
                     }
@@ -982,13 +1003,14 @@ impl JoinDialog {
                 }
             }
             100_000..=199_999 => {
-                let host = &self.local[id - 100_000];
-                return self.connect(
+                let host = self.local[id - 100_000].clone();
+                return self.connect_with_host(
                     SavedServer {
                         ip: host.address.clone(),
                         port: host.port,
                     },
                     Some(host.version),
+                    Some(host),
                     bundle,
                 );
             }
@@ -1023,9 +1045,10 @@ impl JoinDialog {
                 }
                 let version = host.version;
                 if self.disclaimer_accepted {
-                    return self.connect(address, Some(version), bundle);
+                    return self.connect_with_host(address, Some(version), Some(host.clone()), bundle);
                 }
                 self.popup = Some(Popup::Disclaimer { address, version });
+                return vec![JoinCommand::PreConnect(host.clone())];
             }
             _ => unreachable!(),
         }

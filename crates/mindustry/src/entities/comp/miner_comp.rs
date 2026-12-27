@@ -328,9 +328,16 @@ impl MiningRuntime {
                         }
                 {
                     unit.mine_timer = 0.0;
-                    if frame.state.rules.sector.is_some()
+                    if let Some(sector) = frame.state.rules.sector
                         && unit.team == frame.state.rules.default_team
                     {
+                        // MinerComp.handleProduction records unit mining in the
+                        // active sector's rolling production statistics.  The
+                        // event below is retained for the existing runtime
+                        // consumers, but it is not the statistics owner.
+                        frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+                            .info
+                            .handle_production(item, 1, world.item_count);
                         self.events.push(MiningEvent::Produced {
                             team: unit.team,
                             item,

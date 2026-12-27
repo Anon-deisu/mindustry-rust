@@ -330,8 +330,10 @@ pub struct SectorLaunchLoadoutEvent {
     pub from: SectorId,
     pub loadout: super::SchematicHandle,
 }
-pub struct ClientPreConnectEvent<'a> {
-    pub host: &'a crate::net::Host,
+pub struct ClientPreConnectEvent {
+    /// Host metadata is owned by the event so it can cross the synchronous
+    /// event bus before the native connection is started.
+    pub host: crate::net::Host,
 }
 pub struct DataPatchLoadEvent<'a> {
     pub assets: &'a mut Vec<crate::modding::data::Asset>,

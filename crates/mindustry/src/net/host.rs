@@ -2,7 +2,7 @@
 use crate::game::Gamemode;
 
 pub const DEFAULT_PORT: i32 = 6567;
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Host {
     pub name: String,
     pub address: String,

@@ -22,6 +22,12 @@ impl Unit {
     pub fn is_boss(&self, boss: ContentId) -> bool {
         self.has_effect(boss)
     }
+    /// Returns the live applied-status bit set, matching `StatusComp.statusBits()`.
+    /// The set is rebuilt during status updates and is intentionally retained by
+    /// explicit clear/unapply operations until the next update, like the source.
+    pub fn status_bits(&self) -> &std::collections::HashSet<ContentId> {
+        &self.applied
+    }
     pub fn get_duration(&self, effect: ContentId) -> f32 {
         self.statuses
             .iter()

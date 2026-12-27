@@ -123,7 +123,12 @@ impl PayloadBlockState {
         position: (f32, f32),
         rotation: f32,
     ) {
-        let extent = base.size as f32 * TILE_SIZE / 2.0;
+        let extent = match self.payload.as_ref() {
+            Some(Payload::Unit(unit)) => {
+                base.size as f32 * TILE_SIZE * 0.7 + unit.unit.hit_size / 2.0
+            }
+            _ => base.size as f32 * TILE_SIZE / 2.0,
+        };
         self.pay_vector = Vec2::new(
             (position.0 - building.x).clamp(-extent, extent),
             (position.1 - building.y).clamp(-extent, extent),
