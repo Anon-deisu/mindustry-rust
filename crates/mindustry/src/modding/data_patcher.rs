@@ -177,6 +177,7 @@ impl PatchContext<'_> {
                 match &mut *definition.borrow_mut() {
                     LogisticsBlock::ConsumeGenerator(generator) => generator.after_patch(block),
                     LogisticsBlock::HeaterGenerator(generator) => generator.after_patch(block),
+                    LogisticsBlock::ThermalGenerator(generator) => generator.after_patch(block),
                     // The anonymous ConsumeLiquid's efficiency captures its
                     // outer consumeLiquid; inherited liquid/amount stay fixed.
                     LogisticsBlock::LandingPad(config) => config.prepare_consumption(block),

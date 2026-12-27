@@ -446,6 +446,18 @@ impl PatchObject for Block {
             "ambientSound" => Field::SoundName(&mut self.ambient_sound),
             "placeSound" => Field::SoundName(&mut self.place_sound),
             "breakSound" => Field::SoundName(&mut self.break_sound),
+            // These are public Block fields in the source ContentParser. They
+            // are also used by data patches, while declarations have the same
+            // typed path through block_content_fields.
+            "mapColor" => Field::Color(&mut self.map_color),
+            "lightColor" => Field::Color(&mut self.light_color),
+            "outlineColor" => Field::Color(&mut self.outline_color),
+            "lightLiquid" => Field::OptionalContent(&mut self.light_liquid, ContentType::Liquid),
+            "destroyBullet" => Field::OptionalContent(&mut self.destroy_bullet, ContentType::Bullet),
+            "destroyEffect" => Field::EffectName(&mut self.destroy_effect),
+            "destroySound" => Field::SoundName(&mut self.destroy_sound),
+            "breakEffect" => Field::EffectName(&mut self.break_effect),
+            "placeEffect" => Field::EffectName(&mut self.place_effect),
             "cacheLayer" => Field::I32(&mut self.cache_layer),
             "subclass" => Field::OptionalText(&mut self.subclass),
             "requirements" => Field::ItemStacks(&mut self.requirements),

@@ -128,7 +128,9 @@ impl SolidPumpBuild {
                     .add(block.result, amount);
                 self.last_pump = amount / delta;
                 self.warmup = lerp_delta(self.warmup, 1.0, 0.02, delta);
-                Some((self.pump.base.delta(delta) * block.update_effect_chance) as f64)
+                // The source uses raw Time.delta for this visual effect chance;
+                // timeScale affects pumping, not the chance roll.
+                Some((delta * block.update_effect_chance) as f64)
             } else {
                 self.warmup = lerp_delta(self.warmup, 0.0, 0.02, delta);
                 self.last_pump = 0.0;

@@ -291,8 +291,8 @@ impl ReconstructorBuild {
             if !unlocked_host(upgrade, units, game) && !ai {
                 show_overlay("tree");
                 cannot_upgrade();
-                // World resumes the ban check and admission after the synchronous trigger.
-                return false;
+                // Java continues through the banned overlay and final admission check
+                // after the synchronous cannotUpgrade trigger.
             }
             if game.rules.is_unit_banned(upgrade) {
                 show_overlay("cancel");

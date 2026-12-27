@@ -113,7 +113,9 @@ impl PumpBuild {
             self.cons_timer += self.base.delta(delta);
             if self.cons_timer >= consume_time {
                 context.consume(&mut self.base);
-                self.cons_timer %= consume_time;
+                // Pump.java intentionally wraps this timer by one frame rather
+                // than consumeTime; preserve that runtime behavior.
+                self.cons_timer %= 1.0;
             }
             let speed = {
                 let config = definition.borrow();

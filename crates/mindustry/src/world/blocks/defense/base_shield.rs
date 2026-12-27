@@ -116,7 +116,10 @@ impl BaseShieldBuild {
                     } else {
                         offset.set_length(overlap + 0.01);
                         context.repel_unit(&reference, offset.x, offset.y);
-                        if context.chance_delta((0.12 * delta) as f64, delta) {
+                        // Mathf.chanceDelta already multiplies the supplied chance by Time.delta.
+                        // Passing a pre-scaled value here made the spark probability delta² lower
+                        // than the source implementation.
+                        if context.chance_delta(0.12, delta) {
                             context.circle_spark(&reference, building.team);
                         }
                     }

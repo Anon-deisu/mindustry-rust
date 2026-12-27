@@ -42,6 +42,16 @@ impl ThermalGenerator {
         block.emit_light = true;
         block.light_clip_size = block.light_clip_size.max(45.0 * block.size as f32 * 4.0);
     }
+    /// Reapply the liquid output flags after a content patch.
+    ///
+    /// ThermalGenerator.java overrides `afterPatch()` for this exact case:
+    /// patches may set `outputLiquid` after `init()` has already run.
+    pub fn after_patch(&self, block: &mut Block) {
+        if self.output_liquid.is_some() {
+            block.outputs_liquid = true;
+            block.has_liquids = true;
+        }
+    }
     pub fn displayed_power_production(&self) -> f32 {
         self.generator.power_production / self.display_efficiency_scale
     }
