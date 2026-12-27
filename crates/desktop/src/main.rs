@@ -160,6 +160,8 @@ struct Application {
     audio: Option<NativeAudio>,
     native_assets: asset_runtime::NativeAssetState,
     sound: SoundControl,
+    audio_wave_events: std::rc::Rc<std::cell::Cell<u32>>,
+    audio_reset_pending: std::rc::Rc<std::cell::Cell<bool>>,
     clipboard: Option<arboard::Clipboard>,
     ui_scale: f32,
     fps_cap: i32,
@@ -509,6 +511,24 @@ impl Application {
         );
         let visual_effects = effects::VisualEffects::new(&mut logic);
         let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
+        let audio_wave_events = std::rc::Rc::new(std::cell::Cell::<u32>::new(0));
+        let wave_events = std::rc::Rc::clone(&audio_wave_events);
+        simulation_events.on(&mindustry::arc::events::EventListener::<
+            mindustry::core::simulation_events::SimulationEvents,
+            mindustry::game::event_type::WaveEvent,
+        >::new(move |_, _, _| {
+            wave_events.set(wave_events.get().saturating_add(1));
+            Ok(())
+        }));
+        let audio_reset_pending = std::rc::Rc::new(std::cell::Cell::new(false));
+        let reset_pending = std::rc::Rc::clone(&audio_reset_pending);
+        simulation_events.on(&mindustry::arc::events::EventListener::<
+            mindustry::core::simulation_events::SimulationEvents,
+            mindustry::game::event_type::ResetEvent,
+        >::new(move |_, _, _| {
+            reset_pending.set(true);
+            Ok(())
+        }));
         mindustry::core::simulation_events::register_universe_sector_capture(&simulation_events);
         mindustry::world::blocks::campaign::landing_runtime::register_reset_listener(
             &simulation_events,
@@ -585,6 +605,8 @@ impl Application {
             audio,
             native_assets: asset_runtime::NativeAssetState::default(),
             sound,
+            audio_wave_events,
+            audio_reset_pending,
             clipboard: None,
             ui_scale,
             fps_cap,
@@ -2180,6 +2202,18 @@ impl Application {
             width as f32 / self.camera.scale,
         );
         audio.set_sfx_volume(self.ui.settings.settings.get_int("sfxvol"));
+        let wave = self.logic.state.wave;
+        if self.audio_reset_pending.replace(false) {
+            let now_millis = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64;
+            self.sound.reset(audio, now_millis);
+        }
+        let wave_events = self.audio_wave_events.replace(0);
+        for _ in 0..wave_events {
+            self.sound.on_wave_event(audio, self.logic.state.tick as f32);
+        }
         let rule_ambient = self.logic.state.rules.ambient_music.as_mut().map(|list| {
             list.iter_mut()
                 .filter_map(|music| music.get(|name| SoundControl::find_music(Some(name), audio)))
@@ -2190,6 +2224,16 @@ impl Application {
                 .filter_map(|music| music.get(|name| SoundControl::find_music(Some(name), audio)))
                 .collect::<Vec<_>>()
         });
+        let boss_spawned = self
+            .logic
+            .state
+            .rules
+            .spawns
+            .iter_mut()
+            .any(|group| {
+                group.effect == Some(mindustry::content::StatusEffects::BOSS)
+                    && group.get_spawned(wave - 2) > 0
+            });
         let state = &self.logic.state;
         let planet = &self.planets.all[state.get_planet() as usize];
         let ambient = rule_ambient.or_else(|| {
@@ -2247,6 +2291,8 @@ impl Application {
             dark_music: dark.as_deref(),
             boss_music: dark.as_deref(),
         };
+        self.sound
+            .update_wave_events(audio, &frame, boss_spawned);
         self.sound.update(audio, &frame);
         audio.sync_world_ambient(
             &self.logic.world,
