@@ -16,7 +16,47 @@ use mindustry::{
 };
 use std::{error::Error, path::Path};
 
+pub(super) struct MinimapSubmission {
+    pub region: MinimapRegion,
+    pub bounds: [f32; 4],
+    pub frame: MinimapFrame,
+}
+
 impl Renderer {
+    pub fn clear_minimap_submissions(&mut self) {
+        self.minimap_submissions.clear();
+    }
+
+    pub fn submit_minimap(
+        &mut self,
+        region: MinimapRegion,
+        bounds: [f32; 4],
+        frame: MinimapFrame,
+        draw: &mut DrawList,
+    ) {
+        let index = self.minimap_submissions.len();
+        self.minimap_submissions
+            .push(std::rc::Rc::new(MinimapSubmission { region, bounds, frame }));
+        draw.push(mindustry::graphics::draw::Primitive::Minimap { submission: index });
+    }
+
+    pub(super) fn draw_prepared_minimap(
+        &mut self,
+        index: usize,
+        transform: &Mat,
+        color: Color,
+    ) -> Result<(), Box<dyn Error>> {
+        let submission = std::rc::Rc::clone(&self.minimap_submissions[index]);
+        self.draw_minimap_texture(submission.region, submission.bounds, transform, color)?;
+        let mut viewport = [0i32; 4];
+        unsafe { self.gl.get_parameter_i32_slice(glow::VIEWPORT, &mut viewport); }
+        self.draw_minimap_entities(
+            &submission.frame,
+            [viewport[2].max(0) as u32, viewport[3].max(0) as u32],
+            Some(transform),
+        )
+    }
+
     pub fn minimap_pixmap(&self) -> Option<&RgbaImage> {
         self.minimap.get_pixmap()
     }

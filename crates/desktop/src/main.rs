@@ -37,6 +37,7 @@ mod native_control;
 mod native_draw_group;
 mod native_file_dialog;
 mod native_network;
+mod native_minimap;
 mod native_payload_draw;
 mod native_text;
 mod native_tooltips;
@@ -183,6 +184,7 @@ struct Application {
     visual_effects: effects::VisualEffects,
     native_launch: launch_render::NativeLaunchState,
     performance_overlay: performance_overlay::PerformanceOverlay,
+    native_minimap: native_minimap::NativeMinimapState,
 }
 
 impl Application {
@@ -510,6 +512,7 @@ impl Application {
             ui.settings.settings.get_int("color-0") as u32,
         );
         let visual_effects = effects::VisualEffects::new(&mut logic);
+        let native_minimap = native_minimap::NativeMinimapState::default();
         let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
         let audio_wave_events = std::rc::Rc::new(std::cell::Cell::<u32>::new(0));
         let wave_events = std::rc::Rc::clone(&audio_wave_events);
@@ -540,6 +543,7 @@ impl Application {
         mindustry::core::simulation_events::register_logic_unit_created(&simulation_events);
         mindustry::core::simulation_events::register_logic_campaign_stats(&simulation_events);
         mindustry::core::simulation_events::register_native_control(&simulation_events);
+        native_minimap::register_control_indicators(&simulation_events, &native_minimap);
         simulation_events.on(&ui.menus.texture_listener());
         simulation_events.on(&ui.research_dialog.unlock_listener());
         ui.placement.flow.register(&simulation_events);
@@ -557,6 +561,7 @@ impl Application {
             frames: 0,
             draw_list: DrawList::new(),
             performance_overlay: performance_overlay::PerformanceOverlay::default(),
+            native_minimap,
             error: None,
             pending_actions: Vec::new(),
             logic,
@@ -921,7 +926,10 @@ impl Application {
         event_loop: &ActiveEventLoop,
     ) {
         let scene_handled = state == ElementState::Pressed
-            && mouse_key(button).is_some_and(|key| self.command_scene_pointer_down_handled(key));
+            && mouse_key(button).is_some_and(|key| {
+                self.native_minimap_pointer_down_handled(key)
+                    || self.command_scene_pointer_down_handled(key)
+            });
         if let Some(key) = mouse_key(button) {
             if state == ElementState::Pressed {
                 self.input.key_down(key);
@@ -1214,6 +1222,9 @@ impl Application {
                 self.ui.show_error_message(error.to_string());
                 return;
             }
+        }
+        if let Ok(true) = self.input_native_minimap(&event) {
+            return;
         }
         let mut actions = Vec::new();
         if self.ui.controls.shown {
@@ -1924,6 +1935,7 @@ impl Application {
             .world_point(self.input.pointer, size.width, size.height);
         let visibility = visibility(&self.logic);
         let advanced = advanced_launch_unlocked(&self.logic);
+        let minimap_mouse = self.native_minimap_has_mouse();
         let keyboard_captured = self.ui.has_dialog()
             || self.ui.config.has_keyboard_focus()
             || self.ui.chat.shown;
@@ -2003,6 +2015,7 @@ impl Application {
             };
             (
                 keyboard_captured
+                    || minimap_mouse
                     || self.ui.placement.has_mouse(
                         self.input.pointer,
                         self.desktop_input.handler.block.as_ref(),
@@ -2138,6 +2151,7 @@ impl Application {
         }
         self.camera.x = position.x;
         self.camera.y = position.y;
+        self.update_native_minimap_input()?;
         let command_view = self.camera.view(size.width, size.height);
         self.desktop_input.update_command_selection(
             &self.input,
@@ -2545,6 +2559,7 @@ impl Application {
         self.ui.effects.update(self.logic.time.delta);
         self.ui.update_canvas(&self.logic, delta * 60.0);
         self.ui.update_logic_dialog(&self.logic, delta * 60.0);
+        self.native_minimap.update_indicators(delta * 60.0);
         if !self.logic.state.is_menu() {
             self.update_minimap(delta * 60.0)?;
         }
@@ -3390,7 +3405,11 @@ impl ApplicationHandler for Application {
             WindowEvent::CursorLeft { .. } => self.leave_native_tooltips(),
             WindowEvent::Touch(touch) => {
                 self.touch_native_tooltips(&touch);
-                self.touch_pointer_input(&touch, event_loop);
+                match self.touch_native_minimap(&touch) {
+                    Ok(true) => {}
+                    Ok(false) => self.touch_pointer_input(&touch, event_loop),
+                    Err(error) => self.fail(event_loop, error),
+                }
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 self.pointer_button(state, button, event_loop)

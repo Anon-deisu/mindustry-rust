@@ -186,6 +186,7 @@ pub struct Renderer {
     planets: crate::planet_gpu::PlanetGpu,
     schematics: schematic_gpu::SchematicGpu,
     pub minimap: mindustry::graphics::minimap_renderer::MinimapRenderer,
+    pub minimap_submissions: Vec<std::rc::Rc<minimap_gpu::MinimapSubmission>>,
     pub draw_weather: bool,
     save_previews: HashMap<PathBuf, TextureRegion>,
 }
@@ -526,6 +527,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             fonts,
             schematics,
             minimap: mindustry::graphics::minimap_renderer::MinimapRenderer::new(),
+            minimap_submissions: Vec::new(),
             draw_weather: true,
             save_previews: HashMap::new(),
             clips: Vec::new(),
@@ -1898,6 +1900,9 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                     self.gl.use_program(Some(self.program));
                     self.gl.bind_vertex_array(Some(self.vao));
                 }
+            }
+            Primitive::Minimap { submission } => {
+                self.draw_prepared_minimap(*submission, &transform, command.color)?;
             }
             Primitive::BlockBuild {
                 region,

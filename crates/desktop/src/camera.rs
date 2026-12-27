@@ -99,7 +99,9 @@ impl Camera {
             }
             match &mut command.primitive {
                 // Native glyph drawing owns the local integer placement.
-                Primitive::GlyphDrawable { .. } | Primitive::Caustics { .. } => {}
+                Primitive::GlyphDrawable { .. }
+                | Primitive::Caustics { .. }
+                | Primitive::Minimap { .. } => {}
                 Primitive::Quad(points) | Primitive::TexturedQuad { points, .. } => {
                     for p in points {
                         point(p);

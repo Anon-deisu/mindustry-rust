@@ -47,6 +47,9 @@ pub enum Primitive {
         camera: [f32; 4],
         time: f32,
     },
+    /// Minimap texture plus its entity/fog overlays. The submission is kept
+    /// in the native renderer until command sorting reaches this draw call.
+    Minimap { submission: usize },
     Quad([[f32; 2]; 4]),
     /// Per-vertex absolute colors, ordered bottom-left, bottom-right,
     /// top-right, top-left. The region supplies its full UV rectangle.

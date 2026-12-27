@@ -659,6 +659,7 @@ impl Application {
             self.draw_list.lights.clear();
         } else {
             self.draw_game_ui();
+            self.draw_native_minimap()?;
         }
         self.sync_native_tooltips();
 

@@ -19,6 +19,7 @@ pub mod links;
 pub mod logic;
 pub mod menu_builder;
 pub mod menus;
+pub mod minimap;
 pub mod multi_req_image;
 pub mod notifications;
 pub mod req_image;
@@ -228,10 +229,12 @@ pub struct Ui {
     pub styles: Styles,
     pub menu: MenuFragment,
     pub menus: menus::Menus,
+    pub minimap: minimap::Minimap,
     pub labels: crate::entities::world_labels::WorldLabelUi,
     pub load_dialog: dialogs::load_dialog::LoadDialog,
     pub save_dialog: dialogs::save_dialog::SaveDialog,
     pub loading: fragments::loading_fragment::LoadingFragment,
+    pub minimapfrag: fragments::minimap_fragment::MinimapFragment,
     pub hud: fragments::hud_fragment::HudFragment,
     pub placement: fragments::placement_fragment::PlacementFragment,
     pub content_info: dialogs::content_info_dialog::ContentInfoDialog,
@@ -886,10 +889,12 @@ impl Ui {
             announcements: announcements::Announcements::default(),
             menu: MenuFragment::new(version),
             menus: menus::Menus::default(),
+            minimap: minimap::Minimap::default(),
             labels: crate::entities::world_labels::WorldLabelUi::default(),
             load_dialog: dialogs::load_dialog::LoadDialog::default(),
             save_dialog: dialogs::save_dialog::SaveDialog::default(),
             loading: fragments::loading_fragment::LoadingFragment::default(),
+            minimapfrag: fragments::minimap_fragment::MinimapFragment::default(),
             hud: fragments::hud_fragment::HudFragment::default(),
             placement: fragments::placement_fragment::PlacementFragment::default(),
             content_info: dialogs::content_info_dialog::ContentInfoDialog::default(),
