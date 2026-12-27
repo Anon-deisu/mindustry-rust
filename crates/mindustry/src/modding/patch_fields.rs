@@ -345,10 +345,11 @@ impl<'a> Field<'a> {
                 let combat = combat
                     .as_deref_mut()
                     .ok_or("MassDriverBolt replacement requires the live CombatWorld owner")?;
-                let definition = super::patch_bullets::construct_with_bullets(
+                let definition = super::patch_bullets::construct_with_bullets_and_combat(
                     value,
                     registry,
                     bullets,
+                    Some(&mut *combat),
                 )?;
                 if !matches!(&definition, crate::entities::bullet::BulletDefinition::MassDriver(_))
                 {
@@ -1827,7 +1828,12 @@ pub(crate) fn bullet_value(
     combat: &mut crate::entities::CombatWorld,
 ) -> Result<ContentId, String> {
     if matches!(value, Jval::Object(_)) {
-        let definition = super::patch_bullets::construct_with_bullets(value, registry, bullets)?;
+        let definition = super::patch_bullets::construct_with_bullets_and_combat(
+            value,
+            registry,
+            bullets,
+            Some(combat),
+        )?;
         return Ok(combat.allocate_definition(definition));
     }
     builtin_bullet(value, bullets, registry)
