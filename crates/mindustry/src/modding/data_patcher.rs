@@ -636,7 +636,8 @@ impl DataPatcher {
             })?;
         let has_constructor =
             matches!(value, Jval::Object(values) if values.iter().any(|(name, _)| name == "type"));
-        if has_constructor && content_target.is_some() {
+        let allows_bullet_constructor = key.content_type == ContentType::Bullet;
+        if has_constructor && content_target.is_some() && !allows_bullet_constructor {
             let error = "Constructing replacement content references requires a concrete ContentParser constructor".to_owned();
             report.unimplemented.push(error.clone());
             return Err(error);
@@ -709,6 +710,10 @@ impl DataPatcher {
             .keys()
             .filter_map(|name| name.strip_prefix("@sfx-").map(str::to_owned))
             .collect();
+        // Move the optional combat owner out while resolving the field so the
+        // bullet constructor can mutate the canonical bullet table without
+        // aliasing PatchContext's world/unit borrows.
+        let mut combat = context.combat.take();
         let result = context.with_field(&target, &path, |field| {
             let requirement_field = field.requirement_field_identity();
             let record = if let Some(identity) = requirement_field {
@@ -750,12 +755,25 @@ impl DataPatcher {
             }
             if append {
                 field
-                    .append_with_bullets(value, registry, bullets)
+                    .append_with_bullets_and_combat(
+                        value,
+                        registry,
+                        bullets,
+                        combat.as_deref_mut(),
+                    )
                     .map(|()| None)
             } else {
-                field.assign_with_assets(value, registry, bullets, &sound_assets, headless)
+                field.assign_with_assets_and_combat(
+                    value,
+                    registry,
+                    bullets,
+                    &sound_assets,
+                    headless,
+                    combat.as_deref_mut(),
+                )
             }
         });
+        context.combat = combat;
         match result {
             Ok(warning) => {
                 if let Some(warning) = warning {
