@@ -284,8 +284,19 @@ impl EnvironmentRuntime {
         else {
             return;
         };
-        if let EnvironmentBlock::ColoredFloor(config) = &*definition.borrow() {
-            config.floor_changed(world.resolve_tile_mut(tile));
+        match &*definition.borrow() {
+            EnvironmentBlock::ColoredFloor(config) => {
+                config.floor_changed(world.resolve_tile_mut(tile));
+            }
+            // Tile.setFloor invokes Floor.floorChanged after assigning the new
+            // floor.  Keep tiled-floor state in sync at the same lifecycle
+            // point; map generation remains inert while World.generating is set.
+            EnvironmentBlock::TiledFloor(config) => {
+                let tile_value = world.resolve_tile(tile);
+                let floor = world.resolve_block(&tile_value.floor);
+                config.floor_changed(floor, world, tile_value, false);
+            }
+            _ => {}
         }
     }
     pub fn block_changed(world: &mut World, x: i32, y: i32) {
@@ -302,8 +313,18 @@ impl EnvironmentRuntime {
         else {
             return;
         };
-        if let EnvironmentBlock::ColoredWall(config) = &*definition.borrow() {
-            config.block_changed(world.resolve_tile_mut(tile));
+        match &*definition.borrow() {
+            EnvironmentBlock::ColoredWall(config) => {
+                config.block_changed(world.resolve_tile_mut(tile));
+            }
+            // Tile.setBlock invokes Block.blockChanged after changing=false.
+            // Tiled walls use that callback to rebuild their adjacency state.
+            EnvironmentBlock::TiledWall(config) => {
+                let tile_value = world.resolve_tile(tile);
+                let block = world.resolve_block(&tile_value.block);
+                config.block_changed(block, world, tile_value, false);
+            }
+            _ => {}
         }
     }
     pub fn is_darkened(&self, tile: &Tile) -> Option<bool> {

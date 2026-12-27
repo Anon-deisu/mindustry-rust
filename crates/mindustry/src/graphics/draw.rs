@@ -524,6 +524,22 @@ impl DrawList {
         ]);
     }
     pub fn line(&mut self, from: [f32; 2], to: [f32; 2]) {
+        // Arc Lines.line defaults to a capped segment: each endpoint extends
+        // by half the current stroke along the segment direction.  The native
+        // Polyline consumer emits flat quads, so bake that cap extension into
+        // the submitted endpoints while leaving explicit polyline calls flat.
+        let dx = to[0] - from[0];
+        let dy = to[1] - from[1];
+        let len = dx.hypot(dy);
+        let (from, to) = if len > 0.0 {
+            let amount = self.stroke * 0.5 / len;
+            (
+                [from[0] - dx * amount, from[1] - dy * amount],
+                [to[0] + dx * amount, to[1] + dy * amount],
+            )
+        } else {
+            (from, to)
+        };
         self.push(Primitive::Polyline {
             points: vec![from, to],
             stroke: self.stroke,

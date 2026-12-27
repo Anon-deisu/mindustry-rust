@@ -210,11 +210,18 @@ impl World {
             }
         }
         if let Some(tile) = self.tile(x, y) {
-            if self.resolve_block(&tile.block).is_darkened() {
+            if self.tile_is_darkened(tile) {
                 dark = dark.max(tile.data as f32);
             }
         }
         dark
+    }
+    /// Tile.isDarkened delegates to Block.isDarkened(tile), allowing dynamic
+    /// environment blocks such as ColoredWall to inspect tile.extraData.
+    fn tile_is_darkened(&self, tile: &Tile) -> bool {
+        self.environment
+            .is_darkened(tile)
+            .unwrap_or_else(|| self.resolve_block(&tile.block).is_darkened())
     }
     /// Procedural campaign-sector polygon clipping from World.getDarkness.
     pub fn get_darkness_sector(
@@ -384,11 +391,12 @@ impl World {
     pub fn nearby(&self, pos: TilePosition, direction: i32) -> Option<&Building> {
         let building = self.build_at(pos)?;
         let size = self.resolve_block(&building.block).size;
+        let distance = size / 2 + 1;
         let (dx, dy) = match direction.rem_euclid(4) {
-            0 => (size / 2 + 1, 0),
-            1 => (0, size / 2 + 1),
-            2 => (-(size + 1) / 2, 0),
-            _ => (0, -(size + 1) / 2),
+            0 => (distance, 0),
+            1 => (0, distance),
+            2 => (-distance, 0),
+            _ => (0, -distance),
         };
         self.build(building.tile_x() + dx, building.tile_y() + dy)
     }
@@ -1960,16 +1968,14 @@ impl World {
 
     pub fn add_darkness(&mut self) {
         const RADIUS: i8 = 4;
-        let mut darkness: Vec<i8> = self
+        let darkened: Vec<bool> = self
             .tiles
             .iter()
-            .map(|tile| {
-                if self.resolve_block(&tile.block).is_darkened() {
-                    RADIUS
-                } else {
-                    0
-                }
-            })
+            .map(|tile| self.tile_is_darkened(tile))
+            .collect();
+        let mut darkness: Vec<i8> = darkened
+            .iter()
+            .map(|darkened| if *darkened { RADIUS } else { 0 })
             .collect();
         let mut output = vec![0; darkness.len()];
         for _ in 0..RADIUS {
@@ -1991,21 +1997,25 @@ impl World {
         let height = self.height();
         for tile in self.tiles.iter_mut() {
             let index = tile.array(width);
-            if self.blocks.resolve(&tile.block).is_darkened() {
+            if darkened[index] {
                 tile.data = darkness[index];
             }
             if darkness[index] == RADIUS {
-                let full = [(1, 0), (0, 1), (-1, 0), (0, -1)]
-                    .into_iter()
-                    .all(|(dx, dy)| {
-                        let x = tile.x as i32 + dx;
-                        let y = tile.y as i32 + dy;
-                        x < 0
-                            || y < 0
-                            || x >= width
-                            || y >= height
-                            || darkness[(y * width + x) as usize] == RADIUS
-                    });
+                // Java only marks a fully enclosed *darkened* wall as
+                // darkRadius+1. Propagated darkness on a non-wall tile does
+                // not qualify even when every neighbour is dark.
+                let full = darkened[index]
+                    && [(1, 0), (0, 1), (-1, 0), (0, -1)]
+                        .into_iter()
+                        .all(|(dx, dy)| {
+                            let x = tile.x as i32 + dx;
+                            let y = tile.y as i32 + dy;
+                            x < 0
+                                || y < 0
+                                || x >= width
+                                || y >= height
+                                || darkness[(y * width + x) as usize] == RADIUS
+                        });
                 if full {
                     tile.data = RADIUS + 1;
                 }
@@ -2013,14 +2023,14 @@ impl World {
         }
     }
     pub fn wall_darkness(&self, tile: &Tile) -> i8 {
-        if !self.resolve_block(&tile.block).is_darkened() {
+        if !self.tile_is_darkened(tile) {
             return 0;
         }
         let mut min = 5;
         for x in tile.x as i32 - 4..=tile.x as i32 + 4 {
             for y in tile.y as i32 - 4..=tile.y as i32 + 4 {
                 if let Some(other) = self.tile(x, y) {
-                    if !self.resolve_block(&other.block).is_darkened() {
+                    if !self.tile_is_darkened(other) {
                         min = min.min((x - tile.x as i32).abs() + (y - tile.y as i32).abs());
                     }
                 }
