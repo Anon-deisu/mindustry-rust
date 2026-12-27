@@ -195,6 +195,16 @@ fn scan_instruction(graph: &mut Graph, owner: Node, instruction: &LInstruction) 
             }
         }
         LInstruction::SetRate { amount } => scan_variable(graph, owner, amount),
+        LInstruction::Sync { variable } => scan_variable(graph, owner, variable),
+        LInstruction::ClientData {
+            channel,
+            value,
+            reliable,
+        } => {
+            for variable in [channel, value, reliable] {
+                scan_variable(graph, owner, variable);
+            }
+        }
         LInstruction::UnitBind { kind } => scan_variable(graph, owner, kind),
         LInstruction::UnitControl { kind: _, params } => scan_variables(graph, owner, params),
         LInstruction::Control {

@@ -13,6 +13,7 @@ use crate::{
 };
 pub(super) fn locus(combat: &mut CombatWorld) -> UnitType {
     let mut unit = TankUnitType::new(UnitTypes::LOCUS, "locus");
+    unit.constructor = UnitEntityKind::Tank;
     unit.hit_size = 18.0;
     unit.tread_pull_offset = 5;
     unit.speed = 0.7;

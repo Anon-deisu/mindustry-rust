@@ -1539,6 +1539,25 @@ impl Application {
             modal_pause.sync(input, logic, network_active, services)
         })
     }
+    fn sync_native_ui_state(&mut self) {
+        let network_active = self.net.active();
+        let network_client = self.net.client();
+        let network_server = self.net.server();
+        let save_autosave = self
+            .saves
+            .get_current()
+            .is_some_and(|slot| slot.is_autosave(&self.ui.settings.settings));
+        let content_errors = self.mods.has_content_errors()
+            || self
+                .scripts
+                .as_ref()
+                .is_some_and(|scripts| scripts.has_errored());
+        self.ui.paused_dialog.network_active = network_active;
+        self.ui.paused_dialog.network_client = network_client;
+        self.ui.paused_dialog.network_server = network_server;
+        self.ui.paused_dialog.save_autosave = save_autosave;
+        self.ui.menu.content_errors = content_errors;
+    }
     fn with_ui_simulation<R>(
         &mut self,
         action: impl FnOnce(
@@ -2245,6 +2264,7 @@ impl Application {
                 .settings
                 .get_bool_or(performance_overlay::SETTING, false),
         );
+        self.sync_native_ui_state();
         self.logic.players.player_mut(self.local_player_id).typing = self.ui.chat.shown;
         if self.ui_actions.exit_requested {
             event_loop.exit();

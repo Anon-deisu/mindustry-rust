@@ -1001,6 +1001,56 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
     fn instruction_rate(&self, amount: i32, _access: LogicAccess) -> Option<i32> {
         Some(amount.clamp(1, self.current.as_ref()?.max_instruction_rate))
     }
+    fn sync_variable(
+        &mut self,
+        processor: &BuildingRef,
+        variable: &VarRef,
+    ) -> Result<(), LogicExecutionError> {
+        let (id, value) = {
+            let variable = variable.borrow();
+            (
+                variable.id,
+                crate::logic::value_io::capture_value(&variable),
+            )
+        };
+        crate::net::logic_media_calls::sync_variable_call(
+            self.world,
+            self.units,
+            self.frame.services.net,
+            processor,
+            id,
+            &value,
+        )?;
+        Ok(())
+    }
+    fn client_data(
+        &mut self,
+        channel: &VarRef,
+        value: &VarRef,
+        reliable: &VarRef,
+    ) -> Result<(), LogicExecutionError> {
+        let Some(crate::logic::LogicObject::String(channel)) = channel.borrow().obj().cloned()
+        else {
+            return Ok(());
+        };
+        if !self.frame.state.rules.allow_logic_data {
+            return Ok(());
+        }
+        let value = {
+            let value = value.borrow();
+            crate::logic::value_io::capture_value(&value)
+        };
+        let reliable = reliable.borrow().bool();
+        crate::net::logic_media_calls::client_data_call(
+            self.world,
+            self.units,
+            self.frame.services.net,
+            &channel,
+            &value,
+            reliable,
+        )?;
+        Ok(())
+    }
     fn unit_bind(
         &mut self,
         kind: &LVar,

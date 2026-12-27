@@ -2070,6 +2070,11 @@ fn receive_client_rpc(
             .map(UiAction::MenuCommand),
     );
     match packet.id {
+        RpcId::SyncVariable => {
+            context.with_services(client, logic, net, |logic, services| {
+                mindustry::net::logic_media_calls::read_sync_variable(logic, services, &packet)
+            })?;
+        }
         RpcId::ClientPacketReliable | RpcId::ClientPacketUnreliable => {
             let (packet_type, contents) = packet
                 .read(|input| Ok((type_io::read_string(input)?, type_io::read_string(input)?)))?;

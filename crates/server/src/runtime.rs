@@ -407,6 +407,9 @@ impl ServerRuntime {
                         logic, services, connection, packet,
                     )
                 }),
+            RpcId::SyncVariable => self.with_runtime_services(|logic, services| {
+                mindustry::net::logic_media_calls::read_sync_variable(logic, services, packet)
+            }),
             RpcId::ConnectConfirm => {
                 packet.read(|_| Ok(()))?;
                 self.with_runtime_services(|logic, services| {

@@ -35,7 +35,7 @@ impl Camera {
         }
     }
     pub fn zoom(&mut self, amount: f32) {
-        self.target_scale = (self.target_scale * (1.0 + amount / 10.0)).clamp(0.5, 6.0);
+        self.target_scale = (self.target_scale * (1.0 + amount / 4.0)).clamp(0.5, 6.0);
     }
     pub fn view(&self, width: u32, height: u32) -> Viewport {
         if let Some(view) = self.pixelated_view {

@@ -232,6 +232,7 @@ impl super::Application {
                     }
                 }
             }
+            UiAction::ModContentError => self.ui.show_info("@mod.noerrorplay"),
             UiAction::PauseCommand(PauseCommand::HostServer) => {
                 self.ui.host.load(&self.ui.settings.settings);
                 self.ui.host.show();
@@ -280,6 +281,10 @@ impl super::Application {
                 self.logic.state.playtesting_map = Some(testing);
                 self.ui.editor.hide_completed();
             }
+            UiAction::PauseCommand(PauseCommand::CustomizeRules) => self
+                .ui
+                .show_game_rules(&self.logic.state, &self.content, &self.logic.world.blocks)?,
+            UiAction::PauseCommand(PauseCommand::ResumeEditing) => self.run_exit_save(false)?,
             UiAction::PauseCommand(PauseCommand::ResumeAfterPlaytest) => {
                 self.resume_editor_playtest()?;
             }

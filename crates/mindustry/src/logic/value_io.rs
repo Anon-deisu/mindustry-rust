@@ -200,3 +200,57 @@ pub fn write_object<W: Write>(
         )),
     }
 }
+
+/// Captures the variable exactly as a TypeIO logic argument. Object values
+/// remain objects; numeric NaN/Infinity are represented by the object flag in
+/// the same way as the executor's wire writer.
+pub fn capture_value(value: &LVar) -> ResolvedValue {
+    if value.isobj {
+        ResolvedValue::Object(value.objval.clone())
+    } else {
+        ResolvedValue::Number(value.numval)
+    }
+}
+
+/// Reads a runtime TypeIO value and resolves its entity/content references at
+/// the packet delivery boundary. Top level primitive numbers become logic
+/// numbers, while all other values retain their object identity.
+pub fn read_runtime<R: Read>(
+    input: &mut Reads<R>,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    registry: &crate::content::ContentRegistry,
+) -> io::Result<ResolvedValue> {
+    let value = SavedValue::read(input)?;
+    Ok(value.resolve(
+        &|kind, id| {
+            let valid = match kind {
+                ContentType::Block => world.blocks.get(id as usize).is_some(),
+                ContentType::Item => world.items.get(id as usize).is_some(),
+                ContentType::Liquid => world.liquids.get(id as usize).is_some(),
+                ContentType::Unit => units.unit_types.contains_key(&id),
+                ContentType::Status => units.status_effects.get(id as usize).is_some(),
+                _ => registry.name(kind, id).is_some(),
+            };
+            valid.then_some(id)
+        },
+        &|id| world.blocks.get(id as usize).map(|_| world.block_ref(id)),
+        &|position| world.build_at(position).map(crate::world::Building::object_ref),
+        &|id| units.unit_ref(id),
+    ))
+}
+
+/// Serializes a captured runtime value using the TypeIO object layout.
+pub fn write_value<W: Write>(
+    output: &mut Writes<W>,
+    value: &ResolvedValue,
+    position: &impl Fn(&BuildingRef) -> TilePosition,
+) -> io::Result<()> {
+    match value {
+        ResolvedValue::Number(value) => {
+            output.write_u8(11)?;
+            output.write_f64(*value)
+        }
+        ResolvedValue::Object(value) => write_object(output, value.as_ref(), position),
+    }
+}

@@ -227,6 +227,14 @@ impl LAssembler {
             "setrate" => LInstruction::SetRate {
                 amount: self.var(&f[0]),
             },
+            "sync" => LInstruction::Sync {
+                variable: self.var(&f[0]),
+            },
+            "clientdata" => LInstruction::ClientData {
+                channel: self.var(&f[0]),
+                value: self.var(&f[1]),
+                reliable: self.var(&f[2]),
+            },
             "radar" | "uradar" => {
                 let targets =
                     std::array::from_fn(|index| super::RadarTarget::from_name(&f[index]).unwrap());
