@@ -298,7 +298,7 @@ impl ObjectiveMarker {
                     marker_points(
                         value.pos.x,
                         value.pos.y,
-                        11 + (value.radius * TILE_SIZE * scale_factor * 0.4) as i32,
+                        11 + (value.radius * TILE_SIZE * scale_factor * fin * 0.4) as i32,
                         value.radius * TILE_SIZE * scale_factor * fin,
                         0.0,
                     ),
