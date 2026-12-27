@@ -474,6 +474,7 @@ impl DrawList {
         };
         self.stroke = 1.0;
         self.mix = Color::CLEAR;
+        self.blend = BlendMode::Normal;
         self.scale = [1.0, 1.0];
     }
     pub fn quad(&mut self, points: [[f32; 2]; 4]) {

@@ -1845,7 +1845,7 @@ impl ProductionRuntime {
                     state.heat = super::approach(
                         state.heat,
                         heat.heat_output * build.base.efficiency,
-                        heat.warmup_rate * build.base.delta(delta) * delta,
+                        heat.warmup_rate * build.base.delta(delta),
                     );
                 }
                 let GenericCrafterBuild {

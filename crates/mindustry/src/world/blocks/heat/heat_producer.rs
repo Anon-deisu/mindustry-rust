@@ -60,7 +60,7 @@ impl HeatProducerBuild {
         self.heat = approach(
             self.heat,
             block.heat_output * self.crafter.base.efficiency,
-            block.warmup_rate * self.crafter.base.delta(delta) * delta,
+            block.warmup_rate * self.crafter.base.delta(delta),
         );
         Ok(())
     }

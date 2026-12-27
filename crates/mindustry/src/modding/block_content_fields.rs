@@ -57,6 +57,15 @@ pub(crate) fn read_fields(
             "update" => Field::Bool(&mut block.update).assign(value, registry)?,
             "hasConsumers" => Field::Bool(&mut block.has_consumers).assign(value, registry)?,
             "size" => assign_declared(Field::I32(&mut block.size), value, registry, &mut warnings)?,
+            "cacheLayer" => assign_cache_layer(&mut block.cache_layer, value, registry)?,
+            "buildingCacheLayer" => {
+                let layer = string(value)?;
+                block.building_cache_layer = match layer.as_str() {
+                    "under" => crate::graphics::building_cache_layer::BuildingCacheLayer::Under,
+                    "normal" => crate::graphics::building_cache_layer::BuildingCacheLayer::Normal,
+                    _ => return Err(format!("Unknown BuildingCacheLayer: '{layer}'")),
+                };
+            }
             "itemFilter" => Field::BoolVec(&mut block.item_filter).assign(value, registry)?,
             "liquidFilter" => Field::BoolVec(&mut block.liquid_filter).assign(value, registry)?,
             "mapColor" => assign_declared(
@@ -270,6 +279,32 @@ fn env_bits(name: &str) -> Result<i32, String> {
         "none" => env::NONE,
         _ => return Err(format!("Unknown Env field '{name}'")),
     })
+}
+
+fn assign_cache_layer(
+    target: &mut i32,
+    value: &Jval,
+    registry: &ContentRegistry,
+) -> Result<(), String> {
+    match value {
+        Jval::Number(_) => Field::I32(target).assign(value, registry),
+        Jval::String(name) => {
+            *target = match name.as_str() {
+                "water" => crate::graphics::cache_layer::CacheLayer::WATER,
+                "mud" => crate::graphics::cache_layer::CacheLayer::MUD,
+                "tar" => crate::graphics::cache_layer::CacheLayer::TAR,
+                "slag" => crate::graphics::cache_layer::CacheLayer::SLAG,
+                "arkycite" => crate::graphics::cache_layer::CacheLayer::ARKYCITE,
+                "cryofluid" => crate::graphics::cache_layer::CacheLayer::CRYOFLUID,
+                "space" => crate::graphics::cache_layer::CacheLayer::SPACE,
+                "normal" => crate::graphics::cache_layer::CacheLayer::NORMAL,
+                "walls" => crate::graphics::cache_layer::CacheLayer::WALLS,
+                _ => return Err(format!("Unknown CacheLayer: '{name}'")),
+            };
+            Ok(())
+        }
+        _ => Err("CacheLayer must be a name or integer".into()),
+    }
 }
 
 fn group(name: &str) -> Result<BlockGroup, String> {
