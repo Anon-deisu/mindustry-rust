@@ -252,6 +252,7 @@ pub struct PayloadDrawState {
     z_transform: Option<ZTransform>,
     text_integer_positions: bool,
     text_markup: bool,
+    drown_mix: Option<Color>,
 }
 impl PayloadDrawState {
     pub fn capture(draw: &DrawList) -> Self {
@@ -266,6 +267,7 @@ impl PayloadDrawState {
             z_transform: draw.z_transform,
             text_integer_positions: draw.text_integer_positions,
             text_markup: draw.text_markup,
+            drown_mix: draw.drown_mix,
         }
     }
     pub fn draw_list(&self) -> DrawList {
@@ -284,6 +286,7 @@ impl PayloadDrawState {
         draw.z_transform = self.z_transform;
         draw.text_integer_positions = self.text_integer_positions;
         draw.text_markup = self.text_markup;
+        draw.drown_mix = self.drown_mix;
     }
 }
 #[derive(Clone, Debug)]
@@ -328,6 +331,9 @@ pub struct DrawList {
     /// UI.loadSync enables integer glyph geometry; world font helpers opt out.
     pub text_integer_positions: bool,
     pub text_markup: bool,
+    /// UnitType.applyColor's drowning tint, resolved from the live floor once
+    /// per unit and consumed by every body/weapon/part pass.
+    pub drown_mix: Option<Color>,
     transform_stack: Vec<Mat>,
     z_transform: Option<ZTransform>,
 }
@@ -355,6 +361,7 @@ impl Default for DrawList {
             transform: Mat::new(),
             text_integer_positions: true,
             text_markup: true,
+            drown_mix: None,
             transform_stack: Vec::new(),
             z_transform: None,
         }

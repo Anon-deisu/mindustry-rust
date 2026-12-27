@@ -97,6 +97,16 @@ impl UnitRenderer {
         if unit.hidden_in_fog {
             return None;
         }
+        // UnitType.applyColor applies the drowning tint to every subsequent
+        // pass, not just the mech base sprite. Resolve the floor color once
+        // while the world borrow is available; nested weapon/part passes then
+        // consume the captured mix without needing a second world lookup.
+        draw.drown_mix = unit.last_drown_floor.as_ref().map(|floor| {
+            let mut color = context.world.resolve_block(floor).map_color;
+            color.mul(0.83);
+            color.a = unit.drown_time * 0.9;
+            color
+        });
         let scale = draw.scale[0];
         if unit.added && def.build_speed > 0.0 && def.draw_build_beam {
             let focus = def.build_beam_offset + Mathf::absin(context.time, 3.0, 0.6);
@@ -232,6 +242,7 @@ impl UnitRenderer {
         unit.x -= offset.x;
         unit.y -= offset.y;
         draw.reset();
+        draw.drown_mix = None;
     }
     /// The single UnitType.drawMiningBeam implementation, also called by
     /// MineWeapon after it calculates its original mounted muzzle position.
@@ -1050,7 +1061,7 @@ impl UnitRenderer {
         } else {
             0.0
         });
-        draw.mix = mix;
+        draw.mix = draw.drown_mix.unwrap_or(mix);
     }
 }
 fn part_params(

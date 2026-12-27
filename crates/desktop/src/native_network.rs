@@ -2237,12 +2237,12 @@ fn receive_client_rpc(
                     NodeBuilder::read(input)?,
                 ))
             })?;
-            let table = table.ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "MenuBuilderUpdate.tableId is null",
-                )
-            })?;
+            // Menus.menuBuilderUpdate looks up a null table ID and returns
+            // when no matching element exists; the generated Java reader does
+            // not reject the nullable wire string.
+            let Some(table) = table else {
+                return Ok(());
+            };
             context.ui.menus.menu_builder_update(id, &table, &builder);
         }
         RpcId::HideMenuBuilder => {
