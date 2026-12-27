@@ -2141,17 +2141,32 @@ impl Application {
             width as f32 / self.camera.scale,
         );
         audio.set_sfx_volume(self.ui.settings.settings.get_int("sfxvol"));
-        let ambient = self.logic.state.rules.ambient_music.as_mut().map(|list| {
+        let rule_ambient = self.logic.state.rules.ambient_music.as_mut().map(|list| {
             list.iter_mut()
                 .filter_map(|music| music.get(|name| SoundControl::find_music(Some(name), audio)))
                 .collect::<Vec<_>>()
         });
-        let dark = self.logic.state.rules.dark_music.as_mut().map(|list| {
+        let rule_dark = self.logic.state.rules.dark_music.as_mut().map(|list| {
             list.iter_mut()
                 .filter_map(|music| music.get(|name| SoundControl::find_music(Some(name), audio)))
                 .collect::<Vec<_>>()
         });
         let state = &self.logic.state;
+        let planet = &self.planets.all[state.get_planet() as usize];
+        let ambient = rule_ambient.or_else(|| {
+            planet.ambient_music.as_ref().map(|list| {
+                list.iter()
+                    .filter_map(|name| SoundControl::find_music(Some(name), audio))
+                    .collect::<Vec<_>>()
+            })
+        });
+        let dark = rule_dark.or_else(|| {
+            planet.dark_music.as_ref().map(|list| {
+                list.iter()
+                    .filter_map(|name| SoundControl::find_music(Some(name), audio))
+                    .collect::<Vec<_>>()
+            })
+        });
         let core_health = self
             .logic
             .players
@@ -2179,7 +2194,9 @@ impl Application {
             editor_music: Some(audio.music_id("editor")),
             planet_launch_music: Some(audio.music_id("launch")),
             disable_music: state.rules.disable_music,
-            always_play_music: state.rules.always_play_music,
+            always_play_music: state.rules.always_play_music
+                || self.ui.settings.settings.get_bool("alwaysmusic")
+                || planet.always_play_music,
             has_boss: state.boss().is_some(),
             core_health_fraction: core_health,
             wave: state.wave,
@@ -2189,7 +2206,7 @@ impl Application {
             ambient_volume_percent: self.ui.settings.settings.get_int("ambientvol"),
             ambient_music: ambient.as_deref(),
             dark_music: dark.as_deref(),
-            boss_music: None,
+            boss_music: dark.as_deref(),
         };
         self.sound.update(audio, &frame);
         audio.sync_world_ambient(
